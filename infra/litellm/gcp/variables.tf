@@ -91,6 +91,12 @@ variable "cheaperinference_api_key" {
   sensitive = true
 }
 
+# The API's public origin, `/api` included, that LiteLLM's hook asks for saved keys.
+variable "api_base_url" {
+  type    = string
+  default = null
+}
+
 variable "min_instances" {
   type    = number
   default = 1

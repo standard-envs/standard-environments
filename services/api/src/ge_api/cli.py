@@ -72,7 +72,6 @@ from ge_api.db.tables import (
     ValidityGateResult,
     ValidityGateRun,
 )
-from ge_api.db.tables.identity import ApiKey
 from ge_api.schemas import SandboxSelection
 from ge_api.services.analysis_findings import backfill_findings
 from ge_api.services.analyze_rebuild import rebuild_owner, set_rebuild_starter
@@ -240,7 +239,7 @@ from ge_api.services.reasoning_effort_backfill import (
 )
 from ge_api.services.run_group_lanes import EXECUTION_LANES, lane_providers
 from ge_api.services.sandbox import resolve_sandbox
-from ge_api.services.se_key_access import grant_se_key, sync_saved_keys
+from ge_api.services.se_key_access import grant_se_key
 from ge_api.services.skill_overlays import (
     SkillOverlayNotFound,
     launch_overlay_record,
@@ -5241,29 +5240,10 @@ async def _grant_issued_key(user_id: str, key: str, days: int | None) -> bool:
         return await grant_se_key(
             session,
             services.gateway_route_lifecycle,
-            services.secrets,
             prefix=prefix,
             user_id=user_id,
             key=key,
             expires_in_days=days,
-            byok_enabled=settings.cheaperinference_byok_enabled,
-        )
-
-
-async def _stop_revoked_key(user_id: str) -> None:
-    """Stop a revoked key on the gateway now; the worker's sweep retries a failure."""
-    settings = get_settings()
-    try:
-        services = build_services(settings)
-    except Exception:  # noqa: BLE001 -- it is revoked here; the sweep stops it there
-        print("warning: the gateway stops this key at its next sweep", file=sys.stderr)
-        return
-    async with session_scope() as session:
-        await sync_saved_keys(
-            session,
-            services.gateway_route_lifecycle,
-            services.secrets,
-            user_id,
             byok_enabled=settings.cheaperinference_byok_enabled,
         )
 
@@ -5312,14 +5292,8 @@ async def _run_users_api_key_issue(args: argparse.Namespace) -> int:
 async def _run_users_api_key_revoke(args: argparse.Namespace) -> int:
     # Idempotent: an unknown or already-revoked prefix is a no-op success,
     # not an operator error (the runbook promises "revoke" is safe to repeat).
-    async with session_scope() as session:
-        owner = await session.scalar(
-            sa.select(ApiKey.user_id).where(ApiKey.prefix == args.prefix)
-        )
     if await _api_key_repository().revoke(args.prefix):
         print(f"revoked {args.prefix}")
-        if owner is not None:
-            await _stop_revoked_key(owner)
     else:
         print(f"already revoked or unknown: {args.prefix}")
     return 0

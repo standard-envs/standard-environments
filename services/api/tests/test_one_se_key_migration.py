@@ -93,7 +93,8 @@ def test_live_names_become_valid_and_unique_per_person(database_url):
 
 
 def test_the_downgrade_restores_the_old_table(database_url):
-    """A rollback stays possible: the table the older code expects comes back."""
+    """A rollback stays possible: the old table returns, and no ask trigger is left
+    to write into a table that is gone."""
     with temporary_migrated_database(database_url, purpose="one-se-key-down") as url:
         config = _alembic_config(url)
         command.downgrade(config, BEFORE)
@@ -101,7 +102,17 @@ def test_the_downgrade_restores_the_old_table(database_url):
         try:
             with engine.connect() as conn:
                 tables = set(sa.inspect(conn).get_table_names())
+                functions = set(
+                    conn.scalars(
+                        sa.text(
+                            "SELECT proname FROM pg_proc "
+                            "WHERE proname LIKE '%gateway_sync%'"
+                        )
+                    )
+                )
         finally:
             engine.dispose()
     assert "gateway_keys" in tables
     assert "se_key_access" not in tables
+    assert "gateway_sync_asks" not in tables
+    assert functions == set()

@@ -1,255 +1,116 @@
 """One SE key reaching every saved API key on its owner's account, through the gateway.
 
-A saved key is one named credential, an SE key one LiteLLM key allowed its own scope,
-and each pair two catch-all entries; `_converge` brings the gateway to a user's state.
+A saved key reaches LiteLLM on its first call, as a task's key does; each later edit
+writes an ask in its own commit, and the worker settles it or stops the SE key.
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
+from contextlib import suppress
 from datetime import UTC, datetime
+from uuid import UUID
 
 import sqlalchemy as sa
 from pydantic import SecretStr
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from ge_api.db.tables import GatewayKeyCredential, SeKeyAccess, User, UserCredential
+from ge_api.db.tables import (
+    GatewayKeyCredential,
+    GatewaySyncAsk,
+    SeKeyAccess,
+    User,
+    UserCredential,
+)
 from ge_api.db.tables.identity import ApiKey
 from ge_api.services.identity import can_sign_in
+from ge_api.services.worker_wakes import wait_for_change, worker_wakes
 from ge_core.models.credential import CredentialKind
 from ge_core.models.saved_key_routes import (
-    SavedKeyRoute,
+    saved_key_credential_name,
     saved_key_providers,
     saved_key_route,
     se_key_bearer,
-    se_key_scope,
 )
 from ge_core.ports.gateway_route import GatewayRouteLifecycle
 from ge_core.ports.secrets import SecretStore
 from ge_core.scrubber import scrub as shape_scrub
 
-__all__ = ["grant_se_key", "sweep_se_key_access", "sync_saved_keys"]
+__all__ = [
+    "SYNC_SUBJECT",
+    "drain_sync_asks",
+    "grant_se_key",
+    "hold_on_first_use",
+    "run_gateway_sync",
+    "settle_saved_key",
+    "stop_se_key",
+]
 
 logger = logging.getLogger(__name__)
 
+#: The worker wake each ask's trigger sends (migration `c4f19a7e2d60`).
+SYNC_SUBJECT = "queue:gateway-sync"
+#: Writes one settle makes while edits keep landing; each later edit has its own ask.
+SETTLE_ROUNDS = 3
+#: A failed pass's first retry waits this long, doubling to 30 s while it keeps failing.
+FIRST_BACKOFF_SECONDS = 1.0
+
 
 def _log_pending(what: str, exc: Exception) -> None:
-    """Record a repair left for the next pass, with its cause scrubbed."""
+    """Record a change left for its retry, with its cause scrubbed."""
     logger.warning(
-        "SE key access for %s still pending: %s",
+        "gateway sync for %s still pending: %s",
         what,
         shape_scrub(f"{type(exc).__name__}: {exc}")[:300],
     )
 
 
-async def _lock_user(session: AsyncSession, user_id: str) -> None:
-    """Run one user's syncs one at a time, each seeing what the last one committed."""
-    await session.execute(
-        sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
-        {"scope": f"ge:se-key-access:{user_id}"},
-    )
-
-
-async def _accesses(
-    session: AsyncSession, user_id: str, now: datetime
-) -> tuple[list[SeKeyAccess], list[SeKeyAccess]]:
-    """This user's unreleased SE keys, as (still works, no longer works)."""
-    owner_can_sign_in = await session.scalar(
-        sa.select(can_sign_in()).where(User.user_id == user_id)
-    )
-    rows = await session.execute(
-        sa.select(SeKeyAccess, ApiKey)
-        .join(ApiKey, ApiKey.prefix == SeKeyAccess.prefix)
-        .where(SeKeyAccess.user_id == user_id, SeKeyAccess.released_at.is_(None))
-        .order_by(SeKeyAccess.prefix)
-        .execution_options(populate_existing=True)
-    )
-    live: list[SeKeyAccess] = []
-    dead: list[SeKeyAccess] = []
-    for access, key in rows:
-        works = (
-            owner_can_sign_in
-            and key.revoked_at is None
-            and (key.expires_at is None or key.expires_at > now)
-        )
-        (live if works else dead).append(access)
-    return live, dead
-
-
-async def _saved_keys(
-    session: AsyncSession, user_id: str
-) -> list[tuple[UserCredential, GatewayKeyCredential | None, SavedKeyRoute]]:
-    """Saved API keys the gateway has or should have, each with its sync row."""
-    rows = await session.execute(
-        sa.select(UserCredential, GatewayKeyCredential)
-        .outerjoin(
-            GatewayKeyCredential,
-            GatewayKeyCredential.credential_id == UserCredential.credential_id,
-        )
-        .where(
-            UserCredential.user_id == user_id,
-            UserCredential.kind == CredentialKind.API_KEY,
-            UserCredential.provider.in_(saved_key_providers()),
-            sa.or_(
-                UserCredential.revoked_at.is_(None),
-                sa.and_(
-                    GatewayKeyCredential.credential_id.is_not(None),
-                    GatewayKeyCredential.retired_at.is_(None),
-                ),
-            ),
-        )
-        .order_by(UserCredential.created_at, UserCredential.credential_id)
-        .execution_options(populate_existing=True)
-    )
-    return [
-        (credential, held, route)
-        for credential, held in rows
-        if (route := saved_key_route(credential.credential_id, credential.provider))
-        is not None
-    ]
-
-
-async def _release(
-    lifecycle: GatewayRouteLifecycle,
-    access: SeKeyAccess,
-    saved: list[tuple[UserCredential, GatewayKeyCredential | None, SavedKeyRoute]],
-    now: datetime,
-) -> None:
-    """Stop an SE key, then remove its entries, so it fails at once."""
-    if access.gateway_id in lifecycle.gateway_ids:
-        await lifecycle.revoke_gateway_key(
-            access.token_id, gateway_id=access.gateway_id
-        )
-    if access.gateway_id == lifecycle.gateway_id:
-        for _, held, route in saved:
-            if held is not None and held.synced_name is not None:
-                await lifecycle.close_saved_key(route, access.scope, held.synced_name)
-    access.released_at = now
-
-
-async def _retire(
-    lifecycle: GatewayRouteLifecycle,
-    held: GatewayKeyCredential,
-    route: SavedKeyRoute,
-    live: list[SeKeyAccess],
-    now: datetime,
-) -> None:
-    """Blank a revoked saved key first, so it stops at once, then remove its entries."""
-    await lifecycle.retire_saved_key(route)
-    if held.synced_name is not None:
-        for access in live:
-            await lifecycle.close_saved_key(route, access.scope, held.synced_name)
-    held.retired_at = now
-
-
-async def _sync_saved_key(
-    session: AsyncSession,
-    lifecycle: GatewayRouteLifecycle,
-    store: SecretStore,
-    credential: UserCredential,
-    held: GatewayKeyCredential | None,
-    route: SavedKeyRoute,
-    live: list[SeKeyAccess],
-    now: datetime,
-) -> None:
-    """Bring the gateway to this saved key's state; rows change only on success."""
-    if credential.revoked_at is not None:
-        if held is not None:
-            await _retire(lifecycle, held, route, live, now)
-        return
-    if held is None:
-        if not live:
-            return
-        held = GatewayKeyCredential(
-            credential_id=credential.credential_id,
-            gateway_id=lifecycle.gateway_id,
-            synced_fingerprint=credential.fingerprint,
-        )
-        session.add(held)
-        await session.flush()
-    first_time = held.registered_at is None
-    if (
-        first_time
-        or held.synced_fingerprint != credential.fingerprint
-        or held.gateway_id != lifecycle.gateway_id
-    ):
-        secret = await store.get(credential.secret_ref)
-        await lifecycle.hold_saved_key(route, SecretStr(secret))
-        held.synced_fingerprint = credential.fingerprint
-        held.gateway_id = lifecycle.gateway_id
-    old_name = held.synced_name if held.synced_name != credential.label else None
-    if old_name is not None:
-        for access in live:
-            await lifecycle.close_saved_key(route, access.scope, old_name)
-    new_keys = [access for access in live if access.registered_at is None]
-    for access in live if first_time or old_name is not None else new_keys:
-        await lifecycle.open_saved_key(route, access.scope, credential.label)
-    held.synced_name = credential.label
-    held.registered_at = held.registered_at or now
-
-
-async def _converge(
-    session: AsyncSession,
-    lifecycle: GatewayRouteLifecycle,
-    store: SecretStore,
-    user_id: str,
-    *,
-    byok_enabled: bool,
-) -> None:
-    """Bring the gateway to this user's state; every gateway call is safe to repeat, so
-    a failure leaves its row unfinished and the next pass does it again."""
-    await _lock_user(session, user_id)
+async def _still_works(session: AsyncSession, access: SeKeyAccess) -> bool:
+    """Whether this SE key's owner can sign in and the key is live and unexpired."""
     now = datetime.now(UTC)
-    working, dead = await _accesses(session, user_id, now)
-    saved = await _saved_keys(session, user_id)
-    for access in dead:
-        try:
-            await _release(lifecycle, access, saved, now)
-        except Exception as exc:  # noqa: BLE001 -- retried next pass; never blocks the rest
-            _log_pending(access.prefix, exc)
-    live = [row for row in working if row.gateway_id == lifecycle.gateway_id]
-    settled = byok_enabled
-    for credential, held, route in saved:
-        # With own-key routing off only cleanup runs: nothing new reaches the gateway.
-        if not byok_enabled and credential.revoked_at is None:
-            continue
-        try:
-            await _sync_saved_key(
-                session, lifecycle, store, credential, held, route, live, now
-            )
-        except Exception as exc:  # noqa: BLE001 -- retried next pass; never blocks the rest
-            settled = False
-            _log_pending(str(credential.credential_id), exc)
-    if settled:
-        for access in live:
-            access.registered_at = access.registered_at or now
-    await session.flush()
+    works = await session.scalar(
+        sa.select(sa.literal(True))
+        .select_from(ApiKey)
+        .join(User, User.user_id == ApiKey.user_id)
+        .where(
+            ApiKey.prefix == access.prefix,
+            ApiKey.revoked_at.is_(None),
+            sa.or_(ApiKey.expires_at.is_(None), ApiKey.expires_at > now),
+            can_sign_in(),
+        )
+    )
+    return bool(works)
 
 
-async def sync_saved_keys(
+async def stop_se_key(
     session: AsyncSession,
-    lifecycle: GatewayRouteLifecycle | None,
-    store: SecretStore,
-    user_id: str,
-    *,
-    byok_enabled: bool,
+    lifecycle: GatewayRouteLifecycle,
+    token_id: str,
+    gateway_id: str | None,
 ) -> None:
-    """Send a committed edit to the gateway now; a failure is left to the sweep,
-    so the request still succeeds."""
-    if lifecycle is None:
-        return
-    try:
-        await _converge(session, lifecycle, store, user_id, byok_enabled=byok_enabled)
-        await session.commit()
-    except Exception as exc:  # noqa: BLE001 -- the sweep retries; the edit is already saved
-        _log_pending(user_id, exc)
-        await session.rollback()
+    """Revoke an SE key's LiteLLM key once the key no longer works, and commit; a
+    deleted row is stopped from the token its ask carried."""
+    access = await session.scalar(
+        sa.select(SeKeyAccess)
+        .where(SeKeyAccess.token_id == token_id)
+        .execution_options(populate_existing=True)
+    )
+    if access is not None:
+        if access.released_at is not None or await _still_works(session, access):
+            return
+        gateway_id = access.gateway_id
+    if gateway_id is not None and gateway_id in lifecycle.gateway_ids:
+        await lifecycle.revoke_gateway_key(token_id, gateway_id=gateway_id)
+    if access is not None:
+        access.released_at = datetime.now(UTC)
+    await session.commit()
 
 
 async def grant_se_key(
     session: AsyncSession,
     lifecycle: GatewayRouteLifecycle | None,
-    store: SecretStore,
     *,
     prefix: str,
     user_id: str,
@@ -257,14 +118,13 @@ async def grant_se_key(
     expires_in_days: int | None,
     byok_enabled: bool,
 ) -> bool:
-    """Set up a just-issued SE key while its text exists; False leaves it API-only.
-
-    Its row commits before the sync so a saved key added meanwhile cannot miss it."""
+    """Mint a just-issued SE key's LiteLLM key while its text exists; False leaves it
+    API-only. A revoke that lands before its row commits is caught by the re-check."""
     if lifecycle is None or not byok_enabled:
         return False
     try:
         token_id = await lifecycle.mint_se_key(
-            scope=se_key_scope(key),
+            prefix=prefix,
             bearer=se_key_bearer(key),
             user_id=user_id,
             days=expires_in_days,
@@ -276,7 +136,6 @@ async def grant_se_key(
         SeKeyAccess(
             prefix=prefix,
             user_id=user_id,
-            scope=se_key_scope(key),
             gateway_id=lifecycle.gateway_id,
             token_id=token_id,
         )
@@ -288,92 +147,221 @@ async def grant_se_key(
         await session.rollback()
         await lifecycle.revoke_gateway_key(token_id, gateway_id=lifecycle.gateway_id)
         return False
-    await sync_saved_keys(session, lifecycle, store, user_id, byok_enabled=True)
+    # A revoke committing before this row found nothing to ask about; one after has
+    # its own ask. The worker does the revoke, so this request makes no second call.
+    access = await session.get(SeKeyAccess, prefix, populate_existing=True)
+    if access is not None and not await _still_works(session, access):
+        session.add(
+            GatewaySyncAsk(
+                kind="se_key", subject=token_id, gateway_id=lifecycle.gateway_id
+            )
+        )
+    await session.commit()
     return True
 
 
-def _users_to_repair(
-    gateway_id: str, now: datetime, *, byok_enabled: bool
-) -> sa.Select[tuple[str]]:
-    """Users whose SE key or saved key differs from what the gateway holds;
-    with own-key routing off, only those with something to stop."""
-    open_access = SeKeyAccess.released_at.is_(None)
-    dead = (
-        sa.select(SeKeyAccess.user_id)
-        .join(ApiKey, ApiKey.prefix == SeKeyAccess.prefix)
-        .join(User, User.user_id == SeKeyAccess.user_id)
-        .where(
-            open_access,
-            sa.or_(
-                ApiKey.revoked_at.is_not(None),
-                ApiKey.expires_at <= now,
-                ~can_sign_in(),
-            ),
+def _saved_key_state(credential: UserCredential) -> tuple[str, str, bool]:
+    """What the gateway should hold for a saved key: its name, its value's
+    fingerprint, and whether it is revoked."""
+    return credential.label, credential.fingerprint, credential.revoked_at is not None
+
+
+async def _apply(
+    lifecycle: GatewayRouteLifecycle,
+    store: SecretStore,
+    credential: UserCredential,
+    held: GatewayKeyCredential,
+) -> None:
+    """Write this saved key's current state to LiteLLM and record it on *held*."""
+    name, fingerprint, revoked = _saved_key_state(credential)
+    owner = credential.user_id
+    old = held.synced_name
+    now = datetime.now(UTC)
+    route = saved_key_route(credential.credential_id, credential.provider)
+    if revoked or route is None:
+        for stale in sorted({name} | ({old} if old is not None else set())):
+            await lifecycle.retire_saved_key(saved_key_credential_name(owner, stale))
+        held.retired_at = now
+        return
+    secret = await store.get(credential.secret_ref)
+    await lifecycle.hold_saved_key(
+        saved_key_credential_name(owner, name), route, SecretStr(secret)
+    )
+    if old is not None and old != name:
+        # A key saved since under the old name is held again on its next call.
+        await lifecycle.retire_saved_key(saved_key_credential_name(owner, old))
+    held.synced_name = name
+    held.synced_fingerprint = fingerprint
+    held.gateway_id = lifecycle.gateway_id
+    held.registered_at = held.registered_at or now
+    held.retired_at = None
+
+
+async def settle_saved_key(
+    session: AsyncSession,
+    lifecycle: GatewayRouteLifecycle,
+    store: SecretStore,
+    credential_id: UUID,
+    *,
+    byok_enabled: bool,
+) -> bool:
+    """Bring LiteLLM to this saved key's state with no lock: write it, re-read, and
+    write again while it moved; False when it kept moving, left to its newer asks."""
+    applied: tuple[str, str, bool] | None = None
+    for _ in range(SETTLE_ROUNDS):
+        credential = await session.get(
+            UserCredential, credential_id, populate_existing=True
         )
-    )
-    unfinished = sa.select(SeKeyAccess.user_id).where(
-        open_access,
-        SeKeyAccess.gateway_id == gateway_id,
-        SeKeyAccess.registered_at.is_(None),
-    )
-    has_access = sa.exists().where(
-        SeKeyAccess.user_id == UserCredential.user_id,
-        open_access,
-        SeKeyAccess.gateway_id == gateway_id,
-    )
-    is_held = GatewayKeyCredential.credential_id.is_not(None)
-    is_live = UserCredential.revoked_at.is_(None)
-    stale = sa.and_(~is_live, is_held, GatewayKeyCredential.retired_at.is_(None))
-    drifted = sa.or_(
-        sa.and_(is_live, ~is_held, has_access),
-        sa.and_(
-            is_live,
-            is_held,
-            sa.or_(
-                GatewayKeyCredential.registered_at.is_(None),
-                GatewayKeyCredential.synced_fingerprint != UserCredential.fingerprint,
-                GatewayKeyCredential.synced_name.is_distinct_from(UserCredential.label),
-            ),
-        ),
-    )
-    saved = (
-        sa.select(UserCredential.user_id)
-        .outerjoin(
-            GatewayKeyCredential,
-            GatewayKeyCredential.credential_id == UserCredential.credential_id,
+        held = await session.get(
+            GatewayKeyCredential, credential_id, populate_existing=True
         )
+        # Never used on this gateway: it never left the vault, and a first use reads it.
+        if (
+            credential is None
+            or held is None
+            or held.gateway_id != lifecycle.gateway_id
+        ):
+            return True
+        state = _saved_key_state(credential)
+        # With own-key routing off only a revoke reaches the gateway.
+        if state == applied or (not byok_enabled and not state[2]):
+            return True
+        await _apply(lifecycle, store, credential, held)
+        await session.commit()
+        applied = state
+    return False
+
+
+async def _live_saved_key(
+    session: AsyncSession, user_id: str, name: str
+) -> UserCredential | None:
+    """The owner's live saved API key named *name*, while the owner can sign in."""
+    return await session.scalar(
+        sa.select(UserCredential)
+        .join(User, User.user_id == UserCredential.user_id)
         .where(
+            UserCredential.user_id == user_id,
+            UserCredential.label == name,
             UserCredential.kind == CredentialKind.API_KEY,
             UserCredential.provider.in_(saved_key_providers()),
-            sa.or_(stale, drifted) if byok_enabled else stale,
+            UserCredential.revoked_at.is_(None),
+            can_sign_in(),
         )
     )
-    pending = (dead, unfinished, saved) if byok_enabled else (dead, saved)
-    users = sa.union(*pending).subquery()
-    return sa.select(users.c.user_id)
 
 
-async def sweep_se_key_access(
+async def hold_on_first_use(
     session: AsyncSession,
     lifecycle: GatewayRouteLifecycle,
     store: SecretStore,
     *,
-    limit: int,
-    byok_enabled: bool,
-) -> int:
-    """Repair edits that never reached the gateway and stop SE keys that no longer work.
-
-    Random, so users that keep failing cannot keep the others out of the bound."""
-    pending = await session.scalars(
-        _users_to_repair(
-            lifecycle.gateway_id, datetime.now(UTC), byok_enabled=byok_enabled
+    user_id: str,
+    name: str,
+) -> bool:
+    """Copy this saved key from the vault into LiteLLM, as a task does on first use;
+    False when the owner has no live saved key by that name."""
+    credential = await _live_saved_key(session, user_id, name)
+    if credential is None:
+        await session.commit()
+        return False
+    # The row commits first, so an edit committing from here on asks the worker too.
+    await session.execute(
+        insert(GatewayKeyCredential)
+        .values(
+            credential_id=credential.credential_id,
+            gateway_id=lifecycle.gateway_id,
+            synced_fingerprint=credential.fingerprint,
         )
-        .order_by(sa.func.random())
-        .limit(limit)
+        .on_conflict_do_update(
+            index_elements=[GatewayKeyCredential.credential_id],
+            set_={"gateway_id": lifecycle.gateway_id},
+        )
     )
-    users = list(pending)
-    for user_id in users:
-        await sync_saved_keys(
-            session, lifecycle, store, user_id, byok_enabled=byok_enabled
-        )
-    return len(users)
+    await session.commit()
+    await settle_saved_key(
+        session, lifecycle, store, credential.credential_id, byok_enabled=True
+    )
+    return True
+
+
+async def drain_sync_asks(
+    sessions: async_sessionmaker[AsyncSession],
+    lifecycle: GatewayRouteLifecycle,
+    store: SecretStore,
+    *,
+    byok_enabled: bool,
+) -> tuple[bool, bool]:
+    """Settle every asked subject once, deleting the asks read before it; returns
+    whether any was asked and whether one failed, whose asks stay for the retry."""
+    async with sessions() as session:
+        asked = (
+            await session.execute(
+                sa.select(
+                    GatewaySyncAsk.kind,
+                    GatewaySyncAsk.subject,
+                    sa.func.max(GatewaySyncAsk.gateway_id),
+                    sa.func.array_agg(GatewaySyncAsk.ask_id),
+                ).group_by(GatewaySyncAsk.kind, GatewaySyncAsk.subject)
+            )
+        ).all()
+    failed = False
+    for kind, subject, gateway_id, ask_ids in asked:
+        try:
+            async with sessions() as session:
+                if kind == "saved_key":
+                    await settle_saved_key(
+                        session,
+                        lifecycle,
+                        store,
+                        UUID(subject),
+                        byok_enabled=byok_enabled,
+                    )
+                else:
+                    await stop_se_key(session, lifecycle, subject, gateway_id)
+                await session.execute(
+                    sa.delete(GatewaySyncAsk).where(
+                        GatewaySyncAsk.ask_id
+                        == sa.any_(sa.literal(ask_ids, sa.ARRAY(sa.BigInteger)))
+                    )
+                )
+                await session.commit()
+        except Exception as exc:  # noqa: BLE001 -- one subject must not hold up the rest
+            _log_pending(f"{kind} {subject}", exc)
+            failed = True
+    return bool(asked), failed
+
+
+async def run_gateway_sync(
+    sessions: async_sessionmaker[AsyncSession],
+    lifecycle: GatewayRouteLifecycle,
+    store: SecretStore,
+    stop: asyncio.Event,
+    *,
+    byok_enabled: bool,
+) -> None:
+    """Serve each ask as it commits; asks outstanding at start or after a reconnect
+    are drained with no new event, and a failure backs off before its retry."""
+    backoff = FIRST_BACKOFF_SECONDS
+    with worker_wakes.subscription([SYNC_SUBJECT]) as changed:
+        while not stop.is_set():
+            changed.clear()
+            rest = None
+            if worker_wakes.available:
+                try:
+                    worked, failed = await drain_sync_asks(
+                        sessions, lifecycle, store, byok_enabled=byok_enabled
+                    )
+                    if failed:
+                        rest, backoff = backoff, min(30.0, backoff * 2)
+                    else:
+                        backoff = FIRST_BACKOFF_SECONDS
+                        if worked:
+                            continue
+                except Exception as exc:  # noqa: BLE001 -- retry a failed database operation
+                    _log_pending("the queue", exc)
+                    rest, backoff = backoff, min(30.0, backoff * 2)
+            if rest is None:
+                await wait_for_change(changed, stop, None)
+            else:
+                with suppress(TimeoutError):
+                    await asyncio.wait_for(stop.wait(), rest)

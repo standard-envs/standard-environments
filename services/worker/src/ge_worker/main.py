@@ -296,6 +296,7 @@ async def serve(settings: WorkerSettings) -> None:
     from ge_api.services.display_preparation import run_display_preparation
     from ge_api.services.run_group_summaries import run_group_summaries
     from ge_api.services.score_projection import project_queued
+    from ge_api.services.se_key_access import run_gateway_sync
     from ge_api.services.trace_metrics import refresh_stale_metrics
     from ge_api.services.trial_records import refresh_stale_records
 
@@ -337,6 +338,20 @@ async def serve(settings: WorkerSettings) -> None:
             summaries = (
                 asyncio.create_task(run_group_summaries(sessionmaker, stop))
                 if "control" in queues
+                else None
+            )
+            # Saved-key edits and SE key stops reach the gateway from their own asks.
+            gateway_sync = (
+                asyncio.create_task(
+                    run_gateway_sync(
+                        sessionmaker,
+                        services.gateway_route_lifecycle,
+                        services.secrets,
+                        stop,
+                        byok_enabled=services.settings.cheaperinference_byok_enabled,
+                    )
+                )
+                if "control" in queues and services.gateway_route_lifecycle is not None
                 else None
             )
             listings = (
@@ -423,6 +438,7 @@ async def serve(settings: WorkerSettings) -> None:
                     ("display preparation", preparation),
                     ("cli listing", listings),
                     ("run group summary", summaries),
+                    ("gateway sync", gateway_sync),
                 )
                 if task is not None
             }

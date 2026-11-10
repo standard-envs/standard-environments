@@ -130,7 +130,7 @@ from ge_api.services.plugin_runs import (
     save_settings,
 )
 from ge_api.services.profile import read_profile, save_profile
-from ge_api.services.se_key_access import grant_se_key, sync_saved_keys
+from ge_api.services.se_key_access import grant_se_key
 from ge_api.services.user_cli_models import request_relisting
 from ge_core.adapters.factory import Services
 from ge_core.gcp_batch.objects import NamedObjectMissing
@@ -442,19 +442,6 @@ def _read(
     )
 
 
-async def _sync_saved_keys(
-    session: AsyncSession, services: CoreServices, user_id: str
-) -> None:
-    """Send this user's committed saved-key or SE-key edit to the gateway now."""
-    await sync_saved_keys(
-        session,
-        services.gateway_route_lifecycle,
-        services.secrets,
-        user_id,
-        byok_enabled=services.settings.cheaperinference_byok_enabled,
-    )
-
-
 def _usage(report: CredentialUsageReport) -> CredentialUsageRead:
     """The wire form of one allowance. The report has no secret to copy."""
     read = report.read
@@ -643,11 +630,7 @@ async def create_user_credential(
             salt=salt,
             expires_at=body.expires_at,
         )
-    # Built first: a failed sync rolls the session back and expires this row.
-    read = _read(credential)
-    await session.commit()
-    await _sync_saved_keys(session, services, principal.user_id)
-    return read
+    return _read(credential)
 
 
 @router.put(
@@ -866,8 +849,6 @@ async def update_user_credential(
                 user_id=principal.user_id,
                 label=body.label,
             )
-    # Built first: a failed sync rolls the session back and expires this row.
-    read = _read(credential)
     # As the endpoint edit does: commit, then destroy the blob nothing points at.
     await session.commit()
     if replaced is not None:
@@ -875,8 +856,7 @@ async def update_user_credential(
             await services.secrets.delete(replaced)
         except Exception:
             logger.exception("credential edit: cleanup pending for %s", replaced)
-    await _sync_saved_keys(session, services, principal.user_id)
-    return read
+    return _read(credential)
 
 
 @router.delete(
@@ -915,11 +895,7 @@ async def delete_user_credential(
                 "not imply access to it"
             ),
         ) from exc
-    # Committed first, so the gateway is never ahead of a revoke that rolled back.
-    read = _read(credential)
-    await session.commit()
-    await _sync_saved_keys(session, services, principal.user_id)
-    return read
+    return _read(credential)
 
 
 @router.post(
@@ -1030,7 +1006,6 @@ async def create_api_key(
         reaches_models=await grant_se_key(
             session,
             services.gateway_route_lifecycle,
-            services.secrets,
             prefix=prefix,
             user_id=principal.user_id,
             key=key,
@@ -1048,7 +1023,7 @@ async def create_api_key(
     summary="Revoke one of your API keys",
 )
 async def delete_api_key(
-    principal: SessionUser, session: DbSession, services: CoreServices, prefix: str
+    principal: SessionUser, session: DbSession, prefix: str
 ) -> None:
     """404 for a key that is not the caller's or is already revoked."""
     if not await revoke_own_key(session, principal.user_id, prefix):
@@ -1056,7 +1031,6 @@ async def delete_api_key(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"no live key {prefix!r}"
         )
     await session.commit()  # before 204, for the same reason as create
-    await _sync_saved_keys(session, services, principal.user_id)
 
 
 def _own_profile(row: User | None) -> ProfileRead:

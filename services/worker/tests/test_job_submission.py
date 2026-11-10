@@ -4493,49 +4493,6 @@ async def test_route_sweep_leaves_another_deployments_route_alone(
     assert job.gateway_route.released_at is None
 
 
-async def test_a_broken_se_key_sweep_never_holds_back_a_route_release(
-    session, users, ingested_task, bundle_storage, tmp_path, monkeypatch
-) -> None:
-    """A fault in the SE key repair still lets an ended job's key be released."""
-
-    async def broken(*_args, **_kwargs) -> int:
-        """Fail as a bad query in the repair pass would."""
-        raise RuntimeError("se key sweep is broken")
-
-    monkeypatch.setattr("ge_worker.service.sweep_se_key_access", broken)
-    lifecycle = RecordingGatewayRoutes()
-    service = make_service(
-        session,
-        FakeRunner(),
-        data_dir=tmp_path / "se-key-sweep-data",
-        storage=bundle_storage,
-        gateway_route_lifecycle=lifecycle,
-    )
-    job = await submit_task_job(
-        session,
-        ingested_task,
-        meter=service._services.meter,
-        model_catalogs=[],
-        agents=["nop"],
-        submitted_by="dev-contributor",
-        estimated_usd=0.0,
-    )
-    job.status = RunStatus.FAILED
-    job.gateway_route = JobGatewayRoute(
-        gateway_id=lifecycle.gateway_id,
-        key_alias=f"ge-job-{job.job_id}",
-        model="openrouter/openai/gpt-4.1",
-        token_id="se-sweep-token-id",
-        secret_ref="vault:opaque-run-key",
-    )
-    await session.commit()
-
-    with pytest.raises(RuntimeError, match="se key sweep is broken"):
-        await service.sweep_gateway_routes()
-
-    assert len(lifecycle.released) == 1
-
-
 async def test_failed_terminal_revoke_is_retained_for_the_next_worker_tick(
     session, users, ingested_task, bundle_storage, tmp_path, monkeypatch
 ) -> None:
