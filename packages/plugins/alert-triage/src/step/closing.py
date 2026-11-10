@@ -39,7 +39,7 @@ def label_email(ctx: StepContext, message_id: str, label: str) -> None:
         gmail.label(message_id, label)
 
 
-def after(ctx: StepContext, outcome: StepOutcome) -> dict[str, str | None]:
+def after(ctx: StepContext, outcome: StepOutcome) -> dict[str, str | bool | None]:
     """Settle the run from what the roles reported, tell Slack and label the email, and return
     what the log keeps. A crash still labels and tells Slack, then fails the run so it shows."""
     settings = load_settings()
