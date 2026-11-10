@@ -1009,6 +1009,9 @@ class LocalHarborRunner:
                 key=spec.gateway_runtime.key, base_url=spec.gateway_runtime.base_url
             )
         if spec.judge_gateway_runtime is not None:
+            # Uncapped like every route key (review, PR 1703): a cap needs a measured
+            # reason and the owner's yes. This key is per job and model, revoked when
+            # the job ends; before it, an OpenRouter-key judge put the raw key here.
             if spec.judge_credential is not None:
                 raise UnsafeModelRoute(
                     "a judge spending a saved key on the gateway must not carry it"

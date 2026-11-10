@@ -377,6 +377,9 @@ _RUN_ONLY = frozenset({ModelSurface.RUN})
 
 def own_key_judge_row(selector: str) -> ModelProvider | None:
     """The row an ``openai/byok/<prefix>/<model>`` judge route spends a key of."""
+    # The model is not matched to the row's `admits` (review, PR 1703): the picker
+    # builds it from that key's live listing, and a hand-built one the provider does
+    # not serve fails there, on the caller's own key, without a new refusal here.
     if not is_own_key_judge_route(selector):
         return None
     for row in MODEL_PROVIDERS.values():

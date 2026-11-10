@@ -94,7 +94,7 @@ export function credentialsForJudge(
   return credentials.filter(
     (credential) =>
       credential.provider === source?.credentialProvider &&
-      (kinds.length === 0 || kinds.includes(credential.kind)),
+      kinds.includes(credential.kind),
   );
 }
 

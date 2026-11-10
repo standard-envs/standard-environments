@@ -93,6 +93,20 @@ describe("a judge on a saved API key", () => {
     expect(credentialsForJudge([apiKey, signIn], anthropic)).toEqual([apiKey]);
     expect(credentialsForJudge([apiKey, signIn], claudeCode)).toEqual([apiKey, signIn]);
   });
+
+  it("lists nothing for a row that takes no credential", () => {
+    // A self-hosted judge grades on the gateway; a stored endpoint key would be refused.
+    const endpointKey = { id: "c", provider: "self_hosted", kind: "api_key" } as Credential;
+    const selfHosted: JudgeSourceCatalog = {
+      ...agy,
+      id: "self-hosted",
+      credentialProvider: "self_hosted",
+      credentialRequired: false,
+      credentialKinds: [],
+    };
+
+    expect(credentialsForJudge([endpointKey], selfHosted)).toEqual([]);
+  });
 });
 
 describe("judgePickFromEnvironment", () => {
