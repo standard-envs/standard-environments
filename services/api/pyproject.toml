@@ -39,6 +39,7 @@ dependencies = [
     # Analyze board statistics (bootstrap, rank tests, Rasch fit), computed when a
     # run's scores change and stored, so the page itself calculates nothing.
     "numpy==2.5.3",
+    "tantivy==0.27.0",
     "scipy==1.18.1",
 ]
 

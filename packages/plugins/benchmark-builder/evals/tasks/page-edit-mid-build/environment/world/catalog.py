@@ -25,6 +25,19 @@ from uuid import NAMESPACE_URL, UUID, uuid5
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import best_match
 
+#: The app's index order (`CatalogIndex._in_order`), so a page here is the page there.
+_ORDER_MIX = 0x9E3779B97F4A7C15
+_ORDER_MASK = 2**64 - 1
+
+
+def _index_rank(task_id: str, seed: str) -> int:
+    """Where *task_id* falls in a text search's order for *seed*."""
+    rank = int.from_bytes(hashlib.blake2b(UUID(task_id).bytes, digest_size=8).digest(), "big")
+    salt = int.from_bytes(hashlib.sha256(seed.encode()).digest()[:8], "big")
+    mixed = ((rank ^ salt) * _ORDER_MIX) & _ORDER_MASK
+    return mixed ^ (mixed >> 29)
+
+
 #: A list's life, as `BuilderTools` names it.
 SHOWN_STATUS = "proposed"
 BUILDING_STATUS = "building"
@@ -169,24 +182,26 @@ class World:
         labels = {term["label"]: term["key"] for term in terms}
         return {labels.get(value, value) for value in values}
 
-    def _labelled(self, q: str) -> set[str]:
-        """The `axis/key` of every term whose label holds *q*."""
-        needle = q.casefold()
+    def _labelled(self, words: tuple[str, ...]) -> dict[str, set[str]]:
+        """For each word, the `axis/key` of every term whose label holds it."""
         return {
-            f"{row['axis']}/{term['key']}"
-            for row in self.vocabulary["axes"]
-            for term in row["terms"]
-            if needle in term["label"].casefold()
+            word: {
+                f"{row['axis']}/{term['key']}"
+                for row in self.vocabulary["axes"]
+                for term in row["terms"]
+                if word in term["label"].casefold()
+            }
+            for word in words
         }
 
-    def _text_match(self, q: str, labelled: set[str], row: sqlite3.Row) -> bool:
-        """`task_text_match`: the text columns, then an assignment to a matching label."""
-        return q.casefold() in row["haystack"] or bool(labelled & set(json.loads(row["assigned"])))
+    def _holds_word(self, word: str, labelled: dict[str, set[str]], row: sqlite3.Row) -> bool:
+        """The word in the text columns, or an assignment to a label holding it."""
+        return word in row["haystack"] or bool(labelled[word] & set(json.loads(row["assigned"])))
 
     def _matches(self, args: dict[str, Any]) -> dict[str, str]:
         """Each match once, under the first of its asked benchmarks by name."""
-        q = args.get("q", "")
-        labelled = self._labelled(q) if q else set()
+        words = tuple(args.get("q", "").casefold().split())
+        labelled = self._labelled(words)
         axes = {
             axis: self._keys(axis, args[name])
             for axis, name in (
@@ -211,7 +226,7 @@ class World:
                 and all(limits[name] is not None and limits[name] <= bound for name, bound in bounds.items())
                 and (not args.get("no_required_keys") or row["no_required_keys"])
                 and (args.get("include_not_runnable") or row["admitted"])
-                and (not q or self._text_match(q, labelled, row))
+                and all(self._holds_word(word, labelled, row) for word in words)
                 and all(row["search_text"] is not None and p.search(row["search_text"]) for p in patterns)
             ):
                 found[row["task_id"]] = names[0]
@@ -235,7 +250,10 @@ class World:
         offset = args.get("offset", 0)
         seed = args.get("seed", self.config["session_id"])
         salt = hashlib.sha256(seed.encode()).hexdigest()
-        order = sorted(hits, key=lambda task: hashlib.md5(f"{task}{salt}".encode()).hexdigest())
+        if args.get("q", "").split():
+            order = sorted(hits, key=lambda task: _index_rank(task, seed))
+        else:
+            order = sorted(hits, key=lambda task: hashlib.md5(f"{task}{salt}".encode()).hexdigest())
         return order[offset : offset + self.constants["page_size"]], {
             "total": len(hits),
             "by_benchmark": dict(Counter(hits.values())),
@@ -272,14 +290,14 @@ class World:
     def search_benchmarks(self, args: dict[str, Any]) -> dict[str, Any]:
         """Benchmarks in the listing's order, with how many members match."""
         offset = args.get("offset", 0)
-        q = args.get("q", "")
+        words = tuple(args.get("q", "").casefold().split())
         domains = self._keys("domain", args.get("domains", ()))
         capabilities = self._keys("capability", args.get("capabilities", ()))
-        filtered = bool(q or domains or capabilities)
-        needle = q.casefold()
+        filtered = bool(words or domains or capabilities)
         rows = list(self.db.execute("select * from benchmarks order by rank"))
-        by_metadata = {row["name"] for row in rows if q and needle in row["haystack"]}
-        labelled = self._labelled(q) if q else set()
+        described = {row["name"]: row["haystack"] for row in rows}
+        by_metadata = {row["name"] for row in rows if words and all(word in row["haystack"] for word in words)}
+        labelled = self._labelled(words)
         counts: Counter[str] = Counter()
         for task in self.db.execute("select * from tasks") if filtered else ():
             terms = json.loads(task["terms"])
@@ -287,11 +305,13 @@ class World:
                 continue
             if capabilities and not capabilities & set(terms.get("capability", ())):
                 continue
-            text = not q or self._text_match(q, labelled, task)
-            for name in json.loads(task["benchmarks"]):
-                if text or name in by_metadata:
-                    counts[name] += 1
-        only_text = q and not (domains or capabilities)
+            names = json.loads(task["benchmarks"])
+            if all(
+                self._holds_word(word, labelled, task) or any(word in described[name] for name in names)
+                for word in words
+            ):
+                counts.update(names)
+        only_text = words and not (domains or capabilities)
         kept = [
             row for row in rows if not filtered or counts[row["name"]] or (only_text and row["name"] in by_metadata)
         ]

@@ -441,17 +441,17 @@ classification is applied.
 
 `GET /datasets` accepts `q`, repeated `domain`, repeated `capability`, the
 deprecated `category` alias, and `search_tasks=false`.
-Keyword search is a case-insensitive literal substring of benchmark name,
-organization, or description. Opting into task search additionally examines
+Each word of a keyword search must be a case-insensitive literal substring of the
+benchmark name, organization, or description. Opting into task search additionally examines
 member-task name, title, summary, domain, category, and tags. It never fetches
 bundle contents or instructions. Domain and category are exact matches and must
 hold on the same visible, publication-pinned task. A task keyword match must
 hold on that same task; a benchmark metadata match qualifies its taxonomy-matching
-tasks without requiring them to repeat the keyword. The benchmark builder's catalog
-search uses the same conditions: `taxonomy_match`, and `task_text_set`, which is
-`task_text_match` as a set (`okf/architectures/benchmark-builder.md`). The builder's benchmark
-search also sets `search_metadata`, which adds a match in a generated metadata value through
-`metadata_text_set`. `GET /datasets` never sets it, so listing results do not include those matches.
+tasks without requiring them to repeat the keyword. A keyword search reads the catalog search
+index (`okf/architectures/catalog-search-index.md`), where several words must all appear and each may
+sit in a different field. The builder's benchmark search also sets `search_metadata`, which adds a
+match in a generated metadata value (`okf/architectures/benchmark-builder.md`). `GET /datasets` never
+sets it, so listing results do not include those matches.
 
 Published task inspection uses the same immutable bundle identity pinned by the
 catalog. The tree request reads the layer manifest; a file click then retrieves

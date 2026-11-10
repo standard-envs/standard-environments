@@ -713,7 +713,10 @@ credential and registered evidence/proposal tools. The parent retries a server e
 four times, and an API that is away (no connection, or a gateway's 502, 503 or 504 that
 is not the API's own JSON) for the session's `idle_seconds`, so a deploy's API restart,
 measured at 49 seconds, leaves live runtimes running. An API that stays away longer fails
-the session; the next message restarts it from its last checkpoint. Shell, browser and web search
+the session; the next message restarts it from its last checkpoint. A tool call the API took too
+long to answer is the exception: the parent tells the model it timed out and never sends it again,
+because a call that stalled once would stall again and pile up. When the parent stops listening, the
+tool route cancels the call and any query it is running, and answers 499. Shell, browser and web search
 tools are disabled by the pinned session command. Evidence text remains untrusted
 model input.
 

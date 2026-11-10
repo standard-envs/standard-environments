@@ -20,10 +20,21 @@ from ge_api.db.tables import CanonicalDatasetPublication as Publication
 from ge_api.db.tables import CanonicalDatasetTask as Membership
 from ge_api.db.tables import Task, TaskMetadataDocument, TaskTaxonomyAssignment
 from ge_api.schemas import RunReadinessRead
+from ge_api.services.catalog_search import (
+    ADMITTED,
+    CURRENT,
+    NO_KEYS,
+    PUBLISHED,
+    CatalogQuery,
+    SearchScope,
+    facet_term,
+    page_of_matches,
+    split_words,
+)
 from ge_api.services.dataset_filters import (
+    BENCHMARK_FACET,
     current_publication_ids,
-    metadata_text_set,
-    task_text_set,
+    taxonomy_facet_terms,
     taxonomy_match,
 )
 from ge_api.services.run_admission import admitted_by_columns, run_readiness
@@ -156,6 +167,32 @@ def pattern_match_set(patterns: Sequence[str]) -> sa.Select[tuple[UUID]]:
     )
 
 
+def _index_query(filters: CatalogFilters) -> CatalogQuery:
+    """*filters* as one index lookup, the same conditions `_members` applies."""
+    axes = (
+        (TaxonomyAxis.DOMAIN, filters.domains),
+        (TaxonomyAxis.CAPABILITY, filters.capabilities),
+        (TaxonomyAxis.ENVIRONMENT, filters.environments),
+    )
+    required = (
+        (True, CURRENT),
+        (True, PUBLISHED),
+        (filters.no_required_keys, NO_KEYS),
+        (not filters.include_not_runnable, ADMITTED),
+    )
+    named = tuple(facet_term(BENCHMARK_FACET, name) for name in filters.benchmarks)
+    return CatalogQuery(
+        split_words(filters.q),
+        SearchScope.BUILDER_TASKS,
+        (
+            *((term,) for held, term in required if held),
+            *(taxonomy_facet_terms(axis, values) for axis, values in axes if values),
+            *((named,) if named else ()),
+        ),
+        filters.limits,
+    )
+
+
 def _members(filters: CatalogFilters) -> sa.Select[tuple[UUID, str]]:
     """Each match once, under the first of its current benchmarks by name."""
     conditions = list(public_catalog_task())
@@ -169,15 +206,6 @@ def _members(filters: CatalogFilters) -> sa.Select[tuple[UUID, str]]:
         )
     if filters.benchmarks:
         conditions.append(Publication.name.in_(filters.benchmarks))
-    if filters.q:
-        conditions.append(
-            sa.or_(
-                Task.task_id.in_(
-                    task_text_set(filters.q).where(*public_catalog_task())
-                ),
-                Task.task_id.in_(metadata_text_set(filters.q)),
-            )
-        )
     if filters.patterns:
         conditions.append(Task.task_id.in_(pattern_match_set(filters.patterns)))
     conditions.extend(
@@ -425,8 +453,20 @@ async def search_catalog(
     offset: int,
 ) -> CatalogPage:
     """A page in the order *seed* gives, so one page is a fair sample of its matches."""
-    by_benchmark, picked = await _hits(session, filters, seed, limit, offset)
-    found = await session.scalars(sa.select(Task).where(Task.task_id.in_(picked)))
+    if split_words(filters.q):
+        by_benchmark, picked = await page_of_matches(
+            _index_query(filters),
+            filters.benchmarks,
+            seed=seed,
+            limit=limit,
+            offset=offset,
+        )
+    else:
+        by_benchmark, picked = await _hits(session, filters, seed, limit, offset)
+    # The index can be behind: a task made private since it was built stops here.
+    found = await session.scalars(
+        sa.select(Task).where(Task.task_id.in_(picked), *public_catalog_task())
+    )
     read = {task.task_id: task for task in found}
     tasks = [read[task_id] for task_id in picked if task_id in read]
     graded = await task_graded_counts(session, None, tasks)

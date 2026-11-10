@@ -115,6 +115,16 @@ from ge_api.services.capabilities import (
     schedule_live_report,
     static_capabilities,
 )
+from ge_api.services.catalog_search import (
+    CHANGED_CHANNEL as CATALOG_SEARCH_CHANGED_CHANNEL,
+)
+from ge_api.services.catalog_search import (
+    READY_CHANNEL as CATALOG_SEARCH_READY_CHANNEL,
+)
+from ge_api.services.catalog_search import (
+    CatalogSearchHolder,
+    set_catalog_search,
+)
 from ge_api.services.cli_evidence_storage import build_private_evidence_storage
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.live_changes import LIVE_CHANNEL, live_wakes
@@ -256,6 +266,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     warm_tasks = []
     live_tasks = []
     site_counts: SiteCountsPublisher | None = None
+    catalog_search: CatalogSearchHolder | None = None
     listener = None
     cpu_line = start_cpu_line()
     try:
@@ -280,6 +291,15 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         site_counts = SiteCountsPublisher(
             app.state.sessionmaker, landing_kv(api_settings)
         )
+        catalog_search = CatalogSearchHolder(
+            app.state.sessionmaker,
+            app.state.services.storage,
+            core_settings.data_dir / "catalog-search",
+            TemporalDatasetWorkflowClient(
+                core_settings.job_temporal
+            ).start_catalog_search_build,
+        )
+        set_catalog_search(catalog_search)
         listener = TaskShareAuthorizationListener(
             api_settings.required_database_url(),
             cloud_sql_instance=api_settings.cloud_sql_instance,
@@ -288,10 +308,17 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 TASK_QA_EVENT_CHANNEL: task_qa_wakes.receive,
                 COMMAND_CHANNEL: command_wakes.receive,
                 SITE_COUNTS_CHANNEL: site_counts.receive,
+                CATALOG_SEARCH_CHANGED_CHANNEL: catalog_search.receive_changed,
+                CATALOG_SEARCH_READY_CHANNEL: catalog_search.receive_ready,
                 LIVE_CHANNEL: _receive_live_change,
                 QUEUE_CHANNEL: worker_wakes.receive,
             },
-            on_reconnect=(live_wakes.resync, command_wakes.resync, worker_wakes.resync),
+            on_reconnect=(
+                live_wakes.resync,
+                command_wakes.resync,
+                worker_wakes.resync,
+                catalog_search.resync,
+            ),
             on_disconnect=(command_wakes.resync, worker_wakes.disconnect),
         )
         app.state.trial_stream_authorization_listener = listener
@@ -301,6 +328,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         # Review (PR 1415): a notice sent while LISTEN reconnects is lost. Accepted:
         # the count may lag until the next catalog change or API start (every deploy).
         site_counts.start()
+        await catalog_search.start()
 
         set_dispatcher_waker(
             TemporalDatasetWorkflowClient(core_settings.job_temporal).wake_dispatcher
@@ -347,6 +375,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         finally:
             if site_counts is not None:
                 await site_counts.close()
+            set_catalog_search(None)
+            if catalog_search is not None:
+                await catalog_search.close()
             try:
                 first_error: Exception | None = None
                 storages = (

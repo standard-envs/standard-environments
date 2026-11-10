@@ -45,6 +45,7 @@ from ge_api.services.dataset_filters import (
     PublicationFilters,
     matching_members,
     publication_conditions,
+    with_text_counts,
 )
 from ge_api.services.run_visibility import (
     HARBOR_RUN_KIND,
@@ -119,7 +120,7 @@ async def list_publications(
     filters: PublicationFilters | None = None,
 ) -> PublicationListing:
     """Current named publications ordered by scored runs, upstream date, and name."""
-    filters = filters or PublicationFilters()
+    filters = await with_text_counts(filters or PublicationFilters())
     run_counts = _publication_run_counts(principal)
     scored_run_count = sa.func.coalesce(run_counts.c.run_count, 0).label(
         "scored_run_count"
@@ -161,8 +162,8 @@ async def list_publications(
             publication.dataset_id: (publication, dataset)
             for publication, dataset in page_rows.all()
         }
-    matching_counts: dict[UUID, int] = {}
-    if page_ids and filters.filters_tasks:
+    matching_counts: dict[UUID, int] = dict(filters.text_counts or {})
+    if page_ids and filters.filters_tasks and filters.text_counts is None:
         members = (
             matching_members(principal, filters)
             .join(

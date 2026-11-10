@@ -1,11 +1,11 @@
 """Shared publication and membership predicates for benchmark discovery."""
 
-import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from uuid import UUID
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import InstrumentedAttribute
 
 from ge_api.db.tables import CanonicalDatasetPublication as Publication
@@ -13,8 +13,16 @@ from ge_api.db.tables import CanonicalDatasetTask as Membership
 from ge_api.db.tables import (
     Dataset,
     Task,
-    TaskMetadataDocument,
     TaskTaxonomyAssignment,
+)
+from ge_api.services.catalog_search import (
+    PUBLISHED,
+    CatalogQuery,
+    SearchScope,
+    dataset_counts,
+    facet_term,
+    matching_task_ids,
+    split_words,
 )
 from ge_api.services.visibility import visible_to
 from ge_core.ports.identity import Principal
@@ -29,10 +37,18 @@ class PublicationFilters:
     search_tasks: bool = False
     #: Also match *q* in generated metadata; only the builder's search asks for it.
     search_metadata: bool = False
+    #: What the index found for *q*, per benchmark, for the benchmark list.
+    text_counts: Mapping[UUID, int] | None = field(default=None, compare=False)
+    #: What the index found for *q*, per task, for a query that joins members.
+    text_task_ids: list[UUID] | None = field(default=None, compare=False)
 
     @property
     def filters_tasks(self) -> bool:
         return bool(self.domains or self.capabilities or (self.q and self.search_tasks))
+
+
+#: The facet kind that names a benchmark in the search index.
+BENCHMARK_FACET = "benchmark"
 
 
 def _assigned_tasks(axis: str, keys: tuple[str, ...]) -> sa.Select[tuple[UUID]]:
@@ -112,92 +128,67 @@ def taxonomy_match(
     )
 
 
-def _labelled_terms(q: str) -> list[tuple[str, str]]:
-    """The terms whose label holds *q*, read once for a search and not once per task."""
-    needle = q.casefold()
-    return [
-        (term.axis.value, term.key)
-        for term in TAXONOMY_REGISTRY.terms
-        if needle in term.label.casefold()
-    ]
+def taxonomy_facet_terms(
+    axis: TaxonomyAxis, values: tuple[str, ...]
+) -> tuple[str, ...]:
+    """The index terms for *values* on *axis*, each spelling `taxonomy_match` takes."""
+    keys = controlled_filter_keys(axis, values)
+    spellings = _legacy_values(axis, keys) if axis in LEGACY_COLUMNS else keys
+    return tuple(facet_term(axis.value, spelling) for spelling in spellings)
 
 
-def _text_columns(q: str) -> list[sa.ColumnElement[bool]]:
-    """One condition per text column of a task that may hold *q*."""
-    return [
-        column.icontains(q, autoescape=True)
-        for column in (
-            Task.name,
-            Task.title,
-            Task.summary,
-            Task.domain,
-            Task.category,
-            sa.func.array_to_string(Task.tags, " "),
-        )
-    ]
-
-
-def _assigned_one_of(terms: list[tuple[str, str]]) -> sa.ColumnElement[bool]:
-    """An assignment, in the current taxonomy, to one of *terms*."""
-    pair = sa.tuple_(TaskTaxonomyAssignment.axis, TaskTaxonomyAssignment.term_key)
-    return sa.and_(
-        TaskTaxonomyAssignment.taxonomy_version == TAXONOMY_REGISTRY.version,
-        pair.in_(terms),
+def _text_query(filters: PublicationFilters, *, with_taxonomy: bool) -> CatalogQuery:
+    """*filters*' text as one index lookup, in the scope its path reads."""
+    axes = (
+        (TaxonomyAxis.DOMAIN, filters.domains),
+        (TaxonomyAxis.CAPABILITY, filters.capabilities),
     )
-
-
-def task_text_match(q: str) -> sa.ColumnElement[bool]:
-    """A task whose name, title, summary, labels or tags hold *q*, as a per-row check
-    that may sit under an OR; an `IN` there risks a scan of the whole set per row."""
-    matches = _text_columns(q)
-    terms = _labelled_terms(q)
-    if terms:
-        matches.append(
-            sa.select(TaskTaxonomyAssignment.task_id)
-            .where(
-                TaskTaxonomyAssignment.task_id == Task.task_id, _assigned_one_of(terms)
-            )
-            .correlate(Task)
-            .exists()
-        )
-    return sa.or_(*matches)
-
-
-def task_text_set(q: str) -> sa.Select[tuple[UUID]]:
-    """The tasks `task_text_match` holds for, as a set a whole-catalog scan can join."""
-    query = sa.select(Task.task_id).correlate(None)
-    matches = _text_columns(q)
-    terms = _labelled_terms(q)
-    if terms:
-        query = query.outerjoin(
-            TaskTaxonomyAssignment,
-            sa.and_(
-                TaskTaxonomyAssignment.task_id == Task.task_id, _assigned_one_of(terms)
+    return CatalogQuery(
+        split_words(filters.q),
+        SearchScope.BUILDER_BENCHMARKS
+        if filters.search_metadata
+        else SearchScope.BENCHMARKS_PAGE,
+        (
+            (PUBLISHED,),
+            *(
+                taxonomy_facet_terms(axis, values)
+                for axis, values in axes
+                if with_taxonomy and values
             ),
-        )
-        matches.append(TaskTaxonomyAssignment.task_id.is_not(None))
-    return query.where(sa.or_(*matches))
-
-
-def metadata_text_set(q: str) -> sa.Select[tuple[UUID]]:
-    """Tasks whose generated metadata holds *q* in a field's value. A line's name does
-    not count, or a search for `software` would be every document."""
-    literal = re.sub(r"(\W)", r"\\\1", q)
-    # The bare word is what the trigram index narrows by: the field pattern alone had it
-    # return 163,078 of 163,465 production documents to recheck.
-    return sa.select(TaskMetadataDocument.task_id).where(
-        TaskMetadataDocument.search_text.regexp_match(literal, flags="i"),
-        TaskMetadataDocument.search_text.regexp_match(
-            f"(?n)^[a-z_]+: .*{literal}", flags="i"
         ),
     )
 
 
+async def with_text_counts(filters: PublicationFilters) -> PublicationFilters:
+    """*filters* with the index's per-benchmark counts, when it searches tasks."""
+    # Review: a private member is not in the index, so it does not count here.
+    # Production has none: 0 of 170,969 benchmark members are non-public (2026-11-09).
+    if not (filters.q and filters.search_tasks):
+        return filters
+    counts = await dataset_counts(_text_query(filters, with_taxonomy=True))
+    return replace(filters, text_counts=counts)
+
+
+async def with_text_task_ids(filters: PublicationFilters) -> PublicationFilters:
+    """*filters* with the tasks the index found; taxonomy stays in the member query."""
+    if not (filters.q and filters.search_tasks):
+        return filters
+    found = await matching_task_ids(_text_query(filters, with_taxonomy=False))
+    return replace(filters, text_task_ids=found)
+
+
 def metadata_match(filters: PublicationFilters) -> sa.ColumnElement[bool]:
-    return sa.or_(
-        Publication.name.icontains(filters.q, autoescape=True),
-        Dataset.org.icontains(filters.q, autoescape=True),
-        Dataset.description.icontains(filters.q, autoescape=True),
+    """A benchmark whose name, organization or description holds every word."""
+    return sa.and_(
+        sa.true(),
+        *[
+            sa.or_(
+                Publication.name.icontains(word, autoescape=True),
+                Dataset.org.icontains(word, autoescape=True),
+                Dataset.description.icontains(word, autoescape=True),
+            )
+            for word in split_words(filters.q)
+        ],
     )
 
 
@@ -212,10 +203,14 @@ def matching_members(
     if filters.capabilities:
         conditions.append(taxonomy_match(TaxonomyAxis.CAPABILITY, filters.capabilities))
     if filters.q and filters.search_tasks:
-        text = [metadata_match(filters), task_text_match(filters.q)]
-        if filters.search_metadata:
-            text.append(Task.task_id.in_(metadata_text_set(filters.q)))
-        conditions.append(sa.or_(*text))
+        assert filters.text_task_ids is not None, "resolve the text first"
+        found = sa.bindparam(
+            "text_task_ids",
+            filters.text_task_ids,
+            type_=ARRAY(sa.Uuid),
+            unique=True,
+        )
+        conditions.append(Task.task_id == sa.any_(found))
     return (
         sa.select(Membership.dataset_id, Task.task_id)
         .join(
@@ -241,17 +236,17 @@ def publication_conditions(
     if filters.q and not filters.search_tasks:
         conditions.append(metadata_match(filters))
     if filters.filters_tasks and not membership_joined:
+        if filters.q and filters.search_tasks:
+            assert filters.text_counts is not None, "resolve the text first"
+            found: sa.ColumnElement[bool] = Publication.dataset_id.in_(
+                list(filters.text_counts)
+            )
+            if not (filters.domains or filters.capabilities):
+                found = sa.or_(metadata_match(filters), found)
+            conditions.append(found)
+            return conditions
         members = matching_members(principal, filters).where(
             Membership.dataset_id == Publication.dataset_id
         )
-        member_match: sa.ColumnElement[bool] = members.correlate(
-            Publication, Dataset
-        ).exists()
-        if (
-            filters.q
-            and filters.search_tasks
-            and not (filters.domains or filters.capabilities)
-        ):
-            member_match = sa.or_(metadata_match(filters), member_match)
-        conditions.append(member_match)
+        conditions.append(members.correlate(Publication, Dataset).exists())
     return conditions

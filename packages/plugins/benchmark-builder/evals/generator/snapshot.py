@@ -189,7 +189,7 @@ async def search_texts(session: AsyncSession, task_ids: list[UUID]) -> dict[UUID
 
 
 def haystack(task: Task, search_text: str | None) -> str:
-    """Every text column `task_text_match` searches and each metadata value, folded."""
+    """Every text column the builder's search reads and each metadata value, folded."""
     tags = " ".join(task.tags or ())
     columns = (task.name, task.title, task.summary, task.domain, task.category, tags)
     values = [line.partition(": ")[2] for line in (search_text or "").split("\n")]

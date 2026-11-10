@@ -282,6 +282,9 @@ class TemporalSettings(BaseModel):
                 "score_drain_workflow_id": (
                     f"{self.score_drain_workflow_id}.{deployment}"
                 ),
+                "catalog_search_workflow_id": (
+                    f"{self.catalog_search_workflow_id}.{deployment}"
+                ),
             }
         )
 
@@ -300,6 +303,7 @@ class TemporalSettings(BaseModel):
     local_task_queue: str | None = None
     dispatcher_workflow_id: str = "job-dispatcher"
     score_drain_workflow_id: str = "score-drain"
+    catalog_search_workflow_id: str = "catalog-search-index"
     dataset_task_queue: str = "ge-dataset-publish"
     runner_image_task_queue: str = Field(default="ge-runner-images", min_length=1)
     # Off by default: auto image publish runs a dataset's build.sh on the build

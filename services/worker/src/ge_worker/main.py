@@ -64,6 +64,7 @@ from ge_worker.activities import (
 )
 from ge_worker.analyze_rebuild import AnalyzeRebuildActivities
 from ge_worker.batch_events import build_event_consumer
+from ge_worker.catalog_search import CatalogSearchActivities
 from ge_worker.cli_model_listing import run_listing_consumer
 from ge_worker.control_lease import (
     ControlLease,
@@ -93,6 +94,7 @@ from ge_worker.workflows.analyze_rebuild import (
     AnalyzeBoardFollowWorkflow,
     AnalyzeBoardRebuildWorkflow,
 )
+from ge_worker.workflows.catalog_search import CatalogSearchIndexWorkflow
 from ge_worker.workflows.dispatcher import JobDispatcherWorkflow
 from ge_worker.workflows.housekeeping import HousekeepingWorkflow
 from ge_worker.workflows.job_workflow import JobWorkflow
@@ -223,6 +225,11 @@ async def serve(settings: WorkerSettings) -> None:
             sessionmaker,
             services.settings.deployment,
         )
+        catalog_search = CatalogSearchActivities(
+            sessionmaker,
+            services.storage,
+            services.settings.data_dir / "catalog-search-build",
+        )
         analyze_rebuild = AnalyzeRebuildActivities(
             sessionmaker,
             partial(
@@ -251,7 +258,12 @@ async def serve(settings: WorkerSettings) -> None:
                 activities,
                 settings,
                 imports.all(),
-                [*plugin_runs.all(), *task_qa.all(), *analyze_rebuild.all()],
+                [
+                    *plugin_runs.all(),
+                    *task_qa.all(),
+                    *analyze_rebuild.all(),
+                    *catalog_search.all(),
+                ],
             )
             for scope, queue in queues.items()
         ]
@@ -638,6 +650,7 @@ def _worker(
             workflows=[
                 JobDispatcherWorkflow,
                 AnalyzeBoardRebuildWorkflow,
+                CatalogSearchIndexWorkflow,
                 AnalyzeBoardFollowWorkflow,
                 HousekeepingWorkflow,
                 ReconcileWorkflow,
