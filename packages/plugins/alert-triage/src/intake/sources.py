@@ -21,7 +21,7 @@ from ge_core.plugin_trigger import (
 )
 
 from .gmail import GmailClient, GmailError
-from .gmail.consent import FILTER_SCOPE
+from .gmail.consent import FILTER_SCOPE, ConsentError
 from .gmail.mailbox import gmail_client, stored_scopes
 from .secret_store import SecretStore
 from .senders import SENDERS, Sender, _dmarc, _passes, seed_rows, senders_from_rows
@@ -125,23 +125,30 @@ def watch_senders(gmail: GmailClient, project: str, senders: Mapping[str, Sender
 
 
 def read_sources(context: TriggerContext) -> SourcesView:
-    """The saved sources as Settings shows them."""
-    with SecretStore(context.project, token=context.token) as secrets, gmail_client(secrets) as gmail:
-        missing = FILTER_SCOPE not in stored_scopes(secrets)
-        return _view(gmail, stored_rows(context.state), needs_sign_in=missing)
+    """The saved sources as Settings shows them; a refused sign-in lists them unchecked."""
+    rows = stored_rows(context.state)
+    with SecretStore(context.project, token=context.token) as secrets:
+        try:
+            missing = FILTER_SCOPE not in stored_scopes(secrets)
+            with gmail_client(secrets) as gmail:
+                return _view(gmail, rows, needs_sign_in=missing)
+        except ConsentError as error:
+            refused = (SourceCheck("sign-in", False, str(error)),)
+            shown = tuple(SourceRow({name: row.get(name) for name in FIELDS if name in row}, refused) for row in rows)
+            return SourcesView(shown, needs_sign_in=True)
 
 
 def _apply_filters(gmail: GmailClient, before: Sequence[Mapping[str, Any]], after: Sequence[Mapping[str, Any]]) -> None:
-    """Make each source's label and filter, and delete the filters of removed sources."""
+    """Make each source's label and filter, and delete the filters of removed or relabelled sources."""
     filters = gmail.filters()
     for row in after:
         label_id = gmail.ensure_label(row["label"])
         if not any(f.sender == row["address"] and label_id in f.add_label_ids for f in filters):
             gmail.create_filter(row["address"], label_id)
-    kept = {row["address"] for row in after}
+    kept = {(row["address"], row["label"]) for row in after}
     labels = {label.name: label.id for label in gmail.labels()}
     for row in before:
-        if row["address"] in kept:
+        if (row["address"], row["label"]) in kept:
             continue
         removed_label = labels.get(row["label"])
         for found in filters:
@@ -155,15 +162,20 @@ def save_sources(context: TriggerContext, rows: Sequence[Mapping[str, Any]]) -> 
     if not after:
         raise SourceError("address", "keep at least one source, or turn the plugin off instead")
     before = stored_rows(context.state)
-    with SecretStore(context.project, token=context.token) as secrets, gmail_client(secrets) as gmail:
-        try:
-            _apply_filters(gmail, before, after)
-        except GmailError as error:
-            if error.status == 403:
-                raise SourceError("", "Gmail refused to change filters: sign in again to grant it") from error
-            raise
-        watch_senders(gmail, context.project, senders_from_rows(after))
-        return SourcesSaved({STATE_KEY: json.dumps(after)}, _view(gmail, after, needs_sign_in=False))
+    # Gmail changes before the API stores the list: if that store fails, the stored list and
+    # renewal still agree, and saving again converges (filters found are kept, not doubled).
+    try:
+        with SecretStore(context.project, token=context.token) as secrets, gmail_client(secrets) as gmail:
+            try:
+                _apply_filters(gmail, before, after)
+            except GmailError as error:
+                if error.status == 403:
+                    raise SourceError("", "Gmail refused to change filters: sign in again to grant it") from error
+                raise
+            watch_senders(gmail, context.project, senders_from_rows(after))
+            return SourcesSaved({STATE_KEY: json.dumps(after)}, _view(gmail, after, needs_sign_in=False))
+    except ConsentError as error:
+        raise SourceError("", f"Google refused the stored sign-in ({error}): sign in again") from error
 
 
 def suggest_sources(context: TriggerContext) -> list[SourceSuggestion]:
@@ -179,6 +191,8 @@ def _suggestions(gmail: GmailClient, query: str, known: set[str]) -> list[Source
     grow with the number of senders rather than the number of emails."""
     seen = set(known)
     found: list[SourceSuggestion] = []
+    # No iteration cap: the real mailbox took 219 calls and 49 s for 109 senders, with a
+    # 3,725-character query, well inside Gmail's limits; caps need a measured reason.
     while True:
         excluded = "".join(f" -from:{address}" for address in sorted(seen))
         latest = gmail.search_first(query + excluded)

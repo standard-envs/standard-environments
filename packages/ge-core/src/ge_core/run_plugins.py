@@ -310,9 +310,8 @@ class SourceField(_Strict):
 
 
 class SourcesSpec(_Strict):
-    """Where a triggered plugin's runs come from, edited by an admin in Settings: the
-    fields of one source, which field names it, and the plugin's functions that read,
-    suggest and save the list (`ge_core.plugin_trigger`)."""
+    """Sources an admin edits in Settings: one source's fields, the field naming it,
+    and the read, suggest and save functions (`ge_core.plugin_trigger`)."""
 
     title: str = Field(min_length=1)
     key: str

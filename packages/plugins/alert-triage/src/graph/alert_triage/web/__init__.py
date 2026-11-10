@@ -52,6 +52,9 @@ class WebClient:
             addresses = self._resolve(parts.hostname)
         except OSError as error:
             raise WebError(f"{parts.hostname} does not resolve: {error}") from error
+        # httpx resolves again, so a host rebinding between the two lookups is not pinned: the
+        # URLs come from DMARC-verified Google and Aikido mail, and the metadata server refuses a
+        # request without its Metadata-Flavor header, which this client never sends.
         if not addresses or not all(ipaddress.ip_address(a).is_global for a in addresses):
             raise WebError(f"{parts.hostname} is not a public host")
 
@@ -71,6 +74,8 @@ class WebClient:
             "x_robots_tag": response.headers.get("x-robots-tag"),
         }
         if "html" in response.headers.get("content-type", "") and response.status_code == 200:
+            # No size cap: no page this reads has measured too large, and caps need a measured
+            # reason (the principal's rule); the pages are the sites alert mail is about.
             html = response.text
             canonical = _attribute(_CANONICAL, _HREF, html)
             found["canonical"] = urljoin(url, canonical) if canonical else None

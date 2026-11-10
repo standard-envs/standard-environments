@@ -242,6 +242,52 @@ def test_removing_a_source_deletes_its_filter_and_keeps_the_label(intake: Any, m
     assert mailbox.watched[-1] == ["Label_aikido"]
 
 
+def test_changing_a_sources_label_moves_its_filter(intake: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A kept sender whose label changed loses the filter for the old label and gets one for the new."""
+    mailbox = FakeMailbox(intake)
+    sources = _wired(intake, monkeypatch, mailbox, set())
+    before = sources.stored_rows({})
+    after = [{**row, "label": "Cloud Alerts"} if row["source"] == "gcp" else row for row in before]
+    sources.save_sources(_context(before), after)
+    gcp = [f for f in mailbox.sender_filters if f.sender == "alerting-noreply@google.com"]
+    assert mailbox.deleted == ["f-gcp"]
+    assert [f.add_label_ids for f in gcp] == [(mailbox.labels_by_name["Cloud Alerts"],)]
+
+
+def test_a_refused_sign_in_still_lists_the_sources(intake: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """When Google refuses the stored token the rows show unchecked with the sign-in notice, not an error."""
+    from intake.gmail.consent import ConsentError
+
+    sources = _wired(intake, monkeypatch, FakeMailbox(intake), set())
+
+    def refused(secrets: Any) -> set[str]:
+        raise ConsentError("token refresh refused: invalid_grant")
+
+    monkeypatch.setattr(sources, "stored_scopes", refused)
+    view = sources.read_sources(_context())
+    assert view.needs_sign_in is True
+    assert [row.values["address"] for row in view.rows] == ["hello@aikido.dev", "alerting-noreply@google.com"]
+    assert {check.name: check.ok for check in view.rows[0].checks} == {"sign-in": False}
+
+
+def test_a_save_with_a_refused_sign_in_asks_for_a_new_one(intake: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A token Google refuses while saving is a field error the form shows, not a server error."""
+    from contextlib import contextmanager
+
+    from intake.gmail.consent import ConsentError
+
+    sources = _wired(intake, monkeypatch, FakeMailbox(intake), set())
+
+    @contextmanager
+    def refused(secrets: Any) -> Any:
+        raise ConsentError("token refresh refused: invalid_grant")
+        yield
+
+    monkeypatch.setattr(sources, "gmail_client", refused)
+    with pytest.raises(SourceError, match="sign in again"):
+        sources.save_sources(_context(), sources.stored_rows({}))
+
+
 def test_a_filter_gmail_refuses_asks_for_a_new_sign_in(intake: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     """Without the settings scope Gmail answers 403, and the admin is told to sign in again."""
     mailbox = FakeMailbox(intake)

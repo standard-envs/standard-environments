@@ -12,10 +12,11 @@ import httpx
 
 TOKEN_URI = "https://oauth2.googleapis.com/token"
 AUTH_URI = "https://accounts.google.com/o/oauth2/v2/auth"
-#: Read, label and watch the mailbox (`modify`), make the sources' labels and filters
-#: (`settings.basic`), and `settings.sharing`, which the principal asked for too.
 #: The scope that lets the plugin make a source's Gmail filter.
 FILTER_SCOPE = "https://www.googleapis.com/auth/gmail.settings.basic"
+#: Read, label and watch mail (`modify`) and make filters (`settings.basic`). No code uses
+#: `settings.sharing` yet: the principal chose "gmail.settings all" on 2026-11-10 for later
+#: mailbox settings work, so a review asking to drop it is answered by that decision.
 GMAIL_SCOPE = " ".join(
     f"https://www.googleapis.com/auth/gmail.{name}" for name in ("modify", "settings.basic", "settings.sharing")
 )

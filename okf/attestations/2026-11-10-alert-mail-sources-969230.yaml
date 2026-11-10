@@ -12,3 +12,87 @@
   status: pass
   method: "Wrote the Sources bullet against run_plugins.SourcesSpec/SourceField, plugin_trigger (SourcesView, SourcesSaved, SourceError, load_sources), routers/plugin_sources.py and settings.py's sources field; test_plugin_trigger sources tests (5) and test_plugin_sources (5) pass. The rest of the note was not re-read."
   details: "Adds the [sources] manifest table, its contract types and its admin routes."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/alert-mail-sources"
+  at: "2026-11-10T19:18:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because openapi.json, main.py, routers/settings.py, schemas.py, settings/plugins.tsx or plugin-settings-client.ts changed: the branch registers the plugin_sources router, adds PluginSettingsRead.sources and mounts the sources section. Searched each note for plugin-events, plugin_sign_in, PluginSettingsRead, plugins.tsx, plugin-settings-client, 'Settings \u203a Plugins' and _context; no prose describes those, and task-qa.md names the two web files only in its sources list. The notes were not re-read."
+  details: "No statement in these notes changes; the plugin settings and sources contract lives in run-analysis-plugin.md and alert-triage.md."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/alert-mail-sources"
+  at: "2026-11-10T19:18:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because openapi.json, main.py, routers/settings.py, schemas.py, settings/plugins.tsx or plugin-settings-client.ts changed: the branch registers the plugin_sources router, adds PluginSettingsRead.sources and mounts the sources section. Searched each note for plugin-events, plugin_sign_in, PluginSettingsRead, plugins.tsx, plugin-settings-client, 'Settings \u203a Plugins' and _context; no prose describes those, and task-qa.md names the two web files only in its sources list. The notes were not re-read."
+  details: "No statement in these notes changes; the plugin settings and sources contract lives in run-analysis-plugin.md and alert-triage.md."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/alert-mail-sources"
+  at: "2026-11-10T19:18:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because openapi.json, main.py, routers/settings.py, schemas.py, settings/plugins.tsx or plugin-settings-client.ts changed: the branch registers the plugin_sources router, adds PluginSettingsRead.sources and mounts the sources section. Searched each note for plugin-events, plugin_sign_in, PluginSettingsRead, plugins.tsx, plugin-settings-client, 'Settings \u203a Plugins' and _context; no prose describes those, and task-qa.md names the two web files only in its sources list. The notes were not re-read."
+  details: "No statement in these notes changes; the plugin settings and sources contract lives in run-analysis-plugin.md and alert-triage.md."
+- note: "okf/architectures/live-events.md"
+  by: "claude/alert-mail-sources"
+  at: "2026-11-10T19:18:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because openapi.json, main.py, routers/settings.py, schemas.py, settings/plugins.tsx or plugin-settings-client.ts changed: the branch registers the plugin_sources router, adds PluginSettingsRead.sources and mounts the sources section. Searched each note for plugin-events, plugin_sign_in, PluginSettingsRead, plugins.tsx, plugin-settings-client, 'Settings \u203a Plugins' and _context; no prose describes those, and task-qa.md names the two web files only in its sources list. The notes were not re-read."
+  details: "No statement in these notes changes; the plugin settings and sources contract lives in run-analysis-plugin.md and alert-triage.md."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/alert-mail-sources"
+  at: "2026-11-10T19:18:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because openapi.json, main.py, routers/settings.py, schemas.py, settings/plugins.tsx or plugin-settings-client.ts changed: the branch registers the plugin_sources router, adds PluginSettingsRead.sources and mounts the sources section. Searched each note for plugin-events, plugin_sign_in, PluginSettingsRead, plugins.tsx, plugin-settings-client, 'Settings \u203a Plugins' and _context; no prose describes those, and task-qa.md names the two web files only in its sources list. The notes were not re-read."
+  details: "No statement in these notes changes; the plugin settings and sources contract lives in run-analysis-plugin.md and alert-triage.md."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/alert-mail-sources"
+  at: "2026-11-10T19:18:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because openapi.json, main.py, routers/settings.py, schemas.py, settings/plugins.tsx or plugin-settings-client.ts changed: the branch registers the plugin_sources router, adds PluginSettingsRead.sources and mounts the sources section. Searched each note for plugin-events, plugin_sign_in, PluginSettingsRead, plugins.tsx, plugin-settings-client, 'Settings \u203a Plugins' and _context; no prose describes those, and task-qa.md names the two web files only in its sources list. The notes were not re-read."
+  details: "No statement in these notes changes; the plugin settings and sources contract lives in run-analysis-plugin.md and alert-triage.md."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/alert-mail-sources"
+  at: "2026-11-10T19:18:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because openapi.json, main.py, routers/settings.py, schemas.py, settings/plugins.tsx or plugin-settings-client.ts changed: the branch registers the plugin_sources router, adds PluginSettingsRead.sources and mounts the sources section. Searched each note for plugin-events, plugin_sign_in, PluginSettingsRead, plugins.tsx, plugin-settings-client, 'Settings \u203a Plugins' and _context; no prose describes those, and task-qa.md names the two web files only in its sources list. The notes were not re-read."
+  details: "No statement in these notes changes; the plugin settings and sources contract lives in run-analysis-plugin.md and alert-triage.md."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/alert-mail-sources"
+  at: "2026-11-10T19:18:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because openapi.json, main.py, routers/settings.py, schemas.py, settings/plugins.tsx or plugin-settings-client.ts changed: the branch registers the plugin_sources router, adds PluginSettingsRead.sources and mounts the sources section. Searched each note for plugin-events, plugin_sign_in, PluginSettingsRead, plugins.tsx, plugin-settings-client, 'Settings \u203a Plugins' and _context; no prose describes those, and task-qa.md names the two web files only in its sources list. The notes were not re-read."
+  details: "No statement in these notes changes; the plugin settings and sources contract lives in run-analysis-plugin.md and alert-triage.md."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/alert-mail-sources"
+  at: "2026-11-10T19:18:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because openapi.json, main.py, routers/settings.py, schemas.py, settings/plugins.tsx or plugin-settings-client.ts changed: the branch registers the plugin_sources router, adds PluginSettingsRead.sources and mounts the sources section. Searched each note for plugin-events, plugin_sign_in, PluginSettingsRead, plugins.tsx, plugin-settings-client, 'Settings \u203a Plugins' and _context; no prose describes those, and task-qa.md names the two web files only in its sources list. The notes were not re-read."
+  details: "No statement in these notes changes; the plugin settings and sources contract lives in run-analysis-plugin.md and alert-triage.md."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/alert-mail-sources"
+  at: "2026-11-10T19:18:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because openapi.json, main.py, routers/settings.py, schemas.py, settings/plugins.tsx or plugin-settings-client.ts changed: the branch registers the plugin_sources router, adds PluginSettingsRead.sources and mounts the sources section. Searched each note for plugin-events, plugin_sign_in, PluginSettingsRead, plugins.tsx, plugin-settings-client, 'Settings \u203a Plugins' and _context; no prose describes those, and task-qa.md names the two web files only in its sources list. The notes were not re-read."
+  details: "No statement in these notes changes; the plugin settings and sources contract lives in run-analysis-plugin.md and alert-triage.md."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/alert-mail-sources"
+  at: "2026-11-10T19:18:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because openapi.json, main.py, routers/settings.py, schemas.py, settings/plugins.tsx or plugin-settings-client.ts changed: the branch registers the plugin_sources router, adds PluginSettingsRead.sources and mounts the sources section. Searched each note for plugin-events, plugin_sign_in, PluginSettingsRead, plugins.tsx, plugin-settings-client, 'Settings \u203a Plugins' and _context; no prose describes those, and task-qa.md names the two web files only in its sources list. The notes were not re-read."
+  details: "No statement in these notes changes; the plugin settings and sources contract lives in run-analysis-plugin.md and alert-triage.md."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/alert-mail-sources"
+  at: "2026-11-10T19:18:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because openapi.json, main.py, routers/settings.py, schemas.py, settings/plugins.tsx or plugin-settings-client.ts changed: the branch registers the plugin_sources router, adds PluginSettingsRead.sources and mounts the sources section. Searched each note for plugin-events, plugin_sign_in, PluginSettingsRead, plugins.tsx, plugin-settings-client, 'Settings \u203a Plugins' and _context; no prose describes those, and task-qa.md names the two web files only in its sources list. The notes were not re-read."
+  details: "No statement in these notes changes; the plugin settings and sources contract lives in run-analysis-plugin.md and alert-triage.md."
