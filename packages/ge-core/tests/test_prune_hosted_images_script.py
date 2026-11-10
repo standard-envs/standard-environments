@@ -135,6 +135,26 @@ def test_deploy_prunes_inside_the_release_turn_and_never_on_a_skipped_merge() ->
     assert "|| echo" in step["run"]
 
 
+def test_an_image_whose_handoff_is_unconfirmed_is_left_alone() -> None:
+    """Review: a rollback that could not point Zero leaves it on a build this release
+    does not name, so Deploy skips that image and the rest are still pruned."""
+    import yaml
+
+    module = _load()
+    seen: list[str] = []
+    module.list_versions = lambda package: seen.append(package) or []
+    assert module.main(["--skip", "zero"]) == 0
+    assert sorted(p.rsplit("/", 1)[1] for p in seen) == sorted(
+        image.repository for name, image in module.IMAGES.items() if name != "zero"
+    )
+    workflow = SCRIPTS.parent / ".github" / "workflows" / "deploy.yml"
+    steps = yaml.safe_load(workflow.read_text())["jobs"]["apply"]["steps"]
+    zero = next(s for s in steps if s.get("name") == "Point the Zero VM at the release")
+    assert zero["run"].count('echo "ZERO_KEPT=true" >> "$GITHUB_ENV"') == 3
+    prune = next(s for s in steps if "prune_hosted_images.py" in s.get("run", ""))
+    assert "${ZERO_KEPT:+--skip zero}" in prune["run"]
+
+
 def test_a_rolled_back_release_keeps_its_older_build() -> None:
     """Review: Deploy can release an older commit, and the VM pins that digest."""
     module = _load()

@@ -161,13 +161,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--delete", action="store_true")
     parser.add_argument("--release", help="the released build's tag, always kept")
     parser.add_argument("--workers", type=int, default=8)
+    parser.add_argument(
+        "--skip", action="append", default=[], help="an image to leave unpruned"
+    )
     args = parser.parse_args(argv)
-    unknown = sorted(set(args.images) - set(IMAGES))
+    unknown = sorted({*args.images, *args.skip} - set(IMAGES))
     if unknown:
         parser.error(f"not a hosted image: {', '.join(unknown)}")
     token = _gcloud("auth", "print-access-token").strip() if args.delete else ""
     refused = 0
-    for name in args.images or sorted(IMAGES):
+    for name in sorted(set(args.images or IMAGES) - set(args.skip)):
         package = f"{args.registry}/{IMAGES[name].repository}"
         if not args.delete:
             # A dry pass does not read the kept indexes, so it may count their children.
