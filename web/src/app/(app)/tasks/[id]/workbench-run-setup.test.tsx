@@ -1,4 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { JUDGE_SOURCE_LEVELS } from "@/data/judge-source-levels.fixture";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
@@ -520,7 +521,7 @@ describe("run ingestion", () => {
 });
 
 describe("Codex judge effort", () => {
-  it("offers an explicit override while naming the model default", () => {
+  it("starts at the model default when its levels lack medium, with no unset choice", () => {
     render(
       <EmptyRun
         picker={pickerOf([])}
@@ -542,6 +543,7 @@ describe("Codex judge effort", () => {
         judgeSources={[
           {
             id: "codex",
+            ...JUDGE_SOURCE_LEVELS["codex"],
             state: "live",
             models: [
               {
@@ -562,12 +564,11 @@ describe("Codex judge effort", () => {
     );
 
     const effort = screen.getByRole("combobox", { name: "judge effort" });
-    expect(within(effort).getByRole("option", { name: "model default: low" })).toHaveValue(
-      "",
-    );
-    expect(within(effort).getByRole("option", { name: "ultra" })).toHaveValue(
+    expect(effort).toHaveValue("low");
+    expect(within(effort).getAllByRole("option").map((o) => o.textContent)).toEqual([
+      "low",
       "ultra",
-    );
+    ]);
   });
 });
 
@@ -961,6 +962,7 @@ describe("harness routing", () => {
       judgeSources: [
         {
           id: "codex",
+          ...JUDGE_SOURCE_LEVELS["codex"],
           state: "live",
           models: [],
           label: "codex — Codex CLI",
@@ -1108,6 +1110,7 @@ describe("gcpbatch boot disk (ticket 415)", () => {
         judgeSources={[
           {
             id: "codex",
+            ...JUDGE_SOURCE_LEVELS["codex"],
             state: "live",
             models: [
               {
@@ -1156,6 +1159,7 @@ describe("gcpbatch boot disk (ticket 415)", () => {
         judgeSources={[
           {
             id: "codex",
+            ...JUDGE_SOURCE_LEVELS["codex"],
             state: "live",
             models: [
               {
@@ -1200,6 +1204,7 @@ describe("gcpbatch boot disk (ticket 415)", () => {
         judgeSources={[
           {
             id: "codex",
+            ...JUDGE_SOURCE_LEVELS["codex"],
             state: "live",
             models: [
               {

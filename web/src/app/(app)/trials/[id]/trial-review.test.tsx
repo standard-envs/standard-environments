@@ -6,6 +6,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { Credential, Transcript } from "@/contracts";
 import * as api from "@/data/client";
 import type { JudgeSourceCatalog } from "@/data/client";
+import { JUDGE_SOURCE_LEVELS } from "@/data/judge-source-levels.fixture";
 import { fetchTrialTraces, retryTrialGrading, type TrialTrace } from "@/data/trial-stream";
 
 import { emitChange, installFakeEventSource, LiveQueryProvider, streamSubjects } from "@/lib/live-events.test-support";
@@ -127,6 +128,7 @@ const JUDGE_CREDENTIAL_ID = "f170263d-a7da-4471-9eb4-97d1972ba455";
 const JUDGE_SOURCES: readonly JudgeSourceCatalog[] = [
   {
     id: "codex",
+    ...JUDGE_SOURCE_LEVELS["codex"],
     state: "live",
     models: [{ slug: "gpt-5.6-sol", efforts: ["low", "ultra"], defaultEffort: "low" }],
     label: "codex — Codex CLI",
@@ -207,7 +209,8 @@ it("names a judge failure that will repeat and regrades with a picked judge", as
   expect(post?.[0]).toEqual(expect.stringContaining(`/trials/${TRIAL}/retry-grading`));
   expect(JSON.parse(String(post?.[1]?.body))).toEqual({
     judge_credential_id: JUDGE_CREDENTIAL_ID,
-    env: { REWARDKIT_JUDGE: "codex", REWARDKIT_MODEL: "gpt-5.6-sol" },
+    // gpt-5.6-sol lists low and ultra, no medium: the judge starts at its model default.
+    env: { REWARDKIT_JUDGE: "codex", REWARDKIT_MODEL: "gpt-5.6-sol", CODEX_MODEL_EFFORT: "low" },
   });
   vi.restoreAllMocks();
 });
@@ -219,6 +222,7 @@ it("offers credentialless self-hosted judges in the regrade picker (445)", async
     ...JUDGE_SOURCES,
     {
       id: "self-hosted",
+      ...JUDGE_SOURCE_LEVELS["self-hosted"],
       state: "live",
       models: [{ slug: "sh-0123abcd-judge-7b", efforts: [] }],
       label: "self-hosted — your servers",

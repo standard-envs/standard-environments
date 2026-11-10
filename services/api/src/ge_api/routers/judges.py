@@ -74,6 +74,10 @@ class JudgeSourceRead(BaseModel):
     #: The stored kinds this row can run on, so an API-key row lists API keys only.
     credential_kinds: list[CredentialKind] = []
     disabled_reason: str | None = None
+    #: The env selector carrying this judge's level, and every level it may carry;
+    #: a model that lists its own levels narrows them (`JudgeModelRead.efforts`).
+    effort_selector: str | None = None
+    effort_values: list[str] = []
 
 
 class JudgeCatalogRead(BaseModel):
@@ -284,6 +288,8 @@ async def judge_model_catalogs(
                     else None
                 ),
                 credential_kinds=list(provider.credential_kinds),
+                effort_selector=provider.judge_effort_env,
+                effort_values=sorted(provider.judge_effort_values),
                 disabled_reason=_disabled_reason(
                     provider,
                     owners_only=provider.id in owners_judges

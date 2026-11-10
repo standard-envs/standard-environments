@@ -24,6 +24,7 @@ from ge_core.models.model_shapes import (
     CHEAPERINFERENCE_JUDGE_ROUTE_PATTERN,
     CLAUDE_JUDGE_MODEL_PATTERN,
     CODEX_JUDGE_MODEL_PATTERN,
+    MODEL_JUDGE_EFFORT_ENV,
     OPENROUTER_JUDGE_ROUTE_PATTERN,
     OWN_KEY_JUDGE_ROUTE_PATTERN,
     OWN_KEY_JUDGE_WRAPPER,
@@ -116,6 +117,78 @@ def _pairing_branches() -> str:
     return "\n                OR ".join(branches)
 
 
+def _paired_effort_judges() -> list:
+    """CLI judges whose level selector needs only its own judge and a model."""
+    return [p for p in _cli_judges() if p.effort_env and not p.effort_required]
+
+
+def _effort_variable(provider) -> str:
+    """The plpgsql variable holding *provider*'s level selector."""
+    return f"{provider.id.replace('-', '_')}_effort_value"
+
+
+def _effort_declarations() -> str:
+    return "".join(
+        f"    {_effort_variable(p)} text;\n" for p in _paired_effort_judges()
+    ) + ("    model_judge_effort_value text;\n" if _routed_effort() else "")
+
+
+def _effort_selects() -> str:
+    selects = [
+        f"        SELECT value INTO {_effort_variable(p)} FROM job_env\n"
+        f"            WHERE job_id = candidate_job_id AND name = '{p.effort_env}';\n"
+        for p in _paired_effort_judges()
+    ]
+    if _routed_effort():
+        selects.append(
+            "        SELECT value INTO model_judge_effort_value FROM job_env\n"
+            "            WHERE job_id = candidate_job_id"
+            f" AND name = '{MODEL_JUDGE_EFFORT_ENV}';\n"
+        )
+    return "".join(selects)
+
+
+def _effort_pairings() -> str:
+    """One refusal per level selector naming a judge it does not belong to."""
+    checks = [
+        f"""
+        IF {_effort_variable(p)} IS NOT NULL
+           AND NOT (judge_value = '{p.id}' AND model_value IS NOT NULL) THEN
+            RAISE EXCEPTION
+                'job environment mapping refused; selector name(s): '
+                '{p.effort_env}'
+                USING ERRCODE = '23514';
+        END IF;
+"""
+        for p in _paired_effort_judges()
+    ]
+    if _routed_effort():
+        names = ", ".join(f"'{p.id}'" for p in _cli_judges())
+        # A routed row that takes no level (a self-hosted endpoint) refuses one.
+        unlevelled = "".join(
+            f" OR judge_value ~ '{pattern}'"
+            for provider_id, pattern in _ROUTED_SQL_SHAPES
+            if MODEL_PROVIDERS[provider_id].judge_effort_env is None
+        )
+        checks.append(
+            f"""
+        IF model_judge_effort_value IS NOT NULL
+           AND (judge_value IS NULL OR judge_value IN ({names}){unlevelled}) THEN
+            RAISE EXCEPTION
+                'job environment mapping refused; selector name(s): '
+                '{MODEL_JUDGE_EFFORT_ENV}'
+                USING ERRCODE = '23514';
+        END IF;
+"""
+        )
+    return "".join(checks)
+
+
+def _routed_effort() -> bool:
+    """Whether any judge row takes the routed (LiteLLM) judge's level selector."""
+    return MODEL_JUDGE_EFFORT_ENV in JOB_ENV_SELECTOR_VALUES
+
+
 def _agy_required_effort_expression() -> str:
     """The one row whose per-slug effort is enforced structurally: a regex
     over the slug's suffix (462), not a pasted per-model table."""
@@ -145,8 +218,7 @@ DECLARE
     judge_value text;
     model_value text;
     effort_value text;
-    codex_effort_value text;
-    required_effort text;
+{_effort_declarations()}    required_effort text;
     pair_ok boolean;
 BEGIN
     FOR candidate_job_id IN
@@ -164,9 +236,7 @@ BEGIN
             WHERE job_id = candidate_job_id AND name = 'REWARDKIT_MODEL';
         SELECT value INTO effort_value FROM job_env
             WHERE job_id = candidate_job_id AND name = 'AGY_MODEL_EFFORT';
-        SELECT value INTO codex_effort_value FROM job_env
-            WHERE job_id = candidate_job_id AND name = 'CODEX_MODEL_EFFORT';
-
+{_effort_selects()}
         IF model_value IS NOT NULL THEN
             pair_ok := {_pairing_branches()};
             -- IS NOT TRUE, never NOT pair_ok: with no judge row at all every
@@ -202,15 +272,7 @@ BEGIN
                 'AGY_MODEL_EFFORT'
                 USING ERRCODE = '23514';
         END IF;
-
-        IF codex_effort_value IS NOT NULL
-           AND NOT (judge_value = 'codex' AND model_value IS NOT NULL) THEN
-            RAISE EXCEPTION
-                'job environment mapping refused; selector name(s): '
-                'CODEX_MODEL_EFFORT'
-                USING ERRCODE = '23514';
-        END IF;
-    END LOOP;
+{_effort_pairings()}    END LOOP;
     RETURN NULL;
 END;
 """

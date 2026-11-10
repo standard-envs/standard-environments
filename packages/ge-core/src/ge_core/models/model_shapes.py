@@ -16,8 +16,12 @@ __all__ = [
     "AGY_EFFORT_SUFFIX_PATTERN",
     "AGY_EFFORT_VALUES",
     "AGY_MODEL_ID_PATTERN",
+    "CLAUDE_CODE_EFFORT_VALUES",
     "CLAUDE_JUDGE_MODEL_PATTERN",
     "CODEX_JUDGE_MODEL_PATTERN",
+    "DEFAULT_JUDGE_EFFORT",
+    "MODEL_JUDGE_EFFORT_ENV",
+    "MODEL_JUDGE_EFFORT_VALUES",
     "GOOGLE_MODEL_ID_PATTERN",
     "GROK_EFFORT_VALUES",
     "GROK_MODEL_ID_PATTERN",
@@ -111,6 +115,17 @@ GROK_MODEL_ID_PATTERN = r"^grok-[a-z0-9][a-z0-9.-]{0,60}$"
 GROK_EFFORT_VALUES = frozenset(
     {"none", "minimal", "low", "medium", "high", "xhigh", "max"}
 )
+#: What `claude --effort` accepts (2.1.322 `--help`), for the claude-code judge.
+CLAUDE_CODE_EFFORT_VALUES = frozenset({"low", "medium", "high", "xhigh", "max"})
+#: The variable carrying a routed (LiteLLM) judge's level, which RewardKit applies
+#: over the rubric's `reasoning_effort` (harbor-patches #84).
+MODEL_JUDGE_EFFORT_ENV = "REWARDKIT_JUDGE_EFFORT"
+#: LiteLLM's levels without `max`, which the pinned LiteLLM runs as `xhigh`.
+MODEL_JUDGE_EFFORT_VALUES = frozenset(
+    {"none", "minimal", "low", "medium", "high", "xhigh"}
+)
+#: The level a judge gets when its launch names none and it takes `medium` (2026-11-10).
+DEFAULT_JUDGE_EFFORT = "medium"
 
 #: CheaperInference has no litellm-native provider prefix (425, proved live):
 #: the judge route wraps the exact harbor model name in ``openai/``.

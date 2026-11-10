@@ -587,7 +587,11 @@ leaves both null because compatibility cannot be proven. A verifier's retained e
 carry the runner's own `VERIFIER_RUNNER_ENV` names (`LITELLM_DROP_PARAMS` and the judge CLI
 minimum pins); they never enter the identity, so such a trial still resolves and groups. An omitted agent or judge
 effort is recorded explicitly as `provider_default`, while an absent judge is
-`task_default`. Credential identifiers, worker lane, paths, registry coordinates,
+`task_default`. `evaluation_config` reads a judge's effort from its own row's selector
+(`judge_effort_env`), so claude-code (`CLAUDE_CODE_MODEL_EFFORT`) and routed judges
+(`REWARDKIT_JUDGE_EFFORT`) record theirs as codex and agy do. Since 2026-11-10 a launch gives
+every judge that takes a level one, so `provider_default` remains only on earlier runs and on
+a judge with no levels (a self-hosted endpoint, an agy Claude slug). Credential identifiers, worker lane, paths, registry coordinates,
 and rejected option values are never part of this public identity.
 
 A run's model identity comes from its route. A gateway-routed run must name the

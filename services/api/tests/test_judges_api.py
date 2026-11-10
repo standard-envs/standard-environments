@@ -57,6 +57,10 @@ async def test_judges_endpoint_serves_every_judge_row_with_metadata(
             if provider.judge_route_wrapper == OWN_KEY_JUDGE_WRAPPER
             else provider.disabled_reason
         )
+        # Every judge but a self-hosted endpoint names the selector carrying its level.
+        assert (provider.judge_effort_env is None) is (provider.id == "self-hosted")
+        assert row["effort_selector"] == provider.judge_effort_env
+        assert row["effort_values"] == sorted(provider.judge_effort_values)
         if provider.catalog_source is CatalogSource.FROZEN_PROBED:
             assert {model["slug"] for model in row["models"]} == provider.model_values
             assert row["state"] == "static"

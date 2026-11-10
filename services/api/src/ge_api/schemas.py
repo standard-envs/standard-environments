@@ -100,6 +100,8 @@ from ge_core.models.model_providers import (
     gateway_only_credential_providers,
 )
 from ge_core.models.model_shapes import (
+    CLAUDE_CODE_EFFORT_VALUES,
+    MODEL_JUDGE_EFFORT_VALUES,
     agy_model_efforts,
     is_agy_model_id,
     is_cheaperinference_judge_route,
@@ -467,6 +469,15 @@ class ClaudeModelJobEnvSelectors(BaseModel):
 
     REWARDKIT_JUDGE: Literal["claude-code"]
     REWARDKIT_MODEL: str
+    CLAUDE_CODE_MODEL_EFFORT: str | None = None
+
+    @field_validator("CLAUDE_CODE_MODEL_EFFORT")
+    @classmethod
+    def _reviewed_claude_effort(cls, value: str | None) -> str | None:
+        """A level `claude --effort` takes, or none."""
+        if value is not None and value not in CLAUDE_CODE_EFFORT_VALUES:
+            raise ValueError("CLAUDE_CODE_MODEL_EFFORT is not a supported Claude level")
+        return value
 
     @field_validator("REWARDKIT_MODEL")
     @classmethod
@@ -518,12 +529,22 @@ class AgyModelJobEnvSelectors(BaseModel):
 class OpenRouterJudgeJobEnvSelectors(BaseModel):
     """A provider LLM judge: `openrouter/<vendor>/<model>` goes to rewardkit's
     LLMJudge (litellm routing -- the same consumer as its shipped default).
-    Takes no REWARDKIT_MODEL or effort; the route IS the model pick.
+    Takes no REWARDKIT_MODEL, the route IS the model pick; REWARDKIT_JUDGE_EFFORT
+    sets its level.
     """
 
     model_config = ConfigDict(extra="forbid")
 
     REWARDKIT_JUDGE: str
+    REWARDKIT_JUDGE_EFFORT: str | None = None
+
+    @field_validator("REWARDKIT_JUDGE_EFFORT")
+    @classmethod
+    def _reviewed_model_judge_effort(cls, value: str | None) -> str | None:
+        """A level LiteLLM's `REASONING_EFFORT` takes, or none."""
+        if value is not None and value not in MODEL_JUDGE_EFFORT_VALUES:
+            raise ValueError("REWARDKIT_JUDGE_EFFORT is not a supported judge level")
+        return value
 
     @field_validator("REWARDKIT_JUDGE")
     @classmethod

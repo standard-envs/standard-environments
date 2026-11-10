@@ -32,7 +32,8 @@ import {
   credentialsForJudge,
   judgeConfigurationRefusal,
   judgeRouteRefusal,
-  judgeTakesEffort,
+  defaultJudgeLevel,
+  judgeLevels,
   selectPreferredCredential,
   startConfiguredRun,
 } from "@/data/run-setup";
@@ -925,9 +926,7 @@ export function JudgeControls({
 }) {
   const judgeSource = judgeSources.find((source) => source.id === judgeBackend);
   const judgeModelChoices = judgeSource?.models ?? [];
-  const selectedJudgeModel = judgeModelChoices.find(
-    (model) => model.slug === judgeModel,
-  );
+  const judgeLevelChoices = judgeLevels(judgeSource, judgeModel);
   const judgeCredentialChoices = credentialsForJudge(judgeChoices, judgeSource);
   const soleJudgeCredential = judgeCredentialChoices[0];
   const soleUsableCredentialIsSelected =
@@ -1025,21 +1024,15 @@ export function JudgeControls({
           ) : null}
         </label>
       ) : null}
-      {judgeModel && judgeTakesEffort(judgeBackend) && selectedJudgeModel?.efforts.length ? (
+      {judgeModel && judgeLevelChoices.length ? (
         <label className="grid gap-1 font-mono text-[10.5px] text-faint">
           judge effort
           <select
             className="input"
-            value={judgeEffort}
+            value={judgeLevelChoices.includes(judgeEffort) ? judgeEffort : defaultJudgeLevel(judgeSource, judgeModel)}
             onChange={(event) => onPickJudgeEffort(event.target.value)}
           >
-            {/* A model naming no default tier (agy's base) runs its first. */}
-            <option value="">
-              {selectedJudgeModel.defaultEffort
-                ? `model default: ${selectedJudgeModel.defaultEffort}`
-                : `first listed: ${selectedJudgeModel.efforts[0]}`}
-            </option>
-            {selectedJudgeModel.efforts.map((effort) => (
+            {judgeLevelChoices.map((effort) => (
               <option key={effort} value={effort}>
                 {effort}
               </option>

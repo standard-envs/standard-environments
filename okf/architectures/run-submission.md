@@ -782,8 +782,8 @@ OpenRouter target cannot carry a tier-bound level, so a CLI that could take a ti
 is refused there and launches through the gateway instead (`_direct_target_without_effort`, read
 from the catalog that route already fetches with the user's key). A
 tier-bound CLI with a model listing no tiers, a CLI with no level option, or a route that
-cannot pass a level has nothing to choose and runs as before; so do a judge's effort and
-an option named `thinking` (Pi, Cline), which this rule does not cover. Every launch goes through
+cannot pass a level has nothing to choose and runs as before; so does an option named
+`thinking` (Pi, Cline), which this rule does not cover. A judge follows its own rule below. Every launch goes through
 this, `ge-ingest job-submit` (which names one with `--reasoning-effort`) and a round fill or
 Run again of an earlier default configuration included; a retry
 of a launched run keeps its stored configuration. Launch options fit one model, so a
@@ -795,8 +795,29 @@ of several targets is told to go through the gateway, one target per job, and th
 sends a tier-bound CLI on a direct OpenRouter target to the gateway the same way.
 The launcher's effort control offers no "model default" and picks no tier for the
 user, since every catalog-bound effort option is `required`; an earlier run's tier-suffixed agy slug
-still admits through its base. The launcher's judge effort shows only for the agy and
-codex judges, the two whose selector carries one (`judgeTakesEffort`). An agy judge takes a base with one of agy's tiers in
+still admits through its base.
+
+Every judge runs at a level (principal, 2026-11-10: "Every judge has a level"). Each judge
+row names the selector carrying it (`ModelProvider.judge_effort_env`): `CODEX_MODEL_EFFORT`,
+`AGY_MODEL_EFFORT` and `CLAUDE_CODE_MODEL_EFFORT` (passed as `claude --effort`) for the CLI
+judges, and `REWARDKIT_JUDGE_EFFORT` for every routed (LiteLLM) judge, which the pinned
+RewardKit applies over the rubric's `reasoning_effort` (harbor-patches #84). A self-hosted
+endpoint (`AccessMode.USER_ENDPOINT`) takes none: its frozen reasoning is its level and the
+gateway drops a sent one ([self-hosted-model-relay](self-hosted-model-relay.md)). A job whose judge
+names no level gets `medium` where that judge takes it. `with_default_judge_effort` adds it in
+`submit_task_job`, which a launch, round fill, Run again, retry, campaign and `ge-ingest
+job-submit` all pass through, and in a regrade that picks a new judge. A regrade that inherits
+its judge keeps the rows it stored, and a judge whose levels lack `medium` (an agy slug that
+names its own tier) is left as it was. A judge's levels are its model's own where the catalog
+lists them, else its row's (`judge_effort_values`). LiteLLM's `max` is never offered, since the
+pinned LiteLLM runs it as `xhigh`. The launcher shows a judge effort on every judge that takes
+a level, from the `effort_selector` and `effort_values` that `/judges/models` serves; it starts
+at `medium`, else the model's default, and has no unset choice. A run records its judge's level
+as `judge.effort` in its evaluation config. Runs from before this keep `provider_default`:
+nothing was backfilled, and the round digest leaves the judge out, so no configuration splits.
+A launch that names no judge level is never refused for it. A launch naming a level its judge
+does not take is refused by the selector check, and the `job_env` CHECK and trigger refuse
+the stored row (migration `9b4e7f2a1c63`). An agy judge takes a base with one of agy's tiers in
 `AGY_MODEL_EFFORT`, or a suffixed slug with its own, in the selector, `job_env` and
 the `enforce_job_env_complete_mapping` trigger (migration `2c7d9e1f3a5b`). The local gate
 (`se task validate`, `se push --trust`) takes the same effort as `--judge-effort`, sent under

@@ -28,38 +28,52 @@ export function selectPreferredCredential(
   return undefined;
 }
 
-/** The CLI judges whose selector carries an effort (`AGY_MODEL_EFFORT`,
- *  `CODEX_MODEL_EFFORT`); every other backend runs its model's own. */
-export function judgeTakesEffort(backend: string): boolean {
-  return backend === "agy" || backend === "codex";
+/** The levels a judge model may run at: its own list, else its judge's whole set. */
+export function judgeLevels(
+  source: JudgeSourceCatalog | undefined,
+  model: string,
+): readonly string[] {
+  if (!source?.effortSelector || !model) return [];
+  const listed = source.models.find((candidate) => candidate.slug === model)?.efforts ?? [];
+  return listed.length ? listed : (source.effortValues ?? []);
+}
+
+/** The level a judge starts at: medium (2026-11-10), else the model's default,
+ *  else the model's first level. */
+export function defaultJudgeLevel(
+  source: JudgeSourceCatalog | undefined,
+  model: string,
+): string {
+  const levels = judgeLevels(source, model);
+  const modelDefault = source?.models.find((candidate) => candidate.slug === model)
+    ?.defaultEffort;
+  if (levels.includes("medium")) return "medium";
+  return modelDefault && levels.includes(modelDefault) ? modelDefault : (levels[0] ?? "");
 }
 
 export function judgeEnvironment(
   backend: string,
   model: string,
-  agyEffort?: string,
-  codexEffort?: string,
   routePrefix?: string,
+  level?: { readonly selector: string; readonly value: string },
 ): Record<string, string> | undefined {
   if (!backend) return undefined;
+  const levelEnv = model && level?.value ? { [level.selector]: level.value } : {};
   // Provider-route judges name the model as `<prefix>/<slug>`; the prefix is
   // the provider row's, with the pre-144 OpenRouter shape as the fallback.
   const prefix = routePrefix ?? (backend === "openrouter" ? "openrouter" : undefined);
   if (prefix) {
-    return model ? { REWARDKIT_JUDGE: `${prefix}/${model}` } : undefined;
+    return model ? { REWARDKIT_JUDGE: `${prefix}/${model}`, ...levelEnv } : undefined;
   }
   return {
     REWARDKIT_JUDGE: backend,
     ...(model ? { REWARDKIT_MODEL: model } : {}),
-    ...(model && agyEffort ? { AGY_MODEL_EFFORT: agyEffort } : {}),
-    ...(backend === "codex" && model && codexEffort
-      ? { CODEX_MODEL_EFFORT: codexEffort }
-      : {}),
+    ...levelEnv,
   };
 }
 
 /** The reviewed selectors one judge pick means; a launch and a regrade
- *  build them the same way. */
+ *  build them the same way, the level from the judge row's own selector. */
 export function judgeSelectionEnvironment(
   judgeSources: readonly JudgeSourceCatalog[],
   judgeBackend: string,
@@ -67,21 +81,19 @@ export function judgeSelectionEnvironment(
   judgeEffort: string,
   judgeCredentialId = "",
 ): Record<string, string> | undefined {
-  // agy's tier is the pick, else the first it lists: a base needs one (2026-10-02).
-  const agyEffort =
-    judgeBackend === "agy"
-      ? judgeEffort ||
-        judgeSources
-          .find((source) => source.id === "agy")
-          ?.models.find((model) => model.slug === judgeModel)?.efforts[0]
-      : undefined;
   const source = judgeSources.find((candidate) => candidate.id === judgeBackend);
+  const levels = judgeLevels(source, judgeModel);
+  const level =
+    judgeEffort && levels.includes(judgeEffort)
+      ? judgeEffort
+      : defaultJudgeLevel(source, judgeModel);
   return judgeEnvironment(
     judgeBackend,
     judgeModel,
-    agyEffort,
-    judgeEffort,
     (judgeCredentialId ? source?.ownKeyRoutePrefix : undefined) ?? source?.judgeRoutePrefix,
+    source?.effortSelector && level
+      ? { selector: source.effortSelector, value: level }
+      : undefined,
   );
 }
 
@@ -113,14 +125,13 @@ export function judgePickFromEnvironment(
       ),
     )
     .sort((a, b) => b.prefix.length - a.prefix.length)[0];
+  const backend = routed?.id ?? judge;
+  const selector = judgeSources.find((source) => source.id === backend)?.effortSelector;
+  const effort = (selector && env[selector]) || "";
   if (routed) {
-    return { backend: routed.id, model: judge.slice(routed.prefix.length + 1), effort: "" };
+    return { backend, model: judge.slice(routed.prefix.length + 1), effort };
   }
-  return {
-    backend: judge,
-    model: env.REWARDKIT_MODEL ?? "",
-    effort: env.AGY_MODEL_EFFORT ?? env.CODEX_MODEL_EFFORT ?? "",
-  };
+  return { backend, model: env.REWARDKIT_MODEL ?? "", effort };
 }
 
 export function judgeConfigurationRefusal(

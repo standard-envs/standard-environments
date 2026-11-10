@@ -5495,6 +5495,17 @@
         "additionalProperties": false,
         "description": "claude-code with a model from the live account catalog.",
         "properties": {
+          "CLAUDE_CODE_MODEL_EFFORT": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Claude Code Model Effort"
+          },
           "REWARDKIT_JUDGE": {
             "const": "claude-code",
             "title": "Rewardkit Judge",
@@ -15835,6 +15846,25 @@
             ],
             "title": "Disabled Reason"
           },
+          "effort_selector": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effort Selector"
+          },
+          "effort_values": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Effort Values",
+            "type": "array"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -17787,11 +17817,22 @@
       },
       "OpenRouterJudgeJobEnvSelectors": {
         "additionalProperties": false,
-        "description": "A provider LLM judge: `openrouter/<vendor>/<model>` goes to rewardkit's\nLLMJudge (litellm routing -- the same consumer as its shipped default).\nTakes no REWARDKIT_MODEL or effort; the route IS the model pick.",
+        "description": "A provider LLM judge: `openrouter/<vendor>/<model>` goes to rewardkit's\nLLMJudge (litellm routing -- the same consumer as its shipped default).\nTakes no REWARDKIT_MODEL, the route IS the model pick; REWARDKIT_JUDGE_EFFORT sets its level.",
         "properties": {
           "REWARDKIT_JUDGE": {
             "title": "Rewardkit Judge",
             "type": "string"
+          },
+          "REWARDKIT_JUDGE_EFFORT": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rewardkit Judge Effort"
           }
         },
         "required": [

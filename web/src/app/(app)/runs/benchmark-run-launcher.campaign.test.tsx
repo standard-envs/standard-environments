@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentRosterEntry, Credential } from "@/contracts";
 import type { CampaignSetup } from "@/data/campaigns-client";
 import type { JudgeSourceCatalog } from "@/data/client";
+import { JUDGE_SOURCE_LEVELS } from "@/data/judge-source-levels.fixture";
 import * as api from "@/data/client";
 import { stubAgentRoster } from "@/data/roster.test-support";
 import { datasetSource } from "@/data/run-groups-client";
@@ -31,6 +32,7 @@ const SETUP: CampaignSetup = {
 };
 const CODEX_JUDGE: JudgeSourceCatalog = {
   id: "codex",
+  ...JUDGE_SOURCE_LEVELS["codex"],
   state: "live",
   models: [{ slug: "gpt-5.6-sol", efforts: [], defaultEffort: "low" }],
   label: "codex — Codex CLI",
@@ -251,6 +253,7 @@ describe("a join's locked launcher", () => {
   it("opens a join on the starter's judge and lets the joiner pick their own", async () => {
     const claude: JudgeSourceCatalog = {
       id: "claude-code",
+      ...JUDGE_SOURCE_LEVELS["claude-code"],
       state: "live",
       models: [{ slug: "claude-haiku-5-5", efforts: [], defaultEffort: "low" }],
       label: "claude-code — Claude Code",

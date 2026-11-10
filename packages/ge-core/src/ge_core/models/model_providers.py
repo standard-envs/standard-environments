@@ -21,7 +21,10 @@ from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.models.model_shapes import (
     AGY_EFFORT_SUFFIX_PATTERN,
     AGY_EFFORT_VALUES,
+    CLAUDE_CODE_EFFORT_VALUES,
     GROK_EFFORT_VALUES,
+    MODEL_JUDGE_EFFORT_ENV,
+    MODEL_JUDGE_EFFORT_VALUES,
     OWN_KEY_JUDGE_WRAPPER,
     agy_model_efforts,
     gateway_selection_id,
@@ -354,6 +357,26 @@ class ModelProvider:
         return f"{self.judge_route_wrapper}/{self.harbor_model_prefix}"
 
     @property
+    def judge_effort_env(self) -> str | None:
+        """The selector carrying this row's judge level: its CLI's own, or the one
+        routed (LiteLLM) judges share; ``None`` when the launch cannot set one."""
+        if not self.serves(ModelSurface.JUDGE):
+            return None
+        if self.access_mode is AccessMode.USER_ENDPOINT:
+            # Its endpoint's reasoning is frozen; the gateway drops a level sent to it.
+            return None
+        if self.judge_selector is JudgeSelector.PROVIDER_ROUTE:
+            return MODEL_JUDGE_EFFORT_ENV
+        return self.effort_env
+
+    @property
+    def judge_effort_values(self) -> frozenset[str]:
+        """Every level `judge_effort_env` may carry for this row's judge."""
+        if self.judge_effort_env == MODEL_JUDGE_EFFORT_ENV:
+            return MODEL_JUDGE_EFFORT_VALUES
+        return self.effort_values if self.judge_effort_env else frozenset()
+
+    @property
     def own_key_judge_prefix(self) -> str | None:
         """The ``<prefix>`` of a judge on the caller's own API key; ``None`` when the
         gateway cannot call this row's provider with one."""
@@ -468,6 +491,10 @@ MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
                 harbor_model_prefix=CredentialProvider.ANTHROPIC.value,
                 harness="claude-code",
                 admits=is_claude_judge_model,
+                #: The judge's `--effort` (harbor-patches #84); Anthropic's catalog
+                #: lists no levels, so the judge offers all of these, as codex does.
+                effort_env="CLAUDE_CODE_MODEL_EFFORT",
+                effort_values=CLAUDE_CODE_EFFORT_VALUES,
                 #: What the request sent, then the CLI's per-turn level, then its older
                 #: `effort` key (2.1.263 writes only that one).
                 effort_log_fields=(

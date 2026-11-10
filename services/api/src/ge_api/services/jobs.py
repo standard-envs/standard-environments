@@ -176,7 +176,12 @@ from ge_core.models.credential import (
     credential_source_for,
     provider_display_name,
 )
-from ge_core.models.job_env import judge_provider_for_selector
+from ge_core.models.job_env import (
+    JOB_ENV_SELECTOR_NAMES,
+    effort_selector,
+    judge_provider_for_selector,
+    with_default_judge_effort,
+)
 from ge_core.models.load_settings import LoadSettingValues, configuration_settings
 from ge_core.models.model_providers import (
     CatalogSource,
@@ -2447,7 +2452,11 @@ def regrade_env(
     other selector applied over them (Codex PR 395 r2: a blank model must clear)."""
     current = {row.name: row.value for row in rows}
     requested = dict(override or {})
-    merged = requested if "REWARDKIT_JUDGE" in requested else {**current, **requested}
+    merged = (
+        with_default_judge_effort(requested) or {}
+        if "REWARDKIT_JUDGE" in requested
+        else {**current, **requested}
+    )
     return _copy_env(merged)
 
 
@@ -2511,7 +2520,7 @@ async def grading_source_judge(
 
 
 #: The reviewed judge env selectors a `JudgeSelectorsRead` is built from (430).
-JUDGE_ENV_NAMES = ("REWARDKIT_JUDGE", "REWARDKIT_MODEL", "AGY_MODEL_EFFORT")
+JUDGE_ENV_NAMES = tuple(sorted(JOB_ENV_SELECTOR_NAMES))
 
 
 async def judge_selectors_for_jobs(
@@ -2539,7 +2548,7 @@ async def judge_selectors_for_jobs(
         job_id: JudgeSelectorsRead(
             backend=env["REWARDKIT_JUDGE"],
             model=env.get("REWARDKIT_MODEL"),
-            effort=env.get("AGY_MODEL_EFFORT"),
+            effort=env.get(effort_selector(env["REWARDKIT_JUDGE"]) or ""),
         )
         for job_id, env in by_job.items()
         if "REWARDKIT_JUDGE" in env
@@ -3669,7 +3678,7 @@ async def submit_task_job(
             raise JobSubmissionRefused(str(exc)) from exc
         normalized_targets = selection.targets
     env = _judge_key_through_gateway(
-        env,
+        with_default_judge_effort(env),
         judge_credential_id=judge_credential_id,
         gateway_on=cheaperinference_byok_enabled,
     )
