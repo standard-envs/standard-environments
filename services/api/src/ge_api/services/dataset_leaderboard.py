@@ -1354,6 +1354,7 @@ def progress_configuration(
             "harness": document["harness"],
             "harness_version": document["harness_version"],
             "reasoning_effort": document["reasoning_effort"],
+            # Display only: `public_evaluation_configuration_digest` drops it.
             "effective_reasoning_effort": effective_effort(
                 document["reasoning_effort"], levels
             ),

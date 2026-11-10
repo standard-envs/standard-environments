@@ -123,12 +123,12 @@ export function distinguish<T>(items: readonly T[], base: (item: T) => string, p
 }
 
 /** Model and effort, the name a run group goes by on the board. */
-export function labelFor(c: { model: string; effort: string | null; effort_label?: string }): string {
+export function labelFor(c: { model: string; effort: string | null; effort_label?: string | null }): string {
   return [modelShort(c.model), effortName(c.effort, c.effort_label)].filter(Boolean).join(" ");
 }
 
 /** An effort as the board names it: a known level as is, a default by the level it ran at (`shown`, else the shared label), any other as thinking. */
-function effortName(effort: string | null, shown?: string): string {
+function effortName(effort: string | null, shown?: string | null): string {
   if (!effort) return "";
   if (EFFORTS.includes(effort)) return effort;
   if (effort === PROVIDER_DEFAULT) return shown ?? DEFAULT_EFFORT_LABEL;

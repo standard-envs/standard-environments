@@ -979,7 +979,7 @@ the next part that tells them apart: harness, provider, harness version, full mo
 model group's saved name, then its key. A part every same-named run group shares is skipped, so
 RandomBench's four Terra run groups read "Terra 6.1 xhigh · c0347cd33" and the like. A run group
 stored with the effort `provider_default` reads the level it ran at ("Haiku 5.5 medium"), from the
-configuration's `effort_label` (the API's `effective_reasoning_effort`), else "default effort";
+configuration's `effort_label` (the API's `effective_reasoning_effort`, null on a row with no level), else "default effort";
 `effort` stays the request the rows match on. When a default that ran at medium and a requested
 medium would share a name, the next part is "not requested" or "requested". A board stored before
 `effort_label` reads "default effort" until the effort backfill rebuilds it. A

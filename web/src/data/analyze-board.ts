@@ -11,7 +11,7 @@ const configurationSchema = z.object({
   name: z.string().optional(), group_id: z.string().optional(),
   harness_version: z.string().nullable(), effort: z.string().nullable(),
   // What the board prints for `effort`, the level the run group ran at; boards stored before it hold the request alone.
-  effort_label: z.string().optional(),
+  effort_label: z.string().nullish(),
   complete: z.boolean(), compared: z.boolean().optional(), rank: z.number().nullable(), tasks: z.number(), task_count: z.number(),
   // What Export writes for the run group: the trials the board counts, and on a custom board each one's run and job.
   trial_ids: z.array(z.string()).optional(), trial_runs: z.record(z.string(), z.tuple([z.string(), z.string()])).optional(),

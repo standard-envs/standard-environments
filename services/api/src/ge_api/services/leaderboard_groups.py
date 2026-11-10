@@ -876,6 +876,7 @@ def merge_original_configurations(
                 levels=logged_levels(
                     value.get("harness"), value.get("model_name"), observed.get(key, ())
                 ),
+                # Display only: the digest below drops it (`_DISPLAY_ONLY_FIELDS`).
             ).model_dump(mode="json"),
         }
         for key, value in sorted(originals.items())
