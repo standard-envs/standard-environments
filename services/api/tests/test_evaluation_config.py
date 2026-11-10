@@ -468,6 +468,7 @@ def test_gateway_judge_requires_persisted_route() -> None:
 
 
 def test_a_saved_key_judge_records_its_gateway_env_without_an_agent_route() -> None:
+    """A saved-key judge's verifier channel is recorded when the agent has no route."""
     trial = payload()
     trial["config"]["agent"]["model_name"] = "anthropic/claude-sonnet-5"
     trial["config"]["verifier"] = {

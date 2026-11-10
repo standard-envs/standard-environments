@@ -733,7 +733,7 @@ async def activate_gateway(
     payer: str,
 ) -> GatewayRuntime:
     """Write the payer's login entry if its key or price moved, then mint the run's
-    key, which serves only the CLI's model and revokes the route's previous key."""
+    key, which serves only the route's model and revokes the route's previous key."""
     lifecycle = deps.gateway
     upstream = provider_upstream(route.provider)
     if lifecycle is None:

@@ -33,6 +33,7 @@ ROUTES = [
 def test_every_gateway_provider_judges_on_a_saved_key(
     provider_id: str, model: str
 ) -> None:
+    """Each upstream's own-key route is an approved selector resolving to its row."""
     selector = f"openai/byok/{provider_id}/{model}"
 
     assert is_approved_job_env_selector("REWARDKIT_JUDGE", selector)
@@ -44,6 +45,7 @@ def test_every_gateway_provider_judges_on_a_saved_key(
 
 
 def test_a_saved_cheaperinference_key_is_not_the_platform_route() -> None:
+    """CheaperInference's own-key route is not its platform-billed route."""
     own_key = judge_provider_for_selector("openai/byok/cheaperinference/glm-5.3-flash")
     platform = judge_provider_for_selector("openai/cheaperinference/glm-5.3-flash")
 
@@ -53,6 +55,7 @@ def test_a_saved_cheaperinference_key_is_not_the_platform_route() -> None:
 
 
 def test_the_routes_sharing_the_openai_prefix_stay_apart() -> None:
+    """Self-hosted, platform and typed OpenRouter routes never read as own-key."""
     assert (
         judge_provider_for_selector("openai/sh-deadbeef-qwen2.5-coder")
         is MODEL_PROVIDERS["self-hosted"]
@@ -72,11 +75,13 @@ def test_the_routes_sharing_the_openai_prefix_stay_apart() -> None:
     ],
 )
 def test_a_route_the_gateway_cannot_serve_is_refused(selector: str) -> None:
+    """An own-key route for a provider with no upstream row, or no model, is refused."""
     assert not is_approved_job_env_selector("REWARDKIT_JUDGE", selector)
     assert judge_provider_for_selector(selector) is None
 
 
 def test_every_row_the_gateway_can_call_is_offered_as_a_judge() -> None:
+    """Every row with an own-key prefix serves the judge surface."""
     callable_rows = [
         row for row in MODEL_PROVIDERS.values() if row.own_key_judge_prefix is not None
     ]
@@ -86,6 +91,7 @@ def test_every_row_the_gateway_can_call_is_offered_as_a_judge() -> None:
 
 
 def test_the_judge_key_travels_in_the_private_payload_only() -> None:
+    """The judge's gateway key round-trips in the secret payload, never its repr."""
     payload = SecretPayload(
         judge_gateway_runtime=GatewayRuntime(
             key="sk-judge-0123456789abcdefghijklmnop", base_url="https://gw.example"

@@ -3662,6 +3662,8 @@ async def submit_task_job(
         gateway_on=cheaperinference_byok_enabled,
     )
     judge_selector = (env or {}).get("REWARDKIT_JUDGE")
+    # Only the switch: `platform_gateway` is the agent's route and may be None, and
+    # `freeze_judge_route` refuses an own-key judge at launch when there is no gateway.
     if own_key_judge_row(judge_selector or "") and not cheaperinference_byok_enabled:
         raise JobSubmissionRefused(OWN_KEY_JUDGE_REFUSAL)
     named_aliases = {

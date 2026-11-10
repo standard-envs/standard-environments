@@ -3930,6 +3930,7 @@ def test_a_cli_judge_adds_no_verifier_host(tmp_path: Path) -> None:
 
 
 def test_a_saved_key_judge_refuses_to_carry_the_raw_key_too(tmp_path: Path) -> None:
+    """A judge on the gateway route never also gets its provider key in the verifier."""
     from ge_core.ports.gateway_route import GatewayRuntime
 
     spec = _spec(

@@ -44,6 +44,7 @@ def test_scrub_materials_collects_every_credential_shaped_value() -> None:
 
 
 def test_scrub_materials_collects_the_graders_own_gateway_key() -> None:
+    """The judge's gateway key in the Batch secret payload is scrubbed from outputs."""
     payload = SecretPayload(
         judge_gateway_runtime=GatewayRuntime(
             key="sk-judge-gw-0123456789abcdefghijklmnop", base_url="https://gw.example"

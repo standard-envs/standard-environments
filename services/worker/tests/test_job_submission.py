@@ -2538,6 +2538,7 @@ def _own_key_price(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     asked: list[str] = []
 
     async def price(session, catalogs, row, credential, *, model_id):  # noqa: ANN001, ANN202
+        """Record the model id asked about and return a fixed live price."""
         asked.append(model_id)
         return OwnKeyPrice(
             credential_secret_ref=credential.secret_ref,
@@ -2711,6 +2712,7 @@ async def test_a_deepseek_entry_saved_before_the_field_drop_is_rewritten(
 async def test_a_typed_openrouter_judge_goes_through_the_gateway_when_it_is_on(
     session, users, ingested_task, bundle_storage, tmp_path
 ) -> None:
+    """A typed OpenRouter judge on a saved key launches on its own judge route."""
     from ge_core.ports.model_gateway import ModelTarget
 
     lifecycle = RecordingGatewayRoutes()
@@ -2762,6 +2764,7 @@ async def test_a_saved_key_judge_is_refused_before_it_queues(
     named: bool,
     match: str,
 ) -> None:
+    """A saved-key judge the launch cannot serve is refused before it queues."""
     from ge_core.ports.model_gateway import ModelTarget
 
     lifecycle = RecordingGatewayRoutes()

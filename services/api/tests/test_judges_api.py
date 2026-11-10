@@ -384,6 +384,7 @@ def _with_gateway(api_app, *, on: bool, **settings: object) -> None:
 async def test_api_key_rows_offer_the_gateway_route_for_a_saved_key(
     client: httpx.AsyncClient, api_app, users: dict[str, str]
 ) -> None:
+    """With own-key routing on, each API-key row offers its own-key route prefix."""
     _with_gateway(api_app, on=True)
 
     response = await client.get("/judges/models", headers=as_user(users["contributor"]))
@@ -409,6 +410,7 @@ async def test_api_key_rows_offer_the_gateway_route_for_a_saved_key(
 async def test_the_own_key_only_rows_say_why_when_the_gateway_is_off(
     client: httpx.AsyncClient, api_app, users: dict[str, str]
 ) -> None:
+    """With routing off, own-key-only rows are disabled with a reason."""
     _with_gateway(api_app, on=False)
 
     response = await client.get("/judges/models", headers=as_user(users["contributor"]))
@@ -425,10 +427,14 @@ async def test_a_non_owner_with_their_own_key_can_pick_the_platform_billed_row(
     users: dict[str, str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """With routing on, a non-owner's own CheaperInference key opens the row."""
     import dataclasses
 
     class _PlatformCatalog:
+        """Fails the test if the picker reaches for the owner's platform rows."""
+
         async def platform_models(self, provider):
+            """Never called for a non-owner's picker."""
             raise AssertionError("a non-owner's picker never lists the owner's rows")
 
     await _register_cheaperinference_credential(
