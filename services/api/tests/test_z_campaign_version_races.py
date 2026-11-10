@@ -52,6 +52,7 @@ async def race_sessions(database_url: str) -> AsyncIterator[async_sessionmaker]:
     engine = create_async_engine(race_url, poolclass=sa.pool.NullPool)
 
     def migrate() -> None:
+        """Upgrade the new database to the Alembic head over a sync driver."""
         config = Config(str(API_ROOT / "alembic.ini"))
         config.set_main_option("script_location", str(API_ROOT / "migrations"))
         sync_url = race_url.render_as_string(hide_password=False)

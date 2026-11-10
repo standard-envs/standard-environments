@@ -204,6 +204,9 @@ async def follow_new_versions(
             CustomBenchmarkTask,
             CustomBenchmarkTask.benchmark_id == Campaign.custom_benchmark_id,
         )
+        # Review finding shown invalid: a published benchmark holds no unapproved
+        # generated version to move to. Appends check approval, and a repoint's version
+        # comes from a push, save or import, none of which writes an origin row.
         .join(
             newer,
             sa.and_(
@@ -229,6 +232,9 @@ async def follow_new_versions(
         .order_by(CampaignTask.campaign_id, CampaignTask.task_id, newer.version.desc())
         .distinct(CampaignTask.campaign_id, CampaignTask.task_id)
     )
+    # Review finding shown invalid: one UPDATE per move lets each see the last, so the
+    # not-exists guard holds; a push moves one tile per live campaign, and a reopen only
+    # the tiles whose task has a newer member.
     for campaign_id, task_id, newest in moves.all():
         await session.execute(
             sa.update(CampaignTask)
