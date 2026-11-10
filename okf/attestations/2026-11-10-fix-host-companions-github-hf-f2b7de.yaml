@@ -1,0 +1,14 @@
+- note: "okf/architectures/source-build-network.md"
+  by: "claude/host-companions-github-hf"
+  at: "2026-11-10T16:14:01Z"
+  kind: reread
+  status: pass
+  method: "Read the companion paragraph against host_companions.COMPANIONS (the new github.com and huggingface.co rows), BuildNetwork.start (both listeners run with_platform_hosts or with_companions over their policy) and harness_hosts.INSTALLER_HOSTS; dumped all 57 offered harnesses' setup hosts before and after the rows, and the sets are equal (only the order of two entries changed, so the harness_hosts.json snapshot was rewritten); curl -sIL of release, archive, tarball, zipball and /raw/ URLs on github.com and of resolve URLs on huggingface.co, and dig of the CDN names, on 2026-11-10; the five new test cases fail on main's rows and pass with them. The us.gcp redirect itself was not captured (plugins PR 317 A/B only). The rest of the note was not re-read."
+  details: "GitHub and Hugging Face rows (2026-11-10): the companion paragraph names the github.com row (codeload, release-assets, raw) and says no agent setup host changes, and the huggingface.co row (us.aws.cdn.hf.co seen with curl, us.gcp.cdn.hf.co by a GCP Batch build that failed without it), with the eu names NXDOMAIN."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/host-companions-github-hf"
+  at: "2026-11-10T16:14:02Z"
+  kind: reread
+  status: pass
+  method: "Read only the companion-hosts passage of the Controls the runner sets for itself paragraph against evaluation_config._without_runner_hosts and host_companions.without_companions; recomputed that all 57 harnesses' setup lists recorded before the github.com row still resolve as the runner's own with the new rows, and test_a_setup_list_with_or_without_a_companion_host_is_the_same_run passes for every row. The rest of the note was not re-read."
+  details: "github.com's row (2026-11-10): the passage says its three hosts are in every harness's setup list beside github.com, so they compare out of the required side too and a list recorded without them is still the runner's."

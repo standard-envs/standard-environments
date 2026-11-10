@@ -672,7 +672,10 @@ are compared out on both sides only when their registered parent is also present
 so a list recorded before a companion row existed is the same list. A standalone
 companion remains an independent host, and the runner's own hosts must appear in the
 recorded list as recorded, so a companion the runner needs itself (claude-code's
-`nodejs.org`, beside `deb.nodesource.com`) still counts. Any other host leaves
+`nodejs.org`, beside `deb.nodesource.com`) still counts. The exception is `github.com`'s row:
+its three hosts (`codeload.github.com`, `release-assets.githubusercontent.com`,
+`raw.githubusercontent.com`) are in every harness's setup list beside `github.com`, so they compare
+out of the required side as well, and a list recorded without them is still the runner's. Any other host leaves
 the run unresolved, as does `stream: true`. From 2026-10-11 to this change every fresh trial was left unresolved by
 these fields, so no leaderboard gained a run; `evaluation-config-backfill` resolves them.
 A test renders a job through `local_runner`, expands it with Harbor's `TrialConfig` and

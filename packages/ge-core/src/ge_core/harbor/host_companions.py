@@ -19,6 +19,16 @@ COMPANIONS: Mapping[str, tuple[str, ...]] = MappingProxyType(
     {
         "astral.sh": ("releases.astral.sh",),
         "download.pytorch.org": ("download-r2.pytorch.org",),
+        # An archive or tarball goes to the first host, a release to the second, `/raw/`
+        # to the third (each seen with curl -sIL).
+        "github.com": (
+            "codeload.github.com",
+            "release-assets.githubusercontent.com",
+            "raw.githubusercontent.com",
+        ),
+        # An LFS or Xet `resolve` goes to the caller's cloud CDN: aws seen with curl,
+        # gcp by A/B on GCP Batch (job 22e7f745 built where a3e8c76c did not).
+        "huggingface.co": ("us.aws.cdn.hf.co", "us.gcp.cdn.hf.co"),
         # cargo's registry: 105 x CONNECT 403 on index.crates.io in job 83ae9856.
         "sh.rustup.rs": ("static.rust-lang.org", "index.crates.io", "static.crates.io"),
         # node-gyp headers when a native module has no prebuilt: 403 in job 422cf04d.
