@@ -9,7 +9,6 @@ from pathlib import Path
 import pytest
 from harbor_dataset_test_support import admin_principal, write_base_fixture
 
-from ge_api.services import bundles
 from ge_api.services.bundles import (
     TaskComposeRefused,
     harbor_content_digest,
@@ -33,6 +32,7 @@ from ge_api.services.harbor_dataset_import import (
 )
 from ge_api.testing import WholeBundleGuard, write_bundle
 from ge_core.bundle import admission_view
+from ge_core.harbor import compose_networks
 from ge_core.harbor.image_sources import inspect_image_sources
 from ge_core.layer_manifest import (
     decode_layer_manifest,
@@ -414,26 +414,26 @@ async def test_only_declared_steps_have_their_compose_read(tmp_path, bundle_stor
     assert read == {"one"}
 
 
-async def test_a_stored_upload_checks_its_compose_off_the_event_loop(
+async def test_a_stored_upload_parses_its_compose_off_the_event_loop(
     tmp_path, bundle_storage, monkeypatch
 ):
     """Review (PR 1700): 256 steps of 64 KiB Compose took 16-21 s to check, so the
-    stored upload runs the check in a worker thread, not on the loop's."""
+    stored upload's view expansion and its check parse Compose in worker threads."""
     _task(tmp_path, DEALBENCH_NETWORKS)
     stored = await bundle_storage.put_dir_layered(tmp_path)
-    checked_on: list[int] = []
-    check = bundles.validate_task_compose
+    parsed_on: list[int] = []
+    parse = compose_networks.parse_bounded_compose
 
-    def recording(root):
-        """Record the checking thread, then check as usual."""
-        checked_on.append(threading.get_ident())
-        check(root)
+    def recording(text, *, name):
+        """Record the parsing thread, then parse as usual."""
+        parsed_on.append(threading.get_ident())
+        return parse(text, name=name)
 
-    monkeypatch.setattr(bundles, "validate_task_compose", recording)
+    monkeypatch.setattr(compose_networks, "parse_bounded_compose", recording)
 
     await prepare_stored_bundle(bundle_storage, stored.digest, unpacked_bytes=1)
 
-    assert checked_on and threading.get_ident() not in checked_on
+    assert len(parsed_on) >= 2 and threading.get_ident() not in parsed_on
 
 
 def test_a_task_past_the_step_limit_is_told_the_limit(tmp_path):

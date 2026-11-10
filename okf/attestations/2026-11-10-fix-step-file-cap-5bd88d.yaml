@@ -68,3 +68,10 @@
   kind: reread
   status: pass
   method: "Attestation only: bundles.py, authoring.py and review.py now await parse_bundle_off_loop instead of calling parse_bundle; searched the body for parse_bundle, thread, event loop and the six async caller names. It names index_prepared_bundle and fork_task's org refusals, which run on the same BundleMetadata, so no org or name rule changed. The rest of the note was not re-read."
+- note: "okf/architectures/conversion-import-boundary.md"
+  by: "claude/fix-step-file-cap"
+  at: "2026-11-10T15:20:00Z"
+  kind: reread
+  status: pass
+  method: "Review round 2 (Greptile): read the Runnable Compose bullet against task_tree.load_manifest_tree, whose expand callback (bundle._named_files -> source_build_files -> parse_compose) now runs through asyncio.to_thread. test_a_stored_upload_parses_its_compose_off_the_event_loop failed before (two of four parse_bounded_compose calls on the loop thread) and passes after. The rest of the note was not re-read."
+  details: "A stored view's file expansion parses Compose in a worker thread."
