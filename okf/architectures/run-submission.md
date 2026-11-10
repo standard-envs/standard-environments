@@ -682,8 +682,10 @@ refuses a launch before it starts, and the judge-certification ($0.01) and opera
 
 ## Agent reasoning effort (2026-09-14)
 
-A run may carry one reasoning effort for its single native agent. A gateway launch
-with none chosen freezes the catalog row's reasoning on its route instead
+A run may carry one reasoning effort for its single native agent. Since 2026-11-09 a
+gateway launch whose CLI can pass a level and whose model lists a tier it can take must
+name one (`_refuse_a_gateway_tier_without_effort`, below). A gateway launch with nothing
+to choose freezes the catalog row's reasoning on its route instead
 (`_with_catalog_reasoning`, and the own-key path from its admitted row): whether the
 model takes an effort and the provider's default, read allow-stale, so an unreadable
 catalog freezes nothing and refuses nothing (2026-10-19). The provider
@@ -786,7 +788,12 @@ this, `ge-ingest job-submit` (which names one with `--reasoning-effort`) and a r
 Run again of an earlier default configuration included; a retry
 of a launched run keeps its stored configuration. Launch options fit one model, so a
 job of several agy bases is refused with the way out of naming each tier in its
-slug. The launcher's effort control offers no "model default" and picks no tier for the
+slug. Any other launch of several agents or models that needs a level is told to split
+into one agent and one model per job (`_how_to_name_a_level`), and the launcher says the
+same for an order of several targets (`launchOptionRefusal`). A direct OpenRouter order
+of several targets is told to go through the gateway, one target per job, and the launcher
+sends a tier-bound CLI on a direct OpenRouter target to the gateway the same way.
+The launcher's effort control offers no "model default" and picks no tier for the
 user, since every catalog-bound effort option is `required`; an earlier run's tier-suffixed agy slug
 still admits through its base. The launcher's judge effort shows only for the agy and
 codex judges, the two whose selector carries one (`judgeTakesEffort`). An agy judge takes a base with one of agy's tiers in
@@ -831,8 +838,9 @@ catalog-bound effort is, shows a disabled `select <name>` prompt instead, over t
 int as a number input, str as text. On a gateway route, only options whose
 `gateway_providers` includes the model's provider are shown, with the intersection
 of the harness's choices and the model's efforts. An unsupported harness displays
-an explanation when the model offers effort. Unset gateway effort is labelled
-"Harness default" and sends no override; native catalog-bound controls remain
+an explanation when the model offers effort. A gateway effort control is `required`
+like a native one: it shows the disabled `select <name>` prompt, and
+`launchOptionRefusal` refuses a launch that leaves it unset; native catalog-bound controls remain
 hidden until the picked model lists a vocabulary (a
 live-search pick beyond the embedded page keeps its tiers on the option, so
 the bound control still renders). A rebuilt target carries its options across

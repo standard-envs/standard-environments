@@ -2281,7 +2281,11 @@ async def test_submitting_a_job_attaches_the_stored_credential(
 
     response = await client.post(
         "/jobs",
-        json={"task_id": str(task.task_id), "agents": ["claude-code"]},
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["claude-code"],
+            "agent_options": {"reasoning_effort": "high"},
+        },
         headers=headers,
     )
 
@@ -2310,7 +2314,11 @@ async def test_a_job_from_a_user_with_no_credential_stays_platform_metered(
 
     response = await client.post(
         "/jobs",
-        json={"task_id": str(task.task_id), "agents": ["claude-code"]},
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["claude-code"],
+            "agent_options": {"reasoning_effort": "high"},
+        },
         headers=as_user(users["contributor"]),
     )
 
@@ -2637,7 +2645,11 @@ async def test_an_unmapped_agent_selects_nothing_rather_than_guessing(
 
     response = await client.post(
         "/jobs",
-        json={"task_id": str(task.task_id), "agents": ["gemini-cli"]},
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["gemini-cli"],
+            "agent_options": {"reasoning_effort": "high"},
+        },
         headers=headers,
     )
 
@@ -3210,6 +3222,7 @@ async def test_a_job_can_carry_both_an_agent_and_a_judge_credential(
         json={
             "task_id": str(task.task_id),
             "agents": ["claude-code"],
+            "agent_options": {"reasoning_effort": "high"},
             "judge_credential_id": judge.json()["credential_id"],
         },
         headers=headers,
@@ -3250,7 +3263,11 @@ async def test_a_judge_credential_is_never_auto_selected(
 
     response = await client.post(
         "/jobs",
-        json={"task_id": str(task.task_id), "agents": ["claude-code"]},
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["claude-code"],
+            "agent_options": {"reasoning_effort": "high"},
+        },
         headers=headers,
     )
 
@@ -3325,6 +3342,7 @@ async def test_the_job_env_channel_carries_a_selector(
         json={
             "task_id": str(task.task_id),
             "agents": ["claude-code"],
+            "agent_options": {"reasoning_effort": "high"},
             "env": {"REWARDKIT_JUDGE": "codex"},
         },
         headers=as_user(users["contributor"]),
@@ -3619,7 +3637,11 @@ async def test_a_named_credential_is_reachable_when_selection_is_ambiguous(
 
     ambiguous = await client.post(
         "/jobs",
-        json={"task_id": str(task.task_id), "agents": ["claude-code"]},
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["claude-code"],
+            "agent_options": {"reasoning_effort": "high"},
+        },
         headers=headers,
     )
     assert ambiguous.status_code == 409
@@ -3629,6 +3651,7 @@ async def test_a_named_credential_is_reachable_when_selection_is_ambiguous(
         json={
             "task_id": str(task.task_id),
             "agents": ["claude-code"],
+            "agent_options": {"reasoning_effort": "high"},
             "credential_id": first.json()["credential_id"],
         },
         headers=headers,
@@ -3665,7 +3688,11 @@ async def test_a_designated_default_resolves_an_ambiguous_job(
 
     response = await client.post(
         "/jobs",
-        json={"task_id": str(task.task_id), "agents": ["claude-code"]},
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["claude-code"],
+            "agent_options": {"reasoning_effort": "high"},
+        },
         headers=headers,
     )
 
@@ -3838,6 +3865,7 @@ async def test_a_legitimate_selector_still_passes_the_value_check(
         json={
             "task_id": str(task.task_id),
             "agents": ["claude-code"],
+            "agent_options": {"reasoning_effort": "high"},
             "env": {
                 "REWARDKIT_JUDGE": "codex",
                 "REWARDKIT_MODEL": "gpt-5.2",
