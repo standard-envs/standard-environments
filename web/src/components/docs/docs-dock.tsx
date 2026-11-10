@@ -53,7 +53,7 @@ export function DocsDock({ children }: { children: ReactNode }) {
   return (
     <div ref={row} className={`h-full min-h-0 min-w-0 ${visible && !modal ? "lg:grid" : ""}`} style={{ ...style, gridTemplateColumns: visible && !modal ? "minmax(var(--pane-floor-left),var(--pane-left,40%)) 1px minmax(var(--pane-floor-right),1fr)" : undefined }}>
       <aside ref={panel} hidden={!visible} role={modal ? "dialog" : "complementary"} aria-modal={modal || undefined} aria-label="Documentation" tabIndex={-1}
-        className={`${!visible ? "hidden" : modal ? "fixed inset-0 z-50 flex flex-col bg-bg" : "flex h-full min-h-0 flex-col overflow-hidden border-r border-border bg-bg"} ${surface.docsSurface}`}
+        className={`${!visible ? "hidden" : modal ? "fixed inset-0 z-50 flex flex-col bg-bg" : "flex h-full min-h-0 flex-col overflow-clip border-r border-border bg-bg"} ${surface.docsSurface}`}
         onKeyDown={/** Close on Escape or trap focus inside the modal. */ (event) => { if (event.key === "Escape") { event.stopPropagation(); close(); } else if (modal) trapTab(event, panel.current); }}>
         {visible && <>
           <div className={`${surface.toolbar} flex shrink-0 flex-wrap items-center gap-2 border-b border-border p-2 text-xs`}>
@@ -66,9 +66,9 @@ export function DocsDock({ children }: { children: ReactNode }) {
         </>}
       </aside>
       {visible && !modal && <PaneResizer key="docs-divider" rowRef={row} share={share} onShare={setShare} label="Resize documentation and app" floors={FLOORS} />}
-      <div key="workspace" className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden" data-docs-workspace data-docs-target={docsRouteTarget(pathname)?.key} tabIndex={-1} inert={visible && modal ? true : undefined}>
+      <div key="workspace" className="flex h-full min-h-0 min-w-0 flex-col overflow-clip" data-docs-workspace data-docs-target={docsRouteTarget(pathname)?.key} tabIndex={-1} inert={visible && modal ? true : undefined}>
         {!visible && docs.appNotice && <p role="status" className="shrink-0 border-b border-border bg-panel p-3 text-sm text-muted">{docs.appNotice}</p>}
-        <div className="min-h-0 min-w-0 flex-1 overflow-hidden">{children}</div>
+        <div className="min-h-0 min-w-0 flex-1 overflow-clip">{children}</div>
       </div>
     </div>
   );

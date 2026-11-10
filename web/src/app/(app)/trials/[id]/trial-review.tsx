@@ -167,7 +167,7 @@ export function TrialReview({ trialId }: { trialId: string }) {
   const verifierData = verifier.data ?? null;
 
   return (
-    <div className="grid h-full grid-rows-[auto_auto_1fr] overflow-hidden">
+    <div className="grid h-full grid-rows-[auto_auto_1fr] overflow-clip">
       <div className="workspace-header flex min-h-[64px] shrink-0 flex-wrap items-center gap-x-3 gap-y-2 px-3.5 py-2">
         <TrialIdentity key={trialId} trialId={trialId} taskName={transcript?.taskName} />
         {/* The header renders from whatever exists. A trial whose transcript
@@ -249,7 +249,7 @@ export function TrialReview({ trialId }: { trialId: string }) {
       <div
         ref={paneRow}
         style={panes.style}
-        className="grid min-h-0 grid-cols-1 overflow-hidden lg:grid-cols-[minmax(var(--pane-floor-left),var(--pane-left,1fr))_1px_minmax(var(--pane-floor-right),1fr)]"
+        className="grid min-h-0 grid-cols-1 overflow-clip lg:grid-cols-[minmax(var(--pane-floor-left),var(--pane-left,1fr))_1px_minmax(var(--pane-floor-right),1fr)]"
       >
         <OutputLinkBoundary
           className="min-h-0 overflow-auto"

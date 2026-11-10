@@ -51,7 +51,7 @@ function ShellContent({ children }: { children: ReactNode }) {
   useEffect(() => sendPageView(pathname), [pathname]);
 
   return (
-    <div className="app-atmosphere grid h-screen w-full min-w-0 max-w-full grid-rows-[auto_1fr] overflow-hidden">
+    <div className="app-atmosphere grid h-screen w-full min-w-0 max-w-full grid-rows-[auto_1fr] overflow-clip">
       <header inert={docsModal ? true : undefined} className={cn("relative z-30 flex h-[62px] w-full min-w-0 max-w-full shrink-0 items-center gap-2 overflow-hidden border-b border-border bg-panel/80 px-2 backdrop-blur-xl sm:gap-4 sm:px-4", !docs.open && "shadow-[0_12px_36px_color-mix(in_oklab,var(--bg)_62%,transparent)]")}>
         <Link href={DEFAULT_APP_PATH} className="group flex items-center gap-2.5 font-semibold tracking-[-0.02em]">
           <span className="grid h-8 w-8 place-items-center rounded-xl border border-accent/45 bg-accent-dim text-accent shadow-[0_0_26px_var(--accent-dim)] transition-transform group-hover:-rotate-3 group-hover:scale-105">
@@ -134,7 +134,7 @@ function ShellContent({ children }: { children: ReactNode }) {
         </div>
       </header>
 
-      <main className="min-h-0 min-w-0 max-w-full overflow-hidden"><DocsDock>{children}</DocsDock></main>
+      <main className="min-h-0 min-w-0 max-w-full overflow-clip"><DocsDock>{children}</DocsDock></main>
       {!docsModal && <CommandPalette />}
     </div>
   );

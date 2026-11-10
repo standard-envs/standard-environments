@@ -1,0 +1,56 @@
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/shell-frames-clip"
+  at: "2026-11-10T19:25:11Z"
+  kind: reread
+  status: pass
+  method: "Read the Frontend Overview paragraph and the Reader paragraph against app-shell.tsx, docs-dock.tsx, settings-surface.tsx, trial-review.tsx, bench-trial.tsx, both workbench.tsx files, custom-benchmark-detail.tsx and docs-editor-visual.tsx after the class swap; layout-frames.test.ts fails on origin/main with 18 lines and passes after. The rest of both notes was not re-read."
+  details: "Layout frames clip (2026-11-10): full-height frames that hold a header or tab row above a scroll pane use overflow-clip instead of overflow-hidden, because Chrome's scrollIntoView scrolled the overflowing shell and moved the app header off screen; the guard test refuses the pairing."
+- note: "okf/architectures/docs-rendering.md"
+  by: "claude/shell-frames-clip"
+  at: "2026-11-10T19:25:11Z"
+  kind: reread
+  status: pass
+  method: "Read the Frontend Overview paragraph and the Reader paragraph against app-shell.tsx, docs-dock.tsx, settings-surface.tsx, trial-review.tsx, bench-trial.tsx, both workbench.tsx files, custom-benchmark-detail.tsx and docs-editor-visual.tsx after the class swap; layout-frames.test.ts fails on origin/main with 18 lines and passes after. The rest of both notes was not re-read."
+  details: "Layout frames clip (2026-11-10): full-height frames that hold a header or tab row above a scroll pane use overflow-clip instead of overflow-hidden, because Chrome's scrollIntoView scrolled the overflowing shell and moved the app header off screen; the guard test refuses the pairing."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/shell-frames-clip"
+  at: "2026-11-10T19:25:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because a covered page changed one frame class from overflow-hidden to overflow-clip. Searched each note for overflow, scrollIntoView, app header and layout frame: only task-qa.md matched, on its short-pane QA check, which this change does not touch. The notes were not otherwise re-read."
+  details: "Layout frames clip (2026-11-10): a CSS class swap on page frames; nothing these notes describe changed."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/shell-frames-clip"
+  at: "2026-11-10T19:25:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because a covered page changed one frame class from overflow-hidden to overflow-clip. Searched each note for overflow, scrollIntoView, app header and layout frame: only task-qa.md matched, on its short-pane QA check, which this change does not touch. The notes were not otherwise re-read."
+  details: "Layout frames clip (2026-11-10): a CSS class swap on page frames; nothing these notes describe changed."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/shell-frames-clip"
+  at: "2026-11-10T19:25:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because a covered page changed one frame class from overflow-hidden to overflow-clip. Searched each note for overflow, scrollIntoView, app header and layout frame: only task-qa.md matched, on its short-pane QA check, which this change does not touch. The notes were not otherwise re-read."
+  details: "Layout frames clip (2026-11-10): a CSS class swap on page frames; nothing these notes describe changed."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/shell-frames-clip"
+  at: "2026-11-10T19:25:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because a covered page changed one frame class from overflow-hidden to overflow-clip. Searched each note for overflow, scrollIntoView, app header and layout frame: only task-qa.md matched, on its short-pane QA check, which this change does not touch. The notes were not otherwise re-read."
+  details: "Layout frames clip (2026-11-10): a CSS class swap on page frames; nothing these notes describe changed."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/shell-frames-clip"
+  at: "2026-11-10T19:25:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because a covered page changed one frame class from overflow-hidden to overflow-clip. Searched each note for overflow, scrollIntoView, app header and layout frame: only task-qa.md matched, on its short-pane QA check, which this change does not touch. The notes were not otherwise re-read."
+  details: "Layout frames clip (2026-11-10): a CSS class swap on page frames; nothing these notes describe changed."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/shell-frames-clip"
+  at: "2026-11-10T19:25:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because a covered page changed one frame class from overflow-hidden to overflow-clip. Searched each note for overflow, scrollIntoView, app header and layout frame: only task-qa.md matched, on its short-pane QA check, which this change does not touch. The notes were not otherwise re-read."
+  details: "Layout frames clip (2026-11-10): a CSS class swap on page frames; nothing these notes describe changed."

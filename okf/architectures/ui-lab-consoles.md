@@ -62,6 +62,8 @@ covers:
 
 Workspace headers and diagnostic copy omit internal SPEC references; the benchmark index is titled “Benchmark Library”.
 
+Full-height layout frames use `overflow-clip`, never `overflow-hidden`. They are the app shell and `main` in `app-shell.tsx`, the docs dock, and each page frame or split grid that holds a header or tab row above a scroll pane (Settings, trial review, bench trial, both workbenches, the custom benchmark QA view and the docs editor). An `overflow: hidden` box is still a scroll container, so Chrome's `scrollIntoView` and focus reveal can scroll it. Absolutely positioned `sr-only` labels use the positioned shell as their containing block, which made the shell overflow (3880 px against a 900 px viewport on Settings), and with `overflow-hidden` every reveal moved the app header off screen. `web/src/components/layout-frames.test.ts` fails on any class string that pairs `overflow-hidden` with `h-full`, `h-screen` or `min-h-0`.
+
 The user interface of `general-environments` (`web/`) is built on Next.js (App Router), React 19, Tailwind CSS, and Server-Sent Events (SSE). It provides a cohesive suite of interactive engineering consoles designed for task authoring, benchmark exploration, real-time agent observability, and catalog administration.
 
 ```

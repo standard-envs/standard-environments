@@ -75,7 +75,7 @@ export function SettingsSurface({ section }: { section: SettingsSection }) {
   const activeTarget = settingsDocsTarget(section);
 
   return (
-    <div className="grid h-full grid-cols-1 grid-rows-[auto_auto_1fr] overflow-hidden">
+    <div className="grid h-full grid-cols-1 grid-rows-[auto_auto_1fr] overflow-clip">
       <WorkspaceHeader
         sticky={false}
         eyebrow="personal control plane"
