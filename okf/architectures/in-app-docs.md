@@ -152,7 +152,8 @@ MP4 `ftyp` box or a WebM EBML header it answers 422 and stores nothing; otherwis
 body into the shared CAS without holding it whole, and a body longer or shorter than `size` is
 refused with 422 and leaves no row. Neither the API nor the web bridge sets a size limit; the
 bridge's upload deadlines (60 seconds with nothing sent, 15 minutes in all) still apply. A video is
-recorded as a `DocImage` row with a `video/mp4` or `video/webm` content type. A `video` block must name `/api/ge/docs/videos/<sha256>` and an
+recorded as a `DocImage` row with a `video/mp4` or `video/webm` content type; its `size_bytes` is
+BIGINT (migration `3b8e5d1f9a27`), so a video of 2 GiB or more records its size. A `video` block must name `/api/ge/docs/videos/<sha256>` and an
 `image` block the image route; either naming the other's route is refused. `GET
 /docs/videos/{sha256}` authorizes as image reads do, answers one `Range` header with 206 and
 `Content-Range` (416 with `bytes */<size>` past the end), and reads storage 1 MiB at a time. It
