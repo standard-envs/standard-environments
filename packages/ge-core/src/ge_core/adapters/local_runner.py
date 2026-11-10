@@ -706,7 +706,9 @@ class LocalHarborRunner:
         environment["extra_allowed_hosts"] = list(dict.fromkeys(setup_hosts))
         if (judge_host := _judge_gateway_host(spec)) is not None:
             # A task cannot name this deployment's gateway. Harbor merges the host into
-            # an allowlist only, so public and offline verifiers keep their policy.
+            # an allowlist only, so public and offline verifiers keep their policy. Set,
+            # not merged: nothing else writes this list (task hosts live in task.toml),
+            # and an ingested run's config must not carry its old gateway host over.
             config["verifier"] = {
                 **(config.get("verifier") or {}),
                 "extra_allowed_hosts": [judge_host],
