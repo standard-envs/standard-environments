@@ -22,7 +22,11 @@ from ge_core.runner_images import RunnerImageRequest
 from ge_core.runner_publications import RunnerPublicationConfigurationError
 from ge_orchestrator import runner_build_executor as module
 from ge_orchestrator.runner_build_events import BuildEvents
-from ge_orchestrator.runner_cloud_build import BuildIntent, GoogleCloudBuild
+from ge_orchestrator.runner_cloud_build import (
+    BuildIntent,
+    BuildRejected,
+    GoogleCloudBuild,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -93,7 +97,6 @@ def context(monkeypatch, config):
         "harbor_pin",
         lambda _: HarborPin("git", None, "https://private.invalid/fork", "c" * 40),
     )
-    monkeypatch.setattr(module, "HEARTBEAT_SECONDS", 0, raising=False)
     monkeypatch.setattr(module, "RECONCILE_SECONDS", 0)
     events = BuildEvents()
     events.connection_changed(True)
@@ -1400,6 +1403,19 @@ async def test_preparation_retry_charges_next_sequence_after_fenced_failure(
     ] == ["1", "2"]
 
 
+async def test_an_answer_that_takes_many_loop_turns_is_not_cut_off(context):
+    """The operation bound is wall-clock, not a count of loop spins, so a slow answer
+    comes back whole."""
+
+    async def slow():
+        """Yield to the loop 200 times before answering."""
+        for _ in range(200):
+            await asyncio.sleep(0)
+        return "answer"
+
+    assert await module._call(slow(), {}) == "answer"
+
+
 @pytest.mark.parametrize("status", [400, 403, 408, 429, 499, 500])
 async def test_provider_rejection_releases_only_owned_unsubmitted_slot(
     context, archive_stub, image_request, tmp_path, config, status
@@ -1413,13 +1429,17 @@ async def test_provider_rejection_releases_only_owned_unsubmitted_slot(
     )
     service.request = GoogleCloudBuild.request.__get__(service)
     service.create = GoogleCloudBuild.create.__get__(service)
-    with pytest.raises(RuntimeError):
+    refused = status in (400, 403)
+    with pytest.raises(
+        BuildRejected if refused else RuntimeError,
+        match=None if refused else "request failed",
+    ):
         await module.remote_build(
             image_request, tmp_path, {}, no_command, client=service
         )
     assert service.builds == []
     assert len(service.ledger.data["entries"]) == 1
-    if status in (400, 403):
+    if refused:
         assert service.intent.data["phase"] == "preparation-failed"
         assert service.ledger.data["active"] is None
         context[0].attempt = 2
