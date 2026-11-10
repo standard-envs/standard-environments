@@ -3031,6 +3031,8 @@ def _refuse_a_tiered_model_without_effort(
         # A CLI's own list of levels fits any model; a bound one only a model's tiers.
         if option.catalog_field is None or needing:
             named = f" for {', '.join(needing)}" if needing else ""
+            # submit_task_job's options check takes a level only for one agent with at
+            # most one model (one exact target is one of each), whatever the CLI's list.
             advice = _how_to_name_a_level(len(agents) == 1 and len(models) <= 1)
             raise JobSubmissionRefused(
                 f"{agent} needs a reasoning effort{named}; {advice}"
@@ -3082,6 +3084,8 @@ async def _refuse_a_gateway_tier_without_effort(
             for model in catalog.models
             if model.harbor_model_name == gateway_model and model.available
         ):
+            # A gateway job names one exact model (its intent refuses more), so the
+            # options check turns on the agents alone.
             raise JobSubmissionRefused(
                 f"{agent} needs a reasoning effort for {gateway_model}; "
                 f"{_how_to_name_a_level(len(agents) == 1)}"
