@@ -29,6 +29,7 @@ from ge_core.plugin_trigger import (
     TriggerMessage,
     google_token,
     load_intake,
+    load_renew,
     subscription_path,
 )
 from ge_core.run_plugins import Plugin, load_plugins, plugins_root
@@ -176,3 +177,33 @@ async def build_trigger_consumer(
     return TriggerConsumer(
         sessionmaker, launch, project, google_token(credentials), triggers
     )
+
+
+async def renew_triggers(
+    sessionmaker: async_sessionmaker[AsyncSession],
+    project: str,
+    token: Callable[[], str],
+    plugins: Sequence[Plugin] | None = None,
+) -> int:
+    """One daily keepalive pass: call each triggered plugin's `renew` on its stored
+    state; every plugin is tried, then the first failure fails the pass so it shows."""
+    renewed, failed = 0, None
+    for item in triggered_plugins() if plugins is None else plugins:
+        try:
+            # Loading the function and reading its state fail one plugin, not the pass.
+            renew = load_renew(item)
+            if renew is None:
+                continue
+            async with sessionmaker() as session:
+                state = await load_trigger_state(session, item.name)
+            await asyncio.to_thread(
+                renew, TriggerContext(item.name, project, state, token)
+            )
+        except Exception as exc:  # noqa: BLE001 -- the other plugins still renew
+            logger.warning("%s trigger renew failed: %s", item.name, scrub(str(exc)))
+            failed = failed or exc
+            continue
+        renewed += 1
+    if failed is not None:
+        raise failed
+    return renewed

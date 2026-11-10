@@ -297,9 +297,13 @@ A plugin that declares `[trigger]` in its manifest is started by messages on a t
 already holds, and `infra/control-plane/dev/plugin_trigger.tf` adds what the worker needs to
 read it. `var.plugin_triggers` maps a manifest's subscription name to its topic and to the
 secrets its intake reads; alert triage's row names Gmail's watch topic `alert-triage-gmail`
-and the secrets `alert-triage-gmail-oauth-client`, `alert-triage-gmail-refresh-token` and
+and the secrets `alert-triage-gmail-oauth-client`, `alert-triage-gmail-refresh-token`,
 `alert-triage-github-app` (the App key the intake mints a read token from to see a recorded pull
-request's state), all owned by deep-alert-triage's Terraform, so this root only reads them. Each deployment in
+request's state), `alert-triage-slack-bot-token` (the daily renewal posts its failures) and
+`alert-triage-gmail-web-client` (the Sign in again link), all owned by deep-alert-triage's Terraform.
+A row's `writes` lists the secrets a sign-in replaces; the worker account gets
+`roles/secretmanager.secretVersionAdder` on those (alert triage: the Gmail client and refresh
+token), so the API can store a new sign-in but reads nothing more through that grant. Each deployment in
 `event_deployments` gets a pull subscription `<name>-<deployment>` (120 s ack deadline, since an
 intake reads its source before the ack; seven-day retention, no expiry), so a stack never takes
 another's messages, and the same account that pulls the other event subscriptions
@@ -307,12 +311,12 @@ another's messages, and the same account that pulls the other event subscription
 on the named secrets. Nothing is pushed to the app: the existing push subscription on the topic
 keeps serving the standalone listener until alert triage's cutover. The worker consumes these
 only where `GE_WORKER_PLUGIN_TRIGGER_PROJECT` is set (`okf/runbooks/worker-loop.md`, "Trigger-started
-runs"). `tests/plugin_trigger.tftest.hcl` pins the names, the pull-only subscription and the two grants.
+runs"). `tests/plugin_trigger.tftest.hcl` pins the names, the pull-only subscription and the grants, each to `ge-batch-worker`.
 Applied after the merge, never from a lane.
 
 ### Alert triage's steps (2026-11-08)
 
-Alert triage's trusted `before` and `after` steps run in the plugin job as `ge-dev-plugin-run` and read what the standalone bot read, so `infra/control-plane/dev/alert_triage.tf` gives that account `roles/secretmanager.secretAccessor` on four named secrets (`var.alert_triage_secrets`): `alert-triage-github-app`, `alert-triage-gmail-oauth-client`, `alert-triage-gmail-refresh-token` and `alert-triage-slack-bot-token`. This is the only secret role Terraform gives the account, and `packages/ge-core/tests/test_plugin_run_access.py` fails on any other. The secrets are owned outside this root, so a grant on one that does not exist fails at apply. The file also creates `alert-triage-reader`, which holds `roles/monitoring.viewer` and `roles/logging.viewer`, and gives only `ge-dev-plugin-run` `roles/iam.serviceAccountTokenCreator` on it: the triage role carries a one-hour token of that account, not the job's own. `tests/alert_triage.tftest.hcl` pins the four names, the two roles and the mint grant (`okf/architectures/alert-triage.md`). Applied after the merge, never from a lane.
+Alert triage's trusted `before` and `after` steps run in the plugin job as `ge-dev-plugin-run` and read what the standalone bot read, so `infra/control-plane/dev/alert_triage.tf` gives that account `roles/secretmanager.secretAccessor` on four named secrets (`var.alert_triage_secrets`): `alert-triage-github-app`, `alert-triage-gmail-oauth-client`, `alert-triage-gmail-refresh-token` and `alert-triage-slack-bot-token`. This is the only secret role Terraform gives the account, and `packages/ge-core/tests/test_plugin_run_access.py` fails on any other. The secrets are owned outside this root, so a grant on one that does not exist fails at apply. The file also creates `alert-triage-reader`, which holds `roles/monitoring.viewer`, `roles/logging.viewer` and `roles/browser` (2026-11-10: it holds `resourcemanager.projects.getIamPolicy`, the project policy read `iam_policy` makes, and changes nothing), and gives only `ge-dev-plugin-run` `roles/iam.serviceAccountTokenCreator` on it: the triage role carries a one-hour token of that account, not the job's own. `tests/alert_triage.tftest.hcl` pins the four names, the three roles and the mint grant (`okf/architectures/alert-triage.md`). `plugin_trigger.tf` gives `ge-batch-worker` read on the trigger's secrets and, from each trigger's `writes` list, `roles/secretmanager.secretVersionAdder` on the two Gmail secrets a sign-in replaces; `tests/plugin_trigger.tftest.hcl` pins both sets. Applied after the merge, never from a lane.
 
 ## Runner readiness at startup
 

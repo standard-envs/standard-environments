@@ -9,11 +9,14 @@ import pytest
 from test_run_plugins import _write_plugin
 
 from ge_core.plugin_trigger import (
+    SlackPress,
     StateEntry,
     TriggerBatch,
     TriggerContext,
     TriggerMessage,
     load_intake,
+    load_renew,
+    load_slack_action,
     subscription_path,
 )
 from ge_core.run_plugins import PluginManifestError, load_plugins, plugin
@@ -167,3 +170,80 @@ def test_a_deployment_pulls_its_own_subscription() -> None:
         subscription_path("proj-1", "alert-mail", "prod")
         == "projects/proj-1/subscriptions/alert-mail-prod"
     )
+
+
+def test_a_trigger_may_name_a_renew_function_its_lease_keepalive(
+    tmp_path: Path,
+) -> None:
+    """A source whose watch expires names `renew`; the worker calls it daily."""
+    folder = _triggered(
+        tmp_path,
+        trigger=TRIGGER.replace('ingest"\n', 'ingest"\nrenew = "src/intake:renew"\n'),
+    )
+    intake = folder / "src" / "intake" / "__init__.py"
+    intake.write_text(
+        intake.read_text()
+        + "\n\ndef renew(context):\n"
+        + '    """Answer with the plugin the call was made for."""\n'
+        + "    return context.plugin\n"
+    )
+    found = plugin("alerts", tmp_path)
+    renew = load_renew(found)
+
+    assert renew is not None
+    assert renew(TriggerContext("alerts", "p", {}, lambda: "t")) == "alerts"
+
+
+def test_a_trigger_with_no_renew_has_none(tmp_path: Path) -> None:
+    """A push source that never expires names no renew, and the worker skips it."""
+    _triggered(tmp_path)
+
+    assert load_renew(plugin("alerts", tmp_path)) is None
+
+
+SLACK = '\n[slack]\nallowed_users = ["U0ABCDE12"]\naction = "src/intake:on_slack"\n'
+
+
+def test_a_slack_table_names_who_may_press_and_the_function_that_answers(
+    tmp_path: Path,
+) -> None:
+    """The API loads the answering function the way the worker loads the intake."""
+    folder = _triggered(tmp_path, trigger=TRIGGER + SLACK)
+    intake = folder / "src" / "intake" / "__init__.py"
+    intake.write_text(
+        intake.read_text()
+        + "\n\ndef on_slack(context, press):\n"
+        + '    """Answer with the button pressed."""\n'
+        + "    from ge_core.plugin_trigger import SlackAnswer\n\n"
+        + "    return SlackAnswer(reply=press.action)\n"
+    )
+    found = plugin("alerts", tmp_path)
+    action = load_slack_action(found)
+    press = SlackPress("close", "U0ABCDE12", "a-1", "m-1", {}, None, None)
+
+    assert found.manifest.slack is not None
+    assert found.manifest.slack.allowed_users == ("U0ABCDE12",)
+    assert action is not None
+    assert (
+        action(TriggerContext("alerts", "p", {}, lambda: "t"), press).reply == "close"
+    )
+
+
+@pytest.mark.parametrize(
+    ("table", "why"),
+    [
+        (
+            TRIGGER + SLACK.replace("U0ABCDE12", "dave@example.com"),
+            "not a Slack user id",
+        ),
+        (SLACK, "need a trigger"),
+    ],
+)
+def test_a_slack_table_the_api_cannot_use_is_refused(
+    tmp_path: Path, table: str, why: str
+) -> None:
+    """A name or address is not an id Slack sends; a button acts on a triggered run."""
+    _triggered(tmp_path, trigger=table)
+
+    with pytest.raises(PluginManifestError, match=why):
+        plugin("alerts", tmp_path)

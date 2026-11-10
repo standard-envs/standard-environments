@@ -181,7 +181,7 @@ from ge_api.services.worker_wakes import WorkerWakesUnavailable, worker_wakes
 from ge_api.settings import get_api_settings, resolved_catalog_keys
 from ge_core.adapters.cheaperinference_catalog import cheaperinference_price_is_fresh
 from ge_core.adapters.cloud_run_jobs import ExecutionListing, ExecutionState
-from ge_core.adapters.factory import Services
+from ge_core.adapters.factory import Services, gcp_worker_credentials
 from ge_core.adapters.gcp_batch_runner import GcpBatchRunner
 from ge_core.adapters.litellm_proxy import (
     LiteLlmProxyContractError,
@@ -246,6 +246,7 @@ from ge_core.models.model_shapes import (
 )
 from ge_core.models.task_secrets import TASK_SECRET_ENV_NAMES
 from ge_core.models.trial import CostMeasurementSource
+from ge_core.plugin_trigger import google_token
 from ge_core.plugins.registry import plugin_for, task_creation_plugins
 from ge_core.ports.gateway_route import (
     GatewayProtocol,
@@ -6500,6 +6501,19 @@ class JobService:
             )
             await session.commit()
         return closed
+
+    async def renew_plugin_triggers(self) -> int:
+        """One `plugin-trigger-renew` pass, as the worker; the plugins renewed."""
+        project = self._settings.plugin_trigger_project
+        if not project:
+            return 0
+        # Local: plugin_triggers imports batch_events, which imports this module.
+        from ge_worker.plugin_triggers import renew_triggers
+
+        credentials = await gcp_worker_credentials(self._services.settings)
+        return await renew_triggers(
+            self._sessionmaker, project, google_token(credentials)
+        )
 
     async def refresh_credentials(self) -> int:
         async with self._sessionmaker() as session:

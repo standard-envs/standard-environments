@@ -8,3 +8,7 @@ reader_account = "alert-triage-reader"
 channel = "C0CFMNLB1PF"
 # A link to the run; {analysis_id} is filled in.
 run_url = "https://dev.standardenvs.com/benchmarks/analyses/{analysis_id}"
+
+[gmail]
+# Where the Slack message about a lapsed Gmail sign-in sends an admin to sign in again.
+sign_in_url = "https://dev.standardenvs.com/api/ge/plugin-events/alert-triage/sign-in"

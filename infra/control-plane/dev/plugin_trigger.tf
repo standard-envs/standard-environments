@@ -4,10 +4,11 @@
 # stays pull: nothing here pushes to the app. Terraform is applied after the merge, never from a lane.
 
 variable "plugin_triggers" {
-  description = "Triggered plugins by manifest subscription name: the existing topic each reads, and the secrets its intake reads."
+  description = "Triggered plugins by manifest subscription name: the existing topic each reads, the secrets its intake reads, and the ones a sign-in replaces."
   type = map(object({
     topic   = string
     secrets = list(string)
+    writes  = optional(list(string), [])
   }))
   default = {
     # Gmail's watch topic and the Desktop client and refresh token alert triage's intake trades
@@ -19,6 +20,14 @@ variable "plugin_triggers" {
         "alert-triage-gmail-oauth-client",
         "alert-triage-gmail-refresh-token",
         "alert-triage-github-app",
+        # The renewal tells Slack when it fails; the sign-in link reads the Web client.
+        "alert-triage-slack-bot-token",
+        "alert-triage-gmail-web-client",
+      ]
+      # A "Sign in again" stores a new refresh token beside the client that issued it.
+      writes = [
+        "alert-triage-gmail-oauth-client",
+        "alert-triage-gmail-refresh-token",
       ]
     }
   }
@@ -30,6 +39,7 @@ locals {
     "${pair[0]}-${pair[1]}" => { base = pair[0], deployment = pair[1] }
   }
   plugin_trigger_secrets = toset(flatten([for trigger in var.plugin_triggers : trigger.secrets]))
+  plugin_trigger_writes  = toset(flatten([for trigger in var.plugin_triggers : trigger.writes]))
 }
 
 resource "google_pubsub_subscription" "plugin_trigger" {
@@ -60,6 +70,15 @@ resource "google_secret_manager_secret_iam_member" "worker_reads_plugin_trigger_
   project   = var.project_id
   secret_id = each.value
   role      = "roles/secretmanager.secretAccessor"
+  member    = local.batch_worker
+}
+
+# A sign-in (the API, as the same account) adds versions to these and reads nothing more.
+resource "google_secret_manager_secret_iam_member" "worker_writes_plugin_sign_in_secrets" {
+  for_each  = local.plugin_trigger_writes
+  project   = var.project_id
+  secret_id = each.value
+  role      = "roles/secretmanager.secretVersionAdder"
   member    = local.batch_worker
 }
 

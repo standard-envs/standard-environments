@@ -60,6 +60,15 @@ def test_a_refusal_is_logged_with_slacks_reason(caplog):
     assert "not_in_channel" in caplog.text
 
 
+def test_a_refusal_that_echoes_a_token_is_logged_masked(caplog):
+    """Slack's error text goes through the plugin's scrubber before it is logged."""
+    echoed = "invalid_auth for xoxb-" + "1234567890abcdef" * 2
+    refused = {"ok": False, "error": echoed}
+    assert client(lambda request: httpx.Response(200, json=refused)).post("x") is None
+    assert "invalid_auth" in caplog.text
+    assert "xoxb-1234567890" not in caplog.text
+
+
 def test_an_http_error_is_no_message():
     """An http error is no message."""
     assert client(lambda request: httpx.Response(500, json={})).post("x") is None
@@ -77,6 +86,7 @@ class Wiring:
         """Start with nothing posted or updated, and keep the world's context."""
         self.posted: list[str] = []
         self.updated: list[tuple[str, str]] = []
+        self.blocks: list[object] = []
         self.ctx = ctx
 
 
@@ -91,14 +101,16 @@ def wired(tmp_path, monkeypatch):
     class Fake:
         """A Slack client that records posts and updates and always succeeds."""
 
-        def post(self, text):
+        def post(self, text, blocks=None):
             """Record the text and return the recorded message timestamp."""
             state.posted.append(text)
+            state.blocks.append(blocks)
             return POSTED["ts"]
 
-        def update(self, ts, text):
+        def update(self, ts, text, blocks=None):
             """Record the timestamp and text, and report success."""
             state.updated.append((ts, text))
+            state.blocks.append(blocks)
             return True
 
     monkeypatch.setattr(slack, "_slack", lambda ctx, settings: Fake())
@@ -134,3 +146,31 @@ def test_a_slack_failure_is_logged_masked_and_never_raised(wired, monkeypatch, c
     slack.conclude(wired.ctx, settings, "done")
     assert "slack post failed" in caplog.text and "slack update failed" in caplog.text
     assert "xoxb-1234567890" not in caplog.text
+
+
+def test_a_needs_you_ending_carries_the_two_buttons_naming_this_run(wired):
+    """The API reads the plugin and run from each button's value; other endings get none."""
+    settings = step_module("step.settings").load_settings()
+    slack.announce(wired.ctx, settings, "looking")
+    slack.conclude(wired.ctx, settings, "Needs you: the push failed", ask=True)
+    slack.conclude(wired.ctx, settings, "No change: nothing warranted")
+
+    asked, plain = wired.blocks[1], wired.blocks[2]
+    assert plain is None
+    section, actions = asked
+    assert section["text"]["text"] == "Needs you: the push failed"
+    assert [b["action_id"] for b in actions["elements"]] == ["run_again", "close"]
+    values = {json.loads(b["value"])["analysis_id"] for b in actions["elements"]}
+    assert values == {str(wired.ctx.analysis_id)}
+    assert json.loads(actions["elements"][0]["value"])["plugin"] == wired.ctx.plugin
+
+
+def test_a_needs_you_message_past_slacks_section_limit_still_carries_its_buttons():
+    """Slack refuses a section over 3,000 characters, which would lose the ending and the buttons."""
+    from types import SimpleNamespace
+
+    ctx = SimpleNamespace(plugin="alert-triage", analysis_id="a-1")
+    [section, actions] = slack.buttons(ctx, "x" * 5000)
+    assert len(section["text"]["text"]) <= 3000
+    assert section["text"]["text"].endswith("…")
+    assert actions["type"] == "actions"

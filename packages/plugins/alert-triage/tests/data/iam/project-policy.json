@@ -1,0 +1,271 @@
+{
+ "version": 3,
+ "etag": "BwYAAAAAAAA=",
+ "bindings": [
+  {
+   "role": "projects/general-envs-poc-20260824/roles/geBatchReserver",
+   "members": [
+    "serviceAccount:ge-batch-worker@general-envs-poc-20260824.iam.gserviceaccount.com"
+   ]
+  },
+  {
+   "role": "projects/general-envs-poc-20260824/roles/geRunnerValidationController",
+   "members": [
+    "serviceAccount:ge-runner-live-controller@general-envs-poc-20260824.iam.gserviceaccount.com"
+   ]
+  },
+  {
+   "role": "roles/artifactregistry.reader",
+   "members": [
+    "serviceAccount:ge-batch-runner@general-envs-poc-20260824.iam.gserviceaccount.com",
+    "serviceAccount:ge-batch-worker@general-envs-poc-20260824.iam.gserviceaccount.com",
+    "serviceAccount:ge-skill2env-generation@general-envs-poc-20260824.iam.gserviceaccount.com",
+    "serviceAccount:ge-skill2env-validation@general-envs-poc-20260824.iam.gserviceaccount.com"
+   ]
+  },
+  {
+   "role": "roles/artifactregistry.serviceAgent",
+   "members": [
+    "serviceAccount:service-453345977606@gcp-sa-artifactregistry.iam.gserviceaccount.com"
+   ]
+  },
+  {
+   "role": "roles/batch.agentReporter",
+   "members": [
+    "serviceAccount:ge-batch-runner@general-envs-poc-20260824.iam.gserviceaccount.com",
+    "serviceAccount:ge-skill2env-generation@general-envs-poc-20260824.iam.gserviceaccount.com",
+    "serviceAccount:ge-skill2env-validation@general-envs-poc-20260824.iam.gserviceaccount.com"
+   ]
+  },
+  {
+   "role": "roles/batch.jobsEditor",
+   "members": [
+    "serviceAccount:ge-batch-worker@general-envs-poc-20260824.iam.gserviceaccount.com"
+   ]
+  },
+  {
+   "role": "roles/batch.serviceAgent",
+   "members": [
+    "serviceAccount:service-453345977606@gcp-sa-cloudbatch.iam.gserviceaccount.com"
+   ]
+  },
+  {
+   "role": "roles/bigquery.jobUser",
+   "members": [
+    "serviceAccount:ge-dev-runtime@general-envs-poc-20260824.iam.gserviceaccount.com"
+   ]
+  },
+  {
+   "role": "roles/cloudaicompanion.serviceAgent",
+   "members": [
+    "serviceAccount:service-453345977606@gcp-sa-cloudaicompanion.iam.gserviceaccount.com"
+   ]
+  },
+  {
+   "role": "roles/cloudbuild.builds.builder",
+   "members": [
+    "serviceAccount:453345977606@cloudbuild.gserviceaccount.com"
+   ]
+  },
+  {
+   "role": "roles/cloudbuild.serviceAgent",
+   "members": [
+    "serviceAccount:service-453345977606@gcp-sa-cloudbuild.iam.gserviceaccount.com"
+   ]
+  },
+  {
+   "role": "roles/cloudscheduler.serviceAgent",
+   "members": [
+    "serviceAccount:service-453345977606@gcp-sa-cloudscheduler.iam.gserviceaccount.com"
+   ]
+  },
+  {
+   "role": "roles/cloudsql.client",
+   "members": [
+    "serviceAccount:alert-triage-job@general-envs-poc-20260824.iam.gserviceaccount.com",
+    "serviceAccount:alert-triage-listener@general-envs-poc-20260824.iam.gserviceaccount.com",
+    "serviceAccount:ge-dev-db-dump@general-envs-poc-20260824.iam.gserviceaccount.com",
+    "serviceAccount:ge-dev-erickson@general-envs-poc-20260824.iam.gserviceaccount.com",
+    "serviceAccount:ge-dev-migrator@general-envs-poc-20260824.iam.gserviceaccount.com",
+    "serviceAccount:ge-dev-runtime@general-envs-poc-20260824.iam.gserviceaccount.com",
+    "serviceAccount:ge-dev-temporal@general-envs-poc-20260824.iam.gserviceaccount.com",
+    "serviceAccount:ge-dev-zero@general-envs-poc-20260824.iam.gserviceaccount.com",
+    "serviceAccount:ge-litellm-poc@general-envs-poc-20260824.iam.gserviceaccount.com"
+   ]
+  },
+  {
+   "role": "roles/cloudsql.instanceUser",
+   "members": [
+    "serviceAccount:ge-dev-db-dump@general-envs-poc-20260824.iam.gserviceaccount.com",
+    "serviceAccount:ge-dev-erickson@general-envs-poc-20260824.iam.gserviceaccount.com",
+    "serviceAccount:ge-dev-migrator@general-envs-poc-20260824.iam.gserviceaccount.com",
+    "serviceAccount:ge-dev-runtime@general-envs-poc-20260824.iam.gserviceaccount.com",
+    "serviceAccount:ge-dev-temporal@general-envs-poc-20260824.iam.gserviceaccount.com",
+    "serviceAccount:ge-dev-zero@general-envs-poc-20260824.iam.gserviceaccount.com"
+   ]
+  },
+  {
+   "role": "roles/cloudsql.viewer",
+   "members": [
+    "serviceAccount:alert-triage-job@general-envs-poc-20260824.iam.gserviceaccount.com"
+   ]
+  },
+  {
+   "role": "roles/compute.instanceGroupManagerServiceAgent",
+   "members": [
+    "serviceAccount:453345977606@cloudservices.gserviceaccount.com"
+   ]
+  },
+  {
+   "role": "roles/compute.osAdminLogin",
+   "members": [
+    "user:principal@example.com"
+   ]
+  },
+  {
+   "role": "roles/compute.serviceAgent",
+   "members": [
+    "serviceAccount:service-453345977606@compute-system.iam.gserviceaccount.com"
+   ]
+  },
+  {
+   "role": "roles/containerregistry.ServiceAgent",
+   "members": [
+    "serviceAccount:service-453345977606@containerregistry.iam.gserviceaccount.com"
+   ]
+  },
+  {
+   "role": "roles/editor",
+   "members": [
+    "serviceAccount:453345977606-compute@developer.gserviceaccount.com"
+   ]
+  },
+  {
+   "role": "roles/iap.tunnelResourceAccessor",
+   "members": [
+    "user:principal@example.com"
+   ]
+  },
+  {
+   "role": "roles/logging.logWriter",
+   "members": [
+    "serviceAccount:ge-batch-runner@general-envs-poc-20260824.iam.gserviceaccount.com",
+    "serviceAccount:ge-dev-runtime@general-envs-poc-20260824.iam.gserviceaccount.com",
+    "serviceAccount:ge-dev-temporal@general-envs-poc-20260824.iam.gserviceaccount.com",
+    "serviceAccount:ge-dev-zero@general-envs-poc-20260824.iam.gserviceaccount.com",
+    "serviceAccount:ge-runner-live-build@general-envs-poc-20260824.iam.gserviceaccount.com",
+    "serviceAccount:ge-runner-live-toolchain@general-envs-poc-20260824.iam.gserviceaccount.com",
+    "serviceAccount:ge-skill2env-generation@general-envs-poc-20260824.iam.gserviceaccount.com",
+    "serviceAccount:ge-skill2env-validation@general-envs-poc-20260824.iam.gserviceaccount.com"
+   ]
+  },
+  {
+   "role": "roles/logging.serviceAgent",
+   "members": [
+    "serviceAccount:service-453345977606@gcp-sa-logging.iam.gserviceaccount.com"
+   ]
+  },
+  {
+   "role": "roles/logging.viewer",
+   "members": [
+    "serviceAccount:alert-triage-job@general-envs-poc-20260824.iam.gserviceaccount.com",
+    "serviceAccount:alert-triage-reader@general-envs-poc-20260824.iam.gserviceaccount.com",
+    "serviceAccount:ge-batch-worker@general-envs-poc-20260824.iam.gserviceaccount.com"
+   ]
+  },
+  {
+   "role": "roles/monitoring.metricWriter",
+   "members": [
+    "serviceAccount:ge-dev-temporal@general-envs-poc-20260824.iam.gserviceaccount.com"
+   ]
+  },
+  {
+   "role": "roles/monitoring.notificationServiceAgent",
+   "members": [
+    "serviceAccount:service-453345977606@gcp-sa-monitoring-notification.iam.gserviceaccount.com"
+   ]
+  },
+  {
+   "role": "roles/monitoring.viewer",
+   "members": [
+    "serviceAccount:alert-triage-job@general-envs-poc-20260824.iam.gserviceaccount.com",
+    "serviceAccount:alert-triage-reader@general-envs-poc-20260824.iam.gserviceaccount.com"
+   ]
+  },
+  {
+   "role": "roles/owner",
+   "members": [
+    "user:principal@example.com"
+   ]
+  },
+  {
+   "role": "roles/pubsub.serviceAgent",
+   "members": [
+    "serviceAccount:service-453345977606@gcp-sa-pubsub.iam.gserviceaccount.com"
+   ]
+  },
+  {
+   "role": "roles/run.serviceAgent",
+   "members": [
+    "serviceAccount:service-453345977606@serverless-robot-prod.iam.gserviceaccount.com"
+   ]
+  },
+  {
+   "role": "roles/secretmanager.admin",
+   "members": [
+    "serviceAccount:ge-batch-worker@general-envs-poc-20260824.iam.gserviceaccount.com"
+   ],
+   "condition": {
+    "expression": "resource.name.startsWith(\"projects/453345977606/secrets/ge-job-\")",
+    "title": "ge-job-secrets-only"
+   }
+  },
+  {
+   "role": "roles/secretmanager.admin",
+   "members": [
+    "serviceAccount:ge-batch-worker@general-envs-poc-20260824.iam.gserviceaccount.com"
+   ],
+   "condition": {
+    "expression": "resource.name.startsWith('projects/453345977606/secrets/ge-skill2env-')",
+    "title": "ge-skill2env-secrets-only"
+   }
+  },
+  {
+   "role": "roles/secretmanager.admin",
+   "members": [
+    "serviceAccount:ge-batch-worker@general-envs-poc-20260824.iam.gserviceaccount.com"
+   ],
+   "condition": {
+    "expression": "resource.name.startsWith(\"projects/453345977606/secrets/ge-plugin-\") || resource.name.startsWith(\"projects/453345977606/secrets/ge-task-qa-\")",
+    "title": "ge-plugin-secrets-only"
+   }
+  },
+  {
+   "role": "roles/secretmanager.secretVersionAdder",
+   "members": [
+    "serviceAccount:ge-skill2env-generation@general-envs-poc-20260824.iam.gserviceaccount.com"
+   ],
+   "condition": {
+    "expression": "resource.name.startsWith('projects/453345977606/secrets/ge-skill2env-')",
+    "title": "ge-skill2env-native-rotation"
+   }
+  },
+  {
+   "role": "roles/secretmanager.viewer",
+   "members": [
+    "serviceAccount:ge-batch-worker@general-envs-poc-20260824.iam.gserviceaccount.com"
+   ]
+  },
+  {
+   "role": "roles/serviceusage.serviceUsageConsumer",
+   "members": [
+    "serviceAccount:ge-batch-runner@general-envs-poc-20260824.iam.gserviceaccount.com",
+    "serviceAccount:ge-batch-worker@general-envs-poc-20260824.iam.gserviceaccount.com",
+    "serviceAccount:ge-dev-erickson@general-envs-poc-20260824.iam.gserviceaccount.com",
+    "serviceAccount:ge-dev-plugin-run@general-envs-poc-20260824.iam.gserviceaccount.com",
+    "serviceAccount:ge-dev-runtime@general-envs-poc-20260824.iam.gserviceaccount.com",
+    "serviceAccount:ge-poc-storage@general-envs-poc-20260824.iam.gserviceaccount.com"
+   ]
+  }
+ ]
+}

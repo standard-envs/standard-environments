@@ -17,10 +17,12 @@ description: Triage a Google Cloud Monitoring alert email (metric threshold, log
    still real: say in `reason` how often it reopened.
 4. For a log-based metric (`logging.googleapis.com/user/...`), find its filter where the
    repository defines it (search `/repo/infra/` for the metric name), then read the matching
-   records with `log_records` over the window. The records say what actually failed.
+   records with `log_records` over the window. The records say what actually failed: a
+   `job failed` line ends with `error="..."`, the attempt's stored failure message.
 5. Find what caused it before deciding: read `log_records` around the start for a restart, a
    release or an error, and search pull requests for the policy name and the failing component.
-   Read any that match. If you find no cause, say so in `reason`.
+   Read any that match. For an alert about access or grants, compare the live policy from
+   `iam_policy` with what `/repo/infra/` declares. If you find no cause, say so in `reason`.
 6. Decide. Infrastructure changes (thresholds, tiers, VM or compose config) are under `infra/`;
    the floor in `/policy/complexity.toml` sends those to the executor.
 7. Steps 1 to 5 are your investigation, not the plan. The plan is the change in the repository,

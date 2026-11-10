@@ -80,6 +80,11 @@ def housekeeping(
     ]
     if settings.reconcile_interval_seconds > 0:
         rows.append(Sweep("remote-lane-reconcile", reconcile, "reconcile_remote_lanes"))
+    if settings.plugin_trigger_project:
+        # A lease keepalive (Code rule 11): Gmail's watch lasts 7 days, renewed daily.
+        rows.append(
+            Sweep("plugin-trigger-renew", timedelta(days=1), "renew_plugin_triggers")
+        )
     if settings.secret_gc_interval_seconds > 0:
         gc_every = timedelta(seconds=max(settings.secret_gc_interval_seconds, 60))
         rows.append(Sweep("secret-gc", gc_every, "collect_orphaned_secrets"))
