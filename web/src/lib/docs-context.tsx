@@ -211,7 +211,9 @@ export function DocsProvider({ children }: { children: ReactNode }) {
     return /** Remove the registered event listener. */ () => window.removeEventListener("popstate", restore);
   }, [pathname, query, open, follow, pendingTarget, selection.slug, selection.blockId, selection.pathname, writeDocsUrl, endHold]);
   useEffect(/** Hold docs history writes while an App Router navigation is pending. */ () => subscribeRouterTransitions(/** Record the location a push or replace leaves. */ (href, type) => {
-    if (type === "traverse") return;
+    // Back or Forward keeps the traversed entry's own guide; Next reports it before React 19 re-renders
+    // the provider, whose restore() would otherwise run ahead of its popstate listener.
+    if (type === "traverse") { endHold(false); return; }
     const here = new URL(window.location.href);
     // Review note: a navigation to the current location is not held, since no move would end the hold.
     // useUrlView's router.replace after replaceUrl is one: its view and URL are already in place, so a

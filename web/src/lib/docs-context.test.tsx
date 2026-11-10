@@ -598,7 +598,7 @@ it("writes no history while a control's router.push is pending", /** Buttons suc
   navigation.pathname = "/tasks/example";
   window.history.replaceState(null, "", "/tasks/example?docs=tasks&docsBlock=");
   push.mockImplementation(/** Report the navigation start, as Next's router.push does. */ (href: string) => onRouterTransitionStart(href, "push"));
-  const tree = () => <DocsProvider><FollowWorkspace><FocusFollow slug="results" label="Follow results" /><button onClick={/** Open the analysis, as AnalyzeControl's onView does. */ () => push("/benchmarks/analyses/a1")}>View analysis</button></FollowWorkspace></DocsProvider>;
+  const tree = /** Render the provider beside a control that navigates with router.push. */ () => <DocsProvider><FollowWorkspace><FocusFollow slug="results" label="Follow results" /><button onClick={/** Open the analysis, as AnalyzeControl's onView does. */ () => push("/benchmarks/analyses/a1")}>View analysis</button></FollowWorkspace></DocsProvider>;
   const view = render(tree());
   const replaceState = vi.spyOn(window.history, "replaceState");
   try {
@@ -622,7 +622,7 @@ it("keeps writing history after a campaign grid drag, which starts no navigation
     return <FollowWorkspace><button onClick={/** Close the dock. */ () => docs.setOpen(false)}>Close docs</button><CampaignTaskGrid taskTotal={3} tiles={[running]} range={null} onRange={vi.fn()} /></FollowWorkspace>;
   }
   render(<DocsProvider><GridWorkspace /></DocsProvider>);
-  const tile = (ordinal: number) => document.querySelector<HTMLElement>(`[data-ordinal="${ordinal}"]`)!;
+  const tile = /** Find the grid tile for a task ordinal. */ (ordinal: number) => document.querySelector<HTMLElement>(`[data-ordinal="${ordinal}"]`)!;
   fireEvent.pointerDown(tile(0), { button: 0, buttons: 1 });
   fireEvent.pointerOver(tile(1), { buttons: 1 });
   fireEvent.click(tile(1), { detail: 1 });
@@ -646,7 +646,11 @@ function DrillWorkspace({ children }: { children?: ReactNode }) {
 /** Report each router.replace start the way Next does, then land on its URL. */
 function landOnReplace(): () => void {
   replace.mockImplementation(/** Report the navigation start, as Next's router.replace does. */ (href: string) => onRouterTransitionStart(href, "replace"));
-  return /** Commit the replaced URL, as Next does once the page arrives. */ () => window.history.replaceState(null, "", replace.mock.calls.at(-1)?.[0] as string);
+  return /** Commit the replaced URL, as Next does once the page arrives. */ () => {
+    const href: unknown = replace.mock.calls.at(-1)?.[0];
+    if (typeof href !== "string") throw new Error("router.replace was not called");
+    window.history.replaceState(null, "", href);
+  };
 }
 
 it("keeps the dock closed when a navigation that carries the docs parameters lands", /** A close during the drill-down must not come back with the copied query. */ () => {
@@ -666,7 +670,7 @@ it("keeps a followed guide when a navigation that carries the docs parameters la
   navigation.pathname = "/settings";
   window.history.replaceState(null, "", "/settings?section=compute&docs=credentials&docsBlock=");
   const land = landOnReplace();
-  const tree = () => <DocsProvider><DrillWorkspace><FocusFollow slug="settings-credentials" label="Follow credentials" /></DrillWorkspace></DocsProvider>;
+  const tree = /** Render the provider beside the drill-down and a following control. */ () => <DocsProvider><DrillWorkspace><FocusFollow slug="settings-credentials" label="Follow credentials" /></DrillWorkspace></DocsProvider>;
   const view = render(tree());
   fireEvent.click(screen.getByText("Pick October"));
   fireEvent.focusIn(screen.getByText("Follow credentials"));
@@ -700,6 +704,21 @@ it("drops a legacy guide fragment when a close waits on a navigation that keeps 
   view.rerender(<DocsProvider><DrillWorkspace /></DocsProvider>);
   expect(window.location.pathname + window.location.search + window.location.hash).toBe("/benchmarks?month=2026-10");
   expect(screen.getByRole("status")).toHaveTextContent("closed");
+});
+
+it("keeps a traversed entry's guide when Back leaves for another page while a tab is loading", /** Next reports the traversal, then React 19 re-renders the provider before its popstate listener runs. */ () => {
+  navigation.pathname = "/settings";
+  window.history.replaceState(null, "", "/settings?section=profile&docs=credentials&docsBlock=");
+  const tree = /** Render the provider beside a following control and the real Settings surface. */ (section: "profile" | "credentials") => <DocsProvider><FollowWorkspace><FocusFollow slug="settings-credentials" label="Follow credentials" /><SettingsSurface section={section} /></FollowWorkspace></DocsProvider>;
+  const view = render(tree("profile"));
+  clickAppLink("Credentials");
+  fireEvent.focusIn(screen.getByText("Follow credentials"));
+  onRouterTransitionStart("/benchmarks?docs=results&docsBlock=", "traverse");
+  navigation.pathname = "/benchmarks";
+  window.history.replaceState(null, "", "/benchmarks?docs=results&docsBlock=");
+  view.rerender(tree("profile"));
+  expect(window.location.pathname + window.location.search).toBe("/benchmarks?docs=results&docsBlock=");
+  expect(screen.getByRole("status")).toHaveTextContent("results");
 });
 
 it("ends the hold when a later navigation returns to the current location", /** Clicking back to the open tab replaces the pending navigation, so nothing will land. */ () => {
