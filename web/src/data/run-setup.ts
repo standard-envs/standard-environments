@@ -65,6 +65,7 @@ export function judgeSelectionEnvironment(
   judgeBackend: string,
   judgeModel: string,
   judgeEffort: string,
+  judgeCredentialId = "",
 ): Record<string, string> | undefined {
   // agy's tier is the pick, else the first it lists: a base needs one (2026-10-02).
   const agyEffort =
@@ -74,12 +75,26 @@ export function judgeSelectionEnvironment(
           .find((source) => source.id === "agy")
           ?.models.find((model) => model.slug === judgeModel)?.efforts[0]
       : undefined;
+  const source = judgeSources.find((candidate) => candidate.id === judgeBackend);
   return judgeEnvironment(
     judgeBackend,
     judgeModel,
     agyEffort,
     judgeEffort,
-    judgeSources.find((source) => source.id === judgeBackend)?.judgeRoutePrefix,
+    (judgeCredentialId ? source?.ownKeyRoutePrefix : undefined) ?? source?.judgeRoutePrefix,
+  );
+}
+
+/** The saved credentials a judge row can run on: its provider, in a kind it takes. */
+export function credentialsForJudge(
+  credentials: readonly Credential[],
+  source: JudgeSourceCatalog | undefined,
+): readonly Credential[] {
+  const kinds = source?.credentialKinds ?? [];
+  return credentials.filter(
+    (credential) =>
+      credential.provider === source?.credentialProvider &&
+      kinds.includes(credential.kind),
   );
 }
 
@@ -92,10 +107,14 @@ export function judgePickFromEnvironment(
   if (!judge) return null;
   // One prefix can start another, as `openai` does `openai/cheaperinference`.
   const routed = judgeSources
-    .filter((source) => source.judgeRoutePrefix && judge.startsWith(`${source.judgeRoutePrefix}/`))
-    .sort((a, b) => b.judgeRoutePrefix!.length - a.judgeRoutePrefix!.length)[0];
+    .flatMap((source) =>
+      [source.judgeRoutePrefix, source.ownKeyRoutePrefix].flatMap((prefix) =>
+        prefix && judge.startsWith(`${prefix}/`) ? [{ id: source.id, prefix }] : [],
+      ),
+    )
+    .sort((a, b) => b.prefix.length - a.prefix.length)[0];
   if (routed) {
-    return { backend: routed.id, model: judge.slice(routed.judgeRoutePrefix!.length + 1), effort: "" };
+    return { backend: routed.id, model: judge.slice(routed.prefix.length + 1), effort: "" };
   }
   return {
     backend: judge,
@@ -174,10 +193,13 @@ export function judgeRouteRefusal(
   backend: string,
   roster: readonly AgentRosterEntry[],
   targets: readonly RunTargetSelection[],
+  credentialId = "",
 ): string | null {
   if (!backend) return null;
   const source = judgeSources.find((candidate) => candidate.id === backend);
   if (!source || source.credentialRequired) return null;
+  // A picked saved key gets the grader its own gateway key, whatever the agent runs on.
+  if (credentialId && source.ownKeyRoutePrefix) return null;
   if (targets.length === 0 || targetsUseGateway(roster, targets)) return null;
   return "A self-hosted judge needs a platform-gateway target: pick a self-hosted or gateway model.";
 }
@@ -286,7 +308,15 @@ export function configuredRunRequest({
   ) {
     return null;
   }
-  if (judgeRouteRefusal(judgeSources, judgeBackend, roster, selectedTargets)) {
+  if (
+    judgeRouteRefusal(
+      judgeSources,
+      judgeBackend,
+      roster,
+      selectedTargets,
+      judgeCredentialId,
+    )
+  ) {
     return null;
   }
   // A picked credential choice owns the catalog the Harbor model name comes
@@ -312,6 +342,7 @@ export function configuredRunRequest({
     judgeBackend,
     judgeModel,
     judgeEffort,
+    judgeCredentialId,
   );
   // Each card's switch stands alone; only a card that offers it can be off.
   const compactionOff: Record<string, false> = Object.fromEntries(

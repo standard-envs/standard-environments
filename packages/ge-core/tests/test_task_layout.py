@@ -32,7 +32,6 @@ def test_bundle_reexports_the_single_task_layout_contract():
         "COMPOSE_FILENAMES",
         "STEP_COMPOSE_FILES",
         "STEP_BUILD_FILES",
-        "MAX_STEP_COMPOSE_STEPS",
         "MAX_STEP_COMPOSE_BYTES",
         "step_files",
         "step_compose_files",
@@ -58,10 +57,13 @@ def test_malformed_step_list_is_not_expanded(toml):
     assert task_layout.step_compose_files(toml) is None
 
 
-def test_step_limit_is_preserved():
-    """Lists past the existing 32-step Compose cap are refused."""
-    toml = "".join(f"[[steps]]\nname='s{n}'\n" for n in range(33)).encode()
-    assert task_layout.step_compose_files(toml) is None
+def test_every_declared_step_names_its_files_past_32_steps():
+    """A 177-step eval, one step per tool call, names every step's build file."""
+    names = [f"call_{n:03d}" for n in range(1, 177)] + ["report"]
+    toml = "".join(f"[[steps]]\nname='{n}'\n" for n in names).encode()
+    assert task_layout.step_files(toml, task_layout.STEP_BUILD_FILES) == tuple(
+        f"steps/{name}/tests/Dockerfile" for name in names
+    )
 
 
 @pytest.mark.parametrize(

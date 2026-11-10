@@ -5448,6 +5448,64 @@ async def test_a_regrade_switches_to_a_cheaperinference_judge_on_its_own_route(
     assert replacement.credentials == []  # a gateway judge carries no credential
 
 
+async def test_regrading_an_openrouter_key_run_moves_its_judge_to_the_gateway(
+    client, api_app, session, users, task, tmp_path, monkeypatch
+) -> None:
+    """Codex on PR 1703: a regrade inheriting an `openrouter/...` judge and its key
+    grades on the own-key route, so the grader is never handed the key."""
+    from ge_api.db.tables import JobEnv
+    from ge_core.config import get_settings
+
+    source, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="legacy-router-judge"
+    )
+    created = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "openrouter",
+            "kind": "api_key",
+            "label": "router judge",
+            "secret": "sk-or-v1-router-shaped-A9x_Kd3Qw8Ex2mQw8Ex2mQw8Ex2m",
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert created.status_code == 201, created.text
+    router = UUID(created.json()["credential_id"])
+    await session.refresh(source, ["credentials", "env"])
+    source.env = [
+        JobEnv(name="REWARDKIT_JUDGE", value="openrouter/anthropic/claude-opus-4.7")
+    ]
+    source.credentials[:] = [
+        JobCredential(role=CredentialRole.JUDGE, credential_id=router)
+    ]
+    await session.flush()
+    routing_on = get_settings().model_copy(
+        update={"cheaperinference_byok_enabled": True}
+    )
+    monkeypatch.setattr("ge_api.services.jobs.get_settings", lambda: routing_on)
+    api_app.state.services = replace(
+        api_app.state.services,
+        gateway_route_lifecycle=_RecordingGatewayRouteLifecycle(),
+    )
+
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        json={},
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 202, response.text
+    replacement = await session.get(JobSubmission, UUID(response.json()["job_id"]))
+    assert replacement is not None
+    await session.refresh(replacement, ["env", "credentials"])
+    assert {row.name: row.value for row in replacement.env}["REWARDKIT_JUDGE"] == (
+        "openai/byok/openrouter/anthropic/claude-opus-4.7"
+    )
+    assert [(row.role, row.credential_id) for row in replacement.credentials] == [
+        (CredentialRole.JUDGE, router)
+    ]
+
+
 async def test_a_regrade_to_a_gateway_judge_is_refused_without_a_gateway(
     client, api_app, session, users, task, tmp_path
 ) -> None:
@@ -5469,6 +5527,28 @@ async def test_a_regrade_to_a_gateway_judge_is_refused_without_a_gateway(
     assert response.json()["detail"] == (
         "a cheaperinference judge requires the platform gateway route"
     )
+
+
+async def test_a_regrade_to_an_own_key_judge_needs_own_key_routing_on(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """A gateway alone is not enough: the launch also needs own-key routing on."""
+    _, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="ci-own-key-off"
+    )
+    api_app.state.services = replace(
+        api_app.state.services,
+        gateway_route_lifecycle=_RecordingGatewayRouteLifecycle(),
+    )
+
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        json={"env": {"REWARDKIT_JUDGE": "openai/byok/anthropic/claude-opus-5-5"}},
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 409, response.text
+    assert "needs the gateway" in response.json()["detail"]
 
 
 async def test_a_regrade_to_a_gateway_judge_refuses_a_judge_credential(
@@ -7842,7 +7922,22 @@ async def test_a_direct_target_on_a_model_with_tiers_needs_a_level(
     )
     assert refused.status_code == 409, refused.text
     assert "a direct OpenRouter target cannot carry one" in refused.text
+    assert "one target per job" not in refused.text
     assert len(gateway.finished) == 1
+
+    several = await client.post(
+        "/jobs",
+        json={
+            **body,
+            "targets": [
+                {"harness": "codex", "provider_model_id": "openai/gpt-5.4"},
+                {"harness": "codex", "provider_model_id": "openai/gpt-4.1"},
+            ],
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert several.status_code == 409, several.text
+    assert "through the gateway, one target per job" in several.text
 
     tierless = await client.post(
         "/jobs",

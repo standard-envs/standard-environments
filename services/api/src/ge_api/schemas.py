@@ -96,6 +96,7 @@ from ge_core.models.load_settings import LOAD_SETTINGS, LoadSettingValues
 from ge_core.models.market import CredentialSource
 from ge_core.models.model_providers import (
     CODEX_MODEL_EFFORTS,
+    admits_own_key_judge,
     gateway_only_credential_providers,
 )
 from ge_core.models.model_shapes import (
@@ -532,11 +533,13 @@ class OpenRouterJudgeJobEnvSelectors(BaseModel):
             is_openrouter_judge_route(value)
             or is_self_hosted_judge_route(value)
             or is_cheaperinference_judge_route(value)
+            or admits_own_key_judge(value)
         ):
             raise ValueError(
                 "REWARDKIT_JUDGE must be a CLI judge name, an "
                 "openrouter/<vendor>/<model> route, a self-hosted openai/sh-… "
-                "route, or an openai/cheaperinference/<model> route"
+                "route, an openai/cheaperinference/<model> route, or an "
+                "openai/byok/<provider>/<model> route"
             )
         return value
 

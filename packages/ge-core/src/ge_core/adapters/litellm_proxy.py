@@ -177,6 +177,8 @@ class ByokModelRegistration(BaseModel):
     cache_markers: bool = False
     #: The rule's points. Absent keeps the default pair when cache_markers is set.
     cache_control_injection_points: list[dict[str, Any]] | None = None
+    #: Request fields LiteLLM drops on this entry; absent drops none.
+    additional_drop_params: list[str] | None = None
 
     def payload(self) -> dict[str, Any]:
         """The LiteLLM body. Explicit points win over the default pair."""
@@ -199,6 +201,8 @@ class ByokModelRegistration(BaseModel):
             points = [dict(point) for point in CACHE_CONTROL_INJECTION_POINTS]
         if points is not None:
             params["cache_control_injection_points"] = [dict(point) for point in points]
+        if self.additional_drop_params:
+            params["additional_drop_params"] = list(self.additional_drop_params)
         return {
             "model_name": self.alias,
             "litellm_params": params,

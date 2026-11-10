@@ -22,6 +22,7 @@ from ge_core.models.model_shapes import (
     AGY_EFFORT_SUFFIX_PATTERN,
     AGY_EFFORT_VALUES,
     GROK_EFFORT_VALUES,
+    OWN_KEY_JUDGE_WRAPPER,
     agy_model_efforts,
     gateway_selection_id,
     is_agy_model_id,
@@ -34,6 +35,7 @@ from ge_core.models.model_shapes import (
     is_grok_model_id,
     is_openai_model_id,
     is_openrouter_judge_route,
+    is_own_key_judge_route,
     is_self_hosted_judge_route,
 )
 from ge_core.models.platform_gateway_providers import PLATFORM_GATEWAY_PROVIDERS
@@ -351,6 +353,14 @@ class ModelProvider:
             return self.harbor_model_prefix
         return f"{self.judge_route_wrapper}/{self.harbor_model_prefix}"
 
+    @property
+    def own_key_judge_prefix(self) -> str | None:
+        """The ``<prefix>`` of a judge on the caller's own API key; ``None`` when the
+        gateway cannot call this row's provider with one."""
+        if not _is_own_key_row(self):
+            return None
+        return f"{OWN_KEY_JUDGE_WRAPPER}/{self.harbor_model_prefix}"
+
     def admits_model(self, value: str) -> bool:
         if self.admits is not None:
             return self.admits(value)
@@ -363,6 +373,38 @@ class ModelProvider:
 _ALL_SURFACES = frozenset({ModelSurface.RUN, ModelSurface.JUDGE})
 #: A provider whose catalog is not (yet) reviewed as a judge route -- run only.
 _RUN_ONLY = frozenset({ModelSurface.RUN})
+
+
+def own_key_judge_row(selector: str) -> ModelProvider | None:
+    """The row an ``openai/byok/<prefix>/<model>`` judge route spends a key of."""
+    # The model is not matched to the row's `admits` (review, PR 1703): the picker
+    # builds it from that key's live listing, and a hand-built one the provider does
+    # not serve fails there, on the caller's own key, without a new refusal here.
+    if not is_own_key_judge_route(selector):
+        return None
+    for row in MODEL_PROVIDERS.values():
+        prefix = row.own_key_judge_prefix
+        if (
+            row.serves(ModelSurface.JUDGE)
+            and prefix
+            and selector.startswith(f"{prefix}/")
+        ):
+            return row
+    return None
+
+
+def admits_own_key_judge(selector: str) -> bool:
+    """Whether *selector* is an own-key judge route of a provider the gateway calls."""
+    return own_key_judge_row(selector) is not None
+
+
+def own_key_judge_model(selector: str) -> str:
+    """The provider's own model id an own-key judge route names."""
+    row = own_key_judge_row(selector)
+    if row is None or row.own_key_judge_prefix is None:
+        raise ValueError("not an own-key judge route")
+    return selector.removeprefix(f"{row.own_key_judge_prefix}/")
+
 
 #: Every provider, keyed by the id both surfaces use for it.
 MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
@@ -524,8 +566,8 @@ MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
                 #: proved live): the judge route wraps the gateway's own.
                 judge_route_wrapper="openai",
                 judge_admits=is_cheaperinference_judge_route,
-                #: Own-key judging is a later layer (425): for now the judge
-                #: always rides the job's platform gateway route.
+                #: The route above is the platform's own key; a saved key takes the
+                #: own-key route, which `own_key_judge_row` resolves.
                 judge_via_platform_gateway=True,
             ),
             #: 460: the first OpenAI-compatible row after CheaperInference;
@@ -538,12 +580,12 @@ MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
                 credential_kinds=(CredentialKind.API_KEY,),
                 catalog_credential_kinds=(CredentialKind.API_KEY,),
                 catalog_source=CatalogSource.LIVE_ENUMERATED,
-                #: Run only: a judge row also needs a `job_env` SQL shape and
-                #: its migration (`db/job_env_sql.py`), a later ticket.
-                surfaces=_RUN_ONLY,
+                surfaces=_ALL_SURFACES,
                 judge_selector=JudgeSelector.PROVIDER_ROUTE,
                 harbor_model_prefix=CredentialProvider.DEEPSEEK.value,
                 admits=is_deepseek_model_id,
+                judge_route_wrapper=OWN_KEY_JUDGE_WRAPPER,
+                judge_admits=admits_own_key_judge,
                 delivery=DeliveryMode.LITELLM_BYOK,
                 #: Peak USD/1M (cache miss, output, cache hit) from
                 #: api-docs.deepseek.com/quick_start/pricing, 2026-10-18; off-peak half.
@@ -572,10 +614,12 @@ MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
                 credential_kinds=(CredentialKind.API_KEY,),
                 catalog_credential_kinds=(CredentialKind.API_KEY,),
                 catalog_source=CatalogSource.LIVE_ENUMERATED,
-                surfaces=_RUN_ONLY,
+                surfaces=_ALL_SURFACES,
                 judge_selector=JudgeSelector.PROVIDER_ROUTE,
                 harbor_model_prefix=CredentialProvider.OPENAI.value,
                 admits=is_openai_model_id,
+                judge_route_wrapper=OWN_KEY_JUDGE_WRAPPER,
+                judge_admits=admits_own_key_judge,
             ),
             #: An Anthropic key's own listing (own-key plan, 2026-10-22); the
             #: claude-code row lists through the CLI, so it cannot serve one.
@@ -587,10 +631,12 @@ MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
                 credential_kinds=(CredentialKind.API_KEY,),
                 catalog_credential_kinds=(CredentialKind.API_KEY,),
                 catalog_source=CatalogSource.LIVE_ENUMERATED,
-                surfaces=_RUN_ONLY,
+                surfaces=_ALL_SURFACES,
                 judge_selector=JudgeSelector.PROVIDER_ROUTE,
                 harbor_model_prefix=CredentialProvider.ANTHROPIC.value,
                 admits=is_claude_judge_model,
+                judge_route_wrapper=OWN_KEY_JUDGE_WRAPPER,
+                judge_admits=admits_own_key_judge,
             ),
             ModelProvider(
                 id="google",

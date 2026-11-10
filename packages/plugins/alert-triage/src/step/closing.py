@@ -15,7 +15,7 @@ from ..graph.alert_triage.triage.gate import section
 from ..intake.gmail.mailbox import gmail_client
 from ..intake.secret_store import SecretStore
 from .ending import end, read_text
-from .labels import NEEDS_YOU, NO_ACTION, OPENED, Published
+from .labels import NEEDS_YOU, NO_ACTION, OPENED, Published, replaced_by
 from .settings import GRAPH, Settings, load_settings
 from .slack import conclude, escape
 
@@ -36,10 +36,10 @@ def closing_text(ctx: StepContext, settings: Settings, done: Published, alert: A
 def label_email(ctx: StepContext, message_id: str, label: str) -> None:
     """Label the alert email with how the run ended."""
     with SecretStore(ctx.project, token=ctx.token) as secrets, gmail_client(secrets) as gmail:
-        gmail.label(message_id, label)
+        gmail.label(message_id, label, remove=replaced_by(label))
 
 
-def after(ctx: StepContext, outcome: StepOutcome) -> dict[str, str | None]:
+def after(ctx: StepContext, outcome: StepOutcome) -> dict[str, str | bool | None]:
     """Settle the run from what the roles reported, tell Slack and label the email, and return
     what the log keeps. A crash still labels and tells Slack, then fails the run so it shows."""
     settings = load_settings()
@@ -53,11 +53,17 @@ def after(ctx: StepContext, outcome: StepOutcome) -> dict[str, str | None]:
         done, crash = Published(NEEDS_YOU, f"the step failed: {type(error).__name__}"), error
     triage = outcome.roles.get(ROLE_TRIAGE)
     summary = section(read_text(triage, TRIAGE), "Summary").strip() if triage else ""
-    conclude(ctx, settings, closing_text(ctx, settings, done, alert, summary))
+    conclude(ctx, settings, closing_text(ctx, settings, done, alert, summary), ask=done.label == NEEDS_YOU)
     try:
         label_email(ctx, alert.message_id, done.label)
     except Exception as error:
         logger.warning("gmail label failed: %s", redact(f"{type(error).__name__}: {error}"))
     if crash is not None:
         raise crash
-    return {"label": done.label, "pr_url": done.pr_url, "why": redact(done.why), "verdict": done.verdict}
+    return {
+        "label": done.label,
+        "pr_url": done.pr_url,
+        "why": redact(done.why),
+        "verdict": done.verdict,
+        "handled": done.handled,
+    }

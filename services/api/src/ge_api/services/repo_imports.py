@@ -50,6 +50,7 @@ from ge_api.services.custom_benchmarks import (
 )
 from ge_api.services.human_review_bindings import review_binding
 from ge_api.services.owner_trust import TrustRefused, trust_task
+from ge_api.services.private_versions import follow_pushed_version
 from ge_api.services.repo_blobs import CopiedBlob, copy_blob, kept_blobs, record_blob
 from ge_api.services.repo_sources import (
     ManifestReport,
@@ -843,6 +844,20 @@ async def index_folder(
     if result.created and result.task.visibility is not TaskVisibility.PRIVATE:
         # Dev-header deployments default new versions to public; imports are My tasks.
         await set_visibility(session, result.task, principal, TaskVisibility.PRIVATE)
+    if result.created:
+        # As `POST /bundles` does, the owner's other benchmarks follow the new version;
+        # the repository's own moves only when the whole import finishes (`_hold`).
+        # Review finding shown invalid (edge case): a link committed while this folder
+        # indexes is moved by this folder alone, and the next finished import or Make
+        # current sets it back to exactly one import's versions.
+        own = await session.scalar(
+            _set_link(imported).with_only_columns(RepoBenchmark.benchmark_id)
+        )
+        # Review finding shown invalid: only the version this one replaced, when the
+        # importer made it, is followed, as `POST /bundles` does through this function.
+        await follow_pushed_version(
+            session, principal, result.task, keep=() if own is None else (own,)
+        )
     task_id = result.task.task_id
     binding = review_binding(
         read.prepared.metadata.review_metadata, result.task.digest, imported

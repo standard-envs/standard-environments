@@ -36,6 +36,7 @@ class Seen:
         """Start with no labels, Slack texts or token permissions recorded, and a fresh host."""
         self.labels: list[tuple[str, str]] = []
         self.slack: list[str] = []
+        self.asked: list[bool] = []
         self.permissions: list[dict[str, str]] = []
         self.host = Host()
 
@@ -74,7 +75,9 @@ def seen(world: World, monkeypatch) -> Seen:
     monkeypatch.setattr(ending, "pull_requests", hosted)
     monkeypatch.setattr(closing, "load_target", lambda path: world.target)
     monkeypatch.setattr(closing, "label_email", lambda ctx, message_id, label: state.labels.append((message_id, label)))
-    monkeypatch.setattr(closing, "conclude", lambda ctx, settings, text: state.slack.append(text))
+    monkeypatch.setattr(
+        closing, "conclude", lambda ctx, settings, text, ask=False: (state.slack.append(text), state.asked.append(ask))
+    )
     return state
 
 
@@ -92,9 +95,9 @@ def actor_files(world: World, patch: bytes | None = None, **outcome: Any) -> dic
     return files
 
 
-def run_after(world: World, outcome) -> None:
-    """Run the closing step's `after` on `outcome` in the world's context."""
-    step_module("step.closing").after(world.ctx, outcome)
+def run_after(world: World, outcome):  # noqa: ANN201
+    """Run the closing step's `after` on `outcome` in the world's context; its stored outcome."""
+    return step_module("step.closing").after(world.ctx, outcome)
 
 
 def test_a_fixers_patch_is_pushed_and_opened_as_a_ready_pull_request(world, seen):
@@ -142,15 +145,35 @@ def test_l5_goes_to_the_executor_and_ends_in_a_pull_request_to_approve(world, se
     assert len(seen.host.opened) == 1
 
 
-def test_the_executor_rejecting_the_plan_opens_nothing(world, seen):
-    """The executor rejecting the plan opens nothing."""
+def test_the_executor_rejecting_the_plan_ends_as_no_change_with_its_reasons(world, seen):
+    """A rejected plan is the executor deciding nothing is warranted, so it needs no one."""
     triage = good_triage(world, level="L3", signals=["major jump"])
     executor = world.report(
         "executor", {**actor_files(world), "validation.json": json.dumps({"verdict": "reject", "reasons": "unsafe"})}
     )
-    run_after(world, world.outcome(triage=triage, executor=executor))
-    assert seen.labels == [("m-1", "triage/needs-you")]
-    assert seen.host.opened == [] and "the executor rejected the plan: unsafe" in seen.slack[0]
+    stored = run_after(world, world.outcome(triage=triage, executor=executor))
+    assert seen.labels == [("m-1", "triage/no-action")]
+    assert seen.host.opened == [] and "No change: the executor rejected the plan: unsafe" in seen.slack[0]
+    # The model's own answer, so a later alert on the issue is not suppressed as handled.
+    assert stored["handled"] is False
+
+
+@pytest.mark.parametrize("actor", ["triage", "executor"])
+def test_an_actor_that_changed_nothing_ends_as_no_change_with_its_note(world, seen, actor):
+    """An actor that found nothing to change in the repository has answered the alert, not failed it."""
+    files = actor_files(world, changed=False, note="the grants already match the repository")
+    level = {"triage": {}, "executor": {"level": "L3", "signals": ["major jump"]}}[actor]
+    triage = good_triage(world, **level) if actor == "executor" else None
+    if actor == "executor":
+        verdict = json.dumps({"verdict": "amend", "reasons": "narrower", "plan": "p"})
+        roles = {"triage": triage, "executor": world.report("executor", {**files, "validation.json": verdict})}
+    else:
+        report = {"decision.json": json.dumps(DECISION), "SUMMARY.md": REPORT, **files}
+        roles = {"triage": world.report("triage", report)}
+    stored = run_after(world, world.outcome(**roles))
+    assert seen.labels == [("m-1", "triage/no-action")] and seen.host.opened == []
+    assert "No change: the" in seen.slack[0] and "the grants already match the repository" in seen.slack[0]
+    assert stored["handled"] is False
 
 
 def test_an_executor_that_left_no_verdict_on_the_plan_opens_nothing(world, seen):
@@ -343,3 +366,64 @@ def test_a_crash_still_labels_the_email_and_then_fails_the_run(world, seen, monk
 def test_the_pull_request_names_the_alert_the_runs_email_carried():
     """The pull request names the alert the runs email carried."""
     assert ALERT["source_ref"] == "52083655"
+
+
+def test_only_a_needs_you_ending_asks_for_the_slack_buttons(world, seen):
+    """A broken run offers Run again and Close; an answered one has nothing to press."""
+    failed = world.report("triage", {}, error="boom")
+    broken = type(failed)("triage", ran=True, exit_code=1, error="boom", report=None)
+    run_after(world, type(world.outcome())({"triage": broken, "executor": world.outcome().roles["executor"]}, "boom"))
+    run_after(
+        world, world.outcome(triage=good_triage(world, verdict="already_fixed", level="L0", signals=["package absent"]))
+    )
+    assert seen.asked == [True, False]
+
+
+def test_an_ending_label_takes_any_earlier_ending_off_the_email(monkeypatch) -> None:
+    """A rerun that opens a pull request leaves the email saying only that, not also Needs you."""
+    from types import SimpleNamespace
+
+    import httpx
+    from at_support import DATA
+
+    closing = step_module("step.closing")
+    recorded = json.loads((DATA / "gmail/labels.json").read_text())
+    endings = [
+        {"id": "Label_pr", "name": "triage/pr", "type": "user"},
+        {"id": "Label_no", "name": "triage/no-action", "type": "user"},
+        {"id": "Label_you", "name": "triage/needs-you", "type": "user"},
+    ]
+    sent: list[dict[str, Any]] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        """Answer the label list as recorded plus the triage labels; keep each modify."""
+        if request.url.path.endswith("/labels"):
+            return httpx.Response(200, json={**recorded, "labels": [*recorded["labels"], *endings]})
+        sent.append(json.loads(request.content))
+        return httpx.Response(200, json={})
+
+    client = closing.gmail_client.__globals__["GmailClient"]
+
+    class Secrets:
+        """Holds nothing: the Gmail sign-in is replaced below."""
+
+        def __init__(self, project: str, *, token) -> None:  # noqa: ANN001
+            """Accept the project and token."""
+
+        def __enter__(self):  # noqa: ANN204
+            """Use as a context manager."""
+            return self
+
+        def __exit__(self, *exc) -> None:  # noqa: ANN002
+            """Nothing to release."""
+
+    monkeypatch.setattr(closing, "SecretStore", Secrets)
+    monkeypatch.setattr(
+        closing,
+        "gmail_client",
+        lambda secrets: client(token=lambda: "t", base_url="https://gmail.test", transport=httpx.MockTransport(handle)),
+    )
+
+    closing.label_email(SimpleNamespace(project="p", token=lambda: "t"), "m-1", "triage/pr")
+
+    assert sent == [{"addLabelIds": ["Label_pr"], "removeLabelIds": ["Label_no", "Label_you"]}]

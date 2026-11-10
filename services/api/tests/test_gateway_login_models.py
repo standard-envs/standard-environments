@@ -5,7 +5,7 @@ from __future__ import annotations
 from uuid import uuid4
 
 from ge_api.db.tables import JobGatewayRoute
-from ge_api.services.gateway_login_models import _cache_markers
+from ge_api.services.gateway_login_models import _cache_markers, _drop_params
 from ge_core.models.credential import CredentialProvider
 
 
@@ -82,3 +82,17 @@ def test_priced_openrouter_google_registers_the_system_point_only() -> None:
     assert payload["litellm_params"]["cache_control_injection_points"] == [
         {"location": "message", "role": "system"}
     ]
+
+
+def test_only_deepseek_entries_drop_the_response_format() -> None:
+    """DeepSeek refuses any `json_schema` format (probe 2026-11-09); no one else."""
+    assert _drop_params(
+        _route(CredentialProvider.DEEPSEEK, "deepseek/deepseek-flash")
+    ) == ["response_format"]
+    for provider, model in (
+        (CredentialProvider.ANTHROPIC, "anthropic/claude-haiku-5-5"),
+        (CredentialProvider.OPENAI, "openai/gpt-5.4-mini"),
+        (CredentialProvider.OPENROUTER, "openrouter/qwen/qwen3.7-flash"),
+        (CredentialProvider.CHEAPERINFERENCE, "cheaperinference/gpt-4.1-nano"),
+    ):
+        assert _drop_params(_route(provider, model)) is None

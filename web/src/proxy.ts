@@ -17,6 +17,7 @@ export function proxy(request: NextRequest, event: NextFetchEvent) {
 // The tab icon and link-preview card skip it (crawlers fetch them signed out), as does
 // api/blog/, the public site's Worker, which presents its own token or none.
 export const config = {
-  // api/workos/webhook is WorkOS calling with a signature and no session.
-  matcher: ["/((?!_next/static|_next/image|favicon.ico|icon$|opengraph-image$|api/zero/authorize$|api/blog/|api/workos/webhook$|api/ge/(?:harnesses/versions|bundles|docs/images|skill-overlays|rounds/[^/]+/analyses|analyses|skill2env/sources/upload|uploads/[^/]+/files/\\d+)$).*)"],
+  // api/workos/webhook and api/slack/interactions are WorkOS and Slack calling with a
+  // signature and no session; the API checks each signature.
+  matcher: ["/((?!_next/static|_next/image|favicon.ico|icon$|opengraph-image$|api/zero/authorize$|api/blog/|api/workos/webhook$|api/slack/interactions$|api/ge/(?:harnesses/versions|bundles|docs/images|skill-overlays|rounds/[^/]+/analyses|analyses|skill2env/sources/upload|uploads/[^/]+/files/\\d+)$).*)"],
 };

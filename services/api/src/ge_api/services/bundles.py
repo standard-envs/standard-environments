@@ -47,6 +47,7 @@ has to tell them apart. `passed` stays false until all five actually hold.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import re
 import tomllib
@@ -444,6 +445,26 @@ def parse_bundle(
     )
 
 
+async def parse_bundle_off_loop(
+    root: TaskPath,
+    *,
+    dataset: dict[str, object] | None = None,
+    dataset_id: str | None = None,
+    review: ReviewSettings | None = None,
+    allow_unresolved_review_defaults: bool = False,
+) -> BundleMetadata:
+    """`parse_bundle` in a worker thread: its Compose checks are CPU-bound (16-21 s
+    for 256 steps of 64 KiB files), so an async caller's event loop keeps serving."""
+    return await asyncio.to_thread(
+        parse_bundle,
+        root,
+        dataset=dataset,
+        dataset_id=dataset_id,
+        review=review,
+        allow_unresolved_review_defaults=allow_unresolved_review_defaults,
+    )
+
+
 def _review_metadata(metadata: Mapping[str, Any]) -> dict[str, Any]:
     """Keep recognized task-owned review settings for capability queries."""
     selected: dict[str, Any] = {}
@@ -604,7 +625,9 @@ async def prepare_bundle(
     file through its manifest and never copies it whole; a `put_dir` tarball
     (`layered=False`, kept for `--no-layers`) cannot be read that way.
     """
-    metadata = parse_bundle(source_dir, dataset=dataset, dataset_id=dataset_id)
+    metadata = await parse_bundle_off_loop(
+        source_dir, dataset=dataset, dataset_id=dataset_id
+    )
     digest = harbor_content_digest(source_dir)
     if layered and (
         link := next((p for p in sorted(source_dir.rglob("*")) if p.is_symlink()), None)
@@ -638,7 +661,7 @@ async def prepare_stored_bundle(
 
     try:
         async with parse_view(storage, manifest_digest) as opened:
-            metadata = parse_bundle(opened.root, review=review)
+            metadata = await parse_bundle_off_loop(opened.root, review=review)
             digest = harbor_content_digest(opened.root)
     except ImageReferenceBudgetError as exc:
         raise BundleError(f"invalid task image source: {exc}") from exc

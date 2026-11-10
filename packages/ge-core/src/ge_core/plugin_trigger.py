@@ -79,6 +79,44 @@ class TriggerBatch:
 Intake = Callable[[TriggerContext, Sequence[TriggerMessage]], TriggerBatch]
 
 
+@dataclass(frozen=True, slots=True)
+class SlackPress:
+    """One allowed press of a button on a run's Slack message: which button, who pressed
+    it, the event row of the run it was on, and when that run ended."""
+
+    action: str
+    user: str
+    analysis_id: str
+    event_key: str
+    verdict: Mapping[str, Any]
+    issue: str | None
+    outcome: Mapping[str, Any] | None
+    ended_at: datetime | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class SlackAnswer:
+    """What the plugin made of a press: the line that replaces the buttons, an event to
+    launch (a new run), and fields merged into the pressed run's stored outcome."""
+
+    reply: str
+    event: TriggerEvent | None = None
+    outcome: Mapping[str, Any] = field(default_factory=dict)
+
+
+#: A plain function the API runs in a thread for one press; it may call its source.
+SlackAction = Callable[[TriggerContext, SlackPress], SlackAnswer]
+
+#: `start(context, state)`: the provider's consent link, which returns `state`.
+SignInStart = Callable[[TriggerContext, str], str]
+#: `finish(context, code)`: store what the provider returned for the code.
+SignInFinish = Callable[[TriggerContext, str], object]
+
+#: A plain function the worker's daily sweep runs in a thread to keep its source's
+#: watch alive; it raises when the renewal failed.
+Renew = Callable[[TriggerContext], object]
+
+
 def subscription_path(project: str, base: str, deployment: str) -> str:
     """The subscription a deployment pulls for a trigger named *base*."""
     return f"projects/{project}/subscriptions/{base}-{deployment}"
@@ -121,6 +159,31 @@ def load_intake(found: Plugin) -> Intake:
     return cast(Intake, load_plugin_function(found, spec.intake))
 
 
+def load_renew(found: Plugin) -> Renew | None:
+    """The renew function *found*'s trigger names, or None when it names none."""
+    spec = found.manifest.trigger
+    if spec is None or spec.renew is None:
+        return None
+    return cast(Renew, load_plugin_function(found, spec.renew))
+
+
+def load_slack_action(found: Plugin) -> SlackAction | None:
+    """The function *found*'s `[slack]` table names to answer a press, or None."""
+    spec = found.manifest.slack
+    if spec is None:
+        return None
+    return cast(SlackAction, load_plugin_function(found, spec.action))
+
+
+def load_sign_in(found: Plugin) -> tuple[SignInStart, SignInFinish] | None:
+    """The two functions *found*'s `[sign_in]` table names, or None when it has none."""
+    spec = found.manifest.sign_in
+    if spec is None:
+        return None
+    start = cast(SignInStart, load_plugin_function(found, spec.start))
+    return start, cast(SignInFinish, load_plugin_function(found, spec.finish))
+
+
 def google_token(credentials: Any) -> Callable[[], str]:
     """A token supplier over *credentials*, refreshed when it has expired."""
 
@@ -131,5 +194,22 @@ def google_token(credentials: Any) -> Callable[[], str]:
 
             credentials.refresh(Request())
         return str(credentials.token)
+
+    return token
+
+
+def lazy_worker_token(account: str) -> Callable[[], str]:
+    """A token supplier for the Batch worker *account*, impersonated on its first
+    call, so a caller that never asks mints nothing; it blocks, so use a thread."""
+    supplier: Callable[[], str] | None = None
+
+    def token() -> str:
+        """A valid access token of the worker account."""
+        nonlocal supplier
+        if supplier is None:
+            from ge_core.gcp_batch.credentials import worker_credentials
+
+            supplier = google_token(worker_credentials(account))
+        return supplier()
 
     return token

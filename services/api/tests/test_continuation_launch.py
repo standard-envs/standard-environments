@@ -303,6 +303,7 @@ async def test_a_long_horizon_codex_launch_continues_unless_turned_off(
         "agents": ["codex"],
         "credential_id": created.json()["credential_id"],
         "models": ["openai/gpt-5.4-mini"],
+        "agent_options": {"reasoning_effort": "high"},
     }
 
     async def launch(**extra: object) -> dict:
@@ -321,20 +322,30 @@ async def test_a_long_horizon_codex_launch_continues_unless_turned_off(
     by_default = await launch()
     turned_off = await launch(continue_until_budget=False)
 
-    assert by_default["agents"][0]["kwargs"] == TIMER_KWARGS
+    assert by_default["agents"][0]["kwargs"] == {
+        **TIMER_KWARGS,
+        "reasoning_effort": "high",
+    }
     assert by_default["continuation"] == {
         "requested": True,
         "applied": ["codex"],
         "unsupported": [],
     }
-    assert "kwargs" not in turned_off["agents"][0]
+    assert turned_off["agents"][0]["kwargs"] == {"reasoning_effort": "high"}
     assert "continuation" not in turned_off
     hidden = await client.post(
         "/jobs",
-        json={**body, "agent_options": {"continue_min_remaining_sec": 1}},
+        json={
+            **body,
+            "agent_options": {
+                "reasoning_effort": "high",
+                "continue_min_remaining_sec": 1,
+            },
+        },
         headers=as_user("dev-contributor"),
     )
     assert hidden.status_code == 409, hidden.text
+    assert "continue_min_remaining_sec" in hidden.text
 
 
 async def test_a_task_declaring_a_non_boolean_choice_is_refused_at_launch(

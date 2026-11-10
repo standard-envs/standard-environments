@@ -1,5 +1,9 @@
-"""Alert triage's intake: a Gmail push notice becomes the verified alerts that start runs."""
+"""Alert triage's intake: a Gmail push notice becomes the verified alerts that start runs,
+and the daily renewal keeps Gmail's watch alive."""
 
 from .ingest import ingest
+from .renewal import renew
+from .sign_in import finish_sign_in, sign_in_url
+from .slack_actions import on_slack
 
-__all__ = ["ingest"]
+__all__ = ["finish_sign_in", "ingest", "on_slack", "renew", "sign_in_url"]

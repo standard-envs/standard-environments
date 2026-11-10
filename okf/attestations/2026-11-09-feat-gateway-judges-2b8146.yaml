@@ -1,0 +1,182 @@
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/gateway-judges"
+  at: "2026-11-09T22:12:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for gateway_runtime, SecretPayload, freeze_gateway_route, _reprice, activate_gateway, cli_model, REWARDKIT_JUDGE, judge_credential and own-key judge; the hits describe other paths, and no sentence about those paths changed. The rest of the note was not read."
+  details: "Own-key judges through the gateway (2026-11-09): the impact check names this note because a source it depends on changed; no statement in it changed."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/gateway-judges"
+  at: "2026-11-09T22:12:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for gateway_runtime, SecretPayload, freeze_gateway_route, _reprice, activate_gateway, cli_model, REWARDKIT_JUDGE, judge_credential and own-key judge; the hits describe other paths, and no sentence about those paths changed. The rest of the note was not read."
+  details: "Own-key judges through the gateway (2026-11-09): the impact check names this note because a source it depends on changed; no statement in it changed."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/gateway-judges"
+  at: "2026-11-09T22:12:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for gateway_runtime, SecretPayload, freeze_gateway_route, _reprice, activate_gateway, cli_model, REWARDKIT_JUDGE, judge_credential and own-key judge; the hits describe other paths, and no sentence about those paths changed. The rest of the note was not read."
+  details: "Own-key judges through the gateway (2026-11-09): the impact check names this note because a source it depends on changed; no statement in it changed."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/gateway-judges"
+  at: "2026-11-09T22:12:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for gateway_runtime, SecretPayload, freeze_gateway_route, _reprice, activate_gateway, cli_model, REWARDKIT_JUDGE, judge_credential and own-key judge; the hits describe other paths, and no sentence about those paths changed. The rest of the note was not read."
+  details: "Own-key judges through the gateway (2026-11-09): the impact check names this note because a source it depends on changed; no statement in it changed."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/gateway-judges"
+  at: "2026-11-09T22:12:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for gateway_runtime, SecretPayload, freeze_gateway_route, _reprice, activate_gateway, cli_model, REWARDKIT_JUDGE, judge_credential and own-key judge; the hits describe other paths, and no sentence about those paths changed. The rest of the note was not read."
+  details: "Own-key judges through the gateway (2026-11-09): the impact check names this note because a source it depends on changed; no statement in it changed."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/gateway-judges"
+  at: "2026-11-09T22:12:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for gateway_runtime, SecretPayload, freeze_gateway_route, _reprice, activate_gateway, cli_model, REWARDKIT_JUDGE, judge_credential and own-key judge; the hits describe other paths, and no sentence about those paths changed. The rest of the note was not read."
+  details: "Own-key judges through the gateway (2026-11-09): the impact check names this note because a source it depends on changed; no statement in it changed."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/gateway-judges"
+  at: "2026-11-09T22:12:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for gateway_runtime, SecretPayload, freeze_gateway_route, _reprice, activate_gateway, cli_model, REWARDKIT_JUDGE, judge_credential and own-key judge; the hits describe other paths, and no sentence about those paths changed. The rest of the note was not read."
+  details: "Own-key judges through the gateway (2026-11-09): the impact check names this note because a source it depends on changed; no statement in it changed."
+- note: "okf/adrs/adr-0004-two-vm-isolated-execution.md"
+  by: "claude/gateway-judges"
+  at: "2026-11-09T22:12:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for gateway_runtime, SecretPayload, freeze_gateway_route, _reprice, activate_gateway, cli_model, REWARDKIT_JUDGE, judge_credential and own-key judge; the hits describe other paths, and no sentence about those paths changed. The rest of the note was not read."
+  details: "Own-key judges through the gateway (2026-11-09): the impact check names this note because a source it depends on changed; no statement in it changed."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/gateway-judges"
+  at: "2026-11-09T22:12:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for gateway_runtime, SecretPayload, freeze_gateway_route, _reprice, activate_gateway, cli_model, REWARDKIT_JUDGE, judge_credential and own-key judge; the hits describe other paths, and no sentence about those paths changed. The rest of the note was not read."
+  details: "Own-key judges through the gateway (2026-11-09): the impact check names this note because a source it depends on changed; no statement in it changed."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/gateway-judges"
+  at: "2026-11-09T22:12:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for gateway_runtime, SecretPayload, freeze_gateway_route, _reprice, activate_gateway, cli_model, REWARDKIT_JUDGE, judge_credential and own-key judge; the hits describe other paths, and no sentence about those paths changed. The rest of the note was not read."
+  details: "Own-key judges through the gateway (2026-11-09): the impact check names this note because a source it depends on changed; no statement in it changed."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/gateway-judges"
+  at: "2026-11-09T22:12:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for gateway_runtime, SecretPayload, freeze_gateway_route, _reprice, activate_gateway, cli_model, REWARDKIT_JUDGE, judge_credential and own-key judge; the hits describe other paths, and no sentence about those paths changed. The rest of the note was not read."
+  details: "Own-key judges through the gateway (2026-11-09): the impact check names this note because a source it depends on changed; no statement in it changed."
+- note: "okf/architectures/live-events.md"
+  by: "claude/gateway-judges"
+  at: "2026-11-09T22:12:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for gateway_runtime, SecretPayload, freeze_gateway_route, _reprice, activate_gateway, cli_model, REWARDKIT_JUDGE, judge_credential and own-key judge; the hits describe other paths, and no sentence about those paths changed. The rest of the note was not read."
+  details: "Own-key judges through the gateway (2026-11-09): the impact check names this note because a source it depends on changed; no statement in it changed."
+- note: "okf/architectures/source-image-approval.md"
+  by: "claude/gateway-judges"
+  at: "2026-11-09T22:12:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for gateway_runtime, SecretPayload, freeze_gateway_route, _reprice, activate_gateway, cli_model, REWARDKIT_JUDGE, judge_credential and own-key judge; the hits describe other paths, and no sentence about those paths changed. The rest of the note was not read."
+  details: "Own-key judges through the gateway (2026-11-09): the impact check names this note because a source it depends on changed; no statement in it changed."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "claude/gateway-judges"
+  at: "2026-11-09T22:12:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for gateway_runtime, SecretPayload, freeze_gateway_route, _reprice, activate_gateway, cli_model, REWARDKIT_JUDGE, judge_credential and own-key judge; the hits describe other paths, and no sentence about those paths changed. The rest of the note was not read."
+  details: "Own-key judges through the gateway (2026-11-09): the impact check names this note because a source it depends on changed; no statement in it changed."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/gateway-judges"
+  at: "2026-11-09T22:12:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for gateway_runtime, SecretPayload, freeze_gateway_route, _reprice, activate_gateway, cli_model, REWARDKIT_JUDGE, judge_credential and own-key judge; the hits describe other paths, and no sentence about those paths changed. The rest of the note was not read."
+  details: "Own-key judges through the gateway (2026-11-09): the impact check names this note because a source it depends on changed; no statement in it changed."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/gateway-judges"
+  at: "2026-11-09T22:12:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for gateway_runtime, SecretPayload, freeze_gateway_route, _reprice, activate_gateway, cli_model, REWARDKIT_JUDGE, judge_credential and own-key judge; the hits describe other paths, and no sentence about those paths changed. The rest of the note was not read."
+  details: "Own-key judges through the gateway (2026-11-09): the impact check names this note because a source it depends on changed; no statement in it changed."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/gateway-judges"
+  at: "2026-11-09T22:12:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for gateway_runtime, SecretPayload, freeze_gateway_route, _reprice, activate_gateway, cli_model, REWARDKIT_JUDGE, judge_credential and own-key judge; the hits describe other paths, and no sentence about those paths changed. The rest of the note was not read."
+  details: "Own-key judges through the gateway (2026-11-09): the impact check names this note because a source it depends on changed; no statement in it changed."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/gateway-judges"
+  at: "2026-11-09T22:12:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for gateway_runtime, SecretPayload, freeze_gateway_route, _reprice, activate_gateway, cli_model, REWARDKIT_JUDGE, judge_credential and own-key judge; the hits describe other paths, and no sentence about those paths changed. The rest of the note was not read."
+  details: "Own-key judges through the gateway (2026-11-09): the impact check names this note because a source it depends on changed; no statement in it changed."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/gateway-judges"
+  at: "2026-11-09T22:12:32Z"
+  kind: reread
+  status: pass
+  method: "Read platform-gateway in full, the credential, regrade, add-a-judge and plugin sections of run-submission, and the BYOK section of oidc-byok-vaulting against own_key_judge_row, freeze_judge_route, activate_gateway, _judge_gateway_runtime, _credential_channels and ensure_login_model."
+  details: "Own-key judges through the gateway (2026-11-09): added Own-key judges and Fields a provider refuses to platform-gateway, Judges on a saved key to run-submission, and the judge path to oidc-byok-vaulting; removed DeepSeek being run-only."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/gateway-judges"
+  at: "2026-11-09T22:12:32Z"
+  kind: reread
+  status: pass
+  method: "Read platform-gateway in full, the credential, regrade, add-a-judge and plugin sections of run-submission, and the BYOK section of oidc-byok-vaulting against own_key_judge_row, freeze_judge_route, activate_gateway, _judge_gateway_runtime, _credential_channels and ensure_login_model."
+  details: "Own-key judges through the gateway (2026-11-09): added Own-key judges and Fields a provider refuses to platform-gateway, Judges on a saved key to run-submission, and the judge path to oidc-byok-vaulting; removed DeepSeek being run-only."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/gateway-judges"
+  at: "2026-11-09T22:12:32Z"
+  kind: reread
+  status: pass
+  method: "Read platform-gateway in full, the credential, regrade, add-a-judge and plugin sections of run-submission, and the BYOK section of oidc-byok-vaulting against own_key_judge_row, freeze_judge_route, activate_gateway, _judge_gateway_runtime, _credential_channels and ensure_login_model."
+  details: "Own-key judges through the gateway (2026-11-09): added Own-key judges and Fields a provider refuses to platform-gateway, Judges on a saved key to run-submission, and the judge path to oidc-byok-vaulting; removed DeepSeek being run-only."
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "claude/gateway-judges"
+  at: "2026-11-09T22:42:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for harbor-patches and the old pin a60b4927 and found neither; the bodies were not read otherwise. uv.lock's diff is five lines, the harbor and harbor-rewardkit git revisions."
+  details: "Harbor pin move to 36ead1fd (2026-11-09): the impact check names this note because uv.lock changed; no statement in it depends on the Harbor revision."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "claude/gateway-judges"
+  at: "2026-11-09T22:42:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for harbor-patches and the old pin a60b4927 and found neither; the bodies were not read otherwise. uv.lock's diff is five lines, the harbor and harbor-rewardkit git revisions."
+  details: "Harbor pin move to 36ead1fd (2026-11-09): the impact check names this note because uv.lock changed; no statement in it depends on the Harbor revision."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "claude/gateway-judges"
+  at: "2026-11-09T22:42:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for harbor-patches and the old pin a60b4927 and found neither; the bodies were not read otherwise. uv.lock's diff is five lines, the harbor and harbor-rewardkit git revisions."
+  details: "Harbor pin move to 36ead1fd (2026-11-09): the impact check names this note because uv.lock changed; no statement in it depends on the Harbor revision."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/gateway-judges"
+  at: "2026-11-09T22:42:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for harbor-patches and the old pin a60b4927 and found neither; the bodies were not read otherwise. uv.lock's diff is five lines, the harbor and harbor-rewardkit git revisions."
+  details: "Harbor pin move to 36ead1fd (2026-11-09): the impact check names this note because uv.lock changed; no statement in it depends on the Harbor revision."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "claude/gateway-judges"
+  at: "2026-11-09T22:42:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for harbor-patches and the old pin a60b4927 and found neither; the bodies were not read otherwise. uv.lock's diff is five lines, the harbor and harbor-rewardkit git revisions."
+  details: "Harbor pin move to 36ead1fd (2026-11-09): the impact check names this note because uv.lock changed; no statement in it depends on the Harbor revision."

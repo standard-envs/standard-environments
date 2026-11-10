@@ -72,7 +72,8 @@ def no_run_reason(record: IssueRecord | None, sender: Sender, pull_state: PullSt
             return f"its pull request is {state}: {url}"
         if state != "unknown":
             return None
-    elif outcome.get("label") == NO_ACTION and sender.merged_is_handled:
+    elif outcome.get("label") == NO_ACTION and sender.merged_is_handled and outcome.get("handled", True):
+        # An outcome the model chose (`handled: false`) is no proof; only the retry window holds it.
         return "this issue was already handled"
     if record.ended_at is not None and now - record.ended_at < RETRY_AFTER:
         return "its last run ended less than a day ago"

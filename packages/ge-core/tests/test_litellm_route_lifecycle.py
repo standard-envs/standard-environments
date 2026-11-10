@@ -719,6 +719,39 @@ async def test_a_login_entry_that_needs_cache_markers_registers_them(
     assert "cache_control_injection_points" not in bodies[1]["litellm_params"]
 
 
+async def test_a_login_entry_carries_the_fields_its_provider_refuses(
+    tmp_path: Path,
+) -> None:
+    """A provider's refused fields reach LiteLLM on its entry; others send none."""
+    bodies: list[dict] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        """Record each write and answer as a gateway with no such entry yet."""
+        if request.url.path == "/model/new":
+            bodies.append(json.loads(request.read()))
+        if request.url.path == "/model/update":
+            return httpx.Response(
+                404,
+                json={"error": {"message": "Authentication Error, model not found"}},
+            )
+        return httpx.Response(200, json={"ok": True})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        lifecycle = LiteLlmRouteLifecycle(
+            proxy=LiteLlmProxyClient(
+                base_url="https://gateway.test", master_key="sk-master", http=http
+            ),
+            secrets=LocalFileSecretStore(tmp_path / "secrets"),
+        )
+        await lifecycle.register_login_model(
+            replace(_login_registration(), drop_params=("response_format",))
+        )
+        await lifecycle.register_login_model(_login_registration())
+
+    assert bodies[0]["litellm_params"]["additional_drop_params"] == ["response_format"]
+    assert "additional_drop_params" not in bodies[1]["litellm_params"]
+
+
 async def test_a_login_entry_keeps_system_only_points(tmp_path: Path) -> None:
     """Explicit system-only points are not widened to the default pair."""
     bodies: list[dict] = []

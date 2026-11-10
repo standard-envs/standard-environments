@@ -13,6 +13,7 @@ mysterious `MissingGreenlet` rather than what it is.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -32,6 +33,7 @@ from sqlalchemy.orm import Session, SessionTransaction
 from ge_api.db.background import run_beside
 from ge_api.db.cloud_sql import CloudSqlCreator
 from ge_api.settings import ApiSettings, get_api_settings
+from ge_core.scrubber import scrub
 
 logger = logging.getLogger(__name__)
 
@@ -108,11 +110,16 @@ def _note_job_failures(session: Session, _context: Any) -> None:
             continue
         # Keyed by the innermost transaction: a savepoint rollback drops only its own.
         owner = session.get_nested_transaction() or session.get_transaction()
-        session.info.setdefault(_FAILED_KEY, {}).setdefault(owner, {})[row.job_id] = (
+        line = (
             f"job failed job_id={row.job_id} kind={row.kind} lane={row.environment} "
             f"reason={row.failure_reason or 'none'} retryable={row.failure_retryable} "
             f"stage={row.failure_stage or 'none'}"
         )
+        # Last and quoted: the metric's ` kind=` and ` reason=` extractors match first.
+        if row.last_error:
+            line += f" error={json.dumps(scrub(row.last_error))}"
+        lines = session.info.setdefault(_FAILED_KEY, {}).setdefault(owner, {})
+        lines[row.job_id] = line
 
 
 @event.listens_for(Session, "after_rollback")

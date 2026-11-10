@@ -231,7 +231,7 @@ export function CampaignBoard({
           </>
         )}
         <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
-          <section aria-label="Task grid" className="rounded-lg border border-border-soft bg-panel p-4">
+          <section aria-label="Task grid" className="rounded-lg border border-border-soft bg-panel p-4 lg:col-span-2">
             <CampaignTaskGrid
               taskTotal={taskTotal}
               tiles={tiles}
@@ -240,22 +240,25 @@ export function CampaignBoard({
               filling={filling}
             />
           </section>
-          <div className="flex min-w-0 flex-col gap-4">
+          <div className="flex min-w-0 flex-col gap-2 lg:col-span-2">
             {comparison.error && !rows ? null : (
               <CampaignStandings
                 standing={standing}
                 provisional={provisional}
                 loading={comparison.isPending}
-              />
+              >
+                {/* Review finding shown invalid: this note cannot vanish with a hidden panel, since
+                    `outside` reads the comparison data and is 0 whenever a failed read hides it. */}
+                {outside > 0 ? (
+                  <p className="font-mono text-[11px] text-muted">
+                    {outside} other trials of this setup are already public. They join this row on the
+                    leaderboard and fill no tile here.
+                  </p>
+                ) : null}
+              </CampaignStandings>
             )}
             {comparison.error ? (
               <p role="alert" className="font-mono text-[11px] text-err">{comparison.error.message}</p>
-            ) : null}
-            {outside > 0 ? (
-              <p className="font-mono text-[11px] text-muted">
-                {outside} other trials of this setup are already public. They join this row on the
-                leaderboard and fill no tile here.
-              </p>
             ) : null}
           </div>
           {isLive ? (

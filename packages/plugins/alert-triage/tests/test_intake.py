@@ -50,6 +50,7 @@ class Mailbox:
         self.requests: list[httpx.Request] = []
         self.secrets: Any = None
         self.modified: list[str] = []
+        self.extra_labels: list[dict[str, str]] = []
 
     def handle(self, request: httpx.Request) -> httpx.Response:
         """Answer one Gmail call the way the API did when it was recorded."""
@@ -60,7 +61,8 @@ class Mailbox:
         if path == "/labels":
             if request.method == "POST":
                 return httpx.Response(200, json={"id": "Label_created", **json.loads(request.content)})
-            return httpx.Response(200, json=_recorded("labels.json"))
+            recorded = _recorded("labels.json")
+            return httpx.Response(200, json={"labels": recorded["labels"] + self.extra_labels})
         if path == "/profile":
             return httpx.Response(200, json=_recorded("profile.json"))
         if path == "/history":
@@ -405,6 +407,18 @@ def test_an_issue_already_handled_starts_no_run(ingest, mailbox) -> None:
 
 
 @pytest.mark.parametrize(("ago", "runs"), [(timedelta(hours=3), False), (timedelta(hours=25), True)])
+def test_a_no_change_the_model_chose_is_not_handled_and_retries_after_a_day(ingest, mailbox, ago, runs) -> None:
+    """Handled is decided by code: a run whose actor changed nothing or rejected the plan
+    is not proof, so the issue runs again after the retry window, not never."""
+    outcome = {"label": "triage/no-action", "pr_url": None, "why": "the triage changed nothing", "handled": False}
+    record = IssueRecord(False, datetime.now(UTC) - ago, outcome)
+
+    batch = ingest(_context(issues={AIKIDO_ISSUE: record}), [NOTICE])
+
+    assert bool(batch.events) is runs
+
+
+@pytest.mark.parametrize(("ago", "runs"), [(timedelta(hours=3), False), (timedelta(hours=25), True)])
 def test_a_failed_issue_tries_again_after_a_day(ingest, mailbox, ago, runs) -> None:
     """Every firing is not a new paid run; the next day's firing is."""
     record = IssueRecord(False, datetime.now(UTC) - ago, None)
@@ -511,3 +525,254 @@ def test_a_pull_request_is_asked_about_on_the_repository_its_url_names(ingest, m
     assert lookup("https://github.com/davidbzyk/general-environments/pull/7") == "merged"
     assert asked == ["/repos/davidbzyk/ge-smoke-target/pulls/20", "/repos/davidbzyk/general-environments/pulls/7"]
     assert minted == ["davidbzyk/ge-smoke-target", "davidbzyk/general-environments"]
+
+
+@pytest.fixture
+def renew(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mailbox: Mailbox):  # noqa: ANN201
+    """The shipped renew, loaded through the plugin folder as the worker's sweep loads it,
+    with Gmail answered by *mailbox* and Slack's posts recorded on it."""
+    from ge_core.plugin_trigger import load_renew
+
+    folder = write_triggered_plugin(tmp_path / "plugins", "alert-triage")
+    shutil.rmtree(folder / "intake")
+    shutil.copytree(HERE.parent / "src" / "intake", folder / "intake", ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copytree(HERE.parent / "src" / "config", folder / "config")
+    manifest = folder / "plugin.toml"
+    manifest.write_text(manifest.read_text().replace('ingest"\n', 'ingest"\nrenew = "intake:renew"\n'))
+    function = load_renew(plugin("alert-triage", tmp_path / "plugins"))
+    assert function is not None
+    from_package = function.__globals__
+    client = from_package["gmail_client"].__globals__["GmailClient"]
+    mailbox.posted: list[tuple[str, str]] = []
+
+    def gmail_client(secrets):  # noqa: ANN001, ANN202
+        """A client on the recorded mailbox, in place of the Secret Manager sign-in."""
+        if mailbox.down:
+            raise from_package["ConsentError"]("token refresh refused: invalid_grant")
+        return client(token=lambda: "tok", base_url="https://gmail.test", transport=httpx.MockTransport(mailbox.handle))
+
+    class Slack:
+        """Records what would be posted, in place of the Web API."""
+
+        def __init__(self, token: str, channel: str) -> None:
+            """Remember the channel."""
+            self.channel = channel
+
+        def __enter__(self):  # noqa: ANN204
+            """Use as a context manager, as the renewal does."""
+            return self
+
+        def __exit__(self, *exc) -> None:  # noqa: ANN002
+            """Record that the client was closed."""
+            mailbox.closed = True
+
+        def post(self, text: str) -> str:
+            """Record the post, or fail as an unreachable Slack does."""
+            if getattr(mailbox, "slack_down", False):
+                raise httpx.ConnectError("slack.com is unreachable")
+            mailbox.posted.append((self.channel, text))
+            return "1.0"
+
+    class Secrets:
+        """A Secret Manager stand-in holding the bot token."""
+
+        def __init__(self, project: str, *, token) -> None:  # noqa: ANN001
+            """Accept the project and token."""
+
+        def __enter__(self):  # noqa: ANN204
+            """Use as a context manager."""
+            return self
+
+        def __exit__(self, *exc) -> None:  # noqa: ANN002
+            """Nothing to release."""
+
+        def read(self, name: str) -> str:
+            """Every secret reads as a fixed value."""
+            return f"value-of-{name}"
+
+    monkeypatch.setitem(from_package, "gmail_client", gmail_client)
+    monkeypatch.setitem(from_package, "Slack", Slack)
+    monkeypatch.setitem(from_package, "SecretStore", Secrets)
+    return function
+
+
+def test_renew_watches_every_senders_label_on_the_plugins_topic(renew, mailbox) -> None:
+    """The watch covers both pinned senders' labels and answers with Gmail's history id."""
+    original = mailbox.handle
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        """Answer `/watch` as Gmail did on 2026-11-10; everything else as recorded."""
+        if request.url.path.endswith("/watch"):
+            mailbox.requests.append(request)
+            return httpx.Response(200, json=_recorded("watch.json"))
+        return original(request)
+
+    mailbox.handle = handle  # type: ignore[method-assign]
+    assert renew(_context()) == 3902719
+    [watch] = [r for r in mailbox.requests if r.url.path.endswith("/watch")]
+    body = json.loads(watch.content)
+    assert body["topicName"] == "projects/proj/topics/alert-triage-gmail"
+    assert sorted(body["labelIds"]) == sorted([AIKIDO_LABEL, GCP_LABEL])
+    assert mailbox.posted == []
+
+
+def test_a_lapsed_sign_in_tells_slack_how_to_sign_in_again_and_fails(renew, mailbox) -> None:
+    """Google refusing the stored token is the one failure only a sign-in fixes, so the
+    message carries the link; the sweep still fails so the run shows it."""
+    mailbox.down = True
+    with pytest.raises(Exception, match="invalid_grant"):
+        renew(_context())
+    [(channel, text)] = mailbox.posted
+    assert channel == "C0CFMNLB1PF"
+    assert "could not be renewed" in text and "invalid_grant" in text
+    assert "Sign in again: https://dev.standardenvs.com/api/ge/plugin-events/alert-triage/sign-in" in text
+    assert mailbox.closed is True
+
+
+def test_a_notice_slack_cannot_take_leaves_gmails_refusal_as_the_error(renew, mailbox, caplog) -> None:
+    """The sweep's run names why the watch lapsed, not why the notice about it was lost."""
+    mailbox.down, mailbox.slack_down = True, True
+    with pytest.raises(Exception, match="invalid_grant"):
+        renew(_context())
+    assert "renewal notice to slack failed" in caplog.text
+
+
+@pytest.fixture
+def on_slack(tmp_path: Path, mailbox: Mailbox):  # noqa: ANN201
+    """The shipped press handler, imported through the plugin folder as the API imports
+    it, with Gmail answered by *mailbox* and the Secret Manager sign-in stubbed."""
+    from ge_core.plugin_trigger import load_plugin_function
+
+    folder = write_triggered_plugin(tmp_path / "plugins", "alert-triage")
+    shutil.rmtree(folder / "intake")
+    shutil.copytree(HERE.parent / "src" / "intake", folder / "intake", ignore=shutil.ignore_patterns("__pycache__"))
+    function = load_plugin_function(plugin("alert-triage", tmp_path / "plugins"), "intake:on_slack")
+    client = function.__globals__["gmail_client"].__globals__["GmailClient"]
+    function.__globals__["gmail_client"] = lambda secrets: client(
+        token=lambda: "tok", base_url="https://gmail.test", transport=httpx.MockTransport(mailbox.handle)
+    )
+    function.__globals__["SecretStore"] = lambda project, token: _NoSecrets()
+    return function
+
+
+class _NoSecrets:
+    """A Secret Manager stand-in: the Gmail sign-in is stubbed, so nothing is read."""
+
+    def __enter__(self):  # noqa: ANN204
+        """Use as a context manager."""
+        return self
+
+    def __exit__(self, *exc) -> None:  # noqa: ANN002
+        """Nothing to release."""
+
+
+def _slack_press(action: str, outcome: dict | None = None):  # noqa: ANN202
+    """A press on the recorded Aikido alert's run, as the API builds it."""
+    from ge_core.plugin_trigger import SlackPress
+
+    verdict = {"gmail_message_id": "m-aikido", "source": "aikido", "history": "older"}
+    ended = datetime(2026, 11, 3, 14, 5, tzinfo=UTC)
+    return SlackPress(action, "U0ADMIN01", "a-1", "m-aikido", verdict, "aikido:52083655", outcome, ended)
+
+
+def test_close_labels_the_email_no_action_and_takes_needs_you_off(on_slack, mailbox) -> None:
+    """The mailbox then says how the alert ended, and the stored outcome agrees."""
+    mailbox.extra_labels = [{"id": "Label_needs_you", "name": "triage/needs-you"}]
+    answer = on_slack(_context(), _slack_press("close"))
+
+    [modify] = [r for r in mailbox.requests if r.url.path.endswith("/modify")]
+    change = json.loads(modify.content)
+    assert change["removeLabelIds"] == ["Label_needs_you"] and len(change["addLabelIds"]) == 1
+    assert answer.outcome["label"] == "triage/no-action" and answer.event is None
+    # A person closed it, so it counts as handled for later alerts.
+    assert answer.outcome["handled"] is True
+    assert "<@U0ADMIN01>" in answer.reply
+
+
+def test_run_again_is_a_new_event_carrying_the_last_attempt(on_slack) -> None:
+    """Its key is new for each pressed run, and triage reads how the last attempt ended."""
+    last = {"label": "triage/needs-you", "why": "the push failed"}
+    answer = on_slack(_context(), _slack_press("run_again", last))
+
+    assert answer.event is not None
+    assert answer.event.key == "m-aikido~again~a-1"
+    assert answer.event.issue == "aikido:52083655"
+    assert answer.event.verdict["history"] == (
+        "An earlier run on this issue ended 2026-11-03 with triage/needs-you: the push failed"
+    )
+
+
+def test_the_sign_in_link_asks_for_the_mailbox_scope_and_a_refresh_token(tmp_path: Path) -> None:
+    """Google returns a refresh token only for offline access with consent asked again."""
+    from urllib.parse import parse_qs, urlsplit
+
+    from ge_core.plugin_trigger import load_plugin_function
+
+    folder = write_triggered_plugin(tmp_path / "plugins", "alert-triage")
+    shutil.rmtree(folder / "intake")
+    shutil.copytree(HERE.parent / "src" / "intake", folder / "intake", ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copytree(HERE.parent / "src" / "config", folder / "config")
+    start = load_plugin_function(plugin("alert-triage", tmp_path / "plugins"), "intake:sign_in_url")
+    web = json.dumps({"web": {"client_id": "web-id", "client_secret": "web-secret"}})
+
+    class Secrets(_NoSecrets):
+        """Holds the Web client."""
+
+        def read(self, name: str) -> str:
+            """The Web client's JSON."""
+            assert name == "alert-triage-gmail-web-client"
+            return web
+
+    start.__globals__["SecretStore"] = lambda project, token: Secrets()
+    query = parse_qs(urlsplit(start(_context(), "st-1")).query)
+    assert query["client_id"] == ["web-id"] and query["state"] == ["st-1"]
+    assert query["scope"] == ["https://www.googleapis.com/auth/gmail.modify"]
+    assert (query["access_type"], query["prompt"]) == (["offline"], ["consent"])
+    assert query["redirect_uri"] == ["https://dev.standardenvs.com/api/ge/plugin-events/alert-triage/sign-in/callback"]
+    assert "web-secret" not in start(_context(), "st-1")
+
+
+def test_finishing_a_sign_in_stores_the_token_beside_the_client_that_issued_it(tmp_path: Path) -> None:
+    """A refresh token works only with its own client, so both secrets move together."""
+    from ge_core.plugin_trigger import load_plugin_function
+
+    folder = write_triggered_plugin(tmp_path / "plugins", "alert-triage")
+    shutil.rmtree(folder / "intake")
+    shutil.copytree(HERE.parent / "src" / "intake", folder / "intake", ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copytree(HERE.parent / "src" / "config", folder / "config")
+    finish = load_plugin_function(plugin("alert-triage", tmp_path / "plugins"), "intake:finish_sign_in")
+    web = json.dumps({"web": {"client_id": "web-id", "client_secret": "web-secret"}})
+    added: list[tuple[str, str]] = []
+
+    class Secrets(_NoSecrets):
+        """Holds the Web client and records new versions."""
+
+        def read(self, name: str) -> str:
+            """The Web client's JSON."""
+            return web
+
+        def add_version(self, name: str, value: str) -> None:
+            """Record the new version."""
+            added.append((name, value))
+
+    # Google's token endpoint answer to an authorization_code grant (OAuth 2.0 for web server apps).
+    issued = {
+        "access_token": "ya29.a",
+        "expires_in": 3599,
+        "refresh_token": "1//new",
+        "scope": "x",
+        "token_type": "Bearer",
+    }
+    real_client = finish.__globals__["httpx"].Client
+    finish.__globals__["SecretStore"] = lambda project, token: Secrets()
+    finish.__globals__["httpx"] = type(
+        "H",
+        (),
+        {
+            "Client": lambda timeout: real_client(
+                transport=httpx.MockTransport(lambda r: httpx.Response(200, json=issued))
+            )
+        },
+    )
+    finish(_context(), "code-1")
+    assert added == [("alert-triage-gmail-refresh-token", "1//new"), ("alert-triage-gmail-oauth-client", web)]

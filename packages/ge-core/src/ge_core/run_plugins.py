@@ -4,6 +4,7 @@ targets, skill folder, inputs and report; a second plugin is just a new folder."
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import tomllib
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -12,7 +13,14 @@ from pathlib import Path, PurePosixPath
 from typing import Literal, cast
 from uuid import UUID, uuid5
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 from ge_core.bundle import skill_reference
 from ge_core.conversation_tools import OPERATIONS
@@ -47,6 +55,8 @@ TargetKind = Literal["round", "run_group", "jobs", "comparison", "refinement", "
 #: The one role a plugin with no `[[roles]]` runs in: its single pick, kept in
 #: `plugin_settings`, with the gateway route a run froze for it.
 DEFAULT_ROLE = "default"
+#: A job's grader, when its judge spends a saved API key on the gateway.
+JUDGE_ROLE = "judge"
 
 
 def role_route_id(run_id: UUID, role: str) -> UUID:
@@ -247,6 +257,9 @@ class TriggerSpec(_Strict):
     subscription: str = Field(pattern=r"^[a-z][a-z0-9-]{2,200}$")
     #: `<package folder in the plugin>:<function>`, for example `src/intake:ingest`.
     intake: str = Field(pattern=ENTRY_PATTERN)
+    #: A source whose watch expires (Gmail's lasts 7 days) names the keepalive the
+    #: worker's daily sweep calls; a push source that never expires names none.
+    renew: str | None = Field(default=None, pattern=ENTRY_PATTERN)
 
     @property
     def package(self) -> str:
@@ -257,6 +270,32 @@ class TriggerSpec(_Strict):
     def function(self) -> str:
         """The intake function's name in that package."""
         return entry_parts(self.intake)[1]
+
+
+class SlackSpec(_Strict):
+    """Buttons on the plugin's Slack messages: who may press them, and the plugin's own
+    function that answers a press (`ge_core.plugin_trigger.SlackAction`)."""
+
+    #: Slack user ids, for example `U0123ABCD`; a press by anyone else does nothing.
+    allowed_users: tuple[str, ...] = Field(min_length=1)
+    action: str = Field(pattern=ENTRY_PATTERN)
+
+    @field_validator("allowed_users")
+    @classmethod
+    def _slack_ids(cls, users: tuple[str, ...]) -> tuple[str, ...]:
+        """Each entry is a Slack user id, never a name or an address."""
+        for user in users:
+            if not re.fullmatch(r"[UW][A-Z0-9]{4,20}", user):
+                raise ValueError(f"{user!r} is not a Slack user id")
+        return users
+
+
+class SignInSpec(_Strict):
+    """A source whose sign-in can lapse: `start` builds the provider's consent link and
+    `finish` stores what the provider returns (`ge_core.plugin_trigger`)."""
+
+    start: str = Field(pattern=ENTRY_PATTERN)
+    finish: str = Field(pattern=ENTRY_PATTERN)
 
 
 class StepSpec(_Strict):
@@ -294,6 +333,8 @@ class PluginManifest(_Strict):
     #: declared is one implicit role (`DEFAULT_ROLE`).
     roles: tuple[RoleSpec, ...] = ()
     trigger: TriggerSpec | None = None
+    slack: SlackSpec | None = None
+    sign_in: SignInSpec | None = None
     step: StepSpec | None = None
 
     @model_validator(mode="after")
@@ -358,6 +399,14 @@ class PluginManifest(_Strict):
             self.conversational or "event" not in self.targets
         ):
             raise ValueError("a trigger needs a one-shot plugin that reads events")
+        if self.slack is not None and self.trigger is None:
+            raise ValueError(
+                "Slack buttons act on a triggered run, so they need a trigger"
+            )
+        if self.sign_in is not None and self.trigger is None:
+            raise ValueError(
+                "a sign-in serves a trigger's source, so it needs a trigger"
+            )
         return self
 
     @model_validator(mode="after")
@@ -503,11 +552,20 @@ def _load(folder: Path) -> Plugin:
                 f"{name}: editable file {relative!r} is not shipped"
             )
     if manifest.trigger is not None:
-        package = _inside(folder, manifest.trigger.package, name)
-        if not (package / "__init__.py").is_file():
-            raise PluginManifestError(
-                f"{name}: trigger intake {manifest.trigger.package} is not a package"
-            )
+        entries = {"intake": manifest.trigger.intake, "renew": manifest.trigger.renew}
+        if manifest.slack is not None:
+            entries["slack action"] = manifest.slack.action
+        if manifest.sign_in is not None:
+            entries["sign-in start"] = manifest.sign_in.start
+            entries["sign-in finish"] = manifest.sign_in.finish
+        for role, function_entry in entries.items():
+            if function_entry is None:
+                continue
+            where = entry_parts(function_entry)[0]
+            if not (_inside(folder, where, name) / "__init__.py").is_file():
+                raise PluginManifestError(
+                    f"{name}: trigger {role} {where} is not a package"
+                )
     for which, declared in (
         ("before", manifest.step.before if manifest.step else None),
         ("after", manifest.step.after if manifest.step else None),

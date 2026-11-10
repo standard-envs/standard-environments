@@ -130,7 +130,7 @@ from ge_core.bundle import (
     task_reference,
     task_reference_digest,
 )
-from ge_core.config import retired_lane_refusal
+from ge_core.config import get_settings, retired_lane_refusal
 from ge_core.gcp_batch.manifest import GRADED_IN_PLACE, TASK_PATH_SCHEME
 from ge_core.gcp_batch.shape import phase_seconds, trial_waves
 from ge_core.harbor.batch_evidence import strict_tree_digest
@@ -187,6 +187,7 @@ from ge_core.models.model_providers import (
     litellm_byok_provider,
     litellm_byok_provider_for_model,
     own_key_gateway_providers,
+    own_key_judge_row,
     own_key_model,
 )
 from ge_core.models.model_shapes import (
@@ -240,6 +241,9 @@ GRADING_ACTIVE_REPLACEMENT = "grading replacement is active"
 GRADING_PURPOSES = (REPLACE_GRADING, ADDITIONAL_GRADING)
 ADDITIONAL_GRADING_UNSCORED = "another judge grades only a run that scored"
 JUDGE_REQUIRED = "name the judge to add (REWARDKIT_JUDGE)"
+OWN_KEY_JUDGE_REFUSAL = (
+    "a judge on a saved API key needs the gateway, which this deployment has off"
+)
 #: Why another user's grading of a run offers no Retry: a replace is the run owner's.
 OWNER_REGRADES_THE_RUN = "only the run's owner regrades it; add another judge instead"
 #: Why a counted regrade cannot leave the setup of a campaign that has not published.
@@ -557,6 +561,33 @@ def _billed_gateway_judge(selector: str | None) -> ModelProvider | None:
         if provider is not None and judge_billed_by_platform_gateway(provider)
         else None
     )
+
+
+def _own_key_routing(lifecycle: GatewayRouteLifecycle | None) -> bool:
+    """Whether this deployment can carry a judge's saved key through its gateway."""
+    return lifecycle is not None and get_settings().cheaperinference_byok_enabled
+
+
+def _judge_key_through_gateway(
+    env: dict[str, str] | None,
+    *,
+    judge_credential_id: UUID | None,
+    gateway_on: bool,
+) -> dict[str, str] | None:
+    """A judge on its provider's own route with a key takes that row's own-key route,
+    so every judge on a saved key goes through the gateway this deployment runs."""
+    judge = (env or {}).get("REWARDKIT_JUDGE", "")
+    if not gateway_on or judge_credential_id is None:
+        return env
+    row = judge_provider_for_selector(judge)
+    own_key = row.own_key_judge_prefix if row is not None else None
+    if row is None or own_key is None or judge.startswith(f"{own_key}/"):
+        return env
+    if not judge.startswith(f"{row.judge_route_prefix}/"):
+        return env
+    assert env is not None
+    model = judge.removeprefix(f"{row.judge_route_prefix}/")
+    return {**env, "REWARDKIT_JUDGE": f"{own_key}/{model}"}
 
 
 def _judge_rides_platform_gateway(selector: str | None) -> ModelProvider | None:
@@ -1724,6 +1755,8 @@ async def retry_agent_job(
         # A platform proxy key is plaintext execution material. The retry
         # re-resolves durable credential ids and never replays this legacy field.
         credentials=bindings,
+        # An own-key judge whose gateway was switched off since is refused at launch
+        # by `freeze_judge_route` with its reason; production keeps it on.
         env=_copy_job_env(source.env),
         model_route=route_row,
         sandbox_images=images,
@@ -1887,6 +1920,23 @@ async def retry_grading_job(
     if not inherits and "REWARDKIT_JUDGE" not in (env or {}):
         raise JobSubmissionRefused(JUDGE_REQUIRED)
     env_rows = regrade_env(grading.env if inherits else [], env)
+    # The judge and key that will grade, inherited or named, take the own-key route,
+    # so regrading an older run never hands its grader the saved key.
+    effective = {row.name: row.value for row in env_rows}
+    inherited_key = grading.credential_for(CredentialRole.JUDGE) if inherits else None
+    grading_key = judge_credential_id or (
+        None
+        if _judge_rides_platform_gateway(effective.get("REWARDKIT_JUDGE"))
+        else inherited_key
+    )
+    env_rows = _copy_env(
+        _judge_key_through_gateway(
+            effective,
+            judge_credential_id=grading_key,
+            gateway_on=_own_key_routing(gateway_route_lifecycle),
+        )
+        or {}
+    )
     if purpose == ADDITIONAL_GRADING:
         # Any judge, the launch one too, may grade a run again (principal, 2026-10-23).
         if not await run_scored(session, trial):
@@ -2047,6 +2097,10 @@ async def retry_grading_job(
     selected_judge_id = (
         None if routed_judge is not None else judge_credential_id or own_source_judge
     )
+    if own_key_judge_row(judge_selector or "") and not _own_key_routing(
+        gateway_route_lifecycle
+    ):
+        raise JobSubmissionRefused(OWN_KEY_JUDGE_REFUSAL)
     judge_row = judge_provider_for_selector(judge_selector)
     if (
         judge_row is not None
@@ -2991,6 +3045,14 @@ def _effort_option(
     )
 
 
+def _how_to_name_a_level(alone: bool) -> str:
+    """What a refusal for a missing level tells the caller; launch options fit one agent
+    and one model, so a wider launch has to be split before it can name one."""
+    if alone:
+        return "pick one of the levels it lists"
+    return "a level applies to one agent and one model per job, so split the launch"
+
+
 def _refuse_a_tiered_model_without_effort(
     catalogs: ModelCatalogService | None,
     served_by_provider: Mapping[str, ModelCatalog],
@@ -3023,9 +3085,11 @@ def _refuse_a_tiered_model_without_effort(
         # A CLI's own list of levels fits any model; a bound one only a model's tiers.
         if option.catalog_field is None or needing:
             named = f" for {', '.join(needing)}" if needing else ""
+            # submit_task_job's options check takes a level only for one agent with at
+            # most one model (one exact target is one of each), whatever the CLI's list.
+            advice = _how_to_name_a_level(len(agents) == 1 and len(models) <= 1)
             raise JobSubmissionRefused(
-                f"{agent} needs a reasoning effort{named}; "
-                "pick one of the levels it lists"
+                f"{agent} needs a reasoning effort{named}; {advice}"
             )
 
 
@@ -3074,9 +3138,11 @@ async def _refuse_a_gateway_tier_without_effort(
             for model in catalog.models
             if model.harbor_model_name == gateway_model and model.available
         ):
+            # A gateway job names one exact model (its intent refuses more), so the
+            # options check turns on the agents alone.
             raise JobSubmissionRefused(
                 f"{agent} needs a reasoning effort for {gateway_model}; "
-                "pick one of the levels it lists"
+                f"{_how_to_name_a_level(len(agents) == 1)}"
             )
 
 
@@ -3602,7 +3668,16 @@ async def submit_task_job(
         except ValueError as exc:
             raise JobSubmissionRefused(str(exc)) from exc
         normalized_targets = selection.targets
+    env = _judge_key_through_gateway(
+        env,
+        judge_credential_id=judge_credential_id,
+        gateway_on=cheaperinference_byok_enabled,
+    )
     judge_selector = (env or {}).get("REWARDKIT_JUDGE")
+    # Only the switch: `platform_gateway` is the agent's route and may be None, and
+    # `freeze_judge_route` refuses an own-key judge at launch when there is no gateway.
+    if own_key_judge_row(judge_selector or "") and not cheaperinference_byok_enabled:
+        raise JobSubmissionRefused(OWN_KEY_JUDGE_REFUSAL)
     named_aliases = {
         value
         for value in (
@@ -3833,6 +3908,16 @@ async def submit_task_job(
                 session, credential_id=judge_credential_id, user_id=submitted_by
             )
         bindings = {role: c.credential_id for role, c in selected.items()}
+        if own_key_judge_row(judge_selector or ""):
+            # Refused here, so a wrong key does not wait for the launch to fail.
+            judge_key = selected.get(CredentialRole.JUDGE)
+            refusal = (
+                f"REWARDKIT_JUDGE={judge_selector} needs a judge credential"
+                if judge_key is None
+                else _judge_credential_refusal(judge_selector, judge_key)
+            )
+            if refusal is not None:
+                raise JobSubmissionRefused(refusal)
         if credential_preflight is not None:
             # Probe what selection picked, not only what the caller named (166).
             await credential_preflight(
@@ -3980,10 +4065,11 @@ async def submit_task_job(
         missing_level = _direct_target_without_effort(prepared_route, agent_kwargs)
         if missing_level is not None:
             await _abandon_prepared_route(model_gateway, prepared_route)
+            several = "" if len(prepared_route.targets) == 1 else ", one target per job"
             raise JobSubmissionRefused(
                 f"{missing_level.harness} needs a reasoning effort for "
                 f"{missing_level.harbor_model_name}; a direct OpenRouter target "
-                "cannot carry one, so launch it through the gateway"
+                f"cannot carry one, so launch it through the gateway{several}"
             )
         route_admission = (route_credential, admitted_ref)
         normalized_targets = tuple(

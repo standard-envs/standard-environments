@@ -188,15 +188,16 @@ describe("campaign standings", () => {
 
     const standings = await screen.findByRole("region", { name: "Standings" });
     await within(standings).findByText("3rd of 9 on these 57 tasks");
-    expect(standings).toHaveTextContent("+0.25 on 12 shared tasks");
-    expect(within(standings).getByText(/This campaign/).closest("li")).toHaveAttribute("aria-current", "true");
+    const shared = within(within(standings).getByRole("region", { name: "Run groups on shared tasks" })).getByRole("table");
+    expect(within(shared).getByRole("row", { name: "openai/tenth +0.25 12" })).toBeInTheDocument();
+    expect(within(standings).getByText("This campaign").closest("tr")).toHaveAttribute("aria-current", "true");
   });
 
   it("says when nothing is comparable and still shows the score", async () => {
     renderBoard(campaign(), [finished(0, 1), finished(1, 0)]);
 
     const standings = await screen.findByRole("region", { name: "Standings" });
-    await within(standings).findByText("No other run group covers these 2 tasks yet.");
+    await within(standings).findByText("Not ranked yet: no other run group has finished all 2 of these tasks.");
     expect(screen.getByRole("region", { name: "Scoreboard" })).toHaveTextContent("0.50");
   });
 
@@ -204,7 +205,7 @@ describe("campaign standings", () => {
     renderBoard(campaign(), [finished(0, 0.5), finished(1, 0.5), finished(2, 0.5)], [run("one", 1, 1)]);
 
     const standings = await screen.findByRole("region", { name: "Standings" });
-    await within(standings).findByText("No other run group covers these 3 tasks yet.");
+    await within(standings).findByText("Not ranked yet: no other run group has finished all 3 of these tasks.");
     expect(standings).not.toHaveTextContent("one");
   });
 
@@ -227,8 +228,55 @@ describe("campaign standings", () => {
     const rival = { ...run("above", 3, 0.5), reasoningEffort: "provider_default", effectiveReasoningEffort: "medium" };
     renderBoard(campaign(), [finished(0, 0.1), finished(1, 0.1)], [rival]);
     const standings = await screen.findByRole("region", { name: "Standings" });
-    await waitFor(() => expect(standings).toHaveTextContent("openai/above · codex 0.150.0 · medium"));
+    const model = await within(standings).findByText("openai/above");
+    expect(model).toHaveAttribute("title", "openai/above · codex 0.150.0 · medium");
     expect(standings).not.toHaveTextContent("provider_default");
+  });
+
+  it("names each rival by its model, says what a difference means, and scrolls after five rows", async () => {
+    // Review finding shown invalid: jsdom has no layout, so heights are faked as in
+    // four-row-scroll.test.tsx; on the live board the box showed 163 of 363 px (2026-11-10).
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      return { height: this.tagName === "THEAD" ? 20 : 10 } as DOMRect;
+    });
+    const tiles = Array.from({ length: 10 }, (_unused, ordinal) => finished(ordinal, 0.5));
+    const rivals = Array.from({ length: 6 }, (_unused, index) => run(`rival-${index}`, 9 - index, 0.4));
+    renderBoard(campaign(), tiles, rivals);
+
+    const standings = await screen.findByRole("region", { name: "Standings" });
+    const viewport = await within(standings).findByRole("region", { name: "Run groups on shared tasks" });
+    const table = within(viewport).getByRole("table");
+    // The scroll region carries the name, so a screen reader hears it once.
+    expect(table).toHaveAccessibleName("");
+    expect(within(table).getAllByRole("columnheader").map((cell) => cell.textContent)).toEqual([
+      "Model",
+      "Difference",
+      "Shared tasks",
+    ]);
+    expect(within(table).getAllByRole("row")).toHaveLength(7);
+    expect(within(table).getByRole("row", { name: "openai/rival-0 +0.10 9" })).toBeInTheDocument();
+    expect(viewport).toHaveStyle({ maxHeight: "70px" });
+    expect(standings).toHaveTextContent("Above zero, this campaign leads.");
+    expect(standings).toHaveTextContent("Not ranked yet: no other run group has finished all 10 of these tasks.");
+    expect(standings).not.toHaveTextContent("codex 0.150.0");
+  });
+
+  it("prints a difference that rounds to zero without a sign", async () => {
+    const tiles = Array.from({ length: 10 }, (_unused, ordinal) => finished(ordinal, 0.5));
+    renderBoard(campaign(), tiles, [run("close", 9, 0.504)]);
+
+    const standings = await screen.findByRole("region", { name: "Standings" });
+    expect(await within(standings).findByRole("row", { name: "openai/close 0.00 9" })).toBeInTheDocument();
+    expect(standings).not.toHaveTextContent("-0.00");
+  });
+
+  it("rounds a negative half-cent away from zero, as a positive one", async () => {
+    const tiles = Array.from({ length: 10 }, (_unused, ordinal) => finished(ordinal, 0.5));
+    renderBoard(campaign(), tiles, [run("behind", 9, 0.625), run("ahead", 8, 0.375)]);
+
+    const standings = await screen.findByRole("region", { name: "Standings" });
+    expect(await within(standings).findByRole("row", { name: "openai/behind -0.13 9" })).toBeInTheDocument();
+    expect(within(standings).getByRole("row", { name: "openai/ahead +0.13 8" })).toBeInTheDocument();
   });
 });
 

@@ -46,7 +46,14 @@ from ge_api.schemas import (
     RunGroupSubmitRequest,
     RunGroupSubsetSelection,
 )
-from ge_api.services.campaign_cells import carried_tile, open_cell, recount_campaigns
+from ge_api.services.campaign_cells import (
+    LIVE_STATUSES,
+    PINNED_STATUSES,
+    carried_tile,
+    follow_new_versions,
+    open_cell,
+    recount_campaigns,
+)
 from ge_api.services.credentials import read_credential
 from ge_api.services.dataset_leaderboard import contributor_label
 from ge_api.services.evaluation_config import (
@@ -85,9 +92,6 @@ _CARRY_BATCH = 2_000
 
 #: Starts one run group for a campaign; the router binds the launch's dependencies.
 Launch = Callable[[RunGroupSubmitRequest, UUID], Awaitable[RunGroupRead]]
-
-#: A campaign still taking tasks: pledges held while it fills, launches once it runs.
-LIVE_STATUSES = ("filling", "open")
 
 #: Setup fields each pledge picks; the stored value is only the join form's default.
 _PLEDGE_OWN = frozenset({"judge"})
@@ -439,7 +443,7 @@ async def _hold_open(session: AsyncSession, join: _Join) -> None:
         .where(Campaign.campaign_id == join.campaign_id)
         .with_for_update(read=True, key_share=True)
     )
-    if status not in ("starting", *LIVE_STATUSES):
+    if status not in PINNED_STATUSES:
         raise CampaignRefused(f"this campaign is {status}")
 
 
@@ -538,7 +542,7 @@ async def _open_count(session: AsyncSession, join: _Join) -> int:
 async def _release(session: AsyncSession, join: _Join, principal: Principal) -> None:
     """Give a refused join's unbound claims back, in a transaction of their own."""
     await session.rollback()
-    await session.execute(
+    freed = await session.scalars(
         sa.update(CampaignTask)
         .where(
             *_this_join(join, principal.user_id),
@@ -546,7 +550,9 @@ async def _release(session: AsyncSession, join: _Join, principal: Principal) -> 
             CampaignTask.group_id.is_(None),
         )
         .values(**open_cell(datetime.now(UTC)))
+        .returning(CampaignTask.task_id)
     )
+    await follow_new_versions(session, [(join.campaign_id, task) for task in freed])
     await session.commit()
 
 
@@ -694,7 +700,7 @@ async def _reserve(
                     Campaign.harness_version == version,
                     Campaign.provider == provider,
                     Campaign.model == model,
-                    Campaign.status.in_(("starting", *LIVE_STATUSES)),
+                    Campaign.status.in_(PINNED_STATUSES),
                 )
             )
         ).one_or_none()
@@ -714,6 +720,11 @@ async def _pinned(session: AsyncSession, join: _Join, benchmark_id: UUID) -> _Jo
     # Review finding shown invalid: copying before the launch's FOR SHARE lock is safe.
     # The launch reads only the pin, so a start racing an admin edit ends as if it ran
     # just before the edit, and the edit reaches the next campaign.
+    # Review finding shown invalid: no campaign is reserved mid-push. Its insert's
+    # foreign key share-locks the benchmark row a push holds FOR UPDATE, so it waits
+    # for the push or commits before the push scans campaigns, and then this hold
+    # orders the copy against the push's campaign lock.
+    await _hold_open(session, join)
     total = await _pin(session, join.campaign_id, benchmark_id)
     if total == 0:
         raise CampaignRefused("this benchmark has no tasks")

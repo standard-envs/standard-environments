@@ -172,3 +172,26 @@ async def test_a_failure_undone_before_commit_logs_nothing(session, users, caplo
     await session.commit()
 
     assert _failure_lines(caplog) == []
+
+
+async def test_the_line_carries_the_failure_message_after_the_metric_labels(
+    session, users, caplog
+):
+    """Triage reads this line to learn why a job failed; the reason alone cannot tell a
+    429 quota from a timeout, so the stored message rides last, quoted and scrubbed."""
+    job = await _running_job(session, users)
+    caplog.set_level(logging.WARNING, logger="ge_api.db.session")
+
+    job.status = RunStatus.FAILED
+    job.failure_stage = "agent"
+    job.failure_reason = "agent_environment_error"
+    job.failure_retryable = True
+    job.last_error = "AgentSetupTimeoutError: Agent setup timed out after 360.0 seconds"
+    await session.commit()
+
+    [record] = _failure_lines(caplog)
+    assert record.getMessage() == (
+        f"job failed job_id={job.job_id} kind=harbor_run lane=gcpbatch "
+        "reason=agent_environment_error retryable=True stage=agent "
+        'error="AgentSetupTimeoutError: Agent setup timed out after 360.0 seconds"'
+    )

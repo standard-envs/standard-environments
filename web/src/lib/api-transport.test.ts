@@ -669,6 +669,29 @@ describe("harness archive redirects", /** Exercise redirect policy across all id
   });
 });
 
+describe("plugin sign-in redirects", /** Exercise the consent-page row of the redirect table. */ () => {
+  const consent = "https://accounts.google.com/o/oauth2/v2/auth?client_id=c&state=s";
+
+  it("passes Google's consent page to the signed-in admin without forwarding credentials", /** Verify the sign-in link reaches Google. */ async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 303, headers: { location: consent, "set-cookie": "secret=upstream" } }));
+    const response = await forwardAuthenticatedRequest(new Request("https://ge.test/api/ge/plugin-events/alert-triage/sign-in", { headers: { origin: configuration.origin } }), ["plugin-events", "alert-triage", "sign-in"], configuration, "token", fetcher);
+    expect(response.status).toBe(303);
+    expect(response.headers.get("location")).toBe(consent);
+    expect(response.headers.get("set-cookie")).toBeNull();
+  });
+
+  it.each([
+    ["https://accounts.google.com.attacker.test/o/oauth2/v2/auth?x=1", ["plugin-events", "alert-triage", "sign-in"]],
+    ["https://attacker.test/?u=https://accounts.google.com/o/oauth2/v2/auth", ["plugin-events", "alert-triage", "sign-in"]],
+    [consent, ["plugin-events", "alert-triage", "sign-in", "callback"]],
+    [consent, ["tasks", "alert-triage", "sign-in"]],
+  ] as const)("refuses any other destination or route: %s %s", /** Verify the row stays narrow. */ async (location, path) => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 303, headers: { location } }));
+    const response = await forwardAuthenticatedRequest(new Request("https://ge.test/api/ge/", { headers: { origin: configuration.origin } }), [...path], configuration, "token", fetcher);
+    expect(response.status).toBe(502);
+  });
+});
+
 it("bounds docs image uploads on every bridge while permitting the full request envelope", /** Check each identity lane and request-size boundary. */ async () => {
   const fetcher = vi.fn<typeof fetch>().mockImplementation(/** Consume the forwarded upload. */ async (_url, init) => {
     await new Response(init?.body).arrayBuffer();

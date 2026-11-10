@@ -33,6 +33,13 @@ def isolated_docker(
 ) -> None:
     """A test not marked `docker` reaches no daemon: a leaked call fails at once
     rather than waiting on this machine's engine (62 s each when it hung)."""
+    from ge_core.harbor.provider_liveness import (
+        _reset_docker_client_environment_for_testing,
+    )
+
+    # The Docker client snapshot is taken once per process; each test takes its own,
+    # live tests included, so none inherits the fake daemon an earlier test froze.
+    _reset_docker_client_environment_for_testing()
     if any(request.node.get_closest_marker(marker) for marker in LIVE_MARKERS):
         return
     monkeypatch.setenv("DOCKER_HOST", "unix:///nonexistent/ge-test-docker.sock")

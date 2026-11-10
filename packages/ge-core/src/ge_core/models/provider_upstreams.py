@@ -76,6 +76,9 @@ class ProviderUpstream:
     #: OpenRouter's author namespace for this provider's models: the last-resort price
     #: source, and an id an OpenRouter key's gateway pick may name (2026-10-22).
     openrouter_namespace: str | None = None
+    #: Request fields this provider refuses whatever their value, which the gateway
+    #: drops from every call on this upstream's entries (DeepSeek, probe 2026-11-09).
+    gateway_drop_params: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         """Refuse a non-HTTPS endpoint or a relative listing path."""
@@ -174,6 +177,9 @@ PROVIDER_UPSTREAMS: Mapping[CredentialProvider, ProviderUpstream] = MappingProxy
                 api_base="https://api.deepseek.com",
                 catalog_path="/models",
                 openrouter_namespace="deepseek",
+                #: Any `json_schema` format is a 400 on both models and endpoints; a
+                #: judge prompt asks for JSON anyway and its parser reads plain text.
+                gateway_drop_params=("response_format",),
             ),
         )
     }

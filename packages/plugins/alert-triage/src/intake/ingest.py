@@ -26,7 +26,7 @@ SENDERS = Path(__file__).with_name("senders.toml")
 _RELIST_MARGIN = timedelta(hours=1)
 
 
-def _label_ids(gmail: GmailClient, senders: dict[str, Sender]) -> list[str]:
+def label_ids(gmail: GmailClient, senders: dict[str, Sender]) -> list[str]:
     """Resolve each sender's Gmail label, failing by name when one is missing."""
     ids = []
     for sender in senders.values():
@@ -67,13 +67,13 @@ def ingest(context: TriggerContext, messages: Sequence[TriggerMessage]) -> Trigg
     senders = load_senders(SENDERS)
     with SecretStore(context.project, token=context.token) as secrets, gmail_client(secrets) as gmail:
         mailbox = gmail.address()
-        label_ids = _label_ids(gmail, senders)
+        watched = label_ids(gmail, senders)
         key = f"gmail-history:{mailbox}"
         stored = context.state.get(key)
         if stored is None:
             # The first notice only sets where the cursor starts: mail before it is not read.
             return TriggerBatch(state={key: str(gmail.history_id())})
-        ids, next_cursor = _added(gmail, int(stored.value), stored.updated_at, label_ids)
+        ids, next_cursor = _added(gmail, int(stored.value), stored.updated_at, watched)
         events = []
         started: set[str] = set()
         pull_state = PullStates(secrets)
@@ -98,6 +98,9 @@ def ingest(context: TriggerContext, messages: Sequence[TriggerMessage]) -> Trigg
             record = context.issues.get(issue) if issue else None
             if record is not None and record.event_key == message_id:
                 # A refused launch leaves the cursor behind; launching this again only returns its old run.
+                # Review note: after a Slack "Run again" the latest key is `<id>~again~<run>`, so this
+                # misses, but `(plugin, event_key)` is unique and launch_event returns the existing run
+                # for a key it has seen, so the original message cannot start a second run.
                 logger.info("alert mail %s already started its run", message_id)
                 continue
             why = "another email in this batch names it" if issue in started else None

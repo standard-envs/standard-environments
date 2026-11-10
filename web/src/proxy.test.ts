@@ -85,6 +85,11 @@ describe("proxy matcher", () => {
     expect(unstable_doesMiddlewareMatch({ config, url })).toBe(matched);
   });
 
+  it.each([["/api/slack/interactions", false], ["/api/slack/interactionsx", true], ["/api/slack/other", true]] as const)("exempts only the Slack button relay, which Slack reaches with a signature and no session: %s", async (url, matched) => {
+    const { config } = await import("./proxy");
+    expect(unstable_doesMiddlewareMatch({ config, url })).toBe(matched);
+  });
+
   it.each(["/favicon.ico", "/icon", "/opengraph-image"])("skips the public brand image a signed-out crawler fetches: %s", async (url) => {
     const { config } = await import("./proxy");
     expect(unstable_doesMiddlewareMatch({ config, url })).toBe(false);

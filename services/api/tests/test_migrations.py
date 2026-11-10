@@ -1263,6 +1263,32 @@ def test_job_env_surface_derives_from_the_provider_table(
     assert check == render_exact_selector_check()
 
 
+def test_a_run_group_can_freeze_every_selector_a_job_accepts(
+    migrated_database: str,
+) -> None:
+    """A group copies its first job's selectors, so both tables hold one CHECK."""
+    import sqlalchemy as sa
+
+    engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
+    try:
+        with engine.connect() as connection:
+            checks = dict(
+                connection.execute(
+                    sa.text(
+                        "SELECT conrelid::regclass::text, pg_get_constraintdef(oid) "
+                        "FROM pg_constraint WHERE conname LIKE '%exact_selector'"
+                    )
+                )
+                .tuples()
+                .all()
+            )
+    finally:
+        engine.dispose()
+    assert set(checks) == {"job_env", "run_group_env"}
+    assert "openai/byok" in checks["job_env"]
+    assert checks["run_group_env"] == checks["job_env"]
+
+
 def test_gateway_funding_route_check_derives_from_the_provider_table(
     migrated_database: str,
 ) -> None:
@@ -3199,6 +3225,8 @@ async def test_category_b_tables_have_no_jsonb(session) -> None:
       whole to the next analysis; state, scope and tasks stay relational.
     * `analysis_events.verdict` is what a plugin's intake returned for one event, staged
       whole as the run's input; its shape is the plugin's, and the key stays relational.
+    * `analysis_events.outcome` is what a plugin's after step returned for the run, read
+      whole by the next intake; the issue it settles stays relational.
     """
     offenders = list(
         await session.execute(
@@ -3218,6 +3246,8 @@ async def test_category_b_tables_have_no_jsonb(session) -> None:
     # Studio options are a validated upstream request, stored and replayed whole;
     # SQL never queries its fields. Observed facts remain typed columns.
     assert sorted(offenders) == [
+        # A run's outcome is read whole by the next intake for its issue.
+        ("analysis_events", "outcome"),
         # An event's intake verdict is read whole as the run's input.
         ("analysis_events", "verdict"),
         # Derived Analyze board parts are read whole; SQL reads the relational board

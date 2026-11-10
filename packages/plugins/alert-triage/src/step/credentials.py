@@ -3,10 +3,11 @@
 from ge_core.plugin_step import StepContext
 
 from ..graph.alert_triage.redact import remember
-from ..intake.secret_store import SecretStore
+from ..intake.secret_store import SLACK_TOKEN_SECRET, SecretStore
 
 GITHUB_APP_SECRET = "alert-triage-github-app"
-SLACK_TOKEN_SECRET = "alert-triage-slack-bot-token"
+
+__all__ = ["GITHUB_APP_SECRET", "SLACK_TOKEN_SECRET", "read_secret"]
 
 
 def read_secret(ctx: StepContext, name: str) -> str:

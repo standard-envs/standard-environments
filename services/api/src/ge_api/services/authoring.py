@@ -44,7 +44,7 @@ from ge_api.services.bundles import (
     harbor_content_digest_from_entries,
     is_harbor_ignored_path,
     lock_task_identity,
-    parse_bundle,
+    parse_bundle_off_loop,
 )
 from ge_api.services.forks import ForkRefused, fork_identity, rewrite_task_name
 from ge_api.services.orgs import fork_org, org_refusal
@@ -1041,7 +1041,9 @@ async def seed_draft_gate_projection(
         if digest != revision.harbor_digest:
             raise AuthoringConflict("draft revision digest no longer matches its bytes")
         try:
-            metadata = parse_bundle(opened.root, allow_unresolved_review_defaults=True)
+            metadata = await parse_bundle_off_loop(
+                opened.root, allow_unresolved_review_defaults=True
+            )
         except BundleError as exc:
             raise AuthoringValidationError(
                 "draft revision is not a valid Harbor bundle"

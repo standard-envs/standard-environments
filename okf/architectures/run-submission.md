@@ -682,8 +682,10 @@ refuses a launch before it starts, and the judge-certification ($0.01) and opera
 
 ## Agent reasoning effort (2026-09-14)
 
-A run may carry one reasoning effort for its single native agent. A gateway launch
-with none chosen freezes the catalog row's reasoning on its route instead
+A run may carry one reasoning effort for its single native agent. Since 2026-11-09 a
+gateway launch whose CLI can pass a level and whose model lists a tier it can take must
+name one (`_refuse_a_gateway_tier_without_effort`, below). A gateway launch with nothing
+to choose freezes the catalog row's reasoning on its route instead
 (`_with_catalog_reasoning`, and the own-key path from its admitted row): whether the
 model takes an effort and the provider's default, read allow-stale, so an unreadable
 catalog freezes nothing and refuses nothing (2026-10-19). The provider
@@ -786,7 +788,12 @@ this, `ge-ingest job-submit` (which names one with `--reasoning-effort`) and a r
 Run again of an earlier default configuration included; a retry
 of a launched run keeps its stored configuration. Launch options fit one model, so a
 job of several agy bases is refused with the way out of naming each tier in its
-slug. The launcher's effort control offers no "model default" and picks no tier for the
+slug. Any other launch of several agents or models that needs a level is told to split
+into one agent and one model per job (`_how_to_name_a_level`), and the launcher says the
+same for an order of several targets (`launchOptionRefusal`). A direct OpenRouter order
+of several targets is told to go through the gateway, one target per job, and the launcher
+sends a tier-bound CLI on a direct OpenRouter target to the gateway the same way.
+The launcher's effort control offers no "model default" and picks no tier for the
 user, since every catalog-bound effort option is `required`; an earlier run's tier-suffixed agy slug
 still admits through its base. The launcher's judge effort shows only for the agy and
 codex judges, the two whose selector carries one (`judgeTakesEffort`). An agy judge takes a base with one of agy's tiers in
@@ -831,8 +838,9 @@ catalog-bound effort is, shows a disabled `select <name>` prompt instead, over t
 int as a number input, str as text. On a gateway route, only options whose
 `gateway_providers` includes the model's provider are shown, with the intersection
 of the harness's choices and the model's efforts. An unsupported harness displays
-an explanation when the model offers effort. Unset gateway effort is labelled
-"Harness default" and sends no override; native catalog-bound controls remain
+an explanation when the model offers effort. A gateway effort control is `required`
+like a native one: it shows the disabled `select <name>` prompt, and
+`launchOptionRefusal` refuses a launch that leaves it unset; native catalog-bound controls remain
 hidden until the picked model lists a vocabulary (a
 live-search pick beyond the embedded page keeps its tiers on the option, so
 the bound control still renders). A rebuilt target carries its options across
@@ -1573,8 +1581,8 @@ path now reads a task's small files through its layer manifest instead
 (`ge_core.bundle.admission_view`): the rows of `ADMISSION_FILES` (`task.toml`,
 the role Dockerfiles and Compose files) plus the Dockerfiles its executed Compose
 build services name (`declared_build_files`, matched by exact path), and
-each declared step's `steps/<name>/tests` Compose and Dockerfile (`step_files`),
-held in memory as a `ManifestTree` under per-file caps (SN-U2/U3), never written to a
+each declared step's `steps/<name>/tests` Compose and Dockerfile (`step_files`, for
+every step `declared_step_names` accepts, up to 256), held in memory as a `ManifestTree` under per-file caps (SN-U2/U3), never written to a
 temporary tree. For a non-on-demand task, a role with a prebuilt image skips its
 Compose main service's build recipe, while still reading sidecar recipes; an on-demand
 task reads its main recipe even when it names the image to build. Default role
@@ -2931,6 +2939,16 @@ prices a listed model from the row's `static_prices` (peak USD per million,
 records `upstream_model = deepseek/<model>`, the row's per-token prices and
 `catalog_endpoint = https://api.deepseek.com/models`. Refusal messages and the
 retry refusal name the route's own provider.
+
+**Judges on a saved key (2026-11-09).** Any saved API key judges with no CLI, through the
+gateway. The picker's API-key rows send `REWARDKIT_JUDGE=openai/byok/<provider>/<model>` and
+the row's credential as the JUDGE binding; a picked key on OpenRouter or CheaperInference takes
+that route too, and CheaperInference with no key keeps the owner's platform route. `POST
+/jobs` refuses such a judge when own-key routing is off, with no key, or with another provider's
+key; a regrade refuses it when no gateway is configured. The worker freezes and activates its
+route at launch, so a model the key cannot list or price fails the launch before the agent
+runs, as "gateway route unusable". A group copies its first job's selectors into `run_group_env`,
+so that table and `job_env` hold the same CHECK. See Own-key judges in [platform gateway](platform-gateway.md).
 
 **Every upstream (2026-10-22).** Anthropic, OpenAI and OpenRouter keys fund the same
 intent: each has an own-key row reading its endpoint and LiteLLM provider from

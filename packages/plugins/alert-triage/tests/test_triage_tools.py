@@ -8,6 +8,7 @@ import httpx
 from alert_triage.advisories import OSVClient
 from alert_triage.masking import MaskToolResults
 from alert_triage.monitoring import MonitoringClient
+from alert_triage.monitoring.iam import IamClient
 from alert_triage.monitoring.logs import LoggingClient
 from alert_triage.triage.locked import LockedCopy
 from alert_triage.triage.tools import read_tools
@@ -38,6 +39,7 @@ def _tools(routes: dict[str, str], run_dir: Path = Path("unused"), repo_dir: Pat
     tools = read_tools(
         monitoring=MonitoringClient("p", token=lambda: "t", base_url="https://m.test", transport=transport),
         logs=LoggingClient("p", token=lambda: "t", base_url="https://l.test", transport=transport),
+        iam=IamClient("p", token=lambda: "t", base_url="https://i.test", transport=transport),
         osv=OSVClient(base_url="https://o.test", transport=transport),
         repo_dir=repo_dir,
         run_dir=run_dir,
@@ -54,6 +56,7 @@ def test_the_agent_gets_read_tools_only():
         "log_records",
         "locked_copies",
         "git_history",
+        "iam_policy",
     }
 
 
@@ -114,6 +117,7 @@ def test_a_credential_in_a_log_line_never_reaches_the_agent():
         for t in read_tools(
             monitoring=MonitoringClient("p", token=lambda: "t", base_url="https://m.test", transport=transport),
             logs=logs,
+            iam=IamClient("p", token=lambda: "t", base_url="https://i.test", transport=transport),
             osv=OSVClient(base_url="https://o.test", transport=transport),
             repo_dir=ROOT,
             run_dir=Path("unused"),
@@ -207,3 +211,14 @@ def test_a_bad_time_comes_back_to_the_model_as_an_error():
     tool = _tools({})["gcp_alerts"]
     message = tool.invoke({"opened_after": "2026-11-02T00:00:00"})
     assert "timezone" in message
+
+
+def test_iam_policy_lists_the_roles_a_member_holds_on_the_live_project():
+    """A plan about grants needs the live policy, which the repository's Terraform only
+    says should be there; filtered by member, each binding keeps its role and condition."""
+    tools = _tools({":getIamPolicy": "iam/project-policy.json"})
+    out = json.loads(tools["iam_policy"].invoke({"member": "alert-triage-reader@"}))
+    assert {b["role"] for b in out} == {"roles/monitoring.viewer", "roles/logging.viewer"}
+    everything = json.loads(tools["iam_policy"].invoke({"member": ""}))
+    assert len(everything) == 36
+    assert sum(1 for b in everything if b.get("condition")) == 4

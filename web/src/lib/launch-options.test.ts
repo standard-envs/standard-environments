@@ -224,6 +224,27 @@ describe("launchOptionRefusal", () => {
     expect(launchOptionRefusal(claude, { ...pick, options: { reasoning_effort: "medium" } })).toBeNull();
   });
 
+  it("sends a tier-bound CLI on a direct OpenRouter target to the gateway", () => {
+    const bound: LaunchOption = { ...effort, required: true };
+    const routed: AgentRosterEntry = {
+      ...codex,
+      credentialProvider: "openrouter",
+      launchOptions: [bound],
+    };
+    const pick: RunTargetSelection = { ...target, providerModelId: "gpt-6-astra" };
+    const direct = "gpt-6-astra needs a reasoning effort; a direct OpenRouter target cannot carry one, so launch it through the gateway";
+
+    expect(launchOptionRefusal(routed, pick, astra)).toBe(`${direct}.`);
+    expect(launchOptionRefusal(routed, pick, astra, false, false)).toBe(
+      `${direct}, one target per launch.`,
+    );
+    // A CLI's own list of levels is still the native refusal's, as on the server.
+    const ownList: LaunchOption = { ...effort, catalogField: undefined, required: true };
+    expect(launchOptionRefusal({ ...routed, launchOptions: [ownList] }, pick, astra)).toBe(
+      "gpt-6-astra needs a reasoning effort; pick one of its tiers.",
+    );
+  });
+
   it("needs a tier for a model that lists tiers, even one naming a default", () => {
     const flash: AgentCatalogModel = {
       ...catalogModel("gemini-3.8-flash", ["high", "medium", "low"]),

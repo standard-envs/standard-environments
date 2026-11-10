@@ -258,6 +258,8 @@ class GatewayLoginModel(Base):
     cache_markers: Mapped[bool] = mapped_column(
         sa.Boolean, nullable=False, server_default=sa.false(), default=False
     )
+    #: Request fields the entry drops (provider row); NULL drops none.
+    drop_params: Mapped[list[str] | None] = mapped_column(ARRAY(sa.Text))
     registered_at: Mapped[datetime] = mapped_column(Timestamp, nullable=False)
     #: Set once the entry is deleted from the gateway after its login was revoked.
     removed_at: Mapped[datetime | None] = mapped_column(Timestamp)
