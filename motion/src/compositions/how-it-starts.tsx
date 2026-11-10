@@ -4,21 +4,22 @@ import { CampaignTaskGrid } from "@/components/campaign-board/task-grid";
 import { recordedTaskTotal } from "../fixture";
 import { boardAt, type BoardTimes } from "../board-script";
 import { BeatLabel } from "../parts/label";
+import { SetupBand } from "../parts/setup-band";
 import { Shot } from "../parts/shot";
 
 /** Beat boundaries in frames at 30 fps; the whole piece is 30 seconds. */
-const BEAT = { hook: [0, 120], split: [120, 300], library: [300, 380], community: [380, 460], round: [460, 540], run: [540, 750], results: [750, 900] } as const;
+const BEAT = { open: [0, 75], hook: [75, 165], create: [165, 300], round: [300, 375], setup: [375, 450], split: [450, 585], run: [585, 735], trace: [735, 820], results: [820, 900] } as const;
 
 /** The board keeps the app's own layout at this width and is scaled up to fill the frame. */
 const BOARD_WIDTH = 760;
 const BOARD_SCALE = 1.35;
 
 const TIMES: BoardTimes = {
-  pledgeAt: (band) => (band < 4 ? 140 + band * 34 : 556),
-  pledgeFrames: 30,
-  fireAt: 600,
-  finishFrom: 612,
-  finishFrames: 110,
+  pledgeAt: (band) => (band < 4 ? 465 + band * 28 : 600),
+  pledgeFrames: 26,
+  fireAt: 640,
+  finishFrom: 650,
+  finishFrames: 80,
 };
 
 /** The real board at the piece's own frame, with the pledge bar until the fire and the score after it. */
@@ -43,56 +44,57 @@ function Board({ from, dim = false }: { from: number; dim?: boolean }) {
   );
 }
 
-/** The opening line and the price that makes a team worth it. */
-function Hook() {
+/** A centred statement over the dimmed board, rising in. */
+function Statement({ eyebrow, line, sub }: { eyebrow: string; line: string; sub?: string }) {
   const frame = useCurrentFrame();
-  const title = interpolate(frame, [6, 24], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
-  const chip = interpolate(frame, [40, 52], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
+  const shown = interpolate(frame, [4, 20], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
+  const subShown = interpolate(frame, [22, 36], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
   return (
     <AbsoluteFill className="bg-bg">
       <Board from={BEAT.results[1]} dim />
-      <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
-        <p className="font-mono text-[12px] uppercase tracking-[0.24em] text-accent" style={{ opacity: title }}>Campaigns</p>
-        <h1 className="mt-3 text-[54px] font-semibold leading-tight text-text" style={{ opacity: title, transform: `translateY(${(1 - title) * 14}px)` }}>
-          Benchmark an expensive model together.
-        </h1>
-        <p className="mt-6 rounded-full border border-warn/60 bg-panel px-5 py-2 font-mono text-[16px] text-warn" style={{ opacity: chip, transform: `scale(${0.92 + chip * 0.08})` }}>
-          Fable 5.2 · $8 in / $40 out per 1M tokens
-        </p>
+      <div className="absolute inset-0 flex flex-col items-center justify-center px-24 text-center">
+        <p className="font-mono text-[12px] uppercase tracking-[0.24em] text-accent" style={{ opacity: shown }}>{eyebrow}</p>
+        <h1 className="mt-3 text-[50px] font-semibold leading-tight text-text" style={{ opacity: shown, transform: `translateY(${(1 - shown) * 14}px)` }}>{line}</h1>
+        {sub ? <p className="mt-5 text-[22px] text-muted" style={{ opacity: subShown }}>{sub}</p> : null}
       </div>
     </AbsoluteFill>
   );
 }
 
-/** Thirty seconds: why a team, the ways in, running together, and the results. */
+/** Thirty seconds on RandomBench: why open, starting one, any setup, running as a team, the results. */
 export function HowItStarts() {
   const span = (beat: readonly [number, number]) => ({ from: beat[0], durationInFrames: beat[1] - beat[0] });
   return (
     <AbsoluteFill className="bg-bg text-text">
-      <Sequence {...span(BEAT.hook)}><Hook /></Sequence>
-      <Sequence {...span(BEAT.split)}>
-        <Board from={BEAT.split[0]} />
-        <BeatLabel step="01" eyebrow="Split it" line="Split the benchmark. Split the bill." />
-      </Sequence>
-      <Sequence {...span(BEAT.library)}>
-        <Shot name="library" zoomTo={1.25} />
-        <BeatLabel step="02" eyebrow="Ways in" line="Any Library benchmark." />
-      </Sequence>
-      <Sequence {...span(BEAT.community)}>
-        <Shot name="community" />
-        <BeatLabel step="02" eyebrow="Ways in" line="Community: forks and your published sets." />
+      <Sequence {...span(BEAT.open)}><Statement eyebrow="Benchmarks" line="Most benchmark scores are a number you can't look inside." /></Sequence>
+      <Sequence {...span(BEAT.hook)}><Statement eyebrow="Campaigns" line="Benchmark a model as a team." sub="Split the cost. See every task and every trace." /></Sequence>
+      <Sequence {...span(BEAT.create)}>
+        <Shot name="create" zoomTo={1.3} />
+        <BeatLabel step="01" eyebrow="Start" line="Pick RandomBench and a slice of it." />
       </Sequence>
       <Sequence {...span(BEAT.round)}>
         <Shot name="round" zoomTo={1.35} />
-        <BeatLabel step="02" eyebrow="Ways in" line="Or finish someone's round." />
+        <BeatLabel step="01" eyebrow="Start" line="Or finish a round someone started." />
+      </Sequence>
+      <Sequence {...span(BEAT.setup)}>
+        <SetupBand />
+        <BeatLabel step="02" eyebrow="Any setup" line="Any model, any harness, any version." />
+      </Sequence>
+      <Sequence {...span(BEAT.split)}>
+        <Board from={BEAT.split[0]} />
+        <BeatLabel step="03" eyebrow="Team up" line="Everyone pledges a slice on their own key." />
       </Sequence>
       <Sequence {...span(BEAT.run)}>
         <Board from={BEAT.run[0]} />
-        <BeatLabel step="03" eyebrow="Run together" line="Run now, or when every task is pledged." />
+        <BeatLabel step="04" eyebrow="Run" line="It starts when every task is pledged, or right away." />
+      </Sequence>
+      <Sequence {...span(BEAT.trace)}>
+        <Shot name="trace" zoomTo={1.08} pan={false} />
+        <BeatLabel step="05" eyebrow="Open" line="Every trace, ready to download." />
       </Sequence>
       <Sequence {...span(BEAT.results)}>
-        <Shot name="results" zoomTo={1.3} />
-        <BeatLabel step="04" eyebrow="Read it" line="Results, traces, analysis." />
+        <Shot name="results" zoomTo={1.1} pan={false} />
+        <BeatLabel step="05" eyebrow="Open" line="Compare it on the leaderboard and in Analyze." />
       </Sequence>
     </AbsoluteFill>
   );

@@ -4,7 +4,7 @@ import screens from "../../fixtures/screens.json";
 type ScreenName = keyof typeof screens;
 
 /** A recorded screen that pans its first target toward the centre, zooms in, and rings every target. */
-export function Shot({ name, zoomTo = 1.45 }: { name: ScreenName; zoomTo?: number }) {
+export function Shot({ name, zoomTo = 1.45, pan: panning = true }: { name: ScreenName; zoomTo?: number; pan?: boolean }) {
   const frame = useCurrentFrame();
   const { width, height, durationInFrames } = useVideoConfig();
   const screen = screens[name];
@@ -15,7 +15,7 @@ export function Shot({ name, zoomTo = 1.45 }: { name: ScreenName; zoomTo?: numbe
   const originX = left + (focus.x + focus.width / 2) * fit;
   const originY = top + (focus.y + focus.height / 2) * fit;
   const zoom = interpolate(frame, [0, durationInFrames], [1, zoomTo], { extrapolateRight: "clamp" });
-  const pan = interpolate(frame, [0, durationInFrames], [0, 1], { extrapolateRight: "clamp" });
+  const pan = panning ? interpolate(frame, [0, durationInFrames], [0, 1], { extrapolateRight: "clamp" }) : 0;
   const shiftX = (width / 2 - originX) * pan;
   const shiftY = (height * 0.42 - originY) * pan;
   const ring = interpolate(frame % 30, [0, 15, 30], [0.55, 1, 0.55]);

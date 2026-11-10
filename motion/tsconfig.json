@@ -17,6 +17,12 @@
       ],
       "next/link": [
         "./src/stubs/next-link.tsx"
+      ],
+      "react": [
+        "./node_modules/@types/react"
+      ],
+      "react/*": [
+        "./node_modules/@types/react/*"
       ]
     }
   },
