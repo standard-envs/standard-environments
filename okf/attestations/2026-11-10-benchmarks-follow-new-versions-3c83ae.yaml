@@ -19,3 +19,36 @@
   status: pass
   method: "Re-read the folder-reading section against repo_imports.index_folder (follow_pushed_version after a created version, principal in the contributor role) and finish_import._hold; the rest of the note was not re-read."
   details: "A folder's new version follows like a push: labels copy, the owner's other unpublished benchmarks move; campaigns never move by import."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/benchmarks-follow-new-versions"
+  at: "2026-11-10T16:07:02Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Pinned tasks on Community bullet against campaign_cells.follow_new_versions and its callers (recompute_cells, follow_carried, campaign_reconcile._free_abandoned, campaigns._release), custom_benchmarks.repoint_members (FOR UPDATE on starting, filling and open campaigns), campaigns._hold_open and _pinned (key share before the pin) and run_group_retries._runnable_retry_task (pinned or member access); the rest of the note was not re-read."
+  details: "Open tiles follow a new version in starting campaigns too and when a task is given back; a moved tile drops its old returns; pushes wait for joins and starts holding the campaign."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/benchmarks-follow-new-versions"
+  at: "2026-11-10T16:07:03Z"
+  kind: reread
+  status: pass
+  method: "Re-read the save and push repointing paragraph against custom_benchmarks.repoint_members (keep, FOR UPDATE on the moved benchmarks' starting, filling and open campaigns, follow_new_versions); the rest of the note was not re-read."
+  details: "repoint_members locks the campaigns it moves tiles in and covers starting ones."
+- note: "okf/architectures/repo-imports.md"
+  by: "claude/benchmarks-follow-new-versions"
+  at: "2026-11-10T16:07:04Z"
+  kind: reread
+  status: pass
+  method: "Re-read the folder-reading paragraph against repo_imports.index_folder (follow_pushed_version with keep set to the import's own set link) and finish_import._hold; the rest of the note was not re-read."
+  details: "A folder's follow skips the repository's own benchmark, which moves only when the whole import finishes."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/benchmarks-follow-new-versions"
+  at: "2026-11-10T16:07:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because custom-benchmarks.md changed. Searched both notes for repoint, follow, new version, superseded and campaign tiles; analyze-board's follow_queued_jobs and repoint_members lines still hold, since tile moves stay inside those savepoints and no board marking changed. Neither note was otherwise re-read."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/benchmarks-follow-new-versions"
+  at: "2026-11-10T16:07:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because custom-benchmarks.md changed. Searched both notes for repoint, follow, new version, superseded and campaign tiles; analyze-board's follow_queued_jobs and repoint_members lines still hold, since tile moves stay inside those savepoints and no board marking changed. Neither note was otherwise re-read."

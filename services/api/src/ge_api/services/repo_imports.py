@@ -845,8 +845,16 @@ async def index_folder(
         # Dev-header deployments default new versions to public; imports are My tasks.
         await set_visibility(session, result.task, principal, TaskVisibility.PRIVATE)
     if result.created:
-        # As `POST /bundles` does: the owner's other benchmarks follow the new version.
-        await follow_pushed_version(session, principal, result.task)
+        # As `POST /bundles` does, the owner's other benchmarks follow the new version;
+        # the repository's own moves only when the whole import finishes (`_hold`).
+        own = await session.scalar(
+            _set_link(imported).with_only_columns(RepoBenchmark.benchmark_id)
+        )
+        # Review finding shown invalid: only the version this one replaced, when the
+        # importer made it, is followed, as `POST /bundles` does through this function.
+        await follow_pushed_version(
+            session, principal, result.task, keep=() if own is None else (own,)
+        )
     task_id = result.task.task_id
     binding = review_binding(
         read.prepared.metadata.review_metadata, result.task.digest, imported

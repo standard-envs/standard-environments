@@ -254,6 +254,49 @@ async def test_a_join_runs_the_pinned_tasks_after_an_admin_edits_the_benchmark(
     assert removed.status_code == 404, removed.text
 
 
+async def _push_fix(client, session, tmp_path, task_id: UUID) -> UUID:
+    """Push a fixed version of the member *task_id* as its admin owner does from
+    `se push`; the new version's id."""
+    old = await session.get(Task, task_id)
+    assert old is not None
+    root = write_bundle(tmp_path / f"fix-{task_id}", name=f"{old.org}/{old.name}")
+    (root / "instruction.md").write_text(f"A fixed version of {old.name}.\n")
+    response = await client.post(
+        "/bundles",
+        files={"bundle": ("b.tar.gz", archive_dir(root), "application/gzip")},
+        headers=as_user(ADMIN),
+    )
+    assert response.status_code == 201, response.text
+    return UUID(response.json()["task"]["task_id"])
+
+
+async def _fail_and_return(session, group_id: UUID) -> None:
+    """Fail every job of *group_id* with its retries spent, and let the reconcile give
+    its tasks back, as a broken version's runs come back."""
+    for job in await session.scalars(
+        sa.select(JobSubmission)
+        .join(
+            RunGroupAttemptExecution,
+            RunGroupAttemptExecution.job_id == JobSubmission.job_id,
+        )
+        .where(RunGroupAttemptExecution.group_id == group_id)
+    ):
+        job.status = job.terminal_status = RunStatus.FAILED
+        job.failure_stage = "agent"
+        job.failure_reason = "runner_transport"
+        job.failure_retryable = True
+    await session.execute(
+        sa.update(RunGroupAttemptExecution)
+        .where(RunGroupAttemptExecution.group_id == group_id)
+        .values(
+            automatic_retry_decision="retry_count_exhausted",
+            automatic_retry_evaluated_at=datetime.now(UTC),
+        )
+    )
+    await session.commit()
+    await reconcile_campaigns(session)
+
+
 async def test_a_new_version_moves_open_tiles_and_leaves_claimed_ones(
     client, session, users, fake_catalogs, tmp_path
 ) -> None:
@@ -261,19 +304,10 @@ async def test_a_new_version_moves_open_tiles_and_leaves_claimed_ones(
     new version; the tile a start already claimed keeps the version it launched on."""
     benchmark_id, run, tasks = await _community(client, session, fake_catalogs)
     started = await _start(client, benchmark_id, run)
-    pushed = {}
-    for ordinal in (0, 3):
-        old = await session.get(Task, tasks[ordinal])
-        assert old is not None
-        root = write_bundle(tmp_path / f"fix-{ordinal}", name=f"{old.org}/{old.name}")
-        (root / "instruction.md").write_text(f"A fixed version of {old.name}.\n")
-        response = await client.post(
-            "/bundles",
-            files={"bundle": ("b.tar.gz", archive_dir(root), "application/gzip")},
-            headers=as_user(ADMIN),
-        )
-        assert response.status_code == 201, response.text
-        pushed[ordinal] = UUID(response.json()["task"]["task_id"])
+    pushed = {
+        ordinal: await _push_fix(client, session, tmp_path, tasks[ordinal])
+        for ordinal in (0, 3)
+    }
 
     cells = {c.ordinal: c for c in await _cells(session, started["campaign_id"])}
     assert (cells[0].state, cells[0].task_id) == ("claimed", tasks[0])
@@ -281,6 +315,79 @@ async def test_a_new_version_moves_open_tiles_and_leaves_claimed_ones(
     assert [c.task_id for o, c in sorted(cells.items()) if o not in (0, 3)] == [
         task_id for o, task_id in enumerate(tasks) if o not in (0, 3)
     ]
+
+
+async def test_a_starting_campaigns_open_tiles_follow_a_new_version(
+    client, session, users, fake_catalogs, tmp_path
+) -> None:
+    """A start has committed its pin and claims but is not live until its launch binds;
+    a fix pushed in between still moves its open tiles."""
+    benchmark_id, run, tasks = await _community(client, session, fake_catalogs)
+    started = await _start(client, benchmark_id, run)
+    # The status a start holds from its claim commit to its launch's commit.
+    await session.execute(
+        sa.update(Campaign)
+        .where(Campaign.campaign_id == UUID(started["campaign_id"]))
+        .values(status="starting")
+    )
+    await session.commit()
+
+    pushed = await _push_fix(client, session, tmp_path, tasks[3])
+
+    cells = {c.ordinal: c for c in await _cells(session, started["campaign_id"])}
+    assert (cells[3].state, cells[3].task_id) == ("open", pushed)
+
+
+async def test_a_moved_tile_drops_the_returns_of_the_version_it_left(
+    client, session, users, fake_catalogs, tmp_path
+) -> None:
+    """A task given back after its run failed moves to the pushed fix with no return
+    count or failure, since those were the old version's."""
+    benchmark_id, run, tasks = await _community(client, session, fake_catalogs)
+    started = await _start(client, benchmark_id, run)
+    await _fail_and_return(session, UUID(started["group_id"]))
+    [returned] = [
+        c for c in await _cells(session, started["campaign_id"]) if c.ordinal == 0
+    ]
+    assert (returned.state, returned.return_count) == ("open", 1)
+    assert returned.last_failure is not None
+
+    pushed = await _push_fix(client, session, tmp_path, tasks[0])
+
+    [moved] = [
+        c for c in await _cells(session, started["campaign_id"]) if c.ordinal == 0
+    ]
+    assert (moved.state, moved.task_id, moved.return_count, moved.last_failure) == (
+        "open",
+        pushed,
+        0,
+        None,
+    )
+
+
+async def test_a_task_given_back_after_a_fix_runs_the_fix(
+    client, session, users, fake_catalogs, tmp_path
+) -> None:
+    """A tile claimed when the fix is pushed keeps its version while it runs; when that
+    run fails and the task comes back, the open tile holds the fix."""
+    benchmark_id, run, tasks = await _community(client, session, fake_catalogs)
+    started = await _start(client, benchmark_id, run)
+    pushed = await _push_fix(client, session, tmp_path, tasks[0])
+    [claimed] = [
+        c for c in await _cells(session, started["campaign_id"]) if c.ordinal == 0
+    ]
+    assert (claimed.state, claimed.task_id) == ("claimed", tasks[0])
+
+    await _fail_and_return(session, UUID(started["group_id"]))
+
+    [returned] = [
+        c for c in await _cells(session, started["campaign_id"]) if c.ordinal == 0
+    ]
+    assert (returned.state, returned.task_id, returned.return_count) == (
+        "open",
+        pushed,
+        0,
+    )
 
 
 async def test_a_pinned_task_an_admin_removed_still_retries_in_its_campaign(

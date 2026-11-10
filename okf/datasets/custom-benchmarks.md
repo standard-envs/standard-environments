@@ -545,7 +545,7 @@ is superseded, whatever that version's visibility. The pushed version copies the
 owner in the contributor role, so a published benchmark keeps the old version until an admin saves);
 dataset publication indexes without following, and a whole import still replaces its own
 benchmark's members when it finishes. `repoint_members` also moves the old version's open tiles in each
-open or filling campaign on a moved benchmark; claimed, running and finished tiles keep theirs. A version superseded by another org member's push moves nothing: only the
+starting, filling or open campaign on a moved benchmark, after taking those campaigns `FOR UPDATE` (`follow_new_versions`); claimed, running and finished tiles keep theirs. A version superseded by another org member's push moves nothing: only the
 pusher's benchmarks are repointed, and they hold only the pusher's own tasks. Like a save,
 the push first binds the new version to the superseded one's images it still names
 (`inherit_image_bindings`), so a repointed benchmark runs the digests it ran before.

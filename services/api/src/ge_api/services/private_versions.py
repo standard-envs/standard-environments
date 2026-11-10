@@ -3,6 +3,7 @@ No gate or review, since review is for publication and a private task has none."
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -40,10 +41,14 @@ from ge_core.ports.storage import ObjectStorage
 
 
 async def _follow(
-    session: AsyncSession, principal: Principal, old: Task, new: Task
+    session: AsyncSession,
+    principal: Principal,
+    old: Task,
+    new: Task,
+    keep: Collection[UUID] = (),
 ) -> None:
-    """Move editable live benchmarks from *old* to *new*, retaining image bindings
-    so a moved benchmark runs the digests it ran before."""
+    """Move editable live benchmarks other than *keep* from *old* to *new*, retaining
+    image bindings so a moved benchmark runs the digests it ran before."""
     # Reviewed (2026-09-30): a reference the base never bound stays unbound and runs
     # on the newest image of that name, on purpose; the principal: a task should
     # change when its image changes.
@@ -53,14 +58,18 @@ async def _follow(
         new.task_id,
         references=new.runtime_image_references or [],
     )
-    await repoint_members(session, principal, old, new)
+    await repoint_members(session, principal, old, new, keep=keep)
 
 
 async def follow_pushed_version(
-    session: AsyncSession, principal: Principal, pushed: Task
+    session: AsyncSession,
+    principal: Principal,
+    pushed: Task,
+    *,
+    keep: Collection[UUID] = (),
 ) -> None:
-    """A pushed version keeps the labels of the one it superseded, and is followed as a
-    saved one is when that is the pusher's own; call it under ingest's identity lock."""
+    """A pushed version keeps the labels of the one it superseded and, when that is the
+    pusher's own, is followed as a saved one is except by *keep*; hold ingest's lock."""
     if pushed.version <= 1:
         return
     previous = await session.scalar(
@@ -75,7 +84,7 @@ async def follow_pushed_version(
         return
     await inherit_task_taxonomy(session, previous.task_id, pushed)
     if previous.contributor_id == principal.user_id:
-        await _follow(session, principal, previous, pushed)
+        await _follow(session, principal, previous, pushed, keep)
 
 
 async def save_private_version(

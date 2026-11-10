@@ -19,11 +19,13 @@ from ge_api.db.session import wake_dispatcher_on_commit
 from ge_api.db.tables import (
     Campaign,
     CampaignTask,
+    CustomBenchmarkTask,
     JobSubmission,
     RunGroup,
     RunGroupAttemptCurrentExecution,
     RunGroupAttemptExecution,
     RunGroupAttemptSlot,
+    Task,
     Trial,
     TrialOutcome,
 )
@@ -32,6 +34,11 @@ from ge_api.services.visibility import carried_tile, signed_in_trial_clause
 from ge_core.ports.runner import RunStatus
 
 logger = logging.getLogger(__name__)
+
+#: A campaign still taking tasks: pledges held while it fills, launches once it runs.
+LIVE_STATUSES = ("filling", "open")
+#: A campaign whose pinned tiles may still run: a start before it goes live, then live.
+PINNED_STATUSES = ("starting", *LIVE_STATUSES)
 
 #: A cell's fields, read with the attempts its group owes, for one recompute.
 CELL_COLUMNS = (
@@ -179,6 +186,72 @@ def open_cell(now: datetime) -> dict[str, Any]:
     }
 
 
+async def follow_new_versions(
+    session: AsyncSession, tiles: Collection[tuple[UUID, UUID]]
+) -> None:
+    """Point each open (campaign, task) tile in *tiles* at the newest version of its
+    task its campaign's benchmark holds; a moved tile starts with no returns."""
+    if not tiles:
+        return
+    campaigns = uuid_array(sorted({campaign for campaign, _ in tiles}))
+    # Waits out a push's FOR UPDATE, so its move and this one see each other's tiles.
+    await session.execute(
+        sa.select(Campaign.campaign_id)
+        .where(Campaign.campaign_id == sa.any_(campaigns))
+        .order_by(Campaign.campaign_id)
+        .with_for_update(key_share=True)
+    )
+    current, newer, other = aliased(Task), aliased(Task), aliased(CampaignTask)
+    moves = await session.execute(
+        sa.select(CampaignTask.campaign_id, CampaignTask.task_id, newer.task_id)
+        .join(Campaign, Campaign.campaign_id == CampaignTask.campaign_id)
+        .join(current, current.task_id == CampaignTask.task_id)
+        .join(
+            CustomBenchmarkTask,
+            CustomBenchmarkTask.benchmark_id == Campaign.custom_benchmark_id,
+        )
+        .join(
+            newer,
+            sa.and_(
+                newer.task_id == CustomBenchmarkTask.task_id,
+                newer.digest == CustomBenchmarkTask.task_digest,
+                newer.org == current.org,
+                newer.name == current.name,
+                newer.version > current.version,
+            ),
+        )
+        .where(
+            in_arrays(
+                (CampaignTask.campaign_id, CampaignTask.task_id),
+                uuid_array(campaign for campaign, _ in tiles),
+                uuid_array(task for _, task in tiles),
+            ),
+            CampaignTask.state == "open",
+            Campaign.status.in_(PINNED_STATUSES),
+        )
+        .order_by(CampaignTask.campaign_id, CampaignTask.task_id, newer.version.desc())
+        .distinct(CampaignTask.campaign_id, CampaignTask.task_id)
+    )
+    for campaign_id, task_id, newest in moves.all():
+        await session.execute(
+            sa.update(CampaignTask)
+            .where(
+                CampaignTask.campaign_id == campaign_id,
+                CampaignTask.task_id == task_id,
+                CampaignTask.state == "open",
+                ~sa.exists().where(
+                    other.campaign_id == campaign_id, other.task_id == newest
+                ),
+            )
+            .values(
+                task_id=newest,
+                return_count=0,
+                last_failure=None,
+                updated_at=sa.func.now(),
+            )
+        )
+
+
 def _returned(attempts: _Attempts, now: datetime) -> dict[str, Any]:
     """An open cell with why the task came back."""
     return {
@@ -221,6 +294,7 @@ async def recompute_cells(session: AsyncSession, cells: Sequence[Any]) -> set[UU
     pairs = [(cell.group_id, cell.task_id) for cell in cells]
     seen = await _attempts(session, pairs)
     now = datetime.now(UTC)
+    reopened = []
     for cell in cells:
         attempts = seen.get((cell.group_id, cell.task_id), _Attempts())
         changes = _next_cell(cell, attempts, now)
@@ -233,6 +307,9 @@ async def recompute_cells(session: AsyncSession, cells: Sequence[Any]) -> set[UU
                 )
                 .values(**changes)
             )
+            if changes.get("state") == "open":
+                reopened.append((cell.campaign_id, cell.task_id))
+    await follow_new_versions(session, reopened)
     return {cell.campaign_id for cell in cells}
 
 
@@ -314,6 +391,7 @@ async def follow_carried(
 ) -> set[UUID]:
     """Move each carried tile in *rows* onto its lineage's authoritative grade, or
     reopen it when that grade no longer counts in the round it was carried from."""
+    reopened = []
     for row in rows:
         # A grade in another round (another lane) would split the campaign's publish,
         # and one not every signed-in user may read would open its transcript to them.
@@ -344,6 +422,9 @@ async def follow_carried(
                 )
             )
         )
+        if not counts:
+            reopened.append((row.campaign_id, row.task_id))
+    await follow_new_versions(session, reopened)
     return {row.campaign_id for row in rows}
 
 

@@ -3,7 +3,7 @@ admin's publish opens one to every signed-in account. Reads go through `load_own
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -17,7 +17,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.custom_benchmark_limits import CUSTOM_BENCHMARK_MEMBER_LIMIT
 from ge_api.db.tables import (
     Campaign,
-    CampaignTask,
     CustomBenchmark,
     CustomBenchmarkTask,
     PublicBenchmark,
@@ -723,10 +722,18 @@ async def _mark_member_boards(
 
 
 async def repoint_members(
-    session: AsyncSession, principal: Principal, old: Task, new: Task
+    session: AsyncSession,
+    principal: Principal,
+    old: Task,
+    new: Task,
+    *,
+    keep: Collection[UUID] = (),
 ) -> None:
-    """Move the owner's editable live benchmarks and their campaigns' unclaimed tiles;
-    archived, deleting and (unless an admin saves) published ones keep their tasks."""
+    """Move the owner's editable live benchmarks except *keep*, with their campaigns'
+    open tiles; archived, deleting and (unless an admin saves) published ones stay."""
+    # Local: the campaign modules import this one.
+    from ge_api.services.campaign_cells import PINNED_STATUSES, follow_new_versions
+
     moved = (
         await session.scalars(
             sa.select(CustomBenchmark.benchmark_id)
@@ -742,6 +749,7 @@ async def repoint_members(
                 # A published benchmark keeps the version it was published with.
                 sa.true() if principal.is_admin else ~public_benchmark(),
                 CustomBenchmarkTask.task_id == old.task_id,
+                CustomBenchmark.benchmark_id.not_in(list(keep)),
             )
             # By id, whatever the plan, so saves sharing benchmarks lock them alike.
             .order_by(CustomBenchmark.benchmark_id)
@@ -763,22 +771,18 @@ async def repoint_members(
         .where(CustomBenchmark.benchmark_id.in_(moved))
         .values(updated_at=datetime.now(UTC))
     )
-    # An open campaign's unclaimed tiles run the new version; a claimed, running or
-    # finished tile keeps the version its run was launched on.
-    await session.execute(
-        sa.update(CampaignTask)
+    # FOR UPDATE waits out a join's key share, so no claim reads a tile this moves; a
+    # claimed, running or finished tile keeps the version its run was launched on.
+    campaigns = await session.scalars(
+        sa.select(Campaign.campaign_id)
         .where(
-            CampaignTask.task_id == old.task_id,
-            CampaignTask.state == "open",
-            CampaignTask.campaign_id.in_(
-                sa.select(Campaign.campaign_id).where(
-                    Campaign.custom_benchmark_id.in_(moved),
-                    Campaign.status.in_(("open", "filling")),
-                )
-            ),
+            Campaign.custom_benchmark_id.in_(moved),
+            Campaign.status.in_(PINNED_STATUSES),
         )
-        .values(task_id=new.task_id, updated_at=sa.func.now())
+        .order_by(Campaign.campaign_id)
+        .with_for_update()
     )
+    await follow_new_versions(session, [(c, old.task_id) for c in campaigns])
     # Review (PR 1529, batch the per-benchmark marking) does not hold: the loop covers
     # only the saver's own benchmarks pinning the old version, a few reads each, and a
     # speed-up needs a measured slow save first (Evidence rule 4).
