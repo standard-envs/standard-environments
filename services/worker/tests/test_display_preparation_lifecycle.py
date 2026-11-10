@@ -42,8 +42,10 @@ async def lifecycle(monkeypatch, tmp_path):
             identity=SimpleNamespace(api_key_prefix="test"),
             deployment="test",
             cli_model_listing_enabled=False,
+            cheaperinference_byok_enabled=True,
             data_dir=tmp_path,
         ),
+        gateway_route_lifecycle=None,
     )
     service = SimpleNamespace(
         publish_runner_policy=AsyncMock(),
@@ -505,6 +507,51 @@ async def test_cli_listing_consumer_requires_enabled_control_worker(
             await asyncio.wait_for(started.wait(), 2)
             channels = lifecycle.listener_factory.call_args.kwargs["channels"]
             assert channels[main.QUEUE_CHANNEL] == main.worker_wakes.receive
+        else:
+            consumer.assert_not_called()
+        lifecycle.signals[signal.SIGTERM]()
+        await asyncio.wait_for(running, 2)
+    finally:
+        running.cancel()
+        await asyncio.gather(running, return_exceptions=True)
+
+
+@pytest.mark.parametrize(
+    ("scope", "gateway", "starts"),
+    [("control", True, True), ("control", False, False), ("shared", True, False)],
+)
+async def test_gateway_sync_consumer_runs_on_a_control_worker_with_a_gateway(
+    lifecycle, monkeypatch, scope, gateway, starts
+):
+    """Only a control worker that reaches a gateway settles saved-key asks."""
+    import ge_api.services.se_key_access as se_key_access
+
+    lifecycle.settings.serves = [scope]
+    fake_gateway = object()
+    lifecycle.services.gateway_route_lifecycle = fake_gateway if gateway else None
+    started = asyncio.Event()
+    startup_complete = asyncio.Event()
+    lifecycle.service.watch_supervisors.side_effect = lambda *_args: (
+        startup_complete.set()
+    )
+
+    async def consume(factory, routes, store, stop, *, byok_enabled):
+        """Check the consumer dependencies and remain alive until worker shutdown."""
+        assert factory is lifecycle.sessionmaker
+        assert routes is fake_gateway
+        assert store is lifecycle.services.secrets
+        assert byok_enabled is True
+        started.set()
+        await stop.wait()
+
+    consumer = AsyncMock(side_effect=consume)
+    monkeypatch.setattr(se_key_access, "run_gateway_sync", consumer)
+    running = asyncio.create_task(main.run())
+    try:
+        await asyncio.wait_for(lifecycle.entered.wait(), 2)
+        await asyncio.wait_for(startup_complete.wait(), 2)
+        if starts:
+            await asyncio.wait_for(started.wait(), 2)
         else:
             consumer.assert_not_called()
         lifecycle.signals[signal.SIGTERM]()

@@ -104,3 +104,17 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only through shared files (openapi.json, the tables package, the test files that post saved keys, .env.local.example). Searched each for gateway_keys, GatewayKey, LITELLM_PUBLIC, credential label, display name of a credential, ApiKeyCreated and saved key name; the only hits describe a nullable credential label on a roster row and in retry records, which this change leaves as it was. These notes were not read in full."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/feat-one-se-key"
+  at: "2026-11-10T20:40:59Z"
+  kind: reread
+  status: pass
+  method: "Read the rewritten 'One SE key reaches every saved API key' section against services/gateway-runtime main.py (_named_parts, _ROUTES_BY_LENGTH), infra/litellm/callbacks/ge_callbacks.py, infra/litellm/config.yaml, ge_api/services/se_key_access.py, ge_api/routers/internal_gateway.py, web/src/app/api/internal/gateway/saved-keys/route.ts and migration 20261109_one_se_key.py; the read p50 is the local probe in .notes/plans/probes/2026-11-10-call-time-key. The rest of the note was not re-read."
+  details: "SE key section rewritten: the front door passes the name, model and level as headers; the hook reads the named credential per call; a saved key is copied on first use through the API; edits and SE key stops ride gateway_sync_asks; the converge, lock, sweep and per-pair catch-alls are gone."
+- note: "okf/architectures/live-events.md"
+  by: "claude/feat-one-se-key"
+  at: "2026-11-10T20:41:00Z"
+  kind: reread
+  status: pass
+  method: "Read the new gateway-sync paragraph against se_key_access.run_gateway_sync and drain_sync_asks, worker_wakes.subscription, and the wake trigger in 20261109_one_se_key.py; the rest of the note was not re-read."
+  details: "Adds the gateway-sync consumer on ge_worker_queues: trigger-appended asks, one settle per subject, failure-only backoff, no timer."
