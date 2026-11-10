@@ -159,12 +159,12 @@ cutover preflight requires the migrator to inherit database and `public` schema
 ownership before it can fence connections or replace the schema. Terraform
 state contains neither a database password nor a secret version.
 
-Public IPv4 remains enabled only as transport for connectors, on developer
-machines and the main VM alike; there are no authorized networks and connector
-enforcement rejects direct connections. The main VM's API and worker use the same in-process connector
-(`services/api/src/ge_api/db/cloud_sql.py`), since its compose file sets
-`GE_API_CLOUD_SQL_INSTANCE`. The connector uses its default public-IP transport;
-no private-IP path is configured.
+Public IPv4 remains enabled only as transport for connectors off the app network
+(developer machines, beast, the Temporal VM, the billing job); there are no authorized
+networks and connector enforcement rejects direct connections. The main VM's API and worker
+use the same in-process connector (`services/api/src/ge_api/db/cloud_sql.py`), since its
+compose file sets `GE_API_CLOUD_SQL_INSTANCE`, and dial the private address
+(`GE_API_CLOUD_SQL_IP_TYPE=private`), as Zero does.
 
 ## Migration boundary
 

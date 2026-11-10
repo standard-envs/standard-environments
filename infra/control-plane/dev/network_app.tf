@@ -27,7 +27,7 @@ resource "google_compute_subnetwork" "app" {
 }
 
 # Private services access: ge-dev-pg takes an address in this range, so the main VM and Zero
-# reach it inside Google, where same-region traffic is free (the public address bills as internet).
+# reach it inside Google, off the internet transfer rate the public address bills at.
 resource "google_compute_global_address" "sql_private_range" {
   name          = "${local.app_network_name}-sql"
   project       = var.project_id

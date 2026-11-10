@@ -335,6 +335,8 @@ jobs:
     # the one before it). Beast's own registry login deletes; the deployer account cannot.
     needs: [pending, apply]
     if: always() && needs.apply.result == 'success' && needs.apply.outputs.released == 'true'
+    permissions:
+      contents: read
     runs-on: [self-hosted, beast]
     timeout-minutes: 15
     env:

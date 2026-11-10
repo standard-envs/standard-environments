@@ -24,7 +24,13 @@ class CloudSqlCreator:
     """An `async_creator` for SQLAlchemy: each call opens one asyncpg connection
     to `instance` as the URL's IAM user and database."""
 
-    def __init__(self, instance: str, database_url: str, impersonate: str) -> None:
+    def __init__(
+        self,
+        instance: str,
+        database_url: str,
+        impersonate: str,
+        ip_type: str | None = None,
+    ) -> None:
         url = make_url(database_url)
         if not url.username or not url.database:
             raise ValueError(
@@ -35,8 +41,8 @@ class CloudSqlCreator:
         self._user = url.username
         self._database = url.database
         self._impersonate = impersonate
-        # One setting for every caller (engine, leases, LISTEN), read where it is used.
-        self._ip_type = get_api_settings().cloud_sql_ip_type
+        # The engine passes its settings' type; a lease or LISTEN reads the process's.
+        self._ip_type = ip_type or get_api_settings().cloud_sql_ip_type
         self._connector: Connector | None = None
 
     def _credentials(self) -> Any:

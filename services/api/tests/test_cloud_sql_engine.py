@@ -96,6 +96,35 @@ async def test_every_connection_dials_the_address_type_env_names(
     assert made["ip_type"] == "private"
 
 
+async def test_the_engine_dials_the_address_type_of_the_settings_it_was_given(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review: an engine built from explicit settings read the process's instead."""
+    made: dict[str, Any] = {}
+
+    async def create(**kwargs: Any) -> _FakeConnector:
+        """Record what the connector was built with."""
+        made.update(kwargs)
+        return _FakeConnector()
+
+    monkeypatch.setattr(cloud_sql, "create_async_connector", create)
+    monkeypatch.setattr(cloud_sql.CloudSqlCreator, "_credentials", lambda self: "creds")
+    await session.dispose_engine()
+    session.get_engine(
+        ApiSettings(
+            database_url=RUNTIME_URL,
+            cloud_sql_instance=INSTANCE,
+            cloud_sql_ip_type="private",
+        )
+    )
+    try:
+        assert session._cloud_sql is not None
+        await session._cloud_sql()
+    finally:
+        await session.dispose_engine()
+    assert made["ip_type"] == "private"
+
+
 def test_an_unknown_address_type_is_refused() -> None:
     """Only the two address types the instance has are accepted."""
     with pytest.raises(ValueError, match="cloud_sql_ip_type"):

@@ -50,6 +50,7 @@ def _children(digest: str) -> list[str]:
 
 
 def test_everything_older_than_the_two_newest_builds_goes_parents_first() -> None:
+    """Two builds stay; older indexes are listed before the images they name."""
     module = _load()
     versions = [*_build("a", 1), *_build("b", 10), *_build("c", 20), *_build("d", 30)]
 
@@ -79,6 +80,7 @@ def test_an_old_image_a_kept_index_still_names_stays() -> None:
 
 
 def test_fewer_builds_than_the_keep_count_deletes_nothing() -> None:
+    """One build alone is never pruned."""
     module = _load()
     assert module.superseded([*_build("a", 1)], _children) == []
 
@@ -121,7 +123,9 @@ def test_deploy_prunes_only_after_a_release_landed() -> None:
     job = yaml.safe_load(workflow.read_text())["jobs"]["prune"]
     assert "apply" in job["needs"]
     assert "needs.apply.result == 'success'" in job["if"]
-    assert "scripts/prune_hosted_images.py --delete" in job["steps"][-1]["run"]
+    run = job["steps"][-1]["run"]
+    assert 'scripts/prune_hosted_images.py --delete --release "sha-${COMMIT}"' in run
+    assert job["permissions"] == {"contents": "read"}
 
 
 def test_a_skipped_release_prunes_nothing() -> None:
