@@ -67,7 +67,7 @@ async function main(): Promise<void> {
   const eventDriven = process.env.GE_ZERO_EVENT_PROOF === '1';
   const count = windowCount(eventDriven, process.env.GE_ZERO_PROOF_FOCUS, process.env.GE_ZERO_PROOF_WINDOWS);
   const zeroPackage = JSON.parse(await readFile(new URL('../node_modules/@rocicorp/zero/package.json', import.meta.url), 'utf8')) as {version: string};
-  assert.equal(zeroPackage.version, '1.11.2');
+  assert.equal(zeroPackage.version, '1.11.3');
   if (!eventDriven) assert.ok(!(await readFile(new URL('../node_modules/@rocicorp/zero/out/zero-cache/src/services/view-syncer/view-syncer.js', import.meta.url), 'utf8')).startsWith('//# ge-auth-events-proof:'), 'restore the original package with npm ci before recording a baseline');
   assert.ok(['127.0.0.1', 'localhost', '[::1]'].includes(databaseURL.hostname));
   assert.equal(databaseURL.pathname, '/ge_test_zero_events');

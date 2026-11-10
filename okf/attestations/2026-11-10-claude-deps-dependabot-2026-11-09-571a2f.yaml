@@ -1,0 +1,43 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/deps-dependabot-2026-11-09"
+  at: "2026-11-10T18:28:07Z"
+  kind: reread
+  status: pass
+  method: "Read the pin paragraph, the runtime sentence and the authorization-experiment paragraph against services/zero/package.json (@rocicorp/zero 1.11.3, packageManager npm@10.9.9), services/zero/Dockerfile (zero:1.11.3 index digest d1ad384e) and proof/auth-events-patch.ts (1.11.3 guard; all six source hashes match the installed 1.11.3). The measured-latency paragraph (1.11.1, 2026-11-06) is a dated measurement and was left. The rest of the note was not re-read."
+  details: "Zero 1.11.2 to 1.11.3; the 1.11.3 image still ships Node 22.23.4 and npm 10.9.9 (checked with docker run), so the npm pin and the Node sentence stand."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/deps-dependabot-2026-11-09"
+  at: "2026-11-10T18:28:08Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because landing/package.json and its lock changed. Searched the body for @rocicorp, Zero 1.11, opentelemetry and landing versions; it names none of the bumped versions (its one AuthKit mention is a route, not a version). Not re-read otherwise."
+- note: "okf/research/aikido-2026-10-20.md"
+  by: "claude/deps-dependabot-2026-11-09"
+  at: "2026-11-10T18:28:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because the web and landing lockfiles changed. Searched for Zero, oxfmt, tinypool, undici, dotenvx and opentelemetry: Zero 1.11.3 differs from 1.11.2 only in pinning its nine @opentelemetry ranges exactly, so oxfmt ^0.65.0 (tinypool override) and dotenvx's undici 7.30.1 are unchanged, and no lock entry for them moved. Not re-read otherwise."
+- note: "okf/research/aikido-undici-2026-11-03.md"
+  by: "claude/deps-dependabot-2026-11-09"
+  at: "2026-11-10T18:28:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because the web and landing lockfiles changed. Searched for Zero, oxfmt, tinypool, undici, dotenvx and opentelemetry: Zero 1.11.3 differs from 1.11.2 only in pinning its nine @opentelemetry ranges exactly, so oxfmt ^0.65.0 (tinypool override) and dotenvx's undici 7.30.1 are unchanged, and no lock entry for them moved. Not re-read otherwise."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/deps-dependabot-2026-11-09"
+  at: "2026-11-10T18:28:11Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because zero-display-sync.md changed. Searched both for 1.11, npm, Node and Zero versions; neither names a Zero, npm or Node version. Not re-read otherwise."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/deps-dependabot-2026-11-09"
+  at: "2026-11-10T18:28:11Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because zero-display-sync.md changed. Searched both for 1.11, npm, Node and Zero versions; neither names a Zero, npm or Node version. Not re-read otherwise."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/deps-dependabot-2026-11-09"
+  at: "2026-11-10T18:28:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because web/package.json changed. Searched for react-query, query-core, authkit, Zero and 1.11; it names none of the bumped packages or versions. Not re-read otherwise."
