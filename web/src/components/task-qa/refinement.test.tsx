@@ -49,7 +49,7 @@ it("prepares selected files without implicitly launching a paid job", async () =
   mount();
   await user.click(screen.getByText("Refine a skill"));
   await screen.findByRole("option", { name: "Analysis" });
-  expect(screen.getByRole("link", { name: "Settings → Plugins → Skill refinement" })).toHaveAttribute("href", "/settings?section=plugins");
+  expect(screen.getByRole("link", { name: "Settings → Plugins → Skill refinement" })).toHaveAttribute("href", "/settings?section=plugins&plugin=trace-to-skill");
   expect(qaRequest).toHaveBeenCalledWith(
     "/sessions/session/refinements?offset=0&limit=20&active_only=false", "GET", undefined, expect.any(AbortSignal),
   );

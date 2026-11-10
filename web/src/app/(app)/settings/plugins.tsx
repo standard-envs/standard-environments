@@ -1,12 +1,14 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 
 import { AgentSelector } from "@/components/agent-selector";
 import { FourRowScroll, listedHeight, rowGapBefore } from "@/components/four-row-scroll";
 import { useTargetPick } from "@/components/run-setup";
 import { Button } from "@/components/ui/button";
+import { Chip } from "@/components/ui/chip";
 import type { RunTargetSelection } from "@/contracts";
 import { launchOptionsKey } from "@/data/analyses-client";
 import type { CredentialModelListing } from "@/data/client";
@@ -33,7 +35,9 @@ import { configuredRunRequest } from "@/data/run-setup";
 import { saveBlob } from "@/lib/download";
 import { displayModelName } from "@/lib/self-hosted";
 import { useIdentity } from "@/lib/identity";
-import { formatViewerDate } from "@/lib/utils";
+import { cn, formatViewerDate } from "@/lib/utils";
+
+import { pluginSettingsHref } from "./settings-sections";
 
 const PLUGINS_KEY = ["settings", "plugins"] as const;
 
@@ -62,33 +66,133 @@ const LAUNCH_LABEL: Record<PluginLaunch, string> = {
   off: "Off",
 };
 
-/** The in-app plugins: an admin sees every one, with who may launch it; anyone else
- *  sees those open to everyone. Each card holds the pick the viewer's runs use. */
+/** Badge colors a plugin's tile draws from, picked by its name so tiles differ. */
+const BADGE_TONES = [
+  "bg-accent-dim text-accent",
+  "bg-model-dim text-model",
+  "bg-cost-dim text-cost",
+  "bg-ok-dim text-ok",
+] as const;
+
+/** A run's status color in recent runs; a status not listed stays muted. */
+const RUN_STATUS_TONE: Readonly<Record<string, string>> = {
+  ready: "text-ok",
+  failed: "text-err",
+  cancelled: "text-faint",
+};
+
+/** The in-app plugins as tiles: an admin sees every one, anyone else those open to
+ *  everyone. A tile opens its plugin's own page, kept in the URL as `plugin`. */
 export function Plugins() {
   const { identity, capabilities } = useIdentity();
+  const params = useSearchParams();
+  const router = useRouter();
   const plugins = useQuery({
     queryKey: [...PLUGINS_KEY, identity.userId, capabilities.isAdmin],
     queryFn: ({ signal }) => (capabilities.isAdmin ? fetchPluginSettings(signal) : fetchOwnPluginPicks(signal)),
   });
+  const opened = plugins.data?.find((plugin) => plugin.plugin === params.get("plugin"));
+  if (opened) {
+    return (
+      <div className="mx-auto max-w-6xl space-y-4 p-4">
+        <button type="button" className="font-mono text-[11px] text-accent hover:underline" onClick={() => router.push(pluginSettingsHref())}>
+          ← All plugins
+        </button>
+        <header className="flex items-start gap-3">
+          <PluginBadge plugin={opened} large />
+          <div className="min-w-0 space-y-1">
+            <div className="flex flex-wrap items-baseline gap-2">
+              <h2 className="text-[15px] font-medium">{opened.title}</h2>
+              <span className="font-mono text-[11px] text-faint">
+                {opened.plugin} {opened.version}
+              </span>
+              <PluginChips plugin={opened} admin={capabilities.isAdmin} />
+            </div>
+            <p className="max-w-3xl text-[12.5px] text-muted">{opened.description}</p>
+          </div>
+        </header>
+        <PluginForm key={opened.plugin} plugin={opened} admin={capabilities.isAdmin} />
+      </div>
+    );
+  }
   return (
     <div className="mx-auto max-w-6xl space-y-4 p-4">
-      <p className="max-w-3xl text-[13px] leading-relaxed text-muted">
-        Plugins ship with the app and run on their own: one CLI with the plugin installed, in a
-        container of its own, with no benchmark job. {capabilities.isAdmin ? "Choose who may launch each one. " : null}
-        Choose the CLI, model and credential your runs use: one of your own sign-ins or API keys.
-        Each run&apos;s agent holds the credential while it reads the run&apos;s files.
-      </p>
-      <a href="/settings?section=skill-revisions" className="block text-sm underline">
-        Manage private skill revisions
-      </a>
+      <h2 className="text-[15px] font-medium">Plugins</h2>
       {plugins.isError ? <p role="alert" className="text-err">Could not read the plugins.</p> : null}
       {plugins.data?.length === 0 ? (
         <p className="text-[13px] text-muted">No plugins are open to everyone right now.</p>
       ) : null}
-      {plugins.data?.map((plugin) => (
-        <PluginForm key={plugin.plugin} plugin={plugin} admin={capabilities.isAdmin} />
-      ))}
+      {plugins.data?.length ? (
+        <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+          {plugins.data.map((plugin) => (
+            <li key={plugin.plugin} className="min-w-0">
+              <button
+                type="button"
+                className="surface-card flex h-full w-full flex-col gap-3 p-4 text-left transition-colors hover:border-accent hover:bg-elev"
+                onClick={() => router.push(pluginSettingsHref(plugin.plugin))}
+              >
+                <span className="flex min-w-0 items-start gap-3">
+                  <PluginBadge plugin={plugin} />
+                  <span className="min-w-0">
+                    <span className="block truncate text-[13px] font-medium text-text">{plugin.title}</span>
+                    <span className="block font-mono text-[11px] text-faint">{plugin.version}</span>
+                  </span>
+                </span>
+                <span className="line-clamp-2 text-[12.5px] text-muted">{plugin.description}</span>
+                <span className="mt-auto flex flex-wrap gap-1.5">
+                  <PluginChips plugin={plugin} admin={capabilities.isAdmin} />
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
     </div>
+  );
+}
+
+/** A plugin's square badge: its title's first letter on a color picked by its name. */
+function PluginBadge({ plugin, large = false }: { plugin: PluginSettings; large?: boolean }) {
+  const hash = [...plugin.plugin].reduce((sum, char) => sum + char.charCodeAt(0), 0);
+  return (
+    <span
+      aria-hidden
+      className={cn(
+        "grid shrink-0 place-items-center rounded-md font-mono font-bold",
+        large ? "h-10 w-10 text-[16px]" : "h-8 w-8 text-[13px]",
+        BADGE_TONES[hash % BADGE_TONES.length],
+      )}
+    >
+      {plugin.title.charAt(0).toUpperCase()}
+    </span>
+  );
+}
+
+/** A plugin's chips: for an admin, who may launch it; for everyone, whether a CLI, model
+ *  and credential are saved for its runs (not whether that CLI can run now). */
+function PluginChips({ plugin, admin }: { plugin: PluginSettings; admin: boolean }) {
+  const setUp = isSetUp(plugin);
+  const launch = shownLaunch(plugin);
+  return (
+    <>
+      {admin ? <Chip tone={launch === "off" ? "neutral" : "accent"}>{LAUNCH_LABEL[launch]}</Chip> : null}
+      <Chip tone={setUp ? "ok" : "warn"}>{setUp ? "Set up" : "Needs setup"}</Chip>
+    </>
+  );
+}
+
+/** The launch a plugin shows: a conversational plugin is never open to everyone. */
+function shownLaunch(plugin: PluginSettings): PluginLaunch {
+  return plugin.conversational && plugin.launch === "everyone" ? "admins" : plugin.launch;
+}
+
+/** A titled block of a plugin's page. */
+function Panel({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section aria-label={title} className="surface-card min-w-0 space-y-3 p-4">
+      <h3 className="text-[11px] font-medium uppercase tracking-[0.06em] text-muted">{title}</h3>
+      {children}
+    </section>
   );
 }
 
@@ -146,32 +250,37 @@ function PickSelector({
   }, [reported]);
 
   return (
-    <fieldset className="grid min-w-0 max-w-[340px] gap-3">
-      <legend className="mb-2 font-mono text-[10.5px] text-faint">{label}</legend>
-      <AgentSelector
-        agents={agents}
-        rows={pick.picker.rows}
-        rowErrors={pick.picker.rowErrors}
-        unreadable={pick.picker.unreadable}
-        targets={chosen ?? []}
-        onTargetsChange={(next) => setChosen(next.length > 0 ? [next[0]] : [])}
-        isLoading={pick.agents.isPending}
-        devUserId={identity.userId}
-        credentials={vault.resources.credentials}
-        endpoints={vault.resources.endpoints}
-        maxTargets={1}
-        onCredentialListingsChange={setListings}
-        onLoadAgentModels={pick.agents.loadAgentModels}
-        onRelist={pick.agents.relist}
-      />
-      {refusal && first ? (
-        <span role="alert" className="font-mono text-[11px] text-warn">{refusal}</span>
-      ) : null}
-      <span className="font-mono text-[11px] text-faint">
-        Supported harnesses: {clis.join(", ")}.
-      </span>
-    </fieldset>
+    <div className="min-w-0 rounded-md border border-border-soft bg-bg p-3">
+      <fieldset className="grid min-w-0 gap-3">
+        <legend className="text-[13px] font-medium text-text">{label}</legend>
+        <span className="font-mono text-[11px] text-faint">Supported harnesses: {clis.join(", ")}.</span>
+        <AgentSelector
+          agents={agents}
+          rows={pick.picker.rows}
+          rowErrors={pick.picker.rowErrors}
+          unreadable={pick.picker.unreadable}
+          targets={chosen ?? []}
+          onTargetsChange={(next) => setChosen(next.length > 0 ? [next[0]] : [])}
+          isLoading={pick.agents.isPending}
+          devUserId={identity.userId}
+          credentials={vault.resources.credentials}
+          endpoints={vault.resources.endpoints}
+          maxTargets={1}
+          onCredentialListingsChange={setListings}
+          onLoadAgentModels={pick.agents.loadAgentModels}
+          onRelist={pick.agents.relist}
+        />
+        {refusal && first ? (
+          <span role="alert" className="font-mono text-[11px] text-warn">{refusal}</span>
+        ) : null}
+      </fieldset>
+    </div>
   );
+}
+
+/** Whether a plugin's runs are picked: every declared role's, or its one pick. */
+function isSetUp(plugin: PluginSettings): boolean {
+  return plugin.roles?.length ? plugin.roles.every(isSet) : isSet(plugin);
 }
 
 /** Whether a saved pick names a CLI, a model and a credential. */
@@ -179,10 +288,10 @@ function isSet(pick: PluginPick): boolean {
   return Boolean(pick.agent && pick.model && pick.credentialId);
 }
 
-/** The legend over a picker: on Everyone the viewer's own runs, otherwise the plugin's. */
+/** The heading over a picker: on Everyone the viewer's own runs, otherwise the plugin's. */
 function pickLegend(launch: PluginLaunch, role: string | null): string {
   const own = launch === "everyone";
-  return role ? `how ${own ? "your" : "the"} ${role} role runs` : `how ${own ? "your" : "its"} runs are made`;
+  return role ? `How ${own ? "your" : "the"} ${role} role runs` : `How ${own ? "your" : "its"} runs are made`;
 }
 
 /** One plugin's settings form: the run form's own picker for how its runs are made, one
@@ -190,9 +299,7 @@ function pickLegend(launch: PluginLaunch, role: string | null): string {
 function PluginForm({ plugin, admin }: { plugin: PluginSettings; admin: boolean }) {
   const { identity } = useIdentity();
   const queryClient = useQueryClient();
-  const [launch, setLaunch] = useState<PluginLaunch>(
-    plugin.conversational && plugin.launch === "everyone" ? "admins" : plugin.launch,
-  );
+  const [launch, setLaunch] = useState<PluginLaunch>(shownLaunch(plugin));
   const roles: readonly PluginRole[] = plugin.roles ?? [];
   const [reports, setReports] = useState<Readonly<Record<string, RoleReport>>>({});
   const report = useCallback(
@@ -217,50 +324,42 @@ function PluginForm({ plugin, admin }: { plugin: PluginSettings; admin: boolean 
       void queryClient.invalidateQueries({ queryKey: launchOptionsKey(identity.userId, identity.role) });
     },
   });
-  const setUp = roles.length > 0 ? roles.every(isSet) : isSet(plugin);
+  const setUp = isSetUp(plugin);
 
   return (
-    <section aria-label={plugin.title} className="surface-card space-y-3 p-4">
-      <div className="flex items-baseline gap-2">
-        <h2 className="text-[13px] font-medium">{plugin.title}</h2>
-        <span className="font-mono text-[11px] text-faint">
-          {plugin.plugin} {plugin.version}
-        </span>
-      </div>
-      <p className="text-[12.5px] text-muted">{plugin.description}</p>
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+    <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
       <form
-        className="flex flex-col items-start gap-3 text-[12px]"
+        aria-label={`${plugin.title} settings`}
+        className="flex min-w-0 flex-col gap-4 text-[12px]"
         onSubmit={(event) => {
           event.preventDefault();
           save.mutate();
         }}
       >
         {admin ? (
-          <label className="grid max-w-[340px] gap-1 font-mono text-[10.5px] text-faint">
-            who can launch it
-            <select className="input" value={launch} onChange={(event) => setLaunch(event.target.value as PluginLaunch)}>
-              {(Object.keys(LAUNCH_LABEL) as PluginLaunch[]).filter((value) => !plugin.conversational || value !== "everyone").map((value) => (
-                <option key={value} value={value}>
-                  {LAUNCH_LABEL[value]}
-                </option>
-              ))}
-            </select>
-          </label>
+          <Panel title="Access">
+            <label className="grid max-w-[340px] gap-1 text-[12px] text-muted">
+              Who can launch it
+              <select className="input" value={launch} onChange={(event) => setLaunch(event.target.value as PluginLaunch)}>
+                {(Object.keys(LAUNCH_LABEL) as PluginLaunch[]).filter((value) => !plugin.conversational || value !== "everyone").map((value) => (
+                  <option key={value} value={value}>
+                    {LAUNCH_LABEL[value]}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </Panel>
         ) : null}
-        {admin && launch === "everyone" ? (
-          <p className="max-w-[340px] font-mono text-[11px] text-faint">
-            Everyone picks their own credential; no one runs on yours.
-          </p>
-        ) : null}
-        {roles.length > 0 ? (
-          roles.map((role) => (
-            <PickSelector key={`${plugin.launch}:${role.role}`} label={pickLegend(launch, role.role)} saved={role} clis={role.clis} onReport={report(role.role)} />
-          ))
-        ) : (
-          <PickSelector key={plugin.launch} label={pickLegend(launch, null)} saved={plugin} clis={plugin.clis} onReport={report(SINGLE)} />
-        )}
-        <div className="flex items-center gap-3 sm:col-span-2">
+        <Panel title="How it runs">
+          {roles.length > 0 ? (
+            roles.map((role) => (
+              <PickSelector key={`${plugin.launch}:${role.role}`} label={pickLegend(launch, role.role)} saved={role} clis={role.clis} onReport={report(role.role)} />
+            ))
+          ) : (
+            <PickSelector key={plugin.launch} label={pickLegend(launch, null)} saved={plugin} clis={plugin.clis} onReport={report(SINGLE)} />
+          )}
+        </Panel>
+        <div className="flex flex-wrap items-center gap-3">
           {/* Off saves even when the saved pick went bad, which is when an admin needs it. */}
           <Button type="submit" variant="primary" disabled={save.isPending || (blocked && launch !== "off")}>
             {save.isPending ? "Saving…" : "Save"}
@@ -276,8 +375,7 @@ function PluginForm({ plugin, admin }: { plugin: PluginSettings; admin: boolean 
         </div>
       </form>
       {admin ? <PluginRuns plugin={plugin.plugin} /> : null}
-      </div>
-    </section>
+    </div>
   );
 }
 
@@ -289,8 +387,7 @@ function PluginRuns({ plugin }: { plugin: string }) {
     queryFn: ({ signal }) => fetchPluginRuns(plugin, signal),
   });
   return (
-    <section aria-label="Recent runs" className="min-w-0 space-y-2">
-      <h3 className="font-mono text-[10.5px] text-faint">recent runs</h3>
+    <Panel title="Recent runs">
       {runs.isError ? <p role="alert" className="text-[12px] text-err">Could not read the runs.</p> : null}
       {runs.data?.length === 0 ? <p className="text-[12px] text-muted">No runs yet.</p> : null}
       {runs.data?.length ? (
@@ -302,7 +399,7 @@ function PluginRuns({ plugin }: { plugin: string }) {
           </ul>
         </FourRowScroll>
       ) : null}
-    </section>
+    </Panel>
   );
 }
 
@@ -333,7 +430,7 @@ function RunFiles({ run }: { run: PluginRun }) {
         <span className="font-mono text-[11px] text-faint">{formatViewerDate(run.createdAt)}</span>
         <span>{run.targetKind.replace("_", " ")}</span>
         <span className="min-w-0 break-all font-mono text-[11px] text-muted">{displayModelName(run.model) ?? run.producer}</span>
-        <span className="ml-auto font-mono text-[11px]">{run.status}</span>
+        <span className={cn("ml-auto font-mono text-[11px]", RUN_STATUS_TONE[run.status] ?? "text-muted")}>{run.status}</span>
       </button>
       {open ? (
         <div className="mt-1.5 space-y-1">

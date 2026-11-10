@@ -3358,9 +3358,12 @@ run is not a job: no Harbor, task, trial, verifier, lane or `job_submissions` ro
 Settings → Plugins is where a CLI, model and credential are picked, and the launch switch says
 whose pick a run spends (2026-11-08, `plugin_runs.launch_picks`). On Everyone each person saves
 their own, in `user_plugin_picks`, from their own credentials, and a launch runs on the launcher's;
-someone with no pick cannot launch (`not_picked`), and every Analyze control links them to Settings
-in place of the button. On Admins only, admins and devs launch on the pick saved on the plugin's
-card, and everyone else is refused (`admins_only`). Non-admins see only plugins on Everyone, with
+someone with no pick cannot launch (`not_picked`), and every Analyze control links them to the
+plugin's own settings page in place of the button. On Admins only, admins and devs launch on the
+pick saved on the plugin's page, and everyone else is refused (`admins_only`). Since 2026-11-10 the
+section opens on one tile per plugin (Set up or Needs setup, plus its launch level for an admin); a
+tile opens that plugin's page at `/settings?section=plugins&plugin=<name>`, and every link that
+knows its plugin (`pluginSettingsHref`) opens that page directly. Non-admins see only plugins on Everyone, with
 no launch switch and no recent runs (`GET /settings/plugins/mine`). Only CLIs whose pinned
 row carries run instructions (`pinned_clis.toml` `[cli.run]`: Codex, AGY, Claude Code and,
 since 2026-10-27, Grok Build) are offered to a one-shot plugin; Task QA offers only the rows

@@ -350,6 +350,6 @@ async def _refuse_pinned_skills(session: AsyncSession, benchmark_id: UUID) -> No
         )
         if ids & referenced:
             raise CustomBenchmarkConflict(
-                "Reset the active skill in Settings "
+                "Roll back the active skill in Task QA "
                 "before deleting its source benchmark"
             )

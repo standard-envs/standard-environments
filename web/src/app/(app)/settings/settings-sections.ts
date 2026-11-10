@@ -11,7 +11,6 @@ export const SETTINGS_SECTIONS = [
   { id: "dataset-imports", label: "Dataset imports", audience: "admin" },
   { id: "failed-runs", label: "Failed runs", audience: "admin" },
   { id: "plugins", label: "Plugins", audience: "all" },
-  { id: "skill-revisions", label: "Private skill revisions", audience: "all" },
   { id: "people", label: "People", audience: "owner" },
   { id: "compute-usage", label: "Compute usage", audience: "owner" },
   { id: "activity", label: "Activity", audience: "owner" },
@@ -32,6 +31,12 @@ export function settingsSectionHref(section: SettingsSection): string {
   return section === DEFAULT_SETTINGS_SECTION
     ? "/settings"
     : `/settings?section=${section}`;
+}
+
+/** The Plugins section, or one plugin's own settings page when *plugin* names it. */
+export function pluginSettingsHref(plugin?: string): string {
+  const section = settingsSectionHref("plugins");
+  return plugin ? `${section}&plugin=${encodeURIComponent(plugin)}` : section;
 }
 
 export function sectionVisibleTo(

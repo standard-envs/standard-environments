@@ -1277,7 +1277,7 @@ it("links someone with no pick of their own to Settings instead of naming a refu
   const { userId, role } = identityStore.PRESETS.admin;
   client.setQueryData(launchOptionsKey(userId, role), { plugin: "run-analysis", version: "0.6.0", targets: [], refusal: "not_picked" });
   mount("custom", client, identityStore.PRESETS.admin);
-  expect(await screen.findByRole("link", { name: "Set up analysis" })).toHaveAttribute("href", "/settings?section=plugins");
+  expect(await screen.findByRole("link", { name: "Set up analysis" })).toHaveAttribute("href", "/settings?section=plugins&plugin=run-analysis");
   expect(screen.queryByText(/not picked/)).toBeNull();
 });
 

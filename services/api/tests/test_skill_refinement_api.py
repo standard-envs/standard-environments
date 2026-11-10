@@ -554,7 +554,7 @@ async def test_adoption_requires_scored_comparison_and_supports_cas_rollback(
     )
 
 
-@pytest.mark.parametrize("change", ["reset", "replace", "activate"])
+@pytest.mark.parametrize("change", ["clear", "replace", "activate"])
 @pytest.mark.parametrize("already_queued", [False, True])
 async def test_induction_admission_checks_baseline_but_reuses_queued_execution(
     client, session, refinement, change, already_queued
@@ -609,16 +609,9 @@ async def test_induction_admission_checks_baseline_but_reuses_queued_execution(
     if already_queued:
         first = await client.post(route, headers=as_user(ADMIN))
         assert first.status_code == 200, first.text
-    if change == "reset":
-        reset = await client.post(
-            "/task-qa/skill-activations/reset",
-            headers=as_user(ADMIN),
-            json={
-                "target_key": row.target["key"],
-                "expected_active_id": str(previous.refinement_id),
-            },
-        )
-        assert reset.status_code == 200, reset.text
+    if change == "clear":
+        activation.refinement_id = None
+        await session.commit()
     else:
         replacement = SkillRefinement(
             session_id=row.session_id,
@@ -1057,96 +1050,6 @@ async def test_comparison_route_records_adoption_arms_and_rollback_chain(
         previous = stored
 
 
-@pytest.mark.parametrize("downgraded", [False, True])
-@pytest.mark.parametrize("broken_package", [None, "target", "unrelated"])
-async def test_reset_and_stale_version_remain_recoverable(
-    client,
-    session,
-    bundle_storage,
-    refinement,
-    downgraded,
-    broken_package,
-    tmp_path,
-    monkeypatch,
-):
-    """Settings can clear a stale revision without exposing any source content."""
-    from ge_api.db.tables.skill_refinements import SkillActivation
-
-    _, record, _ = refinement
-    await install_candidate(session, bundle_storage, record["refinement_id"])
-    row = await session.get(SkillRefinement, UUID(record["refinement_id"]))
-    principal = Principal(user_id=ADMIN, role=Role.ADMIN)
-    await service.collect_candidate(session, bundle_storage, principal, row)
-    session.add(
-        SkillActivation(
-            owner_id=ADMIN,
-            target_key=row.target["key"],
-            refinement_id=row.refinement_id,
-            history=[],
-        )
-    )
-    await session.commit()
-    assert (
-        await service.active_plugin_overlay(
-            session, principal, "run-analysis", "new-version"
-        )
-        is None
-    )
-    user = ADMIN
-    if downgraded:
-        from ge_api.db.tables.task_qa import TaskQaSession
-
-        user = "dev-contributor"
-        conversation = await session.get(TaskQaSession, row.session_id)
-        conversation.owner_id = user
-        activation = await session.get(SkillActivation, (ADMIN, row.target["key"]))
-        activation.owner_id = user
-        await session.commit()
-    denied = await client.post(
-        "/task-qa/skill-activations/reset",
-        headers=as_user("dev-lab"),
-        json={
-            "target_key": row.target["key"],
-            "expected_active_id": str(row.refinement_id),
-        },
-    )
-    assert denied.status_code in {403, 404}
-    if broken_package:
-        import shutil
-
-        root = tmp_path / "broken-registry"
-        shutil.copytree(service.plugins_root() / "run-analysis", root / "run-analysis")
-        if broken_package == "target":
-            service.plugin("run-analysis", root).skill_entry.unlink()
-        else:
-            broken = root / "invalid-plugin"
-            broken.mkdir()
-            (broken / "plugin.toml").write_text("[invalid TOML")
-        monkeypatch.setenv("GE_PLUGINS_ROOT", str(root))
-    response = await client.get("/task-qa/skill-activations", headers=as_user(user))
-    assert response.status_code == 200, response.text
-    assert response.json()[0]["refinement_id"] == str(row.refinement_id)
-    assert response.json()[0]["compatible"] is (not broken_package)
-    assert (
-        await client.get("/task-qa/skill-activations", headers=as_user("dev-lab"))
-    ).json() == []
-    response = await client.post(
-        "/task-qa/skill-activations/reset",
-        headers=as_user(user),
-        json={
-            "target_key": row.target["key"],
-            "expected_active_id": str(row.refinement_id),
-        },
-    )
-    assert response.status_code == 200, response.text
-    await session.refresh(row)
-    assert row.status == "rolled_back"
-    assert row.feedback[-1]["decision"] == "reset"
-    assert (
-        await client.get("/task-qa/skill-activations", headers=as_user(user))
-    ).json() == []
-
-
 async def test_benchmark_default_is_explicit_and_preserves_frozen_arms(
     session, bundle_storage, refinement
 ):
@@ -1283,7 +1186,7 @@ async def test_benchmark_deletion_preserves_active_skill_history(
     )
     session.add(activation)
     await session.flush()
-    with pytest.raises(CustomBenchmarkConflict, match="Reset the active skill"):
+    with pytest.raises(CustomBenchmarkConflict, match="Roll back the active skill"):
         await _refuse_pinned_skills(session, conversation.benchmark_id)
     activation.refinement_id = None
     await session.flush()
@@ -1958,7 +1861,7 @@ async def add_evaluation_members(session, benchmark_id, task_ids):
     await session.commit()
 
 
-@pytest.mark.parametrize("deletion_first", [True, False, "reset"])
+@pytest.mark.parametrize("deletion_first", [True, False])
 async def test_deletion_and_adoption_serialize_on_source_benchmark(
     isolated_engine, monkeypatch, deletion_first
 ):
@@ -2029,34 +1932,6 @@ async def test_deletion_and_adoption_serialize_on_source_benchmark(
         )
         seed.add(row)
         await seed.flush()
-        if deletion_first == "reset":
-            from ge_api.db.tables.skill_refinements import SkillActivation
-
-            previous = SkillRefinement(
-                session_id=conversation.session_id,
-                request_id=uuid4(),
-                target=dict(row.target),
-                context={},
-                objective="previous",
-                base_overlay_id=overlay.overlay_id,
-                candidate_overlay_id=overlay.overlay_id,
-                status="active",
-            )
-            seed.add(previous)
-            await seed.flush()
-            row.target = {
-                **row.target,
-                "expected_active_id": str(previous.refinement_id),
-            }
-            seed.add(
-                SkillActivation(
-                    owner_id=principal.user_id,
-                    target_key=row.target["key"],
-                    refinement_id=previous.refinement_id,
-                    history=[],
-                )
-            )
-            previous_id = previous.refinement_id
         await seed.commit()
         row_id, benchmark_id = row.refinement_id, benchmark.benchmark_id
 
@@ -2066,51 +1941,7 @@ async def test_deletion_and_adoption_serialize_on_source_benchmark(
 
     monkeypatch.setattr(run_groups, "read_run_group", scored)
     async with factory() as adopting, factory() as deleting:
-        if deletion_first == "reset":
-            import sqlalchemy as sa
-
-            from ge_api.refinement_schemas import SkillReset
-            from ge_api.routers.task_qa import reset_skill_activation
-
-            await adopting.execute(
-                sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
-                {"scope": f"skill-activation:{principal.user_id}:{row.target['key']}"},
-            )
-            pending = asyncio.create_task(
-                reset_skill_activation(
-                    SkillReset(
-                        target_key=row.target["key"], expected_active_id=previous_id
-                    ),
-                    principal,
-                    deleting,
-                )
-            )
-            try:
-                with pytest.raises(asyncio.TimeoutError):
-                    await asyncio.wait_for(asyncio.shield(pending), 0.2)
-                current = await service.owned_refinement(adopting, principal, row_id)
-                await asyncio.wait_for(
-                    service.decide(
-                        adopting,
-                        principal,
-                        current,
-                        RefinementDecision(
-                            decision="activate",
-                            reason="Reviewed",
-                            expected_active_id=previous_id,
-                        ),
-                    ),
-                    3,
-                )
-                await asyncio.wait_for(adopting.commit(), 3)
-                with pytest.raises(HTTPException, match="Active skill changed"):
-                    await asyncio.wait_for(pending, 3)
-            finally:
-                pending.cancel()
-                await asyncio.gather(pending, return_exceptions=True)
-                await adopting.rollback()
-                await deleting.rollback()
-        elif deletion_first:
+        if deletion_first:
             benchmark, _ = await _deletable(deleting, principal, benchmark_id)
             pending = asyncio.create_task(
                 service.owned_refinement(adopting, principal, row_id, lock=True)
@@ -2139,7 +1970,7 @@ async def test_deletion_and_adoption_serialize_on_source_benchmark(
                 )
                 await adopting.commit()
                 with pytest.raises(
-                    CustomBenchmarkConflict, match="Reset the active skill"
+                    CustomBenchmarkConflict, match="Roll back the active skill"
                 ):
                     await asyncio.wait_for(pending, 3)
             finally:
@@ -2503,121 +2334,6 @@ async def test_analysis_inputs_retain_executed_bundle_separately_from_baseline(
     await session.commit()
     with pytest.raises(SkillOverlayNotFound):
         await service.refinement_inputs(session, reads, principal, row.refinement_id)
-
-
-async def test_reset_then_new_activation_does_not_repin_old_sources(
-    client, session, refinement, monkeypatch
-):
-    """Reset severs rollback reachability while preserving decision history."""
-    from unittest.mock import AsyncMock
-
-    from test_custom_benchmarks_api import _create
-
-    from ge_api.db.tables.skill_refinements import SkillActivation
-    from ge_api.db.tables.task_qa import TaskQaProposal, TaskQaSession
-    from ge_api.refinement_schemas import RefinementDecision, SkillReset
-    from ge_api.routers.task_qa import reset_skill_activation
-    from ge_api.services import run_groups
-    from ge_api.services.benchmark_deletion import _refuse_pinned_skills
-    from ge_api.services.custom_benchmarks import CustomBenchmarkConflict
-
-    _, record, _ = refinement
-    principal = Principal(user_id=ADMIN, role=Role.ADMIN)
-    first = await session.get(SkillRefinement, UUID(record["refinement_id"]))
-    benchmark = await _create(client, user=ADMIN)
-    conversation = await session.get(TaskQaSession, first.session_id)
-    conversation.benchmark_id = UUID(benchmark["benchmark_id"])
-    second = SkillRefinement(
-        session_id=first.session_id,
-        request_id=uuid4(),
-        target=dict(first.target),
-        context={},
-        objective="second",
-        base_overlay_id=first.base_overlay_id,
-        status="active",
-    )
-    session.add(second)
-    await session.flush()
-    history = [
-        {
-            "decision": "activate",
-            "refinement_id": str(first.refinement_id),
-            "previous_id": None,
-        },
-        {
-            "decision": "activate",
-            "refinement_id": str(second.refinement_id),
-            "previous_id": str(first.refinement_id),
-        },
-    ]
-    activation = SkillActivation(
-        owner_id=ADMIN,
-        target_key=first.target["key"],
-        refinement_id=second.refinement_id,
-        history=history,
-    )
-    session.add(activation)
-    await session.flush()
-    with pytest.raises(CustomBenchmarkConflict):
-        await _refuse_pinned_skills(session, conversation.benchmark_id)
-    await reset_skill_activation(
-        SkillReset(
-            target_key=first.target["key"], expected_active_id=second.refinement_id
-        ),
-        principal,
-        session,
-    )
-    await session.flush()
-    await _refuse_pinned_skills(session, conversation.benchmark_id)
-    fresh = TaskQaSession(owner_id=ADMIN, plugin_version="1", model="fixture")
-    session.add(fresh)
-    await session.flush()
-    proposal = TaskQaProposal(
-        session_id=fresh.session_id,
-        request_id=uuid4(),
-        rationale="new chain",
-        changes=[],
-        result={"group_ids": [str(uuid4()), str(uuid4())]},
-    )
-    session.add(proposal)
-    await session.flush()
-    third = SkillRefinement(
-        session_id=fresh.session_id,
-        request_id=uuid4(),
-        target={**first.target, "expected_active_id": None},
-        context={},
-        objective="third",
-        base_overlay_id=first.base_overlay_id,
-        candidate_overlay_id=first.base_overlay_id,
-        proposal_id=proposal.proposal_id,
-        status="proposed",
-    )
-    session.add(third)
-    await session.flush()
-    monkeypatch.setattr(
-        run_groups, "read_run_group", AsyncMock(return_value=evaluation_group())
-    )
-    await service.decide(
-        session,
-        principal,
-        third,
-        RefinementDecision(decision="activate", reason="reviewed"),
-    )
-    await session.flush()
-    await _refuse_pinned_skills(session, conversation.benchmark_id)
-    await service.decide(
-        session,
-        principal,
-        third,
-        RefinementDecision(
-            decision="rollback",
-            reason="restore",
-            expected_active_id=third.refinement_id,
-        ),
-    )
-    await session.flush()
-    assert activation.refinement_id is None
-    assert activation.history[:2] == history
 
 
 @pytest.mark.parametrize(
@@ -3173,12 +2889,8 @@ async def test_refinement_history_pages_bound_reads_and_retain_active_access(
 
 
 @pytest.mark.parametrize("rejection_first", [True, False])
-@pytest.mark.parametrize(
-    "decision,admission_kind",
-    [("reject", "evaluation"), ("reset", "evaluation"), ("reset", "induction")],
-)
 async def test_evaluation_admission_serializes_with_rejection(
-    isolated_engine, rejection_first, decision, admission_kind, monkeypatch
+    isolated_engine, rejection_first, monkeypatch
 ):
     """Comparison admission and rejection retain one ordered transaction winner."""
     import asyncio
@@ -3248,35 +2960,10 @@ async def test_evaluation_admission_serializes_with_rejection(
             base_overlay_id=overlay.overlay_id,
             candidate_overlay_id=overlay.overlay_id,
             proposal_id=proposal.proposal_id,
-            status="proposed" if admission_kind == "evaluation" else "prepared",
+            status="proposed",
         )
         seed.add(row)
         await seed.flush()
-        if decision == "reset":
-            from ge_api.db.tables.skill_refinements import SkillActivation
-
-            previous = SkillRefinement(
-                session_id=conversation.session_id,
-                request_id=uuid4(),
-                target={"key": "plugin:run-analysis"},
-                context={},
-                objective="previous",
-                base_overlay_id=overlay.overlay_id,
-                candidate_overlay_id=overlay.overlay_id,
-                status="active",
-            )
-            seed.add(previous)
-            await seed.flush()
-            previous_id = previous.refinement_id
-            row.target = {**row.target, "expected_active_id": str(previous_id)}
-            seed.add(
-                SkillActivation(
-                    owner_id=principal.user_id,
-                    target_key=row.target["key"],
-                    refinement_id=previous_id,
-                    history=[],
-                )
-            )
         proposal.result = {"refinement_id": str(row.refinement_id)}
         await seed.commit()
         row_id, proposal_id = row.refinement_id, proposal.proposal_id
@@ -3315,31 +3002,11 @@ async def test_evaluation_admission_serializes_with_rejection(
     async with factory() as admission, factory() as rejecting:
 
         async def admit():
-            """Exercise either real paid-work admission boundary."""
-            if admission_kind == "evaluation":
-                return await validate_experiment(
-                    admission, principal, proposal_id, body
-                )
-            from ge_api.routers.task_qa import launch_refinement
-
-            return await launch_refinement(
-                conversation.session_id, row_id, principal, admission, None, None, None
-            )
+            """Exercise the real paid-work admission boundary."""
+            return await validate_experiment(admission, principal, proposal_id, body)
 
         async def reject():
             """Use the real decision lock and state transition."""
-            if decision == "reset":
-                from ge_api.refinement_schemas import SkillReset
-                from ge_api.routers.task_qa import reset_skill_activation
-
-                await reset_skill_activation(
-                    SkillReset(
-                        target_key="plugin:run-analysis", expected_active_id=previous_id
-                    ),
-                    principal,
-                    rejecting,
-                )
-                return
             candidate = await service.owned_refinement(rejecting, principal, row_id)
             await service.decide(
                 rejecting,
@@ -3361,13 +3028,7 @@ async def test_evaluation_admission_serializes_with_rejection(
                 await rejecting.commit()
                 with pytest.raises(
                     HTTPException,
-                    match="Active skill changed"
-                    if decision == "reset"
-                    else (
-                        "no longer available"
-                        if admission_kind == "evaluation"
-                        else "Create a revision"
-                    ),
+                    match="no longer available",
                 ):
                     await asyncio.wait_for(pending, 3)
             else:
@@ -3929,7 +3590,7 @@ async def test_controlled_comparison_rerun_retains_history_and_drives_adoption(
         )
 
 
-@pytest.mark.parametrize("action", ["reset", "rollback-clear", "rollback-restore"])
+@pytest.mark.parametrize("action", ["rollback-clear", "rollback-restore"])
 async def test_legacy_archived_source_preserves_activation_recovery(
     client, session, refinement, action
 ):
@@ -3979,25 +3640,15 @@ async def test_legacy_archived_source_preserves_activation_recovery(
     )
     session.add(activation)
     await session.commit()
-    if action == "reset":
-        response = await client.post(
-            "/task-qa/skill-activations/reset",
-            headers=as_user(ADMIN),
-            json={
-                "target_key": row.target["key"],
-                "expected_active_id": str(row.refinement_id),
-            },
-        )
-    else:
-        response = await client.post(
-            base + f"/{row.refinement_id}/decision",
-            headers=as_user(ADMIN),
-            json={
-                "decision": "rollback",
-                "reason": "Recover archived source",
-                "expected_active_id": str(row.refinement_id),
-            },
-        )
+    response = await client.post(
+        base + f"/{row.refinement_id}/decision",
+        headers=as_user(ADMIN),
+        json={
+            "decision": "rollback",
+            "reason": "Recover archived source",
+            "expected_active_id": str(row.refinement_id),
+        },
+    )
     assert response.status_code == 200, response.text
     await session.refresh(activation)
     await session.refresh(row)

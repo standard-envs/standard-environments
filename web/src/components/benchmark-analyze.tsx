@@ -828,7 +828,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
     </div> : null}
     {workspace === "analysis" ? <ComparisonVerdicts groupIds={chosen.flatMap((c) => c.target?.kind === "run_group" ? [c.target.groupId] : [])} /> : null}
     {workspace === "analysis" && savedComparisons.length ? <details><summary>Saved comparisons ({savedComparisons.length})</summary><ul>{savedComparisons.map((a) => <li key={a.analysisId} className="flex flex-wrap items-center gap-2"><Link className="text-accent underline" href={`/benchmarks/analyses/${a.analysisId}`}>{new Date(a.createdAt).toLocaleString()} · {a.status} · {a.analysisId.slice(0, 8)}</Link><AnalysisDeleteMenu analysis={a} onDeleted={dismissDeletedComparison} /></li>)}</ul></details> : null}
-    {options.data?.refusal === "not_picked" ? <p className="text-sm text-muted"><PickYourOwnLink label="analysis" />. Existing reports remain readable.</p> : options.data?.refusal ? <p className="text-sm text-muted">Analysis launch: {options.data.refusal.replaceAll("_", " ")}. Existing reports remain readable.</p> : null}
+    {options.data?.refusal === "not_picked" ? <p className="text-sm text-muted"><PickYourOwnLink label="analysis" plugin={options.data.plugin} />. Existing reports remain readable.</p> : options.data?.refusal ? <p className="text-sm text-muted">Analysis launch: {options.data.refusal.replaceAll("_", " ")}. Existing reports remain readable.</p> : null}
     {modelFallback ? <p role="status" className="text-sm text-muted">{modelFallback}</p> : null}
     {modelDeciding ? <p role="status">Loading stored statistics…</p> : null}
     {(custom || boardWorkspace) && !modelRows && !modelDeciding ? group.settings : null}

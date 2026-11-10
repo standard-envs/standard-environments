@@ -128,7 +128,7 @@ it("sends someone with no pick of their own to Settings instead of offering Anal
   const target = { kind: "run_group", groupId: GROUP_ID } as const;
   renderWith(<AnalyzeButton target={target} />, "not_picked");
 
-  expect(await screen.findByRole("link", { name: "Set up SE analyze" })).toHaveAttribute("href", "/settings?section=plugins");
+  expect(await screen.findByRole("link", { name: "Set up SE analyze" })).toHaveAttribute("href", "/settings?section=plugins&plugin=run-analysis");
   expect(screen.queryByRole("button", { name: "SE analyze" })).toBeNull();
 });
 
