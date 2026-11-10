@@ -797,6 +797,7 @@ def test_the_pinned_rewardkit_installs_the_digest_checked_artifact(
 
 def _gateway_judge_call(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
     """Stub the one network call rewardkit makes and return the requests it gets."""
+    # Imported here, as every test above that needs a SimpleNamespace imports it.
     from types import SimpleNamespace
 
     from rewardkit import judges
@@ -818,6 +819,8 @@ async def test_the_pinned_rewardkit_sends_an_image_to_a_gateway_judge(
 ) -> None:
     """A gateway alias such as `openai/byok/...` is in no LiteLLM map, so an image
     rubric was refused before the call and the grade exited 2; fail on the pin move."""
+    # "The pin move" is this file's name for the move that first carries a fix, as in
+    # every docstring above; a sha here would go stale at the next move.
     from rewardkit import judges
     from rewardkit.models import Criterion, LLMJudge
 
@@ -847,6 +850,9 @@ async def test_the_pinned_rewardkit_budgets_a_trajectory_for_a_gateway_judge(
     budgets: list[int] = []
     format_trajectory = judges._format_trajectory_content
 
+    # The budget shows only as the formatter's `max_tokens`, so this reads rewardkit's
+    # own call; a rename there fails here, at the pin move, like the private Verifier
+    # methods the tests above call.
     def spy(*args: Any, **kwargs: Any) -> Any:
         """Record the budget the judge hands the trajectory formatter."""
         budgets.append(kwargs["max_tokens"])
