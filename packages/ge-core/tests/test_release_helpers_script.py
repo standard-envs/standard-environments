@@ -424,6 +424,18 @@ def test_a_retired_newest_release_reads_as_succeeded(
     assert done.stdout.strip() == "success"
 
 
+def test_state_reads_a_retired_deployment_as_succeeded(
+    github: dict[str, str], tmp_path: Path
+) -> None:
+    """Migrate's pending scan reads each Deployment's status through this mode."""
+    _retire(tmp_path, 2)
+
+    done = _last(github, "state", "2")
+
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == "success"
+
+
 def test_a_retired_migration_run_still_names_the_database_head(
     github: dict[str, str], tmp_path: Path
 ) -> None:

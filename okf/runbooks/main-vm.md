@@ -538,8 +538,8 @@ retires that Deployment. At 2:42 PM EST on 2026-11-10 it retired all 762
 `main-vm-release` Deployments at once. `last-release.sh`, which then accepted only
 `success`, read every Deployment's statuses, used up the GitHub App installation's API rate
 limit, and ran Build images' and Deploy's decide steps past their 5-minute timeouts.
-`last-release.sh` (its `state_of`) and Migrate's `pending` scan now read both statuses as
-successful.
+`last-release.sh` now reads both statuses as successful in its `state_of`, and Migrate's
+`pending` scan reads each Deployment's status through it (`last-release.sh state <id>`).
 
 Once Migrate's `pending` job has decided, Deploy follows even if `DEPLOY_PAUSED` is set
 afterwards, because the migration may already have committed; a pause stops the next

@@ -57,10 +57,8 @@ jobs:
           # no-op runs cost no requests and the scan stays within the rate limit.
           for deployment in $(gh api --paginate "repos/${GITHUB_REPOSITORY}/deployments?environment=database-migration-dev&per_page=100" \
               --jq '.[] | "\(.id):\(.sha)"'); do
-            state="$(gh api "repos/${GITHUB_REPOSITORY}/deployments/${deployment%%:*}/statuses?per_page=1" \
-              --jq '.[0].state // empty')"
-            # GitHub writes `inactive` only over a `success` that a later success retired (last-release.sh).
-            [ "$state" = inactive ] && state=success
+            # last-release.sh reads a retired run's `inactive` as the `success` it replaced.
+            state="$(infra/main-vm/last-release.sh state "${deployment%%:*}")"
             newest="${newest:-${state:-none}}"
             if [ "$state" = success ]; then
               applied="${deployment#*:}"
