@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -792,3 +793,104 @@ def test_the_pinned_rewardkit_installs_the_digest_checked_artifact(
     assert served == [url]
     assert agents.cli_version("codex") == "0.159.2"
     assert (tmp_path / "installed" / "codex").read_bytes() == archives[url][1]
+
+
+def _gateway_judge_call(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
+    """Stub the one network call rewardkit makes and return the requests it gets."""
+    # Imported here, as every test above that needs a SimpleNamespace imports it.
+    from types import SimpleNamespace
+
+    from rewardkit import judges
+
+    sent: list[dict[str, Any]] = []
+
+    async def answer(**kwargs: Any) -> SimpleNamespace:
+        """Record the request and reply the way a judge model does."""
+        sent.append(kwargs)
+        reply = SimpleNamespace(content='{"score": "yes", "reasoning": "ok"}')
+        return SimpleNamespace(choices=[SimpleNamespace(message=reply)])
+
+    monkeypatch.setattr(judges.litellm, "acompletion", answer)
+    return sent
+
+
+async def test_the_pinned_rewardkit_sends_an_image_to_a_gateway_judge(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A gateway alias such as `openai/byok/...` is in no LiteLLM map, so an image
+    rubric was refused before the call and the grade exited 2; fail on the pin move."""
+    # "The pin move" is this file's name for the move that first carries a fix, as in
+    # every docstring above; a sha here would go stale at the next move.
+    from rewardkit import judges
+    from rewardkit.models import Criterion, LLMJudge
+
+    sent = _gateway_judge_call(monkeypatch)
+    shot = tmp_path / "shot.png"
+    shot.write_bytes(b"image")
+
+    await judges.arun_llm(
+        LLMJudge(model="openai/byok/acme/vision-1", files=(str(shot),)),
+        [Criterion(description="the shot shows a form", name="c")],
+    )
+
+    blocks = sent[0]["messages"][1]["content"]
+    assert [block["type"] for block in blocks] == ["text", "image_url"]
+
+
+async def test_the_pinned_rewardkit_refuses_an_image_for_a_mapped_text_only_model(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only an unmapped model skips the media check; a replay that skips it for every
+    model would send an image to a judge LiteLLM says cannot read one."""
+    import litellm
+    from rewardkit import judges
+    from rewardkit.models import Criterion, LLMJudge
+
+    sent = _gateway_judge_call(monkeypatch)
+    shot = tmp_path / "shot.png"
+    shot.write_bytes(b"image")
+    model = "gpt-3.5-turbo"
+    assert litellm.get_model_info(model=model)
+    assert not litellm.supports_vision(model=model)
+
+    with pytest.raises(ValueError, match="does not support image input"):
+        await judges.arun_llm(
+            LLMJudge(model=model, files=(str(shot),)),
+            [Criterion(description="the shot shows a form", name="c")],
+        )
+
+    assert sent == []
+
+
+async def test_the_pinned_rewardkit_budgets_a_trajectory_for_a_gateway_judge(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An unmapped model's trajectory budget raised; it is now that of a model with no
+    limit, 200,000 tokens less the 32,000 reserve, every prompt counted as empty."""
+    from rewardkit import judges
+    from rewardkit.models import Criterion, LLMJudge
+
+    _gateway_judge_call(monkeypatch)
+    monkeypatch.setattr(judges.litellm, "encode", lambda **_: [])
+    budgets: list[int] = []
+    format_trajectory = judges._format_trajectory_content
+
+    # The budget shows only as the formatter's `max_tokens`, so this reads rewardkit's
+    # own call; a rename there fails here, at the pin move, like the private Verifier
+    # methods the tests above call.
+    def spy(*args: Any, **kwargs: Any) -> Any:
+        """Record the budget the judge hands the trajectory formatter."""
+        budgets.append(kwargs["max_tokens"])
+        return format_trajectory(*args, **kwargs)
+
+    monkeypatch.setattr(judges, "_format_trajectory_content", spy)
+    trajectory = tmp_path / "trajectory.json"
+    step = {"step_id": 1, "source": "user", "message": "build the form"}
+    trajectory.write_text(json.dumps({"agent": {"name": "test"}, "steps": [step]}))
+
+    await judges.arun_llm(
+        LLMJudge(model="openai/byok/acme/vision-1", atif_trajectory=str(trajectory)),
+        [Criterion(description="the form is built", name="c")],
+    )
+
+    assert budgets == [200_000 - 32_000]

@@ -811,10 +811,13 @@ runs with a read-only root filesystem, so a write anywhere else fails instead of
 in the container layer on the boot disk, and `TMPDIR=/run/ge` sends a library's temp
 files (an upload's spool, for one) to the same folder. The static guard
 (`packages/ge-core/tests/control_plane_allowlist.toml`) lists the writers as `SCRATCH`:
-a vendor CLI home per model-listing call, and the skill2env authoring intake's temporary
-folder (128 MiB of sources at most, not yet called by any service). Each is removed by
-its writer before the call returns. The cap is a ceiling, not a reservation: the VM had
-6.1 GiB of memory available on 2026-10-05.
+a vendor CLI home per model-listing call, the skill2env authoring intake's temporary
+folder (128 MiB of sources at most, not yet called by any service), and the worker's
+catalog search build (54.3 MB a version on 2026-11-09). Each is removed by its writer
+before the call returns. The one `DERIVED` copy is not: the API extracts the catalog
+search index from the CAS under `catalog-search/` and keeps it until a newer version
+replaces it, so a swap briefly holds two versions (109 MB at the 2026-11-09 size). The
+cap is a ceiling, not a reservation: the VM had 6.1 GiB of memory available on 2026-10-05.
 
 The worker serves the shared, control and import queues (`GE_WORKER_SERVES`, set in the
 compose file's worker service, not the secret), never a host queue, so it makes no host-queue

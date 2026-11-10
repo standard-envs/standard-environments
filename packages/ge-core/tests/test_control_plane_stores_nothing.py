@@ -18,7 +18,9 @@ ROOTS = (
     "services/worker/src/ge_worker",
     "packages/ge-core/src/ge_core",
 )
-HOSTS = frozenset({"EH", "BH", "DT", "CONFIG", "SCRATCH"})
+# Review (pre-push), shown not a defect: no code is machine-checked, DERIVED included;
+# each row's reason is the claim a reviewer reads, as for EH and SCRATCH.
+HOSTS = frozenset({"EH", "BH", "DT", "CONFIG", "SCRATCH", "DERIVED"})
 GUARDED_ATTRIBUTES = frozenset(
     {
         "bundle_root",

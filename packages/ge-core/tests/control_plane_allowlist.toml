@@ -5,7 +5,10 @@
 # Run job), BH build host (beast),
 # DT developer or operator tooling, CONFIG the setting's own definition, SCRATCH a
 # control-plane writer whose files sit under GE_DATA_DIR (a capped tmpfs on the VM)
-# and are deleted by that writer before its call returns.
+# and are deleted by that writer before its call returns, DERIVED a read-only copy
+# of one CAS object, extracted under GE_DATA_DIR and served until a newer digest
+# replaces it; Cloud SQL names the version and the CAS holds it, so losing the copy
+# loses nothing.
 # An entry nothing uses fails the test; `get_bytes` is never allowed outside the
 # test fixtures.
 
@@ -319,6 +322,22 @@ names = ["cli_home_root"]
 host = "SCRATCH"
 reason = "the main VM's listing sweep: one 0700 vendor CLI home per call, removed on exit"
 
+# Review (pre-push), shown not a defect: rows key on module, function and name, so this
+# covers all of `serve`, as the runner_work_dir row above does; a reviewer reads each new use.
+[[allow]]
+module = "services/worker/src/ge_worker/main.py"
+function = "serve"
+names = ["data_dir"]
+host = "SCRATCH"
+reason = "names the catalog search build's folder under GE_DATA_DIR; publish_catalog_index removes each version it builds there before it returns"
+
+[[allow]]
+module = "services/api/src/ge_api/services/catalog_search_build.py"
+function = "publish_catalog_index"
+names = ["put_dir"]
+host = "SCRATCH"
+reason = "builds one index version (54.3 MB on 2026-11-09) in the worker's tmpfs, stores it in the CAS and removes the folder in its finally"
+
 [[allow]]
 module = "services/worker/src/ge_worker/main.py"
 function = "serve"
@@ -573,3 +592,19 @@ module = "packages/ge-core/src/ge_core/agy_checkpoint.py"
 names = ["tempfile"]
 host = "EH"
 reason = "AGY checkpoint snapshot and restore trees, called only from plugin_exec and the AGY conversation in the ge-plugin-run Cloud Run job; each goes when its call returns"
+
+# -- derived copies: a CAS object served from the tmpfs until a newer one ----------
+
+[[allow]]
+module = "services/api/src/ge_api/main.py"
+function = "lifespan"
+names = ["data_dir"]
+host = "DERIVED"
+reason = "names the folder under GE_DATA_DIR where CatalogSearchHolder keeps its serving copy of the catalog search index"
+
+[[allow]]
+module = "services/api/src/ge_api/services/catalog_search.py"
+function = "CatalogSearchHolder._load_newest"
+names = ["extract_dir"]
+host = "DERIVED"
+reason = "extracts the version catalog_search_indexes names into the API's tmpfs, serves it and removes the one it replaces; a start clears any copy an earlier process left"

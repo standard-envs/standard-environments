@@ -231,7 +231,7 @@ Gently rounded and consistent. Controls use 10px corners, cards and panels 12px,
 
 ### Task QA conversation
 
-The Task QA and Benchmark builder conversation is a terminal screen on the chrome tokens, so it follows the theme, and it is the one surface where running text is monospace. A user message is a `>` prompt line in Signal Sky with its text in bold, and the answer is indented to the same column at one type size, with Markdown headings marked by weight alone. The composer has a 2px Signal Sky left bar and no other border, and the status line under it names the model and the state. The evidence rail, header and export links stay in the surrounding chrome.
+The Task QA and Benchmark builder conversation is a terminal window on the chrome tokens, so it follows the theme, and it is the one surface where running text is monospace. The window sits 12px inside its pane with a 1px Slate Border and 12px corners. In dark mode its screen is one step darker than Night Slate (oklch(0.19 0.012 245)), so the window is distinct from the page around it. In light mode the screen stays white and only the border marks the window. A 32px title bar on Slate Raised holds three neutral window lights in the border tone and the plugin's name, then the conversation's title. The start view before a conversation exists is the same window. A user message is a `>` prompt line in Signal Sky with its text in bold, and the answer is indented to the same column at one type size, with Markdown headings marked by weight alone. The composer has a 2px Signal Sky left bar and no other border, and the status line under it names the model and the state. The evidence rail, header and export links stay in the surrounding chrome.
 
 ### Docs reader
 

@@ -116,6 +116,14 @@ the daemon proxy from `RUN`. The pinned base fetch remains online while task
 commands have no external routes. No client grants host-network or insecure
 entitlements.
 
+Both proxy listeners set the HTTP handler's `readTimeout` to 120 s (`_HEADER_WAIT`;
+gost's default is 15 s), how long a plain-HTTP request waits for the upstream's
+response headers. Canonical's Ubuntu mirrors sometimes stall 26-30 s before the first
+byte and still answer 200, and at 15 s gost answered `503` with an empty body, which
+apt treats as a hard failure. The value is a duration string in the handler's
+`metadata`: gost ignores a JSON number, and ignores the key at service level.
+HTTPS `CONNECT` tunnels have no such wait.
+
 GOST enforces destination hostnames for HTTP and CONNECT. Separate nftables rules
 reject private/special IPv4 ranges and non-public/transition IPv6 destinations at
 the actual socket destination, so changing a hostname's DNS answer cannot bypass
