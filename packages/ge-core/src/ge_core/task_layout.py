@@ -8,6 +8,9 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 STEPS_DIR = "steps"
+#: The most entries an upload may hold, the per-task limit dataset import applies;
+#: every step ships its own instruction.md, so no valid task declares more steps.
+MAX_BUNDLE_ENTRIES = 100_000
 COMPOSE_FILES: tuple[str, ...] = (
     "environment/docker-compose.yaml",
     "environment/docker-compose.yml",
@@ -25,12 +28,12 @@ MAX_STEP_COMPOSE_BYTES = 64 * 1024
 
 
 def declared_step_names(task_toml: Mapping[str, Any]) -> list[str]:
-    """Return declared step names, or a malformed marker for invalid input; the
-    count has no cap of its own, as each step ships files under the bundle's limits."""
+    """Return declared step names, or a malformed marker for invalid input, including
+    a list longer than any bundle could hold (`MAX_BUNDLE_ENTRIES`)."""
     if STEPS_DIR not in task_toml:
         return []
     steps = task_toml[STEPS_DIR]
-    if not isinstance(steps, list):
+    if not isinstance(steps, list) or len(steps) > MAX_BUNDLE_ENTRIES:
         return [""]
     names = [
         s["name"] if isinstance(s, Mapping) and isinstance(s.get("name"), str) else ""
@@ -69,8 +72,7 @@ def step_files(task_toml: bytes, patterns: Iterable[str]) -> tuple[str, ...] | N
         names = declared_step_names(tomllib.loads(task_toml.decode("utf-8")))
     except (tomllib.TOMLDecodeError, UnicodeDecodeError):
         return ()
-    # No step cap: each file keeps 64 KiB and a view 64 MiB, and every step needs its
-    # own instruction.md, so MAX_BUNDLE_ENTRIES bounds the list.
+    # Each file keeps 64 KiB and a view 64 MiB; declared_step_names bounds the list.
     if not all(map(is_step_name, names)):
         return None
     return tuple(pattern.replace("*", name) for name in names for pattern in patterns)

@@ -173,7 +173,9 @@ async def test_unresolved_compose_build_argument_refused_before_publish(
     publisher.assert_not_awaited()
 
 
-def test_runtime_index_propagates_unresolved_compose_argument(tmp_path, monkeypatch):
+async def test_runtime_index_propagates_unresolved_compose_argument(
+    tmp_path, monkeypatch
+):
     """Unresolved Compose bases cannot become silently unindexed runtime facts."""
     from ge_api.services import sandbox
     from ge_api.services.jobs import JobSubmissionRefused
@@ -185,7 +187,7 @@ def test_runtime_index_propagates_unresolved_compose_argument(tmp_path, monkeypa
 
     monkeypatch.setattr(sandbox, "inspect_task_runtime", refuse)
     with pytest.raises(JobSubmissionRefused, match="interpolated Compose build arg"):
-        sandbox._retain_runtime(SimpleNamespace(org="example"), tmp_path)
+        await sandbox._retain_runtime(SimpleNamespace(org="example"), tmp_path)
 
 
 async def test_pinned_image_inspection_refuses_before_mapping(tmp_path, monkeypatch):

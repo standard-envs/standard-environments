@@ -133,3 +133,17 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named by the impact check because a covered file moved a parser call into asyncio.to_thread or lost a cap. Searched each body for 256, 1,024, 1024, event loop, on the loop, to_thread, worker thread, MAX_DECLARED, step count/cap/limit and more than N steps; every hit is an unrelated bound (hash sizes, record counts, path lengths, caches) or already says the work runs in a worker thread. Not otherwise re-read."
+- note: "okf/architectures/conversion-import-boundary.md"
+  by: "claude/feat-dynamic-step-count"
+  at: "2026-11-10T18:31:26Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited sentences (conversion-import-boundary line 89, run-submission lines 1585-1600) against task_layout.declared_step_names, which now refuses a list longer than MAX_BUNDLE_ENTRIES; test_a_step_list_longer_than_a_bundle_can_hold_is_malformed red without the bound, green with it. The rest of each note was not re-read."
+  details: "The step count is bounded only by MAX_BUNDLE_ENTRIES, enforced in declared_step_names before any per-step work."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-dynamic-step-count"
+  at: "2026-11-10T18:31:26Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited sentences (conversion-import-boundary line 89, run-submission lines 1585-1600) against task_layout.declared_step_names, which now refuses a list longer than MAX_BUNDLE_ENTRIES; test_a_step_list_longer_than_a_bundle_can_hold_is_malformed red without the bound, green with it. The rest of each note was not re-read."
+  details: "The step count is bounded only by MAX_BUNDLE_ENTRIES, enforced in declared_step_names before any per-step work."

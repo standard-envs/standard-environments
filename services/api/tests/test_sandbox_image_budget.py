@@ -183,6 +183,44 @@ async def test_gcp_unindexed_runtime_fits_one_reference_scan(tmp_path, monkeypat
     assert facts.runtime == ("shared", False, ["env:1", "alpha:1"])
 
 
+async def test_group_facts_write_the_task_row_on_the_event_loop(tmp_path):
+    """Review (headless, 2026-11-10): runtime facts parse in a worker thread, but a
+    session-bound task row is written only from the event loop's thread."""
+    import threading
+
+    from ge_api.services import sandbox
+    from ge_core.adapters.local_storage import LocalFileStorage
+
+    root = tmp_path / "task"
+    (root / "tests").mkdir(parents=True)
+    (root / "task.toml").write_text(TASK_TOML + '[environment]\ndocker_image="env:1"\n')
+    (root / "tests/Dockerfile").write_text("FROM alpha:1\n")
+    storage = LocalFileStorage(tmp_path / "cas")
+    digest = (await storage.put_dir_layered(root)).digest
+    writers: list[int] = []
+
+    class Row(SimpleNamespace):
+        """A task row that records the thread writing each runtime field."""
+
+        def __setattr__(self, name: str, value: object) -> None:
+            """Record the writer's thread, then store the value."""
+            if name.startswith("runtime_"):
+                writers.append(threading.get_ident())
+            super().__setattr__(name, value)
+
+    task = Row(task_id=None, org="example", archive_digest=digest)
+    for field in (
+        "verifier_environment_mode",
+        "has_explicit_steps",
+        "image_references",
+    ):
+        object.__setattr__(task, f"runtime_{field}", None)
+    object.__setattr__(task, "runtime_image_policy", None)
+    facts = await sandbox._group_facts(task, storage)
+    assert facts.runtime == ("shared", False, ["env:1", "alpha:1"])
+    assert writers and set(writers) == {threading.get_ident()}
+
+
 async def test_gcp_source_facts_do_not_retain_the_admission_view(tmp_path, monkeypatch):
     """Source metadata is inspected once and retained without its task tree."""
     from ge_api.services import sandbox, task_runtime
@@ -542,7 +580,7 @@ async def test_group_unique_budget_counts_recipe_frontends(monkeypatch):
         )
 
 
-def test_runtime_index_does_not_swallow_reference_budget(monkeypatch, tmp_path):
+async def test_runtime_index_does_not_swallow_reference_budget(monkeypatch, tmp_path):
     """Check that runtime index does not swallow reference budget."""
     from ge_api.services.sandbox import _retain_runtime
     from ge_core.harbor.image_sources import ImageReferenceBudgetError
@@ -553,7 +591,7 @@ def test_runtime_index_does_not_swallow_reference_budget(monkeypatch, tmp_path):
 
     monkeypatch.setattr("ge_api.services.sandbox.inspect_task_runtime", refuse)
     with pytest.raises(ImageReferenceBudgetError, match="work budget"):
-        _retain_runtime(SimpleNamespace(org="example"), tmp_path)
+        await _retain_runtime(SimpleNamespace(org="example"), tmp_path)
 
 
 @pytest.mark.parametrize("provider", ["gcpbatch", "docker"])

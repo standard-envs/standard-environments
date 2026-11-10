@@ -1582,7 +1582,7 @@ path now reads a task's small files through its layer manifest instead
 the role Dockerfiles and Compose files) plus the Dockerfiles its executed Compose
 build services name (`declared_build_files`, matched by exact path), and
 each declared step's `steps/<name>/tests` Compose and Dockerfile (`step_files`, for
-every step `declared_step_names` accepts, with no step-count cap since 2026-11-10), held in memory as a `ManifestTree` under per-file caps (SN-U2/U3), never written to a
+every step `declared_step_names` accepts, bounded since 2026-11-10 only by `MAX_BUNDLE_ENTRIES`), held in memory as a `ManifestTree` under per-file caps (SN-U2/U3), never written to a
 temporary tree. For a non-on-demand task, a role with a prebuilt image skips its
 Compose main service's build recipe, while still reading sidecar recipes; an on-demand
 task reads its main recipe even when it names the image to build. Default role

@@ -30,7 +30,9 @@ if TYPE_CHECKING:
     from ge_core.ports.storage import ObjectStorage
 
 # What an expanded view may hold in bytes; it has no file-count limit.
-# Reads stay serial until latency and parity evidence justify concurrency.
+# Finding shown invalid (headless review, 2026-11-10): each serial read is awaited, so a
+# task with many step files slows only its own admission, and `declared_step_names`
+# bounds its steps by MAX_BUNDLE_ENTRIES.
 MAX_EXPANDED_VIEW_BYTES = 64 * 1024 * 1024
 
 

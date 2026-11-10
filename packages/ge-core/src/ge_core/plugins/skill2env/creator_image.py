@@ -55,6 +55,8 @@ async def creator_image(
     }
     config = TaskConfig(task=PackageInfo(name="skill2env/creator"), metadata=metadata)
     (root / "task.toml").write_text(config.model_dump_toml())
+    # Finding shown invalid (headless review, 2026-11-10): every async Compose parse
+    # runs in a thread with no size carve-out, as the off-loop AST test requires.
     sources = await asyncio.to_thread(inspect_image_sources, root)
     assert sources is not None
     metadata["ge"]["source_images"] = {

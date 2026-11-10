@@ -46,6 +46,7 @@ from ge_api.services.sandbox_image_admission import (
     GroupFacts as _GroupFacts,
 )
 from ge_api.services.task_runtime import (
+    TaskRuntimeRequirements,
     inspect_image_references,
     inspect_task_runtime,
     registry_digest_reference,
@@ -284,6 +285,16 @@ def _admission_sources(root: TaskPath, provider: str) -> ImageSources | None:
         ) from exc
 
 
+def _admission_images(
+    root: TaskPath, provider: str, trusted_runtime: bool, *, inspect: bool = True
+) -> tuple[ImageSources | None, list[str]]:
+    """The task's source images under frozen pull policies, else its local image
+    references; every Compose parse admission needs, in one call for one thread."""
+    sources = _admission_sources(root, provider) if inspect else None
+    _require_frozen_pull_policies(root, sources, provider, trusted_runtime)
+    return sources, [] if sources is not None else local_image_references(root)
+
+
 def _approved_sources(
     root: TaskPath,
     sources: ImageSources,
@@ -500,13 +511,12 @@ async def _resolve_sandbox(
                         reasons.extend(_step_verifier_reasons(toml_path.read_text()))
                 kwargs.update(_task_gpus(toml_path.read_text()))
                 reasons.extend(gpu_reasons(settings.gcpbatch, kwargs))
-            sources = (
-                await asyncio.to_thread(_admission_sources, root, GCPBATCH)
-                if toml_path.is_file()
-                else None
-            )
-            await asyncio.to_thread(
-                _require_frozen_pull_policies, root, sources, GCPBATCH, trusted_runtime
+            sources, local_refs = await asyncio.to_thread(
+                _admission_images,
+                root,
+                GCPBATCH,
+                trusted_runtime,
+                inspect=toml_path.is_file(),
             )
             approved = (
                 _approved_sources(
@@ -514,11 +524,6 @@ async def _resolve_sandbox(
                 )
                 if sources is not None
                 else None
-            )
-            local_refs = (
-                []
-                if sources is not None
-                else await asyncio.to_thread(local_image_references, root)
             )
         if approved is not None:
             kwargs["images"] = await _live_source_images(
@@ -555,16 +560,22 @@ async def _resolve_sandbox(
     return GCPBATCH, kwargs
 
 
-def _retain_runtime(
+def _runtime_requirements(
+    root: TaskPath, references: tuple[str, ...] | None
+) -> TaskRuntimeRequirements:
+    """The task's runtime requirements, against *references* when already found."""
+    if references is None:
+        return inspect_task_runtime(root)
+    return inspect_task_runtime(root, references=references)
+
+
+async def _retain_runtime(
     task: StoredRunSubject, root: TaskPath, *, references: tuple[str, ...] | None = None
 ) -> tuple[str | None, bool | None, list[str] | None]:
-    """Index one task's runtime facts from its admission files and retain them."""
+    """Index one task's runtime facts and retain them: the parse runs in a worker
+    thread, and the task row, which may be session-bound, is written on the loop."""
     try:
-        requirements = (
-            inspect_task_runtime(root)
-            if references is None
-            else inspect_task_runtime(root, references=references)
-        )
+        requirements = await asyncio.to_thread(_runtime_requirements, root, references)
     except ImageReferenceBudgetError:
         raise
     except UnresolvedComposeBuildArgument as exc:
@@ -1226,9 +1237,8 @@ async def _group_facts_with_budget(
     assert task.archive_digest is not None
     async with _admission(storage, task.archive_digest, GCPBATCH) as root:
         await _require_task_compose(root, GCPBATCH)
-        sources = await asyncio.to_thread(_admission_sources, root, GCPBATCH)
-        await asyncio.to_thread(
-            _require_frozen_pull_policies, root, sources, GCPBATCH, trusted_runtime
+        sources, refs = await asyncio.to_thread(
+            _admission_images, root, GCPBATCH, trusted_runtime
         )
         approved = (
             _approved_sources(
@@ -1236,11 +1246,6 @@ async def _group_facts_with_budget(
             )
             if sources is not None
             else None
-        )
-        refs = (
-            []
-            if sources is not None
-            else await asyncio.to_thread(local_image_references, root)
         )
         runtime_refs = (
             tuple(
@@ -1258,9 +1263,7 @@ async def _group_facts_with_budget(
         )
         runtime: tuple[str | None, bool | None, list[str] | None] = (None, None, None)
         if not indexed:
-            runtime = await asyncio.to_thread(
-                _retain_runtime, task, root, references=runtime_refs
-            )
+            runtime = await _retain_runtime(task, root, references=runtime_refs)
         toml_path = root / "task.toml"
         toml = toml_path.read_text() if toml_path.is_file() else None
         gpus = _task_gpus(toml) if toml is not None else {}
