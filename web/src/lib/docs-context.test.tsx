@@ -690,6 +690,18 @@ it("keeps the dock closed when a reveal's navigation, which carries the docs par
   expect(screen.getByRole("status")).toHaveTextContent("closed");
 });
 
+it("drops a legacy guide fragment when a close waits on a navigation that keeps the fragment", /** Closing removes `#block` from a legacy docs link, as it does with no navigation pending. */ () => {
+  window.history.replaceState(null, "", "/benchmarks?docs=results#score");
+  const view = render(<DocsProvider><DrillWorkspace /></DocsProvider>);
+  replace.mockImplementation(/** Report the navigation start, as Next's router.replace does. */ (href: string) => onRouterTransitionStart(`${href}${window.location.hash}`, "replace"));
+  fireEvent.click(screen.getByText("Pick October"));
+  fireEvent.click(screen.getByText("Close docs"));
+  window.history.replaceState(null, "", "/benchmarks?docs=results&month=2026-10#score");
+  view.rerender(<DocsProvider><DrillWorkspace /></DocsProvider>);
+  expect(window.location.pathname + window.location.search + window.location.hash).toBe("/benchmarks?month=2026-10");
+  expect(screen.getByRole("status")).toHaveTextContent("closed");
+});
+
 it("ends the hold when a later navigation returns to the current location", /** Clicking back to the open tab replaces the pending navigation, so nothing will land. */ () => {
   navigation.pathname = "/settings";
   window.history.replaceState(null, "", "/settings?section=profile&docs=credentials&docsBlock=");

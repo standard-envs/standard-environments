@@ -93,6 +93,8 @@ export function DocsProvider({ children }: { children: ReactNode }) {
     navigatingFrom.current = undefined; waitingWrite.current = undefined;
     if (!waiting || !apply) return;
     const url = new URL(window.location.href);
+    // A docs write drops a legacy `#block` fragment, so moving one onto a URL that kept it drops it too.
+    if (url.hash && !waiting.hash && url.searchParams.has("docs") && !url.searchParams.has("docsBlock")) url.hash = "";
     for (const name of ["docs", "docsBlock"]) {
       const value = waiting.searchParams.get(name);
       if (value === null) url.searchParams.delete(name); else url.searchParams.set(name, value);
@@ -205,7 +207,9 @@ export function DocsProvider({ children }: { children: ReactNode }) {
   useEffect(/** Hold docs history writes while an App Router navigation is pending. */ () => subscribeRouterTransitions(/** Record the location a push or replace leaves. */ (href, type) => {
     if (type === "traverse") return;
     const here = new URL(window.location.href);
-    // A navigation back to the current location replaces the pending one, so no move would end the hold.
+    // Review note: a navigation to the current location is not held, since no move would end the hold.
+    // useUrlView's router.replace after replaceUrl is one: its view and URL are already in place, so a
+    // docs write that discards it loses only an identical render.
     if (appLocation(new URL(href, here)) === appLocation(here)) endHold(true);
     else navigatingFrom.current = appLocation(here);
   }), [endHold]);
