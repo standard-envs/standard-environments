@@ -5,3 +5,10 @@
   status: pass
   method: "Re-read the Provisional numbers and Comparison bullets against web/src/components/campaign-board/standings.tsx and campaign-board.tsx on this branch (model-only rows, two FourRowScroll tables at five rows, Not ranked yet line, standings under the full-width grid); the rest of the note was not re-read."
   details: "Standings panel: model-only rows with setup on hover, ranked and difference tables that scroll after five rows, placed under the full-width task grid."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/campaign-standings-readable"
+  at: "2026-11-10T15:24:31Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Provisional numbers bullet against standings.tsx after the review fixes (Not ranked yet whenever no run group covers every finished task, signed() rounding, wrapped model cells); the rest of the note was not re-read."
+  details: "Not ranked yet now shows above the difference table; zero-rounded differences print 0.00; long model names wrap."
