@@ -153,6 +153,9 @@ def _drop_sync_asks() -> None:
 
 def upgrade() -> None:
     """Swap per-saved-key keys for per-SE-key access; #1650's rows are retired."""
+    # Production on 2026-11-10 held two gateway_keys rows, both revoked, and LiteLLM
+    # answered 404 for both keys; both held credentials were already blanked, so these
+    # two statements leave no live key behind.
     op.drop_table("gateway_keys")
     op.execute("DELETE FROM gateway_key_credentials")
     op.add_column(

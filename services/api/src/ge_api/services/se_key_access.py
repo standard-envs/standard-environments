@@ -101,6 +101,8 @@ async def stop_se_key(
         if access.released_at is not None or await _still_works(session, access):
             return
         gateway_id = access.gateway_id
+    # A gateway dropped from the retired list has no client here, so only shutting that
+    # gateway down stops its keys; an unreleased row would retry an ask nothing serves.
     if gateway_id is not None and gateway_id in lifecycle.gateway_ids:
         await lifecycle.revoke_gateway_key(token_id, gateway_id=gateway_id)
     if access is not None:
@@ -179,6 +181,8 @@ async def _apply(
     now = datetime.now(UTC)
     route = saved_key_route(credential.credential_id, credential.provider)
     if revoked or route is None:
+        # A key saved since under this name is held again on its next call, which costs
+        # one extra first-use ask when it lands after the revoke commits, before this.
         for stale in sorted({name} | ({old} if old is not None else set())):
             await lifecycle.retire_saved_key(saved_key_credential_name(owner, stale))
         held.retired_at = now

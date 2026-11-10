@@ -1374,6 +1374,74 @@ async def test_rename_refuses_an_empty_label(
     assert renamed.status_code == 422, renamed.text
 
 
+async def test_two_renames_to_one_name_answer_a_conflict_not_a_500(
+    engine, tmp_path
+) -> None:
+    """The second rename waits for the first, then is refused by name, not the index."""
+    from ge_api.services.credentials import CredentialConflict, rename_credential
+
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    user_id = f"rename-race-{uuid4()}"
+    store = LocalFileSecretStore(tmp_path / "rename-race")
+    async with factory() as setup:
+        setup.add(User(user_id=user_id, role=Role.CONTRIBUTOR))
+        await setup.commit()
+    try:
+        ids = []
+        for secret in (FAKE_ANTHROPIC_KEY, FAKE_OPENROUTER_KEY):
+            async with factory() as session:
+                credential = await register_credential(
+                    session,
+                    store,
+                    user_id=user_id,
+                    provider=(
+                        CredentialProvider.ANTHROPIC
+                        if secret == FAKE_ANTHROPIC_KEY
+                        else CredentialProvider.OPENROUTER
+                    ),
+                    kind=CredentialKind.API_KEY,
+                    secret=secret,
+                    salt=SALT,
+                )
+                await session.commit()
+                ids.append(credential.credential_id)
+
+        waiting = asyncio.Event()
+
+        def _mark(_connection, _cursor, statement: str, *_rest) -> None:
+            """Note the second rename's first statement that can wait on the first."""
+            if "pg_advisory_xact_lock" in statement or statement.startswith(
+                "UPDATE user_credentials"
+            ):
+                waiting.set()
+
+        async def second_rename() -> None:
+            async with factory() as second:
+                connection = await second.connection()
+                sa.event.listen(
+                    connection.sync_connection, "before_cursor_execute", _mark
+                )
+                await rename_credential(
+                    second, credential_id=ids[1], user_id=user_id, label="shared"
+                )
+                await second.commit()
+
+        async with factory() as first:
+            await rename_credential(
+                first, credential_id=ids[0], user_id=user_id, label="shared"
+            )
+            renaming = asyncio.create_task(second_rename())
+            await asyncio.wait_for(waiting.wait(), timeout=5)
+            await asyncio.sleep(0.1)
+            assert not renaming.done()
+            await first.commit()
+        with pytest.raises(CredentialConflict):
+            await renaming
+    finally:
+        async with engine.begin() as connection:
+            await connection.execute(sa.delete(User).where(User.user_id == user_id))
+
+
 async def test_the_list_is_scoped_to_the_caller(
     client: httpx.AsyncClient, users: dict[str, str]
 ) -> None:

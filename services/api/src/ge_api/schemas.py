@@ -3435,6 +3435,8 @@ class UserCredentialCreate(BaseModel):
     #: display name in this format (`register_credential`), not an empty string
     #: and not a 422 -- and never whatever ad-hoc debug string a client happened to
     #: send, which is how a production row ended up named after a test run.
+    #: Sign-ins follow the same rule by the approved plan (2026-11-09): one name space
+    #: per person, and both Settings forms check the pattern before they send.
     label: str | None = Field(
         default=None, min_length=1, max_length=120, pattern=SAVED_KEY_NAME_PATTERN
     )

@@ -5,12 +5,14 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import logging
 import sys
 import types
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
+import httpx
 import litellm
 import pytest
 from fastapi import HTTPException
@@ -377,6 +379,29 @@ async def test_a_first_call_asks_the_api_once_then_uses_the_key(monkeypatch) -> 
 
     assert gateway.asked == [(OWNER, "anthro_4")]
     assert data["api_key"] == "sk-ant-saved-0001"
+
+
+async def test_an_api_refusal_of_a_first_use_is_logged_with_its_status(
+    monkeypatch, caplog
+) -> None:
+    """A wrong hook token reads as 'try again' to callers, so the log names the 401."""
+    module = _callbacks()
+    monkeypatch.setenv("GE_GATEWAY_API_URL", "https://api.example.test")
+    monkeypatch.setenv("GE_GATEWAY_API_TOKEN", "a-token-the-api-does-not-hold")
+    transport = httpx.MockTransport(lambda request: httpx.Response(401))
+    real_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        module.httpx,
+        "AsyncClient",
+        lambda **options: real_client(transport=transport, **options),
+    )
+
+    with caplog.at_level(logging.WARNING):
+        status = await module.ask_api_to_hold(OWNER, "anthro_4")
+
+    assert status == 401
+    assert "anthro_4" in caplog.text and "401" in caplog.text
+    assert "a-token-the-api-does-not-hold" not in caplog.text
 
 
 @pytest.mark.parametrize(

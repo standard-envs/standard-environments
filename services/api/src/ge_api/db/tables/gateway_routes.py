@@ -271,6 +271,8 @@ class GatewayKeyCredential(Base):
 
     __tablename__ = "gateway_key_credentials"
 
+    #: No code deletes a saved key's row (revoke and account deletion keep it), and
+    #: RESTRICT refuses a hand delete of one the gateway has held, so no ask is needed.
     credential_id: Mapped[UUID] = mapped_column(
         sa.Uuid,
         sa.ForeignKey("user_credentials.credential_id", ondelete="RESTRICT"),

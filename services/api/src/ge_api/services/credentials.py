@@ -322,7 +322,7 @@ def _secret_hex(ref: str) -> str:
 
 
 async def lock_secret_registry(session: AsyncSession) -> None:
-    """Serialize material creation and orphan scans until refs commit."""
+    """Serialize material creation, saved-key names and orphan scans to commit."""
     await session.execute(
         sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
         {"scope": _SECRET_REGISTRY_LOCK},
@@ -1575,6 +1575,10 @@ async def rename_credential(
     credential = await read_credential(
         session, credential_id=credential_id, user_id=user_id
     )
+    # Take registration's lock, so a name another save or rename takes has committed
+    # before this check reads the live names.
+    await lock_secret_registry(session)
+    await session.refresh(credential)
     if credential.revoked_at is None:
         await _reject_taken_name(
             session, user_id=user_id, label=label, excluding=credential_id

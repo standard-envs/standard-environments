@@ -1,6 +1,7 @@
 """LiteLLM callbacks GE runs inside its gateway."""
 
 import hashlib
+import logging
 import os
 import re
 
@@ -9,6 +10,8 @@ from fastapi import HTTPException
 from litellm.exceptions import AuthenticationError
 from litellm.integrations.custom_logger import CustomLogger
 from litellm.litellm_core_utils.credential_accessor import CredentialAccessor
+
+logger = logging.getLogger(__name__)
 
 SERVED_BY_KEY = "served_by"
 #: Metadata an SE key's LiteLLM key carries (`mint_se_key`): its owner, and its mark.
@@ -50,9 +53,8 @@ class ServingProviderStamp(CustomLogger):
         return kwargs, result
 
     async def async_pre_call_hook(self, user_api_key_dict, cache, data, call_type):
-        """Drop a caller's credential name: LiteLLM spends whichever credential the body
-        names, so any key allowed a model could spend another's (proof 2026-11-09).
-        Then serve an SE key's call from the saved key its address names."""
+        """Drop a caller's credential name, which lets any key spend another's (proof
+        2026-11-09), then serve an SE key call from the saved key its address names."""
         data.pop("litellm_credential_name", None)
         metadata = getattr(user_api_key_dict, "metadata", None) or {}
         if not metadata.get(SE_KEY_MARK):
@@ -82,6 +84,8 @@ def saved_key_credential_name(user_id: str, name: str) -> str:
     return f"{SAVED_KEY_CREDENTIAL_PREFIX}{digest}"
 
 
+# No in-process cache of a read or a refusal, by the no-memory-cache rule: every call
+# here carries a valid SE key, so a name it lacks costs that caller one API read.
 async def read_saved_key(name: str) -> tuple[dict, dict] | None:
     """One credential's values and info from LiteLLM's own database, read on every
     call so an edit or revoke on any instance counts at once (probe 2026-11-10)."""
@@ -103,6 +107,9 @@ async def ask_api_to_hold(user_id: str, name: str) -> int:
     url = os.environ.get("GE_GATEWAY_API_URL", "").rstrip("/")
     token = os.environ.get("GE_GATEWAY_API_TOKEN", "")
     if not url or not token:
+        logger.warning(
+            "first use of saved key %r: the API's URL or token is unset", name
+        )
         return 503
     try:
         async with httpx.AsyncClient(timeout=15.0) as client:
@@ -111,8 +118,14 @@ async def ask_api_to_hold(user_id: str, name: str) -> int:
                 headers={"x-ge-gateway-token": token},
                 json={"user_id": user_id, "name": name},
             )
-    except httpx.HTTPError:
+    except httpx.HTTPError as exc:
+        logger.warning("first use of saved key %r: %s", name, type(exc).__name__)
         return 503
+    if response.status_code != 204:
+        # The caller gets 403 or "try again"; only this log names a wrong token or URL.
+        logger.warning(
+            "first use of saved key %r: the API answered %d", name, response.status_code
+        )
     return response.status_code
 
 
