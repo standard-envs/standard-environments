@@ -10,7 +10,7 @@ from ge_core.harbor.compose_networks import (
 )
 from ge_core.task_layout import (
     COMPOSE_FILES,
-    MAX_DECLARED_STEPS,
+    MAX_BUNDLE_ENTRIES,
     MAX_STEP_COMPOSE_BYTES,
     STEP_COMPOSE_FILES,
     step_compose_files,
@@ -28,15 +28,16 @@ def validate_task_compose(root: TaskPath) -> None:
         if any(path for glob in STEP_COMPOSE_FILES for path in root.glob(glob)):
             raise ValueError(
                 "a task with a malformed step list or more than "
-                f"{MAX_DECLARED_STEPS} steps may not ship a step Compose file"
+                f"{MAX_BUNDLE_ENTRIES} steps may not ship a step Compose file"
             )
         steps = ()
+    step_paths = frozenset(steps)
     for compose in (*COMPOSE_FILES, *steps):
         phase = compose.rpartition("/")[0]
         sidecar = compose.endswith("compose.yaml") and phase in egress
         path = root / compose
         if (
-            compose in steps
+            compose in step_paths
             and path.is_file()
             and path.stat().st_size > MAX_STEP_COMPOSE_BYTES
         ):

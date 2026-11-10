@@ -1,0 +1,14 @@
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/fix-catalog-search-allowlist"
+  at: "2026-11-10T17:47:26Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because control_plane_allowlist.toml is one of its sources. Searched the note for control_plane_allowlist, SCRATCH and SN-U14: it lists the file in its sources and says nothing about the rows; the four new rows are catalog search writers, not skill2env ones. The body was not re-read."
+  details: "No text change: the allowlist gained two SCRATCH rows and two DERIVED rows for the catalog search index."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/fix-catalog-search-allowlist"
+  at: "2026-11-10T17:47:27Z"
+  kind: reread
+  status: pass
+  method: "Read the Host state paragraph's new sentences against control_plane_allowlist.toml (two SCRATCH, two DERIVED rows), catalog_search_build.publish_catalog_index (rmtree in finally), CatalogSearchHolder._load_newest (one load at a time, rmtree of the replaced version), compose.yaml (512m tmpfs at /run/ge) and the 54.3 MB build size in catalog-search-index.md; test_control_plane_stores_nothing failed on main and passes here. The rest of the runbook was not re-read."
+  details: "The Host state paragraph names the worker's catalog search build as a SCRATCH writer and the API's index copy as the one DERIVED copy."

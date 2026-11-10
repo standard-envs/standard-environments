@@ -1,0 +1,50 @@
+- note: "okf/architectures/task-qa.md"
+  by: "claude/plugins-tiles"
+  at: "2026-11-10T19:19:33Z"
+  kind: reread
+  status: pass
+  method: "Read the rewritten recovery passages (covers list, rollback wording at the Prompts target, legacy archive, admission ordering, adoption, dedup, Settings and benchmark deletion paragraphs) against routers/task_qa.py (no skill-activations routes), refinement_schemas.py, services/benchmark_deletion.py's refusal text and test_skill_refinement_api.py (165 passed). The rest of the note was not re-read."
+  details: "Settings \u2192 Private skill revisions and the /task-qa/skill-activations list and reset routes are retired; recovery is Roll back in Task QA, and benchmark deletion now tells the owner to roll back there."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/plugins-tiles"
+  at: "2026-11-10T19:19:34Z"
+  kind: reread
+  status: pass
+  method: "Read the Settings \u2192 Plugins paragraph against settings/plugins.tsx (tiles, the plugin URL parameter), settings-sections.pluginSettingsHref and its callers (analyze-control, benchmark-analyze, analysis-view, task-qa refinement and workspace); plugins.test.tsx and the link tests pass. The rest of the note was not re-read."
+  details: "The Plugins section opens on one tile per plugin; a tile opens the plugin's page at ?section=plugins&plugin=<name>, and links that know their plugin open it directly."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/plugins-tiles"
+  at: "2026-11-10T19:19:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only. Searched each body for skill revision, skill-activation, reset, section=plugins, Settings \u2192 Plugins, Set up, PickYourOwnLink, settings-plugins and settings-skill; the only hit about this change is benchmark-builder's 'credential come from Settings \u2192 Plugins', still true. Not re-read otherwise."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/plugins-tiles"
+  at: "2026-11-10T19:19:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only. Searched each body for skill revision, skill-activation, reset, section=plugins, Settings \u2192 Plugins, Set up, PickYourOwnLink, settings-plugins and settings-skill; the only hit about this change is benchmark-builder's 'credential come from Settings \u2192 Plugins', still true. Not re-read otherwise."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/plugins-tiles"
+  at: "2026-11-10T19:19:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only. Searched each body for skill revision, skill-activation, reset, section=plugins, Settings \u2192 Plugins, Set up, PickYourOwnLink, settings-plugins and settings-skill; the only hit about this change is benchmark-builder's 'credential come from Settings \u2192 Plugins', still true. Not re-read otherwise."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/plugins-tiles"
+  at: "2026-11-10T19:19:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only. Searched each body for skill revision, skill-activation, reset, section=plugins, Settings \u2192 Plugins, Set up, PickYourOwnLink, settings-plugins and settings-skill; the only hit about this change is benchmark-builder's 'credential come from Settings \u2192 Plugins', still true. Not re-read otherwise."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/plugins-tiles"
+  at: "2026-11-10T19:19:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only. Searched each body for skill revision, skill-activation, reset, section=plugins, Settings \u2192 Plugins, Set up, PickYourOwnLink, settings-plugins and settings-skill; the only hit about this change is benchmark-builder's 'credential come from Settings \u2192 Plugins', still true. Not re-read otherwise."
+- note: "okf/architectures/docs-rendering.md"
+  by: "claude/plugins-tiles"
+  at: "2026-11-10T19:19:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only. Searched each body for skill revision, skill-activation, reset, section=plugins, Settings \u2192 Plugins, Set up, PickYourOwnLink, settings-plugins and settings-skill; the only hit about this change is benchmark-builder's 'credential come from Settings \u2192 Plugins', still true. Not re-read otherwise."

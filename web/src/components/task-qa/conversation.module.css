@@ -1,6 +1,7 @@
-/* The transcript and composer share one terminal-style surface on the app's theme tokens. */
+/* The transcript and composer share one terminal window. In dark mode its screen is one
+   tonal step darker than the page, so the window is distinct from the chrome around it. */
 .terminal {
-  background: var(--bg);
+  background: var(--screen);
   color: var(--text);
   font-family: var(--mono);
   font-size: 13px;
@@ -11,8 +12,32 @@
 .terminal ::selection { background: color-mix(in oklch, var(--accent) 35%, transparent); }
 .terminal :global(.text-sm) { font-size: inherit; }
 
-/* The start view shares the screen's type before a conversation exists. */
-.startView { font-family: var(--mono); font-size: 13px; line-height: 1.65; }
+.window { border: 1px solid var(--border); border-radius: 12px; }
+
+/* The start view is the same window before a conversation exists. */
+.startWindow { width: calc(100% - 24px); max-width: 48rem; margin: 12px auto; overflow-x: hidden; overflow-y: auto; }
+
+/* Review (pre-push), shown live: on a pane shorter than the bar and composer the window
+   itself scrolls (the short-pane fallback), and sticky keeps the bar at its top. */
+.titleBar {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 12px;
+  min-height: 32px;
+  padding-inline: 12px;
+  border-bottom: 1px solid var(--border-soft);
+  background: var(--elev);
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.titleBar strong { color: var(--text); font-weight: 600; }
+.lights { display: flex; flex-shrink: 0; gap: 6px; }
+.lights > span { width: 9px; height: 9px; border-radius: 50%; background: var(--border); }
 
 .terminal :global(.prose) > * + * { margin-top: 0.75em; }
 .terminal :global(.prose) :is(h1, h2, h3, h4) { margin-top: 1.25em; font-size: inherit; font-weight: 700; }
@@ -127,6 +152,9 @@
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  /* Review (pre-push), shown not a defect: 12px sits inside the 16px phone gutter, and
+     the short-pane check still reaches Send with this margin. */
+  margin: 12px;
 }
 
 /* One reading column for the transcript and composer, as in a chat app. */
@@ -166,7 +194,7 @@
 
 .exportMenu a { padding: 6px 8px; border-radius: 6px; color: var(--text); font-size: 13px; }
 .exportMenu a:hover, .exportMenu a:focus-visible { background: var(--elev2); outline: none; }
-.transcript { overscroll-behavior-y: contain; scrollbar-color: var(--border) var(--bg); }
+.transcript { overscroll-behavior-y: contain; scrollbar-color: var(--border) var(--screen); }
 
 /* A turn is a prompt line, then its answer indented to the same column. */
 .userMessage { position: relative; padding-left: 2ch; font-weight: 600; }

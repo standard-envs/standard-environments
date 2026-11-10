@@ -2416,7 +2416,7 @@ class JobService:
         local_refs: list[str] = []
         if digest:
             async with admission_view(self._services.storage, digest) as root:
-                local_refs = local_image_references(root)
+                local_refs = await asyncio.to_thread(local_image_references, root)
         mapping, unmapped = (
             await registry_image_map(session, local_refs) if local_refs else ({}, [])
         )

@@ -63,6 +63,16 @@ cargo it installs reads `index.crates.io` and `static.crates.io`; a task that li
 `deb.nodesource.com` also reaches `nodejs.org`, where node-gyp fetches headers for a native
 module with no prebuilt;
 the PyTorch CPU index at `download.pytorch.org` names wheels on `download-r2.pytorch.org`.
+`github.com` sends an archive, tarball or zipball to `codeload.github.com`, a release download to
+`release-assets.githubusercontent.com` and a `/raw/` link to `raw.githubusercontent.com`; every
+harness lists all three already, so no agent's setup hosts change. `huggingface.co` sends a
+`resolve` of an LFS or Xet file to the CDN of the caller's cloud, and an `hf_xet` client first
+asks `cas-server.xethub.hf.co` for the file's layout, so its row holds `cas-server.xethub.hf.co`
+and `us.aws.cdn.hf.co` (both reached by a real `hf_hub_download`, a 548 MB file included) and
+`us.gcp.cdn.hf.co` (a GCP Batch build passed with it and failed without it). That client never
+reached `transfer.xethub.hf.co` or `cdn-lfs-us-1.hf.co`, which Hugging Face's firewall page also
+lists; the `eu.aws` and `eu.gcp` names did not resolve on 2026-11-10. A non-LFS file stays on
+`huggingface.co`, and with `HF_HUB_DISABLE_XET=1` a client needs no `cas-server` call.
 A registry's row names the token and layer hosts its pulls are sent to; `ghcr.io`, for one,
 serves layers from `pkg-containers.githubusercontent.com`. `quay.io`, `public.ecr.aws`,
 `nvcr.io`, `mcr.microsoft.com`, `registry.k8s.io` and `registry.gitlab.com` have rows too, and
@@ -109,6 +119,14 @@ also supplies `--network none` to every recipe and image-only import and withhol
 the daemon proxy from `RUN`. The pinned base fetch remains online while task
 commands have no external routes. No client grants host-network or insecure
 entitlements.
+
+Both proxy listeners set the HTTP handler's `readTimeout` to 120 s (`_HEADER_WAIT`;
+gost's default is 15 s), how long a plain-HTTP request waits for the upstream's
+response headers. Canonical's Ubuntu mirrors sometimes stall 26-30 s before the first
+byte and still answer 200, and at 15 s gost answered `503` with an empty body, which
+apt treats as a hard failure. The value is a duration string in the handler's
+`metadata`: gost ignores a JSON number, and ignores the key at service level.
+HTTPS `CONNECT` tunnels have no such wait.
 
 GOST enforces destination hostnames for HTTP and CONNECT. Separate nftables rules
 reject private/special IPv4 ranges and non-public/transition IPv6 destinations at

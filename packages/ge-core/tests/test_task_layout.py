@@ -33,6 +33,7 @@ def test_bundle_reexports_the_single_task_layout_contract():
         "STEP_COMPOSE_FILES",
         "STEP_BUILD_FILES",
         "MAX_STEP_COMPOSE_BYTES",
+        "MAX_BUNDLE_ENTRIES",
         "step_files",
         "step_compose_files",
     ):
@@ -80,3 +81,12 @@ def test_every_declared_step_names_its_files_past_32_steps():
 def test_step_verifier_separate_follows_harbors_precedence(task, step, separate):
     """A step's own setting wins; a step that sets nothing inherits the task's."""
     assert task_layout.step_verifier_separate(task, step) is separate
+
+
+def test_a_step_list_longer_than_a_bundle_can_hold_is_malformed(monkeypatch):
+    """Review (headless, 2026-11-10): no valid task declares more steps than its bundle
+    holds entries, so a longer list is refused before any per-step work."""
+    monkeypatch.setattr(task_layout, "MAX_BUNDLE_ENTRIES", 3)
+    steps = [{"name": f"s{i}"} for i in range(4)]
+    assert task_layout.declared_step_names({"steps": steps[:3]}) == ["s0", "s1", "s2"]
+    assert task_layout.declared_step_names({"steps": steps}) == [""]

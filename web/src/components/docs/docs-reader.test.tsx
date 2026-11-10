@@ -450,7 +450,7 @@ it("resolves the nearest lower-level parent heading target and falls back from w
       { key: "settings-api-keys-create", block_id: "h3-create" },
       { key: "settings-organizations", block_id: "h2-orgs" },
       { key: "settings-organizations-members", block_id: "h3-members" },
-      { key: "settings-skill-revisions", block_id: "h2-revisions" },
+      { key: "settings-plugins", block_id: "h2-plugins" },
     ],
   };
   state.pages.mockResolvedValue({ items: [credSummary], total: 1 });
@@ -462,7 +462,7 @@ it("resolves the nearest lower-level parent heading target and falls back from w
       { id: "h3-create", type: "heading", props: { level: 3 }, content: [{ type: "text", text: "Create a key" }] },
       { id: "h2-orgs", type: "heading", props: { level: 2 }, content: [{ type: "text", text: "Organizations" }] },
       { id: "h3-members", type: "heading", props: { level: 3 }, content: [{ type: "text", text: "Organization members" }] },
-      { id: "h2-revisions", type: "heading", props: { level: 2 }, content: [{ type: "text", text: "Private skill revisions" }] },
+      { id: "h2-plugins", type: "heading", props: { level: 2 }, content: [{ type: "text", text: "Plugins" }] },
     ],
   });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -471,8 +471,8 @@ it("resolves the nearest lower-level parent heading target and falls back from w
   expect(state.showInApp).toHaveBeenCalledWith("settings-api-keys");
   fireEvent.click(await screen.findByRole("link", { name: "Organization members" }));
   expect(state.showInApp).toHaveBeenLastCalledWith("settings");
-  fireEvent.click(await screen.findByRole("link", { name: "Private skill revisions" }));
-  expect(state.showInApp).toHaveBeenLastCalledWith("settings-skill-revisions");
+  fireEvent.click(await screen.findByRole("link", { name: "Plugins" }));
+  expect(state.showInApp).toHaveBeenLastCalledWith("settings-plugins");
 });
 
 it.each([[true, "settings-people"], [false, "settings"]])("reveals an owner-only section only for an owner (owner: %s)", /** Hold the reader to the registry's owner audience. */ async (owner, revealed) => {

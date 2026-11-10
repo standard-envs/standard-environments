@@ -582,7 +582,7 @@ async def _regradable(
         if task_id is None or task_id in candidates:
             continue
         # Harbor's own rule (a shared step needs its record), as retry-grading applies.
-        reasons = task_toml_regrade_reasons(
+        reasons = await task_toml_regrade_reasons(
             stored,
             texts[stored.archive_digest],
             trial,

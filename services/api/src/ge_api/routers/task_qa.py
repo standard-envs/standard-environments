@@ -32,7 +32,6 @@ from ge_api.refinement_schemas import (
     RefinementCreate,
     RefinementDecision,
     RefinementExperiment,
-    SkillReset,
 )
 from ge_api.routers.task_qa_sessions import (
     QaRoute,
@@ -835,84 +834,3 @@ async def refinement_evidence(
     if row.session_id != session_id:
         raise HTTPException(404, "Refinement evidence not found")
     return await source_excerpt(storage, row, source_id)
-
-
-@router.get("/skill-activations")
-async def skill_activations(
-    principal: CurrentUser, db: DbSession
-) -> list[dict[str, Any]]:
-    """Expose only ownership metadata so revoked evidence never prevents recovery."""
-    from ge_api.db.tables.skill_refinements import SkillActivation, SkillRefinement
-    from ge_core.run_plugins import PluginManifestError, load_plugins, plugins_root
-
-    root = plugins_root()
-    try:
-        installed = (
-            {found.name: found.version for found in load_plugins(root)} if root else {}
-        )
-    except PluginManifestError:
-        # Registry failure prevents compatibility claims, not ownership-only recovery.
-        installed = {}
-    rows = await db.execute(
-        sa.select(SkillActivation, SkillRefinement)
-        .outerjoin(
-            SkillRefinement,
-            SkillRefinement.refinement_id == SkillActivation.refinement_id,
-        )
-        .where(SkillActivation.owner_id == principal.user_id)
-    )
-    return [
-        {
-            "target_key": activation.target_key,
-            "refinement_id": str(activation.refinement_id),
-            "compatible": not row.target.get("plugin")
-            or installed.get(row.target["plugin"]) == row.target.get("plugin_version"),
-        }
-        for activation, row in rows
-        if activation.refinement_id and row
-    ]
-
-
-@router.post("/skill-activations/reset")
-async def reset_skill_activation(
-    body: SkillReset, principal: CurrentUser, db: DbSession
-) -> dict[str, bool]:
-    """Clear an owned pointer even when its source conversation is unavailable."""
-    from ge_api.db.tables.skill_refinements import SkillActivation
-    from ge_api.services.skill_refinement import owned_refinement
-
-    row = await owned_refinement(
-        db,
-        principal,
-        body.expected_active_id,
-        lock=True,
-        activation_lock=True,
-        allow_archived=True,
-    )
-    if row.target["key"] != body.target_key:
-        raise HTTPException(409, "Active skill changed; refresh before resetting")
-    activation = await db.get(
-        SkillActivation, (principal.user_id, body.target_key), with_for_update=True
-    )
-    if activation is None or activation.refinement_id != body.expected_active_id:
-        raise HTTPException(409, "Active skill changed; refresh before resetting")
-    activation.history = [
-        *activation.history,
-        {
-            "decision": "reset",
-            "refinement_id": str(activation.refinement_id),
-            "actor": principal.user_id,
-        },
-    ]
-    row.status = "rolled_back"
-    row.feedback = [
-        *row.feedback,
-        {
-            "decision": "reset",
-            "reason": "",
-            "outcome": "Reset to the shipped skill in Settings",
-            "actor": principal.user_id,
-        },
-    ]
-    activation.refinement_id = None
-    return {"saved": True}

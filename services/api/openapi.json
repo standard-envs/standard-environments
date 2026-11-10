@@ -28077,27 +28077,6 @@
         "title": "SkillOverlayRead",
         "type": "object"
       },
-      "SkillReset": {
-        "additionalProperties": false,
-        "description": "Clear an owned default without reading its original evidence.",
-        "properties": {
-          "expected_active_id": {
-            "format": "uuid",
-            "title": "Expected Active Id",
-            "type": "string"
-          },
-          "target_key": {
-            "title": "Target Key",
-            "type": "string"
-          }
-        },
-        "required": [
-          "target_key",
-          "expected_active_id"
-        ],
-        "title": "SkillReset",
-        "type": "object"
-      },
       "SkillSharingRequestRead": {
         "description": "Exact-version sharing intent and explicitly selected optional trial history.",
         "properties": {
@@ -56085,79 +56064,6 @@
           }
         },
         "summary": "Read Cited Source",
-        "tags": [
-          "task-qa"
-        ]
-      }
-    },
-    "/task-qa/skill-activations": {
-      "get": {
-        "description": "Expose only ownership metadata so revoked evidence never prevents recovery.",
-        "operationId": "skillActivations",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "additionalProperties": true,
-                    "type": "object"
-                  },
-                  "title": "Response Skillactivations",
-                  "type": "array"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Skill Activations",
-        "tags": [
-          "task-qa"
-        ]
-      }
-    },
-    "/task-qa/skill-activations/reset": {
-      "post": {
-        "description": "Clear an owned pointer even when its source conversation is unavailable.",
-        "operationId": "resetSkillActivation",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SkillReset"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": {
-                    "type": "boolean"
-                  },
-                  "title": "Response Resetskillactivation",
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Reset Skill Activation",
         "tags": [
           "task-qa"
         ]

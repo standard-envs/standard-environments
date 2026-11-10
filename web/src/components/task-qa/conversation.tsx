@@ -83,6 +83,16 @@ function PrepareProposal({ disabled, lastObjective, onPrepare }: {
   </div>;
 }
 
+/** The terminal window's title bar: three neutral window lights, the plugin's name, then the conversation's title. */
+export function TerminalTitle({ title, detail }: { title: string; detail?: string }) {
+  return (
+    <div className={styles.titleBar}>
+      <span aria-hidden="true" className={styles.lights}><span /><span /><span /></span>
+      <span className="min-w-0 truncate"><strong>{title}</strong>{detail && detail !== title ? ` · ${detail}` : null}</span>
+    </div>
+  );
+}
+
 /** Conversation downloads: the export bundle and each retained trace. */
 function ConversationExports({ sessionId, artifacts, evidence }: {
   sessionId: string;
@@ -551,7 +561,8 @@ export function Conversation({
         </aside> : null}
         {evidence ? <SelectorDivider ref={selectorDivider} controlsId={selectorsId} hidden={!selectorsOpen || compact}
           width={selectorWidth} maximum={selectorMaximum} resize={resizeSelectors} /> : null}
-        <div className={`${styles.terminal} ${styles.conversation}`}>
+        <div className={`${styles.terminal} ${styles.window} ${styles.conversation}`}>
+          <TerminalTitle title={title} detail={row?.title} />
           {row?.prompt_selection_error ? <p role="alert" className="p-3 text-sm text-err">Could not load current prompt selection: {row.prompt_selection_error} <button onClick={() => void query.refetch()}>Retry prompt selection</button></p> : null}
         <ThreadPrimitive.Viewport className={`${styles.transcript} min-h-0 flex-1 overflow-y-auto`}>
           <div className={`${styles.column} space-y-5 px-4 py-6`}>

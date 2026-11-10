@@ -173,6 +173,29 @@ async def test_run_steps_get_their_own_port_and_hosts(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_both_proxy_ports_outwait_a_mirrors_stall_before_headers(tmp_path):
+    """gost's 15 s default answered 503 to mirrors that send headers after 26-30 s."""
+
+    async def command(*args, **kwargs):
+        """Answer the inspections start makes."""
+        if args[:2] == ("image", "inspect"):
+            return "sha256:" + "a" * 64
+        if args[0] == "inspect":
+            return json.dumps({"fixture-network": {"IPAddress": "172.18.0.2"}})
+        return ""
+
+    policy = BuildNetworkPolicy("allowlist", ("archive.ubuntu.com",))
+    network = BuildNetwork("fixture", tmp_path, policy, policy, platform_hosts=True)
+    await network.start(command)
+    proxy = json.loads((network.policy_root / "build-proxy.json").read_text())
+    assert [s["addr"] for s in proxy["services"]] == [":3128", ":3129"]
+    assert [s["handler"]["metadata"] for s in proxy["services"]] == [
+        {"readTimeout": "120s"},
+        {"readTimeout": "120s"},
+    ]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("existing_policy_root", [False, True])
 async def test_public_policy_is_readable_under_restrictive_umask(
     tmp_path, existing_policy_root
@@ -465,6 +488,8 @@ async def test_real_run_steps_cannot_reach_the_daemons_registry_hosts(
 async def test_real_proxy_dns_and_redirect_cannot_reach_private_services(
     tmp_path, monkeypatch
 ):
+    """The real proxy refuses private, unapproved and redirected destinations, and
+    still serves an approved origin that holds its headers past gost's 15 s."""
     builder = DockerFixture(tmp_path)
     network = BuildNetwork(
         builder.name,
@@ -476,11 +501,15 @@ async def test_real_proxy_dns_and_redirect_cannot_reach_private_services(
     fixture_network, server = builder.name + "-fixture", builder.name + "-server"
     await _local_sidecar(builder, monkeypatch)
     script = tmp_path / "server.py"
-    script.write_text("""from http.server import BaseHTTPRequestHandler, HTTPServer
+    script.write_text("""import time
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from threading import Thread
 class Handler(BaseHTTPRequestHandler):
  def do_GET(self):
-  if self.path == '/redirect':
+  if self.path == '/stall':
+   time.sleep(17)
+   self.send_response(200)
+  elif self.path == '/redirect':
    self.send_response(302)
    self.send_header('Location', 'http://private.test/secret')
   elif self.path == '/unapproved':
@@ -581,6 +610,9 @@ HTTPServer(('0.0.0.0', 80), Handler).serve_forever()
                 if attempt == 9:
                     raise
                 await asyncio.sleep(0.1)
+        # Past gost's 15 s default, which answered 503; the later --max-time wins.
+        stalled = await request("http://approved.test/stall", "--max-time", "40")
+        assert "controlled endpoint" in stalled
         for extra in (("--header", "Host: approved.test"), ("--proxytunnel",)):
             with pytest.raises(TaskImageBuildError):
                 await request("http://unapproved.test/secret", *extra)

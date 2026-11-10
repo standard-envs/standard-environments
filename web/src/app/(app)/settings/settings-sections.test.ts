@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   SETTINGS_SECTIONS,
+  pluginSettingsHref,
   sectionVisibleTo,
   settingsSectionFrom,
   settingsSectionHref,
@@ -50,8 +51,11 @@ describe("settings sections", () => {
   });
 });
 
-it("keeps private skill recovery available after an admin downgrade", () => {
-  const section = SETTINGS_SECTIONS.find((item) => String(item.id) === "skill-revisions");
-  expect(section).toMatchObject({ audience: "all" });
-  expect(sectionVisibleTo(section!.audience, { isAdmin: false, isOwner: false, canWrite: true })).toBe(true);
+it("sends a retired Private skill revisions link to the default section", () => {
+  expect(settingsSectionFrom("skill-revisions")).toBe("credentials");
+});
+
+it("links the Plugins tiles, or one plugin's own settings page", () => {
+  expect(pluginSettingsHref()).toBe("/settings?section=plugins");
+  expect(pluginSettingsHref("alert-triage")).toBe("/settings?section=plugins&plugin=alert-triage");
 });

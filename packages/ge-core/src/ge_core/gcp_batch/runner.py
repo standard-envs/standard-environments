@@ -316,7 +316,7 @@ async def run_phase(
     dependency_hosts: set[str] = set()
     for digest in manifest.task_archive_digests:
         task_root = await materialise_bundle(task_cas, digest, bundle_root)
-        sources = inspect_image_sources(task_root)
+        sources = await asyncio.to_thread(inspect_image_sources, task_root)
         if sources is not None:
             if manifest.source_build_protocol != 3:
                 raise PhaseSetupError("source task requires source-build protocol 3")

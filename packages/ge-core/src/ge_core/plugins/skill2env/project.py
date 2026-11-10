@@ -177,10 +177,12 @@ async def verify_project_world(
     task: Path, commit: str | None, audit: Path, *, comparison_commit: str | None = None
 ) -> str:
     """Build an authored world, verifying its user and optional pinned checkout."""
-    sources = inspect_image_sources(task)
+    sources = await asyncio.to_thread(inspect_image_sources, task)
     if sources is None:
         raise ValueError("supplied project requires an authored world Dockerfile")
-    config = TaskConfig.model_validate_toml((task / "task.toml").read_text())
+    config = await asyncio.to_thread(
+        TaskConfig.model_validate_toml, (task / "task.toml").read_text()
+    )
     builder = TaskImageBuilder(
         sources,
         "environment",

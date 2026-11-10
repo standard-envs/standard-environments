@@ -7,6 +7,7 @@ A trust receipt only records the author's local nop and oracle scores for that v
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Mapping, Sequence
 from datetime import datetime
 from typing import Any
@@ -100,7 +101,7 @@ async def trust_task(
     try:
         with task_storage_reachable(storage):
             async with admission_view(storage, task.archive_digest) as root:
-                sources = inspect_image_sources(root)
+                sources = await asyncio.to_thread(inspect_image_sources, root)
                 if sources is None:
                     raise TrustRefused(
                         "the version declares no [metadata.ge] "

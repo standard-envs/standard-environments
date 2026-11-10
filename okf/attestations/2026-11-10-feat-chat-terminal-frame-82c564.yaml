@@ -1,0 +1,21 @@
+- note: "okf/architectures/task-qa.md"
+  by: "claude/feat-chat-terminal-frame"
+  at: "2026-11-10T18:00:23Z"
+  kind: reread
+  status: pass
+  method: "Read the changed paragraph against conversation.tsx (TerminalTitle, the window and conversation classes on the transcript's container), workspace.tsx (the start view wrapped in the same window) and conversation.module.css (.window, .startWindow, .titleBar, --screen, 12px margin); the 19 task-qa vitest files pass. The rest of the note was not re-read."
+  details: "The conversation is described as a framed terminal window with a title bar, and the start view as the same window."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/feat-chat-terminal-frame"
+  at: "2026-11-10T18:00:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because task-qa.md changed. Searched both for terminal, screen, frame and title bar: neither describes the conversation's look; benchmark-builder.md defers to task-qa.md for the shared view. Bodies not re-read."
+  details: "No text change."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/feat-chat-terminal-frame"
+  at: "2026-11-10T18:00:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because task-qa.md changed. Searched both for terminal, screen, frame and title bar: neither describes the conversation's look; benchmark-builder.md defers to task-qa.md for the shared view. Bodies not re-read."
+  details: "No text change."

@@ -206,17 +206,17 @@ describe("AnalysisView", () => {
   });
 
   it("opens a refinement report without querying an empty jobs target", async () => {
-    renderView({ ...DETAIL, targetKind: "refinement", jobIds: [], roundId: null });
+    renderView({ ...DETAIL, targetKind: "refinement", producer: "trace-to-skill@0.5.0", jobIds: [], roundId: null });
     expect(await screen.findByRole("heading", { name: "Skill refinement" })).toBeInTheDocument();
     expect(analysesApi.fetchAnalyses).not.toHaveBeenCalled();
-    expect(screen.getByRole("link", { name: "plugins / skill refinement" })).toHaveAttribute("href", "/settings?section=plugins");
+    expect(screen.getByRole("link", { name: "plugins / skill refinement" })).toHaveAttribute("href", "/settings?section=plugins&plugin=trace-to-skill");
   });
 
   it("opens an event run without querying an empty jobs target", async () => {
-    renderView({ ...DETAIL, targetKind: "event", jobIds: [], roundId: null });
+    renderView({ ...DETAIL, targetKind: "event", producer: "alert-triage@0.1.4", jobIds: [], roundId: null });
     expect(await screen.findByRole("heading", { name: "Event run" })).toBeInTheDocument();
     expect(analysesApi.fetchAnalyses).not.toHaveBeenCalled();
-    expect(screen.getByRole("link", { name: "plugins / event run" })).toHaveAttribute("href", "/settings?section=plugins");
+    expect(screen.getByRole("link", { name: "plugins / event run" })).toHaveAttribute("href", "/settings?section=plugins&plugin=alert-triage");
   });
 
   afterEach(() => {
