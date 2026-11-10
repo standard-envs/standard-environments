@@ -743,3 +743,30 @@ def test_merge_keys_are_charged_to_the_node_limit_before_they_copy(tmp_path):
         "services:\n  main:\n    <<: *common\n  db:\n    <<: [*common]\n"
     )
     assert validate_compose_networks(path)["services"]["db"]["image"] == "a:1"
+
+
+def test_step_compose_membership_is_not_a_scan_of_every_step(tmp_path, monkeypatch):
+    """Review (Greptile, PR 1712): a per-path `in` over the step tuple made a
+    10,000-step check quadratic, 0.86 s locally and growing with each step."""
+    from ge_core.harbor import task_compose
+
+    scans = []
+
+    class Paths(tuple):
+        """Step Compose paths that record each linear membership scan."""
+
+        def __contains__(self, item: object) -> bool:
+            """Record the scan, then answer as a tuple does."""
+            scans.append(item)
+            return super().__contains__(item)
+
+    (tmp_path / "task.toml").write_text(
+        '[task]\nname = "a/b"\n[[steps]]\nname = "one"\n'
+    )
+    monkeypatch.setattr(
+        task_compose,
+        "step_compose_files",
+        lambda raw: Paths(("steps/one/tests/docker-compose.yaml",)),
+    )
+    task_compose.validate_task_compose(tmp_path)
+    assert scans == []

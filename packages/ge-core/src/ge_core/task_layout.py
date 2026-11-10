@@ -33,6 +33,9 @@ def declared_step_names(task_toml: Mapping[str, Any]) -> list[str]:
     if STEPS_DIR not in task_toml:
         return []
     steps = task_toml[STEPS_DIR]
+    # Review (PR 1712): uploads refuse a task.toml over 256 KiB (at most ~13,000
+    # steps, 0.9 s in parse_bundle); dataset import, whose tasks may reach 8 GiB,
+    # took 7.5 s for 100,000 steps with no step files, so no tighter bound is set.
     if not isinstance(steps, list) or len(steps) > MAX_BUNDLE_ENTRIES:
         return [""]
     names = [
