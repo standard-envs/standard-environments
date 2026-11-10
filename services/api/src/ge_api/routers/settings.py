@@ -398,10 +398,11 @@ def _gateway_base_url(services: Services) -> str | None:
 def _gateway_env(
     credential: UserCredential, base_url: str | None
 ) -> dict[str, str] | None:
-    """This saved key's gateway variables, for a live API key the gateway can serve."""
+    """This saved key's gateway variables, for an API key a run could use (live and
+    unexpired) that the gateway can serve."""
     if (
         base_url is None
-        or credential.revoked_at is not None
+        or credential_health(credential) not in RUNNABLE_HEALTH
         or credential.kind is not CredentialKind.API_KEY
     ):
         return None

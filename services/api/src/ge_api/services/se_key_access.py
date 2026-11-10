@@ -25,9 +25,10 @@ from ge_api.db.tables import (
     UserCredential,
 )
 from ge_api.db.tables.identity import ApiKey
+from ge_api.services.credentials import credential_health
 from ge_api.services.identity import can_sign_in
 from ge_api.services.worker_wakes import wait_for_change, worker_wakes
-from ge_core.models.credential import CredentialKind
+from ge_core.models.credential import RUNNABLE_HEALTH, CredentialKind
 from ge_core.models.saved_key_routes import (
     saved_key_credential_name,
     saved_key_providers,
@@ -270,8 +271,9 @@ async def settle_saved_key(
 async def _live_saved_key(
     session: AsyncSession, user_id: str, name: str
 ) -> UserCredential | None:
-    """The owner's live saved API key named *name*, while the owner can sign in."""
-    return await session.scalar(
+    """The owner's saved API key named *name* while a run could use it (live and
+    unexpired) and the owner can sign in."""
+    credential = await session.scalar(
         sa.select(UserCredential)
         .join(User, User.user_id == UserCredential.user_id)
         .where(
@@ -283,6 +285,9 @@ async def _live_saved_key(
             can_sign_in(),
         )
     )
+    if credential is None or credential_health(credential) not in RUNNABLE_HEALTH:
+        return None
+    return credential
 
 
 async def hold_on_first_use(

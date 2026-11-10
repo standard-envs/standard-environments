@@ -943,7 +943,9 @@ deleted, since a missing one makes LiteLLM fall back to the gateway's own provid
 `POST {GE_GATEWAY_API_URL}/internal/gateway/saved-keys` with `x-ge-gateway-token`, through the web
 relay `/api/internal/gateway/saved-keys` (the API listens only on the VM). The API checks the token
 (`GE_METER__GATEWAY_HOOK_TOKEN`; unset or wrong is 401), refuses while own-key routing is off (503),
-answers 404 unless the owner can sign in and has a live saved API key by that name, and otherwise
+answers 404 unless the owner can sign in and has a saved API key by that name that a run could use
+(`credential_health` in `RUNNABLE_HEALTH`, so a revoked or expired key is refused, and Settings shows
+it no gateway lines), and otherwise
 does what a task's first use does: records the key in `gateway_key_credentials`, reads it from the
 vault, writes the named credential, and reads the key again in case it moved meanwhile. A key never
 called never leaves the vault.

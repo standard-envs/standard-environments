@@ -288,6 +288,26 @@ async def test_first_use_of_a_revoked_saved_key_is_404(client, users, gateway):
     assert gateway.calls == []
 
 
+async def test_an_expired_saved_key_is_not_copied_and_lists_no_gateway_lines(
+    client, session, users, gateway
+):
+    """Past its expiry a saved key is unusable, as runs already treat it."""
+    saved = await _saved_id(client)
+    await session.execute(
+        sa.update(UserCredential)
+        .where(UserCredential.credential_id == saved)
+        .values(expires_at=datetime(2026, 1, 1, tzinfo=UTC))
+    )
+    await session.commit()
+
+    response = await _first_use(client, "anthro_4")
+    listed = await client.get(SAVED, headers=as_user(OWNER))
+
+    assert response.status_code == 404, response.text
+    assert gateway.calls == []
+    assert [row["gateway_env"] for row in listed.json()] == [None]
+
+
 async def test_first_use_of_a_sign_in_is_404(client, users, gateway):
     """Only saved API keys can be reached this way."""
     await _saved_id(

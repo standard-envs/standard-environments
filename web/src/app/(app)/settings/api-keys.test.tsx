@@ -87,7 +87,7 @@ describe("ApiKeys", () => {
     await user.type(screen.getByPlaceholderText("laptop"), "laptop");
     await user.click(screen.getByRole("button", { name: "Create key" }));
 
-    expect(await screen.findByText(/calls models from any machine on every API key you saved/)).toBeInTheDocument();
+    expect(await screen.findByText(/calls models from any machine on each API key you saved that shows lines/)).toBeInTheDocument();
     expect(screen.queryByText(/could not be set up/)).not.toBeInTheDocument();
   });
 

@@ -139,3 +139,10 @@
   status: pass
   method: "Read the Edits and stops paragraph against _apply, settle_saved_key and grant_se_key in services/api/src/ge_api/services/se_key_access.py; the revoke case of test_a_first_use_that_loses_its_reply_leaves_no_stale_value_live, test_a_settle_that_runs_out_of_rounds_leaves_no_stale_name_live and test_a_key_deleted_during_the_mint_is_still_stopped fail on 2e86808af and pass here. The rest of the note was not re-read."
   details: "Saved-key settles (2026-11-10, PR 1724 review round 7): a failed write and the last write of a settle that ran out of rounds are left blank; a key deleted during its mint gets a fresh stop ask from the grant's re-check."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/one-se-key"
+  at: "2026-11-10T22:53:42Z"
+  kind: reread
+  status: pass
+  method: "Read the First use paragraph against _live_saved_key in se_key_access.py and _gateway_env in routers/settings.py; test_an_expired_saved_key_is_not_copied_and_lists_no_gateway_lines fails on da678f05e and passes here. The rest of the note was not re-read."
+  details: "First use (2026-11-10, PR 1724 review round 8): the first-use lookup and Settings' gateway lines both ask credential_health, so an expired saved key is refused and shows no lines."
