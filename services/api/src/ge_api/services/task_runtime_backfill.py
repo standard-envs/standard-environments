@@ -46,9 +46,9 @@ async def facts_from_storage(
 ) -> tuple[TaskRuntimeRequirements, str | None]:
     """Runtime facts and the case key, from one read of the admission files."""
     async with admission_view(storage, archive_digest) as root:
-        # Finding shown invalid (headless review, 2026-11-10): `_case_key` reads
-        # task.toml from bytes the view already holds and parses no Compose.
-        return await asyncio.to_thread(inspect_task_runtime, root), _case_key(root)
+        # Both parse task.toml, which dataset import lets grow with its step list.
+        runtime = await asyncio.to_thread(inspect_task_runtime, root)
+        return runtime, await asyncio.to_thread(_case_key, root)
 
 
 async def backfill_task_runtime(

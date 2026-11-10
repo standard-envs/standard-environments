@@ -297,15 +297,15 @@ def _admission_images(
 def _approved_sources(
     root: TaskPath,
     sources: ImageSources,
-    task: StoredRunSubject,
+    state: ReviewState,
     provider: str,
     selected: dict[str, str] | None = None,
     *,
     trusted_runtime: bool = False,
 ) -> dict[str, str]:
-    """Approve source bases for accepted tasks, author-scoped versions and drafts, or
-    exactly retained private creations."""
-    if not source_build_admitted(task.state, trusted_runtime):
+    """Approve source bases for tasks in *state*: accepted tasks, author-scoped versions
+    and drafts, or exactly retained private creations; it parses every step recipe."""
+    if not source_build_admitted(state, trusted_runtime):
         raise JobSubmissionRefused(
             f"{provider} source builds require a published, accepted task version"
         )
@@ -513,8 +513,13 @@ async def _resolve_sandbox(
                 inspect=toml_path.is_file(),
             )
             approved = (
-                _approved_sources(
-                    root, sources, task, GCPBATCH, trusted_runtime=trusted_runtime
+                await asyncio.to_thread(
+                    _approved_sources,
+                    root,
+                    sources,
+                    task.state,
+                    GCPBATCH,
+                    trusted_runtime=trusted_runtime,
                 )
                 if sources is not None
                 else None
@@ -859,7 +864,7 @@ def _docker_image_facts_from(
     _require_frozen_pull_policies(root, sources, "docker", trusted_runtime)
     if sources is not None:
         approved = _approved_sources(
-            root, sources, task, "docker", trusted_runtime=trusted_runtime
+            root, sources, task.state, "docker", trusted_runtime=trusted_runtime
         )
         return _DockerImageFacts(
             (), (), _mirrored_sources(approved, source_image_mirrors or {})
@@ -1252,8 +1257,13 @@ async def _group_facts_with_budget(
             _admission_images, root, GCPBATCH, trusted_runtime
         )
         approved = (
-            _approved_sources(
-                root, sources, task, GCPBATCH, trusted_runtime=trusted_runtime
+            await asyncio.to_thread(
+                _approved_sources,
+                root,
+                sources,
+                task.state,
+                GCPBATCH,
+                trusted_runtime=trusted_runtime,
             )
             if sources is not None
             else None

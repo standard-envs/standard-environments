@@ -809,7 +809,9 @@ async def _stored_image_inventory(
                     source_aliases.update(sources.external_images)
                     try:
                         read_build_network_policy(root)
-                        dependencies = approved_source_images(root, sources)
+                        dependencies = await asyncio.to_thread(
+                            approved_source_images, root, sources
+                        )
                     except ImageSourceError as exc:
                         raise ImagePublishError(
                             "source_image_approval", f"{digest}: {exc}"

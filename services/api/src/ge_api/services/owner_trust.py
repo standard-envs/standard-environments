@@ -108,7 +108,7 @@ async def trust_task(
                         'image_policy = "on_demand"'
                     )
                 read_build_network_policy(root)
-                approved_source_images(root, sources)
+                await asyncio.to_thread(approved_source_images, root, sources)
     except (ImageSourceError, LegacyTarballBundle) as exc:
         raise TrustRefused(f"the version's image sources are refused: {exc}") from exc
     except (FileNotFoundError, CorruptBundleObject) as exc:

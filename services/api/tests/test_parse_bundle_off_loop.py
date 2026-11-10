@@ -80,16 +80,11 @@ def test_no_async_function_parses_compose_on_the_loop():
     assert inline == []
 
 
-def test_no_async_function_validates_a_task_config_on_the_loop():
-    """Harbor validates every declared step, 0.1-0.2 s for 10,000 (review, PR 1712),
-    so async code reaches a `TaskConfig` validation only through a worker thread."""
-    functions = _functions()
+def _reached_on_loop(functions, seeds: set[str], direct=lambda fn: False) -> list[str]:
+    """Async functions calling a seed, or a function defined once that reaches one, on
+    the loop; *direct* also flags an async function that does the work itself."""
     defined = Counter(fn.name for _, fn in functions)
-    validating = {
-        fn.name
-        for _, fn in functions
-        if isinstance(fn, ast.FunctionDef) and _validates_task_config(fn)
-    }
+    reached = set(seeds)
     # Reach follows names defined once: a shared `close` or `add` would tie all callers.
     while True:
         reaching = {
@@ -97,16 +92,33 @@ def test_no_async_function_validates_a_task_config_on_the_loop():
             for _, fn in functions
             if isinstance(fn, ast.FunctionDef)
             and defined[fn.name] == 1
-            and _calls(fn) & validating
+            and _calls(fn) & reached
         }
-        if reaching <= validating:
+        if reaching <= reached:
             break
-        validating |= reaching
-    inline = [
-        f"{where}:{fn.lineno} {fn.name} -> {sorted(_calls(fn) & validating)}"
+        reached |= reaching
+    return [
+        f"{where}:{fn.lineno} {fn.name} -> {sorted(_calls(fn) & reached)}"
         for where, fn in functions
         if isinstance(fn, ast.AsyncFunctionDef)
-        and (_calls(fn) & validating or _validates_task_config(fn))
+        and (_calls(fn) & reached or direct(fn))
         and f"{where} {fn.name}" not in ON_LOOP_ALLOWED
     ]
-    assert inline == []
+
+
+def test_no_async_function_validates_a_task_config_on_the_loop():
+    """Harbor validates every declared step, 0.1-0.2 s for 10,000 (review, PR 1712),
+    so async code reaches a `TaskConfig` validation only through a worker thread."""
+    functions = _functions()
+    seeds = {
+        fn.name
+        for _, fn in functions
+        if isinstance(fn, ast.FunctionDef) and _validates_task_config(fn)
+    }
+    assert _reached_on_loop(functions, seeds, _validates_task_config) == []
+
+
+def test_no_async_function_parses_a_dockerfile_on_the_loop():
+    """Source approval parsed 1,500 step recipes in 0.07 s on the loop (review, PR
+    1712), so async code reaches the Dockerfile parser only through a worker thread."""
+    assert _reached_on_loop(_functions(), {"_dockerfile_instructions"}) == []

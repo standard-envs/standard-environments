@@ -452,7 +452,9 @@ async def validate_candidates(
                     )
                 # The auditor admits only FROM dependencies, refusing Compose,
                 # external COPY images and Dockerfile frontends before retention.
-                approvals = approved_source_images(root, sources)
+                approvals = await asyncio.to_thread(
+                    approved_source_images, root, sources
+                )
                 for reference, approved in approvals.items():
                     pinned = pinned_image(reference)
                     if image_digest(pinned) != image_digest(approved):
