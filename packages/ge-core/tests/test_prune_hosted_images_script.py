@@ -124,6 +124,21 @@ def test_deploy_prunes_only_after_a_release_landed() -> None:
     assert "scripts/prune_hosted_images.py --delete" in job["steps"][-1]["run"]
 
 
+def test_a_skipped_release_prunes_nothing() -> None:
+    """Review: a superseded apply succeeds without releasing, and its commit is not
+    the live one, so pruning then would delete the build production still runs."""
+    import yaml
+
+    jobs = yaml.safe_load(
+        (SCRIPTS.parent / ".github" / "workflows" / "deploy.yml").read_text()
+    )["jobs"]
+    assert "needs.apply.outputs.released == 'true'" in jobs["prune"]["if"]
+    step_id = jobs["apply"]["outputs"]["released"].split(".")[1]
+    landed = next(s for s in jobs["apply"]["steps"] if s.get("id") == step_id)
+    assert landed["if"] == "env.SUPERSEDED != 'true'"
+    assert "released=true" in landed["run"]
+
+
 def test_a_rolled_back_release_keeps_its_older_build() -> None:
     """Review: Deploy can release an older commit, and the VM pins that digest."""
     module = _load()

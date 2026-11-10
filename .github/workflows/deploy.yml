@@ -125,6 +125,8 @@ jobs:
     environment: production
     runs-on: [self-hosted, beast]
     timeout-minutes: 30
+    outputs:
+      released: ${{ steps.landed.outputs.released }}
     env:
       GH_TOKEN: ${{ github.token }}
       COMMIT: ${{ needs.pending.outputs.commit }}
@@ -313,6 +315,12 @@ jobs:
         if: env.SUPERSEDED != 'true'
         run: infra/beast/release.sh "$(jq -r .commit "$RUNNER_TEMP/payload.json")"
 
+      # A skipped merge succeeds here without releasing, so pruning asks for this instead.
+      - name: Say a release landed
+        id: landed
+        if: env.SUPERSEDED != 'true'
+        run: echo "released=true" >> "$GITHUB_OUTPUT"
+
       - name: Record the outcome
         if: always() && env.DEPLOYMENT_ID != ''
         env:
@@ -326,7 +334,7 @@ jobs:
     # After a release lands, each hosted image keeps its two newest builds (the release and
     # the one before it). Beast's own registry login deletes; the deployer account cannot.
     needs: [pending, apply]
-    if: always() && needs.apply.result == 'success'
+    if: always() && needs.apply.result == 'success' && needs.apply.outputs.released == 'true'
     runs-on: [self-hosted, beast]
     timeout-minutes: 15
     env:
