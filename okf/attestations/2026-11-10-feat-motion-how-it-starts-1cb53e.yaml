@@ -47,3 +47,10 @@
   status: pass
   method: "Read the sentence against NODE_PACKAGES and node_packages in scripts/run_touched_tests.py and the two motion tests in cli/tests/test_prepush_scope.py. The rest of the runbook was not re-read."
   details: "Motion changes run make web/node_modules, motion's frozen lockfile install and its type check (NODE_PACKAGES row); a web change does not run them."
+- note: "okf/runbooks/motion-graphics.md"
+  by: "claude/feat-motion-how-it-starts"
+  at: "2026-11-10T21:26:14Z"
+  kind: reread
+  status: pass
+  method: "Read every sentence against motion/remotion.config.ts, src/style.css, src/fixture.ts, fixtures/screens.json, package.json, .npmrc, pnpm-workspace.yaml, docs_seed/benchmarks.json and the render and ffmpeg commands as run on 2026-11-10."
+  details: "New runbook: how motion/ renders videos from web's components and recorded API data, and the steps to re-render and replace the Benchmarks guide's video."
