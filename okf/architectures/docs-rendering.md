@@ -43,8 +43,10 @@ authenticated documentation image route. An image with its preview disabled has
 a reveal button and is not fetched until opened. Both revealed and preview images
 share at most two active loads, with three failure-only retries and an explicit retry control after exhaustion. Native editor image previews use the same admission and retry policy and release their slot when removed.
 Video URLs must name the authenticated documentation video route. A video block renders the
-browser's player with controls and inline playback above its caption, and fetches only the
-video's metadata until it is played. A video block naming any other URL shows "Video unavailable".
+browser's player with controls and inline playback above its caption, at its saved width and
+alignment, and fetches only the video's metadata until it is played. A block that hides its
+preview shows its name as a button that reveals the player, as images do. A video block naming
+any other URL shows "Video unavailable".
 
 Code blocks render through `docs-code.tsx`, with names and grammars from the registry in
 `web/src/lib/code-languages.ts` that the editor and `source-code.tsx` also read. An untitled `bash`, `sh`,

@@ -56,7 +56,8 @@ context targets bind to the guide that explains them, and `DOCS_TARGETS` names t
 it; a missing `[ge]` profile or canary only prints a note) and how `--allow` globs clear a checked file.
 A guide's image or video block may name a file checked in as `docs_seed/media/<sha256>.<ext>`.
 Import and update store that file in the CAS and record its `DocImage` row before validating, so
-the guide validates on any installation. The Benchmarks guide's Start a campaign section carries the How It Starts
+the guide validates on any installation; media with neither a row nor a checked-in file is
+refused with its digest. The Benchmarks guide's Start a campaign section carries the How It Starts
 video this way, right after its first paragraph.
 An operator can import missing guides as private drafts; import never publishes or
 replaces an existing page, and a target key an existing guide still holds stays with that

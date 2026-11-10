@@ -33,6 +33,20 @@ describe("documentation blocks", /** Cover the read-only block renderer. */ () =
     expect(container.querySelector("#foreign")).toHaveTextContent("Video unavailable");
   });
 
+  it("keeps a video's saved width and hidden preview, as images do", /** Check previewWidth and showPreview on video blocks. */ () => {
+    const sha = "f".repeat(64);
+    const { container } = render(<DocsBlocks blocks={[
+      { id: "sized", type: "video", props: { url: `/api/ge/docs/videos/${sha}`, previewWidth: 640, textAlignment: "center" }, children: [] },
+      { id: "hidden", type: "video", props: { url: `/api/ge/docs/videos/${sha}`, name: "how-it-starts.mp4", showPreview: false }, children: [] },
+    ]} />);
+    const sized = container.querySelector<HTMLVideoElement>("#sized video");
+    expect(sized?.style.width).toBe("640px");
+    expect(sized).toHaveClass("mx-auto");
+    expect(container.querySelector("#hidden video")).toBeNull();
+    fireEvent.click(within(container.querySelector<HTMLElement>("#hidden")!).getByRole("button", { name: "how-it-starts.mp4" }));
+    expect(container.querySelector("#hidden video")).toHaveAttribute("src", `/api/ge/docs/videos/${sha}`);
+  });
+
   it("renders Mermaid source as a diagram", /** Check diagram blocks retain their source. */ () => {
     const { container } = render(<DocsBlocks blocks={[{ id: "diagram", type: "codeBlock", props: { language: "mermaid" }, content: [{ type: "text", text: "flowchart LR\nA[Choose task] --> B[Run agent]" }] }]} />);
     expect(screen.getByRole("figure", { name: "Rendered diagram" })).toHaveTextContent("Choose task");

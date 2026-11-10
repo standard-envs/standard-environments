@@ -132,6 +132,14 @@ function DocsImageLink({ src, name, width, alignment }: { src: string; name: str
   return open ? <DocsImage src={src} name={name} width={width} alignment={alignment} /> : <button type="button" className="text-accent underline" onClick={/** Reveal the image in the guide. */ () => setOpen(true)}>{name}</button>;
 }
 
+/** Play an uploaded video at its saved width, or a button that reveals it when the
+ *  block hides its preview, as image blocks do. */
+function DocsVideo({ src, name, width, alignment, preview }: { src: string; name: string; width?: number; alignment: string; preview: boolean }) {
+  const [open, setOpen] = useState(preview);
+  if (!open) return <button type="button" className="text-accent underline" onClick={/** Reveal the video in the guide. */ () => setOpen(true)}>{name}</button>;
+  return <video src={src} controls playsInline preload="metadata" aria-label={name} style={width ? { width } : undefined} className={`block max-w-full rounded-md border border-border ${width ? "" : "w-full"} ${alignment}`} />;
+}
+
 /** Bound unvalidated local preview spans before allocating table geometry. */
 function boundedSpan(value: unknown): number {
   return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 100 ? value : 1;
@@ -197,8 +205,10 @@ function Block({ block, context, placement = {} }: { block: DocsBlock; context: 
     body = <figure>{src ? block.props?.showPreview === false ? <DocsImageLink key={src} src={src} width={width > 0 && width <= 4096 ? width : 1200} name={name} alignment={imageAlignment} /> : <DocsImage key={src} src={src} width={width > 0 && width <= 4096 ? width : 1200} name={name} alignment={imageAlignment} /> : <p>Image unavailable</p>}{Boolean(block.props?.caption) && <figcaption data-doc-block-content={block.id} className="mt-2 text-sm text-muted">{String(block.props?.caption)}</figcaption>}</figure>;
   } else if (block.type === "video") {
     const src = docsVideoUrl(block.props?.url);
+    const width = Number(block.props?.previewWidth);
+    const videoAlignment = block.props?.textAlignment === "center" ? "mx-auto" : block.props?.textAlignment === "right" ? "ml-auto" : "";
     const name = String(block.props?.name ?? "") || "Documentation video";
-    body = <figure>{src ? <video src={src} controls playsInline preload="metadata" aria-label={name} className="w-full rounded-md border border-border" /> : <p>Video unavailable</p>}{Boolean(block.props?.caption) && <figcaption data-doc-block-content={block.id} className="mt-2 text-sm text-muted">{String(block.props?.caption)}</figcaption>}</figure>;
+    body = <figure>{src ? <DocsVideo key={src} src={src} name={name} width={width > 0 && width <= 4096 ? width : undefined} alignment={videoAlignment} preview={block.props?.showPreview !== false} /> : <p>Video unavailable</p>}{Boolean(block.props?.caption) && <figcaption data-doc-block-content={block.id} className="mt-2 text-sm text-muted">{String(block.props?.caption)}</figcaption>}</figure>;
   } else if (block.type === "codeBlock") {
     body = isCodeWindow(block) ? <DocsCode blockId={block.id} source={codeSource(block)} language={block.props?.language} header={codeHeader} /> : <DocsDiagram code={codeSource(block)} />;
   } else if (callout) {

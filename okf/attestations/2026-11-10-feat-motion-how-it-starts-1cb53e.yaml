@@ -61,3 +61,17 @@
   status: pass
   method: "Read the lockfile table and the override bullet against motion/package.json, motion/pnpm-lock.yaml and the zod rows in cli/tests/test_aikido_dependency_floors.py. The rest of the runbook was not re-read."
   details: "motion/pnpm-lock.yaml joins the pnpm lockfiles to search, and motion joins the pnpm roots that keep overrides under pnpm.overrides (its zod override for GHSA-mrhx-c7xc-m3w5)."
+- note: "okf/architectures/docs-rendering.md"
+  by: "claude/feat-motion-how-it-starts"
+  at: "2026-11-10T21:44:51Z"
+  kind: reread
+  status: pass
+  method: "Read the sentences against DocsVideo and the video branch in docs-blocks.tsx and the new reader test. The rest of the note was not re-read."
+  details: "Review fix: video blocks keep their saved width and alignment, and a hidden preview shows a button that reveals the player, as images do."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/feat-motion-how-it-starts"
+  at: "2026-11-10T21:44:52Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence against store_seed_media in docs_seed.py and test_update_names_a_guide_video_with_no_checked_in_file. The rest of the note was not re-read."
+  details: "Review fix: guide media with neither a DocImage row nor a checked-in file is refused with its digest."

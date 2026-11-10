@@ -837,3 +837,23 @@ async def test_update_changes_nothing_when_any_guide_fails(
         assert len(pages) == 1
         _, draft = await docs_pages.page_revision(session, pages[0].id, "draft")
         assert json.loads(draft.blocks)[0]["content"][0]["text"] == "First"
+
+
+async def test_update_names_a_guide_video_with_no_checked_in_file(
+    client, users, monkeypatch
+):
+    """A guide naming media missing from docs_seed/media is refused by its digest."""
+    sha = "e" * 64
+    guide = _guide("alpha")
+    guide["blocks"].append(
+        {
+            "id": "alpha-video",
+            "type": "video",
+            "props": {"url": f"/api/ge/docs/videos/{sha}", "caption": "Missing"},
+            "children": [],
+        }
+    )
+    _seed(monkeypatch, guide)
+    response = await _update(client, publish=True)
+    assert response.status_code == 422
+    assert sha in response.json()["detail"]

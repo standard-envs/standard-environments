@@ -41,7 +41,7 @@ async def store_seed_media(
     source: list[dict[str, Any]],
 ) -> None:
     """Store each checked-in file the guides' media blocks name, with its DocImage row,
-    so the guides validate on any installation; a block naming no file is refused."""
+    so guides validate anywhere; media with no row and no file is refused by digest."""
     digests = {
         sha
         for entry in source
@@ -58,7 +58,9 @@ async def store_seed_media(
     for sha in sorted(digests - present):
         path = next(iter(SEED_MEDIA.glob(f"{sha}.*")), None)
         if path is None or path.suffix not in SEED_MEDIA_TYPES:
-            continue
+            raise HTTPException(
+                422, f"guide media {sha} has no checked-in file in docs_seed/media"
+            )
         content_type = SEED_MEDIA_TYPES[path.suffix]
         await storage.put_file(
             path, expected_digest=f"sha256:{sha}", content_type=content_type
