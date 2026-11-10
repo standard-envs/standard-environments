@@ -8,6 +8,8 @@ datasets = {
   apex-agents = { boot_image_family = "ge-batch-apex-agents" }
   agencybench = { boot_image_family = "ge-batch-agencybench" }
   ace-food    = { boot_image_family = "ge-batch-ace-food" }
+  # Sysbox runtime (runtime: sysbox-runc); baked with scripts/bake_batch_boot_image.py --sysbox
+  benchmark-conversion = { boot_image_family = "ge-batch-benchmark-conversion" }
 }
 
 # Every US region is a placement candidate (principal, 2026-09-03: "every single

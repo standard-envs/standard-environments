@@ -1,0 +1,84 @@
+- note: "okf/schemas/task-toml.md"
+  by: "claude/sysbox-runtime-optin"
+  at: "2026-11-10T20:57:00Z"
+  kind: reread
+  status: pass
+  method: "Sysbox runtime opt-in (2026-11-10): read the privileged-environment section's Sysbox form (compose example, exact-string rule, public-network and Sysbox-host requirements, bake and DATASET_BOOT_IMAGES mapping) against compose_networks._PRIVILEGED_ENVIRONMENT_KEYS, _check_service_shape and privileged_environment_unlocked, against test_privileged_environment_optin.py (admit, refuse without opt-in, eight refused values, restricted network, verifier directory), and against SYSBOX_INSTALL and --sysbox in scripts/bake_batch_boot_image.py; also ran validate_compose_networks on a runtime: sysbox-runc file as a dedicated verifier (refused) and as an agent (admitted only with the opt-in). The measured device counts are the principal's 2026-11-10 VM evidence and were not re-measured; the rest of the note was not re-read."
+  details: "Privileged agent environment section gains the Sysbox form: runtime: sysbox-runc in place of privileged: true, exact value only, preferred, needs a Sysbox host (bake --sysbox, DATASET_BOOT_IMAGES)."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sysbox-runtime-optin"
+  at: "2026-11-10T20:57:25Z"
+  kind: reread
+  status: pass
+  method: "Sysbox runtime opt-in (2026-11-10): read the rewritten privileged_environment paragraph of 'Task Compose permissions' against compose_networks._check_service_shape (runtime check), _PRIVILEGED_ENVIRONMENT_KEYS, privileged_environment_unlocked and its three callers (task_compose, task_resources, guarded_environment), and against test_privileged_environment_optin.py; ran validate_compose_networks on a runtime file as a dedicated verifier (refused). The rest of the note was not re-read; the Sysbox-versus-privileged device counts and the fails-to-start-without-Sysbox statement are the principal's 2026-11-10 VM evidence and were not re-measured."
+  details: "The opt-in now opens boolean privileged or the exact string runtime: sysbox-runc in environment/ only; any other runtime is refused, runtime stays refused without the opt-in and in verifier services; a Sysbox service needs a Sysbox host."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sysbox-runtime-optin"
+  at: "2026-11-10T20:57:26Z"
+  kind: reread
+  status: pass
+  method: "Sysbox runtime opt-in (2026-11-10): read the Phase-scoped credentials row's opt-in sentence and the TM-27 row against compose_networks._PRIVILEGED_ENVIRONMENT_KEYS, _check_service_shape and privileged_environment_unlocked, and against test_privileged_environment_optin.py. The rest of the note was not re-read; the Sysbox-versus-privileged device counts and the fails-to-start-without-Sysbox statement are the principal's 2026-11-10 VM evidence and were not re-measured, and the TM-27 text calls it one measurement, not a proof of isolation."
+  details: "TM-27 and the credentials row: the opt-in opens privileged or runtime: sysbox-runc; only a privileged service controls the VM and its grader; Sysbox is the preferred form."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/sysbox-runtime-optin"
+  at: "2026-11-10T20:57:27Z"
+  kind: reread
+  status: pass
+  method: "Sysbox runtime opt-in (2026-11-10): read item 4's opt-in sentence and the new Sysbox bullet under Resident Boot Disk Image Baking against compose_networks._PRIVILEGED_ENVIRONMENT_KEYS and _check_service_shape, and against scripts/bake_batch_boot_image.py (SYSBOX_INSTALL, --sysbox, the service and runtime checks that fail the bake, the install placed before the registry login). The rest of the note was not re-read."
+  details: "Item 4 names runtime: sysbox-runc beside privileged under the opt-in; the bake section gains the optional --sysbox install and the dataset-org mapping."
+- note: "okf/runbooks/benchmark-onboarding.md"
+  by: "claude/sysbox-runtime-optin"
+  at: "2026-11-10T20:57:28Z"
+  kind: reread
+  status: pass
+  method: "Sysbox runtime opt-in (2026-11-10): read the new paragraph after Step 4 against scripts/bake_batch_boot_image.py (--sysbox, fuse3 and Sysbox CE 0.7.1 installed before the pulls) and the Makefile bake-batch-boot-image target, which passes IMAGES after its fixed arguments so --sysbox travels there like --family. The rest of the note was not re-read."
+  details: "Step 4 notes that a dataset using runtime: sysbox-runc bakes with --sysbox in IMAGES."
+- note: "okf/architectures/live-events.md"
+  by: "claude/sysbox-runtime-optin"
+  at: "2026-11-10T20:57:29Z"
+  kind: reread
+  status: pass
+  method: "Read only the sentence on the GCE image bake in scripts/bake_batch_boot_image.py (VM status read every 20 s, then the completion attribute) against the script, which this branch changes to add --sysbox: the added SYSBOX_INSTALL runs once inside the VM startup script (a single systemctl is-active, no loop) and adds no wait to the controller loop. The rest of the note was not re-read."
+  details: "No change to the note; the bake script's polling claim still holds with the Sysbox install."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sysbox-runtime-optin"
+  at: "2026-11-10T20:57:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check only because run-submission.md changed. Searched each for privileged, sysbox, privileged_environment, TM-27, runtime:, metadata.ge, task-format, boot image and boot_image: no match except task-qa.md line 400 (the word runtime in an admitted-runtime sentence, unrelated) and worker-loop.md line 682 (metadata.ge image_policy on_demand, unrelated). The notes were not otherwise read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/sysbox-runtime-optin"
+  at: "2026-11-10T20:57:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check only because run-submission.md changed. Searched each for privileged, sysbox, privileged_environment, TM-27, runtime:, metadata.ge, task-format, boot image and boot_image: no match except task-qa.md line 400 (the word runtime in an admitted-runtime sentence, unrelated) and worker-loop.md line 682 (metadata.ge image_policy on_demand, unrelated). The notes were not otherwise read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sysbox-runtime-optin"
+  at: "2026-11-10T20:57:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check only because run-submission.md changed. Searched each for privileged, sysbox, privileged_environment, TM-27, runtime:, metadata.ge, task-format, boot image and boot_image: no match except task-qa.md line 400 (the word runtime in an admitted-runtime sentence, unrelated) and worker-loop.md line 682 (metadata.ge image_policy on_demand, unrelated). The notes were not otherwise read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/sysbox-runtime-optin"
+  at: "2026-11-10T20:57:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check only because run-submission.md changed. Searched each for privileged, sysbox, privileged_environment, TM-27, runtime:, metadata.ge, task-format, boot image and boot_image: no match except task-qa.md line 400 (the word runtime in an admitted-runtime sentence, unrelated) and worker-loop.md line 682 (metadata.ge image_policy on_demand, unrelated). The notes were not otherwise read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sysbox-runtime-optin"
+  at: "2026-11-10T20:57:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check only because run-submission.md changed. Searched each for privileged, sysbox, privileged_environment, TM-27, runtime:, metadata.ge, task-format, boot image and boot_image: no match except task-qa.md line 400 (the word runtime in an admitted-runtime sentence, unrelated) and worker-loop.md line 682 (metadata.ge image_policy on_demand, unrelated). The notes were not otherwise read."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/sysbox-runtime-optin"
+  at: "2026-11-10T20:57:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check only because security-threat-model.md changed. Searched for privileged, sysbox, privileged_environment, TM-27, runtime:, metadata.ge, task-format, boot image and boot_image: no match. The note was not otherwise read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sysbox-runtime-optin"
+  at: "2026-11-10T20:57:37Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check only because docs_seed/task-format.json gained a Sysbox paragraph. Searched for seed, guide section and task format: it describes the seed manifest, import and Update from repo, not any guide's contents; nothing there names the Docker inside a task section. Also loaded the seed through load_seed_guides and checked the task-format block ids are unique. The note was not otherwise read."

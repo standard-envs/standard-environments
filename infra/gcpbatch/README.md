@@ -65,6 +65,16 @@ dataset's env/grader images, and list it under `datasets` in the tfvars.
 feeds `GE_GCPBATCH__DATASET_BOOT_IMAGES`. The runner still pulls by digest; with the layers
 resident that is a manifest check. Rebake after every `scripts/push_task_image.py`.
 
+### Sysbox boot image
+
+A task whose compose sets `runtime: sysbox-runc` (Docker inside a task without
+`privileged`, `okf/schemas/task-toml.md`) needs a host with the Sysbox runtime, and a
+stock Batch VM has none. Add `--sysbox` ahead of the refs in `IMAGES`
+(`IMAGES="--family ge-batch-<dataset> --sysbox <runner@sha256:…> …"`, like `--family`) to
+install `fuse3` and Sysbox CE 0.7.1, pinned by sha256, before the images pull; then list
+that family under the dataset's org in `datasets`, as above. Without Sysbox on the host
+the environment fails to start.
+
 ## Machine type, spot, and placement fallback (inline instance policy)
 
 Batch jobs no longer use instance templates (a template silently pins the machine type).

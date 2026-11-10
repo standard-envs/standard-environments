@@ -239,6 +239,7 @@ To eliminate cold-pull container latency during distributed batch runs, Standard
 - **Golden Image Family**: `scripts/bake_batch_boot_image.py` (the `bake-batch-boot-image` Makefile target) snapshots a boot image into the `ge-batch-<dataset>` image family, and `infra/gcpbatch/main.tf` resolves each family with a `google_compute_image` data source.
 - **Pre-cached Layers**: All heavy base layers (`<dataset>-env`, `<dataset>-grader`, and `batch-runner`) are baked directly into the root filesystem.
 - **Warm Start**: The runner still pulls each image by digest; with the dataset's layers resident on the boot image, that pull is a manifest check, not a download (`infra/gcpbatch/README.md`).
+- **Sysbox (optional)**: `--sysbox` installs `fuse3` and Sysbox CE 0.7.1, pinned by sha256, before any image pulls, and fails the bake unless both Sysbox services run and dockerd lists `sysbox-runc`; a dataset whose tasks set `runtime: sysbox-runc` maps such an image to its org in `GE_GCPBATCH__DATASET_BOOT_IMAGES`, and without Sysbox on the host that environment fails to start.
 
 Repository digest aliases in a phase manifest must match their mapped manifest
 digest before staging or overlay construction. A mismatched or unpinned target is
@@ -432,8 +433,9 @@ input remains accepted during rollout. Skill2Env generation uses the same reader
    A privileged grader has host authority, so the metadata rule does not establish isolation
    from the runner's identity or shared cloud grants for that grader. Agent full privileges
    stay refused unless a task sets `[metadata.ge] privileged_environment = true` (2026-11-09):
-   that opens boolean `privileged` in its own `environment/` on a wholly public network only,
-   and such a container controls this VM and its grader (TM-27). `pid: host`, devices, other added capabilities, non-narrowing `security_opt`, and host paths
+   that opens boolean `privileged` or `runtime: sysbox-runc` in its own `environment/` on a
+   wholly public network only; a privileged container controls this VM and its grader
+   (TM-27), a Sysbox one does not, and needs a boot image baked with `--sysbox`. `pid: host`, devices, other added capabilities, non-narrowing `security_opt`, and host paths
    outside the task directory (the Docker socket included) remain refused; the platform's
    log and artifact folders remain allowed (`compose_networks.py`). Task networking stays on bridges the
    rule filters: named networks setting only `internal`, `driver: bridge`, `attachable` or

@@ -183,8 +183,9 @@ _TASK_CAPABILITIES = frozenset(
 #: Privileged verifier host and shared-cloud authority are documented in TM-27.
 _VERIFIER_SERVICE_KEYS = frozenset({"privileged", "cgroup", "ulimits"})
 #: What a task's own `[metadata.ge] privileged_environment = true` unlocks in its agent
-#: environment: the boolean flag only, never cgroup, stack limits, devices or paths.
-_PRIVILEGED_ENVIRONMENT_KEYS = frozenset({"privileged"})
+#: environment: the boolean `privileged` flag or `runtime: sysbox-runc`, never cgroup,
+#: stack limits, devices or paths.
+_PRIVILEGED_ENVIRONMENT_KEYS = frozenset({"privileged", "runtime"})
 _AGENT_ENVIRONMENT = "environment"
 _NO_NEW_PRIVILEGES = frozenset(
     {"no-new-privileges", "no-new-privileges:true", "no-new-privileges=true"}
@@ -297,6 +298,8 @@ def _check_service_shape(
             raise _refuse(f"key {key!r} on service {name!r} is not permitted")
     if "privileged" in service and not isinstance(service["privileged"], bool):
         raise _refuse(f"privileged on service {name!r} must be boolean")
+    if "runtime" in service and service["runtime"] != "sysbox-runc":
+        raise _refuse(f"runtime on service {name!r} may only be sysbox-runc")
     if dedicated_verifier:
         _check_verifier_settings(name, service)
     build = service.get("build")
@@ -531,8 +534,8 @@ def dedicated_verifier_phases(root: TaskPath) -> set[str]:
 def privileged_environment_unlocked(
     root: TaskPath, phase: str, *, egress_controlled: bool
 ) -> bool:
-    """Whether *phase* is an agent environment opted into privileged services, which
-    then control its VM and grader (TM-27); restricted egress refuses the opt-in."""
+    """Whether *phase* is an agent environment opted into privileged or Sysbox services
+    (a privileged one controls its VM and grader, TM-27); restricted egress refuses."""
     if phase != _AGENT_ENVIRONMENT:
         return False
     try:

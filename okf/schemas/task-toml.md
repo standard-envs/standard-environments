@@ -153,15 +153,44 @@ Docker-in-Docker daemon the agent builds and runs containers on: give that servi
 `privileged: true` in `environment/docker-compose.yaml`, set the flag, and keep the agent
 network public, as above. The in-app guide's "Docker inside a task" section
 (`services/api/src/ge_api/docs_seed/task-format.json`) says the same for task authors. Only the boolean
-`privileged` key opens, only in `environment/docker-compose.yaml`; cgroup, stack limits,
+`privileged` key and `runtime: sysbox-runc` open, only in `environment/docker-compose.yaml`; cgroup, stack limits,
 devices, capabilities, host paths and the Docker socket stay refused, and a tests folder
 keeps its own policy. The opt-in needs a wholly public agent network: with any allowlist or
 no-network phase the task is refused, because a privileged service can change the egress
 firewall. Any value other than a boolean is refused. Import, run admission, sizing and
 environment start apply the same rule (`privileged_environment_unlocked` in
-`ge_core/harbor/compose_networks.py`). An opted-in environment holds host authority over
-its VM, the grader on that VM included, so its scores are only as trustworthy as its
+`ge_core/harbor/compose_networks.py`). A `privileged: true` service holds host authority
+over its VM, the grader on that VM included, so its scores are only as trustworthy as its
 agent; see TM-27 in `okf/architectures/security-threat-model.md`.
+
+### Sysbox form (preferred)
+
+```yaml
+# environment/docker-compose.yaml: the docker service of the example above
+services:
+  docker:
+    image: docker:29.9.2-dind@sha256:9e79b879b177fbd72c34376a3dd3d91747da5db49e1f560f76aea59561471977
+    runtime: sysbox-runc   # in place of privileged: true
+    environment:
+      DOCKER_TLS_CERTDIR: ""
+```
+
+The Docker-in-Docker service may set `runtime: sysbox-runc` instead of `privileged: true`
+(the opt-in and the public network are still required). Sysbox maps the container's root to
+an unprivileged host user and exposes no host devices, so it is the safer form and the
+preferred one. Only the exact, case-sensitive string `sysbox-runc` opens: any other runtime,
+a list or a boolean is refused (`runtime on service ... may only be sysbox-runc`), and
+`runtime` stays refused without the opt-in and in a verifier's services. Measured on a
+`batch-debian-12-official` VM (Debian 12, kernel 6.1, Docker 29.9.2, Sysbox CE 0.7.1 plus
+`fuse3`, 2026-11-10): a Sysbox container saw 16 device nodes and no host disk, and `mount`
+was refused, where a privileged container saw 145 devices and the host disk; Docker-in-Docker
+on Sysbox built and ran an image, and an inner `--privileged` container still saw 16 devices
+and no host disk. The environment needs a host with Sysbox; on a host without it the
+environment fails to start. On the GCP Batch lane bake the dataset's boot image with
+`scripts/bake_batch_boot_image.py --sysbox` (`fuse3` and Sysbox CE 0.7.1, pinned by sha256,
+installed before the images pull; Sysbox containers fail to start without `fuse3`, since
+Debian 12 ships FUSE 2) and map that image to the dataset's org in
+`GE_GCPBATCH__DATASET_BOOT_IMAGES` (`datasets` in `infra/gcpbatch`'s tfvars).
 
 ## Human review declaration
 
