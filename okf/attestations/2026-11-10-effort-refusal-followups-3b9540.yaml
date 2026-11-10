@@ -89,3 +89,38 @@
   status: unknown
   method: "Dependency-only: Named again because run-submission.md gained one sentence (the launcher sends a tier-bound CLI on a direct OpenRouter target to the gateway). Searched each note body for 'direct OpenRouter', 'launchOptionRefusal' and 'through the gateway' (0 matches). Not re-read in full."
   details: "run-submission.md: the launcher's direct OpenRouter advice."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/effort-refusal-followups"
+  at: "2026-11-10T15:53:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named again because run-submission.md's 2026-09-14 effort paragraph now says a gateway launch that can pass a level and lists a tier must name one, and only one with nothing to choose freezes the catalog's reasoning. Searched each note body for '_with_catalog_reasoning', 'gateway launch', \"catalog row's reasoning\" and '_refuse_a_gateway' (0 matches). Not re-read in full."
+  details: "run-submission.md: which gateway launches fall back to the catalog's reasoning."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/effort-refusal-followups"
+  at: "2026-11-10T15:53:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named again because run-submission.md's 2026-09-14 effort paragraph now says a gateway launch that can pass a level and lists a tier must name one, and only one with nothing to choose freezes the catalog's reasoning. Searched each note body for '_with_catalog_reasoning', 'gateway launch', \"catalog row's reasoning\" and '_refuse_a_gateway' (0 matches). Not re-read in full."
+  details: "run-submission.md: which gateway launches fall back to the catalog's reasoning."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/effort-refusal-followups"
+  at: "2026-11-10T15:53:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named again because run-submission.md's 2026-09-14 effort paragraph now says a gateway launch that can pass a level and lists a tier must name one, and only one with nothing to choose freezes the catalog's reasoning. Searched each note body for '_with_catalog_reasoning', 'gateway launch', \"catalog row's reasoning\" and '_refuse_a_gateway' (0 matches). Not re-read in full."
+  details: "run-submission.md: which gateway launches fall back to the catalog's reasoning."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/effort-refusal-followups"
+  at: "2026-11-10T15:53:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named again because run-submission.md's 2026-09-14 effort paragraph now says a gateway launch that can pass a level and lists a tier must name one, and only one with nothing to choose freezes the catalog's reasoning. Searched each note body for '_with_catalog_reasoning', 'gateway launch', \"catalog row's reasoning\" and '_refuse_a_gateway' (0 matches). Not re-read in full."
+  details: "run-submission.md: which gateway launches fall back to the catalog's reasoning."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/effort-refusal-followups"
+  at: "2026-11-10T15:53:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named again because run-submission.md's 2026-09-14 effort paragraph now says a gateway launch that can pass a level and lists a tier must name one, and only one with nothing to choose freezes the catalog's reasoning. Searched each note body for '_with_catalog_reasoning', 'gateway launch', \"catalog row's reasoning\" and '_refuse_a_gateway' (0 matches). Not re-read in full."
+  details: "run-submission.md: which gateway launches fall back to the catalog's reasoning."
