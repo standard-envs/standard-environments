@@ -47,7 +47,7 @@ Several of the 81 already compute the fraction and write it under another key wh
 (automationbench `partial_credit`, domainbench-24 `criterion_fraction`, deep-swe-1-1 `partial`, the deterministic-contract sets
 `contract_score`). The board's per-family reward map reads those keys, which is why some of these sets show partial scores.
 
-**Source benchmarks.** None of the 81 has a source whose per-task score is a fraction:
+**Source benchmarks.** Of the 68 sets whose source scorer was read, none scores a task as a fraction; the other 13 are unknown:
 
 | source per-task score (81 sets) | sets | tasks |
 |---|---:|---:|
@@ -55,8 +55,9 @@ Several of the 81 already compute the fraction and write it under another key wh
 | both: a binary verdict as the headline, plus a per-test or fraction record | 18 | 2,307 |
 | unknown: the scorer is not public or was not read | 13 | 4,505 |
 
-Harbor's own adapters agree: of the 24 that exist for these sets, 22 write 1-or-0. The one that writes a fraction is kramabench,
-whose source scores fractions and which already writes one.
+Harbor's own adapters agree. The adapter check covered all 90 sets surveyed (the 81 plus the 9 mixed sets), and 24 of them have a
+Harbor adapter: 23 write 1-or-0 (compilebench's adapter clones the upstream tasks, whose `test.sh` writes `echo 1`/`echo 0`), and
+1 writes a fraction: kramabench, a mixed set whose source scores fractions and which already writes one.
 
 Read from source code:
 - SWE-bench, `swebench/harness/grading.py` `get_resolution_status`: computes the F2P and P2P fractions and labels a task FULL,
