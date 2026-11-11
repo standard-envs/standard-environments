@@ -141,3 +141,17 @@
   status: pass
   method: "Read only the passages this PR edits against the code: ui-lab-consoles 'Harbor checks' and the footer and Task sections sentences against routers/harbor_checks.py, services/harbor_checks.py, ge_core/harbor_checks.py (line_items), harbor_process.py and components/harbor-checks.tsx; run-submission 'Where run files live' against harbor_process._launch_checks_tail and LocalHarborRunner.job_dir; live-events' kind row against the migration's _SUBJECTS and live_changes.REST_READS; main-vm's 'does not run' against routers/harbor_checks._lane; lane-contract against harbor_process.main and gcp_batch/runner.resolve_job_config. Tests: test_harbor_checks (ge-core), test_harbor_checks_runs (worker), test_harbor_checks_api (API). The rest of each note was not re-read."
   details: "Harbor checks: one button runs nop, oracle, analyze, check and lint as one gate job; the card's five lines, who reads, presses and pays, the live subject, the report file and the lane choice."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/harbor-checks"
+  at: "2026-11-11T23:43:21Z"
+  kind: reread
+  status: pass
+  method: "Read only the passages this commit edits: harbor-fork-chain.md's new '2026-11-11 pin move for Harbor checks' against harbor-patches#90 (commit 64be98147: checker.py passes str(PurePosixPath(workdir) / RESULT_FILENAME); check-task-template/task.toml workdir /app and artifact /app/check-result.json) and the run 3 trajectory; harbor-harness-matrix.md's 'Harbor 0.25 pin' first paragraph against packages/ge-core/pyproject.toml and uv.lock (64be9814). The rest of each note was not re-read."
+  details: "Pin moved 526f8804 -> 64be9814 for harbor-patches#90, check's absolute result path."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/harbor-checks"
+  at: "2026-11-11T23:43:21Z"
+  kind: reread
+  status: pass
+  method: "Read only the passages this commit edits: harbor-fork-chain.md's new '2026-11-11 pin move for Harbor checks' against harbor-patches#90 (commit 64be98147: checker.py passes str(PurePosixPath(workdir) / RESULT_FILENAME); check-task-template/task.toml workdir /app and artifact /app/check-result.json) and the run 3 trajectory; harbor-harness-matrix.md's 'Harbor 0.25 pin' first paragraph against packages/ge-core/pyproject.toml and uv.lock (64be9814). The rest of each note was not re-read."
+  details: "Pin moved 526f8804 -> 64be9814 for harbor-patches#90, check's absolute result path."
