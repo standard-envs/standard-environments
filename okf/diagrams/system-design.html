@@ -409,8 +409,8 @@ footer { font-size: 13px; color: var(--muted); border-top: 1px solid var(--line)
         <thead><tr><th>Piece</th><th>Address</th><th>Accepts from the internet</th><th>Reaches out to</th></tr></thead>
         <tbody>
           <tr><td>Main VM</td><td>Private, plus one reserved public address for outbound calls</td><td>Nothing. Browsers arrive down a Cloudflare tunnel the VM opened; SSH only through Google's identity proxy</td><td>Cloud SQL, Temporal, Zero, Google's APIs, the gateway</td></tr>
-          <tr><td>Temporal VM</td><td>Private, in its own network peered with the main one</td><td>Nothing. Port 7233 from the main network, with a client certificate; that port, SSH and the admin page also through Google's identity proxy</td><td>Cloud SQL</td></tr>
-          <tr><td>Zero VM</td><td>Private</td><td>Nothing. Port 4848 from the main VM only; SSH through Google's identity proxy</td><td>Cloud SQL</td></tr>
+          <tr><td>Temporal VM</td><td>Private, in its own network peered with the main one, plus a public address for outbound calls</td><td>Nothing. Port 7233 from the main network, with a client certificate; that port, SSH and the admin page also through Google's identity proxy</td><td>Cloud SQL</td></tr>
+          <tr><td>Zero VM</td><td>Private, plus a public address for outbound calls</td><td>Nothing. Port 4848 from the main VM only; SSH through Google's identity proxy</td><td>Cloud SQL</td></tr>
           <tr><td>Cloud SQL</td><td>Private address on a Google service range peered to the main network, plus a public address kept for developer laptops</td><td>Only connections made through Google's connector with a valid identity; no network is authorized by address</td><td>Nothing</td></tr>
           <tr><td>Trial VMs</td><td>A temporary public address each, for the life of one trial phase</td><td>Nothing: every inbound packet is denied</td><td>Anything: the gateway, model providers, package and image hosts, the content store</td></tr>
           <tr><td>Model gateway, public facade</td><td>Public</td><td>Inference calls that carry that job's own key</td><td>The gateway service, to which it forwards them</td></tr>
