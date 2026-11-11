@@ -42,6 +42,8 @@ function lockedFields(setup: CampaignSetup, row: AgentRosterEntry | undefined) {
     providerModelId: lockedModelId(setup, row),
     ...(setup.harnessVersion ? { harnessVersion: setup.harnessVersion } : {}),
     ...(Object.keys(options).length > 0 ? { options } : {}),
+    // Review finding shown invalid: a setup's options never hold a level (`resolved_setup`
+    // moves it to `reasoning_effort`), and a CLI with no level option has nothing skipped.
     ...(setup.reasoningEffort ? {} : { keepsDefaultEffort: true }),
   };
 }

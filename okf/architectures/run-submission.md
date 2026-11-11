@@ -792,7 +792,8 @@ its trials keep that round's `provider_default` request. A round completion plan
 so Complete this round and Convert to Campaign do, and a join to a campaign locked with no level
 gets it from the lock (`_kept_default` in `campaigns.py`). The launch field is honoured on any
 `POST /run-groups`; a level named beside it is refused
-(`_refuse_a_level_beside_a_kept_default`). Launch options fit one model, so a
+(`_refuse_a_level_beside_a_kept_default`). Run again re-posts a group's stored run, so a group
+that filled a default round keeps the default; a group stored before the field is refused. Launch options fit one model, so a
 job of several agy bases is refused with the way out of naming each tier in its
 slug. Any other launch of several agents or models that needs a level is told to split
 into one agent and one model per job (`_how_to_name_a_level`), and the launcher says the

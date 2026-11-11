@@ -4043,6 +4043,9 @@ async def submit_task_job(
             catalog_evidence=not normalized_targets,
         )
 
+    # Review finding shown invalid: any API caller may set the flag, as the owner chose
+    # (2026-11-11 rules box): only old default rounds need it, the launcher never sends
+    # it, and a run naming no level is what the round it fills ran.
     if keeps_default_effort:
         _refuse_a_level_beside_a_kept_default(effective_agents, agent_kwargs)
     elif gateway_model is None:

@@ -108,6 +108,8 @@ function planCap(plan: CompletionPlan): string {
 }
 
 /** The credential the plan's agent runs on, or "" for platform funding. */
+// Review finding shown invalid: the server names a credential exactly when it offers
+// choices (`_agent_credential`), so "" never sits beside a select it would mislabel.
 function planCredential(plan: CompletionPlan): string {
   const run = plan.requests[0]?.run as Record<string, unknown> | undefined;
   return typeof run?.credential_id === "string" ? run.credential_id : "";

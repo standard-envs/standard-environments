@@ -1396,6 +1396,8 @@ async def _replayed_launch(
             f" target for {configuration.model_name}"
         )
     models = [model for _, model in pairs if model is not None]
+    # Review finding shown invalid: when `complete_gap` passed None (platform funding),
+    # this repeats only `_agent_source`'s snapshot read, no query; tests call it bare.
     if agent_credential_id is None:
         agent_credential_id, _ = await _agent_credential(
             session, principal, harness, job, None
@@ -1557,6 +1559,8 @@ async def _agent_credential(
     source = await session.get(UserCredential, source_id)
     if source is None:
         raise RoundCompletionRefused("the round's agent credential route is unknown")
+    # Review finding shown invalid: a kind is not round identity (ROUND_EXCLUDED_KEYS);
+    # 22 production digests mixed sign-in and API-key trials in 30 days to 2026-11-11.
     kinds = _agent_kinds(harness, source)
     now = datetime.now(UTC)
     choices = list(

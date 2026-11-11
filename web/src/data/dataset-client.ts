@@ -771,8 +771,6 @@ async function readDatasetLeaderboard(path: string, signal?: AbortSignal): Promi
   };
 }
 
-/** What completing one incomplete round launches, built by the server from a run
- * that produced the round, or why it cannot be matched exactly. */
 /** One of the caller's credentials a round completion's agent may run on. */
 export interface RoundAgentCredential {
   readonly id: string;
@@ -781,6 +779,8 @@ export interface RoundAgentCredential {
   readonly kind: CredentialKind;
 }
 
+/** What completing one incomplete round launches, built by the server from a run
+ * that produced the round, or why it cannot be matched exactly. */
 export type RoundCompletion =
   | {
       readonly kind: "ready";
