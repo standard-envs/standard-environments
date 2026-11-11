@@ -767,10 +767,10 @@ def test_a_peak_without_proc_is_the_rusage_reading(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Where /proc is missing, as on macOS, a process's own peak is its `ru_maxrss`."""
-    monkeypatch.syspath_prepend(str(REPO / "scripts" / "lanes"))
+    monkeypatch.syspath_prepend(str(REPO / "scripts" / "lanes" / "lane_plugin"))
     # By package, as `bounded_suite` is: a lane preloads `-p rss_budget` from its
     # runner's checkout, which under an absolute core.hooksPath is the root.
-    from scripts.lanes import rss_budget
+    from scripts.lanes.lane_plugin import rss_budget
 
     def no_proc(_: str) -> SimpleNamespace:
         """Stand in for `Path` where nothing answers under /proc."""
@@ -780,6 +780,23 @@ def test_a_peak_without_proc_is_the_rusage_reading(
     before = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     peak = rss_budget.own_peak()
     assert before <= peak <= resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+
+
+def test_a_lane_imports_none_of_its_runners_modules(tmp_path: Path) -> None:
+    """The memory plugin a lane preloads brings no module of the checkout its runner
+    came from, so the tested tree's own `scripts.suite_lock` is the one it imports."""
+    lane = """\
+import importlib.util
+import sys
+
+
+def test_lane():
+    \"\"\"Fail on any runner module already loaded or importable by a bare name.\"\"\"
+    assert "scripts.suite_lock" not in sys.modules
+    assert "bounded_suite" not in sys.modules
+    assert importlib.util.find_spec("bounded_suite") is None
+"""
+    assert _run(tmp_path, {"test_lane.py": lane}) == 0
 
 
 def test_a_finished_child_does_not_count_its_lanes_peak_a_second_time(

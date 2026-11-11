@@ -10,7 +10,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
-from bounded_suite import OVER_BUDGET, SHARE
+from lane_share import OVER_BUDGET, SHARE
 
 
 def own_peak() -> int:

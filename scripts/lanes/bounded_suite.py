@@ -25,6 +25,7 @@ from pathlib import Path
 
 if __package__ != "scripts.lanes":
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from scripts.lanes.lane_plugin.lane_share import OVER_BUDGET, SHARE
 from scripts.suite_lock import (
     CloneLease,
     acquire_slots,
@@ -61,10 +62,6 @@ POOLS = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS")
 LANE_LIMIT = "GE_TEST_MAX_LANES"
 #: Set on a process already inside its budget, naming that budget.
 INSIDE = "GE_BOUNDED_SUITE"
-#: A lane's share of the budget in MB, which `rss_budget` holds where no cap does.
-SHARE = "GE_TEST_RSS_BUDGET_MB"
-#: The exit status of a pytest process that went over its share.
-OVER_BUDGET = 75
 #: Pytest's default `norecursedirs`, which a folder's expansion skips as pytest does.
 SKIPPED = frozenset(
     {"node_modules", "build", "dist", "venv", "CVS", "_darcs", "{arch}"}
@@ -599,7 +596,9 @@ def run(
     if "PYTEST_ADDOPTS" in environment:
         environment["PYTEST_ADDOPTS"] = serial_options(environment["PYTEST_ADDOPTS"])
     pytest_args = shlex.split(serial_options(shlex.join(pytest_args)))
-    plugins = str(Path(__file__).resolve().parent)
+    # Only the plugin's folder: the runner's own folder would load its checkout's
+    # `bounded_suite` and `scripts.suite_lock` ahead of the tested tree's.
+    plugins = str(Path(__file__).resolve().parent / "lane_plugin")
     path = os.pathsep.join(filter(None, [plugins, environment.get("PYTHONPATH")]))
     pending = list(planned)
     running: dict[int, tuple[subprocess.Popen[bytes], int, list[str], Path]] = {}
