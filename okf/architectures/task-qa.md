@@ -709,13 +709,7 @@ runs the previous model.
 
 `TaskQaWorkflow` owns one deployment-scoped session generation. The dispatcher
 claims queued sessions, creates a generation capability and launches the existing
-Cloud Run plugin job. `create_session` stores a new conversation as `queued`, so its
-first generation launches when the conversation is created, not at its first message.
-The runtime opens the CLI and waits up to `idle_seconds` (600) for a message; if none
-comes, it sends `idle` and exits, and a later message launches a new generation as before.
-Opening an existing conversation starts nothing. In production over the 30 days to
-2026-11-11, a builder's first message waited a median 76.5s for `started` with no runtime
-up and 0.5s with one up, and people sent it a median 104s after pressing New. The API stores only the capability hash. The trusted parent
+Cloud Run plugin job. The API stores only the capability hash. The trusted parent
 holds the broker capability; the sandboxed harness process receives only its provider
 credential and registered evidence/proposal tools. The parent retries a server error
 four times, and an API that is away (no connection, or a gateway's 502, 503 or 504 that
@@ -727,6 +721,13 @@ because a call that stalled once would stall again and pile up. When the parent 
 tool route cancels the call and any query it is running, and answers 499. Shell, browser and web search
 tools are disabled by the pinned session command. Evidence text remains untrusted
 model input.
+
+`create_session` stores a new conversation as `queued`, so its first generation launches
+when the conversation is created, not at its first message. The runtime opens the CLI and
+waits up to `idle_seconds` (600) for a message. If none comes, it sends `idle` and exits,
+and a later message launches a new generation as before. A launch that fails before any
+message marks the new conversation failed with its error, and its first message requeues
+it (`submit_message`). Opening an existing conversation starts nothing.
 
 The image installs every pinned row with run instructions and a download into
 `/opt/ge/conversation-clis`:

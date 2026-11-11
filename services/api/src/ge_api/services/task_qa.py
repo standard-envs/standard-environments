@@ -701,6 +701,9 @@ async def create_session(
         model=pick.cli_model if pick else settings.picked_model or settings.model,
         effort=settings.agent_options.get("reasoning_effort"),
         credential_id=settings.credential_id,
+        # Review (pre-push), by design: every create launches, and an unused one idles
+        # out after idle_seconds; a failed launch shows on the new conversation and its
+        # first message requeues it (submit_message). The approved plan accepts both.
         status="queued",
     )
     await runtime_allowed(db, row, principal)
