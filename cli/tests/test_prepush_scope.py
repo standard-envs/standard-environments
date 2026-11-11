@@ -1675,6 +1675,24 @@ def test_a_ge_core_guard_runs_when_the_code_it_reads_changes(
 
 
 @pytest.mark.parametrize(
+    "path",
+    [
+        "services/gateway-runtime/src/ge_gateway_runtime/main.py",
+        "services/gateway-runtime/pyproject.toml",
+        "packages/ge-cloud-run-identity/src/ge_cloud_run_identity/__init__.py",
+        "images/gateway-runtime/Dockerfile",
+        "uv.lock",
+        "infra/litellm/gcp/variables.tf",
+        "scripts/build_gateway_runtime_image.py",
+    ],
+)
+def test_the_facade_pin_test_runs_when_an_input_of_its_image_changes(path: str) -> None:
+    """A change to what the gateway facade image is built from selects the pin test."""
+    roots, _, _ = gate.touched_surfaces([path])
+    assert "cli/tests/test_gateway_runtime_pin.py" in roots
+
+
+@pytest.mark.parametrize(
     ("path", "guard"),
     [
         (

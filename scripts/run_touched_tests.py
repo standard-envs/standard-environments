@@ -76,6 +76,16 @@ SHARED_GUARD_INPUTS = {
         "uv.lock",
         "scripts/aws*",
     ),
+    # Hashes what the facade image is built from; `packages/*` because the digest takes
+    # whichever workspace packages the facade's lockfile export names.
+    "cli/tests/test_gateway_runtime_pin.py": (
+        "services/gateway-runtime/src/*",
+        "services/gateway-runtime/pyproject.toml",
+        "packages/*/src/*",
+        "packages/*/pyproject.toml",
+        "images/gateway-runtime/*",
+        "uv.lock",
+    ),
     "packages/ge-core/tests/test_control_plane_stores_nothing.py": (
         "services/api/src/ge_api/*",
         "services/worker/src/ge_worker/*",
