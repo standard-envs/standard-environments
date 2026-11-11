@@ -768,7 +768,9 @@ def test_a_peak_without_proc_is_the_rusage_reading(
 ) -> None:
     """Where /proc is missing, as on macOS, a process's own peak is its `ru_maxrss`."""
     monkeypatch.syspath_prepend(str(REPO / "scripts" / "lanes"))
-    import rss_budget
+    # By package, as `bounded_suite` is: a lane preloads `-p rss_budget` from its
+    # runner's checkout, which under an absolute core.hooksPath is the root.
+    from scripts.lanes import rss_budget
 
     def no_proc(_: str) -> SimpleNamespace:
         """Stand in for `Path` where nothing answers under /proc."""
