@@ -388,9 +388,11 @@ build does not constitute a cloud rollout.
 
 ## Harbor 0.25 pin (2026-11-11)
 
-GE pins Harbor 0.25.0 and RewardKit 0.2.4 at fork commit `9aa40e3f` (fork branch
+GE pins Harbor 0.25.0 and RewardKit 0.2.4 at fork commit `526f8804` (fork branch
 `patched/v0.25.0`: the 83 patches of `patched/v0.24.0` replayed onto upstream v0.25.0, plus
-`model-name-aliases`, harbor-patches#87). What moved in GE:
+`model-name-aliases` (harbor-patches#87), the oracle's count of skipped steps
+(harbor-patches#89) and three gateway route patches (harbor-patches#88)). The first 0.25 pin
+was `9aa40e3f`. What moved in GE:
 
 - **Where Harbor resolves credentials.** Upstream deleted `harbor.agents.model_connection`.
   GE reads `harbor.agents.agent_auth_resolution` (`PROVIDERS`, `ModelConnectionSpec`,
@@ -422,6 +424,14 @@ GE pins Harbor 0.25.0 and RewardKit 0.2.4 at fork commit `9aa40e3f` (fork branch
   `model_api_format=openai_chat_completions` in place of a `grok_config` overlay, which 0.25
   keeps as the user's own entry and no longer completes. Each of the three rows keeps the
   0.24 form in `earlier_gateway_channels`, which `evaluation_config` reads a stored run under.
+- **A run's own endpoint names its models.** At `9aa40e3f` claude-code and kimi-code dropped
+  the first segment of a gateway model name (`openrouter/anthropic/x` reached the CLI as
+  `anthropic/x`), and the gateway, whose key allows the whole alias only, answered 403. goose
+  got the base URL with its `/v1` as `OPENAI_HOST`, appended `v1/chat/completions` itself and
+  got 404. At `526f8804` the fork sends claude-code and kimi-code the model name whole
+  whenever the run supplies an endpoint, and gives goose a host without the `/v1`, as 0.24
+  did. No channel row changed, so a recorded run names its model the same way before and
+  after; kimi-code's row quotes the changed source line.
 - **The table re-derives with no drift.** 36 of 57 rows had drifted and 23 accepted no
   provider. Most quoted lines were renames. Gates that changed kind: aider and grok-build no
   longer hold a provider set in source, so their rows name the same providers as branches of
@@ -449,16 +459,24 @@ GE pins Harbor 0.25.0 and RewardKit 0.2.4 at fork commit `9aa40e3f` (fork branch
   `.harborignore` filter. `compose_networks` passes both; its path check does not apply
   `.harborignore` exclusions, because a stored task tree has no host path to match them on.
 - **Launches are snapshotted.** `test_harness_launch_snapshot.py` builds each installed
-  agent with the model name, env and kwargs GE sends (its gateway route and one key per
-  accepted provider), runs it against a recording environment and compares every command,
-  env and uploaded config with `tests/fixtures/harness_launches.json`. A Harbor update that
-  changes what a CLI is started with is a diff to review, as `harness_hosts.json` is for
-  egress. Egress hosts did not change at this pin beyond `fabric`.
+  agent with the model name, env and kwargs GE sends (its gateway route, on its own channel
+  or its protocol's default, once with a slash-free alias and once with a provider-led name,
+  and one key per accepted provider), runs it against a recording environment and compares
+  every command, env and uploaded config with `tests/fixtures/harness_launches.json`. A
+  Harbor update that changes what a CLI is started with is a diff to review, as
+  `harness_hosts.json` is for egress. A second test fails any gateway launch that does not
+  hand the CLI the gateway model whole. Through `9aa40e3f` the snapshot held only rows with
+  their own channel and only the slash-free alias, so the three breaks above passed it.
+  Egress hosts did not change at this pin beyond `fabric`.
 
 Smoke proofs are kept by each deployment, and one recorded at an earlier pin keeps its
-harness proven without being checked against today's mapping (ruling 2026-09-30). The routes
-whose mapping changed here (aider, nemo-agent, grok-build) and the two new ones (goose and
-openclaw on OpenRouter) are the first to smoke after deploy.
+harness proven without being checked against today's mapping (ruling 2026-09-30). Real
+trials through the platform gateway on 2026-11-11 (`se registry smoke-gateway`, model
+`openrouter/anthropic/claude-haiku-5.5`, a task that writes one file): aider, grok-build,
+openclaw, codex, opencode, mini-swe-agent, openhands, kimi-cli, cline-cli, mimo, mcode,
+terminus-2 and nemo-agent completed at `9aa40e3f`; claude-code, goose and kimi-code failed
+there, passed the same trial on 0.24, and pass on the fork at `526f8804`. hermes fails at its
+own installer on 0.24 and 0.25 alike.
 
 Recorded runs stay comparable across the pin: see "Controls the runner sets for itself" in
 [run-outcome-classification.md](run-outcome-classification.md). The run-analysis and

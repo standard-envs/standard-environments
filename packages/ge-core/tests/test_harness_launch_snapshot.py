@@ -16,6 +16,7 @@ from unittest.mock import AsyncMock, patch
 from ge_core.harbor.custom_agents import custom_agent_binding
 from ge_core.harbor.provider_support import (
     PINNED_HARNESS_PROVIDER_SUPPORT,
+    gateway_channel_for,
     harness_accepts_provider,
 )
 from ge_core.ports.gateway_route import GatewayProtocol
@@ -23,7 +24,8 @@ from ge_core.ports.gateway_route import GatewayProtocol
 SNAPSHOT = Path(__file__).parent / "fixtures" / "harness_launches.json"
 _KEY = "KEY-SENTINEL"
 _GATEWAY = "https://gateway.example"
-_ALIAS = "ge-alias-1"
+#: The gateway model shapes routes carry: a slash-free alias and a provider-led name.
+_ALIASES = {"gateway": "ge-alias-1", "gateway | routed": "openrouter/vendor/model-x-1"}
 #: Our provider prefixes and the variables a key of each is delivered under.
 _NATIVE = {
     "anthropic": ("anthropic/model-x-1", ("ANTHROPIC_API_KEY",)),
@@ -121,13 +123,15 @@ async def _launches(logs: Path) -> dict[str, Any]:
     for harness, row in sorted(PINNED_HARNESS_PROVIDER_SUPPORT.items()):
         if custom_agent_binding(harness) or ".installed." not in row.module:
             continue  # ours, or a host-side agent that needs a live environment
-        channel = row.gateway_channel
-        if channel and row.gateway_protocol is not GatewayProtocol.UNPROVEN:
-            cases[f"{harness} | gateway"] = await _launch(
+        routed = row.gateway_protocol is not GatewayProtocol.UNPROVEN
+        aliases = _ALIASES if routed and not row.gateway_blocker else {}
+        for label, alias in aliases.items():
+            channel = gateway_channel_for(harness)  # its own, or its protocol's default
+            cases[f"{harness} | {label}"] = await _launch(
                 harness,
-                channel.harbor_model(_ALIAS),
+                channel.harbor_model(alias),
                 channel.runtime_env(key=_KEY, base_url=_GATEWAY),
-                channel.agent_kwargs_for(base_url=_GATEWAY, gateway_model=_ALIAS),
+                channel.agent_kwargs_for(base_url=_GATEWAY, gateway_model=alias),
                 logs,
             )
         for provider, (model, names) in _NATIVE.items():
@@ -161,6 +165,18 @@ def test_each_agent_launch_matches_the_reviewed_snapshot(tmp_path: Path) -> None
     assert not changed, (
         f"launches changed for {changed}; review the diff, then rewrite {SNAPSHOT.name}"
     )
+
+
+def test_every_gateway_launch_names_its_model_whole(tmp_path: Path) -> None:
+    """A gateway key allows one exact model name, so no launch may shorten it."""
+    shortened = sorted(
+        name
+        for name, case in _derive(tmp_path).items()
+        for label, alias in _ALIASES.items()
+        if name.endswith(f" | {label}")
+        and alias not in json.dumps([case.get("exec"), case.get("uploads")])
+    )
+    assert not shortened, f"the gateway model is not sent whole by {shortened}"
 
 
 if __name__ == "__main__":
