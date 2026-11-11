@@ -38,6 +38,7 @@ from ge_core.retry_policy import (
     NONRETRYABLE_GRADING_EXCEPTIONS,
     REGRADE_ERROR,
     RETRYABLE_GRADING_EXCEPTIONS,
+    retries_automatically,
 )
 from ge_core.task_tree import TaskPath
 
@@ -500,7 +501,12 @@ def classify_step_failures(
         return None
     # An agent failure reruns its grading too; a retry helps only if every step's would.
     phase = "agent" if any(f.phase == "agent" for _, f in failed) else "verifier"
-    name, first = next((n, f) for n, f in failed if f.phase == phase)
+    in_phase = [(n, f) for n, f in failed if f.phase == phase]
+    # Graded steps run on past a failed one; one that would fail again keeps it manual.
+    name, first = next(
+        ((n, f) for n, f in in_phase if not retries_automatically(f.code, f.phase)),
+        in_phase[0],
+    )
     others = f" ({len(failed)} steps failed)" if len(failed) > 1 else ""
     return first._replace(
         message=f"step {name}: {first.message or ''}{others}",

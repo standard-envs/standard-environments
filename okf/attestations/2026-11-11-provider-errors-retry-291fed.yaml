@@ -68,3 +68,10 @@
   status: pass
   method: "Re-read the failed-attempt (agent) row against attempt_outcome.py TRANSIENT_AGENT_EXCEPTIONS and retry_policy.py's provider_unavailable row. The rest of the note was not re-read."
   details: "The agent row says a provider_unavailable one-slot run that kept its failed trial is still retried automatically (after_trial)."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/provider-errors-retry"
+  at: "2026-11-11T06:12:24Z"
+  kind: reread
+  status: pass
+  method: "Re-read the failed attempt (step) row against attempt_outcome.py classify_step_failures and retry_policy.py retries_automatically / ATTEMPT_PHASE_STAGE; checked service.py now imports the map. The rest of the note was not re-read."
+  details: "A multi-step attempt takes an automatic reason only when every failed step in its phase has one; the phase-to-stage map moved from the worker to retry_policy.py."

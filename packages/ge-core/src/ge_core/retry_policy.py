@@ -400,6 +400,16 @@ def retry_policy_row(
     return row
 
 
+#: Attempt phases (166) in the job's failure-stage vocabulary.
+ATTEMPT_PHASE_STAGE = {"agent": "agent", "verifier": "grader"}
+
+
+def retries_automatically(code: str, phase: str) -> bool:
+    """Whether a failed attempt's code, in its phase, has an automatic registry row."""
+    row = retry_policy_row(code, ATTEMPT_PHASE_STAGE.get(phase, phase))
+    return row is not None and row.automatic
+
+
 def retryable_per_policy(
     failure_reason: str | None,
     failure_stage: str | None,

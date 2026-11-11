@@ -12,6 +12,7 @@ from ge_core.harbor.attempt_outcome import (
     AGENT_ENVIRONMENT_ERROR,
     AGENT_NO_MODEL_CALLS,
     AGENT_TIMEOUT,
+    PROVIDER_UNAVAILABLE,
     TASK_IMAGE_BUILD_FAILED,
     TASK_IMAGE_BUILD_SETUP_FAILED,
     VERIFIER_NOT_SCORED,
@@ -1278,6 +1279,34 @@ def test_a_step_with_a_malformed_exception_type_is_still_classified() -> None:
     failure = classify_step_failures(trial)
 
     assert failure is not None and failure.phase == "agent"
+
+
+@pytest.mark.parametrize(
+    ("later", "code"),
+    [
+        ("ApiRateLimitError", AGENT_ENVIRONMENT_ERROR),
+        ("ApiOverloadedError", PROVIDER_UNAVAILABLE),
+    ],
+)
+def test_a_run_retries_automatically_only_if_every_failed_step_would(
+    later: str, code: str
+) -> None:
+    """Graded steps run on after a failed one (1 of 35 such trials in Oct-Nov 2026 mixed
+    a 5xx with a lasting error); a step that would fail again keeps the run manual."""
+    overloaded = {"exception_type": "ApiOverloadedError", "exception_message": "529"}
+    trial = {
+        "exception_info": None,
+        "step_results": [
+            _step("security", overloaded, 0.0),
+            _step("tests", {"exception_type": later, "exception_message": "x"}, 0.0),
+        ],
+    }
+
+    failure = classify_step_failures(trial)
+
+    assert failure is not None
+    assert (failure.phase, failure.code, failure.retryable) == ("agent", code, True)
+    assert failure.message is not None and "(2 steps failed)" in failure.message
 
 
 def test_a_split_runs_agent_record_carries_its_step_failures() -> None:
