@@ -156,3 +156,10 @@
   status: pass
   method: "PR 1740 review round 3: read the judge-level paragraph's new sentences against gate.py enqueue_gate_run_idempotent and enqueue_draft_gate_run_idempotent (the kwargs env fill before the active quality-check comparison), additional_gradings.py add_judge_to_run_group, cli _harbor.secure_gate_run (reached from _gate.run_ladder by se task validate and se push --trust) and job_env.py with_default_judge_effort. The rest of the note was not re-read."
   details: "Gate rungs, a draft gate before its replay check, the se local gate and the Add a judge check now fill the judge's default level too."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/judge-effort"
+  at: "2026-11-11T05:03:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because this PR edits okf/architectures/run-outcome-classification.md, its only internal source. Searched the survey for run-outcome-classification, provider_default, effort and level: its one use of that note is the reward-contract sentence (line 30), which still matches run-outcome-classification.md line 1859. This PR's edit there is the evaluation_config judge-effort sentence, which the survey does not cite. The survey's per-dataset findings and external sources were not read."
+  details: "No statement in the survey depends on the judge-effort sentence this PR changed."
