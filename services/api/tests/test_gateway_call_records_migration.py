@@ -6,7 +6,7 @@ from test_migrations import _alembic_config
 
 from ge_api.testing import temporary_migrated_database
 
-BEFORE = "3b8e5d1f9a27"
+BEFORE = "7e2c9b41d5a3"
 ADD_ANA = "INSERT INTO users (user_id, role) VALUES ('ana', 'contributor')"
 
 

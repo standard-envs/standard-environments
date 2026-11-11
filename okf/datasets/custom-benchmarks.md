@@ -1068,8 +1068,8 @@ Migration `5e1b7c2d9a40` moved the former `custom_benchmarks.leaderboard_groups`
 rows and dropped that column. Deleting a benchmark deletes its rows. Services reach the
 rows through `group_owners.GroupOwner`. The `PUT` still replaces the whole list under the
 benchmark lock: it updates kept rows, adds new ones and deletes the rest. SQL never queries
-a definition's fields, an explicit category-B JSONB exception alongside the existing
-validated configuration documents.
+a definition's fields: it is a validated document stored whole, like the existing
+configuration documents.
 
 The Leaderboard tab has `Grouping: Standard | Model groups`. Choosing a button remembers
 it for that viewer and benchmark in the browser's storage

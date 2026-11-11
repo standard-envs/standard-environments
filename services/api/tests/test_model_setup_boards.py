@@ -6,20 +6,24 @@ from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
-from test_analyze_board import THREE, _scored
+from test_analyze_board import THREE, _launch, _scored
 from test_analyze_board_public import _dataset, _round
 from test_custom_benchmark_rounds_api import FINISHED, OWNER, STRANGER, _trial
 from test_dataset_reads_api import _digest, _run, _score
 from test_leaderboard_model_lifetime import _setup
 
 from ge_api.db.tables import (
+    AnalyzeBoardConfig,
+    AnalyzeBoardTrial,
     AnalyzeDatasetModelStats,
+    AnalyzeGroupStats,
     AnalyzeModelStats,
     CanonicalDatasetTask,
     CustomBenchmarkTask,
     RunGroupTask,
     ScoreRefreshQueue,
     Task,
+    TrialOutcome,
     User,
 )
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
@@ -30,6 +34,7 @@ from ge_api.leaderboard_model_schemas import (
 from ge_api.services import analyze_parts
 from ge_api.services import leaderboard_model_groups as groups
 from ge_api.services.analyze_stats import (
+    follow_owner,
     mark_dataset_boards,
     read_dataset_stats,
     zero_readable_boards,
@@ -137,11 +142,9 @@ async def test_an_errored_attempt_counts_for_the_groups_whose_versions_ran(
     assert failed == {keys["v2"]}
 
 
-async def test_an_error_counts_on_an_admitted_version_another_group_sampled(
-    session, users
-):
-    """A group's error on a version its window admits counts once any group sampled
-    that version, as a Standard row's does; its own samples need not include it."""
+async def _error_on_a_version_only_the_other_group_sampled(session):
+    """model-a errors on version 2 of the first task, which only model-b sampled, and
+    both are saved as model groups whose windows admit it."""
     benchmark, tasks, run = await _scored(session)
     later = Task(
         org=tasks[0].org,
@@ -200,11 +203,209 @@ async def test_an_error_counts_on_an_admitted_version_another_group_sampled(
         ),
     )
     await drain_score_queue(session)
+    return benchmark, tasks, run, context
+
+
+async def test_an_error_counts_on_an_admitted_version_another_group_sampled(
+    session, users
+):
+    """A group's error on a version its window admits counts once any group sampled
+    that version, as a Standard row's does; its own samples need not include it."""
+    _, _, _, context = await _error_on_a_version_only_the_other_group_sampled(session)
     stored = await stored_setup(session, context.row)
     board = await analyze_parts.read_document(session, stored.board_id)
     keys = {c["name"]: c["key"] for c in board["configurations"]}
     failed = {r["config"] for r in board["outcomes"] if r["outcome_class"] == "failed"}
     assert failed == {keys["model-a"]}
+
+
+async def _attempts(session, board):
+    """The errored attempts a board stores, as (configuration key, trial)."""
+    return {
+        (row.config_key, row.trial_id)
+        for row in await session.scalars(
+            sa.select(AnalyzeBoardTrial)
+            .where(AnalyzeBoardTrial.board_id == board, AnalyzeBoardTrial.attempt)
+            .execution_options(populate_existing=True)
+        )
+    }
+
+
+async def _follow_one_more(session, benchmark, run, task, model, board=None):
+    """Score one more attempt of *model* on *task* and follow it, with no rebuild;
+    returns whether the follow itself marked *board* again."""
+    _, trial = await _trial(
+        session,
+        run,
+        task,
+        model=model,
+        reward=0.5,
+        finished_at=FINISHED + timedelta(minutes=9),
+    )
+    await drain_score_queue(session, rebuild=False)
+    outcome = await session.scalar(
+        sa.select(TrialOutcome).where(TrialOutcome.trial_id == trial.trial_id)
+    )
+    marks = await analyze_parts.marks_of(session, [board] if board else [])
+    await follow_owner(
+        worker_sessions(session),
+        "benchmark",
+        benchmark.benchmark_id,
+        [(outcome.task_org, outcome.task_name, [outcome.evaluation_config_digest])],
+    )
+    return await analyze_parts.marks_of(session, [board] if board else []) != marks
+
+
+async def test_a_follow_keeps_an_error_on_a_version_another_group_sampled(
+    session, users
+):
+    """A follow rebuilds one model group, yet its errors count on the versions every
+    group sampled; the groups it did not rebuild still say which those are."""
+    (
+        benchmark,
+        tasks,
+        run,
+        context,
+    ) = await _error_on_a_version_only_the_other_group_sampled(session)
+    board = (await stored_setup(session, context.row)).board_id
+    before = await _attempts(session, board)
+    assert before
+    await _follow_one_more(session, benchmark, run, tasks[1], "model-a")
+    assert await _attempts(session, board) == before
+
+
+async def test_a_follow_keeps_an_error_in_a_run_another_row_sampled(session, users):
+    """On a Standard board a row's errors count in the runs any row sampled: model-a
+    only errored in the second launch, which model-b's samples put on the board."""
+    benchmark, tasks, run = await _scored(session)
+    second = await _launch(session, benchmark, tasks, tasks)
+    after = FINISHED + timedelta(minutes=5)
+    for task in tasks:
+        await _trial(
+            session, second, task, model="model-b", reward=1.0, finished_at=after
+        )
+    _, agent = await _trial(
+        session, second, tasks[0], model="model-a", reward=None, finished_at=after
+    )
+    agent.harbor_payload = {**agent.harbor_payload, ATTEMPT_OUTCOME_KEY: "failed"}
+    await session.flush()
+    await drain_score_queue(session)
+    board = await session.scalar(
+        sa.select(AnalyzeGroupStats.board_id).where(
+            AnalyzeGroupStats.benchmark_id == benchmark.benchmark_id
+        )
+    )
+    before = await _attempts(session, board)
+    assert agent.trial_id in {trial for _, trial in before}
+    # Nothing moved what a row covers, so the follow sends the board to no rebuild.
+    assert not await _follow_one_more(
+        session, benchmark, run, tasks[1], "model-a", board
+    )
+    assert await _attempts(session, board) == before
+
+
+@pytest.mark.parametrize("case", ["no coverage stored", "coverage moved"])
+async def test_a_follow_sends_the_board_to_a_rebuild_when_coverage_is_unknown_or_moved(
+    session, users, case
+):
+    """Unrebuilt rows' errors depend on what every row covers: a row stored before
+    coverage was kept, or a followed row that sampled a new run, needs a full build."""
+    benchmark, tasks, run = await _scored(session)
+    await drain_score_queue(session)
+    board = await session.scalar(
+        sa.select(AnalyzeGroupStats.board_id).where(
+            AnalyzeGroupStats.benchmark_id == benchmark.benchmark_id
+        )
+    )
+    if case == "no coverage stored":
+        await session.execute(
+            sa.update(AnalyzeBoardConfig)
+            .where(AnalyzeBoardConfig.board_id == board)
+            .values(sampled_tasks=None, sampled_versions=None, sampled_runs=None)
+        )
+    else:
+        # The follow's trial completes model-a's round in a second launch, so that run
+        # joins what its row covers.
+        run = await _launch(session, benchmark, tasks, tasks)
+        for task in (tasks[0], tasks[2]):
+            await _trial(
+                session, run, task, model="model-a", reward=0.5, finished_at=FINISHED
+            )
+    assert await _follow_one_more(session, benchmark, run, tasks[1], "model-a", board)
+
+
+async def _standard_board(session):
+    """A scored Standard benchmark with its stored board id."""
+    benchmark, tasks, run = await _scored(session)
+    await drain_score_queue(session)
+    board = await session.scalar(
+        sa.select(AnalyzeGroupStats.board_id).where(
+            AnalyzeGroupStats.benchmark_id == benchmark.benchmark_id
+        )
+    )
+    return benchmark, tasks, run, board
+
+
+async def test_a_follow_that_prunes_a_row_sends_the_board_to_a_rebuild(session, users):
+    """A Standard row that lost every sample leaves the board, and the tasks and runs
+    it covered go with it, so the rows a follow did not rebuild need a full build."""
+    from ge_api.db.tables import ScoreRefreshQueue, Trial, TrialReward
+
+    benchmark, tasks, _, board = await _standard_board(session)
+    trials = sa.select(Trial.trial_id).where(Trial.model_name == "model-a")
+    digests = set(
+        await session.scalars(
+            sa.select(Trial.evaluation_config_digest).where(
+                Trial.model_name == "model-a"
+            )
+        )
+    )
+    await session.execute(
+        sa.delete(TrialReward).where(TrialReward.trial_id.in_(trials))
+    )
+    for task in tasks:
+        session.add(ScoreRefreshQueue(task_org=task.org, task_name=task.name))
+    await drain_score_queue(session, rebuild=False)
+    # A queued row left behind is projected at the follow's first commit, and marks.
+    await session.execute(sa.delete(ScoreRefreshQueue))
+    marks = await analyze_parts.marks_of(session, [board])
+    await follow_owner(
+        worker_sessions(session),
+        "benchmark",
+        benchmark.benchmark_id,
+        [(task.org, task.name, sorted(digests)) for task in tasks],
+    )
+    assert await analyze_parts.marks_of(session, [board]) != marks
+
+
+async def test_a_follow_marks_no_board_a_rebuild_stored_after_its_read(
+    session, users, monkeypatch
+):
+    """A rebuild that lands during a follow's writes stored every row, coverage
+    included, so the follow asks for no second one."""
+    from ge_api.services import analyze_stats
+
+    benchmark, tasks, run, board = await _standard_board(session)
+    await session.execute(
+        sa.update(AnalyzeBoardConfig)
+        .where(AnalyzeBoardConfig.board_id == board)
+        .values(sampled_tasks=None, sampled_versions=None, sampled_runs=None)
+    )
+    prune = analyze_stats.prune_inputs
+
+    async def rebuilt_meanwhile(inner, *args, **kwargs):
+        """Prune, then stamp the board as a rebuild committing right after would."""
+        await prune(inner, *args, **kwargs)
+        await inner.execute(
+            sa.update(AnalyzeGroupStats)
+            .where(AnalyzeGroupStats.board_id == board)
+            .values(computed_at=sa.func.clock_timestamp())
+        )
+
+    monkeypatch.setattr(analyze_stats, "prune_inputs", rebuilt_meanwhile)
+    assert not await _follow_one_more(
+        session, benchmark, run, tasks[1], "model-a", board
+    )
 
 
 async def test_a_dataset_groups_errors_stay_inside_its_version_window(session, users):

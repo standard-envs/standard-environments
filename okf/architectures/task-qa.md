@@ -889,8 +889,8 @@ conversion still leave usage unknown. Conversation usage is unchanged.
 The schema retains whole selection snapshots, native usage/artifact records,
 events and proposal/comparison receipts as JSON documents. SQL never queries
 inside them. Ownership, status, lease generation, sequence and approval identity
-remain relational columns. The category-B guard names these exact document columns;
-the execution-host allowlist confines checkpoint materialization to the Cloud Run job.
+remain relational columns.
+The execution-host allowlist confines checkpoint materialization to the Cloud Run job.
 
 ## Prompt changes and comparisons
 

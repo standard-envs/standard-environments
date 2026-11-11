@@ -1,0 +1,58 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/retire-no-jsonb-test"
+  at: "2026-11-11T03:10:02Z"
+  kind: reread
+  status: pass
+  method: "Searched each body for category B, jsonb and the guard's test name and read each sentence found against test_migrations.py (guard removed) and, for run-submission's GPU sentence, tables/jobs.py's JobSandboxGpu; the rest of each note was not re-read."
+  details: "The no-JSON guard on authored tables is retired (owner, 2026-11-10); no sentence cites it as a rule."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/retire-no-jsonb-test"
+  at: "2026-11-11T03:10:02Z"
+  kind: reread
+  status: pass
+  method: "Searched each body for category B, jsonb and the guard's test name and read each sentence found against test_migrations.py (guard removed) and, for run-submission's GPU sentence, tables/jobs.py's JobSandboxGpu; the rest of each note was not re-read."
+  details: "The no-JSON guard on authored tables is retired (owner, 2026-11-10); no sentence cites it as a rule."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/retire-no-jsonb-test"
+  at: "2026-11-11T03:10:02Z"
+  kind: reread
+  status: pass
+  method: "Searched each body for category B, jsonb and the guard's test name and read each sentence found against test_migrations.py (guard removed) and, for run-submission's GPU sentence, tables/jobs.py's JobSandboxGpu; the rest of each note was not re-read."
+  details: "The no-JSON guard on authored tables is retired (owner, 2026-11-10); no sentence cites it as a rule."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/retire-no-jsonb-test"
+  at: "2026-11-11T03:10:02Z"
+  kind: reread
+  status: pass
+  method: "Searched each body for category B, jsonb and the guard's test name and read each sentence found against test_migrations.py (guard removed) and, for run-submission's GPU sentence, tables/jobs.py's JobSandboxGpu; the rest of each note was not re-read."
+  details: "The no-JSON guard on authored tables is retired (owner, 2026-11-10); no sentence cites it as a rule."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/retire-no-jsonb-test"
+  at: "2026-11-11T03:08:25Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check through test_migrations.py, tables/tasks.py and the edited notes; searched each body for category B, no jsonb and test_category_b and found nothing; bodies not read."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/retire-no-jsonb-test"
+  at: "2026-11-11T03:08:25Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check through test_migrations.py, tables/tasks.py and the edited notes; searched each body for category B, no jsonb and test_category_b and found nothing; bodies not read."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/retire-no-jsonb-test"
+  at: "2026-11-11T03:08:25Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check through test_migrations.py, tables/tasks.py and the edited notes; searched each body for category B, no jsonb and test_category_b and found nothing; bodies not read."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/retire-no-jsonb-test"
+  at: "2026-11-11T03:08:25Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check through test_migrations.py, tables/tasks.py and the edited notes; searched each body for category B, no jsonb and test_category_b and found nothing; bodies not read."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/retire-no-jsonb-test"
+  at: "2026-11-11T03:08:25Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check through test_migrations.py, tables/tasks.py and the edited notes; searched each body for category B, no jsonb and test_category_b and found nothing; bodies not read."
