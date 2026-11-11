@@ -36,11 +36,11 @@ covers:
 
 # The alert-triage plugin
 
-Alert triage reads an alert email (Aikido, Google Cloud), decides whether it is real, and for a real one proposes a change as a pull request that a person approves. It moved here from the standalone deep-alert-triage bot, which ran the same graph on Cloud Run with its own listener, store and Postgres checkpointer. In the app it is an ordinary one-shot plugin (`run-analysis-plugin.md`): the intake starts a run per email, two roles do the agent work, and two trusted steps do everything that needs a credential. The plugin stays Off until an admin sets it up. The repository it works on is the `target` in `src/config/settings.toml`, a row under `src/graph/targets/`: `general-environments` since 2026-11-10, after the first runs went to the `ge-smoke-target` copy.
+Alert triage reads an alert email (Aikido, Google Cloud, Search Console, or any sender an admin lists under "Mail sources" below), decides whether it is real, and for a real one proposes a change as a pull request that a person approves. It moved here from the standalone deep-alert-triage bot, which ran the same graph on Cloud Run with its own listener, store and Postgres checkpointer. In the app it is an ordinary one-shot plugin (`run-analysis-plugin.md`): the intake starts a run per email, two roles do the agent work, and two trusted steps do everything that needs a credential. The plugin stays Off until an admin sets it up. The repository it works on is the `target` in `src/config/settings.toml`, a row under `src/graph/targets/`: `general-environments` since 2026-11-10, after the first runs went to the `ge-smoke-target` copy.
 
 ![One alert from email to pull request, across the trust boundary](../diagrams/alert-triage.png)
 
-The drawing's source is [`alert-triage.excalidraw`](../diagrams/alert-triage.excalidraw). Open it at excalidraw.com to edit it.
+The drawing's source is [`alert-triage.excalidraw`](../diagrams/alert-triage.excalidraw). Open it at excalidraw.com to edit it. Since 2026-11-11 it shows admin-listed sources, the executor's accept, amend or reject, the `triage/needs-you` ending with its Slack buttons, and `bot/<source>-<ref>` branches. How to use and test the plugin, and its history, are in [its README](../../packages/plugins/alert-triage/README.md).
 
 ## The parts
 

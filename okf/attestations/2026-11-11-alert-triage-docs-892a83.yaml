@@ -1,0 +1,7 @@
+- note: "okf/architectures/alert-triage.md"
+  by: "claude/alert-triage-docs"
+  at: "2026-11-11T03:04:27Z"
+  kind: reread
+  status: pass
+  method: "Read the note in full against step/ending.py (end(), unparsed), step/slack.py (announce, conclude, buttons), step/closing.py, intake/settings.py, intake/slack_actions.py and policy/complexity.toml; confirmed against runs 41d674b5 (PR #1739) and f1ca69cf (already_fixed at L0) on 2026-11-11."
+  details: "Opening line names Search Console and admin-listed senders; the drawing paragraph says what the redrawn diagram shows and links the new plugin README."
