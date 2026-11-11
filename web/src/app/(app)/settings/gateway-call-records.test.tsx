@@ -85,6 +85,19 @@ describe("GatewayCallRecords", () => {
     expect(screen.getByRole("button", { name: "Start recording" })).toBeInTheDocument();
   });
 
+  it("names a failure without an API detail as a settings failure", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValueOnce(response({ record: true })).mockResolvedValueOnce(response(null, 500)),
+    );
+    const user = userEvent.setup();
+    mount();
+
+    await user.click(await screen.findByRole("button", { name: "Stop recording" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Settings request failed with HTTP 500");
+  });
+
   it("names a refused change and keeps the saved state", async () => {
     vi.stubGlobal(
       "fetch",

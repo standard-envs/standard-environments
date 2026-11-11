@@ -17,6 +17,8 @@ _NOT_FOR_PROVIDER = frozenset(
         "x-claude-code-session-id",
         "x-claude-code-agent-id",
         "x-claude-code-parent-agent-id",
+        # session-id, thread-id, traceparent, baggage need none (review 2026-11-11):
+        # LiteLLM 1.100.4 forwards only x-* and anthropic-beta client headers.
     }
 )
 

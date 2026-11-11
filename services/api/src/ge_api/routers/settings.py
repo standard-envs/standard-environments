@@ -1059,6 +1059,8 @@ async def read_gateway_calls(
     return GatewayCallsSetting(record=record is not False)
 
 
+# CurrentUser like the profile write (review 2026-11-11): the switch is the person's
+# own analysis setting; only minting and revoking keys require a browser session.
 @router.put(
     "/gateway-calls",
     response_model=GatewayCallsSetting,

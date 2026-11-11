@@ -33,15 +33,15 @@ export interface CreatedApiKey {
   readonly gatewayBaseUrl: string | null;
 }
 
-/** A refused key request, carrying the API's status and its `detail` message. */
-export class ApiKeyRequestError extends Error {
+/** A refused settings request, carrying the API's status and its `detail` message. */
+export class SettingsRequestError extends Error {
   /** Keeps the API's status beside its message. */
   constructor(
     message: string,
     readonly status: number,
   ) {
     super(message);
-    this.name = "ApiKeyRequestError";
+    this.name = "SettingsRequestError";
   }
 }
 
@@ -58,7 +58,7 @@ function fromWire(wire: z.infer<typeof apiKeyWireSchema>): ApiKey {
   };
 }
 
-/** One call under `/settings`; a refusal throws `ApiKeyRequestError` with the API's detail. */
+/** One call under `/settings`; a refusal throws `SettingsRequestError` with the API's detail. */
 async function settingsRequest(path: string, init: RequestInit): Promise<unknown> {
   const result = await fetch(`${API_BASE_URL}/settings${path}`, init);
   const payload: unknown = result.status === 204 ? null : await result.json().catch(() => null);
@@ -66,8 +66,8 @@ async function settingsRequest(path: string, init: RequestInit): Promise<unknown
     const detail = z.object({ detail: z.unknown() }).safeParse(payload);
     const message = detail.success && typeof detail.data.detail === "string"
       ? detail.data.detail
-      : `API key request failed with HTTP ${result.status}`;
-    throw new ApiKeyRequestError(message, result.status);
+      : `Settings request failed with HTTP ${result.status}`;
+    throw new SettingsRequestError(message, result.status);
   }
   return payload;
 }

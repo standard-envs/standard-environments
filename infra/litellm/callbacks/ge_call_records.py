@@ -325,6 +325,8 @@ class CallRecords(CustomLogger):
         record = build_record(kwargs)
         if record is None:
             return
+        # No queue or quota (review 2026-11-11): a cap needs a measured reason, and each
+        # write is one upload on the default thread pool, which bounds its threads.
         task = asyncio.create_task(keep(record, kwargs.get("api_key")))
         _pending.add(task)
         task.add_done_callback(_pending.discard)
