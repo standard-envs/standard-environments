@@ -869,6 +869,66 @@ async def test_a_round_replays_a_run_of_a_judge_its_confirm_shows(
     assert job.job_id == children[0].job_id
 
 
+async def test_each_source_is_funded_by_the_kinds_its_own_cli_takes(
+    client, session, users, fake_catalogs
+) -> None:
+    """A pooled row may mix CLIs: a sign-in funds a codex key run, which codex takes
+    either kind for, but not another CLI's key run, which a platform run outranks."""
+    from datetime import UTC, datetime
+
+    from test_round_completion_api import OTHER, _other_credential
+
+    from ge_api.db.tables import JobCredential, Trial
+    from ge_api.services.round_completion import _source_job
+    from ge_core.models.credential import CredentialKind, CredentialRole
+    from ge_core.models.market import CredentialSource
+    from ge_core.ports.identity import Principal, Role
+
+    other_cli_digest = "sha256:" + "7" * 64
+    _, _, children, _ = await _private_source(client, session, fake_catalogs, count=3)
+    codex_key, other_cli_key, platform = children
+    await _score(
+        session, other_cli_key, harness_version="0.155.0", digest=other_cli_digest
+    )
+    await _score(
+        session,
+        platform,
+        harness_version="0.155.0",
+        digest=NEWER_DIGEST,
+        credential_source=CredentialSource.PLATFORM,
+    )
+    for job, harness, day in (
+        (codex_key, "codex", 1),
+        (platform, "codex", 2),
+        (other_cli_key, "mini-swe-agent", 3),
+    ):
+        for trial in await session.scalars(
+            sa.select(Trial).where(Trial.job_id == job.job_id)
+        ):
+            trial.evaluation_config = {**trial.evaluation_config, "harness": harness}
+            trial.finished_at = datetime(2026, 10, day, tzinfo=UTC)
+    await session.execute(
+        sa.delete(JobCredential).where(
+            JobCredential.job_id == platform.job_id,
+            JobCredential.role == CredentialRole.AGENT,
+        )
+    )
+    session.add(_other_credential(kind=CredentialKind.OAUTH_SUBSCRIPTION, hint="codex"))
+    await session.commit()
+    session.expire_all()  # the children's loaded `credentials` predate the change
+    caller = Principal(user_id=OTHER, role=Role.CONTRIBUTOR)
+
+    funded, _, _ = await _source_job(
+        session, caller, frozenset({ROUND_DIGEST, other_cli_digest, NEWER_DIGEST})
+    )
+    fallback, _, _ = await _source_job(
+        session, caller, frozenset({other_cli_digest, NEWER_DIGEST})
+    )
+
+    assert funded.job_id == codex_key.job_id
+    assert fallback.job_id == platform.job_id
+
+
 async def test_a_shown_judge_never_outranks_a_source_the_caller_can_fund(
     client, session, users, fake_catalogs
 ) -> None:
@@ -878,10 +938,10 @@ async def test_a_shown_judge_never_outranks_a_source_the_caller_can_fund(
 
     from test_round_completion_api import OTHER, _other_credential
 
-    from ge_api.db.tables import JobCredential, Trial
+    from ge_api.db.tables import JobCredential, JobGatewayRoute, Trial
     from ge_api.schemas import DatasetLeaderboardProgressConfigurationRead
     from ge_api.services.round_completion import _source_job
-    from ge_core.models.credential import CredentialKind, CredentialRole
+    from ge_core.models.credential import CredentialProvider, CredentialRole
     from ge_core.ports.identity import Principal, Role
 
     benchmark, _, children, _ = await _private_source(client, session, fake_catalogs)
@@ -903,8 +963,11 @@ async def test_a_shown_judge_never_outranks_a_source_the_caller_can_fund(
         },
     }
     other.finished_at = datetime(2026, 10, 1, tzinfo=UTC)
-    # The shown-judge run rode OTHER's ChatGPT sign-in, a kind the caller holds none of.
-    theirs = _other_credential(kind=CredentialKind.OAUTH_SUBSCRIPTION, hint="codex")
+    # The shown-judge run rode OTHER's own-key gateway route, a provider the caller
+    # holds no key for; codex takes either OpenAI kind, so a sign-in would not do.
+    theirs = _other_credential(
+        provider=CredentialProvider.CHEAPERINFERENCE, hint="sk-c"
+    )
     mine = _other_credential(user_id=USER)
     session.add_all([theirs, mine])
     await session.flush()
@@ -914,12 +977,32 @@ async def test_a_shown_judge_never_outranks_a_source_the_caller_can_fund(
             JobCredential.role == CredentialRole.AGENT,
         )
     )
+    routed = children[0].job_id
     session.add_all(
-        JobCredential(job_id=job_id, role=CredentialRole.AGENT, credential_id=key)
-        for job_id, key in (
-            (children[0].job_id, theirs.credential_id),
-            (children[1].job_id, mine.credential_id),
-        )
+        [
+            JobGatewayRoute(
+                job_id=routed,
+                gateway_id="https://gateway.test",
+                key_alias=f"ge-job-{routed}",
+                model="openai/gpt-5.4-mini",
+                token_id=f"gateway-token-{routed}",
+                secret_ref=f"secret://gateway/{routed}",
+                funding_route="byo_api_key",
+                credential_id=theirs.credential_id,
+                provider=CredentialProvider.CHEAPERINFERENCE,
+                upstream_model="openai/gpt-5.4-mini",
+                deployment_alias=f"ge-byok-{routed}",
+                input_cost_per_token=0.000000085,
+                output_cost_per_token=0.00000034,
+                catalog_endpoint="https://api.cheaperinference.com/v1/models",
+                catalog_observed_at=datetime.now(UTC),
+            ),
+            JobCredential(
+                job_id=children[1].job_id,
+                role=CredentialRole.AGENT,
+                credential_id=mine.credential_id,
+            ),
+        ]
     )
     await session.commit()
     session.expire_all()  # the children's loaded `credentials` predate the bindings

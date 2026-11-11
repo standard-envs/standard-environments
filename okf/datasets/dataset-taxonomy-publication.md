@@ -590,7 +590,8 @@ newest first). It pins `harness_versions` to the round's observed CLI version, a
 binds the caller's own usable judge credential with the source's provider and kind. A
 round can hold several agent routes, so the source is the newest job whose agent route the
 caller holds a credential for (a job credential, or the key on an own-key gateway route; since
-2026-11-11 any kind the CLI's registry row takes counts, `_usable`), then the newest job naming no credential; with neither, the newest job's refusal names the route
+2026-11-11 any kind that job's own CLI takes counts, read from its trials' `harness`, as a pooled
+row can mix CLIs; `_usable`), then the newest job naming no credential; with neither, the newest job's refusal names the route
 to add, on every lane. Since 2026-11-11 the agent runs on any of the caller's live
 credentials of the source's provider in a kind the CLI's registry row takes
 (`_agent_credential`; an own-key gateway key keeps its own kind), the source's kind first, so a

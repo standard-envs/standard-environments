@@ -111,7 +111,7 @@ from ge_core.harbor.continuation import (
     split_continuation_kwargs,
 )
 from ge_core.harbor.harness_releases import harness_release
-from ge_core.harbor.launch_options import provider_row_for_harness
+from ge_core.harbor.launch_options import MODEL_PROVIDERS, provider_row_for_harness
 from ge_core.harbor.regrade_policy import agent_outputs_recorded
 from ge_core.models.credential import (
     CredentialKind,
@@ -400,7 +400,6 @@ async def complete_gap(
         gap.digests,
         judges=shown,
         route=progress.configuration.credential_source,
-        harness=progress.configuration.harness,
     )
     configuration, choices = await _launch_configuration(
         session, gap, document, digest, harness_version
@@ -1207,7 +1206,6 @@ async def _source_job(
     *,
     judges: Sequence[DatasetLeaderboardProgressJudgeConfigurationRead] | None = None,
     route: str | None = None,
-    harness: str | None = None,
 ) -> tuple[JobSubmission, dict[str, Any], str]:
     """The newest replayable job behind these digests, with its digest and document;
     caller-funded, then routeless; then a shown, fundable judge and the shown route."""
@@ -1225,11 +1223,23 @@ async def _source_job(
         ),
     ).subquery()
     this_job = funded.c.job_id == JobSubmission.job_id
+    # Each job's own CLI says which kinds fund it, as a pooled row can mix CLIs.
+    clis = (
+        sa.select(
+            Trial.job_id, Trial.evaluation_config["harness"].astext.label("harness")
+        )
+        .where(*produced[:1])
+        .distinct()
+        .subquery()
+    )
     source = aliased(UserCredential)
     held = (
         sa.exists()
         .where(this_job, source.credential_id == funded.c.credential_id)
-        .where(*_usable(principal, source.provider, source.kind, harness=harness))
+        .where(clis.c.job_id == JobSubmission.job_id)
+        .where(
+            *_usable(principal, source.provider, source.kind, harness=clis.c.harness)
+        )
     )
     tier = sa.case((held, 0), (~sa.exists().where(this_job), 1), else_=2)
     # A kept judge replays on the caller's key of the source judge's kind, as below.
@@ -1511,25 +1521,33 @@ async def _subscription_cap(
 
 
 def _usable(
-    principal: Principal, provider: Any, kind: Any, *, harness: str | None = None
+    principal: Principal,
+    provider: Any,
+    kind: Any,
+    *,
+    harness: str | sa.ColumnElement[str] | None = None,
 ) -> tuple[sa.ColumnElement[bool], ...]:
     """Filters for a live credential of the caller's with this provider and kind, or any
-    kind `harness`'s registry row takes for its own provider; values or columns."""
+    kind the CLI `harness` (a name or column) takes for its registry row's provider."""
     now = datetime.now(UTC)
-    row = provider_row_for_harness(harness) if harness is not None else None
-    takes = UserCredential.kind == kind
-    if row is not None and row.credential_provider is not None:
-        takes = sa.or_(
-            takes,
+    takes: list[sa.ColumnElement[bool]] = [UserCredential.kind == kind]
+    for row in MODEL_PROVIDERS.values():
+        if harness is None or row.harness is None or row.credential_provider is None:
+            continue
+        if isinstance(harness, str) and harness != row.harness:
+            continue
+        cli = () if isinstance(harness, str) else (harness == row.harness,)
+        takes.append(
             sa.and_(
+                *cli,
                 UserCredential.provider == row.credential_provider,
                 UserCredential.kind.in_(row.credential_kinds),
-            ),
+            )
         )
     return (
         UserCredential.user_id == principal.user_id,
         UserCredential.provider == provider,
-        takes,
+        sa.or_(*takes),
         UserCredential.revoked_at.is_(None),
         sa.or_(UserCredential.expires_at.is_(None), UserCredential.expires_at > now),
     )
