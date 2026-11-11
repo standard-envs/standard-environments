@@ -26,7 +26,8 @@ async def test_named_files_use_worker_credentials(monkeypatch, pool_size):
         storage=SimpleNamespace(
             bucket="shared-cas", project="storage-project", http_pool_size=pool_size
         ),
-        gcpbatch=SimpleNamespace(worker_service_account="worker@example.com"),
+        # GcpBatchSettings always carries `project` (None unless the Batch lane is set up).
+        gcpbatch=SimpleNamespace(worker_service_account="worker@example.com", project=None),
         cheaperinference_byok_enabled=False,
     )
     worker = SimpleNamespace(
