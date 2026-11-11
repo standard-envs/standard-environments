@@ -42,13 +42,15 @@ version is the "What can reach what" table in the [system design page](../diagra
 
 | Network | Range | Holds |
 | --- | --- | --- |
-| `ge-dev-app` | `10.123.0.0/24`, us-east1 | The main VM (`10.123.0.2`), the Zero VM (`10.123.0.3`), and Cloud SQL's private address (`10.124.0.3`, on the service-peering range `10.124.0.0/20`) |
+| `ge-dev-app` | `10.123.0.0/24`, us-east1 | The main VM (`10.123.0.2`) and the Zero VM (`10.123.0.3`). Cloud SQL's private address (`10.124.0.3`) is not in this subnet: it sits on the service-peering range `10.124.0.0/20`, which Google peers to this network. Peering is not transitive, so that address is reachable from `ge-dev-app` only, not from `ge-dev-temporal` |
 | `ge-dev-temporal` | `10.122.0.0/28`, us-east1 | The Temporal VM (`10.122.0.2`). Peered with `ge-dev-app` in both directions |
 | `ge-batch-vpc` | `10.121.0.0/16`, one `/20` subnet in each of nine US regions | Batch VMs, one or two per trial, for the life of one trial phase |
 
-Private Google Access is on in every subnet, so GCS, Artifact Registry, Pub/Sub and KMS
-are reached without leaving Google's network. Those services decide access by the
-caller's service account, never by where the call came from.
+Private Google Access is on in every subnet. It matters only for a VM with no public
+address, which is what a batch VM is when `GE_GCPBATCH__EXTERNAL_IP` is off. Every VM
+running today has a public address and reaches GCS, Artifact Registry, Pub/Sub and KMS
+by the ordinary route to Google's APIs. Those services decide access by the caller's
+service account, never by where the call came from.
 
 A fourth network, Google's stock `default`, still exists with its stock rules that allow
 SSH and RDP from anywhere. No machine is attached to it.
@@ -60,8 +62,8 @@ SSH and RDP from anywhere. No machine is attached to it.
 | Main VM `ge-dev-main` | Private, plus the reserved public address `34.74.189.73` for outbound calls | SSH from Google IAP (`35.235.240.0/20`). Web traffic arrives down the Cloudflare tunnel `ge-main`, which the VM opens outward | Cloud SQL by private address, Temporal on 7233, Zero on 4848, Google's APIs, the gateway |
 | Temporal VM `ge-dev-temporal` | Private, plus a public address for outbound | Port 7233 from `10.123.0.0/24` with a client certificate; IAP for SSH and its admin page; an explicit rule denies every other inbound packet | Cloud SQL |
 | Zero VM `ge-dev-zero` | Private, plus a public address for outbound | Port 4848 from machines tagged `ge-dev-main`; SSH from IAP. The tunnel sends only `/sync/*` on to it | Cloud SQL |
-| Cloud SQL `ge-dev-pg` | Private `10.124.0.3`; a public address is also on | The app dials the private address with IAM login. The public address has no authorized network, so it answers only connections made through Google's connector with a valid identity; it stays on for developer laptops | Nothing |
-| Batch VMs | A temporary public address each | Nothing: `ge-batch-deny-ingress` denies all inbound | Anything: `ge-batch-allow-egress`. In practice the gateway's runtime facade, model providers, package and image hosts, GCS and Artifact Registry |
+| Cloud SQL `ge-dev-pg` | Private `10.124.0.3`; a public address is also on | The app dials the private address with IAM login. The public address has no authorized network, so it answers only connections made through Google's connector with a valid identity; it stays on for developer laptops, and the Temporal VM's Cloud SQL Auth Proxy sits in a network the private range does not reach | Nothing |
+| Batch VMs | A temporary public address each, in the hosted deployment | Nothing: `ge-batch-deny-ingress` denies all inbound | Anything: `ge-batch-allow-egress`. In practice the gateway's runtime facade, model providers, package and image hosts, GCS and Artifact Registry |
 | Gateway runtime facade `ge-litellm-poc-runtime` | Public Cloud Run URL | Any caller, but only inference routes, and each call needs that job's own key | The gateway service below, to which it forwards those routes. It holds no database access and calls no provider itself |
 | Gateway service `ge-litellm-poc` | Public Cloud Run URL | Only calls signed by our service account (Cloud Run IAM): the facade, the API and the worker | Model providers, and its key store `ge-litellm-poc-pg`, a separate small Cloud SQL instance with a public address and no authorized network |
 | Cloud Run jobs (`ge-plugin-run`, `ge-billing`, the gateway syncs) | None | Nothing: they are started, run and exit | Cloud SQL, GCS, the gateway |
@@ -105,11 +107,14 @@ itself costs under a cent an hour.
 `GE_GCPBATCH__EXTERNAL_IP=true` in the hosted deployment gives each VM a temporary public
 address, drawn from the region's `IN_USE_ADDRESSES` quota, which placement reads like the
 CPU and disk rows. The nine NAT gateways stay declared for the case where the setting is
-off, and bill nothing while no VM uses them. The settings and the NAT port history are in
+off. `infra/gcpbatch/README.md` says they bill nothing while no VM uses them; that has
+not been checked against the bill (see Not verified). The settings and the NAT port history are in
 [`infra/gcpbatch/README.md`](../../infra/gcpbatch/README.md).
 
-Batch VMs are also Spot (`GE_GCPBATCH__PROVISIONING_MODEL=SPOT`): Google may take one back
-at any time, and a phase that loses its VM is re-run from scratch, up to twice.
+Batch VMs are Spot by default in the hosted deployment (`GE_GCPBATCH__PROVISIONING_MODEL=SPOT`;
+the code default is `STANDARD`, and a launch may choose either through
+`sandbox.provisioning_model`). Google may take a Spot VM back at any time, and a phase
+that loses its VM is re-run from scratch, up to twice. A standard VM is not preempted.
 
 ## What was measured and parked on 2026-11-11
 
@@ -130,3 +135,6 @@ principal's notes repository under `plans/2026-11-11-package-cache-plan.md`.
 - The Cloudflare side of the tunnel (its routes and access policy) was not read; only
   the VM side was.
 - The `default` network's rules were listed but nothing was changed.
+- Which address the Temporal and Zero VMs' database connections use was not read from the
+  machines. The private range is unreachable from `ge-dev-temporal`, so Temporal's proxy
+  cannot be using it.

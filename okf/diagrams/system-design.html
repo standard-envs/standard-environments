@@ -372,7 +372,7 @@ footer { font-size: 13px; color: var(--muted); border-top: 1px solid var(--line)
             <tr><td>Web, API, workers</td><td>One Google Cloud VM behind a Cloudflare tunnel, released when a merge changes something deployable</td></tr>
             <tr><td>Temporal</td><td>Its own VM; workflow history in Cloud SQL</td></tr>
             <tr><td>Zero</td><td>Its own VM, replicating from Cloud SQL</td></tr>
-            <tr><td>Trials</td><td>GCP Batch on Spot VMs: two fresh VMs each, or one when graded in place</td></tr>
+            <tr><td>Trials</td><td>GCP Batch, on Spot VMs unless a launch picks standard: two fresh VMs each, or one when graded in place</td></tr>
             <tr><td>Plugins</td><td>Cloud Run jobs</td></tr>
             <tr><td>Model gateway</td><td>Cloud Run, with its own Cloud SQL key store and a catalog-sync job every 6 hours</td></tr>
             <tr><td>Job events</td><td>Pub/Sub topics <code>ge-batch-events</code> and <code>ge-run-events</code>, read by the worker</td></tr>
@@ -411,7 +411,7 @@ footer { font-size: 13px; color: var(--muted); border-top: 1px solid var(--line)
           <tr><td>Main VM</td><td>Private, plus one reserved public address for outbound calls</td><td>Nothing. Browsers arrive down a Cloudflare tunnel the VM opened; SSH only through Google's identity proxy</td><td>Cloud SQL, Temporal, Zero, Google's APIs, the gateway</td></tr>
           <tr><td>Temporal VM</td><td>Private, in its own network peered with the main one</td><td>Nothing. Port 7233 from the main network only, with a client certificate; SSH and the admin page through Google's identity proxy</td><td>Cloud SQL</td></tr>
           <tr><td>Zero VM</td><td>Private</td><td>Nothing. Port 4848 from the main VM only; SSH through Google's identity proxy</td><td>Cloud SQL</td></tr>
-          <tr><td>Cloud SQL</td><td>Private address inside the main network, plus a public address kept for developer laptops</td><td>Only connections made through Google's connector with a valid identity; no network is authorized by address</td><td>Nothing</td></tr>
+          <tr><td>Cloud SQL</td><td>Private address on a Google service range peered to the main network, plus a public address kept for developer laptops</td><td>Only connections made through Google's connector with a valid identity; no network is authorized by address</td><td>Nothing</td></tr>
           <tr><td>Trial VMs</td><td>A temporary public address each, for the life of one trial phase</td><td>Nothing: every inbound packet is denied</td><td>Anything: the gateway, model providers, package and image hosts, the content store</td></tr>
           <tr><td>Model gateway, public facade</td><td>Public</td><td>Inference calls that carry that job's own key</td><td>The gateway service, to which it forwards them</td></tr>
           <tr><td>Model gateway, service</td><td>Public URL</td><td>Only calls signed by our service account: the facade, the API, the worker</td><td>Model providers and its own key store</td></tr>
@@ -419,7 +419,7 @@ footer { font-size: 13px; color: var(--muted); border-top: 1px solid var(--line)
         </tbody>
       </table>
     </div>
-    <p class="muted" style="font-size:13.5px;margin-top:10px">Why trial VMs take a public address: data coming in to a VM is free, while Cloud NAT billed every gibibyte in both directions. A trial pulls images, packages and up to 1.5 GiB of model responses, so since 10 November 2026 each VM goes straight out. The NAT gateways remain declared and idle. The full picture, with addresses and firewall rules, is section 6 of the platform architecture diagram and the network topology note.</p>
+    <p class="muted" style="font-size:13.5px;margin-top:10px">Why trial VMs take a public address: data coming in to a VM is free, while Cloud NAT billed every gibibyte in both directions. A trial pulls images, packages and up to 1.5 GiB of model responses, so since 10 November 2026 each VM goes straight out. The NAT gateways remain declared and idle; that they cost nothing while idle is stated in the repository and not yet checked against the bill. The full picture, with addresses and firewall rules, is section 6 of the platform architecture diagram and the network topology note.</p>
   </section>
 
   <footer>
