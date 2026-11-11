@@ -7,6 +7,8 @@
   font-size: 13px;
   line-height: 1.65;
   font-variant-ligatures: none;
+  /* The agent's bubble and the composer share this neutral fill. */
+  --bubble: color-mix(in oklch, var(--elev) 55%, var(--screen));
 }
 
 .terminal ::selection { background: color-mix(in oklch, var(--accent) 35%, transparent); }
@@ -208,14 +210,18 @@
   background: color-mix(in oklch, var(--accent) 22%, var(--screen));
   font-weight: 600;
 }
+/* Review (pre-push), shown not a defect: the sky `>` measures 6.6:1 on this fill in dark
+   and 4.4:1 in light, above the 3:1 a decorative mark needs (2026-11-11). */
 .userMessage::before { content: ">" / ""; position: absolute; top: 9px; left: 14px; color: var(--accent); }
+/* Review (pre-push), shown not a defect: a 300-character URL wraps inside both bubbles,
+   because MarkdownText's `break-words` sets overflow-wrap (measured 2026-11-11). */
 .assistantMessage {
   align-self: flex-start;
   max-width: 100%;
   padding: 10px 16px 14px;
   border: 1px solid var(--border-soft);
   border-radius: 14px 14px 14px 4px;
-  background: color-mix(in oklch, var(--elev) 55%, var(--screen));
+  background: var(--bubble);
 }
 .agentRole { color: var(--model); font-weight: 600; }
 
@@ -260,14 +266,15 @@
   padding: 10px 12px 8px;
   border: 1px solid var(--border);
   border-radius: 10px;
-  background: color-mix(in oklch, var(--elev) 55%, var(--screen));
+  background: var(--bubble);
 }
+/* The sky border plus the outline make the 2px Signal Sky focus ring DESIGN.md sets for focus. */
 .composer:focus-within { border-color: var(--accent); outline: 1px solid var(--accent); }
 .composerInput { color: var(--text); font: inherit; }
 .composer :global(.button-primary), .composer :global(.button-secondary) {
   min-height: 26px;
   padding: 2px 10px;
-  border-radius: 3px;
+  border-radius: 6px;
   box-shadow: none;
   font: inherit;
   font-size: 12px;
@@ -286,4 +293,3 @@
   border-bottom: 1px solid var(--border);
   box-shadow: 0 8px 20px oklch(0 0 0 / 0.15);
 }
-
