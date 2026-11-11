@@ -1750,6 +1750,13 @@ def test_an_open_code_review_eval_task_file_is_owned_by_its_tasks_test() -> None
     assert path not in unknown
 
 
+def test_a_file_beside_the_plugins_selects_no_folder_that_does_not_exist() -> None:
+    """`packages/plugins/README.md` is in no plugin; pytest cannot run a folder
+    that is not there."""
+    roots, _, _ = gate.touched_surfaces(["packages/plugins/README.md"])
+    assert "packages/plugins/tests" not in roots
+
+
 def test_a_team_task_change_selects_the_open_code_review_tasks_test() -> None:
     """The Open Code Review tasks copy each team task's grader, snapshot and known
     issues, so a team task that changes must run the test that compares the copies."""
