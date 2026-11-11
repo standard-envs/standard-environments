@@ -16,6 +16,7 @@ import {
   type DatasetLeaderboardProgress,
   type DatasetLeaderboardProgressConfiguration,
   type LeaderboardConfiguration,
+  type RoundAgentCredential,
   type RoundCompletion,
   type RoundRegrade,
   type RoundTarget,
@@ -33,6 +34,7 @@ import {
   PUBLIC_NAME_NOTE,
   RUN_NOW_NOTE,
 } from "@/lib/campaign-copy";
+import { KIND_LABEL } from "@/lib/credential-catalog";
 import { useIdentity } from "@/lib/identity";
 import { frozenSuffix, judgesText, optionsText } from "@/lib/leaderboard-format";
 import { configurationModelLabel } from "@/lib/self-hosted";
@@ -55,6 +57,7 @@ type CompletionPlan = {
   readonly campaignId?: string;
   readonly configuration?: DatasetLeaderboardProgressConfiguration;
   readonly missingTasks?: readonly DatasetLeaderboardMissingTask[];
+  readonly agentCredentials?: readonly RoundAgentCredential[];
 };
 
 type CompleteRoundState =
@@ -102,6 +105,14 @@ function launchedText(plan: CompletionPlan, regradeFailures: number): string {
 function planCap(plan: CompletionPlan): string {
   const run = plan.requests[0]?.run as Record<string, unknown> | undefined;
   return typeof run?.max_concurrency === "number" ? String(run.max_concurrency) : "";
+}
+
+/** The credential the plan's agent runs on, or "" for platform funding. */
+// Review finding shown invalid: the server names a credential exactly when it offers
+// choices (`_agent_credential`), so "" never sits beside a select it would mislabel.
+function planCredential(plan: CompletionPlan): string {
+  const run = plan.requests[0]?.run as Record<string, unknown> | undefined;
+  return typeof run?.credential_id === "string" ? run.credential_id : "";
 }
 
 /** Whether a plan spends platform money: a gateway run naming no credential. */
@@ -152,15 +163,20 @@ function CompleteRoundAction({
   const [judge, setJudge] = useState<CompletionJudge | null>(null);
   const [judgeRefusal, setJudgeRefusal] = useState<string | null>(null);
   const [harnessVersion, setHarnessVersion] = useState<string | null>(null);
+  // The agent's picked credential; null takes the one the server picks.
+  const [agentCredential, setAgentCredential] = useState<string | null>(null);
   // Which fields the caller typed in; an untouched one shows each plan's default.
   const edited = useRef({ cap: false });
   const [replanning, setReplanning] = useState(false);
   // Counts plan reads; only the newest re-plan may write, and a launch or Cancel drops it.
   const planRead = useRef(0);
   const { identity } = useIdentity();
-  /** The plan under `chosen` and `version`, the picked CLI version unless one is given. */
-  const fetchPlan = (chosen: CompletionJudge | null, version: string | null = harnessVersion) =>
-    fetchRoundCompletion(target, chosen, version);
+  /** The plan under `chosen`, `version` and `credential`, the current picks unless given. */
+  const fetchPlan = (
+    chosen: CompletionJudge | null,
+    version: string | null = harnessVersion,
+    credential: string | null = agentCredential,
+  ) => fetchRoundCompletion(target, chosen, version, credential);
   /** The step a plan opens; a refusal only the round's judge route causes keeps the
    * confirm open, so the caller can pick a judge they can run. */
   const planned = (completion: RoundCompletion): CompleteRoundState => {
@@ -173,11 +189,12 @@ function CompleteRoundAction({
     if (completion.kind !== "ready") return;
     if (all || !edited.current.cap) setCap(planCap(completion));
   };
-  /** Drop the judge and version picks after a refusal another judge cannot fix: they
-   * would refuse every later plan, so the next asks anew. */
+  /** Drop the judge, version and credential picks after a refusal another judge cannot
+   * fix: they would refuse every later plan, so the next asks anew. */
   const dropPicks = (completion: RoundCompletion) => {
     if (completion.kind !== "refused" || completion.judgeReplaceable) return;
     setHarnessVersion(null);
+    setAgentCredential(null);
     setJudge(null);
     setChoosingJudge(false);
   };
@@ -188,8 +205,9 @@ function CompleteRoundAction({
     setState({ step: "preparing" });
     edited.current = { cap: false };
     setHarnessVersion(null);
+    setAgentCredential(null);
     try {
-      const completion = await fetchPlan(chosen, null);
+      const completion = await fetchPlan(chosen, null, null);
       prefill(completion);
       dropPicks(completion);
       if (completion.kind === "refused" && completion.judgeReplaceable) setChoosingJudge(true);
@@ -198,13 +216,17 @@ function CompleteRoundAction({
       setState({ step: "failed", message: errorMessage(error) });
     }
   };
-  /** Re-plan inside the open confirm on a judge or version change; leaving the
-   * confirm would unmount the picker and drop the pick. */
-  const replan = async (chosen: CompletionJudge | null, version: string | null = harnessVersion) => {
+  /** Re-plan inside the open confirm on a judge, version or credential change; leaving
+   * the confirm would unmount the picker and drop the pick. */
+  const replan = async (
+    chosen: CompletionJudge | null,
+    version: string | null = harnessVersion,
+    credential: string | null = agentCredential,
+  ) => {
     const read = (planRead.current += 1);
     setReplanning(true);
     try {
-      const completion = await fetchPlan(chosen, version);
+      const completion = await fetchPlan(chosen, version, credential);
       if (read !== planRead.current) return;
       prefill(completion, state.step === "confirm" && state.plan === null);
       // A refusal that only asks for another judge keeps the pick.
@@ -213,6 +235,7 @@ function CompleteRoundAction({
     } catch (error) {
       if (read !== planRead.current) return;
       setHarnessVersion(null);
+      setAgentCredential(null);
       setState({ step: "failed", message: errorMessage(error) });
     } finally {
       if (read === planRead.current) setReplanning(false);
@@ -271,11 +294,13 @@ function CompleteRoundAction({
       setState({ step: "failed", message: `${errorMessage(error)}${launched}` });
     }
   };
-  /** Close the confirm, dropping any re-plan still answering and the version pick. */
+  /** Close the confirm, dropping any re-plan still answering and the version and
+   * credential picks. */
   const cancel = () => {
     planRead.current += 1;
     setReplanning(false);
     setHarnessVersion(null);
+    setAgentCredential(null);
     setState({ step: "idle" });
   };
   if (state.step === "confirm") {
@@ -284,6 +309,7 @@ function CompleteRoundAction({
     const tasks = taskCount(plan?.missingTaskCount ?? missingTaskTotal);
     const listed = missingTasks ?? plan?.missingTasks ?? [];
     const versions = plan?.harnessVersions ?? [];
+    const agentChoices = plan?.agentCredentials ?? [];
     const limit = fieldNumber(cap);
     const capRefusal =
       limit !== null && (!Number.isSafeInteger(limit) || limit < 1)
@@ -332,6 +358,28 @@ function CompleteRoundAction({
               ))}
             </select>
             <span className="text-faint">Any version this group admits fills the round.</span>
+          </label>
+        ) : null}
+        {agentChoices.length > 1 && plan ? (
+          <label className="flex flex-wrap items-center gap-2">
+            agent credential
+            <select
+              aria-label="Agent credential"
+              className="input"
+              value={planCredential(plan)}
+              disabled={replanning}
+              onChange={/** Re-plan the round's work on this key or sign-in. */ (event) => {
+                setAgentCredential(event.target.value);
+                void replan(judge, harnessVersion, event.target.value);
+              }}
+            >
+              {agentChoices.map((choice) => (
+                <option key={choice.id} value={choice.id}>
+                  {`${choice.label} (${choice.provider} · ${KIND_LABEL[choice.kind]})`}
+                </option>
+              ))}
+            </select>
+            <span className="text-faint">The agent runs on this key or sign-in; any of them fills the round.</span>
           </label>
         ) : null}
         {plan?.campaignId ? (

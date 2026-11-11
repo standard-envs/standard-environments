@@ -369,6 +369,10 @@ def _canonical_run_intent(body: RunGroupSubmitRequest) -> dict[str, Any]:
         run.pop("task_drafts", None)  # committed versions keep older digests
     if body.run.continue_until_budget is None:
         run.pop("continue_until_budget", None)  # the task default keeps older digests
+    if not body.run.keeps_default_effort:
+        run.pop(
+            "keeps_default_effort", None
+        )  # a launch naming its level keeps them too
     order = {target.harness for target in body.run.targets or []} | set(body.run.agents)
     # Only a card switched off that could have been on is intent: on a gateway
     # route, in the order, with a setting. Anything else keeps older digests.

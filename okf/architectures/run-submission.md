@@ -784,9 +784,16 @@ from the catalog that route already fetches with the user's key). A
 tier-bound CLI with a model listing no tiers, a CLI with no level option, or a route that
 cannot pass a level has nothing to choose and runs as before; so does an option named
 `thinking` (Pi, Cline), which this rule does not cover. A judge follows its own rule below. Every launch goes through
-this, `ge-ingest job-submit` (which names one with `--reasoning-effort`) and a round fill or
-Run again of an earlier default configuration included; a retry
-of a launched run keeps its stored configuration. Launch options fit one model, so a
+this, `ge-ingest job-submit` (which names one with `--reasoning-effort`) and a Run again of
+an earlier default configuration included; a retry
+of a launched run keeps its stored configuration. One launch skips it: a fill of a round
+recorded at the default sets `keeps_default_effort` (since 2026-11-11), so it sends no level and
+its trials keep that round's `provider_default` request. A round completion plan sets it,
+so Complete this round and Convert to Campaign do, and a join to a campaign locked with no level
+gets it from the lock (`_kept_default` in `campaigns.py`). The launch field is honoured on any
+`POST /run-groups`; a level named beside it is refused
+(`_refuse_a_level_beside_a_kept_default`). Run again re-posts a group's stored run, so a group
+that filled a default round keeps the default; a group stored before the field is refused. Launch options fit one model, so a
 job of several agy bases is refused with the way out of naming each tier in its
 slug. Any other launch of several agents or models that needs a level is told to split
 into one agent and one model per job (`_how_to_name_a_level`), and the launcher says the

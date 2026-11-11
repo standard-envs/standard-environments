@@ -300,8 +300,8 @@ export const trialWireSchema = z.object({
  * first provider added server-side would fail validation and take the whole
  * agent roster down with it, which is a worse failure than an unstyled row.
  */
-const credentialProviderWireSchema = z.string().min(1);
-const credentialKindWireSchema = z.enum([
+export const credentialProviderWireSchema = z.string().min(1);
+export const credentialKindWireSchema = z.enum([
   "oauth_subscription",
   "api_key",
   "admin_key",

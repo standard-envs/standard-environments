@@ -779,9 +779,10 @@ async def read_private_round_completion(
     harness_version: Annotated[str | None, Query(max_length=128)] = None,
     judge: Annotated[list[str] | None, Query(max_length=8)] = None,
     judge_credential_id: UUID | None = None,
+    agent_credential_id: UUID | None = None,
 ) -> RoundCompletionRead:
-    """The row's round replayed on the caller's credentials with its model locked,
-    under another judge or admitted CLI version when given; 409 says why not."""
+    """The row's round replayed on the caller's credentials, model locked, under another
+    judge, agent credential or admitted CLI version when given; 409 says why not."""
     override = judge_override(judge, judge_credential_id)
 
     async def plan() -> RoundCompletion:
@@ -807,6 +808,7 @@ async def read_private_round_completion(
             storage=services.storage,
             judge=override,
             harness_version=harness_version,
+            agent_credential_id=agent_credential_id,
         )
 
     try:

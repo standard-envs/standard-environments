@@ -3110,10 +3110,14 @@ describe("credentials", () => {
     // `credentialSourceWireSchema` (430) validates the four-value billing-tier
     // enum other wire schemas share -- a closed string enum, never a secret.
     // `refreshCredentialModels` returns the harness/version pairs it queued.
+    // `credentialKindWireSchema`/`credentialProviderWireSchema` (round agent credential)
+    // validate the closed kind enum and a provider name -- never a secret.
     expect(names.sort()).toEqual([
       "addCredential",
       "checkCredentialUsage",
       "credentialFromWire",
+      "credentialKindWireSchema",
+      "credentialProviderWireSchema",
       "credentialSourceWireSchema",
       "credentialWireSchema",
       "fetchCredentialModels",
