@@ -288,7 +288,6 @@ def test_any_other_agent_record_exception_is_a_retryable_agent_failure() -> None
         ("ApiInternalServerError", "provider_unavailable"),
         ("ApiConnectionClosedError", "provider_unavailable"),
         ("ApiResponseStalledError", "provider_unavailable"),
-        ("ApiRateLimitError", "rate_limit"),
     ],
 )
 def test_a_provider_api_error_names_a_reason_retried_automatically(
@@ -320,12 +319,18 @@ def test_a_provider_api_error_names_a_reason_retried_automatically(
 
 @pytest.mark.parametrize(
     "exception_type",
-    ["UnknownApiError", "ApiUsageLimitError", "NetworkConnectionError"],
+    [
+        "UnknownApiError",
+        "ApiUsageLimitError",
+        "ApiRateLimitError",
+        "NetworkConnectionError",
+    ],
 )
 def test_an_unclassified_or_lasting_api_error_stays_an_environment_error(
     exception_type,
 ) -> None:
-    """Only Harbor's transient provider types retry; quota and unknown errors do not."""
+    """Only Harbor's transient provider types retry; quotas (Harbor files Antigravity's
+    as rate limits) and unknown errors do not."""
     from ge_core.harbor.attempt_outcome import (
         AGENT_ENVIRONMENT_ERROR,
         classify_agent_record,

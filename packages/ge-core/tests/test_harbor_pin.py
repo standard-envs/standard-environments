@@ -723,6 +723,36 @@ def test_the_pin_reads_a_provider_outage_as_transient(tmp_path: Path) -> None:
     assert TRANSIENT_AGENT_EXCEPTIONS[type(error).__name__] == PROVIDER_UNAVAILABLE
 
 
+#: Harbor API errors a retry cannot clear: a quota, a refusal, a size limit or unknown.
+_LASTING_API_ERRORS = frozenset(
+    {
+        "ApiError",
+        "ApiRateLimitError",
+        "ApiUsageLimitError",
+        "OutputTokenExceededError",
+        "ContextWindowExceededError",
+        "UnknownApiError",
+        "ApiProviderResourceNotFoundError",
+        "AgentSafetyRefusalError",
+    }
+)
+
+
+def test_every_pinned_api_error_is_classified_for_retry() -> None:
+    """A new Harbor API error fails the pin move until it is named transient or not,
+    instead of silently skipping the automatic retry."""
+    from harbor.agents.installed import base
+
+    from ge_core.harbor.attempt_outcome import TRANSIENT_AGENT_EXCEPTIONS
+
+    names = {
+        name
+        for name, value in vars(base).items()
+        if isinstance(value, type) and issubclass(value, base.ApiError)
+    }
+    assert names - _LASTING_API_ERRORS == set(TRANSIENT_AGENT_EXCEPTIONS)
+
+
 def test_the_pin_runs_setup_clear_of_a_task_preload() -> None:
     """A task's frozen clock failed apt and TLS during Grok's setup; it is meant for the
     agent's run, so a replay that loses the clear fails on the pin move."""

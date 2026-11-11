@@ -19,7 +19,6 @@ from harbor.agents.installed.base import (
     ApiConnectionClosedError,
     ApiInternalServerError,
     ApiOverloadedError,
-    ApiRateLimitError,
     ApiResponseStalledError,
     NonZeroAgentExitCodeError,
 )
@@ -57,7 +56,6 @@ JUDGE_MODEL_UNSUPPORTED = "judge_model_unsupported"
 ENVIRONMENT_IMAGE_UNAVAILABLE = "environment_image_unavailable"
 AGENT_ENVIRONMENT_ERROR = "agent_environment_error"
 PROVIDER_UNAVAILABLE = "provider_unavailable"
-RATE_LIMIT = "rate_limit"
 TASK_IMAGE_BUILD_FAILED = "task_image_build_failed"
 TASK_IMAGE_BUILD_SETUP_FAILED = "task_image_build_setup_failed"
 #: A regrade Harbor refused: the recorded run lacks an input the verifier declares.
@@ -224,19 +222,16 @@ _IMAGE_PULL_MARKS = (
 AGENT_TIMEOUT = "AgentTimeoutError"
 NON_ZERO_AGENT_EXIT = NonZeroAgentExitCodeError.__name__
 
-#: Harbor's provider errors a later attempt can clear, by their retry-registry reason;
-#: any other agent exception, unknown API errors included, stays an environment error.
+#: Harbor's provider errors a retry can clear; `ApiRateLimitError` is not one: 65 of
+#: its 68 production failures in Oct-Nov 2026 were quotas that reset hours later.
 TRANSIENT_AGENT_EXCEPTIONS: dict[str, str] = {
-    ApiRateLimitError.__name__: RATE_LIMIT,
-    **{
-        error.__name__: PROVIDER_UNAVAILABLE
-        for error in (
-            ApiInternalServerError,
-            ApiOverloadedError,
-            ApiConnectionClosedError,
-            ApiResponseStalledError,
-        )
-    },
+    error.__name__: PROVIDER_UNAVAILABLE
+    for error in (
+        ApiInternalServerError,
+        ApiOverloadedError,
+        ApiConnectionClosedError,
+        ApiResponseStalledError,
+    )
 }
 
 #: Agent errors Harbor records and still grades after; read from Harbor so its list
