@@ -1073,7 +1073,7 @@ def test_litellm_scoped_resolver_is_required(harness: str) -> None:
         provider_support._derive_key_resolution(row, source)
         is provider_support.KeyResolution.MODEL_CONNECTION
     )
-    altered = source.replace("self._resolve_env,", "os.getenv,")
+    altered = source.replace("explicit_env=self._extra_env,", "explicit_env=os.environ,")
     assert (
         provider_support._derive_key_resolution(row, altered)
         is provider_support.KeyResolution.UNDETERMINED
