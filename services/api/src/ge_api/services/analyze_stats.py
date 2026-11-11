@@ -1977,7 +1977,7 @@ async def _store_followed(
     sessions: async_sessionmaker[AsyncSession], follow: Follow
 ) -> None:
     """Store what a follow found: a board's vanished configurations in one commit, then
-    each followed configuration's rows and cells in a commit of its own."""
+    each configuration holding a followed digest, each in a commit of its own."""
     tasks = {f"{org}/{name}" for org, name in follow.families}
     found, follow.found = follow.found, []
     for table, board, seen, inputs in found:
@@ -1992,14 +1992,7 @@ async def _store_followed(
         async with sessions() as session, session.begin():
             if not await _as_read(session, table, board, seen):
                 continue
-            await prune_inputs(
-                session,
-                board,
-                {c.key for c in inputs.configs},
-                whole=False,
-                follow=follow,
-            )
-        async with sessions() as session:
+            # Read under the board's lock, before the prune drops any of them.
             stored = {
                 key: set(digests)
                 for key, digests in await session.execute(
@@ -2008,11 +2001,17 @@ async def _store_followed(
                     ).where(AnalyzeBoardConfig.board_id == board)
                 )
             }
-        kept = follow.narrowing or follow.digests
+            await prune_inputs(
+                session,
+                board,
+                {c.key for c in inputs.configs},
+                whole=False,
+                follow=follow,
+            )
         for config in inputs.configs:
             # A row the narrowing left without samples (a model board lists every saved
-            # group) says nothing about it; storing it would delete its trials, cells.
-            if not kept & {*config.digests, *stored.get(config.key, ())}:
+            # group) was not rebuilt; storing it would delete its trials and cells.
+            if not follow.held & {*config.digests, *stored.get(config.key, ())}:
                 continue
             one = BoardInputs(
                 [config], [m for m in inputs.members if m[0] == config.key]

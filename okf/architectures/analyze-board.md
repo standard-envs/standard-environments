@@ -830,7 +830,11 @@ It then stores, one configuration per commit, that configuration's trials and th
 the changed families and of any task a trial joined or left (a completed round brings a
 whole round of tasks in). Each of those commits first locks the board row and checks its
 `computed_at` is the one the narrowed build read: a rebuild or delete since then wins, and
-the follow stores nothing more for that board. A configuration that lost every sample is dropped. It stores only configurations holding a narrowed digest, in the build or in their stored row (2026-11-10): a model board lists every saved group, and before this a follow of one group stored the others with no trials, which deleted their trials and cells until the next full build inserted them again (674,587 trial inserts against 8,410 live rows). The rows may
+the follow stores nothing more for that board. A configuration that lost every sample is dropped.
+It stores only configurations holding a narrowed digest (`Follow.held`), in the build or in
+their stored row: a model board lists every saved group, and a group the narrowing left
+without samples was not rebuilt, so storing it would delete its trials and cells. A saved
+group with no sample yet is therefore stored by the rebuild its save starts, not by a follow. The rows may
 lag the scores, and a lost signal or failed pass is healed by the board's next rebuild; a
 new configuration is found by the same narrowed build, so nothing marks the board for it.
 
