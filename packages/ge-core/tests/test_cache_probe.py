@@ -1935,6 +1935,62 @@ def test_a_saved_key_probe_refuses_a_bad_address_without_a_traceback(
     assert capsys.readouterr().err.strip()
 
 
+def test_an_empty_saved_key_name_is_refused_not_probed_directly(monkeypatch) -> None:
+    """An empty `--via-saved-key`, as an unset shell variable gives, must not fall
+    through to a paid direct probe on the platform key."""
+    monkeypatch.setenv(probe.SE_KEY_ENV, "ge-sk-0123456789ab.secret-part")
+    monkeypatch.setattr(probe, "env_value", lambda _name: "platform-key")
+    monkeypatch.setattr(probe, "default_transport", lambda *_: pytest.fail("sent"))
+    out = _scratch("saved-key-empty-name")
+    try:
+        code = probe.main(
+            ["--upstream", "openrouter", "--models", "anthropic/claude-haiku-5.5"]
+            + ["--via-saved-key", "", "--gateway", "https://gateway.test"]
+            + ["--price-ceiling", "1,5", "--out", str(out)]
+        )
+    finally:
+        shutil.rmtree(out, ignore_errors=True)
+
+    assert code == 2
+
+
+def test_a_saved_key_report_names_no_provider_class(monkeypatch, capsys) -> None:
+    """The gateway may mark an unmarked call, so a cache read through a saved key is
+    reported as a share and never as `implicit`, and yields no override rows."""
+
+    def transport(method, url, body, headers):
+        """Every second call of a pair reads its whole prompt from the cache."""
+        cached = 5600 if "call 2" in json.dumps(body) else 0
+        return 200, {
+            "usage": {
+                "prompt_tokens": 5600,
+                "completion_tokens": 2,
+                "prompt_tokens_details": {"cached_tokens": cached},
+            }
+        }
+
+    monkeypatch.setenv(probe.SE_KEY_ENV, "ge-sk-0123456789ab.secret-part")
+    monkeypatch.setattr(probe, "default_transport", transport)
+    monkeypatch.setattr(
+        probe, "classifications", lambda *_: pytest.fail("classified a gateway run")
+    )
+    out = _scratch("saved-key-report")
+    try:
+        code = probe.main(
+            ["--upstream", "anthropic", "--models", "claude-haiku-5-5"]
+            + ["--via-saved-key", "anthro_4", "--gateway", "https://gateway.test"]
+            + ["--price-ceiling", "1,5", "--gap-seconds", "0", "--out", str(out)]
+        )
+    finally:
+        shutil.rmtree(out, ignore_errors=True)
+    printed = capsys.readouterr().out
+
+    assert code == 0
+    assert "claude-haiku-5-5 | " in printed
+    assert "implicit" not in printed
+    assert "override rows" not in printed
+
+
 def test_a_saved_key_probe_without_the_se_key_sends_nothing(monkeypatch) -> None:
     """The SE key comes only from the environment, never from .env."""
     monkeypatch.delenv(probe.SE_KEY_ENV, raising=False)

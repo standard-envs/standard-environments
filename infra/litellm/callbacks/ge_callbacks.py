@@ -166,9 +166,8 @@ def cache_points(rule: dict | None, model: str) -> list[dict] | None:
     marked = any(fnmatchcase(model, glob) for glob in rule["models"])
     prefix = rule["price_rows"]
     if not marked and prefix:
-        # Review 2026-11-11: LiteLLM adds a row to its router and to this cost map in
-        # one call, so a row missing here is not served either; the model then goes
-        # unmarked, as every saved-key call did before.
+        # LiteLLM adds a row to its router and to this cost map in one call, so a row
+        # missing here is not served either; the model then goes unmarked.
         row = litellm.model_cost.get(f"{prefix}{model}") or {}
         marked = row.get("cache_creation_input_token_cost") is not None
     if not marked:

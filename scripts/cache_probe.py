@@ -632,7 +632,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         print("pass exactly one of --models or --from-catalog", file=sys.stderr)
         return 2
     out = refuse_output_dir(Path(args.out))
-    if args.via_saved_key:
+    # An empty name, as an unset shell variable gives, is refused there.
+    if args.via_saved_key is not None:
         return _saved_key_main(args, out)
     if args.upstream not in _KEYS:
         print(
@@ -727,8 +728,8 @@ def _saved_key_main(args: argparse.Namespace, out: Path) -> int:
         print(exc, file=sys.stderr)
         return 2
     models = [item.strip() for item in args.models.split(",") if item.strip()]
-    # Review 2026-11-11: an SE key cannot ask the gateway which provider a saved key
-    # is for, so --upstream is the operator's label here, as it is in a direct probe.
+    # An SE key cannot ask the gateway which provider a saved key is for, so
+    # --upstream is the operator's label here, as it is in a direct probe.
     result = run_probe(
         upstream=args.upstream,
         models=models,
@@ -740,9 +741,25 @@ def _saved_key_main(args: argparse.Namespace, out: Path) -> int:
         rates=dict.fromkeys(models, rate),
         base=base,
     )
-    print(report(result.records, pinned=False, pin_required=False))
+    print(saved_key_report(result.records))
     print(f"spent=${result.spent:.4f} stopped_before_cap={result.stopped}")
     return 0
+
+
+def saved_key_report(records: Sequence[Mapping[str, Any]]) -> str:
+    """Call-2 cache-read shares per model through a saved key. The gateway may mark an
+    unmarked call, so this names no provider class and prints no override rows."""
+    lines = ["model | unmarked by the client | marked by the client"]
+    for model in dict.fromkeys(str(record.get("model")) for record in records):
+        unmarked = _share_text(records, model, "unmarked")
+        marked = _share_text(records, model, "marked")
+        lines.append(f"{model} | {unmarked} | {marked}")
+    lines.append("")
+    lines.append(
+        "Cache reads through the gateway, which may add markers to an unmarked call;"
+        " not a provider class."
+    )
+    return "\n".join(lines)
 
 
 def _parser() -> argparse.ArgumentParser:
