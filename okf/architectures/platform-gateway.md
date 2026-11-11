@@ -1032,6 +1032,8 @@ default on; `GET` and `PUT /settings/gateway-calls`). A change writes a `record_
 `gateway_sync_asks` (trigger `gateway_sync_record_switch`, which fires only when the value changes),
 and the worker's `settle_record_switch` writes the LiteLLM credential `ge-rec-<sha256(user)[:32]>`
 with the one value `{ge_record_calls: on|off}`, because LiteLLM refuses a credential with no values.
+Like `settle_saved_key`, it re-reads the row after each write, so when two workers on one database
+drain the same ask, an older value landing last is written over.
 The callback reads that credential with `read_saved_key` on every call, as the hook reads saved keys,
 so a change counts from the first call after the worker writes it. No credential means on. A deleted person's switch is written
 off. One switch covers SE, job and plugin keys. It is not on the key's metadata because

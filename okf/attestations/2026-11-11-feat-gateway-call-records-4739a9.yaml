@@ -152,3 +152,10 @@
   status: pass
   method: "Re-read the prod-only rows passage (the four batch rows, the gateway-calls row, the plugin-trigger row) against deployment_switches.py after review round 3 (CodeRabbit). The rest of the runbook was not re-read."
   details: "The gateway-calls row is now 'another prod-only row': the plugin-trigger row already held 'fifth'; 'these four names' still names the four batch rows."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/gateway-call-records"
+  at: "2026-11-11T04:30:25Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Call records 'Switch' paragraph against se_key_access.settle_record_switch and settle_saved_key after review round 3 (Greptile). The rest of the note was not re-read."
+  details: "Switch: settle_record_switch re-reads the row after each write like settle_saved_key, so two workers draining one ask cannot leave an older value."
