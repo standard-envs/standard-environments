@@ -1987,8 +1987,35 @@ def test_a_saved_key_report_names_no_provider_class(monkeypatch, capsys) -> None
 
     assert code == 0
     assert "claude-haiku-5-5 | " in printed
+    assert printed.splitlines()[1].endswith("| none")
     assert "implicit" not in printed
     assert "override rows" not in printed
+
+
+def test_a_saved_key_report_shows_calls_the_gateway_refused(
+    monkeypatch, capsys
+) -> None:
+    """A wrong saved key or a gateway that is down answers 403 or 503, and the report
+    says so beside the shares, which would otherwise read as an empty `-`."""
+    monkeypatch.setenv(probe.SE_KEY_ENV, "ge-sk-0123456789ab.secret-part")
+    monkeypatch.setattr(
+        probe,
+        "default_transport",
+        lambda *_: (403, {"error": {"message": "no saved API key is named 'x'"}}),
+    )
+    out = _scratch("saved-key-refused-calls")
+    try:
+        code = probe.main(
+            ["--upstream", "anthropic", "--models", "claude-haiku-5-5"]
+            + ["--via-saved-key", "anthro_4", "--gateway", "https://gateway.test"]
+            + ["--price-ceiling", "1,5", "--gap-seconds", "0", "--out", str(out)]
+        )
+    finally:
+        shutil.rmtree(out, ignore_errors=True)
+    printed = capsys.readouterr().out
+
+    assert code == 0
+    assert "claude-haiku-5-5 | - | - | 403 x" in printed
 
 
 def test_a_saved_key_probe_without_the_se_key_sends_nothing(monkeypatch) -> None:

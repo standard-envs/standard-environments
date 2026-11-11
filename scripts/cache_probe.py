@@ -15,7 +15,7 @@ import time
 import urllib.error
 import urllib.request
 import uuid
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -749,11 +749,17 @@ def _saved_key_main(args: argparse.Namespace, out: Path) -> int:
 def saved_key_report(records: Sequence[Mapping[str, Any]]) -> str:
     """Call-2 cache-read shares per model through a saved key. The gateway may mark an
     unmarked call, so this names no provider class and prints no override rows."""
-    lines = ["model | unmarked by the client | marked by the client"]
+    lines = ["model | unmarked by the client | marked by the client | failed calls"]
     for model in dict.fromkeys(str(record.get("model")) for record in records):
         unmarked = _share_text(records, model, "unmarked")
         marked = _share_text(records, model, "marked")
-        lines.append(f"{model} | {unmarked} | {marked}")
+        refused = Counter(
+            int(record.get("status") or 0)
+            for record in records
+            if record.get("model") == model and record.get("status") != 200
+        )
+        failed = ", ".join(f"{status} x{n}" for status, n in sorted(refused.items()))
+        lines.append(f"{model} | {unmarked} | {marked} | {failed or 'none'}")
     lines.append("")
     lines.append(
         "Cache reads through the gateway, which may add markers to an unmarked call;"
