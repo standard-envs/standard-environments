@@ -283,6 +283,9 @@ _HARBOR_MASKED_VALUE = re.compile(r"\*{4}|.{4}\*{4}.{3}", re.S)
 def _safe_secret_value(name: str, value: str) -> bool:
     """A retained secret Harbor or we redacted, its unexpanded `${NAME}` template, or a
     blank, which Harbor 0.25 stores as it is and 0.24 masked like a secret."""
+    # A review asked to accept a blank for task fills only. Under 0.24 a blank was
+    # stored as `****` and passed here for every caller, so this keeps what was
+    # accepted; a run whose key really was blank reached no model and has no score.
     return (
         value == ""
         or value == f"${{{name}}}"

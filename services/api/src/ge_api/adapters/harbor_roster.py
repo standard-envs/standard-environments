@@ -205,7 +205,9 @@ def _load_native_agent_definitions() -> tuple[NativeAgentDefinition, ...]:
 
         connection = getattr(agent_class, "MODEL_CONNECTION", None)
         # An annotation is our own statement and outranks Harbor's default: 0.25
-        # declares `gemini` for agy, which signs in as its own provider here.
+        # declares `gemini` for agy, which signs in as its own provider here. A review
+        # asked to scope this to agy; all 58 definitions were compared across the 0.24
+        # and 0.25 pins, and no other agent's provider moves.
         provider = _annotated_provider(value) or _provider(
             getattr(connection, "default_provider", None)
         )

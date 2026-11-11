@@ -8,6 +8,14 @@ from harbor.environments.base import BaseEnvironment
 from harbor.utils.env import is_sensitive_env_key
 
 
+def aws_identity_key_names() -> frozenset[str]:
+    """The env names Harbor reads a scoped AWS identity's key, secret and token from."""
+    # Imported here: this Harbor module loads LiteLLM, which the roster must not.
+    from harbor.llms.litellm_config import _AWS_IDENTITY_PARAMETERS
+
+    return frozenset(_AWS_IDENTITY_PARAMETERS.values())
+
+
 def model_exec_mask(
     extra_env: Mapping[str, str],
     *,
@@ -15,16 +23,12 @@ def model_exec_mask(
 ) -> dict[str, str]:
     """Blank configured model fields and copies of their nonempty secrets."""
     # Imported here: this Harbor module loads LiteLLM, which the roster must not.
-    from harbor.llms.litellm_config import (
-        _AWS_IDENTITY_PARAMETERS,
-        _AWS_PARAMETERS,
-        _VERTEX_PARAMETERS,
-    )
+    from harbor.llms.litellm_config import _AWS_PARAMETERS, _VERTEX_PARAMETERS
 
     native = (connection_spec or ModelConnectionSpec()).agent_provider_access
     # Harbor 0.25 reads cloud identities as LiteLLM arguments, outside its provider
     # table: a scoped SigV4 key pair is a secret, and Vertex's location is a field.
-    key_names = {*native.api_key_candidate_names, *_AWS_IDENTITY_PARAMETERS.values()}
+    key_names = {*native.api_key_candidate_names, *aws_identity_key_names()}
     reserved = key_names | set(native.base_url_candidate_names) | {"LITELLM_KEY"}
     reserved.update(name for names in _AWS_PARAMETERS.values() for name in names)
     reserved.update(_VERTEX_PARAMETERS.values())

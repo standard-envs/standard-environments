@@ -191,7 +191,7 @@ def provider_hosts(providers: frozenset[str]) -> list[str]:
 
     hosts: list[str] = []
     for provider in sorted(providers):
-        # Harbor's public resolver applies its own aliases (gemini -> google).
+        # Harbor's public resolver applies its own aliases (google -> gemini).
         canonical = resolve_model_connection(
             None, ModelConnectionSpec(default_provider=provider), lambda *_: None
         ).provider

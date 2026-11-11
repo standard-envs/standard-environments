@@ -103,3 +103,10 @@
   status: unknown
   method: "Dependency-only: Named because run-outcome-classification.md, which it cites for the reward contract, gained one paragraph on three fields Harbor 0.25 records that leave a run's identity unchanged. Searched the survey for comparab, unresolved, evaluation_config and identity: no hit; its one link is to the reward contract, which this change does not touch. Not re-read."
   details: "Harbor 0.25 pin (2026-11-11): comparability paragraph only."
+- note: "okf/agents/README.md"
+  by: "claude/harbor-0-25-pin"
+  at: "2026-11-11T17:37:11Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Second record for this branch, after its pre-push review: artifacts.py now takes the scoped AWS identity names from exec_env.aws_identity_key_names (Harbor's own list) where it held AWS_ACCESS_KEY_ID as a literal, so the artifact scrubber's name list gains AWS_SECRET_ACCESS_KEY and AWS_SESSION_TOKEN, which is_sensitive_key already matched by suffix. Searched the note for scrub, AWS_ and credential env; read the hits against the new code. Not re-read otherwise."
+  details: "Harbor 0.25 pin (2026-11-11): one source for the AWS identity names the exec mask blanks and the artifact scrubber redacts."

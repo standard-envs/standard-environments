@@ -13,6 +13,7 @@ from typing import Any
 from harbor.agents.agent_auth_resolution import PROVIDERS
 from harbor.models.trajectories.trajectory import Trajectory
 
+from ge_core.benchmark_agents.exec_env import aws_identity_key_names
 from ge_core.scrubber import (
     Scrubber,
     has_credential_shape,
@@ -20,12 +21,20 @@ from ge_core.scrubber import (
     scrub_structure,
 )
 
-_PROVIDER_CREDENTIAL_ENVS = frozenset(
-    env_name
-    for provider in PROVIDERS.values()
-    for env_name in provider.api_key_candidate_names
-    # Harbor 0.24 listed the SigV4 key id as Bedrock's key; 0.25 lists its bearer token.
-) | {"AWS_ACCESS_KEY_ID"}
+
+def credential_env_names() -> frozenset[str]:
+    """Every provider key name, with the scoped AWS identity names Harbor 0.25 reads
+    outside its provider table (0.24 listed the SigV4 key id as Bedrock's key)."""
+    return (
+        frozenset(
+            env_name
+            for provider in PROVIDERS.values()
+            for env_name in provider.api_key_candidate_names
+        )
+        | aws_identity_key_names()
+    )
+
+
 _USAGE_FACTS = ("model_calls", "reported_calls", "complete")
 _USAGE_METRICS = {
     "prompt_tokens": "total_prompt_tokens",
@@ -266,6 +275,7 @@ def write_port_artifacts(
 ) -> None:
     """Publish sanitized artifacts without pairing a new transcript with stale ATIF."""
     logs_dir.mkdir(parents=True, exist_ok=True)
+    credential_names = credential_env_names()
     secrets = [
         value
         for env_name, value in extra_env.items()
@@ -273,7 +283,7 @@ def write_port_artifacts(
         and isinstance(value, str)
         and (
             is_sensitive_key(env_name)
-            or env_name.upper() in _PROVIDER_CREDENTIAL_ENVS
+            or env_name.upper() in credential_names
             or env_name.upper() == "AUTH_JSON"
             or env_name.upper().endswith("_AUTH_JSON")
         )

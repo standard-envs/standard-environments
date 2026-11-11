@@ -25,3 +25,14 @@ def test_the_mask_blanks_the_url_name_harbor_falls_back_to():
     env = {"VERTEX_AI_BASE_URL": "https://scoped.example", "TASK_SETTING": "kept"}
 
     assert model_exec_mask(env) == {"VERTEX_AI_BASE_URL": ""}
+
+
+def test_the_artifact_scrubber_names_every_aws_identity_variable_the_mask_blanks():
+    """One list feeds both: a scoped AWS secret the mask blanks is scrubbed too."""
+    from ge_core.benchmark_agents.artifacts import credential_env_names
+    from ge_core.benchmark_agents.exec_env import aws_identity_key_names
+
+    names = {"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN"}
+    assert aws_identity_key_names() == names
+    assert names <= credential_env_names()
+    assert "AWS_BEARER_TOKEN_BEDROCK" in credential_env_names()
