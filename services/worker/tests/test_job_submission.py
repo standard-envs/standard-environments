@@ -2741,8 +2741,10 @@ async def test_a_typed_openrouter_judge_goes_through_the_gateway_when_it_is_on(
         cheaperinference_byok_enabled=True,
     )
 
+    # A judge that names no level runs at medium (#1740).
     assert {row.name: row.value for row in job.env} == {
-        "REWARDKIT_JUDGE": "openai/byok/openrouter/anthropic/claude-opus-4.7"
+        "REWARDKIT_JUDGE": "openai/byok/openrouter/anthropic/claude-opus-4.7",
+        "REWARDKIT_JUDGE_EFFORT": "medium",
     }
 
 
