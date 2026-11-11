@@ -170,6 +170,11 @@ class AnalyzeBoardConfig(Base):
     compared: Mapped[bool] = mapped_column(sa.Boolean)
     covered_tasks: Mapped[int] = mapped_column(sa.Integer)
     task_count: Mapped[int] = mapped_column(sa.Integer)
+    #: The (task, version) pairs and the runs its samples cover, which a follow of
+    #: another row reads; all null until a build since 2026-11-10 stored them.
+    sampled_tasks: Mapped[list[UUID] | None] = mapped_column(ARRAY(sa.Uuid))
+    sampled_versions: Mapped[list[int | None] | None] = mapped_column(ARRAY(sa.Integer))
+    sampled_runs: Mapped[list[UUID] | None] = mapped_column(ARRAY(sa.Uuid))
     computed_at: Mapped[datetime] = created_at()
 
 
