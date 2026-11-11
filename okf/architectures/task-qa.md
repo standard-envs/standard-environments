@@ -949,6 +949,8 @@ shared 409 response, while invalid tool arguments remain 422.
 Instruction discovery follows Harbor's `declared_instruction_paths`: steps named
 in the imported `task.toml`, or the root instruction when no steps are declared.
 Repository and My Tasks pickers exclude undeclared step-shaped files.
+`task_layout` also holds `IMAGE_POLICY_ON_DEMAND`, the `[metadata.ge] image_policy` value
+that `harbor/image_sources.py` and Batch sizing (`gcp_batch/shape.py`) both compare against.
 For My Tasks and ordinary collections, a declared instruction missing from the
 authorized current draft reads as empty and can be restored by proposal approval.
 Reads capture one immutable revision; approval retains its digest checks and passes
