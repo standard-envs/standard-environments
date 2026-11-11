@@ -883,9 +883,9 @@ async def test_operator_smoke_keeps_a_prefixed_control_plane_path(
 def test_the_checked_in_smoke_task_runs_on_any_harness() -> None:
     """It declares no MCP server, which several harnesses refuse, and grades itself."""
     root = Path(__file__).resolve().parents[2]
-    task = root / "tests/fixtures/task-bundles/gateway-smoke-hello/task.toml"
-    verify = root / "tests/fixtures/task-bundles/gateway-smoke-hello/tests/test.sh"
-    solve = root / "tests/fixtures/task-bundles/gateway-smoke-hello/solution/solve.sh"
+    task = root / "cli/example/gateway-smoke-hello/task.toml"
+    verify = root / "cli/example/gateway-smoke-hello/tests/test.sh"
+    solve = root / "cli/example/gateway-smoke-hello/solution/solve.sh"
 
     assert "mcp_servers" not in tomllib.loads(task.read_text()).get("environment", {})
     assert "/logs/verifier/reward.txt" in verify.read_text()

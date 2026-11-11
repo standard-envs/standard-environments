@@ -114,7 +114,7 @@ through `se registry smoke-gateway --harness <name> --task <trusted-task> --mode
 upstream release, run one per gateway-routed harness before the pin pull request
 ("When upstream's release moves" in `okf/runbooks/harbor-update.md`): the proofs
 stay admitted either way, so only a real trial shows a route the release broke.
-`tests/fixtures/task-bundles/gateway-smoke-hello` is a trusted task with no MCP
+`cli/example/gateway-smoke-hello` is a trusted task with no MCP
 server. This requires the configured
 platform gateway and a working Docker execution environment. Retain the resulting
 trial proof, refresh the registry, and verify `/agents` and launch admission agree.

@@ -188,7 +188,7 @@ move adds three steps before this repo's pin pull request opens.
 
    ```bash
    se registry smoke-gateway --harness <name> \
-     --task tests/fixtures/task-bundles/gateway-smoke-hello \
+     --task cli/example/gateway-smoke-hello \
      --model <a model recent production routes carry> \
      --record-dir <jobs folder> --record-tag <tag>
    ```
