@@ -182,11 +182,10 @@ def declared_task(task_toml: bytes | str | Mapping[str, Any]) -> DeclaredTask:
 
     builds_verifier = any(builds(st) for st in steps) if steps else builds(None)
     if builds_verifier:
-        # A verifier built FROM the task image rebuilds it first, under the larger
-        # clock (`source_build_clock`), so graded in place both builds can run that
-        # long.
-        task_build = number(env.get("build_timeout_sec"), 600.0)
-        verifier_build = max(verifier_build, task_build)
+        # each verifier build may rebuild the task image first, on top of its own
+        # clock (`source_build_clock`), and steps build in turn
+        rebuilds = sum(builds(st) for st in steps) if steps else 1
+        verifier_build += rebuilds * number(env.get("build_timeout_sec"), 600.0)
     passes = [graded_in(st) for st in steps] if steps else [graded_in(None)]
     # Harbor leaves an undeclared size unlimited, so a pass missing CPUs or memory
     # leaves the grader undeclared and its VM at the configured type.
@@ -223,12 +222,14 @@ def phase_seconds(
         """*seconds* times the named multiplier, else Harbor's base one."""
         return seconds * float((multipliers or {}).get(name) or base)
 
-    # Graded in place, one phase builds the task and each verifier environment in turn.
-    builds = (
-        (task.build_sec + task.verifier_build_sec)
-        if graded_in_place
-        else max(task.build_sec, task.verifier_build_sec)
-    )
+    # Graded in place, one phase builds the task and each verifier environment in turn;
+    # apart, the agent builds the task image and the grader its own environments.
+    if graded_in_place:
+        builds = task.build_sec + task.verifier_build_sec
+    elif phase == "agent":
+        builds = task.build_sec
+    else:
+        builds = max(task.build_sec, task.verifier_build_sec)
     build = scaled("environment_build_timeout_multiplier", builds)
     if phase == "agent":
         body = scaled("agent_timeout_multiplier", task.agent_sec)

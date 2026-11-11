@@ -1,5 +1,5 @@
-"""A separate verifier built FROM the task image rebuilds it under the task's
-build clock."""
+"""A separate verifier built FROM the task image rebuilds it, so its build gets
+the task's clock too."""
 
 from unittest.mock import AsyncMock
 
@@ -15,8 +15,8 @@ from ge_core.harbor.source_environment import SourceDockerEnvironment
 async def test_the_verifier_start_builds_under_the_task_build_clock(
     tmp_path, monkeypatch
 ):
-    """featurebench: a 3,600 s environment (36.8 GB) under a 900 s verifier FROM it; the
-    verifier's start now builds under 3,600 s."""
+    """featurebench: a 3,600 s image (36.8 GB) under a 900 s verifier FROM it; the
+    verifier's start now builds under 4,500 s."""
     root = with_build_clock(source_task(tmp_path / "task"), 3600.0)
     monkeypatch.setattr(DockerEnvironment, "start", AsyncMock())
     build = AsyncMock(return_value={"main": "built:tests"})
@@ -32,7 +32,7 @@ async def test_the_verifier_start_builds_under_the_task_build_clock(
     )
     try:
         await env.start(False)
-        build.assert_awaited_once_with(3600.0)
+        build.assert_awaited_once_with(4500.0)
     finally:
         if env._source_builder:
             await env._source_builder.close()

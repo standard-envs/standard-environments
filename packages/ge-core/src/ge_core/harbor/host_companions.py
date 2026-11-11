@@ -33,11 +33,6 @@ COMPANIONS: Mapping[str, tuple[str, ...]] = MappingProxyType(
             "us.aws.cdn.hf.co",
             "us.gcp.cdn.hf.co",
         ),
-        # Review note (headless, 2026-11-11, not other hosts): curl -sI on
-        # cdn.playwright.dev gave a 307 to storage.googleapis.com for chromium and
-        # chromium-headless-shell (1200) and a 200 for firefox, webkit, ffmpeg and
-        # arm64 chromium.
-        "cdn.playwright.dev": ("storage.googleapis.com",),
         # cargo's registry: 105 x CONNECT 403 on index.crates.io in job 83ae9856.
         "sh.rustup.rs": ("static.rust-lang.org", "index.crates.io", "static.crates.io"),
         # node-gyp headers when a native module has no prebuilt: 403 in job 422cf04d.

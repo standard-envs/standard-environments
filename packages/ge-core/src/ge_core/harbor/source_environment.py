@@ -21,16 +21,15 @@ from ge_core.harbor.image_sources import ImageSources, inspect_image_sources
 def source_build_clock(
     root: Path, role: str, sources: ImageSources, own_sec: float
 ) -> float:
-    """A role's build clock: a verifier recipe FROM the task image rebuilds it
-    first, so it gets at least the task's clock, which Harbor already bounds a
-    separate verifier by."""
+    """A role's build clock: a verifier recipe FROM the task image rebuilds that
+    image first, in the same build, so it gets the task's clock on top of its own."""
     if role == "environment" or not any(
         recipe.role == "environment" for recipe in sources.ordered(role)
     ):
         return own_sec
     raw = tomllib.loads((root / "task.toml").read_text(encoding="utf-8"))
     environment = EnvironmentConfig.model_validate(raw.get("environment") or {})
-    return max(own_sec, environment.build_timeout_sec)
+    return own_sec + environment.build_timeout_sec
 
 
 def task_build_role(environment_dir: Path) -> tuple[Path, str]:

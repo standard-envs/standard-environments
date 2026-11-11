@@ -168,13 +168,3 @@ def test_a_platform_host_brings_its_companions() -> None:
     """Codex, PR 1298: a build reaches NodeSource without listing it, so node-gyp's
     `nodejs.org` must follow from the platform list too."""
     assert "nodejs.org" in with_platform_hosts(["github.com"])
-
-
-def test_playwright_cdn_carries_the_chrome_for_testing_bucket():
-    """cdn.playwright.dev answers a chromium download with a 307 to
-    storage.googleapis.com, where skillsbench latex-formula-extraction's build was
-    refused."""
-    assert with_companions(["cdn.playwright.dev"]) == (
-        "cdn.playwright.dev",
-        "storage.googleapis.com",
-    )

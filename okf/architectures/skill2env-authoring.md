@@ -757,8 +757,8 @@ or verifier-process tampering. Runtime acceptance never grants publication appro
 The ordinary GE runner hosts generation and credential-free packaging on separate
 disposable phase VMs. The task defines independent agent/world and grader recipes;
 those are built on the execution host, rather than pre-published as platform images.
-A grader recipe built `FROM` the agent/world image repeats that build and gets the larger of the
-two build clocks.
+A grader recipe built `FROM` the agent/world image repeats that build and gets both build clocks
+added together.
 Both phases reuse one owned reservation and launch attempt. Only the trusted host
 adapter receives the host Docker socket and VM identity. Generated workloads have
 no Docker socket, cloud credentials or host namespace.

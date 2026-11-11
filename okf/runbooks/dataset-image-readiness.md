@@ -376,8 +376,8 @@ The readiness sweep inspects each bundle once and retains discovered source buil
 even when its runtime index has not yet been populated. Build failures remain
 per-task errors.
 A verifier whose recipes rebuild the task's environment (a `tests/Dockerfile` built `FROM` the
-task image) repeats that build, so it runs under the larger of its own `build_timeout_sec` and the
-task environment's (`source_environment.source_build_clock`); the Batch grader budget counts the same clock.
+task image) repeats that build first, so its clock is its own `build_timeout_sec` plus the task
+environment's (`source_environment.source_build_clock`); the Batch grader budget counts the same sum.
 
 Principal decision (2026-10-14): configured Docker and GCP Batch submissions freeze
 approved task dependencies under `GE_RUNNER__SOURCE_IMAGE_MIRRORS`, retaining the
