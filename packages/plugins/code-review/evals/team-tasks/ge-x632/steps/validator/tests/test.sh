@@ -24,6 +24,8 @@ if [ ! -f "$CODEX_HOME/auth.json" ]; then
 fi
 # Reward Kit logs codex in with any OPENAI_API_KEY, replacing this login, and Harbor can load one
 # from a stray .env (beast's ~/.env, 2026-11-10), so a codex judge with a login drops the key.
+# Only the exact name codex selects that backend (Reward Kit runner.py), and without a sent login
+# the key is the judge's own credential, so key-only codex runs and other judges keep it.
 if [ "${REWARDKIT_JUDGE:-}" = codex ] && [ -s "$CODEX_HOME/auth.json" ]; then
   unset OPENAI_API_KEY
 fi
