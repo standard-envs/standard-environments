@@ -965,31 +965,8 @@ export interface ForkComparison {
   readonly parent: ForkComparisonSide;
   readonly fork: ForkComparisonSide;
   readonly diff: ForkBundleDiff;
-  readonly gateRun: {
-    readonly revisionId: string;
-    readonly estimatedUsd: number;
-    readonly active: boolean;
-  };
-}
-
-export type ComparisonGateRunErrorCode =
-  | "spend_refused"
-  | "credential_conflict"
-  | "gate_run_refused"
-  | "platform_revalidation_unavailable"
-  | "lane_refused"
-  | "stale_revision"
-  | "unknown";
-
-export class ComparisonGateRunError extends Error {
-  constructor(
-    message: string,
-    readonly code: ComparisonGateRunErrorCode,
-    readonly remedy: string,
-  ) {
-    super(message);
-    this.name = "ComparisonGateRunError";
-  }
+  /** The fork's current revision, which its Harbor checks run against. */
+  readonly revisionId: string;
 }
 
 /* ── Criteria (rewardkit `tests/`, SPEC §5.2) ─────────────────────────── */

@@ -1,0 +1,222 @@
+"use client";
+
+import Link from "next/link";
+import { useEffect, useState } from "react";
+
+import { Button, buttonVariants } from "@/components/ui/button";
+import { Chip } from "@/components/ui/chip";
+import {
+  useHarborChecks,
+  type HarborChecksCard,
+  type HarborChecksLine,
+  type HarborChecksSubject,
+} from "@/data/harbor-checks";
+import { displayModelName } from "@/lib/self-hosted";
+
+type Run = NonNullable<HarborChecksCard["run"]>;
+type Criterion = { readonly name: string; readonly outcome: string; readonly explanation: string | null };
+
+/** The Harbor checks button and its report card, for a task version or a draft revision. */
+export function HarborChecks({
+  devUserId,
+  subject,
+  canWrite,
+}: {
+  devUserId: string;
+  subject: HarborChecksSubject;
+  canWrite: boolean;
+}) {
+  const { card, run } = useHarborChecks(devUserId, subject);
+  const [open, setOpen] = useState(false);
+  const data = card.data;
+  const running = data?.state === "running" || run.isPending;
+  const failed = data?.run?.lines.filter((line) => line.passed === false).length ?? 0;
+  const title = !data
+    ? "Loading Harbor checks"
+    : data.state === "passed"
+      ? "Every line passed for this version"
+      : running
+        ? "Harbor checks are running"
+        : !data.canRun || !canWrite
+          ? "Only the author or an admin may run Harbor checks"
+          : `Runs no-op, oracle, analyze, check and lint in order (about $${data.estimatedUsd.toFixed(2)})`;
+
+  return (
+    <div className="relative flex items-center gap-1.5" data-harbor-checks={data?.state ?? "loading"}>
+      <Button
+        variant="primary"
+        size="sm"
+        disabled={!data || !data.canRun || !canWrite || running}
+        title={title}
+        onClick={() => run.mutate()}
+      >
+        {running ? "Harbor checks running…" : "Harbor checks"}
+      </Button>
+      {data?.run ? (
+        <Button size="sm" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
+          Report card
+          <Chip tone={data.state === "passed" ? "ok" : running ? "neutral" : failed > 0 ? "err" : "neutral"}>
+            {data.state === "passed" ? "all passed" : running ? "running" : `${failed} failed`}
+          </Chip>
+        </Button>
+      ) : null}
+      {run.error ? (
+        <span role="alert" className="text-[11.5px] text-err">
+          {run.error.message}
+        </span>
+      ) : card.error ? (
+        <span role="alert" className="text-[11.5px] text-err">
+          Harbor checks unavailable: {card.error.message}
+        </span>
+      ) : null}
+      {open && data?.run ? <ReportCard run={data.run} onClose={() => setOpen(false)} /> : null}
+    </div>
+  );
+}
+
+/** The numbered lines, each with its result and what it read; fixed, so no header clips it. */
+function ReportCard({ run, onClose }: { run: Run; onClose: () => void }) {
+  useEffect(() => {
+    const close = (event: KeyboardEvent) => event.key === "Escape" && onClose();
+    window.addEventListener("keydown", close);
+    return () => window.removeEventListener("keydown", close);
+  }, [onClose]);
+  return (
+    <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/40 p-6" onClick={onClose}>
+      <section
+        role="dialog"
+        aria-modal="true"
+        aria-label="Harbor checks report card"
+        className="max-h-[80vh] w-[min(680px,calc(100vw-32px))] overflow-auto rounded border border-border bg-panel p-3 text-[12px] text-text shadow-xl"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <header className="mb-2 flex items-center justify-between gap-3">
+          <strong>Harbor checks report card</strong>
+          <Button size="sm" onClick={onClose}>
+            Close
+          </Button>
+        </header>
+        <p className="mb-2 text-muted">
+          {run.agent} · {displayModelName(run.model) ?? run.model} · Harbor {run.harborVersion}
+        </p>
+        <ol className="space-y-2">
+          {run.lines.map((line) => (
+            <li key={line.step} className="rounded border border-border p-2" data-line={line.step}>
+              <div className="flex items-center justify-between gap-3">
+                <span>
+                  {line.number}. {line.label}: <span className="font-mono">{line.result}</span>
+                </span>
+                <LineMark passed={line.passed} />
+              </div>
+              <LineDetails line={line} run={run} />
+            </li>
+          ))}
+        </ol>
+      </section>
+    </div>
+  );
+}
+
+/** A line's verdict as a status chip; null means its step has not run yet. */
+function LineMark({ passed }: { passed: boolean | null }) {
+  if (passed === null) return <Chip>pending</Chip>;
+  return passed ? <Chip tone="ok">pass</Chip> : <Chip tone="err">fail</Chip>;
+}
+
+/** What one line read: the trial, each analyzed trial, each criterion, or each lint finding. */
+function LineDetails({ line, run }: { line: HarborChecksLine; run: Run }) {
+  const step = stepReport(run.report, line.step);
+  if (line.step === "nop" || line.step === "oracle") {
+    const trialId = line.step === "nop" ? run.nopTrialId : run.oracleTrialId;
+    return trialId ? (
+      <Link href={`/trials/${trialId}`} className={buttonVariants({ size: "sm" }) + " mt-1.5"}>
+        Open the {line.label.toLowerCase()} trial
+      </Link>
+    ) : null;
+  }
+  if (!step) return null;
+  if (step.status !== "ran") {
+    return typeof step.error === "string" ? <p className="mt-1 text-err">{step.error}</p> : null;
+  }
+  if (line.step === "analyze") {
+    const results = Array.isArray(step.results) ? step.results : [];
+    return (
+      <div className="mt-1.5 space-y-1.5">
+        {results.map((result, index) => {
+          const row = record(result);
+          return (
+            <div key={String(row.trial_name ?? index)}>
+              <p className="font-mono text-muted">{String(row.trial_name ?? "trial")}</p>
+              {typeof row.error === "string" ? <p className="text-err">{row.error}</p> : null}
+              {typeof row.summary === "string" ? <p className="whitespace-pre-wrap">{row.summary}</p> : null}
+              <Criteria items={criteria(row.checks)} />
+            </div>
+          );
+        })}
+      </div>
+    );
+  }
+  if (line.step === "check") {
+    return (
+      <div className="mt-1.5">
+        {typeof step.result_error === "string" ? <p className="text-err">{step.result_error}</p> : null}
+        <Criteria items={criteria(step.checks)} />
+      </div>
+    );
+  }
+  const findings = Array.isArray(step.findings) ? step.findings.map(record) : [];
+  return findings.length > 0 ? (
+    <ul className="mt-1.5 space-y-0.5 font-mono text-[11px]">
+      {findings.map((finding, index) => (
+        <li key={index}>
+          {String(finding.path ?? "")}
+          {typeof finding.line === "number" ? `:${finding.line}` : ""} [{String(finding.rule ?? "")}]{" "}
+          {String(finding.message ?? "")}
+        </li>
+      ))}
+    </ul>
+  ) : null;
+}
+
+/** Each criterion's outcome and the judge's explanation. */
+function Criteria({ items }: { items: readonly Criterion[] }) {
+  if (items.length === 0) return null;
+  return (
+    <ul className="mt-1 space-y-1">
+      {items.map((item) => (
+        <li key={item.name}>
+          <span className="flex items-center gap-2">
+            <span className="font-mono">{item.name}</span>
+            <Chip tone={item.outcome === "fail" ? "err" : item.outcome === "pass" ? "ok" : "neutral"}>
+              {item.outcome.replace("_", " ")}
+            </Chip>
+          </span>
+          {item.explanation ? <p className="whitespace-pre-wrap text-muted">{item.explanation}</p> : null}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** A report entry as an object, or empty when it is not one. */
+function record(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+}
+
+/** One step's entry in the tail's report, or null when the report has none. */
+function stepReport(report: Record<string, unknown> | null, step: string): Record<string, unknown> | null {
+  const steps = record(record(report).steps);
+  return step in steps ? record(steps[step]) : null;
+}
+
+/** A checks map as rows; an entry without an outcome reads as a fail, as the card scores it. */
+function criteria(checks: unknown): Criterion[] {
+  return Object.entries(record(checks)).map(([name, value]) => {
+    const check = record(value);
+    return {
+      name,
+      outcome: typeof check.outcome === "string" ? check.outcome : "fail",
+      explanation: typeof check.explanation === "string" ? check.explanation : null,
+    };
+  });
+}

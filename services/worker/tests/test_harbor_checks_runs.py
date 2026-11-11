@@ -1,0 +1,383 @@
+"""Harbor checks, run by the worker: one gate job runs nop and oracle, its tail writes
+`harbor-checks.json`, and the recorder keeps the card and seals one-job evidence."""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+import pytest
+import sqlalchemy as sa
+from harbor_fixtures import job_result, rung_trial
+from test_gate_runs import CONTRIBUTOR, _NonClosingSession
+
+from ge_api.db.tables import (
+    GateHistory,
+    GateHistoryRung,
+    HarborCheckRun,
+    JobSubmission,
+    UserCredential,
+    ValidityGateResult,
+    ValidityGateRun,
+)
+from ge_api.services.bundles import ingest_bundle
+from ge_api.services.credentials import CredentialUnusable
+from ge_api.services.gate import GATE_KIND, _GateSubject
+from ge_api.services.harbor_checks import (
+    HarborChecksRefused,
+    enqueue_harbor_checks,
+    harbor_checks_card,
+)
+from ge_api.services.submission_eligibility import resolve_frozen_gate_evidence
+from ge_api.testing import write_bundle
+from ge_core.harbor_checks import CHECKS_CONFIG_KEY, REPORT_FILE
+from ge_core.models.credential import (
+    CredentialKind,
+    CredentialProvider,
+    CredentialRole,
+)
+from ge_core.models.task import GateOutcome, GateRung
+from ge_core.ports.runner import JobSpec, RunHandle, RunStatus
+from ge_core.ports.secrets import SecretNotFound
+from ge_worker import store
+from ge_worker.service import JobService
+from ge_worker.settings import WorkerSettings
+from ge_worker.testing import drive
+
+
+def _report(*, check: str = "pass", findings: int = 0) -> dict[str, Any]:
+    """A tail report shaped as `ge_core.harbor_checks.run_tail` writes it."""
+    criterion = {"outcome": check, "explanation": "read the task files"}
+    analyzed = {"outcome": "pass", "explanation": "no shortcut taken"}
+    return {
+        "version": 1,
+        "agent": "claude-code",
+        "model": "claude-sonnet-4-6",
+        "steps": {
+            "analyze": {
+                "status": "ran",
+                "results": [
+                    {
+                        "trial_name": name,
+                        "summary": "did what was asked",
+                        "checks": {"reward_hacking": analyzed},
+                        "cost_usd": 0.01,
+                        "error": None,
+                    }
+                    for name in ("gate-probe__nop", "gate-probe__oracle")
+                ],
+            },
+            "check": {
+                "status": "ran",
+                "checks": {"verifiable": criterion},
+                "cost_usd": 0.1,
+                "result_error": None,
+            },
+            "lint": {
+                "status": "ran",
+                "findings": [
+                    {"rule": "root-agent", "path": "task.toml", "message": "m"}
+                ]
+                * findings,
+            },
+        },
+    }
+
+
+class ChecksRunner:
+    """One job, both agents; the tail's report lands in the job's output dir."""
+
+    def __init__(
+        self,
+        root: Path,
+        digest: str,
+        *,
+        nop: float | None = 0.0,
+        oracle: float | None = 1.0,
+        report: dict[str, Any] | None = None,
+    ) -> None:
+        self._root = root
+        self._digest = digest
+        self._nop = nop
+        self._oracle = oracle
+        self.report = report if report is not None else _report()
+        self.status_value = RunStatus.SUCCEEDED
+        self.submissions: list[JobSpec] = []
+
+    async def submit(self, spec: JobSpec) -> RunHandle:
+        self.submissions.append(spec)
+        output_dir = self._root / str(spec.job_id)
+        output_dir.mkdir(parents=True)
+        if self.report:
+            (output_dir / REPORT_FILE).write_text(json.dumps(self.report))
+        return RunHandle(
+            job_id=spec.job_id,
+            status=RunStatus.RUNNING,
+            external_ref="4242",
+            output_dir=output_dir,
+            started_at=datetime.now(UTC),
+        )
+
+    async def status(self, handle: RunHandle) -> RunHandle:
+        return handle.model_copy(update={"status": self.status_value})
+
+    async def cancel(self, handle: RunHandle) -> RunHandle:  # pragma: no cover
+        return handle.model_copy(update={"status": RunStatus.CANCELLED})
+
+    async def collect(self, handle: RunHandle) -> dict[str, Any]:
+        return job_result(
+            [
+                rung_trial("nop", self._nop, _lock_task_digest=self._digest),
+                rung_trial("oracle", self._oracle, _lock_task_digest=self._digest),
+            ]
+        )
+
+
+#: A Claude subscription token's shape, behind every `test:checks-` reference.
+CHECKS_SECRET = "sk-ant-oat01-" + "A9x_Kd3" * 8
+
+
+class _Secrets:
+    """Material for the test credential; anything else is missing."""
+
+    async def get(self, ref: str) -> str:
+        if ref.startswith("test:checks-"):
+            return CHECKS_SECRET
+        raise SecretNotFound(ref)
+
+
+def make_service(session, runner, settings, *, storage=None) -> JobService:
+    """A `JobService` on the test session whose secrets resolve the credential."""
+    from dataclasses import replace
+
+    from ge_core.adapters.factory import build_services
+    from ge_core.config import Settings
+
+    real = build_services(Settings())
+    services = replace(
+        real, storage=storage or real.storage, runner=runner, secrets=_Secrets()
+    )
+
+    class _Sessionmaker:
+        def __call__(self):
+            return _NonClosingSession(session)
+
+    return JobService(_Sessionmaker(), services, settings)
+
+
+@pytest.fixture
+def worker_settings() -> WorkerSettings:
+    return WorkerSettings(poll_interval_seconds=0.01)
+
+
+@pytest.fixture
+async def checked_task(session, users, bundle_storage, tmp_path):
+    """An ingested task whose author holds a verified Claude credential."""
+    result = await ingest_bundle(
+        session, bundle_storage, CONTRIBUTOR, write_bundle(tmp_path / "bundle")
+    )
+    session.add(
+        UserCredential(
+            user_id=CONTRIBUTOR.user_id,
+            provider=CredentialProvider.ANTHROPIC,
+            kind=CredentialKind.OAUTH_SUBSCRIPTION,
+            label="checks",
+            secret_ref=f"test:checks-{uuid4()}",
+            fingerprint=uuid4().hex,
+            hint="test credential",
+        )
+    )
+    await session.flush()
+    return result.task
+
+
+def _subject(task) -> _GateSubject:
+    return _GateSubject(
+        task_id=task.task_id,
+        draft_revision_id=None,
+        digest=task.digest,
+        archive_digest=task.archive_digest,
+        org=task.org,
+        name=task.name,
+    )
+
+
+async def _press(session, task, service) -> JobSubmission:
+    queued = await enqueue_harbor_checks(
+        session,
+        _subject(task),
+        submitted_by=CONTRIBUTOR.user_id,
+        meter=service._services.meter,
+        environment="docker",
+        agent="claude-code",
+        model="claude-sonnet-4-6",
+        estimated_usd=0.75,
+    )
+    return queued.job
+
+
+async def _run(session, task, runner, worker_settings, bundle_storage) -> JobSubmission:
+    service = make_service(session, runner, worker_settings, storage=bundle_storage)
+    job = await _press(session, task, service)
+    for _ in range(3):
+        await drive(service)
+        if await store.pending_count(session, kinds=[GATE_KIND]) == 0:
+            break
+    return job
+
+
+async def test_one_press_queues_one_job_with_both_agents_and_the_tail(
+    session, checked_task, bundle_storage, worker_settings, tmp_path
+) -> None:
+    runner = ChecksRunner(tmp_path / "out", checked_task.digest)
+    service = make_service(session, runner, worker_settings, storage=bundle_storage)
+
+    job = await _press(session, checked_task, service)
+
+    config = job.harbor_job_config
+    assert [agent["name"] for agent in config["agents"]] == ["nop", "oracle"]
+    assert config["n_concurrent_trials"] == 1
+    assert config[CHECKS_CONFIG_KEY] == {
+        "agent": "claude-code",
+        "model": "claude-sonnet-4-6",
+    }
+    assert job.kind == GATE_KIND and job.sandbox_graded_in_place
+    assert job.credential_for(CredentialRole.AGENT) is not None
+    gate_run = await session.get(ValidityGateRun, job.job_id)
+    assert gate_run.rung is None and gate_run.task_id == checked_task.task_id
+    assert (await session.get(HarborCheckRun, job.job_id)).passed is None
+
+
+async def test_a_clean_run_passes_every_line_and_seals_one_job_evidence(
+    session, checked_task, bundle_storage, worker_settings, tmp_path
+) -> None:
+    runner = ChecksRunner(tmp_path / "out", checked_task.digest)
+
+    job = await _run(session, checked_task, runner, worker_settings, bundle_storage)
+
+    run = await session.get(HarborCheckRun, job.job_id)
+    await session.refresh(run)
+    assert run.passed is True and run.report == runner.report
+    gate = await session.get(ValidityGateResult, checked_task.task_id)
+    await session.refresh(gate)
+    assert gate.quality_check_passed is True
+    assert gate.outcome is GateOutcome.PASSING
+    history = await session.get(GateHistory, gate.evidence_history_id)
+    rungs = list(
+        await session.scalars(
+            sa.select(GateHistoryRung).where(
+                GateHistoryRung.history_id == history.history_id
+            )
+        )
+    )
+    assert {(r.rung, r.job_id) for r in rungs} == {
+        (GateRung.NOP, job.job_id),
+        (GateRung.ORACLE, job.job_id),
+    }
+    evidence = await resolve_frozen_gate_evidence(
+        session, checked_task, gate.evidence_history_id
+    )
+    assert evidence.history_id == history.history_id
+    assert {rung.rung for rung in evidence.rungs} == {GateRung.NOP, GateRung.ORACLE}
+
+    card = await harbor_checks_card(session, task_id=checked_task.task_id)
+    assert card.state == "passed"
+    assert [(line.number, line.passed) for line in card.lines] == [
+        (1, True),
+        (2, True),
+        (3, True),
+        (4, True),
+        (5, True),
+    ]
+
+
+async def test_a_lint_finding_keeps_the_button_live_without_blocking_submission(
+    session, checked_task, bundle_storage, worker_settings, tmp_path
+) -> None:
+    runner = ChecksRunner(
+        tmp_path / "out", checked_task.digest, report=_report(findings=2)
+    )
+
+    job = await _run(session, checked_task, runner, worker_settings, bundle_storage)
+
+    card = await harbor_checks_card(session, task_id=checked_task.task_id)
+    assert card.state == "failed_lines"
+    assert card.lines[4].passed is False and card.lines[4].result == "2 findings"
+    gate = await session.get(ValidityGateResult, checked_task.task_id)
+    await session.refresh(gate)
+    assert gate.outcome is GateOutcome.PASSING
+    assert (await session.get(HarborCheckRun, job.job_id)).passed is False
+
+
+async def test_a_failed_check_line_fails_the_gate_check(
+    session, checked_task, bundle_storage, worker_settings, tmp_path
+) -> None:
+    runner = ChecksRunner(
+        tmp_path / "out", checked_task.digest, report=_report(check="fail")
+    )
+
+    await _run(session, checked_task, runner, worker_settings, bundle_storage)
+
+    gate = await session.get(ValidityGateResult, checked_task.task_id)
+    await session.refresh(gate)
+    assert gate.quality_check_passed is False
+    assert gate.outcome is GateOutcome.CHECKS_FAILED
+    assert gate.evidence_history_id is None
+
+
+async def test_a_run_whose_tail_wrote_nothing_reads_its_steps_as_not_run(
+    session, checked_task, bundle_storage, worker_settings, tmp_path
+) -> None:
+    runner = ChecksRunner(tmp_path / "out", checked_task.digest, report={})
+
+    await _run(session, checked_task, runner, worker_settings, bundle_storage)
+
+    card = await harbor_checks_card(session, task_id=checked_task.task_id)
+    assert card.state == "failed_lines"
+    assert [(line.step, line.passed, line.result) for line in card.lines[2:]] == [
+        ("analyze", False, "not run"),
+        ("check", False, "not run"),
+        ("lint", False, "not run"),
+    ]
+
+
+async def test_pressing_while_a_run_is_going_returns_that_run(
+    session, checked_task, bundle_storage, worker_settings, tmp_path
+) -> None:
+    runner = ChecksRunner(tmp_path / "out", checked_task.digest)
+    service = make_service(session, runner, worker_settings, storage=bundle_storage)
+
+    first = await _press(session, checked_task, service)
+    second = await _press(session, checked_task, service)
+
+    assert second.job_id == first.job_id
+    card = await harbor_checks_card(session, task_id=checked_task.task_id)
+    assert card.state == "running"
+    assert {line.passed for line in card.lines} == {None}
+
+
+async def test_a_version_whose_every_line_passed_refuses_another_run(
+    session, checked_task, bundle_storage, worker_settings, tmp_path
+) -> None:
+    runner = ChecksRunner(tmp_path / "out", checked_task.digest)
+    await _run(session, checked_task, runner, worker_settings, bundle_storage)
+    service = make_service(session, runner, worker_settings, storage=bundle_storage)
+
+    with pytest.raises(HarborChecksRefused, match="every line already passed"):
+        await _press(session, checked_task, service)
+
+
+async def test_a_presser_without_a_claude_credential_is_refused(
+    session, users, bundle_storage, worker_settings, tmp_path
+) -> None:
+    result = await ingest_bundle(
+        session, bundle_storage, CONTRIBUTOR, write_bundle(tmp_path / "bundle")
+    )
+    runner = ChecksRunner(tmp_path / "out", result.task.digest)
+    service = make_service(session, runner, worker_settings, storage=bundle_storage)
+
+    with pytest.raises(CredentialUnusable, match="verified claude-code credential"):
+        await _press(session, result.task, service)

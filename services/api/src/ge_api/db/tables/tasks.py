@@ -673,10 +673,8 @@ class ValidityGateRun(Base):
     #: task is in order *before* a real agent runs, and oracle is a real agent).
     #: So a gate is a ladder of one or two jobs, not one job with two agents.
     #:
-    #: Nullable, and NULL means exactly one thing: a run recorded before the
-    #: ladder existed, when a single job carried both agents. Same treatment as
-    #: 012's `contract_ok` -- a backfill would have to invent a rung those rows
-    #: never had. Every row this writer creates sets it.
+    #: NULL means one job carried both agents: a run recorded before the ladder
+    #: existed, or a Harbor-checks run, which also has a `harbor_check_runs` row.
     rung: Mapped[GateRung | None] = mapped_column(pg_enum(GateRung, "gate_rung"))
     oracle_authorized: Mapped[bool] = mapped_column(
         sa.Boolean, nullable=False, server_default=sa.false()
@@ -695,3 +693,25 @@ class ValidityGateRun(Base):
     #: a newer task verdict.
     result_recorded_at: Mapped[datetime | None] = mapped_column(Timestamp)
     requested_at: Mapped[datetime] = created_at()
+
+
+class HarborCheckRun(Base):
+    """One Harbor-checks press: its gate job ran nop and oracle, then analyze, check
+    and lint on the same machine; the card is `report` read by `line_items`."""
+
+    __tablename__ = "harbor_check_runs"
+
+    job_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("validity_gate_runs.job_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    agent: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    model: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    harbor_version: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    #: The tail's `harbor-checks.json`; NULL when it wrote none (cancelled, crashed).
+    report: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    #: Every line of the card passed; NULL until the finished job is recorded.
+    passed: Mapped[bool | None] = mapped_column(sa.Boolean)
+    recorded_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    created_at: Mapped[datetime] = created_at()

@@ -40,6 +40,7 @@ import yaml
 from ge_core.credential_channel import (
     RoleCredentialChannel,
 )
+from ge_core.harbor_checks import CHECKS_CONFIG_KEY, CHECKS_JOBS_DIR, REPORT_FILE
 from ge_core.harbor_runtime import (
     claim_launch_intent,
     write_child_exit_proof,
@@ -111,6 +112,56 @@ def _inject_channels(
         # env key (all 258 tasks of group b0407d05, one per reference benchmark, read
         # 2026-10-29), so this order cannot unpin a judge CLI.
         existing_verifier_env.update(dict.fromkeys(verifier_channel.blank, ""))
+
+
+def _launch_checks_tail(
+    config: dict[str, Any], checks: Any, agent_env: RoleCredentialChannel, log: Path
+) -> subprocess.Popen[bytes] | None:
+    """Start analyze, check and lint on Harbor's finished job, in this process group.
+
+    Cancellation signals this group, so the tail stops with the job it belongs to."""
+    from ge_core.pinned_clis import UPDATE_OFF
+
+    tasks = config.get("tasks") or []
+    if (
+        not isinstance(checks, dict)
+        or not all(isinstance(checks.get(k), str) for k in ("agent", "model"))
+        or not tasks
+        or not isinstance(tasks[0], dict)
+        or "jobs_dir" not in config
+        or "job_name" not in config
+    ):
+        return None
+    trials = Path(str(config["jobs_dir"])) / str(config["job_name"])
+    env = {**agent_env.env, **UPDATE_OFF.get(checks["agent"], {})}
+    with log.open("ab") as stream:
+        tail = subprocess.Popen(
+            [
+                sys.executable,
+                "-m",
+                "ge_core.harbor_checks",
+                "--task",
+                str(Path(str(tasks[0]["path"])).resolve()),
+                "--trials",
+                str(trials.resolve()),
+                "--jobs-dir",
+                str(Path(CHECKS_JOBS_DIR).resolve()),
+                "--report",
+                str((trials / REPORT_FILE).resolve()),
+                "--agent",
+                checks["agent"],
+                "--model",
+                checks["model"],
+            ],
+            stdin=subprocess.PIPE,
+            stdout=stream,
+            stderr=subprocess.STDOUT,
+            umask=_harbor_umask(),
+        )
+    assert tail.stdin is not None
+    with tail.stdin:
+        tail.stdin.write(json.dumps(env).encode())
+    return tail
 
 
 def _write_exit_code(path: Path, code: int) -> None:
@@ -245,6 +296,10 @@ def main() -> int:
     received_signal: int | None = None
     child_exit_observed = False
     launch_failure_type: str | None = None
+    config: dict[str, Any] = {}
+    checks: Any = None
+    agent_env = RoleCredentialChannel()
+    tail: subprocess.Popen[bytes] | None = None
 
     def forward_signal(signum: int, _frame: object) -> None:
         nonlocal received_signal
@@ -252,6 +307,9 @@ def main() -> int:
             received_signal = signum
         if process is not None:
             _signal_process_group(process, signum)
+        if tail is not None:
+            with contextlib.suppress(ProcessLookupError):
+                tail.send_signal(signum)
 
     for forwarded in _FORWARDED_SIGNALS:
         signal.signal(forwarded, forward_signal)
@@ -260,6 +318,8 @@ def main() -> int:
         config = yaml.safe_load(args.config.read_text())
         if not isinstance(config, dict):
             raise ValueError("job config is not a mapping")
+        # GE's own step list; Harbor's JobConfig would refuse the unknown key.
+        checks = config.pop(CHECKS_CONFIG_KEY, None)
         agent_env = _load_channel(args.agent_channel)
         verifier_env = _load_channel(args.verifier_channel)
         _inject_channels(config, agent_env, verifier_env)
@@ -396,6 +456,19 @@ def main() -> int:
             args.verifier_channel.unlink(missing_ok=True)
         if args.service_channel is not None:
             args.service_channel.unlink(missing_ok=True)
+
+    if (
+        checks is not None
+        and child_exit_observed
+        and received_signal is None
+        and launch_failure_type is None
+    ):
+        tail = _launch_checks_tail(config, checks, agent_env, args.log)
+        if tail is not None:
+            tail.wait()
+            if received_signal is not None:
+                # Cancelled during the tail: Harbor's exit no longer describes the job.
+                code = 128 + received_signal
 
     if launch_failure_type is not None:
         with args.log.open("ab") as log:

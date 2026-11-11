@@ -284,6 +284,10 @@ class ApiSettings(BaseSettings):
     #: number once 015 has run the gate against a real apex task.
     gate_estimated_usd: float = 0.25
     gate_quality_estimated_usd: float = 0.25
+    #: The agent and model Harbor checks' analyze and check steps run
+    #: (`harbor analyze`, `harbor check`); the presser's credential for it pays.
+    harbor_checks_agent: str = "claude-code"
+    harbor_checks_model: str = "claude-sonnet-4-6"
     #: Deliberately crude pre-flight estimate for an ordinary Harbor trial.
     #: Until 110 provides historical task/model observations, the only honest
     #: inputs available before launch are fan-out and an explicit token/rate

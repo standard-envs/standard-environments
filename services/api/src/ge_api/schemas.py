@@ -659,6 +659,55 @@ class GateRunRead(BaseModel):
     env: JobEnvSelectors = Field(default_factory=JobEnvSelectors)
 
 
+class HarborChecksRequest(BaseModel):
+    """Press Harbor checks: nop, oracle, analyze, check and lint, in order."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    #: The draft revision the presser saw; required for a draft, unused for a task.
+    expected_revision_id: UUID | None = None
+    judge_credential_id: UUID | None = None
+    env: JobEnvSelectors = Field(default_factory=JobEnvSelectors)
+
+
+class HarborChecksLineRead(BaseModel):
+    """One numbered line of the report card; `passed` is null until it ran."""
+
+    number: int
+    step: str
+    label: str
+    passed: bool | None
+    result: str
+
+
+class HarborChecksRunRead(BaseModel):
+    """The latest run behind a card: its lines and the evidence each one read."""
+
+    job_id: UUID
+    digest: str
+    agent: str
+    model: str
+    harbor_version: str
+    job_status: str
+    created_at: datetime
+    recorded_at: datetime | None
+    lines: list[HarborChecksLineRead]
+    #: The tail's report: analyze per trial, check per criterion, lint findings.
+    report: dict[str, Any] | None
+    nop_trial_id: UUID | None
+    oracle_trial_id: UUID | None
+
+
+class HarborChecksRead(BaseModel):
+    """A version's report card, readable by anyone who can see the version."""
+
+    state: Literal["none", "running", "failed_lines", "passed"]
+    #: The caller may press now: allowed to run, nothing running, not all passed.
+    can_run: bool
+    estimated_usd: float
+    run: HarborChecksRunRead | None = None
+
+
 HarnessVersionPicks = dict[
     Annotated[str, StringConstraints(min_length=1, max_length=200)],
     Annotated[str, StringConstraints(min_length=1, max_length=64)],

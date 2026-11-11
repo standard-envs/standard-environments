@@ -77,6 +77,7 @@ from ge_api.db.tables import (
     GateHistory,
     GateHistoryRung,
     GateHistoryTrial,
+    HarborCheckRun,
     JobCredential,
     JobSubmission,
     Submission,
@@ -1143,31 +1144,40 @@ async def _record_passing_gate_history(
     immutable jobs and trials that produced that read model, so a later re-gate
     cannot silently change what an already-open submission stood on.
 
-    Only the two-job ladder is recorded here. Pre-ladder rows have ``rung``
-    NULL and do not contain an exact predecessor relation; inventing one from
-    timestamps would turn ambiguous legacy data into confident provenance.
+    The two-job ladder and a Harbor-checks run (both rungs in one job, each its own
+    trial) are recorded; other pre-ladder rows have no exact relation to prove.
     """
+    combined = run.rung is None and (
+        await session.get(HarborCheckRun, run.job_id) is not None
+    )
     if (
         not gate.passed
         or gate.checked_at is None
-        or run.rung is not GateRung.ORACLE
-        or run.predecessor_job_id is None
+        or (
+            not combined
+            and (run.rung is not GateRung.ORACLE or run.predecessor_job_id is None)
+        )
     ):
         return None
 
-    nop_run = await session.get(ValidityGateRun, run.predecessor_job_id)
-    if (
-        nop_run is None
-        or nop_run.rung is not GateRung.NOP
-        or nop_run.task_id != run.task_id
-        or nop_run.draft_revision_id != run.draft_revision_id
-        or nop_run.digest != run.digest
-    ):
-        raise GateRunRefused(
-            f"oracle gate run {run.job_id} has no exact nop predecessor"
-        )
-
-    nop_rungs, _ = await _read_rungs(session, nop_run.job_id)
+    if combined:
+        nop_run = run
+        nop_rungs = current_rungs
+    else:
+        assert run.predecessor_job_id is not None
+        found = await session.get(ValidityGateRun, run.predecessor_job_id)
+        if (
+            found is None
+            or found.rung is not GateRung.NOP
+            or found.task_id != run.task_id
+            or found.draft_revision_id != run.draft_revision_id
+            or found.digest != run.digest
+        ):
+            raise GateRunRefused(
+                f"oracle gate run {run.job_id} has no exact nop predecessor"
+            )
+        nop_run = found
+        nop_rungs, _ = await _read_rungs(session, nop_run.job_id)
     selected = (
         (nop_run, GateRung.NOP, nop_rungs[GateRung.NOP.value]),
         (run, GateRung.ORACLE, current_rungs[GateRung.ORACLE.value]),

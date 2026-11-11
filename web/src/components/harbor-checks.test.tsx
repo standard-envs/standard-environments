@@ -1,0 +1,171 @@
+import { QueryClient } from "@tanstack/react-query";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { queryKeys } from "@/data/hooks";
+import { emitChange, installFakeEventSource, LiveQueryProvider, streamSubjects } from "@/lib/live-events.test-support";
+
+import { HarborChecks } from "./harbor-checks";
+
+const TASK_ID = "5b0124fe-84cb-4bab-b04c-9d633545aaed";
+const NOP_TRIAL = "0f1e2d3c-4b5a-4968-8777-a6b5c4d3e2f1";
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+type Passed = boolean | null;
+
+/** The five lines as `ge_core.harbor_checks.line_items` writes them. */
+function lines(results: readonly [Passed, string][]) {
+  const steps = [["nop", "No-op"], ["oracle", "Oracle"], ["analyze", "Analyze"], ["check", "Check"], ["lint", "Lint"]];
+  return steps.map(([step, label], index) => ({
+    number: index + 1,
+    step,
+    label,
+    passed: results[index][0],
+    result: results[index][1],
+  }));
+}
+
+const PENDING = lines([[null, "pending"], [null, "pending"], [null, "pending"], [null, "pending"], [null, "pending"]]);
+const LINT_FAILED = lines([[true, "0.00"], [true, "1.00"], [true, "2 trials, none flagged"], [true, "11/11"], [false, "2 findings"]]);
+const ALL_PASSED = lines([[true, "0.00"], [true, "1.00"], [true, "2 trials, none flagged"], [true, "11/11"], [true, "no findings"]]);
+
+/** The API's card for one state; a run is attached unless the version was never checked. */
+function card(state: string, canRun: boolean, runLines = PENDING, recordedAt: string | null = null) {
+  return {
+    state,
+    can_run: canRun,
+    estimated_usd: 0.75,
+    run: state === "none" ? null : {
+      job_id: "c2b8e2d4-1f7a-4bb2-9a63-2b58f4c3e9a1",
+      digest: `sha256:${"a".repeat(64)}`,
+      agent: "claude-code",
+      model: "claude-sonnet-4-6",
+      harbor_version: "0.25.0",
+      job_status: recordedAt ? "succeeded" : "running",
+      created_at: "2026-11-11T10:00:00Z",
+      recorded_at: recordedAt,
+      lines: runLines,
+      report: recordedAt ? {
+        version: 1,
+        steps: {
+          analyze: { status: "ran", results: [] },
+          check: { status: "ran", checks: { verifiable: { outcome: "pass", explanation: "the tests read the output" } } },
+          lint: {
+            status: "ran",
+            findings: [
+              { rule: "root-agent", path: "task.toml", message: "the agent runs as root", line: 3, column: 1 },
+              { rule: "unpinned-image", path: "environment/Dockerfile", message: "pin the base image", line: null, column: null },
+            ],
+          },
+        },
+      } : null,
+      nop_trial_id: recordedAt ? NOP_TRIAL : null,
+      oracle_trial_id: null,
+    },
+  };
+}
+
+/** Answer GETs with each card in turn (the last repeats) and POSTs with `pressed`. */
+function serve(reads: readonly unknown[], pressed?: unknown) {
+  let read = 0;
+  const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    expect(String(input)).toMatch(new RegExp(`/tasks/${TASK_ID}/harbor-checks$`));
+    const body = init?.method === "POST" ? pressed : reads[Math.min(read++, reads.length - 1)];
+    return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+  });
+  vi.stubGlobal("fetch", fetch);
+  return fetch;
+}
+
+function renderChecks(canWrite = true) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
+  installFakeEventSource();
+  render(
+    <LiveQueryProvider client={client}>
+      <HarborChecks devUserId="dev-contributor" subject={{ kind: "task", id: TASK_ID }} canWrite={canWrite} />
+    </LiveQueryProvider>,
+  );
+  return client;
+}
+
+describe("HarborChecks", () => {
+  it("offers the press on a version never checked, then shows the run going", async () => {
+    const fetch = serve([card("none", true)], card("running", false));
+    renderChecks();
+
+    const button = await screen.findByRole("button", { name: "Harbor checks" });
+    await waitFor(() => expect(button).toBeEnabled());
+    expect(screen.queryByRole("button", { name: /Report card/ })).not.toBeInTheDocument();
+    await userEvent.click(button);
+
+    expect(fetch).toHaveBeenCalledWith(expect.stringMatching(/harbor-checks$/), expect.objectContaining({ method: "POST", body: "{}" }));
+    expect(await screen.findByRole("button", { name: "Harbor checks running…" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /Report card/ })).toHaveTextContent("running");
+  });
+
+  it("lets a reader open the card but not press", async () => {
+    serve([card("failed_lines", false, LINT_FAILED, "2026-11-11T10:20:00Z")]);
+    renderChecks();
+
+    const report = await screen.findByRole("button", { name: /Report card/ });
+    expect(report).toHaveTextContent("1 failed");
+    const button = screen.getByRole("button", { name: "Harbor checks" });
+    expect(button).toBeDisabled();
+    expect(button).toHaveAttribute("title", "Only the author or an admin may run Harbor checks");
+  });
+
+  it("opens numbered lines with what each step read, and closes on Escape", async () => {
+    serve([card("failed_lines", true, LINT_FAILED, "2026-11-11T10:20:00Z")]);
+    renderChecks();
+
+    await userEvent.click(await screen.findByRole("button", { name: /Report card/ }));
+    const dialog = screen.getByRole("dialog", { name: "Harbor checks report card" });
+    const items = within(dialog).getAllByRole("listitem").filter((item) => item.hasAttribute("data-line"));
+    expect(items.map((item) => item.textContent?.split(/pass|fail/)[0].trim())).toEqual([
+      "1. No-op: 0.00",
+      "2. Oracle: 1.00",
+      "3. Analyze: 2 trials, none flagged",
+      "4. Check: 11/11",
+      "5. Lint: 2 findings",
+    ]);
+    expect(within(items[4]).getByText("fail")).toBeInTheDocument();
+    expect(within(dialog).getByText("task.toml:3 [root-agent] the agent runs as root")).toBeInTheDocument();
+    expect(within(dialog).getByText("verifiable")).toBeInTheDocument();
+    expect(within(dialog).getByRole("link", { name: "Open the no-op trial" })).toHaveAttribute("href", `/trials/${NOP_TRIAL}`);
+
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("greys the press out once every line passed for this version", async () => {
+    serve([card("passed", false, ALL_PASSED, "2026-11-11T10:20:00Z")]);
+    renderChecks();
+
+    expect(await screen.findByRole("button", { name: /Report card/ })).toHaveTextContent("all passed");
+    const button = screen.getByRole("button", { name: "Harbor checks" });
+    expect(button).toBeDisabled();
+    expect(button).toHaveAttribute("title", "Every line passed for this version");
+  });
+
+  it("re-reads on its live subject and refreshes the task view once a run is recorded", async () => {
+    const fetch = serve([card("running", false), card("failed_lines", true, LINT_FAILED, "2026-11-11T10:20:00Z")]);
+    const client = renderChecks();
+    const invalidate = vi.spyOn(client, "invalidateQueries");
+
+    await screen.findByRole("button", { name: "Harbor checks running…" });
+    await waitFor(() => expect(streamSubjects()).toContain(`harbor_checks:${TASK_ID}`));
+    expect(invalidate).not.toHaveBeenCalledWith({ queryKey: queryKeys.task(TASK_ID) });
+
+    await act(async () => { emitChange([`harbor_checks:${TASK_ID}`]); });
+
+    expect(await screen.findByRole("button", { name: "Harbor checks" })).toBeEnabled();
+    expect(fetch.mock.calls.filter(([, init]) => init?.method !== "POST")).toHaveLength(2);
+    await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.task(TASK_ID) }));
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.previewWorkspace(TASK_ID, "dev-contributor") });
+  });
+});

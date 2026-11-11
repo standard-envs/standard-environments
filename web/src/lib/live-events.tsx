@@ -392,6 +392,8 @@ export const liveSubject = {
   trial: (id: string | null | undefined) => (id ? `trial:${id}` : null),
   runGroup: (id: string | null | undefined) => (id ? `run_group:${id}` : null),
   analysis: (id: string | null | undefined) => (id ? `analysis:${id}` : null),
+  /** A task version's or draft's Harbor checks card: a run queued, or its lines recorded. */
+  harborChecks: (id: string | null | undefined) => (id ? `harbor_checks:${id}` : null),
   /** The viewer's own jobs, runs, run groups and analyses. */
   user: (id: string | null | undefined) => (id ? `user:${id}` : null),
   /** The viewer's runs appearing, finishing or going, which is all a run list shows. */

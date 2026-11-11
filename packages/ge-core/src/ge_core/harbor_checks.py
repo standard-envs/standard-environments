@@ -1,0 +1,277 @@
+"""Harbor checks: the steps that follow nop and oracle, and the report card's lines.
+
+One gate job runs nop then oracle; its supervisor then runs this module's tail on the
+same machine (analyze, check, lint) and writes `REPORT_FILE` beside Harbor's result.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import sys
+from collections.abc import Callable, Mapping
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Any
+
+from ge_core.models.task import RUNG_TARGETS, GateRung
+
+#: GE's key in a gate job's Harbor config; the supervisor pops it before Harbor reads.
+CHECKS_CONFIG_KEY = "ge_harbor_checks"
+#: The tail's report, a file beside the Harbor job's `result.json` (ingest reads dirs).
+REPORT_FILE = "harbor-checks.json"
+#: Where analyze and check write their own Harbor jobs, under the supervisor's cwd.
+CHECKS_JOBS_DIR = "harbor-checks"
+REPORT_VERSION = 1
+
+#: The card's lines in the order they run; numbers are positions in this tuple.
+STEPS: tuple[tuple[str, str], ...] = (
+    ("nop", "No-op"),
+    ("oracle", "Oracle"),
+    ("analyze", "Analyze"),
+    ("check", "Check"),
+    ("lint", "Lint"),
+)
+
+
+def checks_config(agent: str, model: str) -> dict[str, str]:
+    """The `CHECKS_CONFIG_KEY` value a Harbor-checks job carries."""
+    return {"agent": agent, "model": model}
+
+
+def _ran(body: Callable[[], dict[str, Any]]) -> dict[str, Any]:
+    """Run one step; an exception is that step's error, never the next step's stop."""
+    try:
+        return {"status": "ran", **body()}
+    except Exception as exc:  # noqa: BLE001 -- every step runs and reports its own failure
+        return {"status": "error", "error": f"{type(exc).__name__}: {exc}"[:2000]}
+
+
+def _analyze(
+    trials_dir: Path, jobs_dir: Path, agent: str, model: str, env: dict[str, str]
+) -> dict[str, Any]:
+    """`harbor analyze` on every trial of the nop/oracle job."""
+    from harbor.analyze.analyzer import run_analyze
+
+    report, _ = asyncio.run(
+        run_analyze(
+            trials_dir,
+            agent=agent,
+            model=model,
+            job_name="analyze",
+            jobs_dir=jobs_dir,
+            agent_env=env,
+            quiet=True,
+        )
+    )
+    return {"results": [result.model_dump(mode="json") for result in report.results]}
+
+
+def _check(
+    task_dir: Path, jobs_dir: Path, agent: str, model: str, env: dict[str, str]
+) -> dict[str, Any]:
+    """`harbor check` on the task, against Harbor's default rubric."""
+    from harbor.analyze.checker import run_checks
+
+    report, _ = asyncio.run(
+        run_checks(
+            task_dir,
+            agent=agent,
+            model=model,
+            job_name="check",
+            jobs_dir=jobs_dir,
+            agent_env=env,
+            quiet=True,
+        )
+    )
+    if len(report.results) != 1:
+        raise ValueError(f"check returned {len(report.results)} results for one task")
+    result = report.results[0].model_dump(mode="json")
+    return {
+        "checks": result["checks"],
+        "cost_usd": result["cost_usd"],
+        "result_error": result["error"],
+    }
+
+
+def _lint(task_dir: Path) -> dict[str, Any]:
+    """Every lint rule, ignoring the task's own `[metadata.harbor.lint]` selection."""
+    from harbor.lint.task import lint_task
+
+    root = task_dir.resolve()
+    findings = []
+    for finding in lint_task(root):
+        row = finding.model_dump(mode="json")
+        path = Path(row["path"])
+        row["path"] = (
+            str(path.relative_to(root)) if path.is_relative_to(root) else path.name
+        )
+        findings.append(row)
+    return {"findings": findings}
+
+
+def run_tail(
+    *,
+    task_dir: Path,
+    trials_dir: Path,
+    jobs_dir: Path,
+    agent: str,
+    model: str,
+    agent_env: dict[str, str],
+) -> dict[str, Any]:
+    """Analyze, check and lint in order; each records its own outcome."""
+    return {
+        "version": REPORT_VERSION,
+        "agent": agent,
+        "model": model,
+        "steps": {
+            "analyze": _ran(
+                lambda: _analyze(trials_dir, jobs_dir, agent, model, agent_env)
+            ),
+            "check": _ran(lambda: _check(task_dir, jobs_dir, agent, model, agent_env)),
+            "lint": _ran(lambda: _lint(task_dir)),
+        },
+    }
+
+
+@dataclass(frozen=True, slots=True)
+class LineItem:
+    """One numbered line of the report card."""
+
+    number: int
+    step: str
+    label: str
+    #: None while the run has not reached this step.
+    passed: bool | None
+    result: str
+
+
+@dataclass(frozen=True, slots=True)
+class RungScore:
+    """A nop or oracle trial as the gate read it: NULL reward means void."""
+
+    reward: float | None
+    exceptions: int | None
+
+
+def _rung_line(rung: GateRung, score: RungScore | None) -> tuple[bool | None, str]:
+    """Pass at the rung's target reward with no exception."""
+    if score is None:
+        return None, "pending"
+    if score.reward is None:
+        return False, "void" if score.exceptions else "did not run"
+    passed = score.exceptions == 0 and score.reward == RUNG_TARGETS[rung]
+    return passed, f"{score.reward:.2f}"
+
+
+def _outcomes(checks: Mapping[str, Any]) -> list[str]:
+    """Each criterion's outcome; an unreadable entry counts as a fail."""
+    return [
+        str(check.get("outcome")) if isinstance(check, dict) else "fail"
+        for check in checks.values()
+    ]
+
+
+def _analyze_line(step: Mapping[str, Any]) -> tuple[bool, str]:
+    """Pass when every trial was analyzed and none failed a criterion."""
+    results = step.get("results") or []
+    if not results:
+        return False, "no trial analyzed"
+    flagged = [
+        str(result.get("trial_name") or "trial")
+        for result in results
+        if result.get("error") or "fail" in _outcomes(result.get("checks") or {})
+    ]
+    if flagged:
+        return False, f"flagged: {', '.join(flagged)}"
+    return True, f"{len(results)} trials, none flagged"
+
+
+def _check_line(step: Mapping[str, Any]) -> tuple[bool, str]:
+    """Pass when no criterion fails; `not_applicable` is not a fail."""
+    outcomes = _outcomes(step.get("checks") or {})
+    if step.get("result_error") or not outcomes:
+        return False, "no result"
+    held = sum(outcome != "fail" for outcome in outcomes)
+    return held == len(outcomes), f"{held}/{len(outcomes)}"
+
+
+def _lint_line(step: Mapping[str, Any]) -> tuple[bool, str]:
+    """Pass with zero findings."""
+    count = len(step.get("findings") or [])
+    return count == 0, "no findings" if count == 0 else f"{count} findings"
+
+
+def line_items(
+    report: Mapping[str, Any] | None,
+    *,
+    nop: RungScore | None,
+    oracle: RungScore | None,
+) -> list[LineItem]:
+    """The card: one line per step, each judged by its own rule."""
+    steps = (report or {}).get("steps") or {}
+    judged: dict[str, tuple[bool | None, str]] = {
+        "nop": _rung_line(GateRung.NOP, nop),
+        "oracle": _rung_line(GateRung.ORACLE, oracle),
+    }
+    for name, judge in (
+        ("analyze", _analyze_line),
+        ("check", _check_line),
+        ("lint", _lint_line),
+    ):
+        step = steps.get(name)
+        if report is None:
+            judged[name] = (None, "pending")
+        elif not isinstance(step, dict) or step.get("status") != "ran":
+            error = step.get("error") if isinstance(step, dict) else None
+            judged[name] = (False, f"not run: {error}" if error else "not run")
+        else:
+            judged[name] = judge(step)
+    return [
+        LineItem(number, name, label, *judged[name])
+        for number, (name, label) in enumerate(STEPS, start=1)
+    ]
+
+
+def all_passed(items: list[LineItem]) -> bool:
+    """Whether the card greys its button out: every line passed."""
+    return all(item.passed is True for item in items)
+
+
+def line_item_dicts(items: list[LineItem]) -> list[dict[str, Any]]:
+    """The card's lines as plain mappings for an API response."""
+    return [asdict(item) for item in items]
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Run the tail; the agent's env arrives on stdin, never argv or disk."""
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--task", type=Path, required=True)
+    parser.add_argument("--trials", type=Path, required=True)
+    parser.add_argument("--jobs-dir", type=Path, required=True)
+    parser.add_argument("--report", type=Path, required=True)
+    parser.add_argument("--agent", required=True)
+    parser.add_argument("--model", required=True)
+    args = parser.parse_args(argv)
+    env = json.loads(sys.stdin.read() or "{}")
+    if not isinstance(env, dict) or not all(
+        isinstance(k, str) and isinstance(v, str) for k, v in env.items()
+    ):
+        raise SystemExit("agent env must be a JSON object of strings")
+    report = run_tail(
+        task_dir=args.task,
+        trials_dir=args.trials,
+        jobs_dir=args.jobs_dir,
+        agent=args.agent,
+        model=args.model,
+        agent_env=env,
+    )
+    staged = args.report.with_name(f".{args.report.name}.tmp")
+    staged.write_text(json.dumps(report, sort_keys=True))
+    staged.replace(args.report)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,379 @@
+"""Harbor checks: one press queues one gate job that runs nop and oracle, then analyze,
+check and lint on the same machine; its card is read back from that job's evidence."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, Literal
+from uuid import UUID
+
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.db.tables import (
+    DraftRevision,
+    DraftRevisionGateResult,
+    HarborCheckRun,
+    JobCredential,
+    JobSubmission,
+    Submission,
+    ValidityGateResult,
+    ValidityGateRun,
+)
+from ge_api.services.credentials import (
+    CredentialUnusable,
+    assert_usable_for_run,
+    select_credentials_for_job,
+)
+from ge_api.services.gate import (
+    GATE_KIND,
+    NOP_AGENT,
+    ORACLE_AGENT,
+    GateEnqueueResult,
+    GateRunRefused,
+    RungResult,
+    _gate_projection,
+    _GateSubject,
+    _locked_run_subject,
+    _read_rungs,
+    _record_passing_gate_history,
+)
+from ge_api.services.job_env import JobEnvRefused, build_job_env
+from ge_core.bundle import task_reference
+from ge_core.harbor.pin import HARBOR_PINNED_VERSION
+from ge_core.harbor_checks import (
+    CHECKS_CONFIG_KEY,
+    REPORT_FILE,
+    LineItem,
+    RungScore,
+    all_passed,
+    checks_config,
+    line_items,
+)
+from ge_core.models.credential import CredentialRole
+from ge_core.models.job_env import with_default_judge_effort
+from ge_core.models.review import SEALED_STATES
+from ge_core.models.task import GateRung
+from ge_core.ports.identity import Principal
+from ge_core.ports.meter import CostMeter, enforce_ceiling
+from ge_core.ports.runner import RunStatus
+from ge_core.scrubber import scrub
+from ge_core.task_tree import ManifestPath
+
+HarborChecksState = Literal["none", "running", "failed_lines", "passed"]
+
+_ACTIVE = (RunStatus.PENDING, RunStatus.RUNNING)
+
+
+class HarborChecksRefused(GateRunRefused):
+    """The press cannot queue a run; the message says why."""
+
+
+def harbor_checks_job_config(
+    archive_digest: str, agent: str, model: str
+) -> dict[str, Any]:
+    """nop then oracle, one trial at a time, then GE's tail (`CHECKS_CONFIG_KEY`)."""
+    return {
+        "n_attempts": 1,
+        "n_concurrent_trials": 1,
+        "agents": [{"name": NOP_AGENT}, {"name": ORACLE_AGENT}],
+        "tasks": [{"path": task_reference(archive_digest)}],
+        CHECKS_CONFIG_KEY: checks_config(agent, model),
+    }
+
+
+def _subject_filter(
+    task_id: UUID | None, draft_revision_id: UUID | None
+) -> sa.ColumnElement[bool]:
+    """Gate runs aimed at exactly this task version or draft revision."""
+    return sa.and_(
+        ValidityGateRun.task_id.is_not_distinct_from(task_id),
+        ValidityGateRun.draft_revision_id.is_not_distinct_from(draft_revision_id),
+    )
+
+
+async def _latest(
+    session: AsyncSession, task_id: UUID | None, draft_revision_id: UUID | None
+) -> tuple[HarborCheckRun, ValidityGateRun, JobSubmission] | None:
+    """The newest Harbor-checks run for one subject, with its gate run and job."""
+    row = (
+        await session.execute(
+            sa.select(HarborCheckRun, ValidityGateRun, JobSubmission)
+            .join(ValidityGateRun, ValidityGateRun.job_id == HarborCheckRun.job_id)
+            .join(JobSubmission, JobSubmission.job_id == HarborCheckRun.job_id)
+            .where(_subject_filter(task_id, draft_revision_id))
+            .order_by(HarborCheckRun.created_at.desc(), HarborCheckRun.job_id)
+            .limit(1)
+        )
+    ).one_or_none()
+    return None if row is None else (row[0], row[1], row[2])
+
+
+async def enqueue_harbor_checks(
+    session: AsyncSession,
+    subject: _GateSubject,
+    *,
+    submitted_by: str,
+    meter: CostMeter,
+    environment: str,
+    agent: str,
+    model: str,
+    estimated_usd: float,
+    judge_credential_id: UUID | None = None,
+    env: dict[str, str] | None = None,
+) -> GateEnqueueResult:
+    """Queue one run for a locked subject; a run already going is returned instead."""
+    latest = await _latest(session, subject.task_id, subject.draft_revision_id)
+    if latest is not None:
+        run, _, job = latest
+        if job.status in _ACTIVE:
+            return GateEnqueueResult(job=job, created=False)
+        if run.passed:
+            raise HarborChecksRefused("every line already passed for this version")
+    if not subject.archive_digest:
+        raise HarborChecksRefused("this version has no stored bundle to check")
+
+    selected = await select_credentials_for_job(
+        session,
+        user_id=submitted_by,
+        agents=[agent],
+        agent_credential_id=None,
+        judge_credential_id=judge_credential_id,
+    )
+    checker = selected.get(CredentialRole.AGENT)
+    if checker is None:
+        raise CredentialUnusable(f"Harbor checks need a verified {agent} credential")
+    bindings = {CredentialRole.AGENT: checker.credential_id}
+    if judge_credential_id is not None:
+        judge = await assert_usable_for_run(
+            session, credential_id=judge_credential_id, user_id=submitted_by
+        )
+        bindings[CredentialRole.JUDGE] = judge.credential_id
+    try:
+        env_rows = build_job_env(with_default_judge_effort(env))
+    except JobEnvRefused as exc:
+        raise HarborChecksRefused(str(exc)) from exc
+
+    await enforce_ceiling(meter, user_id=submitted_by, estimated_usd=estimated_usd)
+
+    # This run re-judges the check, so an earlier pass must not seal it meanwhile.
+    projection: Any = (
+        ValidityGateResult if subject.task_id is not None else DraftRevisionGateResult
+    )
+    key = (
+        ValidityGateResult.task_id == subject.task_id
+        if subject.task_id is not None
+        else DraftRevisionGateResult.revision_id == subject.draft_revision_id
+    )
+    await session.execute(
+        sa.update(projection).where(key).values(quality_check_passed=False)
+    )
+
+    job = JobSubmission(
+        credentials=[
+            JobCredential(role=role, credential_id=bound)
+            for role, bound in bindings.items()
+        ],
+        env=env_rows,
+        kind=GATE_KIND,
+        submitted_by=submitted_by,
+        status=RunStatus.PENDING,
+        environment=environment,
+        harbor_job_config=harbor_checks_job_config(
+            subject.archive_digest, agent, model
+        ),
+        estimated_usd=estimated_usd,
+        sandbox_graded_in_place=True,
+    )
+    session.add(job)
+    await session.flush()
+    session.add(
+        ValidityGateRun(
+            job_id=job.job_id,
+            task_id=subject.task_id,
+            draft_revision_id=subject.draft_revision_id,
+            digest=subject.digest,
+            quality_credential_id=checker.credential_id,
+            rung=None,
+            oracle_authorized=True,
+        )
+    )
+    await session.flush()
+    session.add(
+        HarborCheckRun(
+            job_id=job.job_id,
+            agent=agent,
+            model=model,
+            harbor_version=HARBOR_PINNED_VERSION,
+        )
+    )
+    await session.flush()
+    return GateEnqueueResult(job=job, created=True)
+
+
+async def locked_draft_subject(
+    session: AsyncSession,
+    principal: Principal,
+    draft_id: UUID,
+    expected_revision_id: UUID,
+) -> _GateSubject:
+    """The locked revision the presser saw; refused if it moved or was submitted."""
+    from ge_api.services.authoring import AuthoringConflict, get_draft
+
+    draft = await get_draft(session, principal, draft_id, for_update=True)
+    if draft.current_revision_id != expected_revision_id:
+        raise AuthoringConflict(
+            "draft changed since it was read; reload before running Harbor checks",
+            current_revision_id=draft.current_revision_id,
+        )
+    revision = await session.get(DraftRevision, expected_revision_id)
+    if revision is None or revision.draft_id != draft.draft_id:
+        raise HarborChecksRefused(f"draft {draft_id} has no valid current revision")
+    if await session.scalar(
+        sa.select(Submission.submission_id).where(
+            Submission.draft_revision_id == revision.revision_id,
+            Submission.state.in_(SEALED_STATES),
+        )
+    ):
+        raise HarborChecksRefused(
+            "a submitted draft revision is sealed from Harbor checks"
+        )
+    return _GateSubject(
+        task_id=None,
+        draft_revision_id=revision.revision_id,
+        digest=revision.harbor_digest,
+        archive_digest=revision.manifest_digest,
+        org=draft.org,
+        name=draft.name,
+    )
+
+
+def _score(result: RungResult) -> RungScore:
+    """A rung as the card reads it."""
+    return RungScore(reward=result.reward, exceptions=result.exceptions)
+
+
+@dataclass(frozen=True, slots=True)
+class HarborChecksCard:
+    """The latest run's card for one subject."""
+
+    job_id: UUID
+    state: HarborChecksState
+    digest: str
+    agent: str
+    model: str
+    harbor_version: str
+    job_status: str
+    created_at: datetime
+    recorded_at: datetime | None
+    lines: list[LineItem]
+    report: dict[str, Any] | None
+    nop_trial_id: UUID | None
+    oracle_trial_id: UUID | None
+
+
+async def harbor_checks_card(
+    session: AsyncSession,
+    *,
+    task_id: UUID | None = None,
+    draft_revision_id: UUID | None = None,
+) -> HarborChecksCard | None:
+    """The newest run's numbered lines; None when the subject has never been checked."""
+    latest = await _latest(session, task_id, draft_revision_id)
+    if latest is None:
+        return None
+    run, gate_run, job = latest
+    terminal = run.recorded_at is not None or job.status not in _ACTIVE
+    nop_trial: UUID | None = None
+    oracle_trial: UUID | None = None
+    if terminal:
+        rungs, _ = await _read_rungs(session, job.job_id)
+        nop, oracle = rungs[GateRung.NOP.value], rungs[GateRung.ORACLE.value]
+        nop_trial, oracle_trial = nop.trial_id, oracle.trial_id
+        lines = line_items(run.report or {}, nop=_score(nop), oracle=_score(oracle))
+    else:
+        lines = line_items(None, nop=None, oracle=None)
+    state: HarborChecksState = (
+        "passed" if run.passed else "failed_lines" if terminal else "running"
+    )
+    return HarborChecksCard(
+        job_id=job.job_id,
+        state=state,
+        digest=gate_run.digest,
+        agent=run.agent,
+        model=run.model,
+        harbor_version=run.harbor_version,
+        job_status=str(job.status),
+        created_at=run.created_at,
+        recorded_at=run.recorded_at,
+        lines=lines,
+        report=run.report,
+        nop_trial_id=nop_trial,
+        oracle_trial_id=oracle_trial,
+    )
+
+
+def _read_report(output_dir: str | ManifestPath) -> dict[str, Any] | None:
+    """The tail's report beside the job's `result.json`; None when it wrote none."""
+    root = output_dir if isinstance(output_dir, ManifestPath) else Path(output_dir)
+    path = root / REPORT_FILE
+    if not path.is_file():
+        return None
+    try:
+        value = json.loads(scrub(path.read_text()))
+    except json.JSONDecodeError:
+        return None
+    return value if isinstance(value, dict) else None
+
+
+async def record_harbor_checks(
+    session: AsyncSession,
+    job_id: UUID,
+    *,
+    run_status: RunStatus,
+    output_dir: str | ManifestPath | None,
+) -> HarborCheckRun | None:
+    """Keep the finished run's card and write its check line where submission reads
+    it; runs after `record_gate_result` wrote nop and oracle."""
+    run = await session.get(HarborCheckRun, job_id)
+    if run is None or run.recorded_at is not None:
+        return run
+    gate_run = await session.get(ValidityGateRun, job_id)
+    if gate_run is None:
+        raise GateRunRefused(f"Harbor checks run {job_id} has no gate run")
+    report = (
+        await asyncio.to_thread(_read_report, output_dir)
+        if output_dir is not None and run_status is not RunStatus.CANCELLED
+        else None
+    )
+    rungs, _ = await _read_rungs(session, job_id)
+    lines = line_items(
+        report or {},
+        nop=_score(rungs[GateRung.NOP.value]),
+        oracle=_score(rungs[GateRung.ORACLE.value]),
+    )
+    run.report = report
+    run.passed = all_passed(lines)
+    run.recorded_at = datetime.now(UTC)
+    if run_status is not RunStatus.CANCELLED:
+        subject = await _locked_run_subject(session, gate_run)
+        gate = await _gate_projection(session, subject)
+        if gate is not None:
+            check = next(line for line in lines if line.step == "check")
+            gate.quality_check_passed = check.passed is True
+            gate.quality_check_notes = f"Harbor check: {check.result}"
+            if isinstance(gate, DraftRevisionGateResult):
+                gate.harbor_checks_job_id = job_id
+            await session.flush()
+            await session.refresh(gate)
+            history_id = await _record_passing_gate_history(
+                session, gate, gate_run, rungs
+            )
+            if history_id is not None:
+                gate.evidence_history_id = history_id
+    await session.flush()
+    return run

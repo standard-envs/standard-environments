@@ -178,8 +178,6 @@ export interface ActionMap {
     endpointId: string,
     gatewayAlias: string,
   ) => Promise<StudioLoadStatus | undefined>;
-  "draft.runGate": () => Promise<void>;
-  "task.runGate": () => Promise<void>;
   "ui.openDraft": (draftId: string) => void;
   "ui.openTrial": (trialId: string) => void;
   "ui.openCriterion": (criterionId: string) => void;
@@ -243,8 +241,6 @@ export const ACTION_CAPABILITY: Readonly<
   "endpoints.load": null,
   "endpoints.unload": null,
   "endpoints.loadProgress": null,
-  "draft.runGate": "canWrite",
-  "task.runGate": "canWrite",
   "ui.openDraft": null,
   "ui.openTrial": null,
   "ui.openCriterion": null,

@@ -26,9 +26,7 @@ export const verifierPanelManifest = defineModule({
   // task's. A panel that showed one as the other would be the exact confusion
   // SPEC §8.4b's R9 exists to prevent.
   requires: ["verifier", "validityGate"],
-  // One write: queueing the nop->oracle ladder when it has never run
-  // (principal, 2026-08-26: gate probes are first-run options, and rerunning
-  // a recorded gate is pointless — the button yields to results).
-  writes: ["task.runGate"],
+  // Read only: Harbor checks in the task header runs nop and oracle now.
+  writes: [],
   load: () => import("./module"),
 });

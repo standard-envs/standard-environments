@@ -42,9 +42,10 @@ import {
 } from "@/data/authoring-client";
 import { laneLabel, useExecutionLanes } from "@/data/run-groups-hooks";
 import { Button } from "@/components/ui/button";
+import { HarborChecks } from "@/components/harbor-checks";
 import { Chip } from "@/components/ui/chip";
 import { EntityChip } from "@/components/ui/entity-chip";
-import type { AuthorRunStatus, GateCheck } from "@/contracts";
+import type { AuthorRunStatus } from "@/contracts";
 import type { PlatformJob } from "@/data/client";
 import { queryKeys, useWorkspace } from "@/data/hooks";
 import { workbenchLayout, trialReviewLayout } from "@/data/layouts";
@@ -52,7 +53,6 @@ import { fetchTrialTraces } from "@/data/trial-stream";
 import { trialVerifierQuery } from "@/data/trial-verifier-query";
 import { trialDetailQuery } from "@/data/trial-detail-query";
 import { useIdentity } from "@/lib/identity";
-import { displayModelName } from "@/lib/self-hosted";
 import type { TaskSection } from "@/lib/task-links";
 import { cn } from "@/lib/utils";
 import { ModuleHost } from "@/modules/host";
@@ -321,14 +321,6 @@ export function Workbench({
   const offersSubmit =
     task?.visibility !== undefined && REVIEWED_VISIBILITIES.has(task.visibility);
 
-  /* One gate action exists: POST /tasks/{id}/gate queues the ladder from the
-     free rung. It is offered while any rung has never run (principal,
-     2026-08-26: a clean prior result makes re-running pointless, so the
-     button gives way to the recorded result). */
-  const runGate = actions["task.runGate"];
-  const gateOfferable =
-    task?.gate.some((check) => check.offerable) ?? false;
-
   if (error) {
     return (
       <p className="p-4 font-mono text-[12px] text-err">
@@ -357,6 +349,11 @@ export function Workbench({
         {showAuthorRunStatus(task.authorRunStatus) ? (
           <Chip>authored run: {task.authorRunStatus.replaceAll("_", " ")}</Chip>
         ) : null}
+        <HarborChecks
+          devUserId={identity.userId}
+          subject={{ kind: "task", id: task.id }}
+          canWrite={capabilities.canWrite}
+        />
         <div className="flex-1" />
         {/* Run configuration lives in the Set-up-a-run panel (principal,
             2026-08-26) -- the header shows a compact summary of the picks. */}
@@ -722,13 +719,11 @@ export function Workbench({
         </section>
       </div>
 
-      <GatePanel
-        checks={task.gate}
-        outcome={task.gateOutcome ?? null}
-        canRun={capabilities.canWrite && gateOfferable && runGate !== undefined}
-        onRunGate={runGate}
-        runError={run.error?.message ?? null}
-      />
+      {run.error ? (
+        <p role="alert" className="border-t border-border px-3 py-2 text-xs text-err">
+          {run.error.message}
+        </p>
+      ) : null}
       {draftError ? (
         <p role="alert" className="border-t border-border px-3 py-2 text-xs text-err">
           Could not open a draft: {draftError}
@@ -904,166 +899,3 @@ export function ExactRunPending({
   );
 }
 
-/* Per-check tone. `not_run` is muted rather than warning-coloured: a rung
-   nobody has asked has told us nothing, and painting it amber made every
-   imported task read as broken (ticket 135). `info` is never a verdict. */
-const GATE_TONE: Record<GateCheck["status"], { text: string; dot: string }> = {
-  pass: { text: "text-ok", dot: "bg-ok" },
-  fail: { text: "text-err", dot: "bg-err" },
-  void: { text: "text-warn", dot: "bg-warn" },
-  running: { text: "text-accent", dot: "bg-accent pulse-dot" },
-  not_run: { text: "text-faint", dot: "bg-faint" },
-};
-
-const GATE_STATUS_WORD: Record<GateCheck["status"], string> = {
-  pass: "passed",
-  fail: "failed",
-  void: "void",
-  running: "running",
-  not_run: "not run",
-};
-
-export function GateIndicator({ check }: { check: GateCheck }) {
-  const tone = GATE_TONE[check.status];
-  const title = [
-    check.kind === "info" ? null : GATE_STATUS_WORD[check.status],
-    check.detail,
-  ]
-    .filter(Boolean)
-    .join(" — ");
-
-  return (
-    <span
-      className={cn(
-        "flex items-center gap-1.5",
-        check.kind === "info" ? "text-faint" : tone.text,
-      )}
-      title={title || undefined}
-      data-check={check.id}
-      data-status={check.status}
-    >
-      <span
-        className={cn(
-          "h-1.5 w-1.5 rounded-full",
-          check.kind === "info" ? "bg-faint" : tone.dot,
-        )}
-      />
-      {check.label}
-    </span>
-  );
-}
-
-/* The server's own reading, in its own vocabulary. Kept as a footnote rather
-   than the headline (ticket 135 ruling 12): a task many people run with many
-   models is not summarised by one verdict, but the derived field is still the
-   thing Submit is gated on, so it is shown rather than hidden. */
-const GATE_OUTCOME_WORDS: Record<string, string> = {
-  passing: "server outcome: passing",
-  not_run: "server outcome: gate not finished",
-  nop_positive: "server outcome: nop scored above zero",
-  oracle_below_one: "server outcome: oracle scored below one",
-  checks_failed: "server outcome: a check is unsatisfied",
-  void: "server outcome: void — a rung could not answer",
-};
-
-export function GatePanel({
-  checks,
-  outcome,
-  canRun,
-  onRunGate,
-  runError,
-}: {
-  checks: readonly GateCheck[];
-  outcome: string | null;
-  canRun: boolean;
-  onRunGate?: () => Promise<void>;
-  runError: string | null;
-}) {
-  /* Which rungs the button would actually run, named on the button itself so
-     pressing it is not a guess about what gets spent. */
-  const offered = checks
-    .filter((check) => check.offerable)
-    .map((check) => check.id)
-    .join(" → ");
-  /* Keyed to the offered set it was queued FOR — success changes the set
-     and the flag derives false (plain boolean never reset; PR 102). */
-  const [queuedFor, setQueuedFor] = useState<string | null>(null);
-  const queued = queuedFor === offered;
-  const setQueued = (value: boolean) => setQueuedFor(value ? offered : null);
-  const [gateError, setGateError] = useState<string | null>(null);
-  const [reportOpen, setReportOpen] = useState(false);
-  const qualityCheck = checks.find(
-    (check) => check.id === "check" && check.trialId && check.report,
-  );
-
-  return (
-    <footer className="relative flex h-[33px] shrink-0 items-center gap-3.5 border-t border-border bg-panel px-3 font-mono text-[11px] text-faint">
-      {checks.map((check) => (
-        <GateIndicator key={check.id} check={check} />
-      ))}
-      {canRun && offered ? (
-        <Button
-          variant="ghost"
-          onClick={() => {
-            if (!onRunGate) return;
-            setGateError(null);
-            setQueued(true);
-            onRunGate().catch((cause: unknown) => {
-              setQueued(false);
-              setGateError(
-                cause instanceof Error ? cause.message : "Gate run failed to queue",
-              );
-            });
-          }}
-          disabled={queued}
-        >
-          {queued ? "Gate queued…" : `Run ${offered}`}
-        </Button>
-      ) : null}
-      {qualityCheck?.report ? (
-        <Button
-          variant="ghost"
-          onClick={() => setReportOpen((open) => !open)}
-          title={`${qualityCheck.report?.criteria.length ?? 0} criteria · ${qualityCheck.report?.agent ?? "quality check"} · ${displayModelName(qualityCheck.report?.model) ?? "unknown model"}`}
-        >
-          View task quality report
-        </Button>
-      ) : null}
-      {reportOpen && qualityCheck?.report ? (
-        <section
-          role="dialog"
-          aria-label="Task quality report"
-          className="absolute bottom-full right-3 z-20 mb-2 max-h-[60vh] w-[min(620px,calc(100vw-24px))] overflow-auto rounded border border-border bg-panel p-3 text-text shadow-xl"
-        >
-          <div className="mb-2 flex items-center justify-between gap-3">
-            <strong>Task quality report</strong>
-            <span>{qualityCheck.report.agent} · {displayModelName(qualityCheck.report.model)}</span>
-          </div>
-          <div className="space-y-2">
-            {qualityCheck.report.criteria.map((criterion) => (
-              <article key={criterion.id} className="rounded border border-border p-2">
-                <div className="flex justify-between gap-3 text-text">
-                  <span>{criterion.id}</span>
-                  <span>{criterion.outcome.replace("_", " ")}</span>
-                </div>
-                <p className="mt-1 whitespace-pre-wrap text-muted">
-                  {criterion.explanation ?? "No explanation retained."}
-                </p>
-              </article>
-            ))}
-          </div>
-        </section>
-      ) : null}
-      {gateError ? (
-        <span role="alert" className="text-err">
-          {gateError}
-        </span>
-      ) : null}
-      <div className="flex-1" />
-      {runError ? <span className="text-err">{runError}</span> : null}
-      <span title="Derived from the per-check facts by the server.">
-        {outcome ? (GATE_OUTCOME_WORDS[outcome] ?? `server outcome: ${outcome}`) : "no gate row yet"}
-      </span>
-    </footer>
-  );
-}

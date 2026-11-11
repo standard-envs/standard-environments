@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
 import { ForkToEditButton } from "@/components/fork-to-edit";
+import { HarborChecks } from "@/components/harbor-checks";
 import { EmptyRun, useRunSetupController } from "@/components/run-setup";
 import { StateChip } from "@/components/state-chip";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -158,6 +159,11 @@ export function DraftWorkbench({
         <b className="font-mono text-[12.5px] font-medium">{draft.name}</b>
         <StateChip state={draft.state} />
         <Chip title={draft.digest}>{draft.digest.slice(0, 13)}…</Chip>
+        <HarborChecks
+          devUserId={identity.userId}
+          subject={{ kind: "draft", id: draft.draftId, revisionId: draft.revisionId }}
+          canWrite={capabilities.canWrite}
+        />
         <div className="flex-1" />
         {draft.parentTaskId && draft.forkedFromDigest ? (
           <Link
@@ -237,7 +243,6 @@ export function DraftWorkbench({
       </main>
       <footer className="flex h-[33px] items-center gap-3 border-t border-border bg-panel px-3 font-mono text-[11px] text-faint">
         <span>{draft.apps.length} apps</span>
-        <span>{draft.gate.filter((check) => check.status !== "pass").length} checks pending</span>
       </footer>
     </div>
   );

@@ -9,6 +9,6 @@ export const forkComparisonManifest = defineModule({
   version: "1.0.0",
   configSchema: z.object({}),
   requires: ["forkComparison"],
-  writes: ["draft.runGate", "ui.openDraft"],
+  writes: ["ui.openDraft"],
   load: () => import("./module"),
 });

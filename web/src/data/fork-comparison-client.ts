@@ -1,8 +1,6 @@
 import { z } from "zod";
 
 import {
-  ComparisonGateRunError,
-  type ComparisonGateRunErrorCode,
   type ComparisonMeasurement,
   type CriteriaSet,
   type Criterion,
@@ -20,7 +18,6 @@ import { criterionKey } from "@/lib/criterion-key";
 
 import {
   assertDraftWorkspaceCoherence,
-  AuthoringRequestError,
   authoringJson,
   criteriaWireSchema,
   draftWorkspaceWireSchema,
@@ -127,7 +124,7 @@ export interface ForkDraftComparisonSnapshot {
   readonly parentTaskId: string;
   readonly parentDigest: string;
   readonly fork: ForkComparisonSide;
-  readonly gateRun: ForkComparison["gateRun"];
+  readonly revisionId: string;
 }
 
 export interface ForkParentComparisonSnapshot {
@@ -460,11 +457,7 @@ export async function loadForkDraftSnapshot(
         failureAttribution: notMeasured(),
       },
     },
-    gateRun: {
-      revisionId: fork.revision_id,
-      estimatedUsd: fork.estimated_usd,
-      active: fork.active_job_id !== null,
-    },
+    revisionId: fork.revision_id,
   };
 }
 
@@ -530,7 +523,7 @@ export function combineForkComparison(
     parent: parent.parent,
     fork: draft.fork,
     diff: bundleDiff(parent.parent, draft.fork),
-    gateRun: draft.gateRun,
+    revisionId: draft.revisionId,
   };
 }
 
@@ -545,50 +538,3 @@ export async function loadForkComparison(
   return combineForkComparison(draft, parent);
 }
 
-const remedies: Readonly<Record<ComparisonGateRunErrorCode, string>> = {
-  spend_refused: "Use your own provider credential, or a smaller run under your spend ceiling, then retry.",
-  credential_conflict: "Review saved credentials in Settings, then retry.",
-  gate_run_refused: "Reload the comparison for the current revision and estimate.",
-  platform_revalidation_unavailable:
-    "Platform revalidation is unavailable. Retry when the provider is configured.",
-  lane_refused: "This deployment cannot run gates. Run it where a Docker worker serves them.",
-  stale_revision:
-    "Reloaded the comparison to the current draft revision. Retry the gate.",
-  unknown: "Retry the gate. If it is refused again, reload the comparison.",
-};
-
-function gateErrorCode(error: AuthoringRequestError): ComparisonGateRunErrorCode {
-  if (error.status === 409 && error.currentRevisionId) return "stale_revision";
-  if (
-    error.code === "spend_refused" ||
-    error.code === "credential_conflict" ||
-    error.code === "gate_run_refused" ||
-    error.code === "platform_revalidation_unavailable" ||
-    error.code === "lane_refused"
-  ) {
-    return error.code;
-  }
-  if (error.status === 402) return "spend_refused";
-  return "unknown";
-}
-
-export async function runForkGate(
-  draftId: string,
-  revisionId: string,
-  maxEstimatedUsd: number,
-): Promise<void> {
-  try {
-    await authoringJson(`/drafts/${draftId}/gate`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        expected_revision_id: revisionId,
-        max_estimated_usd: maxEstimatedUsd,
-      }),
-    });
-  } catch (cause) {
-    if (!(cause instanceof AuthoringRequestError)) throw cause;
-    const code = gateErrorCode(cause);
-    throw new ComparisonGateRunError(cause.message, code, remedies[code]);
-  }
-}

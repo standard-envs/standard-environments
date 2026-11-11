@@ -1,0 +1,326 @@
+"""Harbor checks: the tail after nop and oracle, its supervisor launch, and the card."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+from harbor.analyze.models import AnalyzeReportResult
+from harbor.cli.quality_checker.models import QualityCheckModel, QualityCheckResult
+
+from ge_core import harbor_checks
+from ge_core.harbor_checks import (
+    CHECKS_CONFIG_KEY,
+    REPORT_FILE,
+    RungScore,
+    all_passed,
+    line_items,
+)
+
+FIXTURE_TASK = (
+    Path(__file__).resolve().parents[3]
+    / "tests/fixtures/task-bundles/q3-ledger-reconcile"
+)
+
+
+def _check(outcome: str) -> dict[str, Any]:
+    return QualityCheckModel(explanation="read the files", outcome=outcome).model_dump(
+        mode="json"
+    )
+
+
+def _analyze_result(trial: str, *outcomes: str) -> dict[str, Any]:
+    names = ("reward_hacking", "task_specification")
+    return AnalyzeReportResult(
+        trial_name=trial,
+        summary="the agent did what the task asked",
+        checks={
+            name: QualityCheckModel(**_check(o))
+            for name, o in zip(names, outcomes, strict=False)
+        },
+    ).model_dump(mode="json")
+
+
+def _check_result(*outcomes: str) -> dict[str, Any]:
+    result = QualityCheckResult(
+        checks={
+            f"criterion_{i}": QualityCheckModel(**_check(o))
+            for i, o in enumerate(outcomes)
+        },
+        cost_usd=0.12,
+    ).model_dump(mode="json")
+    return {
+        "checks": result["checks"],
+        "cost_usd": result["cost_usd"],
+        "result_error": result["error"],
+    }
+
+
+def _report(**steps: dict[str, Any]) -> dict[str, Any]:
+    clean = {
+        "analyze": {
+            "status": "ran",
+            "results": [
+                _analyze_result("nop__1", "pass", "not_applicable"),
+                _analyze_result("oracle__1", "pass", "pass"),
+            ],
+        },
+        "check": {"status": "ran", **_check_result("pass", "not_applicable", "pass")},
+        "lint": {"status": "ran", "findings": []},
+    }
+    return {"version": 1, "agent": "claude-code", "model": "m", "steps": clean | steps}
+
+
+CLEAN_NOP = RungScore(reward=0.0, exceptions=0)
+CLEAN_ORACLE = RungScore(reward=1.0, exceptions=0)
+
+
+def _by_step(items: list[harbor_checks.LineItem]) -> dict[str, tuple[bool | None, str]]:
+    return {item.step: (item.passed, item.result) for item in items}
+
+
+def test_a_clean_run_passes_every_numbered_line() -> None:
+    items = line_items(_report(), nop=CLEAN_NOP, oracle=CLEAN_ORACLE)
+
+    assert [(i.number, i.label) for i in items] == [
+        (1, "No-op"),
+        (2, "Oracle"),
+        (3, "Analyze"),
+        (4, "Check"),
+        (5, "Lint"),
+    ]
+    assert _by_step(items) == {
+        "nop": (True, "0.00"),
+        "oracle": (True, "1.00"),
+        "analyze": (True, "2 trials, none flagged"),
+        "check": (True, "3/3"),
+        "lint": (True, "no findings"),
+    }
+    assert all_passed(items)
+
+
+def test_each_line_fails_on_its_own_rule() -> None:
+    report = _report(
+        analyze={
+            "status": "ran",
+            "results": [
+                _analyze_result("nop__1", "pass", "pass"),
+                _analyze_result("oracle__1", "fail", "pass"),
+            ],
+        },
+        check={"status": "ran", **_check_result("pass", "fail")},
+        lint={
+            "status": "ran",
+            "findings": [{"rule": "root-agent", "path": "task.toml"}],
+        },
+    )
+
+    items = _by_step(
+        line_items(
+            report,
+            nop=RungScore(reward=0.5, exceptions=0),
+            oracle=RungScore(reward=None, exceptions=1),
+        )
+    )
+
+    assert items == {
+        "nop": (False, "0.50"),
+        "oracle": (False, "void"),
+        "analyze": (False, "flagged: oracle__1"),
+        "check": (False, "1/2"),
+        "lint": (False, "1 findings"),
+    }
+
+
+def test_a_step_that_could_not_run_fails_its_line_with_the_reason() -> None:
+    report = _report(check={"status": "error", "error": "RuntimeError: no docker"})
+
+    items = _by_step(line_items(report, nop=CLEAN_NOP, oracle=CLEAN_ORACLE))
+
+    assert items["check"] == (False, "not run: RuntimeError: no docker")
+    assert items["lint"] == (True, "no findings")
+
+
+def test_before_the_tail_reports_its_lines_are_pending_not_failed() -> None:
+    items = line_items(None, nop=None, oracle=None)
+
+    assert {item.passed for item in items} == {None}
+    assert not all_passed(items)
+
+
+def test_lint_reports_every_rule_even_ones_the_task_ignores(tmp_path: Path) -> None:
+    task = tmp_path / "task"
+    shutil.copytree(FIXTURE_TASK, task)
+    (task / "task.toml").write_text(
+        (task / "task.toml").read_text()
+        + '\n[metadata.harbor.lint]\nignore = ["root-agent", "unpinned-image"]\n'
+    )
+
+    step = harbor_checks._lint(task)
+
+    rules = {finding["rule"] for finding in step["findings"]}
+    assert {"root-agent", "unpinned-image", "unpinned-python-dependency"} <= rules
+    assert {f["path"] for f in step["findings"]} >= {
+        "task.toml",
+        "environment/Dockerfile",
+    }
+
+
+def test_a_failing_step_never_stops_the_steps_after_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(*_args: object) -> dict[str, Any]:
+        raise RuntimeError("claude-code could not start")
+
+    monkeypatch.setattr(harbor_checks, "_analyze", broken)
+    monkeypatch.setattr(harbor_checks, "_check", lambda *_a: _check_result("pass"))
+    task = tmp_path / "task"
+    shutil.copytree(FIXTURE_TASK, task)
+
+    report = harbor_checks.run_tail(
+        task_dir=task,
+        trials_dir=tmp_path,
+        jobs_dir=tmp_path / "checks",
+        agent="claude-code",
+        model="m",
+        agent_env={},
+    )
+
+    steps = report["steps"]
+    assert steps["analyze"] == {
+        "status": "error",
+        "error": "RuntimeError: claude-code could not start",
+    }
+    assert steps["check"]["status"] == "ran"
+    assert steps["lint"]["status"] == "ran"
+
+
+def test_supervisor_hides_the_checks_key_from_harbor_then_runs_the_tail(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ge_core.harbor_process import main
+
+    monkeypatch.chdir(tmp_path)
+    task = tmp_path / "task"
+    task.mkdir()
+    config = tmp_path / "job.yaml"
+    config.write_text(
+        yaml.safe_dump(
+            {
+                "agents": [{"name": "nop"}, {"name": "oracle"}],
+                "tasks": [{"path": str(task)}],
+                "jobs_dir": "jobs",
+                "job_name": "j1",
+                CHECKS_CONFIG_KEY: {"agent": "claude-code", "model": "m"},
+            }
+        )
+    )
+    channel = tmp_path / "agent-channel.json"
+    channel.write_text(
+        json.dumps({"env": {"CLAUDE_CODE_OAUTH_TOKEN": "tok"}, "unset": []})
+    )
+    observed = tmp_path / "observed.json"
+    harbor = tmp_path / "harbor"
+    harbor.write_text(
+        f"""#!{sys.executable}
+import json, pathlib, sys, yaml
+args = sys.argv[1:]
+config = yaml.safe_load(pathlib.Path(args[args.index("-c") + 1]).read_text())
+pathlib.Path({str(observed)!r}).write_text(json.dumps(config))
+pathlib.Path("jobs/j1").mkdir(parents=True)
+"""
+    )
+    harbor.chmod(0o755)
+    tail_calls: list[tuple[list[str], str]] = []
+    real_popen = subprocess.Popen
+
+    def popen(command: list[str], **kwargs: Any) -> subprocess.Popen[bytes]:
+        if "ge_core.harbor_checks" not in command:
+            return real_popen(command, **kwargs)
+        stdin_file = tmp_path / "tail-stdin"
+        recorder = (
+            "import sys, pathlib; "
+            f"pathlib.Path({str(stdin_file)!r}).write_text(sys.stdin.read())"
+        )
+        process = real_popen([sys.executable, "-c", recorder], **kwargs)
+        tail_calls.append((command, str(stdin_file)))
+        return process
+
+    monkeypatch.setattr("ge_core.harbor_process.subprocess.Popen", popen)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "ge_core.harbor_process",
+            "--harbor-bin",
+            str(harbor),
+            "--config",
+            str(config),
+            "--agent-channel",
+            str(channel),
+            "--runtime-config",
+            str(tmp_path / ".runtime-job.yaml"),
+            "--ephemeral",
+            "--log",
+            str(tmp_path / "harbor.log"),
+            "--exit-code",
+            str(tmp_path / "exit_code"),
+        ],
+    )
+
+    assert main() == 0
+
+    assert CHECKS_CONFIG_KEY not in json.loads(observed.read_text())
+    assert (tmp_path / "exit_code").read_text() == "0"
+    [(command, stdin_file)] = tail_calls
+    trials = (tmp_path / "jobs" / "j1").resolve()
+    assert command[command.index("--task") + 1] == str(task.resolve())
+    assert command[command.index("--trials") + 1] == str(trials)
+    assert command[command.index("--report") + 1] == str(trials / REPORT_FILE)
+    assert command[command.index("--agent") + 1] == "claude-code"
+    assert "tok" not in " ".join(command)
+    sent = json.loads(Path(stdin_file).read_text())
+    assert sent["CLAUDE_CODE_OAUTH_TOKEN"] == "tok"
+
+
+def test_tail_cli_writes_the_report_and_reads_env_only_from_stdin(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: dict[str, Any] = {}
+
+    def fake_tail(**kwargs: Any) -> dict[str, Any]:
+        seen.update(kwargs)
+        return _report()
+
+    monkeypatch.setattr(harbor_checks, "run_tail", fake_tail)
+    monkeypatch.setattr(sys, "stdin", __import__("io").StringIO('{"K": "v"}'))
+    report = tmp_path / REPORT_FILE
+
+    assert (
+        harbor_checks.main(
+            [
+                "--task",
+                str(tmp_path),
+                "--trials",
+                str(tmp_path),
+                "--jobs-dir",
+                str(tmp_path / "c"),
+                "--report",
+                str(report),
+                "--agent",
+                "claude-code",
+                "--model",
+                "m",
+            ]
+        )
+        == 0
+    )
+
+    assert seen["agent_env"] == {"K": "v"}
+    assert json.loads(report.read_text()) == _report()

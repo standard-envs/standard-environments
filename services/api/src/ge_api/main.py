@@ -56,6 +56,7 @@ from ge_api.routers import (
     docs,
     draft_deletion,
     forks,
+    harbor_checks,
     harnesses,
     health,
     human_reviews,
@@ -707,6 +708,7 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
     app.include_router(forks.router)
     app.include_router(dataset_pipelines.router)
     app.include_router(authoring.router)
+    app.include_router(harbor_checks.router)
     app.include_router(diagnostics.router)
     app.include_router(trials.router)
     app.include_router(observability.router)

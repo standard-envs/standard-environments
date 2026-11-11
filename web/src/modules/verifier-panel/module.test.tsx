@@ -1,6 +1,6 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import type { GateResult, RealTrialRecord, VerifierArtifacts } from "@/contracts";
 import claudeCodeSample from "@/data/real/sample-claude-code.json";
@@ -157,14 +157,13 @@ function renderPanel(
   verifier: VerifierArtifacts,
   validityGate: GateResult | null,
   overrides: Partial<VerifierPanelConfig> = {},
-  runGate: () => Promise<void> = () => Promise.resolve(),
 ) {
   return render(
     <VerifierPanel
       instanceId="vp"
       config={verifierPanelConfigSchema.parse(overrides) as VerifierPanelConfig}
       data={{ verifier, validityGate }}
-      actions={{ "task.runGate": runGate }}
+      actions={{}}
       capabilities={CAPS}
     />,
   );
@@ -373,32 +372,15 @@ describe("the gate ladder", () => {
     expect(screen.getAllByText(/measures nothing/).length).toBeGreaterThanOrEqual(1);
   });
 
-  it("offers the gate run exactly while nothing has run", async () => {
-    // Principal ruling (2026-08-26): nop/oracle are first-run options — a
-    // recorded gate makes rerunning them pointless, so the button yields.
-    const runGate = vi.fn(() => Promise.resolve());
-    renderPanel(
-      artifactsOf(CODEX),
-      {
-        ...PASS_GATE,
-        outcome: "not_run",
-        passed: false,
-        nopReward: null,
-        oracleReward: null,
-      },
-      {},
-      runGate,
-    );
-    const button = screen.getByRole("button", { name: /Run gate/ });
-    await userEvent.click(button);
-    expect(runGate).toHaveBeenCalledTimes(1);
-  });
-
-  it("shows no gate button once the gate has run", () => {
-    renderPanel(artifactsOf(CODEX), PASS_GATE);
-    expect(
-      screen.queryByRole("button", { name: /Run gate/ }),
-    ).not.toBeInTheDocument();
+  it("offers no gate run of its own: Harbor checks in the task header runs nop and oracle", () => {
+    renderPanel(artifactsOf(CODEX), {
+      ...PASS_GATE,
+      outcome: "not_run",
+      passed: false,
+      nopReward: null,
+      oracleReward: null,
+    });
+    expect(screen.queryByRole("button", { name: /Run gate/ })).not.toBeInTheDocument();
   });
 
   it("can be hidden when the gate is shown elsewhere on screen", () => {

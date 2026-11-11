@@ -439,7 +439,7 @@ class GateHistoryRung(Base):
     __tablename__ = "gate_history_rungs"
     __table_args__ = (
         sa.UniqueConstraint("history_id", "rung"),
-        sa.UniqueConstraint("job_id", name="uq_gate_history_rungs_job_id"),
+        sa.UniqueConstraint("job_id", "rung", name="uq_gate_history_rungs_job_id_rung"),
         sa.ForeignKeyConstraint(
             ["job_id"],
             ["job_submissions.job_id"],
