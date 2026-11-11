@@ -435,10 +435,14 @@ async def test_a_model_board_stores_one_row_per_group_and_follows_a_trial(
         .values(mean=SENTINEL)
         .where(AnalyzeBoardCell.board_id == board)
     )
+    held = {key: (c.covered_tasks, c.complete) for key, c in configs.items()}
     trial = await _first(session, tasks, run, "model-a", tasks[0], 0.5, 90)
     await _follow_kind(session, "benchmark", benchmark.benchmark_id, trial)
-    configs, members, after = await _stored(session, board)
-    assert all(len(v) == 3 for v in members.values())
+    configs, followed, after = await _stored(session, board)
+    # A follow keeps the stored rows of every group it did not rebuild.
+    assert set(followed) == set(members) and set(after) >= set(cells)
+    assert all(followed[key] >= members[key] for key in members)
+    assert {key: (c.covered_tasks, c.complete) for key, c in configs.items()} == held
     mine = f"group:{ids['model-a'].hex}"
     own_task = f"{tasks[0].org}/{tasks[0].name}"
     # Its own group's cells on the followed task are recalculated; none else is.
@@ -492,23 +496,18 @@ async def test_a_follow_builds_only_the_setups_holding_a_changed_task(
     assert len(built) == 1
 
 
-async def test_a_group_losing_its_only_sample_at_one_digest_keeps_its_others(
-    session, users
-):
-    """A model group holds several digests; when the one sample at a changed digest
-    stops counting, the follow rebuilds the group from its samples at the others."""
+async def _one_group_board(session):
+    """A model board with one saved group, model-a across two harness versions."""
     from uuid import uuid4
 
     from test_analyze_board import THREE
-    from test_custom_benchmark_rounds_api import OWNER, _digest
+    from test_custom_benchmark_rounds_api import OWNER
 
-    from ge_api.db.tables import ScoreRefreshQueue, Trial, TrialReward
     from ge_api.leaderboard_model_schemas import (
         LeaderboardModelGroupDefinition,
         LeaderboardModelSettingsWrite,
     )
     from ge_api.services import leaderboard_model_groups as groups
-    from ge_api.testing import stored_setup
     from ge_core.ports.identity import Principal, Role
 
     benchmark, tasks, run = await _scored(session, THREE)
@@ -541,6 +540,20 @@ async def test_a_group_losing_its_only_sample_at_one_digest_keeps_its_others(
             ],
         ),
     )
+    return benchmark, tasks, context, group_id
+
+
+async def test_a_group_losing_its_only_sample_at_one_digest_keeps_its_others(
+    session, users
+):
+    """A model group holds several digests; when the one sample at a changed digest
+    stops counting, the follow rebuilds the group from its samples at the others."""
+    from test_custom_benchmark_rounds_api import _digest
+
+    from ge_api.db.tables import ScoreRefreshQueue, Trial, TrialReward
+    from ge_api.testing import stored_setup
+
+    benchmark, tasks, context, group_id = await _one_group_board(session)
     # model-a's run on the first task moves to the newer harness version, so that
     # digest's one sample is the group's only run on that task.
     [newer] = await session.scalars(
@@ -567,6 +580,37 @@ async def test_a_group_losing_its_only_sample_at_one_digest_keeps_its_others(
     configs, members, _ = await _stored(session, board)
     assert key in configs
     assert newer.trial_id not in members[key] and len(members[key]) == 2
+
+
+async def test_a_followed_group_losing_every_sample_is_stored_empty(session, users):
+    """A group whose last counted samples went still holds the followed digest in its
+    stored row, so the follow clears its trials and cells instead of skipping it."""
+    from ge_api.db.tables import ScoreRefreshQueue, Trial, TrialReward
+    from ge_api.testing import stored_setup
+
+    benchmark, tasks, context, group_id = await _one_group_board(session)
+    await drain_score_queue(session)
+    board = (await stored_setup(session, context.row)).board_id
+    key = f"group:{group_id.hex}"
+    configs, members, cells = await _stored(session, board)
+    [digest] = configs[key].digests
+    assert members[key] and any(k[0] == key for k in cells)
+    trials = sa.select(Trial.trial_id).where(Trial.model_name == "model-a")
+    await session.execute(
+        sa.delete(TrialReward).where(TrialReward.trial_id.in_(trials))
+    )
+    for task in tasks:
+        session.add(ScoreRefreshQueue(task_org=task.org, task_name=task.name))
+    await drain_score_queue(session, rebuild=False)
+    await follow_owner(
+        worker_sessions(session),
+        "benchmark",
+        benchmark.benchmark_id,
+        [(task.org, task.name, [digest]) for task in tasks],
+    )
+    configs, members, cells = await _stored(session, board)
+    assert key in configs and not members.get(key)
+    assert not any(k[0] == key for k in cells)
 
 
 async def test_a_board_with_no_stored_inputs_is_left_for_its_rebuild(session, users):
