@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from harbor.agents.factory import AgentFactory
 from harbor.agents.installed.base import BaseInstalledAgent
-from harbor.agents.model_connection import PROVIDERS
+from harbor.agents.agent_auth_resolution import PROVIDERS
 
 from ge_core.harbor.custom_agents import CUSTOM_AGENT_BINDINGS
 from ge_core.harbor.harness_hosts import (

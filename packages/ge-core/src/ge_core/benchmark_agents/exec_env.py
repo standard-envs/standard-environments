@@ -3,8 +3,13 @@
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 
-from harbor.agents.model_connection import PROVIDERS, ModelConnectionSpec
+from harbor.agents.agent_auth_resolution import PROVIDERS, ModelConnectionSpec
 from harbor.environments.base import BaseEnvironment
+from harbor.llms.litellm_config import (
+    _AWS_IDENTITY_PARAMETERS,
+    _AWS_PARAMETERS,
+    _VERTEX_PARAMETERS,
+)
 from harbor.utils.env import is_sensitive_env_key
 
 
@@ -14,17 +19,22 @@ def model_exec_mask(
     connection_spec: ModelConnectionSpec | None = None,
 ) -> dict[str, str]:
     """Blank configured model fields and copies of their nonempty secrets."""
-    spec = connection_spec or ModelConnectionSpec()
-    key_names = set(spec.api_key_envs)
-    reserved = key_names | set(spec.base_url_envs) | {"LITELLM_KEY"}
+    native = (connection_spec or ModelConnectionSpec()).agent_provider_access
+    # Harbor 0.25 reads cloud identities as LiteLLM arguments, outside its provider
+    # table: a scoped SigV4 key pair is a secret, and Vertex's location is a field.
+    key_names = {*native.api_key_candidate_names, *_AWS_IDENTITY_PARAMETERS.values()}
+    reserved = key_names | set(native.base_url_candidate_names) | {"LITELLM_KEY"}
+    reserved.update(name for names in _AWS_PARAMETERS.values() for name in names)
+    reserved.update(_VERTEX_PARAMETERS.values())
     for provider, access in PROVIDERS.items():
-        key_names.update(access.api_key_envs)
-        reserved.update(access.api_key_envs)
+        key_names.update(access.api_key_candidate_names)
+        reserved.update(access.api_key_candidate_names)
+        # A row that names no URL variable is read as <PROVIDER>_BASE_URL by Harbor.
         reserved.update(
-            access.base_url_envs or (f"{provider.upper().replace('-', '_')}_BASE_URL",)
+            access.base_url_candidate_names
+            or (f"{provider.upper().replace('-', '_')}_BASE_URL",)
         )
-        reserved.update(access.extra_envs)
-        reserved.update(name for name, _ in access.litellm_env_kwargs)
+        reserved.update(access.extra_env_names)
     selected = reserved.intersection(extra_env)
     secret_values = {
         extra_env[name]

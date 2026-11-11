@@ -7,12 +7,13 @@ import math
 from dataclasses import dataclass
 from typing import Any
 
-from harbor.agents.model_connection import (
+from harbor.agents.agent_auth_resolution import (
     PROVIDERS,
     ModelConnectionSpec,
-    resolve_litellm_kwargs,
     resolve_model_connection,
+    uses_aws_auth,
 )
+from harbor.llms.litellm_config import litellm_client_kwargs
 from harbor.models.agent.context import AgentContext
 
 # provider_upstreams.py stays out of the direct-port hash. The agent reads a
@@ -160,20 +161,17 @@ def scoped_model_kwargs(model_name: str, extra_env: dict[str, str]) -> dict[str,
         return None
 
     connection = resolve_model_connection(
-        model_name, DIRECT_MODEL_CONNECTION, scoped_env
+        model_name, DIRECT_MODEL_CONNECTION, scoped_env, explicit_env=extra_env
     )
     if connection.provider not in PROVIDERS:
         raise ValueError(f"Unsupported model route: {connection.provider!r}")
-    if not connection.api_key:
+    # A scoped SigV4 key pair signs Bedrock and SageMaker calls with no API key.
+    signs = uses_aws_auth(connection.provider, connection.model_api_format)
+    if not connection.api_key and not (signs and extra_env.get("AWS_ACCESS_KEY_ID")):
         raise ValueError("Direct Harbor port requires a scoped model credential")
-    kwargs: dict[str, Any] = dict(
-        resolve_litellm_kwargs(
-            model_name,
-            DIRECT_MODEL_CONNECTION,
-            scoped_env,
-            scoped_env=extra_env,
-        )
-    )
+    kwargs, endpoint = litellm_client_kwargs(connection, explicit_env=extra_env)
+    if endpoint is not None:
+        kwargs["api_base"] = endpoint
     # System-only points stay system-only. This does not invent a system
     # message, because a last-message marker doubles Gemini prompt tokens.
     raw = extra_env.get(PROMPT_CACHE_MODELS_ENV, "{}")

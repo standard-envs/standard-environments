@@ -302,7 +302,7 @@ def resolves_openrouter_model(
     if definition.model_connection is None or definition.error is not None:
         return False
     try:
-        from harbor.agents.model_connection import resolve_model_connection
+        from harbor.agents.agent_auth_resolution import resolve_model_connection
 
         def resolve_env(*names: str) -> tuple[str, str] | None:
             if "OPENROUTER_API_KEY" in names:

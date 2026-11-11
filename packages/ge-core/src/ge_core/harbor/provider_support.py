@@ -56,7 +56,7 @@ __all__ = [
 HARBOR_MODEL_NAME_SEPARATOR = "/"
 
 #: Harbor's canonical OpenRouter key name.  The re-derivation test pins this
-#: against ``harbor.agents.model_connection.PROVIDERS`` so a rename fails loudly
+#: against ``harbor.agents.agent_auth_resolution.PROVIDERS`` so a rename fails loudly
 #: rather than turning a reason string into a lie.
 OPENROUTER_API_KEY_ENV = "OPENROUTER_API_KEY"
 
@@ -555,24 +555,24 @@ def _derive_gateway_blocker(row: HarnessProviderSupport, source: str) -> str | N
 
 
 def _openai_connection_supports_gateway_runtime() -> bool:
-    from harbor.agents.model_connection import PROVIDERS
+    from harbor.agents.agent_auth_resolution import PROVIDERS
 
     provider = PROVIDERS.get("openai")
     return bool(
         provider
-        and "OPENAI_API_KEY" in provider.api_key_envs
-        and "OPENAI_BASE_URL" in provider.base_url_envs
+        and "OPENAI_API_KEY" in provider.api_key_candidate_names
+        and "OPENAI_BASE_URL" in provider.base_url_candidate_names
     )
 
 
 def _anthropic_connection_supports_gateway_runtime() -> bool:
-    from harbor.agents.model_connection import PROVIDERS
+    from harbor.agents.agent_auth_resolution import PROVIDERS
 
     provider = PROVIDERS.get("anthropic")
     return bool(
         provider
-        and "ANTHROPIC_API_KEY" in provider.api_key_envs
-        and "ANTHROPIC_BASE_URL" in provider.base_url_envs
+        and "ANTHROPIC_API_KEY" in provider.api_key_candidate_names
+        and "ANTHROPIC_BASE_URL" in provider.base_url_candidate_names
     )
 
 

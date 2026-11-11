@@ -10,7 +10,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from harbor.agents.model_connection import PROVIDERS
+from harbor.agents.agent_auth_resolution import PROVIDERS
 from harbor.models.trajectories.trajectory import Trajectory
 
 from ge_core.scrubber import (
@@ -21,8 +21,11 @@ from ge_core.scrubber import (
 )
 
 _PROVIDER_CREDENTIAL_ENVS = frozenset(
-    env_name for provider in PROVIDERS.values() for env_name in provider.api_key_envs
-)
+    env_name
+    for provider in PROVIDERS.values()
+    for env_name in provider.api_key_candidate_names
+    # Harbor 0.24 listed the SigV4 key id as Bedrock's key; 0.25 lists its bearer token.
+) | {"AWS_ACCESS_KEY_ID"}
 _USAGE_FACTS = ("model_calls", "reported_calls", "complete")
 _USAGE_METRICS = {
     "prompt_tokens": "total_prompt_tokens",
