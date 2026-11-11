@@ -400,6 +400,7 @@ async def complete_gap(
         gap.digests,
         judges=shown,
         route=progress.configuration.credential_source,
+        harness=progress.configuration.harness,
     )
     configuration, choices = await _launch_configuration(
         session, gap, document, digest, harness_version
@@ -1206,6 +1207,7 @@ async def _source_job(
     *,
     judges: Sequence[DatasetLeaderboardProgressJudgeConfigurationRead] | None = None,
     route: str | None = None,
+    harness: str | None = None,
 ) -> tuple[JobSubmission, dict[str, Any], str]:
     """The newest replayable job behind these digests, with its digest and document;
     caller-funded, then routeless; then a shown, fundable judge and the shown route."""
@@ -1227,7 +1229,7 @@ async def _source_job(
     held = (
         sa.exists()
         .where(this_job, source.credential_id == funded.c.credential_id)
-        .where(*_usable(principal, source.provider, source.kind))
+        .where(*_usable(principal, source.provider, source.kind, harness=harness))
     )
     tier = sa.case((held, 0), (~sa.exists().where(this_job), 1), else_=2)
     # A kept judge replays on the caller's key of the source judge's kind, as below.
@@ -1509,15 +1511,25 @@ async def _subscription_cap(
 
 
 def _usable(
-    principal: Principal, provider: Any, kind: Any
+    principal: Principal, provider: Any, kind: Any, *, harness: str | None = None
 ) -> tuple[sa.ColumnElement[bool], ...]:
-    """Filters for a credential of the caller's with this provider and kind that works
-    now; both may be values or columns."""
+    """Filters for a live credential of the caller's with this provider and kind, or any
+    kind `harness`'s registry row takes for its own provider; values or columns."""
     now = datetime.now(UTC)
+    row = provider_row_for_harness(harness) if harness is not None else None
+    takes = UserCredential.kind == kind
+    if row is not None and row.credential_provider is not None:
+        takes = sa.or_(
+            takes,
+            sa.and_(
+                UserCredential.provider == row.credential_provider,
+                UserCredential.kind.in_(row.credential_kinds),
+            ),
+        )
     return (
         UserCredential.user_id == principal.user_id,
         UserCredential.provider == provider,
-        UserCredential.kind == kind,
+        takes,
         UserCredential.revoked_at.is_(None),
         sa.or_(UserCredential.expires_at.is_(None), UserCredential.expires_at > now),
     )
@@ -1565,20 +1577,10 @@ async def _agent_credential(
     # Review finding shown invalid (PR 1762): no `unsupported` health reaches here.
     # Every registry row lists only kinds `usable_kinds_for` accepts, the gateway keeps
     # the kind the source ran on, and no live production credential was unsupported.
-    now = datetime.now(UTC)
     choices = list(
         await session.scalars(
             sa.select(UserCredential)
-            .where(
-                UserCredential.user_id == principal.user_id,
-                UserCredential.provider == source.provider,
-                UserCredential.kind.in_(kinds),
-                UserCredential.revoked_at.is_(None),
-                sa.or_(
-                    UserCredential.expires_at.is_(None),
-                    UserCredential.expires_at > now,
-                ),
-            )
+            .where(*_usable(principal, source.provider, source.kind, harness=harness))
             .order_by(
                 (UserCredential.credential_id == source.credential_id).desc(),
                 (UserCredential.kind == source.kind).desc(),

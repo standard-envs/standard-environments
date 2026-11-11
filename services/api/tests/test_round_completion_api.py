@@ -703,6 +703,27 @@ async def test_completion_replays_the_source_on_a_route_the_caller_holds(
     assert request["run"]["credential_id"] == own_key
 
 
+async def test_a_sign_in_completes_from_the_key_source_ahead_of_a_platform_one(
+    client, session, users, fake_catalogs
+) -> None:
+    """A caller with only a sign-in funds the round's API-key source, which its CLI
+    takes either kind for, ahead of a newer platform-paid source."""
+    dataset_id, children, _ = await _round_source(
+        client, session, fake_catalogs, count=3
+    )
+    sign_in = await _own_sign_in(session, OTHER, label="other_sign_in")
+    await _newest_source_on(session, children[1], CredentialSource.PLATFORM, None)
+    missing = str(children[2].task_id)
+    session.expire_all()  # the children's loaded `credentials` predate the binding
+
+    preview = await client.get(_completion_url(dataset_id), headers=as_user(OTHER))
+
+    assert preview.status_code == 200, preview.text
+    [request] = preview.json()["requests"]
+    assert request["selection"]["task_ids"] == [missing]
+    assert request["run"]["credential_id"] == sign_in
+
+
 async def test_completion_funds_an_own_key_gateway_round_with_the_callers_key(
     client, session, users, fake_catalogs
 ) -> None:
