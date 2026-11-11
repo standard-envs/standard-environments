@@ -1303,19 +1303,34 @@ def test_a_prebuilt_task_image_adds_no_rebuild_to_the_verifier():
     assert task.verifier_build_sec == 600
 
 
-def test_only_separate_passes_that_build_count_on_demand():
-    """A verifier table naming its own image is pulled, and shared passes never
-    build, however their step tables read."""
-    pulled = declared_task(
-        ON_DEMAND + b"[environment]\nbuild_timeout_sec = 3600.0\n"
+def test_on_demand_an_aliased_verifier_builds_and_shared_passes_never_do():
+    """On demand a verifier docker_image is its tests/Dockerfile build's alias, so its
+    clock counts; a prebuilt one is pulled, and shared passes never build."""
+    verifier = (
         b'[verifier]\nenvironment_mode = "separate"\n'
         b'[verifier.environment]\ndocker_image = "grader:1"\n'
-        b"build_timeout_sec = 900.0\n"
+        b"build_timeout_sec = 21600.0\n"
     )
+    task_env = b"[environment]\nbuild_timeout_sec = 600.0\n"
+    aliased = declared_task(ON_DEMAND + task_env + verifier)
+    pulled = declared_task(task_env + verifier)
     shared = declared_task(
         ON_DEMAND + b"[environment]\nbuild_timeout_sec = 3600.0\n"
         b'[verifier]\nenvironment_mode = "shared"\n'
         b'[[steps]]\nname = "one"\n[steps.verifier]\nenvironment_mode = "shared"\n'
         b"[steps.verifier.environment]\nbuild_timeout_sec = 600.0\n"
     )
+    assert aliased.verifier_build_sec == 21600 + 600
     assert pulled.verifier_build_sec == 0 and shared.verifier_build_sec == 0
+
+
+def test_steps_inheriting_the_root_verifier_each_count_its_build():
+    """Steps without verifier tables each run the root separate verifier, building
+    its 900 s recipe after the 3,600 s task image."""
+    task = declared_task(
+        ON_DEMAND + b"[environment]\nbuild_timeout_sec = 3600.0\n"
+        b'[verifier]\nenvironment_mode = "separate"\n'
+        b"[verifier.environment]\nbuild_timeout_sec = 900.0\n"
+        b'[[steps]]\nname = "one"\n[[steps]]\nname = "two"\n'
+    )
+    assert task.builds_verifier and task.verifier_build_sec == 2 * (900 + 3600)

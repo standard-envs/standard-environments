@@ -21,10 +21,10 @@ from typing import Any
 import yaml
 
 from ge_core.harbor.compose_networks import _CONTEXT_DIR, resolved_bounded_compose
-from ge_core.task_layout import step_verifier_separate
+from ge_core.task_layout import IMAGE_POLICY_ON_DEMAND, step_verifier_separate
 from ge_core.task_tree import TaskPath
 
-POLICY = "on_demand"
+POLICY = IMAGE_POLICY_ON_DEMAND
 EXECUTED_COMPOSE_FILE = "docker-compose.yaml"
 _FROM = re.compile(r"^\s*FROM\s+(?:--platform=\S+\s+)?(\S+)(?:\s+AS\s+(\S+))?", re.I)
 _VAR = re.compile(r"\$(?:\{([A-Za-z_][A-Za-z_0-9]*)\}|([A-Za-z_][A-Za-z_0-9]*))")

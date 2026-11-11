@@ -12,7 +12,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from ge_core.harbor.image_sources import POLICY
+from ge_core.task_layout import IMAGE_POLICY_ON_DEMAND
 
 #: Longest a Batch task RUNs (cloud.google.com/batch/quotas, read 2026-10-29): 14 days,
 #: 7 for FLEX_START and for A3 with NO_RESERVATION.
@@ -176,15 +176,15 @@ def declared_task(task_toml: bytes | str | Mapping[str, Any]) -> DeclaredTask:
         return env if (found := separate(step)) is None else found
 
     builds_verifier = any(builds(st) for st in steps) if steps else builds(None)
-    on_demand = table("metadata", "ge").get("image_policy") == POLICY
-    # passes build in turn, each under its own clock (the task's when it has no table);
-    # on demand each may rebuild the task image first (`source_build_clock`)
+    on_demand = table("metadata", "ge").get("image_policy") == IMAGE_POLICY_ON_DEMAND
+    # passes build in turn under their own clocks (the task's without a table); on
+    # demand each builds (docker_image aliases tests/Dockerfile) after the task image
     rebuild = number(env.get("build_timeout_sec"), 600.0) if on_demand else 0.0
     verifier_build = 0.0
     each: list[Mapping[str, Any] | None] = [*steps] if steps else [None]
     for st in each:
         found = separate(st)
-        if found is not None and (builds(st) or (on_demand and found is env)):
+        if found is not None and (builds(st) or on_demand):
             verifier_build += number(found.get("build_timeout_sec"), 600.0) + rebuild
     passes = [graded_in(st) for st in steps] if steps else [graded_in(None)]
     # Harbor leaves an undeclared size unlimited, so a pass missing CPUs or memory
