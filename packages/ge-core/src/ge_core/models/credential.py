@@ -60,6 +60,7 @@ if TYPE_CHECKING:
     from ge_core.pinned_clis import PluginRun
 
 __all__ = [
+    "ADMIN_KEY_REASON",
     "ANTIGRAVITY_REQUIRED_SCOPES",
     "AGENT_CREDENTIAL_FILES",
     "DEFAULT_SUBSCRIPTION_MAX_CONCURRENCY",
@@ -238,7 +239,7 @@ class CredentialRole(StrEnum):
 
 
 class CredentialKind(StrEnum):
-    """Which of the two credential paths this is (R24, R27).
+    """Which credential this is: one of the two run paths (R24, R27), or an admin key.
 
     OAuth is the *primary* path, not the fallback: it is materially cheaper
     than API billing for Gemini, Claude, and Codex, which is what makes the
@@ -252,6 +253,11 @@ class CredentialKind(StrEnum):
     #: The user's own provider API key, billed per token. Also what LiteLLM
     #: needs for the judge half of a run (R27).
     API_KEY = "api_key"
+    #: An organization admin key: it reads the org's billing for Check usage and
+    #: cannot call a model, so `env_for` has no path for it and no run uses it.
+    #: Review: `credential_source_for` still says `byo_api_key` for it; every run
+    #: path refuses it first, so no run reads that source.
+    ADMIN_KEY = "admin_key"
 
 
 #: How long before expiry a credential starts warning.
@@ -407,6 +413,9 @@ def _task_secret_kinds(provider: CredentialProvider) -> frozenset[CredentialKind
     return task_secret_kinds(provider)
 
 
+#: Why no run uses an admin key: OpenAI answers 401 "Missing scopes: model.request".
+ADMIN_KEY_REASON = "an admin key reads billing and cannot call a model"
+
 #: Why `env_for` refuses every compute credential, whatever its kind.
 _COMPUTE_REASON = (
     "a compute credential starts a run's machines and is never given to an "
@@ -486,7 +495,9 @@ class CredentialNotMaterialisable(Exception):
         )
         reason = self._REASONS.get(
             (provider.value, kind.value),
-            _COMPUTE_REASON
+            ADMIN_KEY_REASON
+            if kind is CredentialKind.ADMIN_KEY
+            else _COMPUTE_REASON
             if compute_kinds
             else "its subscription terms are unresearched (SPEC 5.3c), so a run "
             "under it would be a guess about someone else's licence",

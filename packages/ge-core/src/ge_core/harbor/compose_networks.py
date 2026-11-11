@@ -15,7 +15,7 @@ from harbor.models.task.verifier_mode import (
     resolve_task_verifier_mode,
     resolve_verifier_environment_definition,
 )
-from harbor.models.trial.config import AgentConfig, EnvironmentConfig
+from harbor.models.trial.config import AgentConfig, EnvironmentConfig, VerifierConfig
 from harbor.trial.network_policy import resolve_trial_network_plan
 from harbor.utils.path_safety import validate_input_tree
 
@@ -499,6 +499,9 @@ class _VerifierPaths:
     def __init__(self, root: TaskPath) -> None:
         """Keep the task tree without converting its paths to local filesystem paths."""
         self.root = root
+        # Harbor builds its `.harborignore` filter from this; `validate_input_tree`
+        # below never calls that filter, so a stored tree needs no host path.
+        self.task_dir = root.as_posix()
         self.environment_dir = root / "environment"
         self.tests_dir = root / "tests"
 
@@ -506,8 +509,9 @@ class _VerifierPaths:
         """The declared step's dedicated verifier directory."""
         return self.root / "steps" / name / "tests"
 
-    def validate_input_tree(self, path: TaskPath) -> None:
-        """Retain Harbor's path safety check for either kind of task tree."""
+    def validate_input_tree(self, path: TaskPath, *, exclude: Any = None) -> None:
+        """Harbor's path safety check for either kind of task tree, with no
+        `.harborignore` exclusions: a stored tree has no host path to match them on."""
         validate_input_tree(path, self.root)
 
 
@@ -577,7 +581,12 @@ def egress_controlled_phases(root: TaskPath) -> set[str]:
             else resolve_step_verifier_mode(task, step)
         )
         plan = resolve_trial_network_plan(
-            task, AgentConfig(), EnvironmentConfig(), step, verifier_mode=mode
+            task,
+            AgentConfig(),
+            EnvironmentConfig(),
+            VerifierConfig(),
+            step,
+            verifier_mode=mode,
         )
         separate = plan.verifier_env_baseline is not None
         agent = [plan.agent_env_baseline, plan.agent_phase]

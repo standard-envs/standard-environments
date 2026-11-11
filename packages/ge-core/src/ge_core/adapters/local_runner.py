@@ -750,6 +750,9 @@ class LocalHarborRunner:
                 **(environment.get("kwargs") or {}),
                 "stream": False,
                 "requested_docker_stream": requested_stream,
+                # Harbor 0.25 mounts a trial's logs on the host only when asked; the
+                # live transcript and an interrupted trial's logs are read from it.
+                "auto_mounting": True,
             }
         config["environment"] = environment
         if self._n_concurrent_trials is not None:

@@ -3123,6 +3123,7 @@ describe("credentials", () => {
       "fetchCredentialModels",
       "fetchCredentialOptions",
       "fetchCredentials",
+      "fetchStoredCredentialUsage",
       "refreshCredentialModels",
       "revokeCredential",
       "setDefaultCredential",
@@ -4027,5 +4028,74 @@ describe("the picker's lazy roster reads", () => {
     await expect(client.fetchAgentModels("codex")).rejects.toThrow(
       "Agent roster returned no row for codex.",
     );
+  });
+});
+
+describe("admin key assignment on the wire", () => {
+  const credentialWire = {
+    credential_id: "3f2a9c1e-5b7d-4e8a-9c21-7d4e5f6a8b90",
+    provider: "openai",
+    kind: "api_key",
+    label: "agent_key",
+    fingerprint: "fp",
+    hint: "sk-proj…AGNT",
+    credential_source: "byo_api_key",
+    health: "valid",
+    usable: true,
+    is_default: false,
+    unusable_reason: null,
+    admin_credential_id: "9b4e7f2a-1c63-4d8e-8a1b-2c3d4e5f6a7b",
+    created_at: "2026-11-11T12:00:00Z",
+    last_used_at: null,
+    expires_at: null,
+    revoked_at: null,
+  };
+
+  it("sends an assignment in snake case and reads it back", async () => {
+    const fetch = vi
+      .fn()
+      .mockResolvedValue(new Response(JSON.stringify(credentialWire), { status: 201 }));
+    vi.stubGlobal("fetch", fetch);
+
+    const created = await client.addCredential({
+      provider: "openai",
+      kind: "api_key",
+      secret: "sk-proj-long-enough-key",
+      adminCredentialId: credentialWire.admin_credential_id,
+    });
+
+    expect(JSON.parse(String(fetch.mock.calls[0]?.[1]?.body))).toEqual({
+      provider: "openai",
+      kind: "api_key",
+      secret: "sk-proj-long-enough-key",
+      admin_credential_id: credentialWire.admin_credential_id,
+    });
+    expect(created.adminCredentialId).toBe(credentialWire.admin_credential_id);
+  });
+
+  it("sends null to remove an assignment and leaves it out to keep one", async () => {
+    const fetch = vi
+      .fn()
+      .mockImplementation(async () => new Response(JSON.stringify(credentialWire), { status: 200 }));
+    vi.stubGlobal("fetch", fetch);
+
+    await client.updateCredential(credentialWire.credential_id, { adminCredentialId: null });
+    await client.updateCredential(credentialWire.credential_id, { label: "renamed" });
+
+    expect(JSON.parse(String(fetch.mock.calls[0]?.[1]?.body))).toEqual({
+      admin_credential_id: null,
+    });
+    expect(JSON.parse(String(fetch.mock.calls[1]?.[1]?.body))).toEqual({ label: "renamed" });
+  });
+
+  it("reads the stored check with GET, past the browser cache like the credential list", async () => {
+    const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify([]), { status: 200 }));
+    vi.stubGlobal("fetch", fetch);
+
+    await client.fetchStoredCredentialUsage();
+
+    expect(String(fetch.mock.calls[0]?.[0])).toContain("/settings/credentials/usage");
+    expect(fetch.mock.calls[0]?.[1]?.method).toBe("GET");
+    expect(fetch.mock.calls[0]?.[1]?.cache).toBe("no-store");
   });
 });

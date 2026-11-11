@@ -7319,10 +7319,11 @@
         "type": "object"
       },
       "CredentialKind": {
-        "description": "Which of the two credential paths this is (R24, R27).\n\nOAuth is the *primary* path, not the fallback: it is materially cheaper\nthan API billing for Gemini, Claude, and Codex, which is what makes the\nonboarding lever in D14 actually lower a barrier. R27 has users supplying\nboth, so this is a per-credential property rather than a per-user mode.",
+        "description": "Which credential this is: one of the two run paths (R24, R27), or an admin key.\n\nOAuth is the *primary* path, not the fallback: it is materially cheaper\nthan API billing for Gemini, Claude, and Codex, which is what makes the\nonboarding lever in D14 actually lower a barrier. R27 has users supplying\nboth, so this is a per-credential property rather than a per-user mode.",
         "enum": [
           "oauth_subscription",
-          "api_key"
+          "api_key",
+          "admin_key"
         ],
         "title": "CredentialKind",
         "type": "string"
@@ -33422,6 +33423,18 @@
       "UserCredentialCreate": {
         "description": "Register one provider credential.\n\nNamed `UserCredential*` rather than `Credential*` because `CredentialIn`\nabove is a catalog app's *declaration* that it needs an env var -- a\ndifferent thing entirely, and the one collision worth spelling out.\n\n`secret` is write-only and appears in no response model in this file. That\nis checkable rather than promised: nothing named `secret` exists on\n`UserCredentialRead`, and a test asserts the registered value does not\nappear as a substring of any response body.",
         "properties": {
+          "admin_credential_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Admin Credential Id"
+          },
           "expires_at": {
             "anyOf": [
               {
@@ -33471,6 +33484,18 @@
       "UserCredentialRead": {
         "description": "A credential, as the API is willing to describe it.\n\nMetadata only, by construction. `hint` is the few characters safe to show\n(`sk-ant-...4f2a`, or `auth.json` for a blob with no useful prefix) and\n`fingerprint` is a salted digest -- enough to tell two keys apart, not\nenough to use one. There is deliberately no field carrying the secret and\nno endpoint that would populate one.",
         "properties": {
+          "admin_credential_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Admin Credential Id"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -33610,6 +33635,18 @@
         "additionalProperties": false,
         "description": "Rename a stored credential, replace its secret, or both; a field left\nout is kept. Provider and kind are fixed: a different pair is a new credential.",
         "properties": {
+          "admin_credential_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Admin Credential Id"
+          },
           "label": {
             "maxLength": 120,
             "minLength": 1,
@@ -52423,8 +52460,32 @@
       }
     },
     "/settings/credentials/usage": {
+      "get": {
+        "description": "The last click's answers, hidden for a credential whose secret has changed.",
+        "operationId": "storedUserCredentialUsage",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/CredentialUsageRead"
+                  },
+                  "title": "Response Storedusercredentialusage",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Read the last allowance check stored for your own live credentials",
+        "tags": [
+          "settings"
+        ]
+      },
       "post": {
-        "description": "One click for every live credential. Nothing is stored and no secret returns.",
+        "description": "One click for every live credential; the answers replace the stored ones.",
         "operationId": "checkUserCredentialUsage",
         "responses": {
           "200": {

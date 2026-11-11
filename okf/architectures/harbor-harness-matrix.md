@@ -386,6 +386,84 @@ lockfile, API/worker services, and a rebuilt Batch runner image. A local image
 build does not constitute a cloud rollout.
 
 
+## Harbor 0.25 pin (2026-11-11)
+
+GE pins Harbor 0.25.0 and RewardKit 0.2.4 at fork commit `9aa40e3f` (fork branch
+`patched/v0.25.0`: the 83 patches of `patched/v0.24.0` replayed onto upstream v0.25.0, plus
+`model-name-aliases`, harbor-patches#87). What moved in GE:
+
+- **Where Harbor resolves credentials.** Upstream deleted `harbor.agents.model_connection`.
+  GE reads `harbor.agents.agent_auth_resolution` (`PROVIDERS`, `ModelConnectionSpec`,
+  `resolve_model_connection`, `provider_aliases`) and `harbor.llms.litellm_config`
+  (`litellm_client_kwargs`). `ProviderAccess` fields are `api_key_candidate_names` and
+  `base_url_candidate_names`. The second module loads LiteLLM, so `exec_env.model_exec_mask`
+  and `model.scoped_model_kwargs` import it inside the function; the roster imports both
+  modules and must not pay for LiteLLM (`test_harbor_import_weight.py`).
+- **The exec mask names cloud identities itself.** Harbor 0.25 passes AWS and Vertex
+  identities to LiteLLM as arguments and no longer lists all of them on a provider row, so
+  `model_exec_mask` adds `litellm_config`'s AWS and Vertex names and the
+  `<PROVIDER>_BASE_URL` name Harbor falls back to (`test_model_exec_mask.py`).
+- **Harbor's name for Google's API is `gemini`; ours is `google`.** 0.24 aliased `gemini` to
+  `google`; 0.25 aliases `google` to `gemini`. `provider_support.harbor_provider_names()`
+  returns a name with Harbor's aliases for it, `harness_accepts_provider` compares through it,
+  and the roster's `_provider` uses it to find our `CredentialProvider`. It reads
+  `PINNED_PROVIDER_ALIASES`, a pinned copy of Harbor's `provider_aliases()`, so the roster's
+  no-Harbor fallback still translates; a registry test fails a pin move that changes the map. Rows for gemini-cli,
+  antigravity-sdk and code-puppy now list `gemini`, which is what the source says.
+- **Our annotation outranks Harbor's default provider.** Harbor 0.25 declares
+  `default_provider="gemini"` for antigravity-cli. agy signs in as its own provider here, so
+  `_ANNOTATED_PROVIDERS` is read before `MODEL_CONNECTION.default_provider`.
+- **Model names are parsed by LiteLLM.** Upstream replaced each adapter's prefix split with
+  `parse_model_name`, and a name LiteLLM cannot place stays whole. The fork reads `google/x`
+  as `gemini/x` and gives agy the last segment of a name with no provider
+  (`antigravity/<id>`), as 0.24 did. Three gateway routes changed because their adapters no
+  longer drop a segment or fill a config: aider and nemo-agent send `openai/<alias>` (was
+  `openai/openai/<alias>`), and grok-build sends the agent kwarg
+  `model_api_format=openai_chat_completions` in place of a `grok_config` overlay, which 0.25
+  keeps as the user's own entry and no longer completes. Each of the three rows keeps the
+  0.24 form in `earlier_gateway_channels`, which `evaluation_config` reads a stored run under.
+- **The table re-derives with no drift.** 36 of 57 rows had drifted and 23 accepted no
+  provider. Most quoted lines were renames. Gates that changed kind: aider and grok-build no
+  longer hold a provider set in source, so their rows name the same providers as branches of
+  an endpoint handoff; goose's set is the module constant `_GOOSE_PROVIDERS`; opencode's
+  handoff names its three providers the same way. Ten rows read their key through the model
+  connection where they called `_get_env` (`key_resolution` `model_connection`, was
+  `harbor_env`); both deliver our scoped key. Terminus 2, Computer-1 and DSPy RLM are
+  recognised by `litellm_client_kwargs(..., explicit_env=self._extra_env)`.
+- **Two routes upstream added are offered:** goose and openclaw accept OpenRouter models.
+  Neither has a retained proof.
+- **One new upstream agent, `fabric`,** has a fail-closed row, a live profile, an
+  `OPAQUE` egress entry and the last place in `HARBOR_PINNED_NATIVE_AGENT_NAMES`. It needs Harbor's `fabric` extra, which the platform does not
+  install, and it is offered no provider.
+- **Launch options users see.** `disable_web_search` is offered on 34 more harnesses.
+  grok-build's default for it is now off: Harbor writes `disable_web_search = true` into
+  Grok's config only when the task's network policy is offline or an allowlist, where 0.24
+  wrote it on every run. pi's `thinking` option is `reasoning_effort`.
+- **Upstream rules that reach runs.** Built-in web tools are off on offline and allowlist
+  tasks. Injected skills default to `/runtime/skills`. RewardKit's `all-pass`, `any-pass`
+  and `required-pass` count a criterion as passing only at 1.0. Local runs mount logs live
+  only when asked, and `local_runner` asks (`auto_mounting: true`), so the live transcript
+  and an interrupted trial's logs work as before.
+- **Network plan.** `resolve_trial_network_plan` takes the trial's verifier config as its
+  fourth argument, and Harbor's verifier resolver reads `task_dir` to build a
+  `.harborignore` filter. `compose_networks` passes both; its path check does not apply
+  `.harborignore` exclusions, because a stored task tree has no host path to match them on.
+- **Launches are snapshotted.** `test_harness_launch_snapshot.py` builds each installed
+  agent with the model name, env and kwargs GE sends (its gateway route and one key per
+  accepted provider), runs it against a recording environment and compares every command,
+  env and uploaded config with `tests/fixtures/harness_launches.json`. A Harbor update that
+  changes what a CLI is started with is a diff to review, as `harness_hosts.json` is for
+  egress. Egress hosts did not change at this pin beyond `fabric`.
+
+Smoke proofs are kept by each deployment, and one recorded at an earlier pin keeps its
+harness proven without being checked against today's mapping (ruling 2026-09-30). The routes
+whose mapping changed here (aider, nemo-agent, grok-build) and the two new ones (goose and
+openclaw on OpenRouter) are the first to smoke after deploy.
+
+Recorded runs stay comparable across the pin: see "Controls the runner sets for itself" in
+[run-outcome-classification.md](run-outcome-classification.md). The run-analysis and
+benchmark-builder evals vendor the RewardKit 0.2.4 wheel built from this commit.
+
 ## Harbor 0.24 pin (2026-10-13)
 
 GE pins Harbor 0.24.0 and RewardKit 0.2.1 at fork commit `3a3160a2`

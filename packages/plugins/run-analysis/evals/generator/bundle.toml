@@ -1,7 +1,7 @@
 # The run-analysis evals: one Harbor task per folder under cases/. The analyst runs the shipped
 # analyze-runs skill on a frozen GE Analyze input, and judges grade its report against one rubric
 # for any benchmark (rubric/criteria.toml). A new case is a new folder and a version bump.
-version = "0.15.0"
+version = "0.16.0"
 dataset = "run-analysis"
 schema_version = "1.4"
 canary = "66b99505-4d32-48f8-9b93-f512d96bb0fd"
@@ -10,7 +10,7 @@ canary = "66b99505-4d32-48f8-9b93-f512d96bb0fd"
 shared = "packages/plugins/code-review/generator/bundle.toml"
 # The grader installs Reward Kit from this wheel in rubric/vendor/, built from the platform's own pin
 # (packages/ge-criteria/pyproject.toml): that repository is private, so the image cannot clone it.
-rewardkit_wheel = "harbor_rewardkit-0.2.1-py3-none-any.whl"
+rewardkit_wheel = "harbor_rewardkit-0.2.4-py3-none-any.whl"
 
 [agent]
 user = "analyst"

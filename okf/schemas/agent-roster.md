@@ -56,7 +56,7 @@ covers:
 
 ## Contract Overview
 
-`GET /agents` resolves every native harness of the pinned Harbor (45 at 0.24) and twelve maintained
+`GET /agents` resolves every native harness of the pinned Harbor (46 at 0.25) and twelve maintained
 direct policies against the caller's credential metadata and the retained
 harness registry. It returns availability, an actionable refusal reason, a
 model catalog, and source-backed routing facts. The default page size is 100,

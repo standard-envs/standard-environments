@@ -18,6 +18,8 @@ sources:
   - "scripts/surface_map.py"
   - "packages/ge-okf/src/ge_okf/surface.py"
   - "scripts/lanes/bounded_suite.py"
+  - "scripts/lanes/lane_plugin/rss_budget.py"
+  - "scripts/lanes/lane_plugin/lane_share.py"
   - "cli/tests/test_bounded_suite.py"
   - "cli/tests/test_bounded_suite_cleanup.py"
   - "cli/tests/test_bounded_suite_lock.py"
@@ -254,7 +256,13 @@ holds two files that would import under one module name (`pytest_sessions`), as
 the package-less `test_compare.py` in `ge-criteria` and in the run-analysis plugin
 would. A failed test fails the gate after every chunk has run; a chunk over its
 share runs again a file at a time, and one the memory cap kills, or a single file
-over its share, stops it at once. Each lane leads its own session. After a lane
+over its share, stops it at once. Where no cap holds the tree, `scripts/lanes/lane_plugin/rss_budget.py`
+checks that share after each test against the lane's own peak (`VmHWM` on Linux, `ru_maxrss`
+elsewhere) or its largest finished child's, whichever is larger and never their sum, since a
+child starts at its launcher's peak. A lane's `PYTHONPATH` gets only `lane_plugin/`, whose
+two files import nothing of the runner: under an absolute `core.hooksPath` the runner is the
+root checkout's, and its own folder would load that checkout's `bounded_suite` and
+`scripts.suite_lock` ahead of the tested tree's. Each lane leads its own session. After a lane
 leader exits, the runner discovers live members of that lane's process group and
 registers native exit watches without consuming the leader's wait status. The
 watcher preflight fails before any lane starts if the platform lacks a supported

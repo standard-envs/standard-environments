@@ -244,7 +244,7 @@ def _requirement_name(spec: str) -> str | None:
 
 #: The Harbor release the provider table, scaffold stamp and quality checks assume;
 #: here, not in provider_support, so the worker's workflow sandbox can import it.
-HARBOR_PINNED_VERSION = "0.24.0"
+HARBOR_PINNED_VERSION = "0.25.0"
 
 
 def pinned_harbor_version() -> str:
