@@ -40,6 +40,66 @@ def _memory_mib(value: object) -> int:
     return math.ceil(float(match[1]) * scale / 1024**2)
 
 
+def compose_demand(
+    document: object,
+    cpus: int,
+    memory: int,
+    *,
+    unlimited: tuple[float, int] = (2.0, 4096),
+) -> tuple[int, int]:
+    """Sum a Compose document's services into (CPUs, MiB), floored at the ask.
+
+    A sidecar with no limit counts *unlimited*; a set limit must be positive."""
+    if not isinstance(document, dict) or document.get("include"):
+        raise ValueError("compose resources require a self-contained service map")
+    services = document.get("services", {})
+    if not isinstance(services, dict):
+        raise ValueError("compose requires a service map")
+    total_cpus, total_memory = (0.0, 0) if "main" in services else (float(cpus), memory)
+    for name, service in services.items():
+        if not isinstance(service, dict) or service.get("extends"):
+            raise ValueError("compose resources cannot resolve extended services")
+        deploy = service.get("deploy") or {}
+        if not isinstance(deploy, dict):
+            raise ValueError("compose deploy must be a map")
+        resource_limits = deploy.get("resources") or {}
+        if not isinstance(resource_limits, dict):
+            raise ValueError("compose resource limits must be a map")
+        limits = resource_limits.get("limits") or {}
+        if not isinstance(limits, dict):
+            raise ValueError("compose limits must be a map")
+        cpu_set = "cpus" in service or "cpus" in limits
+        cpu_value = service.get(
+            "cpus", limits.get("cpus", cpus if name == "main" else unlimited[0])
+        )
+        if not isinstance(cpu_value, (str, float, int)) or isinstance(cpu_value, bool):
+            raise ValueError("compose CPU must be a resolved number")
+        cpu = float(cpu_value)
+        mem = service.get("mem_limit", limits.get("memory"))
+        mem_set = mem is not None
+        mem = (
+            _memory_mib(mem)
+            if mem is not None
+            else memory
+            if name == "main"
+            else unlimited[1]
+        )
+        if name == "main":
+            cpu, mem = max(cpu, cpus), max(mem, memory)
+        replicas = service.get("scale", deploy.get("replicas", 1))
+        if (
+            not math.isfinite(cpu)
+            or type(replicas) is not int
+            or replicas < 1
+            or (cpu_set and cpu <= 0)
+            or (mem_set and mem <= 0)
+        ):
+            raise ValueError("compose resources must be positive resolved numbers")
+        total_cpus += cpu * replicas
+        total_memory += mem * replicas
+    return max(cpus, math.ceil(total_cpus)), max(memory, total_memory)
+
+
 def _compose_resources(
     root: TaskPath, phase: str, cpus: int, memory: int
 ) -> tuple[int, int]:
@@ -59,56 +119,7 @@ def _compose_resources(
             privileged_environment=name.endswith(".yaml")
             and privileged_environment_unlocked(root, phase, egress_controlled=egress),
         )
-        if not isinstance(document, dict) or document.get("include"):
-            raise ValueError("compose resources require a self-contained service map")
-        services = document.get("services", {})
-        if not isinstance(services, dict):
-            raise ValueError("compose requires a service map")
-        total_cpus, total_memory = (
-            (0.0, 0) if "main" in services else (float(cpus), memory)
-        )
-        for name, service in services.items():
-            if not isinstance(service, dict) or service.get("extends"):
-                raise ValueError("compose resources cannot resolve extended services")
-            deploy = service.get("deploy") or {}
-            if not isinstance(deploy, dict):
-                raise ValueError("compose deploy must be a map")
-            resource_limits = deploy.get("resources") or {}
-            if not isinstance(resource_limits, dict):
-                raise ValueError("compose resource limits must be a map")
-            limits = resource_limits.get("limits") or {}
-            if not isinstance(limits, dict):
-                raise ValueError("compose limits must be a map")
-            cpu_value = service.get(
-                "cpus", limits.get("cpus", cpus if name == "main" else 2)
-            )
-            if not isinstance(cpu_value, (str, float, int)) or isinstance(
-                cpu_value, bool
-            ):
-                raise ValueError("compose CPU must be a resolved number")
-            cpu = float(cpu_value)
-            mem = service.get("mem_limit", limits.get("memory"))
-            mem = (
-                _memory_mib(mem)
-                if mem is not None
-                else memory
-                if name == "main"
-                else 4096
-            )
-            if name == "main":
-                cpu, mem = max(cpu, cpus), max(mem, memory)
-            replicas = service.get("scale", deploy.get("replicas", 1))
-            if (
-                not math.isfinite(cpu)
-                or type(replicas) is not int
-                or replicas < 1
-                or cpu <= 0
-                or mem <= 0
-            ):
-                raise ValueError("compose resources must be positive resolved numbers")
-            total_cpus += cpu * replicas
-            total_memory += mem * replicas
-        cpus, memory = max(cpus, math.ceil(total_cpus)), max(memory, total_memory)
+        cpus, memory = compose_demand(document, cpus, memory)
     return cpus, memory
 
 

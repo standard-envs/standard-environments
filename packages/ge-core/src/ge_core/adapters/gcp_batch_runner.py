@@ -125,6 +125,7 @@ from ge_core.gcp_batch.shape import (
 )
 from ge_core.gcp_batch.usage import PhaseUsage
 from ge_core.harbor.batch_evidence import PhaseTree, load_phase_tree
+from ge_core.harbor.compose_networks import resolved_bounded_compose
 from ge_core.harbor.evidence import LOCAL_JOBS_SUBDIR, EvidenceCleanupResult
 from ge_core.harbor.guarded_environment import CONTAINER_CPUS_ENV, CONTAINER_MEMORY_ENV
 from ge_core.ports.model_gateway import ModelRoute
@@ -161,6 +162,8 @@ from ge_core.runner_images import (
     repository_of,
 )
 from ge_core.runner_publications import RunnerPublicationConfigurationError
+from ge_core.task_layout import COMPOSE_FILENAMES
+from ge_core.task_resources import compose_demand
 from ge_core.task_tree import ManifestPath
 
 logger = logging.getLogger(__name__)
@@ -2837,10 +2840,14 @@ class GcpBatchRunner:
         # never aggregates, so no unsized task meets a sized sibling here.
         for digest in digests:
             try:
-                files = await read_bundle_files(clients.tree_cas, digest, ["task.toml"])
+                files = await read_bundle_files(
+                    clients.tree_cas, digest, ["task.toml", *_ENVIRONMENT_COMPOSE]
+                )
                 # A TOML or UTF-8 fault is a ValueError too, and keeps the default.
                 task = (
-                    declared_task(files["task.toml"]) if "task.toml" in files else None
+                    _with_compose(declared_task(files["task.toml"]), files)
+                    if "task.toml" in files
+                    else None
                 )
             except (FileNotFoundError, ValueError):
                 logger.warning("task %s unreadable; default VM shape kept", digest)
@@ -3898,6 +3905,33 @@ class _SizedSiblingObserver:
     async def current_placement(self) -> SettledPlacement | None:
         """Where the group sits, in this sibling's size."""
         return self._fitted(await self._inner.current_placement())
+
+
+#: The agent environment's Compose files, which Harbor starts beside `main`.
+_ENVIRONMENT_COMPOSE = tuple(f"environment/{name}" for name in COMPOSE_FILENAMES)
+
+
+def _with_compose(task: DeclaredTask, files: Mapping[str, bytes]) -> DeclaredTask:
+    """*task* with its environment Compose's services counted as `task_resources` counts
+    them; an unlimited sidecar adds none, and an unreadable file changes nothing."""
+    cpus, memory = task.task_cpus, task.task_memory_mib
+    try:
+        for path in _ENVIRONMENT_COMPOSE:
+            if (data := files.get(path)) is not None:
+                document = resolved_bounded_compose(data.decode(), name=path)
+                cpus, memory = compose_demand(
+                    document, cpus, memory, unlimited=(0.0, 0)
+                )
+    except ValueError:
+        logger.warning("environment Compose sizes unreadable; task.toml sizes kept")
+        return task
+    return replace(
+        task,
+        cpus=max(task.cpus, cpus),
+        memory_mib=max(task.memory_mib, memory),
+        task_cpus=cpus,
+        task_memory_mib=memory,
+    )
 
 
 def _holds_less(machine_type: str, than: str) -> bool:

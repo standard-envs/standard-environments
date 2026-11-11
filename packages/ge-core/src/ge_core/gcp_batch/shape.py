@@ -108,8 +108,8 @@ def declared_task(task_toml: bytes | str | Mapping[str, Any]) -> DeclaredTask:
         ok = isinstance(value, int | float) and not isinstance(value, bool)
         return float(value) if ok and math.isfinite(value) and value > 0 else default
 
-    # Compose limits stay inside the VM: 9 of the 258 run-group tasks set them, each a
-    # task.toml placeholder or at most 2 CPUs and 6 GiB (checked 2026-10-29).
+    # Compose services are counted by the runner (`_with_compose`), which reads their
+    # files; this reads task.toml alone.
     env = table("environment")
     agent_sec = number(table("agent").get("timeout_sec"))
     verifier_sec = number(table("verifier").get("timeout_sec"), 600.0)

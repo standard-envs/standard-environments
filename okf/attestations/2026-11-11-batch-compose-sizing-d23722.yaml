@@ -1,0 +1,28 @@
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/batch-compose-sizing"
+  at: "2026-11-11T07:11:26Z"
+  kind: reread
+  status: pass
+  method: "Read the Phase 1 sizing paragraphs (VM Provisioning point 1 through the grader sizing and lowered-limits passages) and the new 2026-11-11 Compose sentences against GcpBatchRunner._derived_shape, _with_compose and _ENVIRONMENT_COMPOSE, task_resources.compose_demand, shape.declared_task and sized_for, and the Phase 2 VM Provisioning line; the new tests in test_gcp_batch_shape.py (sidecar tau shape in place and not, per-service CPU floor, Compose with no limits, variable limit, agreement with task_resources) and test_task_resources.py pass, and the growth tests were red on origin/main. The rest of the note was not re-read."
+  details: "Agent-phase VM sizing counts the environment Compose's services (task_resources.compose_demand), unlimited sidecars add nothing, variable or unparseable limits keep task.toml's sizes; the grader does not count Compose yet; task_resources.py joins the note's covers."
+- note: "okf/adrs/adr-0004-two-vm-isolated-execution.md"
+  by: "claude/batch-compose-sizing"
+  at: "2026-11-11T07:11:40Z"
+  kind: reread
+  status: pass
+  method: "Read the whole ADR (Context, Decision, Consequences, ticket 182, runner preparation) against _derived_shape's new environment Compose read and _with_compose: the ADR states the isolation topology and which files each phase collects, makes no VM sizing claim, and the change touches neither credentials nor phase isolation. Nothing else read."
+  details: "No text change: agent-phase VM sizing now counts the environment Compose's services, which the ADR does not describe."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/batch-compose-sizing"
+  at: "2026-11-11T07:11:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Dependency only: named by the impact check because gcp_batch_runner.py is a listed resource. Searched each for sizing, machine type, vCPU, derived shape, _derived_shape, task.toml size and Compose-limit claims about GCP Batch VMs: none found (their runner passages cover submission, preparation, wheels, regrade and the Skill2Env phase VMs). The notes were not otherwise read."
+  details: "Dependency only (agent-phase VM sizing counts environment Compose services, 2026-11-11)."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/batch-compose-sizing"
+  at: "2026-11-11T07:11:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Dependency only: named by the impact check because gcp_batch_runner.py is a listed resource. Searched each for sizing, machine type, vCPU, derived shape, _derived_shape, task.toml size and Compose-limit claims about GCP Batch VMs: none found (their runner passages cover submission, preparation, wheels, regrade and the Skill2Env phase VMs). The notes were not otherwise read."
+  details: "Dependency only (agent-phase VM sizing counts environment Compose services, 2026-11-11)."

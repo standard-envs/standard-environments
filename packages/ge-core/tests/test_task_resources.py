@@ -2,7 +2,7 @@
 
 import pytest
 
-from ge_core.task_resources import task_resources
+from ge_core.task_resources import compose_demand, task_resources
 
 BASE = """schema_version = "1.4"
 [task]
@@ -62,3 +62,19 @@ cpus = 8
     )
     with pytest.raises(ValueError, match="positive"):
         task_resources(tmp_path)
+
+
+def test_an_unlimited_sidecar_counts_only_what_the_caller_says():
+    """The VM-lane default charges an unlimited sidecar 2 CPUs and 4 GiB; a caller that
+    leaves such a sidecar unbounded counts only its set limits, and an unsized main."""
+    document = {"services": {"main": {}, "db": {"image": "x", "mem_limit": "1g"}}}
+    assert compose_demand(document, 2, 4096) == (4, 5120)
+    assert compose_demand(document, 2, 4096, unlimited=(0.0, 0)) == (2, 5120)
+    sized = {"services": {"main": {}, "docker": {"cpus": 8, "mem_limit": "16g"}}}
+    assert compose_demand(sized, 0, 0, unlimited=(0.0, 0)) == (8, 16384)
+
+
+def test_a_set_limit_of_zero_is_still_refused():
+    """Only a missing limit may count as nothing: `cpus: 0` stays an error."""
+    with pytest.raises(ValueError, match="positive"):
+        compose_demand({"services": {"db": {"cpus": 0}}}, 2, 4096, unlimited=(0.0, 0))
