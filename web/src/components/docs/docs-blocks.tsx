@@ -3,6 +3,7 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import Image from "next/image";
 import { Info, Lightbulb, MessageSquare, OctagonAlert, TriangleAlert, type LucideIcon } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import type { DocsBlock, DocsInline } from "@/data/docs-client";
 import { API_BASE_URL } from "@/lib/api-base";
 import { DocsCode, DocsCodeTabs, docsCodeLabel } from "./docs-code";
@@ -121,7 +122,7 @@ function DocsImage({ src, name, width, alignment }: { src: string; name: string;
     const delay = docsImageRetryDelay(attempt);
     timer.current = setTimeout(/** Start the next attempt after a failure. */ () => { timer.current = undefined; setAttempt(/** Advance the retry count. */ (previous) => previous + 1); }, delay);
   }
-  if (failed) return <p role="alert">Image unavailable. <button type="button" className="text-accent underline" onClick={/** Restart attempts after an explicit retry. */ () => { setFailed(false); setAttempt(0); setRound(/** Start a fresh manual retry round. */ (previous) => previous + 1); }}>Retry {name}</button></p>;
+  if (failed) return <p role="alert">Image unavailable. <Button type="button" onClick={/** Restart attempts after an explicit retry. */ () => { setFailed(false); setAttempt(0); setRound(/** Start a fresh manual retry round. */ (previous) => previous + 1); }}>Retry {name}</Button></p>;
   if (!ready) return <p className="text-sm text-muted">Loading image…</p>;
   return <Image key={`${round}-${attempt}`} unoptimized loading="eager" src={attempt || round ? `${src}?docsRetry=${round}-${attempt}` : src} width={width} height={800} alt={name} onLoad={loaded} onError={failedLoad} className={`h-auto max-h-[36rem] max-w-full rounded-lg object-contain ${alignment}`} />;
 }
@@ -129,14 +130,14 @@ function DocsImage({ src, name, width, alignment }: { src: string; name: string;
 /** Reveal a link-only image through the same admission and retry queue as previews. */
 function DocsImageLink({ src, name, width, alignment }: { src: string; name: string; width: number; alignment: string }) {
   const [open, setOpen] = useState(false);
-  return open ? <DocsImage src={src} name={name} width={width} alignment={alignment} /> : <button type="button" className="text-accent underline" onClick={/** Reveal the image in the guide. */ () => setOpen(true)}>{name}</button>;
+  return open ? <DocsImage src={src} name={name} width={width} alignment={alignment} /> : <Button type="button" onClick={/** Reveal the image in the guide. */ () => setOpen(true)}>{name}</Button>;
 }
 
 /** Play an uploaded video at its saved width, or a button that reveals it when the
  *  block hides its preview, as image blocks do. */
 function DocsVideo({ src, name, width, alignment, preview }: { src: string; name: string; width?: number; alignment: string; preview: boolean }) {
   const [open, setOpen] = useState(preview);
-  if (!open) return <button type="button" className="text-accent underline" onClick={/** Reveal the video in the guide. */ () => setOpen(true)}>{name}</button>;
+  if (!open) return <Button type="button" onClick={/** Reveal the video in the guide. */ () => setOpen(true)}>{name}</Button>;
   return <video src={src} controls playsInline preload="metadata" aria-label={name} style={width ? { width } : undefined} className={`block max-w-full rounded-md border border-border ${width ? "" : "w-full"} ${alignment}`} />;
 }
 

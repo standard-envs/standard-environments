@@ -378,6 +378,26 @@ it("retries failed image loads a bounded number of times and offers manual retry
   expect(new URL(screen.getByAltText("Example").getAttribute("src")!, window.location.href).searchParams.has("docsRetry")).toBe(true);
 });
 
+
+it("styles the media reveal and retry controls as buttons", /** Check UI rule 1 for every control a reader clicks on a media block. */ () => {
+  /** Expect the shared button styling, never a text link's underline. */
+  const looksLikeAButton = (element: HTMLElement) => { expect(element).toHaveClass("inline-flex", "border"); expect(element).not.toHaveClass("underline"); };
+  const { container } = render(<DocsBlocks blocks={[
+    { id: "image-hidden", type: "image", props: { url: `/api/ge/docs/images/${"d".repeat(64)}`, name: "hidden.png", showPreview: false } },
+    { id: "video-hidden", type: "video", props: { url: `/api/ge/docs/videos/${"e".repeat(64)}`, name: "clip.mp4", showPreview: false }, children: [] },
+  ]} />);
+  looksLikeAButton(within(container.querySelector<HTMLElement>("#image-hidden")!).getByRole("button", { name: "hidden.png" }));
+  looksLikeAButton(within(container.querySelector<HTMLElement>("#video-hidden")!).getByRole("button", { name: "clip.mp4" }));
+  vi.useFakeTimers(); vi.spyOn(Math, "random").mockReturnValue(0);
+  render(<DocsBlocks blocks={[{ id: "image", type: "image", props: { url: `/api/ge/docs/images/${"a".repeat(64)}`, name: "Example" } }]} />);
+  for (const delay of [1000, 2000, 4000]) {
+    fireEvent.error(screen.getByAltText("Example"));
+    act(/** Advance the failure-only retry delay. */ () => vi.advanceTimersByTime(delay));
+  }
+  fireEvent.error(screen.getByAltText("Example"));
+  looksLikeAButton(screen.getByRole("button", { name: "Retry Example" }));
+});
+
 it("cancels a scheduled image retry when its block unmounts", /** Avoid retrying an image after leaving the guide. */ () => {
   vi.useFakeTimers(); vi.spyOn(Math, "random").mockReturnValue(0);
   const view = render(<DocsBlocks blocks={[{ id: "image", type: "image", props: { url: `/api/ge/docs/images/${"a".repeat(64)}`, name: "Example" } }]} />);
