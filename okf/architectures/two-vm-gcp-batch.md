@@ -61,6 +61,7 @@ covers:
   # Deleted in SN-U11; kept so a change at this path still maps here.
   - "packages/ge-core/src/ge_core/batch_scratch.py"
   - "packages/ge-core/src/ge_core/harbor/compose_networks.py"
+  - "packages/ge-core/src/ge_core/task_resources.py"
   - "packages/ge-core/src/ge_core/harbor/source_environment.py"
   - "packages/ge-core/src/ge_core/harbor/batch_evidence.py"
   - "images/batch-runner/Dockerfile"
@@ -140,7 +141,8 @@ The Two-VM GCP Batch Execution Architecture provides cryptographic isolation, an
    storage + 20 GB, at least the default, refused above the estate cap; every phase ships a
    `disk.json` in its job dir with the disk's used GiB after staging, before the image-build cleanup
    and at the end, and its size, kept out of `done.json` because a worker's `PhaseDone` refuses
-   unknown keys), the machine type, and each phase's `maxRunDuration` (build + agent or verifier
+   unknown keys), the machine type (the agent phase's also from its environment Compose, below),
+   and each phase's `maxRunDuration` (build + agent or verifier
    timeout, times Harbor's multipliers, + 1,800 s of measured overhead; never below the 4 h
    `max_run_seconds`, refused above Batch's 14-day ceiling, 7 for FLEX_START and A3). The limit
    rides `GcpBatchHandle.run_seconds`. Since 2026-11-01 a job running one trial at a time gets the
@@ -178,7 +180,28 @@ The Two-VM GCP Batch Execution Architecture provides cryptographic isolation, an
    verify passes: a separate verifier's own environment (the step's table, else the task
    verifier's, else a copy of the task's, as Harbor's `resolve_effective_verifier_env_config`
    resolves it) and a shared one's task environment. A separate verifier whose table declares no
-   size runs with no Harbor limit, so its grader takes the configured type. The grader's type rides
+   size runs with no Harbor limit, so its grader takes the configured type. Since 2026-11-11 the agent
+   phase also counts its environment's Compose services, because `[environment]` `cpus` and `memory_mb`
+   size `main` alone: `_derived_shape` reads `environment/docker-compose.yaml`, the one file Harbor passes
+   to `docker compose`, beside `task.toml`, and `_with_compose` adds every service's `cpus`, `mem_limit` or
+   `deploy.resources.limits` (times `scale` or `replicas`) through `task_resources.compose_demand`, the sum
+   `task_resources` freezes, with `main` at the larger of its Compose limit and task.toml's. That sum is at
+   least every service's `cpus`, which Docker refuses above the VM's vCPUs (a 2-CPU `main` earned an
+   n2-standard-2 for tau-indian-banking's 8-CPU `docker` sidecar, 2026-11-11); a graded-in-place VM counts it
+   too. Compose only raises the need: whether both of `main`'s sizes are declared stays task.toml's to say
+   (`sized_for`'s `declared`), so a sidecar never gives a smaller VM than task.toml alone would, and memory
+   the Compose adds above task.toml's carries the 2 GiB host reserve even where the base type is the floor
+   (`reserve`). A GPU phase is sized by its GPU shape, so no CPU family is checked for it. Unlike
+   `task_resources`, which charges a sidecar with no limit 2 CPUs and 4 GiB, a missing limit adds nothing
+   here, so Compose with no limits keeps the type it had. A limit that cannot be read (a variable Harbor
+   fills, as `cpus: ${CPUS}` in sop-bench; zero; a number too large to convert) is skipped with a warning
+   naming the service and field while every other limit still counts. A file that does not parse, or that
+   cannot be read (over the read cap), keeps task.toml's sizes and logs a warning. The parse runs in a
+   worker thread, since a worst-case admitted file takes about a second. A grader-only regrade starts no
+   agent environment, so it neither reads nor counts the Compose. The grader does not
+   count Compose yet: the file a pass starts depends on its verifier
+   mode (a separate pass's `tests/` or `steps/*/tests/`, a shared pass's environment one), and
+   `sized_from_peak` and the lowered limits know only `main`'s declaration. The grader's type rides
    `GcpBatchHandle.grader_machine_type` with no schema bump (an older worker ignores it and grades
    on the agent's type), and placement reads the requested and derived flags per live phase.
    For the grader only, the worker stamps the launch's `grader_peak` with the largest peak cores

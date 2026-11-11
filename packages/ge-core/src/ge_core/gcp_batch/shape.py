@@ -84,6 +84,9 @@ class DeclaredTask:
     #: table declares no size, so Harbor sets it no limit.
     grader_cpus: int = 0
     grader_memory_mib: int = 0
+    #: What the task environment's Compose services add up to; never below task_*.
+    compose_cpus: int = 0
+    compose_memory_mib: int = 0
 
 
 def declared_task(task_toml: bytes | str | Mapping[str, Any]) -> DeclaredTask:
@@ -108,8 +111,8 @@ def declared_task(task_toml: bytes | str | Mapping[str, Any]) -> DeclaredTask:
         ok = isinstance(value, int | float) and not isinstance(value, bool)
         return float(value) if ok and math.isfinite(value) and value > 0 else default
 
-    # Compose limits stay inside the VM: 9 of the 258 run-group tasks set them, each a
-    # task.toml placeholder or at most 2 CPUs and 6 GiB (checked 2026-10-29).
+    # Compose services are counted by the runner (`_with_compose`), which reads their
+    # files; this reads task.toml alone.
     env = table("environment")
     agent_sec = number(table("agent").get("timeout_sec"))
     verifier_sec = number(table("verifier").get("timeout_sec"), 600.0)
@@ -367,20 +370,29 @@ def sized_like(machine_type: str, cpus: int, memory_mib: int) -> str | None:
 
 
 def sized_for(
-    machine_type: str, cpus: int, memory_mib: int, *, at_once: int
+    machine_type: str,
+    cpus: int,
+    memory_mib: int,
+    *,
+    at_once: int,
+    declared: bool | None = None,
+    reserve: bool = False,
 ) -> str | None:
-    """The type in *machine_type*'s family one phase runs on: alone and fully declared,
-    the cheapest step holding its need and the host reserve; else never below it."""
-    if at_once > 1 or not (cpus and memory_mib):
+    """The type in *machine_type*'s family a phase runs on: alone and *declared* (by
+    default both sizes given), the cheapest step with the reserve; else never below."""
+    alone = at_once <= 1 and (cpus and memory_mib if declared is None else declared)
+    if not alone:
         # Trials at once keep the floor until summed peaks exist: 195 ran on 4 vCPUs
         # with no memory failure (to 2026-11-01). So does a size Harbor left unlimited.
         match = _TYPE.match(machine_type)
-        held = int(match["vcpus"]) if match else 0
-        return sized_like(machine_type, max(cpus, held), memory_mib)
-    # A declaration the family holds only without the reserve runs as it did before.
-    return sized_like(machine_type, cpus, memory_mib + HOST_RESERVE_MIB) or sized_like(
-        machine_type, cpus, memory_mib
-    )
+        cpus = max(cpus, int(match["vcpus"]) if match else 0)
+    # A declaration the family holds only without the reserve runs as it did before; a
+    # floor keeps no reserve unless *reserve* says the memory is a sum of set limits.
+    if alone or reserve:
+        return sized_like(
+            machine_type, cpus, memory_mib + HOST_RESERVE_MIB
+        ) or sized_like(machine_type, cpus, memory_mib)
+    return sized_like(machine_type, cpus, memory_mib)
 
 
 def sized_from_peak(
