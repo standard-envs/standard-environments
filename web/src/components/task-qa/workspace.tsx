@@ -200,7 +200,7 @@ export function TaskQaWorkspace({
     }
   }
 
-  /** Compute starts on the first message, after the user selects evidence. */
+  /** Create the conversation, which queues its runtime so it boots while the user types. */
   async function create({ withoutAnalyze = false } = {}) {
     if (tasksUnavailable) return setError("Benchmark tasks are still loading; start the conversation once they load.");
     if (precreate && !precreateValid) return setError("Narrow the selection to the run and job limits before creating the conversation.");
