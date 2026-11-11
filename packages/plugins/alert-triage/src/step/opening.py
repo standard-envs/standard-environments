@@ -5,16 +5,20 @@ from __future__ import annotations
 import json
 from typing import Any
 
+import httpx
+
 from ge_core.plugin_step import RoleFiles, StepContext
 
 from ..graph.alert_triage.alert import alert_for
 from ..graph.alert_triage.layout import EVENT, REPO, ROLE_EXECUTOR, ROLE_TRIAGE, RUN_FILE
 from ..graph.alert_triage.redact import redact
 from ..graph.alert_triage.targets import load_target
+from ..intake.secret_store import GITHUB_TOKEN_SECRET, SecretError
 from .credentials import GITHUB_APP_SECRET, read_secret
 from .git import clone
 from .github_app import READ, GithubApp
 from .reader_token import reader_token
+from .session_login import identity, login_files
 from .settings import GRAPH, load_settings
 from .slack import announce, escape
 
@@ -26,8 +30,8 @@ def opening_text(event: dict[str, Any], ref: str) -> str:
 
 
 def before(ctx: StepContext) -> RoleFiles:
-    """Clone the target read-only and hand triage the clone and its read tokens; the executor gets a copy and no token.
-    The write token is never minted here."""
+    """Clone the target read-only and hand triage the clone and its read tokens; the executor gets a copy and the
+    card's GitHub sign-in, so it pushes and works its PR as the signed-in account. No App write token is minted here."""
     settings = load_settings()
     target = load_target(GRAPH / "targets" / f"{settings.target}.toml")
     event = json.loads((ctx.inputs / EVENT).read_text())
@@ -44,4 +48,19 @@ def before(ctx: StepContext) -> RoleFiles:
             "google": reader_token(ctx.project, settings.reader_account),
         }
     )
-    return {ROLE_TRIAGE: {REPO: clone_dir, RUN_FILE: run_file}, ROLE_EXECUTOR: {REPO: clone_dir}}
+    return {
+        ROLE_TRIAGE: {REPO: clone_dir, RUN_FILE: run_file},
+        ROLE_EXECUTOR: {REPO: clone_dir, **executor_login(ctx)},
+    }
+
+
+def executor_login(ctx: StepContext) -> dict[str, str]:
+    """The executor's `gh` login from the card's GitHub sign-in; none until an admin has
+    signed in, and the run then ends needs-you saying so when it has to push."""
+    try:
+        token = read_secret(ctx, GITHUB_TOKEN_SECRET)
+    except SecretError:
+        return {}
+    with httpx.Client(timeout=30.0) as http:
+        account = identity(http, token)
+    return login_files(token, *account)

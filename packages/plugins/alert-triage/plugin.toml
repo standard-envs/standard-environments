@@ -42,10 +42,21 @@ renew = "src/intake:renew"
 allowed_users = ["U0CFBL2LMLP"]
 action = "src/intake:on_slack"
 
-# The "Sign in again" link a failed renewal posts: Google's consent page and back.
-[sign_in]
+# Each sign-in is a button on the card and a link the plugin may post: the provider's
+# consent page and back. Gmail's is first, so it keeps the `/sign-in` path Google has
+# registered; GitHub's gives the executor and fixer a token that never expires.
+[[sign_ins]]
+name = "gmail"
+title = "Sign in to Gmail"
 start = "src/intake:sign_in_url"
 finish = "src/intake:finish_sign_in"
+renews = true
+
+[[sign_ins]]
+name = "github"
+title = "Sign in to GitHub"
+start = "src/intake:github_sign_in_url"
+finish = "src/intake:finish_github_sign_in"
 
 # The senders whose mail starts runs, edited in Settings › Plugins and stored as plugin state
 # (`senders.toml` seeds it). Saving makes each sender's Gmail label and filter and renews the watch.

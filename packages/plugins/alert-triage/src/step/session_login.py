@@ -1,0 +1,38 @@
+"""The executor's GitHub login, as a person's session has one: `gh` signed in with the
+card's OAuth token, and git asking `gh` for it, so the session pushes, opens its PR and
+works review threads itself. Commits carry the signed-in account's own name."""
+
+from __future__ import annotations
+
+import httpx
+
+API = "https://api.github.com/user"
+
+
+def identity(http: httpx.Client, token: str) -> tuple[str, str, str]:
+    """The token's account: its login, display name and GitHub noreply address."""
+    response = http.get(
+        API,
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Accept": "application/vnd.github+json",
+        },
+    )
+    response.raise_for_status()
+    user = response.json()
+    login = str(user["login"])
+    return login, str(user.get("name") or login), f"{user['id']}+{login}@users.noreply.github.com"
+
+
+def login_files(token: str, login: str, name: str, email: str) -> dict[str, str]:
+    """HOME files that sign `gh` in and point git's credential helper at it."""
+    hosts = f"github.com:\n    oauth_token: {token}\n    user: {login}\n    git_protocol: https\n"
+    gitconfig = (
+        '[credential "https://github.com"]\n'
+        "    helper =\n"
+        "    helper = !gh auth git-credential\n"
+        "[user]\n"
+        f"    name = {name}\n"
+        f"    email = {email}\n"
+    )
+    return {".config/gh/hosts.yml": hosts, ".gitconfig": gitconfig}

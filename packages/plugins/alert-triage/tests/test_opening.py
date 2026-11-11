@@ -15,6 +15,7 @@ APP_CREDENTIALS = "app-private-key-SENTINEL-0001"
 SLACK_TOKEN = "xoxb-SLACK-SENTINEL-0002"
 READ_TOKEN = "read-token-SENTINEL-0003"
 GOOGLE_TOKEN = "google-reader-SENTINEL-0004"
+OAUTH_TOKEN = "gho_OAUTH-SENTINEL-0005"
 
 
 class Seen:
@@ -26,6 +27,7 @@ class Seen:
         self.cloned: list[tuple[str, str]] = []
         self.posted: list[str] = []
         self.reader: list[tuple[str, str]] = []
+        self.secrets: dict[str, str] = {}
 
 
 @pytest.fixture
@@ -77,7 +79,17 @@ def seen(world, monkeypatch) -> Seen:
         state.reader.append((project, account))
         return GOOGLE_TOKEN
 
-    monkeypatch.setattr(opening, "read_secret", lambda ctx, name: secrets[name])
+    def read(ctx, name: str) -> str:  # noqa: ANN001
+        """A stored secret, or the store's own error for one not made yet."""
+        if name not in secrets:
+            raise opening.SecretError(f"reading secret {name} returned 404")
+        return secrets[name]
+
+    monkeypatch.setattr(opening, "read_secret", read)
+    monkeypatch.setattr(
+        opening, "identity", lambda http, token: ("octo", "Octo Cat", "42+octo@users.noreply.github.com")
+    )
+    state.secrets = secrets
     monkeypatch.setattr(slack, "read_secret", lambda ctx, name: secrets[name])
     monkeypatch.setattr(opening, "GithubApp", App)
     monkeypatch.setattr(slack, "Slack", Client)
@@ -113,8 +125,8 @@ def test_triage_gets_the_clone_and_its_read_tokens(world, seen):
     assert (triage / "repo/a.txt").read_text() == "one\n"
 
 
-def test_the_executor_gets_a_copy_of_the_clone_and_no_token(world, seen):
-    """The executor gets a copy of the clone and no token."""
+def test_before_a_github_sign_in_the_executor_gets_a_copy_of_the_clone_and_no_token(world, seen):
+    """Until an admin signs in to GitHub on the card, the executor gets the clone only."""
     files = step_module("step.opening").before(world.ctx)
     assert set(files["executor"]) == {"repo"}
     executor = homes(world, files)["executor"]
@@ -160,3 +172,16 @@ def test_the_step_keeps_the_clone_for_after(world, seen):
     """The step keeps the clone for after."""
     step_module("step.opening").before(world.ctx)
     assert (world.ctx.work / "repo/.git").is_dir()
+
+
+def test_after_a_github_sign_in_the_executor_is_signed_in_to_gh(world, seen):
+    """The card's OAuth token signs `gh` in and git asks `gh` for it; triage's read
+    token and Google token still never reach the executor."""
+    seen.secrets["alert-triage-github-oauth-token"] = OAUTH_TOKEN
+    files = step_module("step.opening").before(world.ctx)
+    executor = homes(world, files)["executor"]
+    assert f"oauth_token: {OAUTH_TOKEN}" in (executor / ".config/gh/hosts.yml").read_text()
+    assert "!gh auth git-credential" in (executor / ".gitconfig").read_text()
+    text = everything_in(executor)
+    assert READ_TOKEN not in text and GOOGLE_TOKEN not in text
+    assert OAUTH_TOKEN not in json.dumps(files["triage"], default=str)

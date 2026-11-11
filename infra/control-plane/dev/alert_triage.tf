@@ -11,6 +11,8 @@ variable "alert_triage_secrets" {
     "alert-triage-gmail-oauth-client",
     "alert-triage-gmail-refresh-token",
     "alert-triage-slack-bot-token",
+    # The executor's and fixer's GitHub sign-in (Settings › Plugins › Sign in to GitHub).
+    "alert-triage-github-oauth-token",
   ]
 }
 

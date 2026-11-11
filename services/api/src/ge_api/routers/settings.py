@@ -79,6 +79,7 @@ from ge_api.schemas import (
     PluginRunRead,
     PluginSettingsRead,
     PluginSettingsWrite,
+    PluginSignInRead,
     PluginSourcesRead,
     UsageBalanceRead,
     UsageWindowRead,
@@ -1171,6 +1172,10 @@ def _plugin_read(
         )
         if sources is not None
         else None,
+        sign_ins=[
+            PluginSignInRead(name=row.name, title=row.title)
+            for row in found.manifest.sign_ins
+        ],
         plugin=found.name,
         conversational=found.manifest.conversational,
         title=found.manifest.title,

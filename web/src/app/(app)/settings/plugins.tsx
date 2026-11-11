@@ -7,7 +7,7 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { AgentSelector } from "@/components/agent-selector";
 import { FourRowScroll, listedHeight, rowGapBefore } from "@/components/four-row-scroll";
 import { useTargetPick } from "@/components/run-setup";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { paletteForEntity } from "@/components/ui/entity-chip";
 import type { RunTargetSelection } from "@/contracts";
@@ -31,7 +31,9 @@ import {
   type PluginRole,
   type PluginRun,
   type PluginSettings,
+  type PluginSignIn,
 } from "@/data/plugin-settings-client";
+import { API_BASE_URL } from "@/lib/api-base";
 import { configuredRunRequest } from "@/data/run-setup";
 import { saveBlob } from "@/lib/download";
 import { displayModelName } from "@/lib/self-hosted";
@@ -378,8 +380,28 @@ function PluginForm({ plugin, admin }: { plugin: PluginSettings; admin: boolean 
         </form>
         {admin ? <PluginRuns plugin={plugin.plugin} /> : null}
       </div>
+      {admin && plugin.signIns?.length ? <PluginSignIns plugin={plugin.plugin} signIns={plugin.signIns} /> : null}
       {admin && plugin.sources ? <PluginSourcesSection plugin={plugin.plugin} spec={plugin.sources} /> : null}
     </>
+  );
+}
+
+/** A plugin's sign-ins, one button each: the provider's consent page, then back to a
+ *  page saying it finished. Making one again replaces the stored token. */
+function PluginSignIns({ plugin, signIns }: { plugin: string; signIns: readonly PluginSignIn[] }) {
+  return (
+    <div className="flex flex-wrap items-center gap-2 border-t border-border px-4 py-3">
+      <span className="font-mono text-[11px] uppercase tracking-wide text-faint">Sign-ins</span>
+      {signIns.map((signIn) => (
+        <a
+          key={signIn.name}
+          className={buttonVariants({ variant: "default", size: "sm" })}
+          href={`${API_BASE_URL}/plugin-events/${encodeURIComponent(plugin)}/sign-in/${encodeURIComponent(signIn.name)}`}
+        >
+          {signIn.title}
+        </a>
+      ))}
+    </div>
   );
 }
 

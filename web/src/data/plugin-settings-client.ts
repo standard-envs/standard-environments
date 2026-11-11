@@ -30,6 +30,14 @@ export interface PluginSettings extends PluginPick {
   readonly roles?: readonly PluginRole[];
   /** The plugin's editable sources, when its manifest declares them. */
   readonly sources?: PluginSources | null;
+  /** Sign-ins an admin makes or replaces from the card (`[[sign_ins]]`). */
+  readonly signIns?: readonly PluginSignIn[];
+}
+
+/** One sign-in: its path name and the button's words. */
+export interface PluginSignIn {
+  readonly name: string;
+  readonly title: string;
 }
 
 /** One field of a source as the Settings form shows it. */
@@ -136,6 +144,7 @@ const pluginWireSchema = z.object({
   updated_at: z.string().nullable(),
   gateway: z.literal("litellm").nullish(),
   roles: z.array(roleWireSchema).default([]),
+  sign_ins: z.array(z.object({ name: z.string(), title: z.string() })).default([]),
   sources: z
     .object({
       title: z.string(),
@@ -181,6 +190,7 @@ function fromWire(wire: z.infer<typeof pluginWireSchema>): PluginSettings {
       gateway: role.gateway,
     })),
     sources: wire.sources ?? null,
+    signIns: wire.sign_ins,
   };
 }
 

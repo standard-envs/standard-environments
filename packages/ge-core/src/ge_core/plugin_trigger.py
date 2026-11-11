@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, cast
 
-from ge_core.run_plugins import Plugin, PluginManifestError, entry_parts
+from ge_core.run_plugins import Plugin, PluginManifestError, SignInSpec, entry_parts
 
 
 @dataclass(frozen=True, slots=True)
@@ -236,9 +236,19 @@ def load_slack_action(found: Plugin) -> SlackAction | None:
     return cast(SlackAction, load_plugin_function(found, spec.action))
 
 
-def load_sign_in(found: Plugin) -> tuple[SignInStart, SignInFinish] | None:
-    """The two functions *found*'s `[sign_in]` table names, or None when it has none."""
-    spec = found.manifest.sign_in
+def sign_in_spec(found: Plugin, name: str | None = None) -> SignInSpec | None:
+    """*found*'s `[[sign_ins]]` row *name*, or its first row when *name* is None."""
+    rows = found.manifest.sign_ins
+    if name is None:
+        return rows[0] if rows else None
+    return next((row for row in rows if row.name == name), None)
+
+
+def load_sign_in(
+    found: Plugin, name: str | None = None
+) -> tuple[SignInStart, SignInFinish] | None:
+    """The two functions sign-in *name* (else the first) names, or None if none."""
+    spec = sign_in_spec(found, name)
     if spec is None:
         return None
     start = cast(SignInStart, load_plugin_function(found, spec.start))

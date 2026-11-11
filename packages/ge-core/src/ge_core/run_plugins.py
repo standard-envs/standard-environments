@@ -320,11 +320,24 @@ class SlackSpec(_Strict):
 
 
 class SignInSpec(_Strict):
-    """A source whose sign-in can lapse: `start` builds the provider's consent link and
-    `finish` stores what the provider returns (`ge_core.plugin_trigger`)."""
+    """One sign-in an admin makes or replaces from the card (`[[sign_ins]]`): `start`
+    builds the provider's consent link, `finish` stores what it returns."""
 
+    #: The path segment (`/sign-in/<name>`); the first row also keeps `/sign-in`.
+    name: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,30}$")
+    #: The button's words on the card, such as "Sign in to GitHub".
+    title: str = Field(min_length=1, max_length=60)
     start: str = Field(pattern=ENTRY_PATTERN)
     finish: str = Field(pattern=ENTRY_PATTERN)
+    #: Renew the trigger's watch after this sign-in (a mailbox sign-in does).
+    renews: bool = False
+
+    @model_validator(mode="after")
+    def not_the_callback(self) -> SignInSpec:
+        """`callback` is the first row's return path, so no row may be named it."""
+        if self.name == "callback":
+            raise ValueError("a sign-in may not be named 'callback'")
+        return self
 
 
 class SourceField(_Strict):
@@ -400,7 +413,7 @@ class PluginManifest(_Strict):
     roles: tuple[RoleSpec, ...] = ()
     trigger: TriggerSpec | None = None
     slack: SlackSpec | None = None
-    sign_in: SignInSpec | None = None
+    sign_ins: tuple[SignInSpec, ...] = ()
     sources: SourcesSpec | None = None
     step: StepSpec | None = None
 
@@ -470,10 +483,13 @@ class PluginManifest(_Strict):
             raise ValueError(
                 "Slack buttons act on a triggered run, so they need a trigger"
             )
-        if self.sign_in is not None and self.trigger is None:
+        if self.sign_ins and self.trigger is None:
             raise ValueError(
-                "a sign-in serves a trigger's source, so it needs a trigger"
+                "a sign-in keeps its state with the trigger, so it needs a trigger"
             )
+        names = [row.name for row in self.sign_ins]
+        if len(names) != len(set(names)):
+            raise ValueError("two sign-ins share a name")
         if self.sources is not None and self.trigger is None:
             raise ValueError("sources feed a trigger, so they need a trigger")
         return self
@@ -624,9 +640,9 @@ def _load(folder: Path) -> Plugin:
         entries = {"intake": manifest.trigger.intake, "renew": manifest.trigger.renew}
         if manifest.slack is not None:
             entries["slack action"] = manifest.slack.action
-        if manifest.sign_in is not None:
-            entries["sign-in start"] = manifest.sign_in.start
-            entries["sign-in finish"] = manifest.sign_in.finish
+        for row in manifest.sign_ins:
+            entries[f"sign-in {row.name} start"] = row.start
+            entries[f"sign-in {row.name} finish"] = row.finish
         if manifest.sources is not None:
             entries["sources read"] = manifest.sources.read
             entries["sources save"] = manifest.sources.save
