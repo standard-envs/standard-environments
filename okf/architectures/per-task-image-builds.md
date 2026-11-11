@@ -8,7 +8,7 @@ tags:
   - source-builds
   - images
   - compose
-timestamp: "2026-10-06T03:05:00Z"
+timestamp: "2026-11-11T21:40:00Z"
 status: draft
 sources:
   - "packages/ge-core/src/ge_core/harbor/image_sources.py"
