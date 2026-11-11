@@ -15,9 +15,12 @@ def git(repo: Path, *args: str) -> str:
 
 
 def create_worktree(repo: Path, work_dir: Path, branch: str, target: Target) -> Path:
-    """Add a worktree under the job's work folder, branched from the target's default branch."""
+    """Add a worktree under the job's work folder on the bot branch: from that branch when an earlier run
+    pushed it (Run again continues its pull request), else from the target's default branch."""
     path = work_dir / "worktree"
-    git(repo, "worktree", "add", "-b", branch, str(path), f"origin/{target.default_branch}")
+    pushed = f"origin/{branch}"
+    start = pushed if git(repo, "branch", "-r", "--list", pushed) else f"origin/{target.default_branch}"
+    git(repo, "worktree", "add", "-b", branch, str(path), start)
     return path
 
 

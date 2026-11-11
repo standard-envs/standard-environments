@@ -24,6 +24,11 @@ def identity(http: httpx.Client, token: str) -> tuple[str, str, str]:
     return login, str(user.get("name") or login), f"{user['id']}+{login}@users.noreply.github.com"
 
 
+def _quoted(value: str) -> str:
+    """A git-config value in double quotes, so `;`, `#` and quotes in a GitHub name stay part of it."""
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
 def login_files(token: str, login: str, name: str, email: str) -> dict[str, str]:
     """HOME files that sign `gh` in and point git's credential helper at it."""
     hosts = f"github.com:\n    oauth_token: {token}\n    user: {login}\n    git_protocol: https\n"
@@ -32,7 +37,7 @@ def login_files(token: str, login: str, name: str, email: str) -> dict[str, str]
         "    helper =\n"
         "    helper = !gh auth git-credential\n"
         "[user]\n"
-        f"    name = {name}\n"
-        f"    email = {email}\n"
+        f"    name = {_quoted(name)}\n"
+        f"    email = {_quoted(email)}\n"
     )
     return {".config/gh/hosts.yml": hosts, ".gitconfig": gitconfig}

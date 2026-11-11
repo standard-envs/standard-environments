@@ -6,6 +6,7 @@ import json
 import subprocess
 from pathlib import Path
 
+import httpx
 import pytest
 from step_world import ALERT, make_world, step_module
 
@@ -185,3 +186,19 @@ def test_after_a_github_sign_in_both_actors_are_signed_in_to_gh(world, seen):
     text = everything_in(executor)
     assert READ_TOKEN not in text and GOOGLE_TOKEN not in text
     assert files["triage"][".config/gh/hosts.yml"] == files["executor"][".config/gh/hosts.yml"]
+
+
+def test_a_github_sign_in_that_github_refuses_still_runs_triage_with_no_login(world, seen, monkeypatch):
+    """A revoked token (401 from GitHub's user read) must not fail every alert: the run goes on signed out,
+    and an actor that has to push ends needs-you asking for a new sign-in."""
+    seen.secrets["alert-triage-github-oauth-token"] = OAUTH_TOKEN
+
+    def refused(http, token):  # noqa: ANN001
+        """GitHub's answer to a revoked token."""
+        request = httpx.Request("GET", "https://api.github.com/user")
+        raise httpx.HTTPStatusError("401", request=request, response=httpx.Response(401, request=request))
+
+    opening_module = step_module("step.opening")
+    monkeypatch.setattr(opening_module, "identity", refused)
+    files = opening_module.before(world.ctx)
+    assert ".config/gh/hosts.yml" not in files["executor"] and ".config/gh/hosts.yml" not in files["triage"]

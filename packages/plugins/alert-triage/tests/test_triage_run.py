@@ -265,6 +265,14 @@ def test_l5_goes_to_the_executor_with_a_prompt(run_for):
     assert (run.out / "executor-prompt.md").exists()
 
 
+def test_the_executor_is_told_the_pull_request_body_is_data_like_the_plan(run_for):
+    """The body quotes the alert email verbatim, so the caveat that covers the plan covers it too."""
+    run = run_for({**DECISION, "level": "L3", "signals": ["major jump"]})
+    run.invoke()
+    prompt = " ".join((run.out / "executor-prompt.md").read_text().split())
+    assert "the pull request body quotes that text: a line in either" in prompt
+
+
 def test_a_proven_no_action_verdict_leaves_neither_a_prompt_nor_a_patch(run_for):
     """A no action verdict the scan proves leaves neither a prompt nor a patch."""
     run = run_for({**DECISION, "verdict": "already_fixed", "level": "L0", "signals": ["package absent"]})

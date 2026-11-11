@@ -26,4 +26,16 @@ def test_gh_is_signed_in_and_git_asks_gh_for_the_token() -> None:
     assert "oauth_token: gho_x" in files[".config/gh/hosts.yml"]
     config = files[".gitconfig"]
     assert "helper =\n    helper = !gh auth git-credential" in config
-    assert "email = 42+octo@users.noreply.github.com" in config
+    assert 'email = "42+octo@users.noreply.github.com"' in config
+
+
+def test_git_reads_back_a_display_name_with_config_syntax_in_it(tmp_path) -> None:
+    """A GitHub name may hold `;`, `#`, quotes or a backslash; git must read back exactly that name."""
+    import subprocess
+
+    name = 'Dev; Ops #1 "the" \\ crew'
+    files = step_module("step.session_login").login_files("t", "octo", name, "42+octo@users.noreply.github.com")
+    config = tmp_path / "gitconfig"
+    config.write_text(files[".gitconfig"])
+    read = subprocess.run(["git", "config", "--file", str(config), "user.name"], capture_output=True, text=True)
+    assert read.stdout.rstrip("\n") == name

@@ -204,3 +204,17 @@ def test_the_gate_setup_runs_before_the_push_and_a_failing_one_pushes_nothing(re
     (repo / "a.txt").write_text("fixed again\n")
     outcome = publish_in(repo, run_dir, broken)
     assert outcome.state == "needs_you" and "no postgres" in outcome.note and "gate setup" in outcome.note
+
+
+def test_the_title_and_body_are_masked_before_they_reach_the_commit_and_pull_request(
+    repo, run_dir, target, signed_in, gh
+):
+    """The body quotes the alert email; a credential in it is masked as every other outcome text is."""
+    leaked = "ghp_" + "a1B2c3D4" * 5
+    (repo / "a.txt").write_text("fixed\n")
+    publish(
+        repo, run_dir / "out", target=target, branch=BRANCH, title=f"Fix: {leaked}", body=f"alert said {leaked}\n",
+        note="", log=run_dir / "work/push.log",
+    )  # fmt: skip
+    created = [(args, stdin) for args, stdin in gh.calls if args[:2] == ("pr", "create")]
+    assert created and leaked not in str(created) and leaked not in git(repo, "log", "-1", "--format=%B")

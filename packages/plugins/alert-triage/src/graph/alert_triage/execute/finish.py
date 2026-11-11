@@ -75,6 +75,8 @@ def publish(
 ) -> Outcome:
     """Commit what changed in `repo` as the signed-in account, push it through the target's pre-push hook, and
     open its pull request. Every later push in the review rounds runs the same hook."""
+    # The body quotes the alert email, so both are masked as every outcome text is.
+    title, body = redact(title), redact(body)
     git(repo, "checkout", "-q", "-B", branch)
     commit_all(repo, title)
     # A session may commit its own change (its headless review needs a clean tree), so "no change"
@@ -84,6 +86,9 @@ def publish(
     if _gh(repo, "auth", "status").returncode != 0:
         return _write(out, Outcome(state="needs_you", branch=branch, note=NO_SIGN_IN))
     log.parent.mkdir(parents=True, exist_ok=True)
+    # Reviewed 2026-11-11: no path guard. The principal removed protected_paths; GitHub refuses a workflow
+    # edit without the token's `workflow` scope, nobody but the principal merges, and the setup reruns
+    # safely on each publish (start-test-postgres is idempotent, and each run rewrites push.log).
     if target.pre_push_hook:
         git(repo, "config", "core.hooksPath", str(Path(target.pre_push_hook).parent))
         for command in target.gate_setup:

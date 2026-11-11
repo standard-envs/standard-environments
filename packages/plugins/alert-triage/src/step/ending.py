@@ -104,6 +104,9 @@ def end(outcome: StepOutcome, target: Target) -> Published:
     note = redact(result.note)
     if result.state == "no_change":
         return done(NO_ACTION, f"the {chosen.actor} changed nothing" + (f": {note}" if note else ""), handled=False)
+    # Reviewed 2026-11-11: the outcome is the actor's own report by design, as `report` is. Checking the
+    # pull request on GitHub could not prove its review rounds ran, and the principal reads the linked PR
+    # before merging; only a URL of the target repository counts.
     url = result.pr_url if pr_number(target, result.pr_url) else None
     if result.state == "ready" and url is not None:
         return done(OPENED, f"ready after {result.rounds} review rounds", url)

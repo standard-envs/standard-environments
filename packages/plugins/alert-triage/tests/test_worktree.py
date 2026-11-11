@@ -45,3 +45,17 @@ def test_a_commit_runs_no_hook_of_the_repository(repo, run_dir, signed_in):
     (tree / "a.txt").write_text("fixed\n")
     assert commit_all(tree, "the fix") is not None
     assert not marker.exists()
+
+
+def test_a_rerun_continues_the_branch_its_open_pull_request_already_has(repo, run_dir):
+    """Run again on an alert whose run opened a pull request starts from that branch, so its push is a
+    fast-forward of the open pull request instead of a rejected rewrite."""
+    git(repo, "checkout", "-q", "-b", "bot/aikido-1")
+    (repo / "a.txt").write_text("first run\n")
+    git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-am", "first run")
+    git(repo, "push", "-q", "origin", "bot/aikido-1")
+    pushed = git(repo, "rev-parse", "HEAD")
+    git(repo, "checkout", "-q", "main")
+    git(repo, "branch", "-q", "-D", "bot/aikido-1")
+    tree = create_worktree(repo, run_dir / "work", "bot/aikido-1", TARGET)
+    assert git(tree, "rev-parse", "HEAD") == pushed

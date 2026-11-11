@@ -55,6 +55,9 @@ def before(ctx: StepContext) -> RoleFiles:
     }
 
 
+# Reviewed 2026-11-11: triage's HOME gets this login for the fixer's shell. Triage's own agent has no
+# shell and its file tools are rooted in its report folder and read-only mounts (triage/graph.py), so it
+# cannot read ~/.config/gh; the principal accepted the token there (plan's rules box).
 def github_login(ctx: StepContext) -> dict[str, str]:
     """The `gh` login from the card's GitHub sign-in, for the executor and the fixer (triage's shell); none
     until an admin has signed in, and an actor then ends needs-you saying so when it has to push."""
@@ -62,6 +65,10 @@ def github_login(ctx: StepContext) -> dict[str, str]:
         token = read_secret(ctx, GITHUB_TOKEN_SECRET)
     except SecretError:
         return {}
-    with httpx.Client(timeout=30.0) as http:
-        account = identity(http, token)
+    try:
+        with httpx.Client(timeout=30.0) as http:
+            account = identity(http, token)
+    except httpx.HTTPError:
+        # A token GitHub refuses (revoked) counts as no sign-in, so the alert is still triaged.
+        return {}
     return login_files(token, *account)
