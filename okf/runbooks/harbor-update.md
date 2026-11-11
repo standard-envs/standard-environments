@@ -142,8 +142,9 @@ git -C <fork checkout> log --oneline <current pin>..origin/patched/<tag>
 ```
 
 A pin move changes only the pin lines and `uv.lock`, which no Harbor test names. The
-push hook runs these six on any such change (`HARBOR_PIN_FILES` in
-`scripts/run_touched_tests.py`), about a minute in all:
+push hook runs these six on any `uv.lock` change (`HARBOR_READERS` in
+`scripts/run_touched_tests.py`). Measured 2026-11-11 on two workers: 326 tests in
+22 s for the five in ge-core, 84 tests in 39 s for the roster.
 
 | Test | What a red result means |
 |---|---|
@@ -166,11 +167,15 @@ upstream changed how every model name is parsed: three gateway routes broke, the
 fork gate was green, and every retained proof still admitted them. So a release
 move adds three steps before this repo's pin pull request opens.
 
-1. Keep the old pin beside the new one. A second worktree at the commit before the
-   pin moves answers "did the update do this?" with one rerun:
+1. Keep the old pin beside the new one. Before the pin pull request merges, make a
+   second worktree at `main`, which still holds the old pin, and check the Harbor it
+   installs. It answers "did the update do this?" with one rerun:
 
    ```bash
+   git fetch origin
    git worktree add --detach .worktrees/harbor-<old version>-baseline origin/main
+   cd .worktrees/harbor-<old version>-baseline && uv sync --locked
+   uv pip freeze | grep '^harbor'   # the fork commit must be the old pin
    ```
 
 2. Read the launch snapshot diff. Rewrite the fixture on the new pin and read every

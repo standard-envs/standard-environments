@@ -52,17 +52,20 @@ SHARED_MAKEFILE = Path(__file__).resolve().parents[1] / "Makefile"
 TOOLING = Path(__file__).resolve().parent
 TEMP_GUARD = "cli/tests/test_temp_folder_guard.py"
 TEMP_GUARD_DONE = "GE_PRE_PUSH_TEMP_GUARD_DONE"
-#: What a Harbor pin move changes, which no Harbor test names: pin lines and the lock.
-HARBOR_PIN_FILES = ("packages/*/pyproject.toml", "uv.lock")
+#: Tests that compare the installed Harbor with what GE records about it.
+HARBOR_READERS = (
+    "packages/ge-core/tests/test_harbor_pin.py",
+    "packages/ge-core/tests/test_harness_host_coverage.py",
+    "packages/ge-core/tests/test_harness_launch_snapshot.py",
+    "packages/ge-core/tests/test_harness_registry_integrity.py",
+    "packages/ge-core/tests/test_launch_options.py",
+    "services/api/tests/test_agents_roster.py",
+)
 # Slash-free guard patterns match basenames, as the repository-wide scans do.
 SHARED_GUARD_INPUTS = {
-    # These compare the installed Harbor with what GE records about it.
-    "packages/ge-core/tests/test_harbor_pin.py": HARBOR_PIN_FILES,
-    "packages/ge-core/tests/test_harness_host_coverage.py": HARBOR_PIN_FILES,
-    "packages/ge-core/tests/test_harness_launch_snapshot.py": HARBOR_PIN_FILES,
-    "packages/ge-core/tests/test_harness_registry_integrity.py": HARBOR_PIN_FILES,
-    "packages/ge-core/tests/test_launch_options.py": HARBOR_PIN_FILES,
-    "services/api/tests/test_agents_roster.py": HARBOR_PIN_FILES,
+    # The lock decides which Harbor, and which libraries it loads, are installed;
+    # a pin move changes it and no Harbor test names it.
+    **dict.fromkeys(HARBOR_READERS, ("uv.lock",)),
     # A new revision is named by no test, and the head constant is written by hand.
     "services/api/tests/test_migrations_report.py": (
         "services/api/migrations/versions/*",

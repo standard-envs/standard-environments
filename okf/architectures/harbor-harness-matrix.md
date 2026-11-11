@@ -585,7 +585,7 @@ run-submission.md.
 
 A pin bump no longer needs hand edits or re-smokes (principal ruling: the pin will
 move daily). That holds for a move within one upstream release, where the push hook
-runs the Harbor-reading tests; a move to a new upstream release also runs real
+runs the Harbor-reading tests on the lock change; a move to a new upstream release also runs real
 gateway trials first (`okf/runbooks/harbor-update.md`, "When upstream's release
 moves"). Provider rows carry no per-module digest; discovery re-derives each
 row's facts from the installed Harbor and records the installed digest as

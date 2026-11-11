@@ -126,7 +126,8 @@ def test_smoke_gateway_uses_the_sanitized_operator_runner(
         trial_result_sha256="sha256:" + "a" * 64,
     )
 
-    model = ("--model", proof.gateway_model)
+    smoke_args = ["registry", "smoke-gateway", "--task", str(task)]
+    smoke_args += ["--model", proof.gateway_model]
 
     async def smoke(**kwargs):
         observed.update(kwargs)
@@ -135,7 +136,7 @@ def test_smoke_gateway_uses_the_sanitized_operator_runner(
     monkeypatch.setattr("ge_cli.main.run_gateway_smoke", smoke)
     result = CliRunner().invoke(
         app,
-        ["registry", "smoke-gateway", "--task", str(task), *model],
+        smoke_args,
         env={"GE_DATA_DIR": str(tmp_path / "data")},
     )
 
@@ -149,12 +150,7 @@ def test_smoke_gateway_uses_the_sanitized_operator_runner(
 
     judged = CliRunner().invoke(
         app,
-        [
-            "registry",
-            "smoke-gateway",
-            *("--task", str(task), *model),
-            *("--judge", "sh-0123abcd-q"),
-        ],
+        [*smoke_args, "--judge", "sh-0123abcd-q"],
         env={"GE_DATA_DIR": str(tmp_path / "data")},
     )
     assert judged.exit_code == 0, judged.output
