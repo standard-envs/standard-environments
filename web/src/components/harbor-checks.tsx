@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
@@ -69,7 +70,8 @@ export function HarborChecks({
           Harbor checks unavailable: {card.error.message}
         </span>
       ) : null}
-      {open && data?.run ? <ReportCard run={data.run} onClose={() => setOpen(false)} /> : null}
+      {/* On document.body: the header's backdrop blur makes it the box a fixed overlay is clipped to. */}
+      {open && data?.run ? createPortal(<ReportCard run={data.run} onClose={() => setOpen(false)} />, document.body) : null}
     </div>
   );
 }
@@ -124,6 +126,12 @@ function LineMark({ passed }: { passed: boolean | null }) {
 }
 
 /** What one line read: the trial, each analyzed trial, each criterion, or each lint finding. */
+/** An analyzed trial by the line of the agent it ran ("No-op trial"), else its folder name. */
+function trialLabel(row: Record<string, unknown>, lines: readonly HarborChecksLine[]): string {
+  const ran = lines.find((line) => line.step === row.agent);
+  return ran ? `${ran.label} trial` : String(row.trial_name ?? "trial");
+}
+
 function LineDetails({ line, run }: { line: HarborChecksLine; run: Run }) {
   const step = stepReport(run.report, line.step);
   if (line.step === "nop" || line.step === "oracle") {
@@ -146,7 +154,7 @@ function LineDetails({ line, run }: { line: HarborChecksLine; run: Run }) {
           const row = record(result);
           return (
             <div key={String(row.trial_name ?? index)}>
-              <p className="font-mono text-muted">{String(row.trial_name ?? "trial")}</p>
+              <p className="font-mono text-muted">{trialLabel(row, run.lines)}</p>
               {typeof row.error === "string" ? <p className="text-err">{row.error}</p> : null}
               {typeof row.summary === "string" ? <p className="whitespace-pre-wrap">{row.summary}</p> : null}
               <Criteria items={criteria(row.checks)} />

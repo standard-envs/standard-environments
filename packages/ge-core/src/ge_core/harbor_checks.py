@@ -65,7 +65,27 @@ def _analyze(
             quiet=True,
         )
     )
-    return {"results": [result.model_dump(mode="json") for result in report.results]}
+    return {
+        "results": [
+            {
+                **result.model_dump(mode="json"),
+                "agent": _trial_agent(trials_dir, result),
+            }
+            for result in report.results
+        ]
+    }
+
+
+def _trial_agent(trials_dir: Path, result: Any) -> str | None:
+    """The agent a trial ran, read from its Harbor config; folders are digest-named."""
+    try:
+        config = json.loads(
+            (trials_dir / result.trial_name / "config.json").read_text()
+        )
+        name = config["agent"]["name"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return name if isinstance(name, str) else None
 
 
 def _check(

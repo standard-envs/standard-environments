@@ -53,7 +53,13 @@ function card(state: string, canRun: boolean, runLines = PENDING, recordedAt: st
       report: recordedAt ? {
         version: 1,
         steps: {
-          analyze: { status: "ran", results: [] },
+          analyze: {
+            status: "ran",
+            results: [
+              { trial_name: "sha256-2e74__UMmw", agent: "nop", summary: "the agent did nothing", checks: {} },
+              { trial_name: "sha256-2e74__gone", agent: null, summary: "no config", checks: {} },
+            ],
+          },
           check: { status: "ran", checks: { verifiable: { outcome: "pass", explanation: "the tests read the output" } } },
           lint: {
             status: "ran",
@@ -136,10 +142,24 @@ describe("HarborChecks", () => {
     expect(within(items[4]).getByText("fail")).toBeInTheDocument();
     expect(within(dialog).getByText("task.toml:3 [root-agent] the agent runs as root")).toBeInTheDocument();
     expect(within(dialog).getByText("verifiable")).toBeInTheDocument();
+    expect(within(items[2]).getByText("No-op trial")).toBeInTheDocument();
+    expect(within(items[2]).getByText("sha256-2e74__gone")).toBeInTheDocument();
     expect(within(dialog).getByRole("link", { name: "Open the no-op trial" })).toHaveAttribute("href", `/trials/${NOP_TRIAL}`);
 
     await userEvent.keyboard("{Escape}");
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("opens the card on the page body, outside the header that would clip it", async () => {
+    serve([card("failed_lines", true, LINT_FAILED, "2026-11-11T10:20:00Z")]);
+    renderChecks();
+    const header = screen.getByRole("button", { name: /Harbor checks/ }).parentElement as HTMLElement;
+
+    await userEvent.click(await screen.findByRole("button", { name: /Report card/ }));
+
+    const dialog = screen.getByRole("dialog", { name: "Harbor checks report card" });
+    expect(header.contains(dialog)).toBe(false);
+    expect(document.body.contains(dialog)).toBe(true);
   });
 
   it("greys the press out once every line passed for this version", async () => {

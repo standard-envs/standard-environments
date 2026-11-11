@@ -172,6 +172,33 @@ def test_lint_reports_every_rule_even_ones_the_task_ignores(tmp_path: Path) -> N
     }
 
 
+def test_analyze_names_the_agent_each_trial_ran(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Harbor names trial folders by digest, so each result carries its agent."""
+    from harbor.analyze.models import AnalyzeReport
+
+    trials = tmp_path / "job"
+    for trial, agent in (("sha256-2e74__UMmw", "nop"), ("sha256-2e74__oHWH", "oracle")):
+        (trials / trial).mkdir(parents=True)
+        # The keys a Harbor 0.25 trial writes to its config.json.
+        config = {"task": {}, "trial_name": trial, "trials_dir": str(trials)}
+        config |= {"agent": {"name": agent}, "job_id": "4ee6e5ad"}
+        (trials / trial / "config.json").write_text(json.dumps(config))
+
+    async def fake_run_analyze(path: Path, **_kwargs: Any) -> tuple[Any, Path]:
+        results = [
+            AnalyzeReportResult(**_analyze_result(t, "pass", "pass"))
+            for t in ("sha256-2e74__UMmw", "sha256-2e74__oHWH", "sha256-gone")
+        ]
+        return AnalyzeReport(results=results), path
+
+    monkeypatch.setattr("harbor.analyze.analyzer.run_analyze", fake_run_analyze)
+    step = harbor_checks._analyze(trials, tmp_path / "jobs", "claude-code", "m", {})
+
+    assert [r["agent"] for r in step["results"]] == ["nop", "oracle", None]
+
+
 def test_a_failing_step_never_stops_the_steps_after_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
