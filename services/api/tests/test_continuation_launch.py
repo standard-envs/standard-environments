@@ -219,6 +219,7 @@ async def test_a_round_replays_its_continuation_choice(session) -> None:
                 harness="codex",
                 harness_version="0.156.0",
                 model_name="gpt-6-luna",
+                reasoning_effort="medium",
                 agent_options=options,
             )
         )

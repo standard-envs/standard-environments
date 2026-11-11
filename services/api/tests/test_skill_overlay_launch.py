@@ -21,7 +21,7 @@ from run_groups_api_support import (
 
 from ge_api.db.tables import JobSubmission, RunGroup, RunGroupAttemptSlot, SkillOverlay
 from ge_api.services.bundles import ingest_bundle
-from ge_api.services.evaluation_config import evaluation_config
+from ge_api.services.evaluation_config import PROVIDER_DEFAULT, evaluation_config
 from ge_api.services.jobs import task_job_config
 from ge_api.services.runs import skill_overlay_read
 from ge_api.services.skill_overlays import overlay_record
@@ -353,6 +353,7 @@ async def test_completing_a_round_replays_its_overlay(session, users) -> None:
             harness="nop",
             harness_version="1.0.0",
             model_name="none",
+            reasoning_effort=PROVIDER_DEFAULT,
             agent_options={"skill_overlay": OVERLAY},
         )
     )
@@ -462,6 +463,7 @@ async def test_completing_another_users_overlay_round_uses_the_callers_copy(
             harness="nop",
             harness_version="1.0.0",
             model_name="none",
+            reasoning_effort=PROVIDER_DEFAULT,
             agent_options={"skill_overlay": OVERLAY},
         )
     )
