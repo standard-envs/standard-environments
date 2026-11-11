@@ -1365,6 +1365,7 @@ class GcpBatchRunner:
             region=region,
             notification_topic=s.events_topic,
             network=_network_path(s.network),
+            external_ip=s.external_ip,
             # The home subnetwork exists in the home region only (Devin r10).
             subnetwork=_subnetwork_path(
                 subnetwork or (s.subnetwork if region == s.region else None), region

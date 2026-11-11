@@ -34,6 +34,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 __all__ = [
+    "ADDRESS_METRIC",
     "PREEMPTIBLE_METRIC",
     "SHARED_CORE_VCPUS",
     "STOCKOUT_TTL_SECONDS",
@@ -100,6 +101,9 @@ CAPACITY_READ_CONCURRENCY = 8
 #: pd-balanced boot disks draw on the region's SSD pool (live 2026-09-03: 500 GB
 #: capped us-east1 at five 100 GB VMs while every CPU row still had headroom).
 BOOT_DISK_METRIC = "SSD_TOTAL_GB"
+#: A VM with a public address draws one from the region's pool (575 a region,
+#: read 2026-11-10); a VM behind NAT draws none.
+ADDRESS_METRIC = "IN_USE_ADDRESSES"
 #: The project-wide cap every region draws on; short here means short everywhere.
 GLOBAL_CPUS_METRIC = "CPUS_ALL_REGIONS"
 #: Spot capacity is one regional pool regardless of family.
@@ -636,9 +640,10 @@ def _regional_fits(
     machine_type: str,
     provisioning_model: str,
     disk_gb: int,
+    external_ip: bool,
 ) -> list[_MetricFit]:
     """Every regional row one VM of `machine_type` draws on, as VM counts; a missing
-    CPU, instance or disk row is a `QuotaRowAbsent`."""
+    CPU, instance, disk or (with `external_ip`) address row is a `QuotaRowAbsent`."""
     fits: list[_MetricFit] = []
     regional = quota_metric_for(machine_type, provisioning_model)
     if regional is not None:
@@ -655,7 +660,10 @@ def _regional_fits(
                 _fit_count(cpu_limit - cpu_usage, machine_vcpus(machine_type)),
             )
         )
-    for metric, per_vm in ((INSTANCES_METRIC, 1), (BOOT_DISK_METRIC, disk_gb)):
+    per_vm_rows = [(INSTANCES_METRIC, 1), (BOOT_DISK_METRIC, disk_gb)]
+    if external_ip:
+        per_vm_rows.append((ADDRESS_METRIC, 1))
+    for metric, per_vm in per_vm_rows:
         limit, usage = _quota_row(quotas, region, metric)
         fits.append(
             _MetricFit(metric, limit - usage, limit, _fit_count(limit - usage, per_vm))
@@ -714,6 +722,7 @@ async def eligible_candidates(
             machine_type,
             provisioning_model,
             boot_disk_gb or settings.boot_disk_gb,
+            settings.external_ip,
         )
         fits.extend(global_fits)
         # A tie prefers a global metric (fobSy): it binds every other region
@@ -900,6 +909,7 @@ async def binding_metric(
                     machine_type,
                     provisioning_model,
                     boot_disk_gb or settings.boot_disk_gb,
+                    settings.external_ip,
                 )
             except (PlacementConfigError, QuotaRowAbsent):
                 inconclusive = True

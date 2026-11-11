@@ -1,7 +1,8 @@
 # GCP Batch execution lane for ticket 121. Declares everything the runtime
 # consumes by name: network, service accounts, registry, staging bucket, and
-# the instance template Batch jobs are created from. VMs are private: no
-# external IP, deny-all ingress, egress through Cloud NAT only.
+# the instance template Batch jobs are created from. Ingress is denied to every
+# VM; egress leaves through Cloud NAT, or through the VM's own temporary public
+# address when the runtime sets GE_GCPBATCH__EXTERNAL_IP (NAT bills per GiB).
 
 locals {
   name   = "ge-batch"
@@ -70,6 +71,8 @@ resource "google_compute_router_nat" "nat" {
   region                             = each.key
   nat_ip_allocate_option             = "AUTO_ONLY"
   source_subnetwork_ip_ranges_to_nat = "ALL_SUBNETWORKS_ALL_IP_RANGES"
+  # AUTO_ONLY: these addresses were never fixed, so nothing outside allowlists them and a
+  # VM leaving by its own address (GE_GCPBATCH__EXTERNAL_IP) breaks no allowlist (review).
   # Static 64 ports dropped agents' parallel api.anthropic.com connections, and doubling
   # from 64 lagged npm's burst (78,710 drops on five VMs at 384-2,043 ports, 2026-10-30).
   # Dynamic allocation needs endpoint-independent mapping off.

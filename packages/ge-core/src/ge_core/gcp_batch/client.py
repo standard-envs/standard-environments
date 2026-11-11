@@ -162,6 +162,8 @@ class BatchJobRequest:
     region: str
     network: str | None = None
     subnetwork: str | None = None
+    #: The VM takes a temporary public address instead of leaving through Cloud NAT.
+    external_ip: bool = False
     #: Pin placement to one zone. Pinning alone never consumes a reservation.
     zone: str | None = None
     #: Bare reservation name to bind exactly; `zone` must be the hold's zone.
@@ -408,7 +410,7 @@ class GoogleBatchClient:
                     batch_v1.AllocationPolicy.NetworkInterface(
                         network=request.network,
                         subnetwork=request.subnetwork,
-                        no_external_ip_address=True,
+                        no_external_ip_address=not request.external_ip,
                     )
                 ]
             )
