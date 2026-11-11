@@ -886,3 +886,33 @@ def test_the_lenient_and_strict_collectors_name_the_same_bases(tmp_path):
     lenient |= set(dockerfile_bases((tmp_path / "environment/Dockerfile").read_text()))
     assert lenient == expected
     assert {"lib:9", "tools:3", "alpine:3.22"} <= lenient
+
+
+def test_a_verifier_rebuilding_the_task_image_gets_the_task_build_clock(tmp_path):
+    """skillsbench latex-formula-extraction: its 1,200 s environment rebuilt under the
+    verifier's 600 s default and timed out. A verifier built FROM the task image starts
+    on a builder with none of the agent phase's images, so it gets at least the task's
+    clock, the bound Harbor already puts on a separate verifier's start."""
+    from ge_core.harbor.source_environment import source_build_clock
+
+    root = source_task(tmp_path)
+    text = (root / "task.toml").read_text().replace(
+        '[environment]\ndocker_image = "task-base:1"\n',
+        '[environment]\ndocker_image = "task-base:1"\nbuild_timeout_sec = 1200.0\n',
+    )
+    (root / "task.toml").write_text(text)
+    sources = inspect_image_sources(root)
+    assert source_build_clock(root, "tests", sources, 600.0) == 1200.0
+    # a longer verifier clock of its own stands, and the task build keeps its own
+    assert source_build_clock(root, "tests", sources, 1800.0) == 1800.0
+    assert source_build_clock(root, "environment", sources, 1200.0) == 1200.0
+
+
+def test_a_verifier_on_its_own_base_keeps_its_own_clock(tmp_path):
+    from ge_core.harbor.source_environment import source_build_clock
+
+    root = source_task(tmp_path)
+    (root / "tests/Dockerfile").write_text("FROM alpine:3.22\nRUN echo tests\n")
+    sources = inspect_image_sources(root)
+    assert "environment/main" not in [r.key for r in sources.ordered("tests")]
+    assert source_build_clock(root, "tests", sources, 600.0) == 600.0
