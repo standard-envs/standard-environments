@@ -970,7 +970,8 @@ It keeps the **Show all graded runs** control beside the task table while the
 run launcher is open, so selecting tasks does not hide the bulk result view.
 The launcher mounts on the first task selection and then stays mounted, hidden
 while no task is selected, so unselecting every task keeps its harness, credential
-and model picks (keyed by benchmark and user).
+and model picks (keyed by benchmark and user). Since 2026-11-11 a reload in the same
+browser tab reopens those picks too (`web/src/lib/launch-draft.ts`).
 All expanded tasks on the visible page share one bounded `POST /runs/by-tasks`
 read and refresh, whether opened individually or through Show all. An expanded
 visible task remains in the batch if its graded count drops to zero. The server
