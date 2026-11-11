@@ -1,0 +1,130 @@
+---
+type: architecture
+title: "Network topology"
+description: "Which machines sit in which private network, what each accepts and reaches, and why batch VMs take a public address."
+resource: "infra/gcpbatch/main.tf"
+tags:
+  - architecture
+  - network
+  - infrastructure
+  - cost
+timestamp: "2026-11-11T18:30:00Z"
+status: draft
+sources:
+  - resource: "infra/gcpbatch/main.tf"
+  - resource: "infra/gcpbatch/README.md"
+  - resource: "infra/control-plane/dev/network_app.tf"
+  - resource: "infra/control-plane/dev/temporal.tf"
+  - resource: "infra/control-plane/dev/zero.tf"
+  - resource: "infra/control-plane/dev/main_vm.tf"
+  - resource: "infra/control-plane/modules/cloud-sql/main.tf"
+related:
+  - "okf/architectures/gcp-control-plane.md"
+  - "okf/architectures/two-vm-gcp-batch.md"
+  - "okf/architectures/source-build-network.md"
+  - "okf/architectures/platform-gateway.md"
+  - "okf/runbooks/main-vm.md"
+depends_on: []
+implements: []
+supersedes: []
+---
+
+# Network topology
+
+Every machine dials out and almost nothing accepts a connection. This note is the one
+place that says, for each piece, which private network it sits in, what may reach it and
+what it reaches. It was read from the live project on 2026-11-11 with `gcloud`; the
+Terraform named in `sources` declares the same things. The picture is section 6 of the
+[platform architecture diagram](../diagrams/ge-okf-architecture.png), and the short
+version is the "What can reach what" table in the [system design page](../diagrams/system-design.html).
+
+## The three private networks
+
+| Network | Range | Holds |
+| --- | --- | --- |
+| `ge-dev-app` | `10.123.0.0/24`, us-east1 | The main VM (`10.123.0.2`), the Zero VM (`10.123.0.3`), and Cloud SQL's private address (`10.124.0.3`, on the service-peering range `10.124.0.0/20`) |
+| `ge-dev-temporal` | `10.122.0.0/28`, us-east1 | The Temporal VM (`10.122.0.2`). Peered with `ge-dev-app` in both directions |
+| `ge-batch-vpc` | `10.121.0.0/16`, one `/20` subnet in each of nine US regions | Batch VMs, one or two per trial, for the life of one trial phase |
+
+Private Google Access is on in every subnet, so GCS, Artifact Registry, Pub/Sub and KMS
+are reached without leaving Google's network. Those services decide access by the
+caller's service account, never by where the call came from.
+
+A fourth network, Google's stock `default`, still exists with its stock rules that allow
+SSH and RDP from anywhere. No machine is attached to it.
+
+## What each piece accepts and reaches
+
+| Piece | Address | Accepts | Reaches out to |
+| --- | --- | --- | --- |
+| Main VM `ge-dev-main` | Private, plus the reserved public address `34.74.189.73` for outbound calls | SSH from Google IAP (`35.235.240.0/20`). Web traffic arrives down the Cloudflare tunnel `ge-main`, which the VM opens outward | Cloud SQL by private address, Temporal on 7233, Zero on 4848, Google's APIs, the gateway |
+| Temporal VM `ge-dev-temporal` | Private, plus a public address for outbound | Port 7233 from `10.123.0.0/24` with a client certificate; IAP for SSH and its admin page; an explicit rule denies every other inbound packet | Cloud SQL |
+| Zero VM `ge-dev-zero` | Private, plus a public address for outbound | Port 4848 from machines tagged `ge-dev-main`; SSH from IAP. The tunnel sends only `/sync/*` on to it | Cloud SQL |
+| Cloud SQL `ge-dev-pg` | Private `10.124.0.3`; a public address is also on | The app dials the private address with IAM login. The public address has no authorized network, so it answers only connections made through Google's connector with a valid identity; it stays on for developer laptops | Nothing |
+| Batch VMs | A temporary public address each | Nothing: `ge-batch-deny-ingress` denies all inbound | Anything: `ge-batch-allow-egress`. In practice the gateway's runtime facade, model providers, package and image hosts, GCS and Artifact Registry |
+| Gateway runtime facade `ge-litellm-poc-runtime` | Public Cloud Run URL | Any caller, but only inference routes, and each call needs that job's own key | Model providers |
+| Gateway control service `ge-litellm-poc` | Public Cloud Run URL | Only calls signed by our service account (Cloud Run IAM) | Its key store, `ge-litellm-poc-pg`, a separate small Cloud SQL instance with a public address and no authorized network |
+| Cloud Run jobs (`ge-plugin-run`, `ge-billing`, the gateway syncs) | None | Nothing: they are started, run and exit | Cloud SQL, GCS, the gateway |
+
+The control plane never connects to a batch VM. It launches and watches a job through
+Google's Batch API, and the VM ships each phase's files to GCS
+([lane contract](lane-contract.md)).
+
+## Firewall rules, as deployed
+
+```
+# ge-batch-vpc
+ge-batch-deny-ingress          IN   0.0.0.0/0        deny all
+ge-batch-allow-egress          OUT  0.0.0.0/0        allow all
+
+# ge-dev-app
+ge-dev-app-iap-ssh             IN   35.235.240.0/20  tcp:22    -> ge-dev-main
+ge-dev-zero-iap-ssh            IN   35.235.240.0/20  tcp:22    -> ge-dev-zero
+ge-dev-zero-from-main          IN   tag ge-dev-main  tcp:4848  -> ge-dev-zero
+
+# ge-dev-temporal
+ge-dev-temporal-allow-clients  IN   10.123.0.0/24    tcp:7233
+ge-dev-temporal-allow-iap      IN   35.235.240.0/20  tcp:22,7233,8080
+ge-dev-temporal-deny-ingress   IN   0.0.0.0/0        deny all
+```
+
+Google drops any inbound packet that no rule allows, so `ge-dev-app`, which has no deny
+rule of its own, is as closed to the internet as the other two. Outbound is open on all
+three. A public address on a VM is therefore its way out and not a way in.
+
+## Why batch VMs take a public address
+
+Until 2026-11-10 batch VMs had no public address and left through Cloud NAT, one gateway
+per region. NAT bills $0.045 for every GiB in either direction. A Codex trial pulls 0.75
+to 1.5 GiB of model responses (measured on 22 VMs, 2026-11-10), on top of images and
+packages. Data coming in to a VM that has its own address is not billed, and the address
+itself costs under a cent an hour.
+
+`GE_GCPBATCH__EXTERNAL_IP=true` in the hosted deployment gives each VM a temporary public
+address, drawn from the region's `IN_USE_ADDRESSES` quota, which placement reads like the
+CPU and disk rows. The nine NAT gateways stay declared for the case where the setting is
+off, and bill nothing while no VM uses them. The settings and the NAT port history are in
+[`infra/gcpbatch/README.md`](../../infra/gcpbatch/README.md).
+
+Batch VMs are also Spot (`GE_GCPBATCH__PROVISIONING_MODEL=SPOT`): Google may take one back
+at any time, and a phase that loses its VM is re-run from scratch, up to twice.
+
+## What was measured and parked on 2026-11-11
+
+A pull-through package cache (Artifact Registry remote repositories for PyPI and npm)
+was probed and not built. From a VM on `ge-batch-subnet` with its own public address, a
+warm cache was not faster than the public servers for the Claude Code and Codex npm
+installs or a pip download, and a cold pull was about twice as slow. A private cache
+answers 401 to a client with no Google credentials, which a task container never has.
+Production job records showed nine package failures in 30 days, all apt during agent
+setup between Oct 28 and Nov 1, when VMs still shared NAT addresses. Agent setup is a
+median of 4 to 27 seconds across 3,657 trials. The plan and probe record are in the
+principal's notes repository under `plans/2026-11-11-package-cache-plan.md`.
+
+## Not verified
+
+- Whether the idle NAT gateways bill nothing in practice. The README says so; the bill
+  for 2026-11-11 was not yet available when this was written.
+- The Cloudflare side of the tunnel (its routes and access policy) was not read; only
+  the VM side was.
+- The `default` network's rules were listed but nothing was changed.

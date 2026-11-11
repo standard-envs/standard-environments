@@ -372,7 +372,7 @@ footer { font-size: 13px; color: var(--muted); border-top: 1px solid var(--line)
             <tr><td>Web, API, workers</td><td>One Google Cloud VM behind a Cloudflare tunnel, released when a merge changes something deployable</td></tr>
             <tr><td>Temporal</td><td>Its own VM; workflow history in Cloud SQL</td></tr>
             <tr><td>Zero</td><td>Its own VM, replicating from Cloud SQL</td></tr>
-            <tr><td>Trials</td><td>GCP Batch: two fresh VMs each, or one when graded in place</td></tr>
+            <tr><td>Trials</td><td>GCP Batch on Spot VMs: two fresh VMs each, or one when graded in place</td></tr>
             <tr><td>Plugins</td><td>Cloud Run jobs</td></tr>
             <tr><td>Model gateway</td><td>Cloud Run, with its own Cloud SQL key store and a catalog-sync job every 6 hours</td></tr>
             <tr><td>Job events</td><td>Pub/Sub topics <code>ge-batch-events</code> and <code>ge-run-events</code>, read by the worker</td></tr>
@@ -399,8 +399,31 @@ footer { font-size: 13px; color: var(--muted); border-top: 1px solid var(--line)
     </section>
   </div>
 
+  <section aria-labelledby="net-h">
+    <div class="prose">
+      <h2 id="net-h">What can reach what</h2>
+      <p class="muted">Every machine dials out and almost nothing accepts a connection. Three private networks hold the machines; Google's own services sit outside them and check who is calling, not where the call came from. Read live on 11 November 2026.</p>
+    </div>
+    <div class="tablebox">
+      <table>
+        <thead><tr><th>Piece</th><th>Address</th><th>Accepts from the internet</th><th>Reaches out to</th></tr></thead>
+        <tbody>
+          <tr><td>Main VM</td><td>Private, plus one reserved public address for outbound calls</td><td>Nothing. Browsers arrive down a Cloudflare tunnel the VM opened; SSH only through Google's identity proxy</td><td>Cloud SQL, Temporal, Zero, Google's APIs, the gateway</td></tr>
+          <tr><td>Temporal VM</td><td>Private, in its own network peered with the main one</td><td>Nothing. Port 7233 from the main network only, with a client certificate</td><td>Cloud SQL</td></tr>
+          <tr><td>Zero VM</td><td>Private</td><td>Nothing. Port 4848 from the main VM only</td><td>Cloud SQL</td></tr>
+          <tr><td>Cloud SQL</td><td>Private address inside the main network</td><td>Nothing: a public address is still switched on, with no network authorized on it</td><td>Nothing</td></tr>
+          <tr><td>Trial VMs</td><td>A temporary public address each, for the life of one trial phase</td><td>Nothing: every inbound packet is denied</td><td>Anything: the gateway, model providers, package and image hosts, the content store</td></tr>
+          <tr><td>Model gateway, runtime side</td><td>Public</td><td>Inference calls that carry that job's own key</td><td>Model providers</td></tr>
+          <tr><td>Model gateway, control side</td><td>Public URL</td><td>Only calls signed by our service account</td><td>Its own key store</td></tr>
+          <tr><td>Plugin and billing jobs</td><td>None</td><td>Nothing: they are started, run and exit</td><td>Cloud SQL, the content store, the gateway</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="muted" style="font-size:13.5px;margin-top:10px">Why trial VMs take a public address: data coming in to a VM is free, while Cloud NAT billed every gibibyte in both directions. A trial pulls images, packages and up to 1.5 GiB of model responses, so since 10 November 2026 each VM goes straight out. The NAT gateways remain declared and idle. The full picture, with addresses and firewall rules, is section 6 of the platform architecture diagram and the network topology note.</p>
+  </section>
+
   <footer>
-    Drawn on 2 November 2026 from the general-environments repository at commit <code>8151d33</code>: the Terraform under <code>infra/</code>, <code>infra/main-vm/compose.yaml</code>, the lane registry in <code>ge_core/lanes.py</code>, the harness registry in <code>ge_core/harbor/provider_support.py</code>, and the architecture notes in <code>okf/</code>.
+    Drawn on 2 November 2026 from the general-environments repository at commit <code>8151d33</code>; the network section was added on 11 November 2026 from a live read of the project: the Terraform under <code>infra/</code>, <code>infra/main-vm/compose.yaml</code>, the lane registry in <code>ge_core/lanes.py</code>, the harness registry in <code>ge_core/harbor/provider_support.py</code>, and the architecture notes in <code>okf/</code>.
   </footer>
 </div>
 </body>
