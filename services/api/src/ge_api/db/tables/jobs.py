@@ -527,6 +527,10 @@ class JobSubmission(Base):
     #: When the owning workflow must next look at this row; a trigger sets it when
     #: another writer changes a column `phase_of` reads (migration 20261030_look_at).
     look_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    #: When a Batch event last set `look_at` on this row. The wake path clears `look_at`
+    #: but never this, so a reconcile can tell a change whose event arrived from a
+    #: change no event reported (migration 20261111_event_seen_at).
+    event_seen_at: Mapped[datetime | None] = mapped_column(Timestamp)
     #: The owning workflow's own next due time (a backoff or retry); only it writes it.
     due_at: Mapped[datetime | None] = mapped_column(Timestamp)
     #: Running but holding no provider job: since when it waits for capacity. The

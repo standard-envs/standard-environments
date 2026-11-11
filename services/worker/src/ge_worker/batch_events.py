@@ -187,12 +187,15 @@ class Route:
     columns: tuple[tuple[WakeTable, Any, tuple[Any, ...]], ...]
     announce: Callable[[Any], str] | None = None
     skips_are_normal: bool = False
+    #: A column the same commit also sets to now, and no wake ever clears.
+    seen: Any = None
 
 
 BATCH_EVENTS = Route(
     "batch",
     batch_job_row,
     ((JOBS, JobSubmission.job_id, (JobSubmission.status.in_(_LIVE_JOB),)),),
+    seen=JobSubmission.event_seen_at,
 )
 RUN_EVENTS = Route(
     "run",
@@ -297,11 +300,14 @@ class EventConsumer:
                         )
                     )
             for table, column, live in route.columns:
+                values: dict[Any, Any] = {"look_at": sa.func.now()}
+                if route.seen is not None:
+                    values[route.seen] = sa.func.now()
                 ids = list(
                     await session.scalars(
                         sa.update(table.model)
                         .where(*table.owned(self._deployment), *live, column.in_(names))
-                        .values(look_at=sa.func.now())
+                        .values(values)
                         .returning(table.keys[0])
                     )
                 )

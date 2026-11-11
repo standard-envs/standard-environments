@@ -287,3 +287,32 @@ async def test_the_reconcile_looks_at_each_running_creation_row_once(
     service._services.kind_runners = {GENERATION_KIND: object()}
     assert creation.job_id not in await service.mark_batch_looks(settled=False)
     assert creation.job_id in await service.mark_batch_looks(settled=True)
+
+
+async def test_an_event_delivered_and_cleared_by_the_wake_logs_no_miss_on_reconcile(
+    session: AsyncSession, batch: SimpleNamespace, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The consumer commits the event (`look_at` and `event_seen_at`) and the wake
+    clears `look_at`; the reconcile that follows must not call the change missed."""
+    now = datetime.now(UTC)
+    await session.execute(
+        sa.update(JobSubmission)
+        .where(JobSubmission.job_id == batch.old)
+        .values(look_at=None, event_seen_at=now - timedelta(minutes=9))
+    )
+    service = _service(session, {"gcpbatch": batch.runner})
+    with caplog.at_level(logging.WARNING, logger="ge_worker.service"):
+        due = await service.mark_batch_looks(settled=True)
+    assert batch.old in due
+    assert not [r for r in caplog.records if "batch event missed" in r.msg]
+
+
+async def test_a_change_with_no_event_past_delivery_logs_as_missed_once(
+    session: AsyncSession, batch: SimpleNamespace, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A change that no event reported, past event delivery, logs once in the pass."""
+    service = _service(session, {"gcpbatch": batch.runner})
+    with caplog.at_level(logging.WARNING, logger="ge_worker.service"):
+        await service.mark_batch_looks(settled=True)
+    missed = [r.getMessage() for r in caplog.records if "batch event missed" in r.msg]
+    assert len(missed) == 1 and str(batch.old) in missed[0]

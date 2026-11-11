@@ -6087,6 +6087,7 @@ class JobService:
                         JobSubmission.job_id,
                         JobSubmission.external_ref,
                         JobSubmission.look_at,
+                        JobSubmission.event_seen_at,
                     ).where(
                         JobSubmission.deployment == self.deployment,
                         JobSubmission.environment == RunnerEnvironment.GCPBATCH.value,
@@ -6103,7 +6104,7 @@ class JobService:
         previous = now - timedelta(seconds=self._settings.reconcile_interval_seconds)
         subscription = self._settings.batch_events_subscription
         due: list[UUID] = []
-        for job_id, external_ref, look_at in rows:
+        for job_id, external_ref, look_at, seen_at in rows:
             try:
                 look = batch_look(external_ref, views, settled=settled)
             except Exception as exc:  # noqa: BLE001 -- one bad handle, not the pass
@@ -6114,7 +6115,10 @@ class JobService:
             at = look.changed_at
             if look.missing and at is not None and at > previous:
                 continue  # created since the last pass: the list may lag it
-            unseen = settled and not look.missing and look_at is None
+            # No look pending, and no event recorded since this change: the wake clears
+            # `look_at`, so only `event_seen_at` says an event already arrived.
+            no_event = seen_at is None or (at is not None and seen_at < at)
+            unseen = settled and not look.missing and look_at is None and no_event
             if unseen and self._event_lost(at, now, subscription):
                 logger.warning("batch event missed: job %s changed at %s", job_id, at)
             due.append(job_id)
