@@ -440,9 +440,10 @@ def test_setup_time_limits_leave_a_run_comparable_and_task_time_does_not() -> No
     assert _old_agy(task) is None
 
 
-@pytest.mark.parametrize("stored", ["****", "abcd****xyz", "${AGY_AUTH_JSON}"])
+@pytest.mark.parametrize("stored", ["****", "abcd****xyz", "${AGY_AUTH_JSON}", ""])
 def test_a_grader_secret_harbor_masked_is_redacted(stored: str) -> None:
-    """Harbor's `redact_sensitive_value` shapes hide a secret; a full value does not."""
+    """Harbor's `redact_sensitive_value` shapes hide a secret, and 0.25 stores the
+    blank that 0.24 wrote as `****` as it is; a full value does not."""
     payload = _payload("antigravity_google_prefix")
     payload["config"]["verifier"]["env"]["AGY_AUTH_JSON"] = stored
     leaked = deepcopy(payload)

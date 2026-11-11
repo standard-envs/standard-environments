@@ -1765,7 +1765,7 @@ def test_a_run_named_before_harbor_0_25_keeps_its_model_identity(
     harness: str, kwargs: dict
 ) -> None:
     """Harbor 0.24 dropped one segment for these two, so their gateway runs carry
-    `openai/` twice, as three production aider trials do (2026-10-28)."""
+    `openai/` twice, as three production aider trials do."""
     model = "openrouter/anthropic/claude-haiku-5.5"
     identity = evaluation_config_module._model_identity
 
