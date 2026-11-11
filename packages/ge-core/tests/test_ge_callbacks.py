@@ -551,6 +551,35 @@ def test_the_hook_marks_every_upstream_as_the_one_cache_rule_does(
         ), (provider, model)
 
 
+def test_the_hooks_rules_file_is_generated_from_the_registry() -> None:
+    """The file beside the hook states nothing itself: it is what
+    `scripts/gateway_cache_rules.py` writes from the upstream registry."""
+    from ge_core.models.provider_upstreams import gateway_cache_rules
+
+    written = ROOT / "infra" / "litellm" / "callbacks" / "ge_cache_rules.json"
+
+    assert json.loads(written.read_text(encoding="utf-8")) == gateway_cache_rules(), (
+        "run: uv run python scripts/gateway_cache_rules.py"
+    )
+    assert gateway_cache_rules() == _callbacks().CACHE_RULES
+
+
+def test_the_gateway_mounts_every_file_beside_the_hook() -> None:
+    """The hook reads its rules file at import, so a file in `callbacks/` that
+    Terraform does not mount would stop the gateway revision from starting."""
+    terraform = (ROOT / "infra" / "litellm" / "gcp" / "main.tf").read_text()
+    beside = sorted(
+        path.name
+        for path in (ROOT / "infra" / "litellm" / "callbacks").iterdir()
+        if path.is_file()
+    )
+
+    assert beside
+    for name in beside:
+        assert f'../callbacks/{name}")' in terraform, name
+        assert f'path    = "{name}"' in terraform, name
+
+
 def test_the_hooks_table_is_keyed_by_what_a_held_key_carries() -> None:
     """A saved key's credential holds its upstream's `api_base`, which no two upstream
     rows share, and the table has no row for an origin that is not an upstream's."""

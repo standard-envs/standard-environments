@@ -2,10 +2,12 @@
 
 import copy
 import hashlib
+import json
 import logging
 import os
 import re
 from fnmatch import fnmatchcase
+from pathlib import Path
 
 import httpx
 import litellm
@@ -36,23 +38,12 @@ REWRITTEN_FIELDS = ("model", *_OWN_REASONING_FIELDS, "output_config", INJECTION_
 #: Call types whose request LiteLLM marks from injection points; on any other, the
 #: field reached the provider as sent (embeddings, wire check 2026-11-11).
 MARKED_CALL_TYPES = frozenset({"acompletion", "anthropic_messages", "aresponses"})
-_SYSTEM_POINT = {"location": "message", "role": "system"}
-_LAST_POINT = {"location": "message", "index": -1}
 #: ge-core's cache marker rule per provider API origin, the `api_base` a saved key's
-#: credential holds; this module has no ge-core, so a test pins every row to it.
-# Review 2026-11-11: no vendor signal here, as an own-key login passes none; the live
-# CheaperInference catalog (577 rows) had no model marked only by its vendor.
-CACHE_RULES: dict[str, dict] = {
-    "https://api.anthropic.com": {"models": ("claude-*",)},
-    "https://api.cheaperinference.com/v1": {
-        "models": ("claude-*", "qwen3.5-flash", "qwen3.7-flash"),
-    },
-    "https://openrouter.ai/api/v1": {
-        "models": ("anthropic/*",),
-        "price_rows": "openrouter/",
-        "points": (("google/*", (_SYSTEM_POINT,)),),
-    },
-}
+#: credential holds; `scripts/gateway_cache_rules.py` writes the file from the registry.
+# No catalog vendor reaches this hook, as an own-key login passes none.
+CACHE_RULES: dict[str, dict] = json.loads(
+    Path(__file__).with_name("ge_cache_rules.json").read_text(encoding="utf-8")
+)
 #: Where on `proxy_server_request` they are kept; LiteLLM sends it to no provider.
 CLIENT_FIELDS = "ge_client_fields"
 
@@ -172,8 +163,8 @@ def cache_points(rule: dict | None, model: str) -> list[dict] | None:
     for a task on the same model; None for a model it leaves unmarked."""
     if rule is None:
         return None
-    marked = any(fnmatchcase(model, glob) for glob in rule.get("models", ()))
-    prefix = rule.get("price_rows")
+    marked = any(fnmatchcase(model, glob) for glob in rule["models"])
+    prefix = rule["price_rows"]
     if not marked and prefix:
         # Review 2026-11-11: LiteLLM adds a row to its router and to this cost map in
         # one call, so a row missing here is not served either; the model then goes
@@ -182,10 +173,10 @@ def cache_points(rule: dict | None, model: str) -> list[dict] | None:
         marked = row.get("cache_creation_input_token_cost") is not None
     if not marked:
         return None
-    for glob, points in rule.get("points", ()):
+    for glob, points in rule["points"]:
         if fnmatchcase(model, glob):
             return [dict(point) for point in points]
-    return [dict(_SYSTEM_POINT), dict(_LAST_POINT)]
+    return [dict(point) for point in rule["default"]]
 
 
 async def _serve_from_saved_key(

@@ -815,10 +815,11 @@ is one 1800-second pass; that bound is not a measured catalog time.
 An SE key's call is the fifth caller (2026-11-11). It is served by a keyless
 `ge-sk-<litellm provider>/*` catch-all, and one catch-all serves two upstreams
 (`ge-sk-openai` is OpenAI and CheaperInference), so the entry cannot hold the points.
-The hook (`ge_callbacks.py`) keeps the rule in `CACHE_RULES`, one row per provider API
-origin, and finds a call's row by the `api_base` its saved key's credential holds. A
-row names the marker globs, the per-family points and `price_rows`, the prefix of the
-gateway's own rows when the upstream marks on a write price (`openrouter/`).
+The hook (`ge_callbacks.py`) reads the rule from `ge_cache_rules.json` beside it into
+`CACHE_RULES`, one row per provider API origin, and finds a call's row by the
+`api_base` its saved key's credential holds. A row names the marker globs, the
+per-family points, the default points and `price_rows`, the prefix of the gateway's
+own rows when the upstream marks on a write price (`openrouter/`).
 `cache_points` reads the row for the call's model, and the hook sets
 `cache_control_injection_points` on the call unless the client named its own. It
 takes a write price from `litellm.model_cost["<price_rows><model>"]`, where LiteLLM
@@ -828,12 +829,18 @@ model marked only by its vendor. LiteLLM may also inherit a cache-write price fr
 bundled map for a row the catalog priced without one, which the catalog sync does not
 see.
 
-The hook runs in LiteLLM's image, which has no ge-core, so the table is a copy.
-`test_the_hook_marks_every_upstream_as_the_one_cache_rule_does` compares
-`cache_points` with `cache_control_points` for every `ProviderUpstream` row, every
-glob the row names and both price states, so a rule changed in ge-core fails that test
-until the hook's row matches. Nothing is stored per key: every held key, old or new,
-gets the hook's rule from the call after the hook is deployed.
+The hook runs in LiteLLM's image, which has no ge-core, so the rules reach it as a
+file. `scripts/gateway_cache_rules.py` writes `ge_cache_rules.json` from
+`gateway_cache_rules()`, which is every `ProviderUpstream` row's `cache_marker_rule()`
+by its `api_base`. Terraform mounts the file in `/callbacks` as a third version of the
+`callbacks` secret. After a row's cache marker fields change, run the script;
+`test_the_hooks_rules_file_is_generated_from_the_registry` fails until the file
+matches, and `test_the_gateway_mounts_every_file_beside_the_hook` fails for a file in
+`callbacks/` that Terraform does not mount. The hook's own matching is compared with
+`cache_control_points` for every row, every glob the row names and both price states
+(`test_the_hook_marks_every_upstream_as_the_one_cache_rule_does`). Nothing is stored
+per key: every held key, old or new, gets the rule from the call after the hook is
+deployed.
 
 A wire check on 2026-11-11 ran LiteLLM 1.100.4 with this hook against a local
 server that recorded each provider request, and counted the markers that arrived for
