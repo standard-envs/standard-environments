@@ -15,7 +15,7 @@ from pathlib import Path
 
 from ge_core.run_plugins import ClaudePluginPin, load_plugins, plugins_root
 
-#: Where the plugin-run image keeps each fetched plugin (`images/plugin-run/Dockerfile`).
+#: Where the plugin-run image keeps each fetched plugin (images/plugin-run/Dockerfile).
 CLAUDE_PLUGINS_DIR = Path("/opt/ge/claude-plugins")
 
 
