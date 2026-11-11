@@ -1143,6 +1143,14 @@ _RETAINED_SYSTEM_FAILURES: dict[tuple[str, str], SystemErrorKind] = {
     if row.automatic
 }
 
+#: Registry reasons whose automatic retry may replace a one-slot run's kept trial.
+_AFTER_TRIAL_FAILURES: tuple[tuple[str, str], ...] = tuple(
+    (reason, stage)
+    for reason, row in RETRY_POLICY_REGISTRY.items()
+    for stage in row.stages
+    if row.automatic and row.after_trial
+)
+
 
 def _retained_retry_classification(source: JobSubmission) -> RetryClassification:
     if (
@@ -2685,9 +2693,27 @@ async def schedule_automatic_run_group_retries(
     exhausted = 0
     refused = 0
     settled: list[UUID] = []
+    # A packed job's kept trial may be another slot's success; a one-slot job's is the
+    # failed attempt, which a reason whose row allows it still replaces.
+    after_trial = sa.and_(
+        sa.tuple_(JobSubmission.failure_reason, JobSubmission.failure_stage).in_(
+            _AFTER_TRIAL_FAILURES
+        ),
+        sa.select(sa.func.count())
+        .select_from(RunGroupAttemptExecution)
+        .where(RunGroupAttemptExecution.job_id == JobSubmission.job_id)
+        .scalar_subquery()
+        == 1,
+    )
     retained_trial_jobs = set(
         await session.scalars(
-            sa.select(Trial.job_id).where(Trial.job_id.in_(source_job_ids)).distinct()
+            sa.select(Trial.job_id)
+            .join(JobSubmission, JobSubmission.job_id == Trial.job_id)
+            .where(
+                Trial.job_id.in_(source_job_ids),
+                sa.not_(sa.func.coalesce(after_trial, sa.false())),
+            )
+            .distinct()
         )
     )
     rows_by_source: dict[UUID, list[AutomaticRetryCandidate]] = {}

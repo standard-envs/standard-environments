@@ -633,6 +633,13 @@ def test_a_provider_outage_in_the_agent_run_is_an_automatic_5xx_retry() -> None:
     assert row.automatic is True
 
 
+def test_only_a_provider_outage_retries_past_a_kept_trial() -> None:
+    """A rerun clears a provider outage; quotas, sign-ins and the rest stay manual."""
+    assert {
+        reason for reason, row in RETRY_POLICY_REGISTRY.items() if row.after_trial
+    } == {"provider_unavailable"}
+
+
 def test_retry_policy_row_is_stage_scoped() -> None:
     """182: rate_limit is registered for the agent stage only."""
     assert retry_policy_row("rate_limit", "agent") is not None

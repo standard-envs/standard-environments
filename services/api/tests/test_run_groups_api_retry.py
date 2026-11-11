@@ -714,11 +714,14 @@ async def test_automatic_retry_ignores_model_execution_failure(
     assert execution.automatic_retry_decision is None
 
 
+@pytest.mark.parametrize("reason", ["runner_transport", "provider_unavailable"])
 async def test_automatic_retry_refuses_a_source_with_retained_trials(
-    client, session, users
+    client, session, users, reason
 ) -> None:
+    """A packed run's kept trial may be another slot's success, so even a reason
+    whose row allows a kept trial is refused here."""
     dataset_id, tasks = await _benchmark(session, count=1)
-    request = _request(dataset_id, tasks, key="automatic-retry-retained-trial")
+    request = _request(dataset_id, tasks, key=f"automatic-retry-retained-{reason}")
     run = request["run"]
     assert isinstance(run, dict)
     run["n_attempts"] = 2
@@ -732,7 +735,7 @@ async def test_automatic_retry_refuses_a_source_with_retained_trials(
     assert source is not None
     source.status = RunStatus.FAILED
     source.failure_stage = "agent"
-    source.failure_reason = "runner_transport"
+    source.failure_reason = reason
     source.failure_retryable = True
     session.add(Job(job_id=source_id, harbor_payload={}))
     session.add(
@@ -771,6 +774,74 @@ async def test_automatic_retry_refuses_a_source_with_retained_trials(
         )
         == 0
     )
+
+
+@pytest.mark.parametrize(
+    ("reason", "outcome"),
+    [("provider_unavailable", (1, 1, 0)), ("runner_transport", (1, 0, 1))],
+)
+async def test_a_provider_outage_replaces_a_one_slot_run_that_kept_its_trial(
+    client, session, users, reason, outcome
+) -> None:
+    """xAI's 525 (2026-11-09) ended runs that had kept a trial; a provider outage
+    still retries, while a reason whose row does not allow it is refused."""
+    dataset_id, tasks = await _benchmark(session, count=1)
+    request = _request_with_retry(
+        dataset_id,
+        tasks,
+        key=f"automatic-retry-kept-trial-{reason}",
+        max_retries=1,
+        spend_ceiling="1",
+    )
+    run = request["run"]
+    assert isinstance(run, dict)
+    run["n_attempts"] = 1
+    response = await client.post("/run-groups", json=request, headers=as_user(USER))
+    assert response.status_code == 202, response.text
+    source_id = UUID(response.json()["children"][0]["job_id"])
+    source = await session.get(JobSubmission, source_id)
+    assert source is not None
+    # As the worker writes a Batch agent record whose run Harbor ended on a 5xx.
+    source.status = RunStatus.FAILED
+    source.terminal_status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = reason
+    source.failure_retryable = True
+    session.add(Job(job_id=source_id, harbor_payload={}))
+    session.add(
+        Trial(
+            trial_id=uuid4(),
+            job_id=source_id,
+            trial_name="failed-on-provider-525",
+            task_id=tasks[0].task_id,
+            task_name=tasks[0].name,
+            task_digest=tasks[0].digest,
+            agent_name="nop",
+            submitted_by=USER,
+            credential_source=CredentialSource.UNKNOWN,
+            harbor_payload={
+                "exception_info": {
+                    "exception_type": "ApiOverloadedError",
+                    "exception_message": "API error (status 525 <none>)",
+                }
+            },
+        )
+    )
+    await session.flush()
+
+    result = await schedule_automatic_run_group_retries(
+        session, now=datetime.now(UTC), limit=10
+    )
+
+    assert (result.evaluated, result.created, result.refused) == outcome
+    execution = await session.scalar(
+        sa.select(RunGroupAttemptExecution).where(
+            RunGroupAttemptExecution.job_id == source_id
+        )
+    )
+    assert execution is not None
+    expected = "scheduled" if outcome[1] else "replacement_refused"
+    assert execution.automatic_retry_decision == expected
 
 
 async def test_automatic_retry_refuses_a_source_on_a_retired_lane(

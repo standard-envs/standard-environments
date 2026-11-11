@@ -54,3 +54,17 @@
   status: unknown
   method: "Dependency-only: git diff origin/main -- uv.lock: every changed line names harbor-patches. Searched each note for harbor, rewardkit and pin; none records the pinned revision. Bodies not otherwise re-read."
   details: "Attestation only (Harbor pin 72b84efc, 2026-11-10): uv.lock moves only the harbor and harbor-rewardkit git revisions."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/provider-errors-retry"
+  at: "2026-11-11T05:01:03Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Retry-policy registry section and its new kept-trial bullet against retry_policy.py (RetryPolicyRow.after_trial, the provider_unavailable row) and run_group_retries.py schedule_automatic_run_group_retries (_AFTER_TRIAL_FAILURES, the one-slot count, the refusal text). Searched the note for 'retained trial' and 'no retained trials'; no other passage states the guard. The rest of the note was not re-read."
+  details: "The automatic scheduler still refuses a source job that kept a trial, except a one-slot job whose registry row sets after_trial; only provider_unavailable does (principal, 2026-11-11)."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/provider-errors-retry"
+  at: "2026-11-11T05:01:04Z"
+  kind: reread
+  status: pass
+  method: "Re-read the failed-attempt (agent) row against attempt_outcome.py TRANSIENT_AGENT_EXCEPTIONS and retry_policy.py's provider_unavailable row. The rest of the note was not re-read."
+  details: "The agent row says a provider_unavailable one-slot run that kept its failed trial is still retried automatically (after_trial)."

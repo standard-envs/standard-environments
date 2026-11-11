@@ -909,6 +909,20 @@ is a model provider's 5xx, overload or dropped stream that ended the agent's run
 Harbor's transient API error types (`run-outcome-classification.md`). Rate limits stay out,
 since in production they were mostly quotas that reset hours later.
 
+- **A run that kept a trial is retried automatically only past a failure that clears by
+  itself.** `schedule_automatic_run_group_retries` refuses a source job that kept any
+  trial (`replacement_refused`, "automatic retry requires a source with no retained
+  trials"), because a packed job's kept trial may be another slot's success (388 of 6,422
+  GCP Batch jobs in Oct-Nov 2026 backed more than one slot). A row with `after_trial`
+  lifts that for a job that ever ran for one slot only, whose kept trial is the failed
+  attempt itself; only `provider_unavailable` carries it (principal, 2026-11-11: a failure
+  a rerun would repeat, such as a quota, spent credit or an expired sign-in, stays on the
+  Retry failed button for after it is fixed). xAI's 525 on 2026-11-09 ended four one-slot
+  runs that had each kept a trial, so without this they never retried. The kept trial stays
+  in the slot's lineage, and the replacement spends from the group's retry budget like any
+  automatic retry. This applies to every lane; on Docker no agent record is classified, so
+  no Docker run reaches `provider_unavailable` today.
+
 - **Terminalization narrows, never widens.** A runner reports
   `failure_retryable`; the worker's `_record_terminal_failure` ANDs that
   with the registry's decision for `(failure_reason, failure_stage)`, so an

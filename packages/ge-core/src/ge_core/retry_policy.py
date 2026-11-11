@@ -302,6 +302,9 @@ class RetryPolicyRow:
     kind: SystemErrorKind
     stages: frozenset[str]
     automatic: bool
+    #: The automatic retry may still replace a one-slot run that kept its failed
+    #: trial: for a failure that clears by itself, not one a rerun would repeat.
+    after_trial: bool = False
 
 
 #: 182 scope item 1 -- the single retry-policy registry API and worker both
@@ -316,7 +319,10 @@ RETRY_POLICY_REGISTRY: dict[str, RetryPolicyRow] = {
     ),
     # A provider 5xx or dropped stream that ended the agent's run (xAI 525, 2026-11-09).
     "provider_unavailable": RetryPolicyRow(
-        SystemErrorKind.TRANSIENT_PROVIDER_5XX, frozenset({"agent"}), automatic=True
+        SystemErrorKind.TRANSIENT_PROVIDER_5XX,
+        frozenset({"agent"}),
+        automatic=True,
+        after_trial=True,
     ),
     "runner_transport": RetryPolicyRow(
         SystemErrorKind.SANDBOX_STARTUP_LOSS, frozenset({"agent"}), automatic=True
