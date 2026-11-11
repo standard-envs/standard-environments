@@ -61,6 +61,14 @@ import {
 import { cn } from "@/lib/utils";
 
 import type { ModuleProps } from "../types";
+import {
+  BALANCE_PATTERN,
+  BALANCE_RULE,
+  BalanceField,
+  shortDay,
+  statedFrom,
+  today,
+} from "./balance-field";
 import type { CredentialVaultConfig } from "./manifest";
 
 type Props = ModuleProps<
@@ -408,6 +416,9 @@ function CredentialRow({
               {assignedTo.length > 0
                 ? `Reads spend for ${assignedTo.join(", ")}. Never runs a model.`
                 : "Reads billing only. Assign it to an API key in that key's Edit."}
+              {credential.statedBalance
+                ? ` Entered balance ${credential.statedBalance.amount} USD on ${shortDay(credential.statedBalance.on)}.`
+                : ""}
             </p>
           ) : credential.unusableReason ? (
             <p className="mt-1 font-mono text-[10.5px] text-warn">
@@ -536,6 +547,10 @@ function EditCredentialForm({
 }) {
   const [label, setLabel] = useState(credential.label);
   const [adminId, setAdminId] = useState(credential.adminCredentialId ?? "");
+  const [balance, setBalance] = useState({
+    amount: credential.statedBalance?.amount ?? "",
+    on: credential.statedBalance?.on ?? today(),
+  });
   const assignable =
     credential.kind === "api_key" &&
     (adminKeys.length > 0 || Boolean(credential.adminCredentialId));
@@ -587,6 +602,14 @@ function EditCredentialForm({
       setError(SHORT_SECRET);
       return;
     }
+    if (balance.amount.trim() && !BALANCE_PATTERN.test(balance.amount.trim())) {
+      setError(BALANCE_RULE);
+      return;
+    }
+    const stated = statedFrom(balance.amount, balance.on);
+    const balanceChanged =
+      stated?.amount !== credential.statedBalance?.amount ||
+      (stated !== null && stated.on !== credential.statedBalance?.on);
     const patch: CredentialPatch = {
       ...(label !== credential.label && trimmed !== credential.label
         ? { label: trimmed }
@@ -594,6 +617,9 @@ function EditCredentialForm({
       ...(secret ? { secret } : {}),
       ...(adminId !== (credential.adminCredentialId ?? "")
         ? { adminCredentialId: adminId || null }
+        : {}),
+      ...(credential.kind === "admin_key" && balanceChanged
+        ? { statedBalance: stated }
         : {}),
     };
     if (Object.keys(patch).length === 0) {
@@ -629,6 +655,16 @@ function EditCredentialForm({
         </EntityChip>
         <Chip>{KIND_LABEL[credential.kind]}</Chip>
       </div>
+
+      {credential.kind === "admin_key" ? (
+        <BalanceField
+          provider={providerLabel(credential.provider)}
+          amount={balance.amount}
+          on={balance.on}
+          fieldClass={FIELD}
+          onChange={(amount, on) => setBalance({ amount, on })}
+        />
+      ) : null}
 
       {assignable ? (
         <AdminKeyField
@@ -742,6 +778,7 @@ function AddCredentialForm({
   const [chosenKind, setChosenKind] = useState<CredentialKind | null>(null);
   // Null until picked: one admin key for the provider is then preselected.
   const [chosenAdmin, setChosenAdmin] = useState<string | null>(null);
+  const [balance, setBalance] = useState({ amount: "", on: today() });
 
   const selected =
     options.find((option) => option.provider === chosenProvider) ?? options[0];
@@ -827,6 +864,11 @@ function AddCredentialForm({
       setError(CREDENTIAL_NAME_RULE);
       return;
     }
+    const stated = kind === "admin_key" ? statedFrom(balance.amount, balance.on) : null;
+    if (stated && !BALANCE_PATTERN.test(stated.amount)) {
+      setError(BALANCE_RULE);
+      return;
+    }
     setBusy(true);
     setError(null);
     const submittedSecret = secret;
@@ -844,8 +886,10 @@ function AddCredentialForm({
         ...(label.trim() ? { label: label.trim() } : {}),
         secret: submittedSecret,
         ...(adminId ? { adminCredentialId: adminId } : {}),
+        ...(stated ? { statedBalance: stated } : {}),
       });
       setLabel("");
+      setBalance({ amount: "", on: today() });
     } catch (caught) {
       const message = caught instanceof Error ? caught.message : "Could not store it.";
       // Verbatim, minus any echo of what was just typed. The server's refusal
@@ -896,6 +940,18 @@ function AddCredentialForm({
           </select>
         </label>
       </div>
+
+      {kind === "admin_key" ? (
+        <div className="mt-2.5">
+          <BalanceField
+            provider={providerLabel(selected.provider)}
+            amount={balance.amount}
+            on={balance.on}
+            fieldClass={FIELD}
+            onChange={(amount, on) => setBalance({ amount, on })}
+          />
+        </div>
+      ) : null}
 
       {providerAdmins.length > 0 ? (
         <div className="mt-2.5">

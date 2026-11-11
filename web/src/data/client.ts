@@ -27,6 +27,7 @@ import type {
   CredentialKind,
   CredentialPatch,
   CredentialOption,
+  CredentialStatedBalance,
   CredentialUsage,
   CriteriaSet,
   EndpointCreated,
@@ -522,6 +523,8 @@ export const credentialWireSchema = z
     default_max_concurrency: z.number().int().positive().nullable().optional(),
     gateway_env: z.record(z.string(), z.string()).nullable().optional(),
     admin_credential_id: z.string().uuid().nullable().optional(),
+    stated_balance: z.string().nullable().optional(),
+    stated_balance_on: z.string().nullable().optional(),
     created_at: z.string().datetime({ offset: true }),
     last_used_at: z.string().datetime({ offset: true }).nullable(),
     expires_at: z.string().datetime({ offset: true }).nullable(),
@@ -1705,6 +1708,9 @@ export function credentialFromWire(
     ...(wire.admin_credential_id
       ? { adminCredentialId: wire.admin_credential_id }
       : {}),
+    ...(wire.stated_balance && wire.stated_balance_on
+      ? { statedBalance: { amount: wire.stated_balance, on: wire.stated_balance_on } }
+      : {}),
     createdAt: wire.created_at,
     ...(wire.last_used_at ? { lastUsedAt: wire.last_used_at } : {}),
     ...(wire.expires_at ? { expiresAt: wire.expires_at } : {}),
@@ -1785,16 +1791,16 @@ export async function addCredential(
   draft: CredentialDraft,
 ): Promise<Credential> {
   refuseShortSecret(draft.secret);
-  const { adminCredentialId, ...wire } = draft;
+  const { adminCredentialId, statedBalance, ...wire } = draft;
   return credentialResponse(
     await fetch(`${API_BASE_URL}/settings/credentials`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify(
-        adminCredentialId
-          ? { ...wire, admin_credential_id: adminCredentialId }
-          : wire,
-      ),
+      body: JSON.stringify({
+        ...wire,
+        ...(adminCredentialId ? { admin_credential_id: adminCredentialId } : {}),
+        ...(statedBalance ? statedBalanceWire(statedBalance) : {}),
+      }),
     }),
   );
 }
@@ -1813,21 +1819,31 @@ export async function updateCredential(
   patch: CredentialPatch,
 ): Promise<Credential> {
   if (patch.secret !== undefined) refuseShortSecret(patch.secret);
-  const { adminCredentialId, ...wire } = patch;
+  const { adminCredentialId, statedBalance, ...wire } = patch;
   return credentialResponse(
     await fetch(
       `${API_BASE_URL}/settings/credentials/${encodeURIComponent(credentialId)}`,
       {
         method: "PATCH",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify(
-          adminCredentialId === undefined
-            ? wire
-            : { ...wire, admin_credential_id: adminCredentialId },
-        ),
+        body: JSON.stringify({
+          ...wire,
+          ...(adminCredentialId === undefined
+            ? {}
+            : { admin_credential_id: adminCredentialId }),
+          ...(statedBalance === undefined ? {} : statedBalanceWire(statedBalance)),
+        }),
       },
     ),
   );
+}
+
+/** An entered balance as the API takes it; `null` sends both fields as null to clear. */
+function statedBalanceWire(stated: CredentialStatedBalance | null) {
+  return {
+    stated_balance: stated?.amount ?? null,
+    stated_balance_on: stated?.on ?? null,
+  };
 }
 
 export async function setDefaultCredential(

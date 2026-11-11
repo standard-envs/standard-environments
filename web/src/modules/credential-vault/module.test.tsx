@@ -1677,6 +1677,77 @@ describe("admin keys", () => {
     );
   });
 
+  it("names an admin key's entered balance on its row", () => {
+    renderVault(
+      [credential({ ...admin, statedBalance: { amount: "50", on: "2026-11-01" } })],
+      {},
+      {},
+      ADMIN_OPTIONS,
+    );
+
+    expect(screen.getByText(/Entered balance 50 USD on Nov 1\./)).toBeInTheDocument();
+  });
+
+  it("enters a balance on an admin key in Edit, and clears it", async () => {
+    const user = userEvent.setup();
+    const funded = credential({
+      ...admin,
+      id: "funded",
+      label: "oai_funded",
+      statedBalance: { amount: "20", on: "2026-10-30" },
+    });
+    const { update } = renderVault([admin, funded], { allowEdit: true }, {}, ADMIN_OPTIONS);
+
+    const [adminEdit] = screen.getAllByRole("button", { name: "Edit" });
+    await user.click(adminEdit);
+    await user.type(screen.getByLabelText("entered balance"), "50");
+    await user.clear(screen.getByLabelText("balance read on"));
+    await user.type(screen.getByLabelText("balance read on"), "2026-11-01");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(update).toHaveBeenLastCalledWith("admin", {
+      statedBalance: { amount: "50", on: "2026-11-01" },
+    });
+
+    const [, fundedEdit] = screen.getAllByRole("button", { name: "Edit" });
+    await user.click(fundedEdit);
+    expect(screen.getByLabelText("entered balance")).toHaveValue("20");
+    await user.clear(screen.getByLabelText("entered balance"));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(update).toHaveBeenLastCalledWith("funded", { statedBalance: null });
+  });
+
+  it("refuses a balance that is not a number before it travels", async () => {
+    const user = userEvent.setup();
+    const { update } = renderVault([admin], { allowEdit: true }, {}, ADMIN_OPTIONS);
+
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    await user.type(screen.getByLabelText("entered balance"), "fifty");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(update).not.toHaveBeenCalled();
+    expect(await screen.findByRole("alert")).toHaveTextContent("like 50 or 12.34");
+  });
+
+  it("offers the balance on a new admin key, not on an API key", async () => {
+    const user = userEvent.setup();
+    const { add } = renderVault([], {}, {}, ADMIN_OPTIONS);
+    await user.click(screen.getByRole("button", { name: "+ Add credential" }));
+
+    await user.selectOptions(screen.getByRole("combobox", { name: "kind" }), "API key");
+    expect(screen.queryByLabelText("entered balance")).not.toBeInTheDocument();
+    await user.selectOptions(screen.getByRole("combobox", { name: "kind" }), "Admin key");
+    await user.type(screen.getByLabelText("entered balance"), "12.5");
+    await user.type(screen.getByLabelText("credential secret"), "sk-admin-long-enough-key");
+    await user.click(screen.getByRole("button", { name: "Store credential" }));
+
+    expect(add).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: "admin_key",
+        statedBalance: { amount: "12.5", on: new Date().toLocaleDateString("en-CA") },
+      }),
+    );
+  });
+
   it("offers Admin key as a kind only where the server lists it", async () => {
     const user = userEvent.setup();
     renderVault([], {}, {}, ADMIN_OPTIONS);

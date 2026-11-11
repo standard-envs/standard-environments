@@ -27,6 +27,7 @@ from ge_core.credentials.oauth_refresh import (
 )
 from ge_core.credentials.usage import (
     USAGE_READERS,
+    StatedBalance,
     UsageBalance,
     UsageRead,
     UsageStatus,
@@ -126,6 +127,11 @@ async def check_credential_usage(
     every = list(await list_credentials(session, user_id=user_id, include_revoked=True))
     credentials = [credential for credential in every if credential.revoked_at is None]
     fingerprints = {c.credential_id: c.fingerprint for c in credentials}
+    stated = {
+        c.credential_id: StatedBalance(c.stated_balance, c.stated_balance_on)
+        for c in credentials
+        if c.stated_balance is not None and c.stated_balance_on is not None
+    }
     links = _admin_links(every)
     subjects = [
         (
@@ -230,7 +236,13 @@ async def check_credential_usage(
                     secret = loaded
                 assert secret is not None
                 try:
-                    read = await read_usage(provider, kind, secret, http=http)
+                    read = await read_usage(
+                        provider,
+                        kind,
+                        secret,
+                        http=http,
+                        stated=stated.get(credential_id),
+                    )
                 except Exception:
                     read = _unavailable("The provider did not answer.")
         return CredentialUsageReport(

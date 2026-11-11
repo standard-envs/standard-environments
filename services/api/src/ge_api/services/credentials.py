@@ -52,6 +52,7 @@ from ge_api.db.tables import (
     JobSubmission,
     ModelEndpoint,
     PluginRunGatewayRoute,
+    StoredCredentialUsage,
     UserCredential,
 )
 from ge_api.services.user_cli_models import drop_credential_listings
@@ -65,7 +66,11 @@ from ge_core.credentials.oauth_refresh import (
     RefreshedAuth,
     SubscriptionRefresh,
 )
-from ge_core.credentials.usage import ADMIN_KEY_PROVIDERS
+from ge_core.credentials.usage import (
+    ADMIN_KEY_PROVIDERS,
+    SPEND_SINCE_READERS,
+    StatedBalance,
+)
 from ge_core.harbor.provider_support import credentialless_harnesses
 from ge_core.models.compute_providers import compute_credential_kinds
 from ge_core.models.credential import (
@@ -1442,6 +1447,7 @@ async def register_credential(
     default_name: str | None = None,
     expires_at: datetime | None = None,
     admin_credential_id: UUID | None = None,
+    stated: StatedBalance | None = None,
 ) -> UserCredential:
     """Store a credential and return its metadata row.
 
@@ -1462,6 +1468,8 @@ async def register_credential(
     now reads as something a person recognises.
     """
     _reject_inadmissible_secret(provider, kind, secret)
+    if stated is not None:
+        _reject_balance_without_spend_read(provider, kind)
     if admin_credential_id is not None:
         await _assignable_admin_key(
             session,
@@ -1504,6 +1512,8 @@ async def register_credential(
         hint=hint(secret),
         expires_at=expires_at,
         admin_credential_id=admin_credential_id,
+        stated_balance=None if stated is None else stated.amount,
+        stated_balance_on=None if stated is None else stated.on,
     )
     session.add(credential)
     try:
@@ -1721,6 +1731,44 @@ async def assign_admin_key(
             admin_credential_id=admin_credential_id,
         )
     credential.admin_credential_id = admin_credential_id
+    await session.flush()
+    return credential
+
+
+def _reject_balance_without_spend_read(
+    provider: CredentialProvider, kind: CredentialKind
+) -> None:
+    """Only a key that reads spend since a day can estimate from an entered balance."""
+    if (provider, kind) not in SPEND_SINCE_READERS:
+        raise CredentialShapeRejected("only an admin key can carry an entered balance")
+
+
+async def set_stated_balance(
+    session: AsyncSession,
+    *,
+    credential_id: UUID,
+    user_id: str,
+    stated: StatedBalance | None,
+) -> UserCredential:
+    """Set or clear an admin key's entered balance; a change drops its saved answer,
+    so no estimate from the old figure is shown."""
+    # Registry, then row, as assignment and rename take them, so no edit deadlocks.
+    await lock_secret_registry(session)
+    credential = await _read_credential_for_update(
+        session, credential_id=credential_id, user_id=user_id
+    )
+    if stated is not None:
+        _reject_balance_without_spend_read(credential.provider, credential.kind)
+    amount = None if stated is None else stated.amount
+    day = None if stated is None else stated.on
+    if (credential.stated_balance, credential.stated_balance_on) != (amount, day):
+        credential.stated_balance = amount
+        credential.stated_balance_on = day
+        await session.execute(
+            sa.delete(StoredCredentialUsage).where(
+                StoredCredentialUsage.credential_id == credential.credential_id
+            )
+        )
     await session.flush()
     return credential
 

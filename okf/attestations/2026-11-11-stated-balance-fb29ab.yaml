@@ -1,0 +1,14 @@
+- note: "okf/architectures/auth-byok-user-flows.md"
+  by: "claude/stated-balance"
+  at: "2026-11-11T22:25:33Z"
+  kind: reread
+  status: pass
+  method: "Entered OpenAI balance: re-read the Check usage and Admin keys sections of both notes against usage.py (StatedBalance, _openai_spend_since, SPEND_SINCE_READERS, stated_balance_read, read_usage), services/credentials.py (set_stated_balance, _reject_balance_without_spend_read), schemas.py and the vault module; other sections not re-read."
+  details: "An admin key carries an optional entered balance; Check usage estimates what is left from spend since the next day."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/stated-balance"
+  at: "2026-11-11T22:25:33Z"
+  kind: reread
+  status: pass
+  method: "Entered OpenAI balance: re-read the Check usage and Admin keys sections of both notes against usage.py (StatedBalance, _openai_spend_since, SPEND_SINCE_READERS, stated_balance_read, read_usage), services/credentials.py (set_stated_balance, _reject_balance_without_spend_read), schemas.py and the vault module; other sections not re-read."
+  details: "An admin key carries an optional entered balance; Check usage estimates what is left from spend since the next day."
