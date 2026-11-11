@@ -757,6 +757,8 @@ or verifier-process tampering. Runtime acceptance never grants publication appro
 The ordinary GE runner hosts generation and credential-free packaging on separate
 disposable phase VMs. The task defines independent agent/world and grader recipes;
 those are built on the execution host, rather than pre-published as platform images.
+Their Maven, Gradle or sbt steps reach the build proxy through `JAVA_TOOL_OPTIONS`, which the
+builder declares in each stage of the copy it builds.
 Both phases reuse one owned reservation and launch attempt. Only the trusted host
 adapter receives the host Docker socket and VM identity. Generated workloads have
 no Docker socket, cloud credentials or host namespace.

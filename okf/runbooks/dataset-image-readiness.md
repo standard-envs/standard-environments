@@ -375,6 +375,8 @@ there is no mutable-tag fallback.
 The readiness sweep inspects each bundle once and retains discovered source builds
 even when its runtime index has not yet been populated. Build failures remain
 per-task errors.
+A Java recipe that fails only on SE with `Could not transfer artifact` predates the JVM proxy
+options (`TaskImageBuilder.jvm_proxied`); the JVM ignores `HTTP(S)_PROXY`.
 
 Principal decision (2026-10-14): configured Docker and GCP Batch submissions freeze
 approved task dependencies under `GE_RUNNER__SOURCE_IMAGE_MIRRORS`, retaining the
