@@ -448,6 +448,21 @@ def test_a_script_under_src_is_importable_by_its_bare_name() -> None:
     assert sm.dotted_names(real) == ["ra_check", "scripts.ra_check"]
 
 
+def test_a_module_under_a_plugin_include_folder_is_importable_from_that_folder() -> (
+    None
+):
+    """alert-triage includes `src/graph`, which its tests put on `sys.path`, so an
+    `import alert_triage.execute.pr_body` links to the file (nothing did before)."""
+    real = "packages/plugins/alert-triage/src/graph/alert_triage/execute/pr_body.py"
+    package = "packages/plugins/alert-triage/src/graph/alert_triage/__init__.py"
+    assert "alert_triage.execute.pr_body" in sm.dotted_names(real)
+    assert "alert_triage" in sm.dotted_names(package)
+    assert sm.dotted_names("packages/plugins/run-analysis/src/scripts/ra_check.py") == [
+        "ra_check",
+        "scripts.ra_check",
+    ]
+
+
 def test_reordering_statements_changes_behaviour() -> None:
     """`include_router` calls and model fields take effect in the order written."""
     before = "app.include_router(a)\napp.include_router(b)\n"

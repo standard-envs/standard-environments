@@ -15,10 +15,12 @@ import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 from collections import Counter
 from collections.abc import Iterable
 from contextlib import suppress
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
 from typing import Any
 
@@ -84,6 +86,24 @@ TEST_TREES = frozenset({"cli", "packages", "services"})
 IMPORT = "import:"
 
 
+#: The repository whose plugin manifests name the folders their code imports from.
+REPO = Path(__file__).resolve().parents[1]
+
+
+@cache
+def include_roots() -> tuple[str, ...]:
+    """Each folder a plugin manifest's `[skill] include` puts on `sys.path`."""
+    roots: list[str] = []
+    for manifest in sorted((REPO / "packages" / "plugins").glob("*/plugin.toml")):
+        with suppress(OSError, tomllib.TOMLDecodeError):
+            include = (
+                tomllib.loads(manifest.read_text()).get("skill", {}).get("include", [])
+            )
+            folder = manifest.parent.relative_to(REPO).as_posix()
+            roots += [f"{folder}/{entry.strip('/')}/" for entry in include]
+    return tuple(roots)
+
+
 def dotted_names(path: str) -> list[str]:
     """The names *path* imports under: its dotted module, and a direct script's stem."""
     parts = Path(path).with_suffix("").parts
@@ -103,10 +123,22 @@ def dotted_names(path: str) -> list[str]:
     else:
         return []
     dotted = dotted[:-1] if dotted[-1] == "__init__" else dotted
-    return [
-        *([parts[-1]] if direct_script else []),
-        *([".".join(dotted)] if dotted else []),
+    included = [
+        ".".join(name)
+        for root in include_roots()
+        if path.startswith(root)
+        and (name := Path(path[len(root) :]).with_suffix("").parts)
+        and (name := name[:-1] if name[-1] == "__init__" else name)
     ]
+    return list(
+        dict.fromkeys(
+            [
+                *([parts[-1]] if direct_script else []),
+                *([".".join(dotted)] if dotted else []),
+                *included,
+            ]
+        )
+    )
 
 
 def package_of(path: str) -> str:

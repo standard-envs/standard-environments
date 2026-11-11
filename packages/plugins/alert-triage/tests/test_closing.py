@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -349,3 +350,11 @@ def test_an_ending_label_takes_any_earlier_ending_off_the_email(monkeypatch) -> 
     closing.label_email(SimpleNamespace(project="p", token=lambda: "t"), "m-1", "triage/pr")
 
     assert sent == [{"addLabelIds": ["Label_pr"], "removeLabelIds": ["Label_no", "Label_you"]}]
+
+
+def test_the_closing_step_applies_no_patch_an_actor_wrote() -> None:
+    """Since 2026-11-11 the actor publishes and the step only reads its outcome: the step's patch applier
+    and pull-request renderer stay deleted, so nothing an agent wrote is applied by trusted code."""
+    repo = Path(__file__).resolve().parents[4]
+    gone = ["packages/plugins/alert-triage/src/step/patch.py", "packages/plugins/alert-triage/src/step/pr_body.py"]
+    assert not any((repo / path).exists() for path in gone)
