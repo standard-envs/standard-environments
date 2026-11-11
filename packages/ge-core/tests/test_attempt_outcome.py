@@ -281,6 +281,63 @@ def test_any_other_agent_record_exception_is_a_retryable_agent_failure() -> None
     assert classify_agent_record(None) is None
 
 
+@pytest.mark.parametrize(
+    ("exception_type", "reason"),
+    [
+        ("ApiOverloadedError", "provider_unavailable"),
+        ("ApiInternalServerError", "provider_unavailable"),
+        ("ApiConnectionClosedError", "provider_unavailable"),
+        ("ApiResponseStalledError", "provider_unavailable"),
+        ("ApiRateLimitError", "rate_limit"),
+    ],
+)
+def test_a_provider_api_error_names_a_reason_retried_automatically(
+    exception_type, reason
+) -> None:
+    """xAI's HTTP 525 ended job 1f3e454a after 20 model calls (2026-11-09)."""
+    from ge_core.harbor.attempt_outcome import classify_agent_record
+    from ge_core.retry_policy import retry_policy_row
+
+    message = (
+        'Command failed (exit 1): export PATH="$HOME/.grok/bin:$PATH" ... '
+        'Error: Internal error: {\n  "message": "API error (status 525 <unknown '
+        'status code>): Secure connection to Grok failed. (HTTP 525).",\n'
+        '  "http_status": 525\n}\n\nstderr: None'
+    )
+    record = {
+        "exception_info": {
+            "exception_type": exception_type,
+            "exception_message": message,
+        }
+    }
+    failure = classify_agent_record(record)
+    assert failure is not None
+    assert (failure.phase, failure.code, failure.retryable) == ("agent", reason, True)
+    assert (failure.message or "").startswith(f"{exception_type}: Command failed")
+    row = retry_policy_row(failure.code, failure.phase)
+    assert row is not None and row.automatic
+
+
+@pytest.mark.parametrize(
+    "exception_type",
+    ["UnknownApiError", "ApiUsageLimitError", "NetworkConnectionError"],
+)
+def test_an_unclassified_or_lasting_api_error_stays_an_environment_error(
+    exception_type,
+) -> None:
+    """Only Harbor's transient provider types retry; quota and unknown errors do not."""
+    from ge_core.harbor.attempt_outcome import (
+        AGENT_ENVIRONMENT_ERROR,
+        classify_agent_record,
+    )
+
+    record = {
+        "exception_info": {"exception_type": exception_type, "exception_message": "x"}
+    }
+    failure = classify_agent_record(record)
+    assert failure is not None and failure.code == AGENT_ENVIRONMENT_ERROR
+
+
 def test_a_verifier_that_never_judged_names_the_zero_as_no_answer() -> None:
     from ge_core.harbor.attempt_outcome import NO_ANSWER, classify_score_reason
 

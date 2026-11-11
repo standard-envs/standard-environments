@@ -624,6 +624,15 @@ def test_capacity_unavailable_is_registered_for_agent_and_grader() -> None:
     assert row.automatic is True
 
 
+def test_a_provider_outage_in_the_agent_run_is_an_automatic_5xx_retry() -> None:
+    """A provider 5xx that ends the agent's run retries like a gateway outage."""
+    row = RETRY_POLICY_REGISTRY["provider_unavailable"]
+
+    assert row.kind is SystemErrorKind.TRANSIENT_PROVIDER_5XX
+    assert row.stages == frozenset({"agent"})
+    assert row.automatic is True
+
+
 def test_retry_policy_row_is_stage_scoped() -> None:
     """182: rate_limit is registered for the agent stage only."""
     assert retry_policy_row("rate_limit", "agent") is not None

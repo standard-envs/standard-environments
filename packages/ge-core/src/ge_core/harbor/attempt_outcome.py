@@ -15,7 +15,14 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal, NamedTuple, cast
 
-from harbor.agents.installed.base import NonZeroAgentExitCodeError
+from harbor.agents.installed.base import (
+    ApiConnectionClosedError,
+    ApiInternalServerError,
+    ApiOverloadedError,
+    ApiRateLimitError,
+    ApiResponseStalledError,
+    NonZeroAgentExitCodeError,
+)
 from harbor.trial.verification import GRADED_AGENT_ERRORS
 
 from ge_core.harbor.evidence import holds_rewards, strip_reserved_fields
@@ -49,6 +56,8 @@ JUDGE_CREDENTIAL_UNUSABLE = "judge_credential_unusable"
 JUDGE_MODEL_UNSUPPORTED = "judge_model_unsupported"
 ENVIRONMENT_IMAGE_UNAVAILABLE = "environment_image_unavailable"
 AGENT_ENVIRONMENT_ERROR = "agent_environment_error"
+PROVIDER_UNAVAILABLE = "provider_unavailable"
+RATE_LIMIT = "rate_limit"
 TASK_IMAGE_BUILD_FAILED = "task_image_build_failed"
 TASK_IMAGE_BUILD_SETUP_FAILED = "task_image_build_setup_failed"
 #: A regrade Harbor refused: the recorded run lacks an input the verifier declares.
@@ -214,6 +223,21 @@ _IMAGE_PULL_MARKS = (
 
 AGENT_TIMEOUT = "AgentTimeoutError"
 NON_ZERO_AGENT_EXIT = NonZeroAgentExitCodeError.__name__
+
+#: Harbor's provider errors a later attempt can clear, by their retry-registry reason;
+#: any other agent exception, unknown API errors included, stays an environment error.
+TRANSIENT_AGENT_EXCEPTIONS: dict[str, str] = {
+    ApiRateLimitError.__name__: RATE_LIMIT,
+    **{
+        error.__name__: PROVIDER_UNAVAILABLE
+        for error in (
+            ApiInternalServerError,
+            ApiOverloadedError,
+            ApiConnectionClosedError,
+            ApiResponseStalledError,
+        )
+    },
+}
 
 #: Agent errors Harbor records and still grades after; read from Harbor so its list
 #: is the one rule (principal, 2026-11-02: "we should certainly follow harbor").
@@ -433,8 +457,8 @@ def scored_agent_error(
 def classify_agent_record(
     agent_record: Mapping[str, Any] | None,
 ) -> AttemptFailure | None:
-    """The agent VM's own trial record raised before or during the run: the
-    attempt failed in the agent phase. An image the VM could not pull is named."""
+    """The agent VM's own trial record raised before or during the run: the attempt
+    failed in the agent phase. Pull failures and transient provider errors are named."""
     if not isinstance(agent_record, Mapping):
         return None
     info = agent_record.get("exception_info")
@@ -454,8 +478,9 @@ def classify_agent_record(
         return AttemptFailure(
             "agent", ENVIRONMENT_IMAGE_UNAVAILABLE, bounded_message(message), False
         )
-    detail = exception_detail(str(info.get("exception_type") or "error"), info)
-    return AttemptFailure("agent", AGENT_ENVIRONMENT_ERROR, detail, True)
+    kind = str(info.get("exception_type") or "error")
+    code = TRANSIENT_AGENT_EXCEPTIONS.get(kind, AGENT_ENVIRONMENT_ERROR)
+    return AttemptFailure("agent", code, exception_detail(kind, info), True)
 
 
 def classify_step_failures(
