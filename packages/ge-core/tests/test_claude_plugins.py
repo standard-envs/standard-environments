@@ -112,7 +112,7 @@ def test_a_pin_the_image_did_not_fetch_is_refused(tmp_path: Path) -> None:
 
 def test_the_executor_session_gets_the_kit_and_its_settings(tmp_path: Path) -> None:
     """alert-triage's executor HOME holds the pinned skills beside the plugin's own and
-    the settings file its row names; triage (where the fixer runs) gets the skills only."""
+    its row's settings file; triage (where the fixer runs) gets the skills only."""
     from ge_core.plugin_exec import install_session_kit
     from ge_core.run_plugins import plugin
 
