@@ -13,6 +13,7 @@ from pathlib import Path
 import alert_triage.execute.finish as finish_module
 import pytest
 from alert_triage import triage_run
+from alert_triage.execute.finish import report
 from alert_triage.execute.pr_body import FIXER_VERDICT, VERDICT_HERE
 from alert_triage.execute.worktree import git
 from alert_triage.layout import RUN_FILE
@@ -57,18 +58,25 @@ class Triage:
 
 
 class Fixer:
-    """A fixer that edits a.txt in its worktree and answers, as the shell-backed agent does."""
+    """A fixer that edits a.txt in its worktree, then works the published pull request's rounds and reports."""
 
-    def __init__(self, worktree: Path, home: Path, seen: dict) -> None:
-        """Keep the worktree, the HOME and the dict the run's observations go into."""
-        self.worktree, self.home, self.seen = worktree, home, seen
+    def __init__(self, worktree: Path, home: Path, out: Path, seen: dict) -> None:
+        """Keep the worktree, the HOME, the report folder and the dict the run's observations go into."""
+        self.worktree, self.home, self.out, self.seen = worktree, home, out, seen
 
     def stream(self, input_value, config, stream_mode):
-        """Note the run file and plan it was given, edit a.txt and yield the fixer's messages."""
-        self.seen["run_file_present"] = (self.home / RUN_FILE).exists()
-        self.seen["plan"] = input_value["messages"][0]["content"]
-        (self.worktree / "a.txt").write_text("fixed\n")
-        yield {"messages": [HumanMessage("plan"), AIMessage("fixed a.txt")]}
+        """First the plan: note the run file and plan, edit a.txt. Then the rounds: note the prompt and report."""
+        asked = input_value["messages"][-1]["content"]
+        if "plan" not in self.seen:
+            self.seen["run_file_present"] = (self.home / RUN_FILE).exists()
+            self.seen["plan"] = asked
+            (self.worktree / "a.txt").write_text("fixed\n")
+            yield {"messages": [HumanMessage("plan"), AIMessage("fixed a.txt")]}
+            return
+        self.seen["rounds"] = asked
+        if self.seen.get("reports", True):
+            report(self.out, state="ready", rounds=2, note="")
+        yield {"messages": [*input_value["messages"][:-1], HumanMessage("rounds"), AIMessage("ready")]}
 
 
 class Run:
@@ -122,7 +130,7 @@ class Run:
         monkeypatch.setattr(
             triage_run,
             "build_fixer_agent",
-            lambda **kwargs: Fixer(kwargs["worktree"], self.home, self.seen),
+            lambda **kwargs: Fixer(kwargs["worktree"], self.home, kwargs["out"], self.seen),
         )
 
     def invoke(self) -> dict:
@@ -198,19 +206,39 @@ def test_the_read_tokens_are_taken_from_the_run_file_before_any_agent_can_read_i
     assert redact(f"fetched with {READ_TOKEN} and {GOOGLE_TOKEN}") == "fetched with [redacted] and [redacted]"
 
 
-def test_a_fixer_route_publishes_its_own_pull_request_and_counts_the_fixers_messages(run_for):
-    """The fixer's change is pushed as the signed-in account and opened with the target's body."""
+def test_a_fixer_route_publishes_and_works_its_own_pull_request_and_counts_the_fixers_messages(run_for):
+    """The fixer's change is pushed as the signed-in account, opened with the target's body, and its rounds
+    end in the fixer's report; every message of both turns is counted."""
     run = run_for(DECISION)
     result = run.invoke()
     outcome = json.loads((run.out / "outcome.json").read_text())
-    assert (outcome["state"], outcome["branch"], outcome["pr_url"]) == ("opened", "bot/aikido-52083655", PR_URL)
+    assert (outcome["state"], outcome["branch"], outcome["pr_url"]) == ("ready", "bot/aikido-52083655", PR_URL)
+    assert outcome["rounds"] == 2
     origin = git(run.home / "repo", "remote", "get-url", "origin")
     assert git(Path(origin), "show", "bot/aikido-52083655:a.txt") == "fixed"
     [body] = [stdin for args, stdin in run.seen["gh"] if args[:2] == ("pr", "create")]
     assert "## Summary" in body and FIXER_VERDICT in body
     assert run.seen["plan"].startswith("1. Change a.txt.")
-    assert [m.content for m in result["messages"]] == ["alert", "triaged", "plan", "fixed a.txt"]
+    assert [m.content for m in result["messages"]] == ["alert", "triaged", "plan", "fixed a.txt", "rounds", "ready"]
     assert not (run.out / "executor-prompt.md").exists()
+
+
+def test_the_fixers_rounds_name_its_pull_request_the_kit_and_the_codex_clock(run_for):
+    """The rounds message carries what a person's session uses: the PR, the kit on disk and the watcher."""
+    run = run_for(DECISION)
+    run.invoke()
+    rounds = run.seen["rounds"]
+    assert PR_URL in rounds and "davidbzyk/ge-smoke-target 9" in rounds
+    assert str(triage_run.CODEX_WATCHER) in rounds and str(triage_run.KIT) in rounds
+    assert triage_run.CODEX_WATCHER.is_file()
+
+
+def test_a_fixer_that_never_reports_leaves_its_pull_request_opened(run_for):
+    """No report means not ready: the closing step reads `opened` as needs-you."""
+    run = run_for(DECISION)
+    run.seen["reports"] = False
+    run.invoke()
+    assert json.loads((run.out / "outcome.json").read_text())["state"] == "opened"
 
 
 def test_an_executor_route_writes_the_prompt_the_executor_runs_and_changes_nothing_itself(run_for):
@@ -245,7 +273,7 @@ def test_an_already_fixed_verdict_with_no_proof_goes_on_to_a_fix(run_for):
     run = run_for({**DECISION, "verdict": "already_fixed", "level": "L0", "signals": ["package absent"]})
     run.invoke()
     assert json.loads((run.out / "decision.json").read_text())["verdict"] == "real"
-    assert json.loads((run.out / "outcome.json").read_text())["state"] == "opened"
+    assert json.loads((run.out / "outcome.json").read_text())["pr_url"] == PR_URL
     assert "no proof" in run.seen["plan"] and "no proof" in (run.out / "SUMMARY.md").read_text()
 
 

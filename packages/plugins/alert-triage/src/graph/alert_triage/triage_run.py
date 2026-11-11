@@ -18,7 +18,7 @@ from .advisories import OSVClient
 from .alert import alert_for
 from .evidence import emit
 from .execute.finish import publish
-from .execute.fixer import build_fixer_agent, run_fixer
+from .execute.fixer import build_fixer_agent, rounds_prompt, run_fixer
 from .execute.pr_body import FIXER_VERDICT, VERDICT_HERE, pr_body
 from .execute.prompt import executor_prompt
 from .execute.worktree import create_worktree
@@ -39,6 +39,10 @@ from .web import WebClient
 
 #: The folder the runner loads this graph from: policy, skills and target rows sit beside the library.
 AGENT_DIR = Path(__file__).resolve().parents[1]
+#: The role's skills folder: this plugin's skill and the pinned kit `install_session_kit` copied beside it.
+KIT = AGENT_DIR.parents[1]
+#: The round clock the executor and the fixer both run.
+CODEX_WATCHER = AGENT_DIR / "scripts" / "codex_review_watch.sh"
 #: Where the fixer's worktree and its push log live in HOME, outside the report folder.
 WORK = ".alert-triage"
 
@@ -127,7 +131,8 @@ class TriageRun:
         return {"messages": messages}
 
     def _fix(self, home: Path, out: Path, target: Target, plan: str, branch: str, title: str, body: str) -> list[Any]:
-        """Carry out the plan in a worktree of the clone, then publish its pull request; the outcome lands in `out`."""
+        """Carry out the plan in a worktree of the clone, publish its pull request, then work its review rounds;
+        the outcome lands in `out`."""
         work = home / WORK
         worktree = create_worktree(home / REPO, work, branch, target)
         fixer = build_fixer_agent(
@@ -136,10 +141,16 @@ class TriageRun:
             artifacts_dir=work / "fixer-artifacts",
             agent_dir=AGENT_DIR,
             runbook=target.runbook,
+            kit=KIT,
+            out=out,
         )
         reply, messages = run_fixer(fixer, plan)
-        publish(worktree, out, target=target, branch=branch, title=title, body=body, note=reply, log=work / "push.log")
-        return messages
+        log = work / "push.log"
+        outcome = publish(worktree, out, target=target, branch=branch, title=title, body=body, note=reply, log=log)
+        if outcome.state != "opened":
+            return messages
+        rounds = rounds_prompt(outcome, repo=target.repo, kit=KIT, watcher=CODEX_WATCHER)
+        return run_fixer(fixer, rounds, history=messages)[1]
 
 
 def make_graph(config: Mapping[str, Any]) -> TriageRun:

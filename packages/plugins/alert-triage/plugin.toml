@@ -11,12 +11,18 @@ agent_timeout_sec = 3600
 # repo's pre-push hook (Postgres, Node, pnpm) and babysitting its PR through review.
 lane = "gcpbatch"
 
-# Triage reads the alert with read-only tokens and, for a small fix, makes it in its own copy of the clone.
+# Triage reads the alert with read-only tokens and, for a small fix, makes it in its own copy of the clone;
+# that fixer then works its pull request's review rounds with the same kit as the executor (below).
 [[roles]]
 name = "triage"
 harnesses = ["langgraph"]
 
-# The executor runs only when triage wrote its prompt, and holds no token at all.
+[[roles.claude_plugins]]
+name = "compound-engineering"
+repo = "https://github.com/EveryInc/compound-engineering-plugin.git"
+commit = "173bd337fa639aac19ce7363d288836a074231a5"
+
+# The executor runs only when triage wrote its prompt; it pushes and reviews with the card's GitHub sign-in.
 [[roles]]
 name = "executor"
 harnesses = ["claude-code"]
