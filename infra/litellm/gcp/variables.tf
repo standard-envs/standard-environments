@@ -31,10 +31,12 @@ variable "catalog_sync_image" {
   }
 }
 
+# Built from facade source sha256:6217f00f0f3885dbdfb21814c6e72fc3699621b87479f3a0e59972dd5e59a756
+# by scripts/build_gateway_runtime_image.py on beast; cli/tests/test_gateway_runtime_pin.py fails when they differ.
 variable "runtime_proxy_image" {
   description = "Digest-pinned public inference facade image."
   type        = string
-  default     = "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/gateway-runtime@sha256:6c7955fddf6a5c12c4dc0912416da55c1bf8bb3c2b87b6d4fc4fccd520359ee6"
+  default     = "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/gateway-runtime@sha256:4007fefec89cef9b740e0531ac2b8b950b8c0b836e8430e43ee15fa9a016f3ed"
   validation {
     condition     = can(regex("^[a-z0-9-]+-docker\\.pkg\\.dev/.+@sha256:[0-9a-f]{64}$", var.runtime_proxy_image))
     error_message = "runtime_proxy_image must be an Artifact Registry digest."

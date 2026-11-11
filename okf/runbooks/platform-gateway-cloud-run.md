@@ -54,7 +54,6 @@ REPO_ROOT=$(git rev-parse --show-toplevel)
 set -a; source "$REPO_ROOT/.env"; set +a
 export TF_VAR_openrouter_api_key="$OPENROUTER_API_KEY"     # from the repo .env, never a tfvars file
 export TF_VAR_cheaperinference_api_key="$CI_API_KEY"
-export TF_VAR_runtime_proxy_image="us-east1-docker.pkg.dev/<project>/ge/gateway-runtime@sha256:<digest>"
 terraform -chdir="$REPO_ROOT/infra/litellm/gcp" init -backend-config=bucket=<project>-tfstate
 terraform -chdir="$REPO_ROOT/infra/litellm/gcp" plan
 terraform -chdir="$REPO_ROOT/infra/litellm/gcp" apply

@@ -188,6 +188,11 @@ imports it. The full import walk answers only that yes-or-no question, since fro
 hub file it reaches 600 tests. Support-file launches count only when a runnable test
 reaches that helper. Generic guards do not supply that link. A missing link stops the
 push before checks start; add an affected test that imports or reads the source.
+A generic guard that scans many files runs for the input patterns listed beside it in
+`SHARED_GUARD_INPUTS` (`scripts/run_touched_tests.py`). Since 2026-11-10 that includes
+`cli/tests/test_gateway_runtime_pin.py`, which runs for a change to the gateway facade's
+source, a workspace package's `src` or `pyproject.toml`, `images/gateway-runtime/` or
+`uv.lock`, and fails when the pinned facade image was built from different source.
 A file under an `OWNED_TREES` row is owned by that row's test: the run-analysis eval
 tasks by the test that rebuilds and compares them, migrations by
 `services/api/tests/test_migrations.py`. Any other Python file a plugin's tests cannot
