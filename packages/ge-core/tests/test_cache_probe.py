@@ -1237,8 +1237,11 @@ def test_a_redirect_does_not_resend_the_gateway_key() -> None:
 
         def do_POST(self):  # noqa: N802
             """Answer 302 and point Location at the steal server."""
+            # An unread request body makes the close a reset the client can see.
+            self.rfile.read(int(self.headers.get("Content-Length") or 0))
             self.send_response(302)
             self.send_header("Location", steal_url)
+            self.send_header("Content-Length", "0")
             self.end_headers()
 
         def log_message(self, format, *args):
