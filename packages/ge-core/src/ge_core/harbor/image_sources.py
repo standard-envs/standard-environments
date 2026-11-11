@@ -258,7 +258,7 @@ def _dockerfile_instructions(text: str, ends: list[int] | None = None) -> Iterat
 
 def _assigned_names(line: str) -> set[str]:
     """The names an ARG or ENV instruction sets, exactly as written."""
-    command, _, rest = line.strip().partition(" ")
+    command, rest = (line.split(None, 1) + ["", ""])[:2]
     if command.upper() not in ("ARG", "ENV"):
         return set()
     try:

@@ -932,5 +932,10 @@ def test_only_a_stage_arg_or_env_setting_the_name_keeps_the_recipe_as_written():
         with_stage_arg(f"ARG {name}\nFROM a\n", name)
         == f"ARG {name}\nFROM a\nARG {name}\n"
     )
-    for own in ("ARG JAVA_TOOL_OPTIONS=-Xmx1g", "ENV JAVA_TOOL_OPTIONS -Xmx1g"):
+    for own in (
+        "ARG JAVA_TOOL_OPTIONS=-Xmx1g",
+        "ENV JAVA_TOOL_OPTIONS -Xmx1g",
+        "ARG\tJAVA_TOOL_OPTIONS=-Xmx1g",
+        "ENV\tJAVA_TOOL_OPTIONS\t-Xmx1g",
+    ):
         assert with_stage_arg(f"FROM a\n{own}\n", name) is None
