@@ -1,12 +1,14 @@
 """Bounded runs: small chunks on a few lanes, inside one memory and CPU cap."""
 
 import os
+import resource
 import signal
 import subprocess
 import sys
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -721,6 +723,83 @@ def test_a_child_process_counts_against_its_lanes_share(
     child += "        [sys.executable, '-c', 'x = b\"x\" * (300 * 1024 * 1024)'],\n"
     child += "        check=True,\n    )\n"
     assert _run(tmp_path, {"test_a.py": child}) == bounded_suite.OVER_BUDGET
+
+
+# A launcher that has peaked at 300 MB before it starts a lane, as the gate's own pytest
+# process has after its first files.
+PEAKED_LAUNCHER = """\
+import sys
+from pathlib import Path
+
+from scripts.lanes import bounded_suite
+
+held = bytearray(300 * 1024 * 1024)
+held[::4096] = b"x" * len(held[::4096])
+del held
+root = Path(sys.argv[1])
+budget = bounded_suite.Budget("t", 1, 512, 1)
+sys.exit(bounded_suite.run([[str(root / "test_a.py")]], budget, [], cwd=root))
+"""
+
+
+@pytest.mark.skipif(
+    not Path("/proc/self/status").exists(),
+    reason="the lane's own peak comes from /proc",
+)
+def test_a_lane_does_not_inherit_the_peak_of_the_process_that_launched_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A lane's peak is its own, however much memory its launcher once used."""
+    monkeypatch.setenv(bounded_suite.SHARE, "200")
+    _write(tmp_path, {"pyproject.toml": "[tool.pytest.ini_options]\n"})
+    _write(tmp_path, {"test_a.py": "def test_a():\n    pass\n"})
+    done = subprocess.run(
+        [sys.executable, "-c", PEAKED_LAUNCHER, str(tmp_path)],
+        cwd=REPO,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert done.returncode == 0, done.stdout + done.stderr
+
+
+def test_a_peak_without_proc_is_the_rusage_reading(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Where /proc is missing, as on macOS, a process's own peak is its `ru_maxrss`."""
+    monkeypatch.syspath_prepend(str(REPO / "scripts" / "lanes"))
+    # By package, as `bounded_suite` is: a lane preloads `-p rss_budget` from its
+    # runner's checkout, which under an absolute core.hooksPath is the root.
+    from scripts.lanes import rss_budget
+
+    def no_proc(_: str) -> SimpleNamespace:
+        """Stand in for `Path` where nothing answers under /proc."""
+        raise FileNotFoundError
+
+    monkeypatch.setattr(rss_budget, "Path", no_proc)
+    before = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    peak = rss_budget.own_peak()
+    assert before <= peak <= resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+
+
+def test_a_finished_child_does_not_count_its_lanes_peak_a_second_time(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A child starts with its launcher's peak, so the lane's peak is the larger of
+    the two, not their sum."""
+    monkeypatch.setenv(bounded_suite.SHARE, "250")
+    lane = """\
+import subprocess
+import sys
+
+HELD = b"x" * (100 * 1024 * 1024)
+
+
+def test_lane():
+    subprocess.run([sys.executable, "-c", "pass"], check=True)
+    assert HELD
+"""
+    assert _run(tmp_path, {"test_a.py": lane}) == 0
 
 
 def test_a_caller_s_environment_is_the_whole_environment(
