@@ -91,8 +91,8 @@ def _generate(tmp_path: Path, case_dir: Path, source: Path, out: Path, archives:
     case, golden, intent = GEN.load_case(case_dir)
     rows = GEN.rubric_rows(case, BUNDLE, golden)
     work = tmp_path / "work"
-    task = GEN.write_team_task(case=case, bundle=BUNDLE, rows=rows, golden=golden, intent=intent,
-                               out=out, work=work, archives=archives, source=source)  # fmt: skip
+    task = GEN.write_team_task(case=case, bundle=BUNDLE, rows=rows, intent=intent, out=out,
+                               work=work, archives=archives, source=source)  # fmt: skip
     return task, rows
 
 
@@ -245,9 +245,35 @@ def test_the_oracle_states_each_issue_at_its_reviewed_severity(made):
     golden = {"comments": comments}
     rows = GEN.rubric_rows({}, BUNDLE, golden)
 
-    lane = GEN.oracle_lane(rows, repo, "HEAD~1", "HEAD", GEN.oracle_severities(BUNDLE, golden))
+    lane = GEN.oracle_lane(rows, repo, "HEAD~1", "HEAD")
 
     assert [f["severity"] for f in lane["findings"]] == ["P1", "P2", "P2"]
+
+
+def test_a_hidden_duplicate_does_not_raise_the_oracle_level(made):
+    """A same_as comment on a file the snapshot strips is not graded, so its severity does not
+    raise the oracle level of the issue it repeats."""
+    _, repo, _ = made
+    kept = {"id": "pr-1-g01", "title": "Issue", "comment": "defect", "severity": "Medium",
+            "file": "cache.py", "line_start": 3, "line_end": 3}  # fmt: skip
+    hidden = {**kept, "id": "pr-1-g02", "same_as": "pr-1-g01", "severity": "High",
+              "file": "okf/note.md"}  # fmt: skip
+    rows = GEN.rubric_rows({}, BUNDLE, {"comments": [kept, hidden]}, visible="cache.py".__eq__)
+
+    lane = GEN.oracle_lane(rows, repo, "HEAD~1", "HEAD")
+
+    assert [f["severity"] for f in lane["findings"]] == ["P2"]
+
+
+def test_a_severity_level_off_the_reviewers_scale_is_refused():
+    """The oracle states each issue on the reviewers' P0-P3 scale, so a bundle level outside it
+    stops generation instead of writing a finding the aggregator would reject."""
+    bundle = {**BUNDLE, "severity": {"High": {"weight": 2.0, "level": "p1"}}}
+    comment = {"id": "pr-1-g01", "title": "Issue", "comment": "defect", "severity": "High",
+               "file": "cache.py", "line_start": 3, "line_end": 3}  # fmt: skip
+
+    with pytest.raises(GEN.GenerationError, match="not in"):
+        GEN.rubric_rows({}, bundle, {"comments": [comment]})
 
 
 def test_the_oracle_places_each_issue_at_its_own_lines(made, tmp_path):
@@ -255,12 +281,12 @@ def test_the_oracle_places_each_issue_at_its_own_lines(made, tmp_path):
     both reach the grader through the real aggregator."""
     _, repo, _ = made
     comments = [{"id": f"pr-1-g0{n}", "title": f"Issue {n}", "comment": f"defect {n}",
-                 "severity": "Medium", "file": "cache.py", "line_start": 3, "line_end": 3}
+                 "severity": "High", "file": "cache.py", "line_start": 3, "line_end": 3}
                 for n in (1, 2)]  # fmt: skip
     golden = {"comments": comments}
     rows = GEN.rubric_rows({}, BUNDLE, golden)
 
-    lane = GEN.oracle_lane(rows, repo, "HEAD~1", "HEAD", GEN.oracle_severities(BUNDLE, golden))
+    lane = GEN.oracle_lane(rows, repo, "HEAD~1", "HEAD")
 
     assert [(f["line_start"], f["line_end"]) for f in lane["findings"]] == [(3, 3), (3, 3)]
     out, artifacts = tmp_path / "review", tmp_path / "artifacts"
@@ -515,7 +541,9 @@ def test_an_llm_judge_task_keeps_the_team_and_grades_on_scales_summing_to_one(ma
     scales = {s["name"]: s["weight"] for s in BUNDLE["llm_judge"]["scale"]}
     assert {c["name"]: c["weight"] for c in judge["criterion"]} == scales
     assert all(c["type"] == "likert" and c["points"] == 5 for c in judge["criterion"])
-    assert json.loads((tests / "workspace/known_issues.json").read_text()) == rows
+    # The judge rates severity itself, so it is shown each row without the oracle's level.
+    known = json.loads((tests / "workspace/known_issues.json").read_text())
+    assert known == [{k: v for k, v in r.items() if k != "level"} for r in rows]
     # The answers sit only in the grader's folder, never where an agent step can read them.
     graded = copy / "steps" / "validator" / "tests"
     agent_side = [p for p in copy.rglob("*") if p.is_file() and p.suffix not in (".gz", ".whl")
@@ -600,7 +628,7 @@ def test_a_comment_marked_same_as_folds_into_the_issue_it_repeats(tmp_path):
     rows = _rows("ge-x766", tmp_path)
     assert "g06" not in rows and "g08" not in rows
     assert _comment("ge-x766", "g06")["comment"] in rows["g02"]["detail"]
-    assert rows["g02"]["weight"] == float(BUNDLE["weights"]["severity"]["High"])
+    assert rows["g02"]["weight"] == float(BUNDLE["severity"]["High"]["weight"])
     assert sorted(_rows("ge-d04", tmp_path)) == ["g01", "g02", "g03", "g04", "g05", "g06"]
 
 
@@ -653,7 +681,7 @@ def test_a_more_severe_duplicate_raises_the_kept_criterions_weight():
 
     (row,) = GEN.rubric_rows(case, BUNDLE, golden)
 
-    high = float(BUNDLE["weights"]["severity"]["High"])
+    high = float(BUNDLE["severity"]["High"]["weight"])
     assert row["id"] == first["id"] and row["weight"] == high
 
 

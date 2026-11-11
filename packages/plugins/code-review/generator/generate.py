@@ -36,7 +36,7 @@ for _path in (str(SRC), str(HERE)):
 from ge_core.pinned_clis import UPDATE_OFF, PinnedCli, pinned_cli  # noqa: E402
 from snapshot import build_case_repo, git_env  # noqa: E402
 
-from review_core.contracts.models import REVIEWERS  # noqa: E402
+from review_core.contracts.models import REVIEWERS, SEVERITIES  # noqa: E402
 
 CASES = HERE / "cases"
 OUT = PACKAGE / "evals" / "team-tasks"
@@ -81,11 +81,17 @@ JUDGE_NPM = " ".join(
 # --- golden rows -------------------------------------------------------------------------
 
 
-def _weight(table: dict, value, what: str) -> float:
-    """The bundle's rubric weight for a severity; an unlisted one is an error."""
-    if str(value) not in table:
-        raise GenerationError(f"no rubric weight for {what} {value!r}; add it to the bundle")
-    return float(table[str(value)])
+def _severity(bundle: dict, value) -> dict:
+    """A review comment severity's rubric weight and oracle level from the bundle's [severity]; an
+    unlisted severity, or a level off the reviewers' P0-P3 scale, is an error."""
+    entry = bundle["severity"].get(str(value))
+    if entry is None:
+        raise GenerationError(f"no rubric weight for severity {value!r}; add it to the bundle")
+    if entry["level"] not in SEVERITIES:
+        raise GenerationError(
+            f"severity {value!r}: level {entry['level']!r} is not in {SEVERITIES}"
+        )
+    return {"weight": float(entry["weight"]), "level": entry["level"]}
 
 
 def _same_as(comment: dict) -> list[str]:
@@ -97,12 +103,11 @@ def _same_as(comment: dict) -> list[str]:
 def rubric_rows(case: dict, bundle: dict, golden: dict, visible=None) -> list[dict]:
     """The golden issues a reviewer can find, as rubric rows; `visible(path)` says whether a file
     is in the case repository, and each `same_as` comment folds into the issues it repeats."""
-    severity = bundle["weights"]["severity"]
     seen = [c for c in golden["comments"] if visible is None or visible(c["file"])]
     rows = {
         c["id"]: {"id": c["id"], "title": c["title"], "detail": c["comment"], "file": c["file"],
                   "line_start": c["line_start"], "line_end": c["line_end"],
-                  "weight": _weight(severity, c["severity"], "severity")}
+                  **_severity(bundle, c["severity"])}
         for c in seen if not _same_as(c)
     }  # fmt: skip
     for c in seen:
@@ -116,7 +121,9 @@ def rubric_rows(case: dict, bundle: dict, golden: dict, visible=None) -> list[di
             # A comment spanning several issues adds no text, or each criterion would match both.
             if len(targets) == 1:
                 row["detail"] += f"\n\nAlso reported as: {c['comment']}"
-            row["weight"] = max(row["weight"], _weight(severity, c["severity"], "severity"))
+            more = _severity(bundle, c["severity"])
+            row["weight"] = max(row["weight"], more["weight"])
+            row["level"] = min(row["level"], more["level"], key=SEVERITIES.index)
     return list(rows.values())
 
 
@@ -537,25 +544,9 @@ def _change_lines(repo: Path, base: str, head: str):
                 yield name, n
 
 
-def oracle_severities(bundle: dict, golden: dict) -> dict[str, str]:
-    """Each graded issue's severity on the reviewers' P0-P3 scale: the most severe of the review
-    comments folded into it, mapped by the bundle's [oracle.severity]."""
-    scale = bundle["oracle"]["severity"]
-    found: dict[str, str] = {}
-    for c in golden["comments"]:
-        if str(c["severity"]) not in scale:
-            raise GenerationError(f"no oracle severity for {c['severity']!r}; add it to the bundle")
-        level = scale[str(c["severity"])]
-        for target in _same_as(c) or [c["id"]]:
-            found[target] = min(level, found.get(target, level))
-    return found
-
-
-def oracle_lane(
-    rows: list[dict], repo: Path, base: str, head: str, severities: dict[str, str]
-) -> dict:
-    """Every golden issue as one reviewer's finding on the first non-blank head line of its range,
-    or the change's first line when its lines are blank or gone; two issues may share a line."""
+def oracle_lane(rows: list[dict], repo: Path, base: str, head: str) -> dict:
+    """Every golden issue as one reviewer's finding, at its row's level, on the first non-blank
+    head line of its range, or the change's first line; two issues may share a line."""
     items = []
     for r in rows:
         own = ((r["file"], n) for n in range(r["line_start"], r["line_end"] + 1)
@@ -566,7 +557,7 @@ def oracle_lane(
         file, line = site
         items.append({"file": file, "line_start": line, "line_end": line, "side": "new",
                       "quote": _quote(repo, file, line, line), "title": r["title"],
-                      "description": r["detail"], "severity": severities[r["id"]], "confidence": 100,
+                      "description": r["detail"], "severity": r["level"], "confidence": 100,
                       "category": "correctness", "reviewer": "correctness", "scope": "in_diff",
                       "fingerprint": None})  # fmt: skip
     return {"schema_version": 1, "reviewer": "correctness", "findings": items}
@@ -760,9 +751,9 @@ a LiteLLM model id, `REWARDKIT_MODEL` its model. Pick one from another family th
 """
 
 
-def write_team_task(*, case: dict, bundle: dict, rows: list[dict], golden: dict, intent: str,
-                    out: Path, work: Path, archives: Path | None = None,
-                    source: Path = REPO_ROOT, built: bool = False) -> Path:  # fmt: skip
+def write_team_task(*, case: dict, bundle: dict, rows: list[dict], intent: str, out: Path,
+                    work: Path, archives: Path | None = None, source: Path = REPO_ROOT,
+                    built: bool = False) -> Path:  # fmt: skip
     """Write one team task folder under out; returns it. `built` says case_rows already built
     the case repository under work, so it is not built again."""
     if not rows:
@@ -776,7 +767,7 @@ def write_team_task(*, case: dict, bundle: dict, rows: list[dict], golden: dict,
     reviewer_msg, validator_msg = orchestrator_messages(
         (SKILLS / "review-orchestrator" / "SKILL.md").read_text(encoding="utf-8")
     )
-    oracle = oracle_lane(rows, repo, base, head, oracle_severities(bundle, golden))
+    oracle = oracle_lane(rows, repo, base, head)
     task = out / slug
     shutil.rmtree(task, ignore_errors=True)
     files = {
@@ -887,7 +878,11 @@ def write_llm_judge_task(task: Path, *, case: dict, bundle: dict, rows: list[dic
         ),
         f"rubric/{lj['dimension']}/judge.toml": llm_judge_toml(bundle),
         f"rubric/{lj['dimension']}/prompt.md": LLM_JUDGE_PROMPT.read_text(),
-        "workspace/known_issues.json": json.dumps(rows, indent=2) + "\n",
+        # The judge rates severity itself, so the oracle's level stays out of the known issues.
+        "workspace/known_issues.json": json.dumps(
+            [{k: v for k, v in r.items() if k != "level"} for r in rows], indent=2
+        )
+        + "\n",
     }
     for rel, text in files.items():
         path = (judged if rel in ("task.toml", "README.md") else tests) / rel
@@ -915,9 +910,8 @@ def generate(args) -> list[Path]:
         if problems := lint_intent(intent):
             raise GenerationError(f"intent of {case['slug']} fails its lint: {problems}")
         rows = case_rows(case, b, golden, work=args.work, archives=args.archives)
-        task = write_team_task(case=case, bundle=b, rows=rows, golden=golden, intent=intent,
-                               out=args.out, work=args.work, archives=args.archives,
-                               built=True)  # fmt: skip
+        task = write_team_task(case=case, bundle=b, rows=rows, intent=intent, out=args.out,
+                               work=args.work, archives=args.archives, built=True)  # fmt: skip
         tasks.append(task)
         if case["slug"] in b.get("llm_judge", {}).get("cases", []):
             tasks.append(write_llm_judge_task(task, case=case, bundle=b, rows=rows))
