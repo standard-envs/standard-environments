@@ -110,3 +110,10 @@
   status: unknown
   method: "Dependency-only: Second record for this branch, after its pre-push review: artifacts.py now takes the scoped AWS identity names from exec_env.aws_identity_key_names (Harbor's own list) where it held AWS_ACCESS_KEY_ID as a literal, so the artifact scrubber's name list gains AWS_SECRET_ACCESS_KEY and AWS_SESSION_TOKEN, which is_sensitive_key already matched by suffix. Searched the note for scrub, AWS_ and credential env; read the hits against the new code. Not re-read otherwise."
   details: "Harbor 0.25 pin (2026-11-11): one source for the AWS identity names the exec mask blanks and the artifact scrubber redacts."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/harbor-0-25-pin"
+  at: "2026-11-11T17:38:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because docs_seed/cli.json changed: the sample se doctor output in the CLI guide's set-up block reads harbor: 0.25.0 where it read 0.24.0, and nothing else. Searched the note for se doctor, harbor: 0, sample output and cli.json; no passage quotes that block. test_docs_seed.py passes. Not re-read."
+  details: "Harbor 0.25 pin (2026-11-11): one version string in a guide's sample output."
