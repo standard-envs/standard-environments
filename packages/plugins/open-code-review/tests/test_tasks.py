@@ -186,6 +186,22 @@ def test_a_task_declares_one_reviewer_step_for_each_changed_file(name: str, tmp_
         assert names == ["grouping", *[f"group-{i:02d}" for i in range(1, len(changed) + 1)], "report"]
 
 
+def test_the_committed_tasks_are_the_tree_the_generator_wrote(tmp_path: Path) -> None:
+    """Needs no fork checkout or Go, so a hand edit to a generated file fails on every machine."""
+    regenerate = _regenerate()
+    recorded = tomllib.loads(regenerate.GENERATED_FROM.read_text())["tree"]
+    assert regenerate.tree_digest(TASKS) == recorded, "evals/tasks differs from what regenerate.py wrote"
+
+    (tmp_path / "a" / "steps").mkdir(parents=True)
+    script = tmp_path / "a" / "steps" / "setup.sh"
+    script.write_text("exit 78\n")
+    before = regenerate.tree_digest(tmp_path)
+    script.chmod(0o755)
+    executable = regenerate.tree_digest(tmp_path)
+    script.write_text("exit 0\n")
+    assert len({before, executable, regenerate.tree_digest(tmp_path)}) == 3
+
+
 def test_a_fresh_regeneration_matches_the_committed_tasks() -> None:
     """The full check, run only where the fork commit is already fetched: it needs git and Go."""
     regenerate = _regenerate()

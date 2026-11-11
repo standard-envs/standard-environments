@@ -65,6 +65,16 @@ def _team_inputs(folder: Path) -> list[tuple[str, bytes]]:
     return found
 
 
+def tree_digest(folder: Path) -> str:
+    """A digest of every file under a folder: its path, whether it is executable, and its bytes."""
+    found = hashlib.sha256()
+    for path in sorted(p for p in folder.rglob("*") if p.is_file()):
+        mode = b"x" if path.stat().st_mode & 0o111 else b"-"
+        found.update(path.relative_to(folder).as_posix().encode() + b"\0" + mode + b"\0")
+        found.update(hashlib.sha256(path.read_bytes()).digest())
+    return found.hexdigest()
+
+
 def digest() -> str:
     """A digest that moves when the generator commit, the cases or a case's team task inputs move."""
     found = hashlib.sha256()
@@ -93,7 +103,7 @@ def main(argv: list[str] | None = None) -> int:
     command = [sys.executable, str(generator), "--cases", str(CASES), "--out", str(TASKS)]
     code = subprocess.run(command + (["--check"] if args.check else [])).returncode
     if code == 0 and not args.check:
-        GENERATED_FROM.write_text(f'commit = "{source["commit"]}"\n')
+        GENERATED_FROM.write_text(f'commit = "{source["commit"]}"\ntree = "{tree_digest(TASKS)}"\n')
     return code
 
 

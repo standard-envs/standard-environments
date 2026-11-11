@@ -70,7 +70,7 @@ OCR reviews every changed file here, because every `ocr` call gets `ocr-rule.jso
 | The generator | The fork's `evals/generator/` (`generate.py`, `collect_ocr.py`, `bundle.toml`) | Fork PR 5. Standard library only, plus git and Go |
 | The pin | `packages/plugins/open-code-review/source.toml` | The fork commit `regenerate.py` fetches and runs |
 | The cases | `packages/plugins/open-code-review/cases.toml` | One row per case, naming a team task under `packages/plugins/code-review/evals/team-tasks/` |
-| The wrapper | `packages/plugins/open-code-review/regenerate.py` | Runs the pinned generator on `cases.toml`; `--check` compares with a fresh run; writes `evals/generated-from.toml` |
+| The wrapper | `packages/plugins/open-code-review/regenerate.py` | Runs the pinned generator on `cases.toml`; `--check` compares with a fresh run; writes `evals/generated-from.toml` with the generator commit and a digest of the generated tree, which a test recomputes without the fork or Go |
 | The tasks | `packages/plugins/open-code-review/evals/tasks/<case>{,-llm-judge}/` | Generated, committed, never edited by hand |
 | The manifest | `packages/plugins/open-code-review/se.toml` | What the app reads when this repository is connected with that manifest path ([repository imports](repo-imports.md)) |
 | Second CI reviewer | `.github/workflows/open-code-review.yml` | A separate use of OCR; see "The CI path" below |
