@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import shlex
 import subprocess
@@ -14,6 +15,14 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = REPO_ROOT / "services" / "gateway-runtime"
 DOCKERFILE = REPO_ROOT / "images" / "gateway-runtime" / "Dockerfile"
 DEFAULT_REGISTRY = "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge"
+#: What the image is built from: a change to any of these needs a new image and pin.
+SOURCES = (
+    "services/gateway-runtime/src",
+    "services/gateway-runtime/pyproject.toml",
+    "packages/ge-cloud-run-identity/src",
+    "packages/ge-cloud-run-identity/pyproject.toml",
+    "images/gateway-runtime",
+)
 
 
 def _git(*args: str) -> str:
@@ -28,6 +37,42 @@ def _require_clean_checkout(allow_dirty: bool) -> None:
             "refusing to build from a dirty checkout; commit first or pass "
             "--allow-dirty"
         )
+
+
+def _requirements() -> str:
+    """The facade's third-party requirements, exported from the reviewed lockfile."""
+    return subprocess.run(
+        [
+            "uv",
+            "export",
+            "--locked",
+            "--package",
+            "ge-gateway-runtime",
+            "--no-dev",
+            "--no-emit-package",
+            "ge-gateway-runtime",
+            "--no-emit-package",
+            "ge-cloud-run-identity",
+            "--no-hashes",
+            "--no-header",
+            "--no-annotate",
+        ],
+        cwd=REPO_ROOT,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+
+
+def source_digest() -> str:
+    """SHA-256 of every tracked file the image is built from, plus its requirements;
+    `infra/litellm/gcp/variables.tf` records it beside the pinned image."""
+    digest = hashlib.sha256()
+    files = _git("-C", str(REPO_ROOT), "ls-files", "--", *SOURCES).splitlines()
+    for path in sorted(files):
+        digest.update(path.encode() + b"\0" + (REPO_ROOT / path).read_bytes() + b"\0")
+    digest.update(_requirements().encode())
+    return digest.hexdigest()
 
 
 def _stage(context: Path) -> tuple[str, str]:
@@ -52,27 +97,7 @@ def _stage(context: Path) -> tuple[str, str]:
         cwd=REPO_ROOT,
         check=True,
     )
-    requirements = subprocess.run(
-        [
-            "uv",
-            "export",
-            "--locked",
-            "--package",
-            "ge-gateway-runtime",
-            "--no-dev",
-            "--no-emit-package",
-            "ge-gateway-runtime",
-            "--no-emit-package",
-            "ge-cloud-run-identity",
-            "--no-hashes",
-            "--no-header",
-            "--no-annotate",
-        ],
-        cwd=REPO_ROOT,
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout
+    requirements = _requirements()
     (stage / "requirements.txt").write_text(requirements)
     wheels = list(stage.glob("ge_gateway_runtime-*.whl"))
     if len(wheels) != 1:
@@ -139,6 +164,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"loaded {tag}")
         else:
             print(f"pushed {_pushed_ref(metadata, tag)}")
+        print(f"facade source sha256:{source_digest()}")
     return 0
 
 

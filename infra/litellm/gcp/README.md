@@ -33,7 +33,6 @@ and budget inside LiteLLM.
 ```bash
 export TF_VAR_openrouter_api_key="$OPENROUTER_API_KEY"
 export TF_VAR_cheaperinference_api_key="$CI_API_KEY"
-export TF_VAR_runtime_proxy_image="us-east1-docker.pkg.dev/<project>/ge/gateway-runtime@sha256:<digest>"
 cd infra/litellm/gcp
 terraform init -backend-config=bucket=<project>-tfstate
 terraform apply
@@ -55,7 +54,11 @@ uv run python scripts/build_batch_runner_image.py \
   --repository catalog-sync --image-version <commit> --provider catalogsync
 ```
 
-Build the runtime facade from its small package and reviewed lockfile:
+The runtime facade runs the image pinned in `runtime_proxy_image`'s default. A change to
+the facade's sources (`SOURCES` in the build script) ships with a new image in the same PR:
+build it on beast from a clean checkout of the PR's commit, then put the printed digest in
+that default and the printed facade source sha256 on the comment line above it.
+`cli/tests/test_gateway_runtime_pin.py` fails until both move.
 
 ```bash
 uv run python scripts/build_gateway_runtime_image.py \
