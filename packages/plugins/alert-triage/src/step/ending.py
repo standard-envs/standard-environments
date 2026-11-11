@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from ge_core.plugin_step import RoleOutcome, StepContext, StepOutcome
 
@@ -27,6 +27,19 @@ from .patch import PatchRefused, apply_patch
 from .pr_body import pr_body
 from .pull_requests import PUBLISH_TOOLS, PullRequests
 from .settings import GRAPH
+
+
+def unparsed[Model: BaseModel](role: RoleOutcome, name: str, model: type[Model]) -> str | None:
+    """Why the report file `name` of `role` is not a `model`: its first field and message, never its value."""
+    path = role.report_file(name)
+    if path is None:
+        return None
+    try:
+        model.model_validate_json(path.read_bytes())
+    except ValidationError as error:
+        first = error.errors()[0]
+        return f"{'.'.join(str(part) for part in first['loc']) or name}: {first['msg']}"
+    return None
 
 
 def read_model[Model: BaseModel](role: RoleOutcome, name: str, model: type[Model]) -> Model | None:
@@ -97,6 +110,8 @@ def end(ctx: StepContext, outcome: StepOutcome, target: Target, event: dict[str,
         return done(NEEDS_YOU, failed or "")
     validation = read_model(role, VALIDATION, Validation) if actor == ROLE_EXECUTOR else None
     if actor == ROLE_EXECUTOR and validation is None:
+        if (why := unparsed(role, VALIDATION, Validation)) is not None:
+            return done(NEEDS_YOU, f"the executor's verdict did not parse ({why})")
         return done(NEEDS_YOU, "the executor recorded no verdict on the plan")
     # A rejected plan or an empty change is the actor's answer that nothing is warranted, not a breakage.
     if validation is not None and validation.verdict == "reject":

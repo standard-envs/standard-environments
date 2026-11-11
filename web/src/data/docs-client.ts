@@ -122,12 +122,29 @@ export async function restoreDocsRevision(id: string, expectedRevisionId: string
   return docsPageSchema.parse(await docsRequest(`/pages/${id}/restore`, json("POST", { expected_revision_id: expectedRevisionId, revision_id: revisionId })));
 }
 
+/** What the API answers for a stored image or video. */
+const uploadedMediaSchema = z.object({ sha256: z.string(), url: z.string(), content_type: z.string(), size_bytes: z.number() });
+
 /** Store an image and return its authenticated, same-origin bridge URL. */
 export async function uploadDocsImage(file: File): Promise<string> {
   const body = new FormData();
   body.append("file", file);
-  const image = z.object({ sha256: z.string(), url: z.string(), content_type: z.string(), size_bytes: z.number() }).parse(await docsRequest("/images", { method: "POST", body }));
+  const image = uploadedMediaSchema.parse(await docsRequest("/images", { method: "POST", body }));
   return `${API_BASE_URL}/docs/images/${image.sha256}`;
+}
+
+/** Stream a video's bytes as the request body, its size in the query (the bridge forwards
+ *  no Content-Length), and return its same-origin bridge URL. */
+export async function uploadDocsVideo(file: File): Promise<string> {
+  const video = uploadedMediaSchema.parse(await docsRequest(`/videos?size=${file.size}`, { method: "POST", body: file, headers: { "Content-Type": file.type || "video/mp4" } }));
+  return `${API_BASE_URL}/docs/videos/${video.sha256}`;
+}
+
+/** Send a video to the video route and any other file to the image route; a file the
+ *  browser could not type goes by its `.mp4` or `.webm` extension. */
+export function uploadDocsMedia(file: File): Promise<string> {
+  const video = file.type.startsWith("video/") || (!file.type && /\.(?:mp4|webm)$/i.test(file.name));
+  return video ? uploadDocsVideo(file) : uploadDocsImage(file);
 }
 
 /** Import missing guides and return stable IDs for already existing guides. */

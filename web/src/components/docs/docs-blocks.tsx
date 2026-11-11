@@ -3,6 +3,7 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import Image from "next/image";
 import { Info, Lightbulb, MessageSquare, OctagonAlert, TriangleAlert, type LucideIcon } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import type { DocsBlock, DocsInline } from "@/data/docs-client";
 import { API_BASE_URL } from "@/lib/api-base";
 import { DocsCode, DocsCodeTabs, docsCodeLabel } from "./docs-code";
@@ -49,11 +50,21 @@ export function docsInlineText(items: DocsInline[]): string {
   return items.map(/** Collect text from this inline span. */ (item) => item.text ?? docsInlineText(item.content ?? [])).join("");
 }
 
+/** Accept a documentation asset only from its own authenticated upload route. */
+function docsMediaUrl(route: "images" | "videos", value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const match = new RegExp(`^(?:/api/ge)?/docs/${route}/([a-f0-9]{64})$`).exec(value);
+  return match ? `${API_BASE_URL}/docs/${route}/${match[1]}` : undefined;
+}
+
 /** Accept documentation images only from the authenticated image route. */
 export function docsImageUrl(value: unknown): string | undefined {
-  if (typeof value !== "string") return undefined;
-  const match = /^(?:\/api\/ge)?\/docs\/images\/([a-f0-9]{64})$/.exec(value);
-  return match ? `${API_BASE_URL}/docs/images/${match[1]}` : undefined;
+  return docsMediaUrl("images", value);
+}
+
+/** Accept documentation videos only from the authenticated video route. */
+export function docsVideoUrl(value: unknown): string | undefined {
+  return docsMediaUrl("videos", value);
 }
 
 type ImageWaiter = { start: () => void; active: boolean; released: boolean };
@@ -86,6 +97,11 @@ export function reserveImageLoad(start: () => void): () => void {
 /** Use the same bounded backoff for editor and reader image loads. */
 export function docsImageRetryDelay(attempt: number): number { return 1000 * 2 ** attempt + Math.floor(Math.random() * 250); }
 
+/** Notice for an image or video that cannot be shown, in the error status color (UI rule 2). */
+function MediaUnavailable({ kind, retry }: { kind: "Image" | "Video"; retry?: ReactNode }) {
+  return retry ? <p role="alert" className="text-err">{kind} unavailable. {retry}</p> : <p className="text-err">{kind} unavailable</p>;
+}
+
 /** Load one authenticated image with bounded admission and failure-only retries. */
 function DocsImage({ src, name, width, alignment }: { src: string; name: string; width: number; alignment: string }) {
   const [attempt, setAttempt] = useState(0);
@@ -111,7 +127,7 @@ function DocsImage({ src, name, width, alignment }: { src: string; name: string;
     const delay = docsImageRetryDelay(attempt);
     timer.current = setTimeout(/** Start the next attempt after a failure. */ () => { timer.current = undefined; setAttempt(/** Advance the retry count. */ (previous) => previous + 1); }, delay);
   }
-  if (failed) return <p role="alert">Image unavailable. <button type="button" className="text-accent underline" onClick={/** Restart attempts after an explicit retry. */ () => { setFailed(false); setAttempt(0); setRound(/** Start a fresh manual retry round. */ (previous) => previous + 1); }}>Retry {name}</button></p>;
+  if (failed) return <MediaUnavailable kind="Image" retry={<Button type="button" onClick={/** Restart attempts after an explicit retry. */ () => { setFailed(false); setAttempt(0); setRound(/** Start a fresh manual retry round. */ (previous) => previous + 1); }}>Retry {name}</Button>} />;
   if (!ready) return <p className="text-sm text-muted">Loading image…</p>;
   return <Image key={`${round}-${attempt}`} unoptimized loading="eager" src={attempt || round ? `${src}?docsRetry=${round}-${attempt}` : src} width={width} height={800} alt={name} onLoad={loaded} onError={failedLoad} className={`h-auto max-h-[36rem] max-w-full rounded-lg object-contain ${alignment}`} />;
 }
@@ -119,7 +135,15 @@ function DocsImage({ src, name, width, alignment }: { src: string; name: string;
 /** Reveal a link-only image through the same admission and retry queue as previews. */
 function DocsImageLink({ src, name, width, alignment }: { src: string; name: string; width: number; alignment: string }) {
   const [open, setOpen] = useState(false);
-  return open ? <DocsImage src={src} name={name} width={width} alignment={alignment} /> : <button type="button" className="text-accent underline" onClick={/** Reveal the image in the guide. */ () => setOpen(true)}>{name}</button>;
+  return open ? <DocsImage src={src} name={name} width={width} alignment={alignment} /> : <Button type="button" onClick={/** Reveal the image in the guide. */ () => setOpen(true)}>{name}</Button>;
+}
+
+/** Play an uploaded video at its saved width, or a button that reveals it when the
+ *  block hides its preview, as image blocks do. */
+function DocsVideo({ src, name, width, alignment, preview }: { src: string; name: string; width?: number; alignment: string; preview: boolean }) {
+  const [open, setOpen] = useState(preview);
+  if (!open) return <Button type="button" onClick={/** Reveal the video in the guide. */ () => setOpen(true)}>{name}</Button>;
+  return <video src={src} controls playsInline preload="metadata" aria-label={name} style={width ? { width } : undefined} className={`block max-w-full rounded-md border border-border ${width ? "" : "w-full"} ${alignment}`} />;
 }
 
 /** Bound unvalidated local preview spans before allocating table geometry. */
@@ -184,7 +208,13 @@ function Block({ block, context, placement = {} }: { block: DocsBlock; context: 
     const width = Number(block.props?.previewWidth);
     const imageAlignment = block.props?.textAlignment === "center" ? "mx-auto" : block.props?.textAlignment === "right" ? "ml-auto" : "";
     const name = String(block.props?.name ?? "") || "Documentation image";
-    body = <figure>{src ? block.props?.showPreview === false ? <DocsImageLink key={src} src={src} width={width > 0 && width <= 4096 ? width : 1200} name={name} alignment={imageAlignment} /> : <DocsImage key={src} src={src} width={width > 0 && width <= 4096 ? width : 1200} name={name} alignment={imageAlignment} /> : <p>Image unavailable</p>}{Boolean(block.props?.caption) && <figcaption data-doc-block-content={block.id} className="mt-2 text-sm text-muted">{String(block.props?.caption)}</figcaption>}</figure>;
+    body = <figure>{src ? block.props?.showPreview === false ? <DocsImageLink key={src} src={src} width={width > 0 && width <= 4096 ? width : 1200} name={name} alignment={imageAlignment} /> : <DocsImage key={src} src={src} width={width > 0 && width <= 4096 ? width : 1200} name={name} alignment={imageAlignment} /> : <MediaUnavailable kind="Image" />}{Boolean(block.props?.caption) && <figcaption data-doc-block-content={block.id} className="mt-2 text-sm text-muted">{String(block.props?.caption)}</figcaption>}</figure>;
+  } else if (block.type === "video") {
+    const src = docsVideoUrl(block.props?.url);
+    const width = Number(block.props?.previewWidth);
+    const videoAlignment = block.props?.textAlignment === "center" ? "mx-auto" : block.props?.textAlignment === "right" ? "ml-auto" : "";
+    const name = String(block.props?.name ?? "") || "Documentation video";
+    body = <figure>{src ? <DocsVideo key={`${src}:${block.props?.showPreview !== false}`} src={src} name={name} width={width > 0 && width <= 4096 ? width : undefined} alignment={videoAlignment} preview={block.props?.showPreview !== false} /> : <MediaUnavailable kind="Video" />}{Boolean(block.props?.caption) && <figcaption data-doc-block-content={block.id} className="mt-2 text-sm text-muted">{String(block.props?.caption)}</figcaption>}</figure>;
   } else if (block.type === "codeBlock") {
     body = isCodeWindow(block) ? <DocsCode blockId={block.id} source={codeSource(block)} language={block.props?.language} header={codeHeader} /> : <DocsDiagram code={codeSource(block)} />;
   } else if (callout) {
@@ -208,7 +238,7 @@ function Block({ block, context, placement = {} }: { block: DocsBlock; context: 
   const backgroundColor = callout ? undefined : colors[String(block.props?.backgroundColor)];
   const blockStyle = { textAlign: alignment === "center" || alignment === "right" || alignment === "justify" ? alignment : undefined, color: colors[String(block.props?.textColor)], backgroundColor: backgroundColor ? `${backgroundColor}24` : undefined } as const;
   const childContext = <DocsBlocks blocks={block.children ?? []} onBlockClick={onBlockClick} selectedBlockId={selectedBlockId} idPrefix={idPrefix} revealBlockId={revealBlockId} />;
-  const contentOnInner = ["bulletListItem", "numberedListItem", "checkListItem", "image", "table", "codeBlock"].includes(block.type) || Boolean(callout);
+  const contentOnInner = ["bulletListItem", "numberedListItem", "checkListItem", "image", "video", "table", "codeBlock"].includes(block.type) || Boolean(callout);
   return <div id={`${idPrefix}${block.id}`} data-doc-block-id={block.id} data-docs-block-id={block.id} data-block-type={block.type} className={`group/doc-block relative scroll-mt-20 rounded pr-7 ${selectedBlockId === block.id ? styles.selected : ""}`}>
     {onBlockClick && <button type="button" className="absolute right-0 top-1 rounded p-1.5 text-muted opacity-0 transition-opacity hover:bg-elev hover:text-accent focus:opacity-100 group-hover/doc-block:opacity-100 group-focus-within/doc-block:opacity-100" aria-label={`Discuss this ${block.type} block`} title="Comment on this section" onClick={/** Open discussion for this block. */ () => onBlockClick(block.id)}><MessageSquare aria-hidden="true" size={14} /></button>}
     {block.type === "heading" && block.props?.isToggleable === true && block.children?.length ? <details open>

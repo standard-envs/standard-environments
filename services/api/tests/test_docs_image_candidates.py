@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock
 
 import sqlalchemy as sa
 
-from ge_api.services.docs_pages import published_image_digests
+from ge_api.services.docs_pages import published_media_digests
 
 
 async def test_published_image_lookup_closes_cursor_after_all_actual_matches():
@@ -68,7 +68,7 @@ async def test_published_image_lookup_closes_cursor_after_all_actual_matches():
         return None
 
     session = SimpleNamespace(execute=AsyncMock(side_effect=execute))
-    assert await published_image_digests(session, {first, second}) == {first, second}
+    assert await published_media_digests(session, {first, second}) == {first, second}
     assert commands == ["DECLARE", "FETCH", "CLOSE"]
 
 
@@ -88,7 +88,7 @@ async def test_published_image_lookup_closes_cursor_when_cancelled():
         return None
 
     session = SimpleNamespace(execute=AsyncMock(side_effect=execute))
-    task = asyncio.create_task(published_image_digests(session, {"a" * 64}))
+    task = asyncio.create_task(published_media_digests(session, {"a" * 64}))
     await asyncio.wait_for(entered.wait(), 5)
     task.cancel()
     await asyncio.gather(task, return_exceptions=True)
@@ -108,7 +108,7 @@ async def test_cancelled_lookup_closes_the_postgres_cursor(session, monkeypatch)
         return await original(statement, *args, **kwargs)
 
     monkeypatch.setattr(session, "execute", execute)
-    task = asyncio.create_task(published_image_digests(session, {"a" * 64}))
+    task = asyncio.create_task(published_media_digests(session, {"a" * 64}))
     await asyncio.wait_for(entered.wait(), 5)
     task.cancel()
     await asyncio.gather(task, return_exceptions=True)

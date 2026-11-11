@@ -5,14 +5,14 @@ import type { DocsPage } from "@/data/docs-client";
 import { DocsEditorVisual } from "./docs-editor-visual";
 import { clearDocsRecovery, readDocsRecovery } from "./docs-editor-recovery";
 
-const api = vi.hoisted(/** Create the fetch docs page test state. */ () => ({ fetchDocsPage: vi.fn(), fetchDocsPageById: vi.fn(), fetchDocsPages: vi.fn(), saveDocsPage: vi.fn(), publishDocsPage: vi.fn(), fetchDocsHistory: vi.fn(), restoreDocsRevision: vi.fn(), createDocsPage: vi.fn(), seedDocsPages: vi.fn(), uploadDocsImage: vi.fn() }));
-const editor = vi.hoisted(/** Create the replace blocks test state. */ () => ({ document: [] as unknown[], replaceBlocks: vi.fn(), insertBlocks: vi.fn(), getTextCursorPosition: /** Return the selected block in the editor fixture. */ () => ({ block: { id: "intro" } }) }));
+const api = vi.hoisted(/** Create the fetch docs page test state. */ () => ({ fetchDocsPage: vi.fn(), fetchDocsPageById: vi.fn(), fetchDocsPages: vi.fn(), saveDocsPage: vi.fn(), publishDocsPage: vi.fn(), fetchDocsHistory: vi.fn(), restoreDocsRevision: vi.fn(), createDocsPage: vi.fn(), seedDocsPages: vi.fn(), uploadDocsImage: vi.fn(), uploadDocsMedia: vi.fn() }));
+const editor = vi.hoisted(/** Create the replace blocks test state. */ () => ({ document: [] as unknown[], options: undefined as undefined | { resolveFileUrl?: (url: string) => Promise<string> }, replaceBlocks: vi.fn(), insertBlocks: vi.fn(), getTextCursorPosition: /** Return the selected block in the editor fixture. */ () => ({ block: { id: "intro" } }) }));
 const auth = vi.hoisted(/** Hold the current operator identity. */ () => ({ userId: "operator-a" }));
 const router = vi.hoisted(/** Create the replace test state. */ () => ({ replace: vi.fn(), push: vi.fn() }));
 vi.mock("@/data/docs-client", /** Provide the docs client test mock. */ () => api);
 vi.mock("@/lib/identity", /** Provide the identity test mock. */ () => ({ useIdentity: /** Return the mocked identity. */ () => ({ capabilities: { isAdmin: true }, identity: auth }) }));
 vi.mock("next/navigation", /** Provide the navigation test mock. */ () => ({ useRouter: /** Return the mocked router. */ () => router, useSearchParams: /** Read the current editor query. */ () => new URLSearchParams(window.location.search) }));
-vi.mock("@blocknote/react", /** Provide the react test mock. */ () => ({ useCreateBlockNote: /** Return the mocked create block note. */ () => editor, FilePanelController: /** Omit the file panel in this editor fixture. */ () => null }));
+vi.mock("@blocknote/react", /** Provide the react test mock. */ () => ({ useCreateBlockNote: /** Record the editor options and return the mocked editor. */ (options: typeof editor.options) => { editor.options = options; return editor; }, FilePanelController: /** Omit the file panel in this editor fixture. */ () => null }));
 vi.mock("@blocknote/ariakit", /** Provide the ariakit test mock. */ () => ({ BlockNoteView: /** Expose a control that triggers the editor change callback. */ ({ onChange }: { onChange: () => void }) => <button onClick={onChange}>Change content</button> }));
 vi.mock("./docs-diagram", /** Provide the docs diagram test mock. */ () => ({ DocsDiagram: /** Show the diagram source in the preview fixture. */ ({ code }: { code: string }) => <pre data-testid="diagram-preview">{code}</pre> }));
 
@@ -586,6 +586,14 @@ describe("documentation editor", /** Group documentation editor checks. */ () =>
     expect(editor.insertBlocks).toHaveBeenCalledWith([{ type: "codeBlock", props: { language: "mermaid" }, content: "flowchart LR\nA[Task]-->B[Run]" }], "intro", "after");
     expect(editor.document[0]).toEqual(page.blocks[0]);
     expect(screen.getByRole("button", { name: "Save draft" })).toBeEnabled();
+  });
+
+  it("resolves uploaded video and image URLs for the editor's own file blocks", /** Resolve both media routes. */ async () => {
+    await load();
+    const sha = "d".repeat(64);
+    await expect(editor.options?.resolveFileUrl?.(`/api/ge/docs/videos/${sha}`)).resolves.toContain(`/docs/videos/${sha}`);
+    await expect(editor.options?.resolveFileUrl?.(`/api/ge/docs/images/${sha}`)).resolves.toContain(`/docs/images/${sha}`);
+    await expect(editor.options?.resolveFileUrl?.("https://example.com/clip.mp4")).resolves.toBe("");
   });
 
   it("uploads an image before inserting its authenticated asset URL", /** Uploads an image before inserting its authenticated asset URL. */ async () => {

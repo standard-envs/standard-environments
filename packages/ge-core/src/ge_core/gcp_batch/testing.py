@@ -37,6 +37,7 @@ from ge_core.gcp_batch.manifest import (
 )
 from ge_core.gcp_batch.objects import LocalNamedObjectStore
 from ge_core.gcp_batch.placement import (
+    ADDRESS_METRIC,
     BOOT_DISK_METRIC,
     INSTANCES_METRIC,
     PREEMPTIBLE_METRIC,
@@ -388,6 +389,7 @@ class FakeCapacity:
         if region in self.raises:
             raise self.raises[region]
         metrics = {m for m in QUOTA_METRIC_BY_FAMILY.values() if m is not None} | {
+            ADDRESS_METRIC,
             INSTANCES_METRIC,
             PREEMPTIBLE_METRIC,
             BOOT_DISK_METRIC,

@@ -230,7 +230,7 @@ and gateway route without passing through submit.
   processes:          |  Cloud Run  ge-litellm-<env>-runtime |
   docker containers   |  public facade, no secrets,          |
   GCP Batch VMs       |  inference routes only               |
-  (Cloud NAT egress)  +------------------+-------------------+
+  (own address/NAT)   +------------------+-------------------+
   ------------------>                    | runtime SA holds run.invoker
                                          v
   API and worker      +-------------------------------+
@@ -929,7 +929,10 @@ answers 401. It strips the known route suffix (`/v1/messages`, `/v1/chat/complet
 `/v1/responses`, ...), reads the name, a trailing level from `URL_REASONING_LEVELS`, and the model in
 between (it may hold slashes), and sends them as `x-ge-saved-key`, `x-ge-model` and `x-ge-reasoning`
 with the internal LiteLLM key `sk-ge-se-<hash>` derived from the SE key. The body and the response
-pass unchanged. It holds no database and no secrets.
+pass unchanged. It holds no database and no secrets. It runs the image pinned in
+`infra/litellm/gcp/variables.tf`, and `test_gateway_runtime_pin` fails when the facade's source differs
+from what that image was built from. #1677 and #1724 changed the facade without a new image, and
+after #1724's release on 2026-11-10 production answered every `/k/` path 404.
 
 **LiteLLM.** An SE key's LiteLLM key is minted when the SE key is made (`mint_se_key`), allowed every
 model, alias `ge-se-<prefix>`, metadata `{ge_user_id, ge_se_key}`. Its `se_key_access` row commits

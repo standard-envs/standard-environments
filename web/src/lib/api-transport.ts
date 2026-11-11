@@ -211,8 +211,8 @@ export function presentedApiKey(request: Request): string | null {
 }
 
 /** POST uploads streamed through the bridge: bundles, overlays, analyses, Skill2Env
- *  sources, harness archives and documentation images. */
-const UPLOAD_ROUTES = [/^harnesses\/versions$/, /^bundles$/, /^docs\/images$/, /^skill-overlays$/, /^rounds\/[^/]+\/analyses$/, /^analyses$/, /^skill2env\/sources\/upload$/];
+ *  sources, harness archives, and documentation images and videos. */
+const UPLOAD_ROUTES = [/^harnesses\/versions$/, /^bundles$/, /^docs\/images$/, /^docs\/videos$/, /^skill-overlays$/, /^rounds\/[^/]+\/analyses$/, /^analyses$/, /^skill2env\/sources\/upload$/];
 
 /** Uploads (see `isUpload`) one identity may have in flight here; more get a 429 to retry. */
 const MAX_UPLOADS_PER_IDENTITY = 2;
@@ -254,6 +254,8 @@ function uploadBodyLimit(request: Request, path: string[]): number | undefined {
   const route = path.join("/");
   if (request.method === "POST" && route === "harnesses/versions") return 32 * 1024 * 1024;
   if (request.method === "POST" && route === "docs/images") return MAX_DOC_IMAGE_REQUEST_BYTES;
+  // Videos have no size cap (owner's call); the API refuses a body unlike its declared `size`.
+  if (request.method === "POST" && route === "docs/videos") return Number.POSITIVE_INFINITY;
   if (request.method === "PUT" && UPLOAD_PUT_ROUTES.some((upload) => upload.test(route))) return MAX_SESSION_FILE_BYTES;
   return request.method === "POST" && route === "uploads" ? MAX_SESSION_LIST_BYTES : undefined;
 }

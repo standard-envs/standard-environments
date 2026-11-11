@@ -12,6 +12,7 @@ import pytest
 
 from ge_core.config import GcpBatchSettings
 from ge_core.gcp_batch.placement import (
+    ADDRESS_METRIC,
     BOOT_DISK_METRIC,
     DEFAULT_US_PLACEMENTS,
     DEFAULT_US_REGIONS,
@@ -342,6 +343,41 @@ async def test_instances_headroom_below_vm_count_partially_fits():
     assert three[0].pacing == QuotaPacing(
         metric=INSTANCES_METRIC, headroom=2.0, limit=10.0
     )
+
+
+async def test_a_public_address_per_vm_paces_a_region_on_its_address_row():
+    """A VM that takes a public address draws one from `IN_USE_ADDRESSES` (575 a
+    region, read 2026-11-10); a VM behind NAT draws none, so the row is not read."""
+    quotas = {
+        ("us-east1", "CPUS"): (200.0, 0.0),
+        ("us-east1", INSTANCES_METRIC): (100.0, 0.0),
+        ("us-east1", ADDRESS_METRIC): (575.0, 573.0),
+    }
+    offered = {"us-east1-b": {"e2-standard-4"}}
+    public = _settings(zones=["us-east1-b"], external_ip=True)
+    [fit] = await eligible_candidates(
+        public,
+        FakeCapacity(quotas=quotas, offered=offered),
+        machine_type="e2-standard-4",
+        vm_count=3,
+    )
+    assert fit.available_vm_count == 2
+    assert fit.pacing == QuotaPacing(metric=ADDRESS_METRIC, headroom=2.0, limit=575.0)
+    del quotas[("us-east1", ADDRESS_METRIC)]
+    [private] = await eligible_candidates(
+        _settings(zones=["us-east1-b"]),
+        FakeCapacity(quotas=quotas, offered=offered),
+        machine_type="e2-standard-4",
+        vm_count=3,
+    )
+    assert private.available_vm_count == 3 and private.pacing is None
+    quotas[("us-east1", ADDRESS_METRIC)] = (575.0, 575.0)
+    verdict = await binding_metric(
+        public,
+        FakeCapacity(quotas=quotas, offered=offered),
+        requested_machine_type="e2-standard-4",
+    )
+    assert verdict.metric == ADDRESS_METRIC
 
 
 async def test_zone_where_type_not_offered_is_dropped_while_others_remain():

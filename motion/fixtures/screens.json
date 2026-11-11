@@ -1,0 +1,84 @@
+{
+ "round": {
+  "file": "screens/round.png",
+  "w": 957,
+  "h": 735,
+  "targets": [
+   {
+    "x": 245,
+    "y": 589,
+    "width": 140,
+    "height": 30
+   },
+   {
+    "x": 25,
+    "y": 589,
+    "width": 212,
+    "height": 30
+   }
+  ]
+ },
+ "trace": {
+  "file": "screens/trace.png",
+  "w": 1280,
+  "h": 720,
+  "targets": [
+   {
+    "x": 591.21875,
+    "y": 402,
+    "width": 57.25,
+    "height": 15
+   },
+   {
+    "x": 1064.671875,
+    "y": 146.5,
+    "width": 119.71875,
+    "height": 15
+   }
+  ]
+ },
+ "create": {
+  "file": "screens/create.png",
+  "w": 1280,
+  "h": 720,
+  "targets": [
+   {
+    "x": 159,
+    "y": 391,
+    "width": 448,
+    "height": 18
+   },
+   {
+    "x": 475,
+    "y": 474,
+    "width": 95,
+    "height": 24
+   },
+   {
+    "x": 159,
+    "y": 510,
+    "width": 150,
+    "height": 16
+   }
+  ]
+ },
+ "results": {
+  "file": "screens/round.png",
+  "w": 957,
+  "h": 735,
+  "targets": [
+   {
+    "x": 268,
+    "y": 48,
+    "width": 58,
+    "height": 24
+   },
+   {
+    "x": 120,
+    "y": 46,
+    "width": 94,
+    "height": 28
+   }
+  ]
+ }
+}

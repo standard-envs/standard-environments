@@ -103,6 +103,13 @@ DEPLOYMENT_SWITCHES: tuple[DeploymentSwitch, ...] = (
         prod_value="true",
     ),
     DeploymentSwitch(
+        "core",
+        "gcpbatch.external_ip",
+        "a temporary public address per GCP Batch VM, so its traffic skips Cloud NAT",
+        _R,
+        prod_value="true",
+    ),
+    DeploymentSwitch(
         "api",
         "image_liveness_check",
         "the submit-time image liveness probe",

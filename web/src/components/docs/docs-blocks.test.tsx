@@ -19,6 +19,56 @@ describe("documentation blocks", /** Cover the read-only block renderer. */ () =
     expect(new URL(screen.getByAltText("Example").getAttribute("src")!, window.location.href).href).toBe(new URL(`/api/ge/docs/images/${"a".repeat(64)}`, window.location.href).href);
     expect(container.querySelectorAll("img")).toHaveLength(1);
   });
+  it("plays videos only from the authenticated video route", /** Check the video block's source and caption. */ () => {
+    const sha = "e".repeat(64);
+    const { container } = render(<DocsBlocks blocks={[
+      { id: "clip", type: "video", props: { url: `/api/ge/docs/videos/${sha}`, caption: "How a campaign starts" }, children: [] },
+      { id: "foreign", type: "video", props: { url: `/api/ge/docs/images/${sha}` }, children: [] },
+    ]} />);
+    const video = container.querySelector("#clip video");
+    expect(video).toHaveAttribute("src", `/api/ge/docs/videos/${sha}`);
+    expect(video).toHaveAttribute("controls");
+    expect(container.querySelector("#clip figcaption")).toHaveTextContent("How a campaign starts");
+    expect(container.querySelector("#foreign video")).toBeNull();
+    expect(container.querySelector("#foreign")).toHaveTextContent("Video unavailable");
+  });
+
+  it("shows an image or video that cannot be shown in the error status color", /** UI rule 2: a failure notice must not blend into body text. */ () => {
+    render(<DocsBlocks blocks={[
+      { id: "bad-image", type: "image", props: { url: "https://example.com/a.png" }, children: [] },
+      { id: "bad-video", type: "video", props: { url: "https://example.com/a.mp4" }, children: [] },
+    ]} />);
+    expect(screen.getByText("Image unavailable")).toHaveClass("text-err");
+    expect(screen.getByText("Video unavailable")).toHaveClass("text-err");
+  });
+
+  it("keeps a video's saved width and hidden preview, as images do", /** Check previewWidth and showPreview on video blocks. */ () => {
+    const sha = "f".repeat(64);
+    const { container } = render(<DocsBlocks blocks={[
+      { id: "sized", type: "video", props: { url: `/api/ge/docs/videos/${sha}`, previewWidth: 640, textAlignment: "center" }, children: [] },
+      { id: "hidden", type: "video", props: { url: `/api/ge/docs/videos/${sha}`, name: "how-it-starts.mp4", showPreview: false }, children: [] },
+    ]} />);
+    const sized = container.querySelector<HTMLVideoElement>("#sized video");
+    expect(sized?.style.width).toBe("640px");
+    expect(sized).toHaveClass("mx-auto");
+    expect(container.querySelector("#hidden video")).toBeNull();
+    fireEvent.click(within(container.querySelector<HTMLElement>("#hidden")!).getByRole("button", { name: "how-it-starts.mp4" }));
+    expect(container.querySelector("#hidden video")).toHaveAttribute("src", `/api/ge/docs/videos/${sha}`);
+  });
+
+
+  it("follows a video's saved preview setting when it changes under the same URL", /** Check that a later showPreview change is rendered, as image blocks render it. */ () => {
+    const url = `/api/ge/docs/videos/${"e".repeat(64)}`;
+    /** One video block with the given preview setting. */
+    const blocks = (showPreview: boolean) => [{ id: "clip", type: "video", props: { url, name: "clip.mp4", showPreview }, children: [] }];
+    const { container, rerender } = render(<DocsBlocks blocks={blocks(false)} />);
+    expect(container.querySelector("#clip video")).toBeNull();
+    rerender(<DocsBlocks blocks={blocks(true)} />);
+    expect(container.querySelector("#clip video")).toHaveAttribute("src", url);
+    rerender(<DocsBlocks blocks={blocks(false)} />);
+    expect(container.querySelector("#clip video")).toBeNull();
+  });
+
   it("renders Mermaid source as a diagram", /** Check diagram blocks retain their source. */ () => {
     const { container } = render(<DocsBlocks blocks={[{ id: "diagram", type: "codeBlock", props: { language: "mermaid" }, content: [{ type: "text", text: "flowchart LR\nA[Choose task] --> B[Run agent]" }] }]} />);
     expect(screen.getByRole("figure", { name: "Rendered diagram" })).toHaveTextContent("Choose task");
@@ -333,8 +383,29 @@ it("retries failed image loads a bounded number of times and offers manual retry
   }
   fireEvent.error(screen.getByAltText("Example"));
   expect(screen.getByRole("alert")).toHaveTextContent("Image unavailable");
+  expect(screen.getByRole("alert")).toHaveClass("text-err");
   fireEvent.click(screen.getByRole("button", { name: "Retry Example" }));
   expect(new URL(screen.getByAltText("Example").getAttribute("src")!, window.location.href).searchParams.has("docsRetry")).toBe(true);
+});
+
+
+it("styles the media reveal and retry controls as buttons", /** Check UI rule 1 for every control a reader clicks on a media block. */ () => {
+  /** Expect the shared button styling, never a text link's underline. */
+  const looksLikeAButton = (element: HTMLElement) => { expect(element).toHaveClass("inline-flex", "border"); expect(element).not.toHaveClass("underline"); };
+  const { container } = render(<DocsBlocks blocks={[
+    { id: "image-hidden", type: "image", props: { url: `/api/ge/docs/images/${"d".repeat(64)}`, name: "hidden.png", showPreview: false } },
+    { id: "video-hidden", type: "video", props: { url: `/api/ge/docs/videos/${"e".repeat(64)}`, name: "clip.mp4", showPreview: false }, children: [] },
+  ]} />);
+  looksLikeAButton(within(container.querySelector<HTMLElement>("#image-hidden")!).getByRole("button", { name: "hidden.png" }));
+  looksLikeAButton(within(container.querySelector<HTMLElement>("#video-hidden")!).getByRole("button", { name: "clip.mp4" }));
+  vi.useFakeTimers(); vi.spyOn(Math, "random").mockReturnValue(0);
+  render(<DocsBlocks blocks={[{ id: "image", type: "image", props: { url: `/api/ge/docs/images/${"a".repeat(64)}`, name: "Example" } }]} />);
+  for (const delay of [1000, 2000, 4000]) {
+    fireEvent.error(screen.getByAltText("Example"));
+    act(/** Advance the failure-only retry delay. */ () => vi.advanceTimersByTime(delay));
+  }
+  fireEvent.error(screen.getByAltText("Example"));
+  looksLikeAButton(screen.getByRole("button", { name: "Retry Example" }));
 });
 
 it("cancels a scheduled image retry when its block unmounts", /** Avoid retrying an image after leaving the guide. */ () => {

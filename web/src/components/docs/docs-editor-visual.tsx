@@ -10,11 +10,11 @@ import "@blocknote/ariakit/style.css";
 import "./docs-editor.css";
 
 import { ApiRequestError } from "@/data/client";
-import { createDocsPage, fetchDocsHistory, fetchDocsPage, fetchDocsPageById, fetchDocsPages, publishDocsPage, restoreDocsRevision, saveDocsPage, seedDocsPages, uploadDocsImage, type DocsBlock, type DocsDraft, type DocsPage, type DocsPageSummary, type DocsRevision } from "@/data/docs-client";
+import { createDocsPage, fetchDocsHistory, fetchDocsPage, fetchDocsPageById, fetchDocsPages, publishDocsPage, restoreDocsRevision, saveDocsPage, seedDocsPages, uploadDocsImage, uploadDocsMedia, type DocsBlock, type DocsDraft, type DocsPage, type DocsPageSummary, type DocsRevision } from "@/data/docs-client";
 import { DOCS_TARGETS } from "@/lib/docs-targets";
 import { docsEditorHref, safeDocsEditorReturn } from "@/lib/docs-editor-return";
 import { useIdentity } from "@/lib/identity";
-import { DocsBlocks, docsImageUrl } from "./docs-blocks";
+import { DocsBlocks, docsImageUrl, docsVideoUrl } from "./docs-blocks";
 import { docsDraft, docsLiveTargets, docsParentChoices, docsSections } from "./docs-editor-state";
 import { docsEditorSchema } from "./docs-editor-schema";
 import { forgetDocsRecovery, readDocsRecovery, readPendingDocsSave, rememberDocsRecovery, savedDocsRecovery, setDocsRecoveryIdentity, trackPendingDocsSave } from "./docs-editor-recovery";
@@ -43,8 +43,8 @@ async function isRevisionConflict(error: unknown, pageId: string, baseRevisionId
 function DocsImagePanel({ blockId }: FilePanelProps) {
   const components = useComponentsContext()!;
   const [loading, setLoading] = useState(false);
-  const [tab, setTab] = useState("Upload image");
-  return <components.FilePanel.Root className="bn-panel" loading={loading} openTab={tab} setOpenTab={setTab} defaultOpenTab="Upload image" tabs={[{ name: "Upload image", tabPanel: <UploadTab blockId={blockId} setLoading={setLoading} /> }]} />;
+  const [tab, setTab] = useState("Upload");
+  return <components.FilePanel.Root className="bn-panel" loading={loading} openTab={tab} setOpenTab={setTab} defaultOpenTab="Upload" tabs={[{ name: "Upload", tabPanel: <UploadTab blockId={blockId} setLoading={setLoading} /> }]} />;
 }
 
 /** Guard both browser exits and internal anchor navigation while edits are unsaved. */
@@ -182,8 +182,8 @@ function EditorDocument({ initial, pages, userId, returnTo }: { initial: DocsPag
   const editor = useCreateBlockNote({
     schema: docsEditorSchema,
     initialContent: draft.blocks.length ? draft.blocks as EditorBlock[] : undefined,
-    uploadFile: uploadDocsImage,
-    resolveFileUrl: /** Resolve authenticated image URLs for the editor. */ async (url) => docsImageUrl(url) ?? "",
+    uploadFile: uploadDocsMedia,
+    resolveFileUrl: /** Resolve authenticated video and image URLs for the editor. */ async (url) => docsVideoUrl(url) ?? docsImageUrl(url) ?? "",
     domAttributes: { editor: { "aria-label": "Documentation content" } },
   });
   useUnsavedDocs(dirty, leave);
