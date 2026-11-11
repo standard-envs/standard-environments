@@ -181,11 +181,15 @@ def declared_task(task_toml: bytes | str | Mapping[str, Any]) -> DeclaredTask:
         return env if (found := separate(step)) is None else found
 
     builds_verifier = any(builds(st) for st in steps) if steps else builds(None)
-    if builds_verifier:
-        # each verifier build may rebuild the task image first, on top of its own
-        # clock (`source_build_clock`), and steps build in turn
-        rebuilds = sum(builds(st) for st in steps) if steps else 1
-        verifier_build += rebuilds * number(env.get("build_timeout_sec"), 600.0)
+    if table("metadata", "ge").get("image_policy") == "on_demand":
+        # each separate pass builds from source under its own clock (the task's when it
+        # has no table) plus the task's, rebuilt first (`source_build_clock`), in turn
+        task_clock = number(env.get("build_timeout_sec"), 600.0)
+        sources = [e for st in steps or [None] if (e := separate(st)) is not None]
+        verifier_build = (
+            sum(number(e.get("build_timeout_sec"), 600.0) + task_clock for e in sources)
+            or verifier_build
+        )
     passes = [graded_in(st) for st in steps] if steps else [graded_in(None)]
     # Harbor leaves an undeclared size unlimited, so a pass missing CPUs or memory
     # leaves the grader undeclared and its VM at the configured type.
