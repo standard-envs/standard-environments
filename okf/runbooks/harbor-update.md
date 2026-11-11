@@ -133,6 +133,71 @@ before any file changes. The rest is "Changing the pin" in the
 [Harbor fork chain](../architectures/harbor-fork-chain.md): the images rebuild
 their wheels from the new pin, and no image is published by hand.
 
+A new worktree's `mise.toml` is not trusted, so `mise run` refuses there; the task
+is `uv run python scripts/harbor_update.py pin`. Before pinning, list what the move
+carries, since another session's patch may sit under yours:
+
+```bash
+git -C <fork checkout> log --oneline <current pin>..origin/patched/<tag>
+```
+
+A pin move changes only the pin lines and `uv.lock`, which no Harbor test names. The
+push hook runs these six on any such change (`HARBOR_PIN_FILES` in
+`scripts/run_touched_tests.py`), about a minute in all:
+
+| Test | What a red result means |
+|---|---|
+| `test_harness_launch_snapshot.py` | a CLI is started with a different command, env or config for a model name or key GE sends |
+| `test_harness_registry_integrity.py` | a harness row's facts no longer match Harbor's source (a quoted line moved), so discovery would refuse the pin |
+| `test_harbor_pin.py` | the pin lines, the lock and the installed Harbor disagree |
+| `test_harness_host_coverage.py` | a harness GE offers has no host coverage behind an allowlist |
+| `test_launch_options.py` | the launch options Harbor declares no longer fit GE's policy |
+| `test_agents_roster.py` | the launcher's roster no longer matches Harbor's agents and routes |
+
+A launch snapshot diff is reviewed case by case, then rewritten with
+`uv run python packages/ge-core/tests/test_harness_launch_snapshot.py`. On a move
+within one upstream release nothing else is needed.
+
+## When upstream's release moves
+
+A new upstream release changes behavior in files our patches never touch, and that
+merges with no conflict. The replay and the fork gate do not see it. At 0.25.0,
+upstream changed how every model name is parsed: three gateway routes broke, the
+fork gate was green, and every retained proof still admitted them. So a release
+move adds three steps before this repo's pin pull request opens.
+
+1. Keep the old pin beside the new one. A second worktree at the commit before the
+   pin moves answers "did the update do this?" with one rerun:
+
+   ```bash
+   git worktree add --detach .worktrees/harbor-<old version>-baseline origin/main
+   ```
+
+2. Read the launch snapshot diff. Rewrite the fixture on the new pin and read every
+   changed case; each one is something a CLI now receives differently. The fixture
+   holds each gateway-routed harness with a slash-free alias and with a provider-led
+   name, because a dropped first segment shows only with the second.
+
+3. Run one real trial per gateway-routed harness, with a model name production
+   routes use, on the task that needs no MCP server:
+
+   ```bash
+   se registry smoke-gateway --harness <name> \
+     --task tests/fixtures/task-bundles/gateway-smoke-hello \
+     --model <a model recent production routes carry> \
+     --record-dir <jobs folder> --record-tag <tag>
+   ```
+
+   `proven` means the trial ended with no exception. Read the reward and the token
+   counts in the recorded `result.json`: a harness whose model call failed can still
+   print `proven`. Run a failing harness on the baseline worktree before blaming the
+   update; `GE_RUNNER__HARBOR_BIN` picks that worktree's Harbor and `GE_DATA_DIR`
+   keeps its proofs out of the main ledger.
+
+A route that passes on the old pin and fails on the new one is fixed in the fork, so
+the model names runs record do not change, and the pin moves to that commit. The pull
+request body carries the trial table: harness, old pin, new pin.
+
 ## Moving an editable checkout
 
 ```bash

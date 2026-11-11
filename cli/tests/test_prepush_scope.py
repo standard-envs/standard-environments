@@ -2130,3 +2130,29 @@ def test_zero_runs_its_lockfile_types_and_isolated_tests(
             "scripts/run_zero_tests.py",
         ],
     ]
+
+
+HARBOR_READERS = {
+    "packages/ge-core/tests/test_harbor_pin.py",
+    "packages/ge-core/tests/test_harness_host_coverage.py",
+    "packages/ge-core/tests/test_harness_launch_snapshot.py",
+    "packages/ge-core/tests/test_harness_registry_integrity.py",
+    "packages/ge-core/tests/test_launch_options.py",
+    "services/api/tests/test_agents_roster.py",
+}
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "uv.lock",
+        "packages/ge-core/pyproject.toml",
+        "packages/ge-criteria/pyproject.toml",
+    ],
+)
+def test_a_harbor_pin_move_runs_the_tests_that_read_installed_harbor(
+    path: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A pin move changes only these files, which no Harbor test names."""
+    monkeypatch.chdir(Path(__file__).resolve().parents[2])
+    assert set(gate._shared_guard_readers(path)) >= HARBOR_READERS

@@ -126,6 +126,8 @@ def test_smoke_gateway_uses_the_sanitized_operator_runner(
         trial_result_sha256="sha256:" + "a" * 64,
     )
 
+    model = ("--model", proof.gateway_model)
+
     async def smoke(**kwargs):
         observed.update(kwargs)
         return proof
@@ -133,7 +135,7 @@ def test_smoke_gateway_uses_the_sanitized_operator_runner(
     monkeypatch.setattr("ge_cli.main.run_gateway_smoke", smoke)
     result = CliRunner().invoke(
         app,
-        ["registry", "smoke-gateway", "--task", str(task)],
+        ["registry", "smoke-gateway", "--task", str(task), *model],
         env={"GE_DATA_DIR": str(tmp_path / "data")},
     )
 
@@ -147,11 +149,34 @@ def test_smoke_gateway_uses_the_sanitized_operator_runner(
 
     judged = CliRunner().invoke(
         app,
-        ["registry", "smoke-gateway", "--task", str(task), "--judge", "sh-0123abcd-q"],
+        [
+            "registry",
+            "smoke-gateway",
+            *("--task", str(task), *model),
+            *("--judge", "sh-0123abcd-q"),
+        ],
         env={"GE_DATA_DIR": str(tmp_path / "data")},
     )
     assert judged.exit_code == 0, judged.output
     assert observed["judge"] == "sh-0123abcd-q"
+
+
+def test_smoke_gateway_names_no_model_of_its_own(tmp_path: Path, monkeypatch) -> None:
+    """A default model outlives its listing, so the caller names a live one."""
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.setattr(Console, "_environ", {})
+    monkeypatch.setattr(rich_utils, "FORCE_TERMINAL", True)
+    task = tmp_path / "task"
+    task.mkdir()
+
+    async def smoke(**kwargs):
+        raise AssertionError(f"smoke ran with {kwargs['gateway_model']}")
+
+    monkeypatch.setattr("ge_cli.main.run_gateway_smoke", smoke)
+    result = CliRunner().invoke(app, ["registry", "smoke-gateway", "--task", str(task)])
+
+    assert result.exit_code == 2
+    assert "--model" in unstyle(result.output)
 
 
 def test_smoke_gateway_refuses_a_noncanonical_proof_ledger(
