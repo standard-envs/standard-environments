@@ -7,7 +7,7 @@ import asyncio
 import json
 import logging
 from collections import defaultdict
-from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import partial
@@ -263,11 +263,27 @@ def _admitted(
     }
 
 
+#: What a row's samples cover: its (task, version) pairs, and its runs.
+Coverage = tuple[Collection[tuple[UUID, int | None]], Collection[UUID]]
+
+
+def _coverage(
+    covers: Collection[tuple[UUID, int | None]], pools: Collection[UUID]
+) -> dict[str, list[Any]]:
+    """A row's coverage as its stored columns: pairs as parallel lists, in one order."""
+    pairs = sorted(covers, key=lambda p: (str(p[0]), p[1] is not None, p[1] or 0))
+    return {
+        "sampled_tasks": [task for task, _ in pairs],
+        "sampled_versions": [version for _, version in pairs],
+        "sampled_runs": sorted(pools, key=str),
+    }
+
+
 def _selection(
     items: Sequence[BenchmarkLeaderboardRow],
     incomplete: Sequence[BenchmarkLeaderboardRow],
     windows: Mapping[UUID, tuple[int, int]] | None = None,
-    carried: Sequence[Mapping[str, Any]] = (),
+    carried: Sequence[Coverage] = (),
 ) -> dict[str, Any]:
     """The trials leaderboard rows count, under short keys: a complete row's included
     attempts and every attempt of an incomplete one; *carried* is `_unrebuilt`'s."""
@@ -350,11 +366,10 @@ def _selection(
             trial_runs.append([str(evidence.group_id), str(evidence.job_id)])
             runs.add(evidence.group_id)
             pools.add(evidence.group_id)
-    for other in carried:
-        for task, version in other.get("versions", ()):
-            tasks.add(UUID(task))
-            sampled.add((UUID(task), version))
-        runs.update(UUID(run) for run in other.get("runs", ()))
+    for pairs, ran in carried:
+        tasks.update(task for task, _ in pairs)
+        sampled.update(pairs)
+        runs.update(ran)
     return {
         "configs": configs,
         "trials": trials,
@@ -365,16 +380,7 @@ def _selection(
         "row_ids": row_ids,
         "digests": digests,
         "tasks": tasks,
-        "sampled": {
-            key: {
-                "versions": sorted(
-                    ([str(task), version] for task, version in covers),
-                    key=lambda pair: (pair[0], pair[1] is not None, pair[1] or 0),
-                ),
-                "runs": sorted(str(run) for run in pools),
-            }
-            for key, (covers, pools) in own.items()
-        },
+        "sampled": {key: _coverage(*found) for key, found in own.items()},
         "versions": {
             key: _admitted(sampled, (windows or {}).get(group) if group else None)
             for key, group in compares.items()
@@ -568,23 +574,23 @@ async def _unrebuilt(
     session: AsyncSession,
     board: UUID | None,
     rows: Sequence[BenchmarkLeaderboardRow],
-) -> list[Mapping[str, Any]]:
+) -> list[Coverage]:
     """What the stored rows a follow did not rebuild cover: every row of *board* but
     those with samples in this build and those holding a followed digest."""
     follow = FOLLOW.get()
     if follow is None or board is None:
         return []
     rebuilt = {_row_id(row) for row in rows if row.evidence}
+    stored = await session.scalars(
+        sa.select(AnalyzeBoardConfig).where(AnalyzeBoardConfig.board_id == board)
+    )
     return [
-        sampled
-        for key, digests, sampled in await session.execute(
-            sa.select(
-                AnalyzeBoardConfig.config_key,
-                AnalyzeBoardConfig.digests,
-                AnalyzeBoardConfig.sampled,
-            ).where(AnalyzeBoardConfig.board_id == board)
+        (
+            list(zip(c.sampled_tasks or [], c.sampled_versions or [], strict=True)),
+            c.sampled_runs or [],
         )
-        if sampled and key not in rebuilt and not follow.held & set(digests)
+        for c in stored
+        if c.config_key not in rebuilt and not follow.held & set(c.digests)
     ]
 
 
@@ -2047,15 +2053,17 @@ async def _store_followed(
                     sa.select(
                         AnalyzeBoardConfig.config_key,
                         AnalyzeBoardConfig.digests,
-                        AnalyzeBoardConfig.sampled,
+                        AnalyzeBoardConfig.sampled_tasks,
+                        AnalyzeBoardConfig.sampled_versions,
+                        AnalyzeBoardConfig.sampled_runs,
                     ).where(AnalyzeBoardConfig.board_id == board)
                 )
             ).all()
-            stored = {key: set(digests) for key, digests, _ in rows}
-            covered = {key: sampled for key, _, sampled in rows}
+            stored = {key: set(digests) for key, digests, *_ in rows}
+            covered = {key: tuple(found) for key, _, *found in rows}
             # Other rows' errors count on what a row covers and a follow rebuilds none
             # of them: a row with no coverage stored, or one that moved, needs a build.
-            stale = any(sampled is None for sampled in covered.values())
+            stale = any(None in found for found in covered.values())
             await prune_inputs(
                 session,
                 board,
@@ -2068,7 +2076,11 @@ async def _store_followed(
             # group) was not rebuilt; storing it would delete its trials and cells.
             if not follow.held & {*config.digests, *stored.get(config.key, ())}:
                 continue
-            stale = stale or config.sampled != covered.get(config.key)
+            stale = stale or covered.get(config.key) != (
+                config.sampled_tasks,
+                config.sampled_versions,
+                config.sampled_runs,
+            )
             one = BoardInputs(
                 [config], [m for m in inputs.members if m[0] == config.key]
             )

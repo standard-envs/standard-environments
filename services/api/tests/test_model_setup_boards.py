@@ -321,7 +321,7 @@ async def test_a_follow_sends_the_board_to_a_rebuild_when_coverage_is_unknown_or
         await session.execute(
             sa.update(AnalyzeBoardConfig)
             .where(AnalyzeBoardConfig.board_id == board)
-            .values(sampled=None)
+            .values(sampled_tasks=None, sampled_versions=None, sampled_runs=None)
         )
     else:
         # The follow's trial completes model-a's round in a second launch, so that run
