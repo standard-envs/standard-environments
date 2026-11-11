@@ -1214,8 +1214,8 @@ def evaluation_config(
     ):
         return None
     judge_effort = (
-        env.get(judge_provider.effort_env, PROVIDER_DEFAULT)
-        if judge_provider is not None and judge_provider.effort_env is not None
+        env.get(judge_provider.judge_effort_env, PROVIDER_DEFAULT)
+        if judge_provider is not None and judge_provider.judge_effort_env is not None
         else PROVIDER_DEFAULT
     )
     model_quantization = _text(model_quantization)

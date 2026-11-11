@@ -3510,6 +3510,40 @@ async def test_the_gate_carries_the_judge_selector_too(
     assert {row.name: row.value for row in job.env} == {"REWARDKIT_JUDGE": "codex"}
 
 
+@pytest.mark.parametrize(
+    ("judge", "model", "selector", "level"),
+    [
+        ("codex", "gpt-5.4", "CODEX_MODEL_EFFORT", "medium"),
+        ("agy", "gemini-3.7-flash-high", "AGY_MODEL_EFFORT", "high"),
+    ],
+)
+async def test_a_gate_judge_naming_no_level_runs_at_its_default(
+    session: AsyncSession,
+    users: dict[str, str],
+    secret_store,
+    judge: str,
+    model: str,
+    selector: str,
+    level: str,
+) -> None:
+    """A gate fills its judge's level as a launch does: `medium`, else the slug's
+    only tier, so an agy slug naming none is queued instead of refused."""
+    from ge_api.services.gate import enqueue_gate_run
+    from ge_core.adapters.noop_meter import NoopCostMeter
+    from ge_core.config import MeterSettings
+
+    env = {"REWARDKIT_JUDGE": judge, "REWARDKIT_MODEL": model}
+    job = await enqueue_gate_run(
+        session,
+        await _stored_task(session, users),
+        meter=NoopCostMeter(MeterSettings()),
+        submitted_by=users["contributor"],
+        env=env,
+    )
+
+    assert {row.name: row.value for row in job.env} == {**env, selector: level}
+
+
 async def test_the_gate_refuses_a_credential_in_its_env_too(
     session: AsyncSession, users: dict[str, str], secret_store
 ) -> None:
@@ -3949,9 +3983,11 @@ async def test_a_legitimate_selector_still_passes_the_value_check(
     assert response.status_code == 202, response.text
     job = await session.get(JobSubmission, UUID(response.json()["job_id"]))
     assert job is not None
+    # A judge naming no level runs at medium (2026-11-10).
     assert {row.name: row.value for row in job.env} == {
         "REWARDKIT_JUDGE": "codex",
         "REWARDKIT_MODEL": "gpt-5.2",
+        "CODEX_MODEL_EFFORT": "medium",
     }
 
 
@@ -4013,6 +4049,23 @@ def test_the_request_schema_accepts_exactly_the_registry_pairs() -> None:
                         }
                     )
                     exercised.add(("CODEX_MODEL_EFFORT", effort))
+            if judge == "claude-code":
+                for effort in JOB_ENV_SELECTOR_VALUES["CLAUDE_CODE_MODEL_EFFORT"]:
+                    assert accepts(
+                        {
+                            "REWARDKIT_JUDGE": "claude-code",
+                            "REWARDKIT_MODEL": sample,
+                            "CLAUDE_CODE_MODEL_EFFORT": effort,
+                        }
+                    )
+                    exercised.add(("CLAUDE_CODE_MODEL_EFFORT", effort))
+                assert not accepts(
+                    {
+                        "REWARDKIT_JUDGE": "claude-code",
+                        "REWARDKIT_MODEL": sample,
+                        "REWARDKIT_JUDGE_EFFORT": "medium",
+                    }
+                )
             if judge == "agy":
                 # `sample` (claude-sonnet-4-6) takes no effort at all; every
                 # tiered slug's suffix pairs only with the effort it names.
@@ -4050,6 +4103,11 @@ def test_the_request_schema_accepts_exactly_the_registry_pairs() -> None:
             judge,
             foreign,
         )
+    # A routed judge names its model in its own route and carries the shared level.
+    routed = "openrouter/anthropic/claude-sonnet-4.6"
+    for effort in JOB_ENV_SELECTOR_VALUES["REWARDKIT_JUDGE_EFFORT"]:
+        assert accepts({"REWARDKIT_JUDGE": routed, "REWARDKIT_JUDGE_EFFORT": effort})
+        exercised.add(("REWARDKIT_JUDGE_EFFORT", effort))
 
     registry = {
         (name, value)
@@ -4078,11 +4136,29 @@ async def test_the_agy_judge_selector_is_accepted_end_to_end(
         JobEnvSelectors.from_mapping(
             {"REWARDKIT_JUDGE": "agy", "REWARDKIT_MODEL": "gpt-5.2"}
         )
-    # An effort-tiered agy slug without its measured effort is refused here,
-    # not at agy arg-parse time inside grading.
+    # An effort-tiered agy slug naming no level passes the request, which submit
+    # fills (2026-11-10); left unfilled it is still refused at submit, never at
+    # agy arg-parse time inside grading. A wrong named tier is refused here.
+    from ge_core.models.job_env import (
+        refused_job_env_selector_names,
+        with_default_judge_effort,
+    )
+
+    for slug, level in (
+        ("gemini-3.7-flash-high", "high"),
+        ("gemini-3.8-flash", "medium"),
+    ):
+        bare = {"REWARDKIT_JUDGE": "agy", "REWARDKIT_MODEL": slug}
+        assert JobEnvSelectors.from_mapping(bare).as_mapping() == bare
+        assert refused_job_env_selector_names(bare) == {"AGY_MODEL_EFFORT"}
+        assert with_default_judge_effort(bare) == {**bare, "AGY_MODEL_EFFORT": level}
     with pytest.raises(ValueError):
         JobEnvSelectors.from_mapping(
-            {"REWARDKIT_JUDGE": "agy", "REWARDKIT_MODEL": "gemini-3.7-flash-high"}
+            {
+                "REWARDKIT_JUDGE": "agy",
+                "REWARDKIT_MODEL": "gemini-3.7-flash-high",
+                "AGY_MODEL_EFFORT": "low",
+            }
         )
     # And a harness name is not a judge backend name.
     with pytest.raises(ValueError):

@@ -33,7 +33,11 @@ from ge_core.models.credential import (
     PROVIDER_CREDENTIAL_ENV_NAMES,
     PROVIDER_ENV_SURFACE,
 )
-from ge_core.models.job_env import effort_selector, refused_job_env_selector_names
+from ge_core.models.job_env import (
+    effort_selector,
+    refused_job_env_selector_names,
+    with_default_judge_effort,
+)
 from ge_core.models.task import GateRung
 
 HARBOR = "harbor"
@@ -175,6 +179,8 @@ def secure_gate_run(
         if name is None:
             raise ValueError(f"judge {judge!r} takes no --judge-effort")
         selectors[name] = effort
+    # The level a launch would fill, so the local gate runs the judge as the app does.
+    selectors = with_default_judge_effort(selectors) or {}
     refused = sorted(refused_job_env_selector_names(selectors))
     if refused:
         raise ValueError("unsupported judge selectors: " + ", ".join(refused))

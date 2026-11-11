@@ -3780,6 +3780,34 @@ async def test_trial_read_projects_judge_selectors_from_source_job_env(
     }
 
 
+async def test_trial_read_projects_the_level_under_the_judges_own_selector(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """A codex judge's stored level is read back, not only agy's (2026-11-10)."""
+    from ge_api.db.tables import JobEnv
+
+    source, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="judge-level-projection"
+    )
+    source.env = [
+        JobEnv(name="REWARDKIT_JUDGE", value="codex"),
+        JobEnv(name="REWARDKIT_MODEL", value="gpt-5.4"),
+        JobEnv(name="CODEX_MODEL_EFFORT", value="ultra"),
+    ]
+    await session.flush()
+
+    detail = await client.get(
+        f"/trials/{trial.trial_id}", headers=as_user("dev-contributor")
+    )
+
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["judge"] == {
+        "backend": "codex",
+        "model": "gpt-5.4",
+        "effort": "ultra",
+    }
+
+
 async def test_trial_read_judge_is_null_when_the_job_ran_no_judge(
     client, api_app, session, users, task, tmp_path
 ) -> None:
@@ -5097,9 +5125,11 @@ async def test_grading_retry_applies_requested_judge_selectors(
     assert response.status_code == 202, response.text
     replacement = await session.get(JobSubmission, response.json()["job_id"])
     assert replacement is not None
+    # A regrade that picks a judge naming no level runs it at medium (2026-11-10).
     assert {row.name: row.value for row in replacement.env} == {
         "REWARDKIT_JUDGE": "codex",
         "REWARDKIT_MODEL": "gpt-5.4",
+        "CODEX_MODEL_EFFORT": "medium",
     }
     assert {row.name: row.value for row in source.env} == {"REWARDKIT_JUDGE": "codex"}
     assert replacement.credential_for(CredentialRole.JUDGE) == UUID(credential)
@@ -5464,7 +5494,7 @@ async def test_regrading_an_openrouter_key_run_moves_its_judge_to_the_gateway(
         json={
             "provider": "openrouter",
             "kind": "api_key",
-            "label": "router judge",
+            "label": "router_judge",
             "secret": "sk-or-v1-router-shaped-A9x_Kd3Qw8Ex2mQw8Ex2mQw8Ex2m",
         },
         headers=as_user("dev-contributor"),
@@ -6568,9 +6598,11 @@ async def test_regrading_a_replacement_keeps_its_own_judge(
     again = await session.get(JobSubmission, second.json()["job_id"])
     assert again is not None
     assert again.retry_of_trial_id == trial.trial_id
+    # The inherited judge keeps the level the replacement stored with it.
     assert {row.name: row.value for row in again.env} == {
         "REWARDKIT_JUDGE": "codex",
         "REWARDKIT_MODEL": "gpt-5.4",
+        "CODEX_MODEL_EFFORT": "medium",
     }
     assert again.credential_for(CredentialRole.JUDGE) == UUID(credential)
     assert again.source_evidence_digest == replacement.source_evidence_digest
@@ -8999,6 +9031,44 @@ async def test_explicit_codex_judge_effort_is_preserved(
         )
     }
     assert rows == env
+
+
+@pytest.mark.parametrize(
+    ("judge", "selector"),
+    [
+        (
+            {"REWARDKIT_JUDGE": "claude-code", "REWARDKIT_MODEL": "claude-opus-5-5"},
+            "CLAUDE_CODE_MODEL_EFFORT",
+        ),
+        (
+            {"REWARDKIT_JUDGE": "codex", "REWARDKIT_MODEL": "gpt-5.6-sol"},
+            "CODEX_MODEL_EFFORT",
+        ),
+        ({"REWARDKIT_JUDGE": "openrouter/openai/gpt-6-luna"}, "REWARDKIT_JUDGE_EFFORT"),
+    ],
+)
+async def test_a_judge_that_names_no_level_launches_at_medium(
+    client, api_app, session, users, task, tmp_path, judge, selector
+) -> None:
+    """Every judge runs at a level: one the launch names no level for gets medium."""
+    from ge_api.db.tables import JobEnv
+
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["nop"],
+            "estimated_usd": 0.0,
+            "env": judge,
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 202, response.text
+    assert response.json()["env"] == {**judge, selector: "medium"}
+    row = await session.get(JobEnv, (response.json()["job_id"], selector))
+    assert row is not None and row.value == "medium"
 
 
 async def test_claude_selector_is_accepted_and_returned(

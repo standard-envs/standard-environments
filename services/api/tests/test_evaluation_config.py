@@ -967,6 +967,38 @@ def test_codex_judge_effort_is_recorded_but_leaves_the_round_identity() -> None:
     assert low[1] == ultra[1]
 
 
+def test_every_judge_records_the_level_its_own_selector_carries() -> None:
+    """A claude-code and a routed judge record their level as codex's does (#84)."""
+    claude = resolved_config(
+        payload(),
+        judge_env={
+            "REWARDKIT_JUDGE": "claude-code",
+            "REWARDKIT_MODEL": "claude-opus-5-5",
+            "CLAUDE_CODE_MODEL_EFFORT": "max",
+        },
+        judge_credential_source=CredentialSource.BYO_OAUTH,
+    )
+    routed = resolved_config(
+        payload(),
+        judge_env={
+            "REWARDKIT_JUDGE": "openrouter/openai/gpt-6-luna",
+            "REWARDKIT_JUDGE_EFFORT": "xhigh",
+        },
+        judge_credential_source=CredentialSource.BYO_API_KEY,
+    )
+    unnamed = resolved_config(
+        payload(),
+        judge_env={"REWARDKIT_JUDGE": "openrouter/openai/gpt-6-luna"},
+        judge_credential_source=CredentialSource.BYO_API_KEY,
+    )
+
+    assert claude is not None and routed is not None and unnamed is not None
+    assert claude[0]["judge"]["effort"] == "max"
+    assert routed[0]["judge"]["effort"] == "xhigh"
+    assert unnamed[0]["judge"]["effort"] == "provider_default"
+    assert claude[1] == routed[1] == unnamed[1]
+
+
 def test_a_harness_version_changes_the_round_identity_and_a_judge_does_not() -> None:
     original_payload = payload()
     changed_version_payload = payload(version="1.2.4")

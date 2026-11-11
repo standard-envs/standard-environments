@@ -929,6 +929,9 @@ const judgeSourceWireSchema = z.object({
   own_key_route_prefix: z.string().min(1).nullable().optional(),
   credential_kinds: z.array(credentialKindWireSchema).default([]),
   disabled_reason: z.string().nullable().optional(),
+  effort_selector: z.string().min(1).nullable().optional(),
+  effort_values: z.array(z.string()).default([]),
+  default_effort: z.string().min(1).nullable().optional(),
 });
 
 const judgeCatalogWireSchema = z.object({
@@ -958,6 +961,13 @@ export interface JudgeSourceCatalog {
    *  Required: the picker lists no credential for a source that names no kind. */
   readonly credentialKinds: readonly CredentialKind[];
   readonly disabledReason?: string;
+  /** The env selector carrying this judge's level; absent when it takes none. */
+  readonly effortSelector?: string;
+  /** The levels a model listing none of its own runs at; empty for agy, whose slugs
+   *  carry theirs. */
+  readonly effortValues?: readonly string[];
+  /** The level a launch naming none gives this judge, where its model takes it. */
+  readonly defaultEffort?: string;
 }
 
 /** Every judge source with its models and metadata, from the provider table
@@ -998,6 +1008,9 @@ export async function fetchJudgeCatalog(
     ...(source.disabled_reason
       ? { disabledReason: source.disabled_reason }
       : {}),
+    ...(source.effort_selector ? { effortSelector: source.effort_selector } : {}),
+    effortValues: source.effort_values,
+    ...(source.default_effort ? { defaultEffort: source.default_effort } : {}),
   }));
 }
 

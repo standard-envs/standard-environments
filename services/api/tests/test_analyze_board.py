@@ -2,6 +2,7 @@
 and read back whole; the page calculates nothing."""
 
 import asyncio
+import gc
 import json
 import math
 import re
@@ -2814,10 +2815,17 @@ async def test_board_statistics_leave_the_event_loop_free(session, users, monkey
             gaps.append(now - last)
             last = now
 
-    ticker = asyncio.create_task(tick())
-    await build_benchmark_boards(session, benchmark)
-    done.set()
-    await ticker
+    # Earlier tests' garbage is collected and frozen first: in a shared pytest process a
+    # full collection of it took 0.37 s (1.08M objects) and landed in the window.
+    gc.collect()
+    gc.freeze()
+    try:
+        ticker = asyncio.create_task(tick())
+        await build_benchmark_boards(session, benchmark)
+        done.set()
+        await ticker
+    finally:
+        gc.unfreeze()
     assert calls and max(gaps) < 0.2
 
 

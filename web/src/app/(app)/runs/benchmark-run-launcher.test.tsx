@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AgentRosterEntry, Credential } from "@/contracts";
 import type { JudgeSourceCatalog } from "@/data/client";
+import { JUDGE_SOURCE_LEVELS } from "@/data/judge-source-levels.fixture";
 import type { CorpusTask, CorpusTaskPage } from "@/data/dataset-client";
 import * as datasetApi from "@/data/dataset-client";
 import * as api from "@/data/client";
@@ -87,6 +88,7 @@ function runGroup(overrides: Partial<RunGroup> = {}): RunGroup {
 const JUDGE_SOURCES: readonly JudgeSourceCatalog[] = [
   {
     id: "codex",
+    ...JUDGE_SOURCE_LEVELS["codex"],
     state: "live",
     models: [
       {
@@ -105,6 +107,7 @@ const JUDGE_SOURCES: readonly JudgeSourceCatalog[] = [
 const OPENROUTER_JUDGE_SOURCES: readonly JudgeSourceCatalog[] = [
   {
     id: "openrouter",
+    ...JUDGE_SOURCE_LEVELS["openrouter"],
     state: "static",
     models: [{ slug: "openai/gpt-5", efforts: [] }],
     label: "OpenRouter",
@@ -1830,7 +1833,7 @@ describe("BenchmarkRunLauncher", () => {
     expect(await screen.findByText(/shares one account's rate limit/)).toBeInTheDocument();
   });
 
-  it("offers a judge effort only on a backend that sends one (L7 review #3)", async () => {
+  it("offers a judge effort on every judge, the model's own levels first (2026-11-10)", async () => {
     vi.mocked(api.fetchJudgeCatalog).mockResolvedValue([
       ...JUDGE_SOURCES,
       {
@@ -1854,7 +1857,11 @@ describe("BenchmarkRunLauncher", () => {
       await screen.findByRole("combobox", { name: /^judge model/ }),
       "openai/gpt-5",
     );
-    expect(screen.queryByRole("combobox", { name: "judge effort" })).not.toBeInTheDocument();
+    const routed = await screen.findByRole("combobox", { name: "judge effort" });
+    expect(within(routed).getAllByRole("option").map((o) => o.textContent)).toEqual([
+      "low",
+      "high",
+    ]);
 
     await user.selectOptions(screen.getByRole("combobox", { name: "judge" }), "codex");
     await user.selectOptions(

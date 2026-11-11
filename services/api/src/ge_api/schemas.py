@@ -100,6 +100,8 @@ from ge_core.models.model_providers import (
     gateway_only_credential_providers,
 )
 from ge_core.models.model_shapes import (
+    CLAUDE_CODE_EFFORT_VALUES,
+    MODEL_JUDGE_EFFORT_VALUES,
     agy_model_efforts,
     is_agy_model_id,
     is_cheaperinference_judge_route,
@@ -409,6 +411,11 @@ class TaskDetail(TaskRead):
     bundle_url: str | None = None
 
 
+def _unset_level() -> Any:
+    """An optional judge level that a dump leaves out when no level is named."""
+    return Field(default=None, exclude_if=lambda value: value is None)
+
+
 class NoJobEnvSelectors(BaseModel):
     """The default: no per-job selector overrides."""
 
@@ -440,7 +447,7 @@ class CodexModelJobEnvSelectors(BaseModel):
 
     REWARDKIT_JUDGE: Literal["codex"]
     REWARDKIT_MODEL: str
-    CODEX_MODEL_EFFORT: str | None = None
+    CODEX_MODEL_EFFORT: str | None = _unset_level()
 
     @field_validator("REWARDKIT_MODEL")
     @classmethod
@@ -468,6 +475,15 @@ class ClaudeModelJobEnvSelectors(BaseModel):
 
     REWARDKIT_JUDGE: Literal["claude-code"]
     REWARDKIT_MODEL: str
+    CLAUDE_CODE_MODEL_EFFORT: str | None = _unset_level()
+
+    @field_validator("CLAUDE_CODE_MODEL_EFFORT")
+    @classmethod
+    def _reviewed_claude_effort(cls, value: str | None) -> str | None:
+        """A level `claude --effort` takes, or none."""
+        if value is not None and value not in CLAUDE_CODE_EFFORT_VALUES:
+            raise ValueError("CLAUDE_CODE_MODEL_EFFORT is not a supported Claude level")
+        return value
 
     @field_validator("REWARDKIT_MODEL")
     @classmethod
@@ -497,7 +513,7 @@ class AgyModelJobEnvSelectors(BaseModel):
 
     REWARDKIT_JUDGE: Literal["agy"]
     REWARDKIT_MODEL: str
-    AGY_MODEL_EFFORT: str | None = None
+    AGY_MODEL_EFFORT: str | None = _unset_level()
 
     @model_validator(mode="after")
     def _measured_pairing(self) -> AgyModelJobEnvSelectors:
@@ -508,23 +524,37 @@ class AgyModelJobEnvSelectors(BaseModel):
                 "REWARDKIT_MODEL is not an admissible model slug for the "
                 "named judge backend"
             )
+        # No level named: submit fills the default (`with_default_judge_effort`),
+        # and `build_job_env` still refuses a tiered slug left without one.
+        if self.AGY_MODEL_EFFORT is None:
+            return self
         required = agy_model_efforts(self.REWARDKIT_MODEL)
-        if required and self.AGY_MODEL_EFFORT not in required:
-            raise ValueError("AGY_MODEL_EFFORT must be the slug's measured effort")
-        if not required and self.AGY_MODEL_EFFORT is not None:
+        if not required:
             raise ValueError("this slug rejects an effort argument")
+        if self.AGY_MODEL_EFFORT not in required:
+            raise ValueError("AGY_MODEL_EFFORT must be the slug's measured effort")
         return self
 
 
 class OpenRouterJudgeJobEnvSelectors(BaseModel):
     """A provider LLM judge: `openrouter/<vendor>/<model>` goes to rewardkit's
     LLMJudge (litellm routing -- the same consumer as its shipped default).
-    Takes no REWARDKIT_MODEL or effort; the route IS the model pick.
+    Takes no REWARDKIT_MODEL, the route IS the model pick; REWARDKIT_JUDGE_EFFORT
+    sets its level.
     """
 
     model_config = ConfigDict(extra="forbid")
 
     REWARDKIT_JUDGE: str
+    REWARDKIT_JUDGE_EFFORT: str | None = _unset_level()
+
+    @field_validator("REWARDKIT_JUDGE_EFFORT")
+    @classmethod
+    def _reviewed_model_judge_effort(cls, value: str | None) -> str | None:
+        """A level LiteLLM's `REASONING_EFFORT` takes, or none."""
+        if value is not None and value not in MODEL_JUDGE_EFFORT_VALUES:
+            raise ValueError("REWARDKIT_JUDGE_EFFORT is not a supported judge level")
+        return value
 
     @field_validator("REWARDKIT_JUDGE")
     @classmethod

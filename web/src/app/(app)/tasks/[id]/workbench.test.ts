@@ -37,15 +37,16 @@ describe("authored run status", () => {
 });
 
 describe("judgeEnvironment", () => {
-  it("leaves Codex on the model default unless an override is explicit", () => {
-    expect(
-      judgeEnvironment("codex", "gpt-5.6-sol", undefined, ""),
-    ).toEqual({
+  it("adds a level only under the selector the judge row names", () => {
+    expect(judgeEnvironment("codex", "gpt-5.6-sol")).toEqual({
       REWARDKIT_JUDGE: "codex",
       REWARDKIT_MODEL: "gpt-5.6-sol",
     });
     expect(
-      judgeEnvironment("codex", "gpt-5.6-sol", undefined, "ultra"),
+      judgeEnvironment("codex", "gpt-5.6-sol", undefined, {
+        selector: "CODEX_MODEL_EFFORT",
+        value: "ultra",
+      }),
     ).toEqual({
       REWARDKIT_JUDGE: "codex",
       REWARDKIT_MODEL: "gpt-5.6-sol",

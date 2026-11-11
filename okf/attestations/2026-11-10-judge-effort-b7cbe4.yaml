@@ -1,0 +1,165 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/judge-effort"
+  at: "2026-11-10T23:22:29Z"
+  kind: reread
+  status: pass
+  method: "Judge levels (2026-11-10): read the new judge-level paragraph and the edited agent-effort sentence against model_providers.py judge_effort_env/judge_effort_values, job_env.py with_default_judge_effort and the selector check, jobs.py submit_task_job and regrade_env, job_env_sql.py and migration 9b4e7f2a1c63, evaluation_config.py and web run-setup.ts. The rest of the note was not re-read."
+  details: "Every judge takes a level from its row's selector, a judge naming none gets medium in submit_task_job, self-hosted takes none, the launcher control replaces judgeTakesEffort."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/judge-effort"
+  at: "2026-11-10T23:22:29Z"
+  kind: reread
+  status: pass
+  method: "Judge levels (2026-11-10): read the judge-effort recording sentences against evaluation_config.py (judge_effort_env, PROVIDER_DEFAULT for a row without one). The rest of the note was not re-read."
+  details: "claude-code and routed judges record their level as codex and agy do; provider_default stays on earlier runs and judges with no levels."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/judge-effort"
+  at: "2026-11-10T23:22:30Z"
+  kind: reread
+  status: pass
+  method: "Judge levels pin move (2026-11-10): read the new pin-move section against packages/ge-core/pyproject.toml, uv.lock (only the harbor-patches rev moved, 3e692109 to c0d4f902), harbor-patches PR 84 and test_judge_effort.py. Other sections were not re-read."
+  details: "New section: pin move 3e692109 to c0d4f902 for harbor-patches PR 84 (judge levels)."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/judge-effort"
+  at: "2026-11-10T23:22:31Z"
+  kind: reread
+  status: pass
+  method: "Judge levels (2026-11-10): read the Reasoning per model section's self-hosted judge sentence against model_providers.py judge_effort_env (None for AccessMode.USER_ENDPOINT) and evaluation_config.py; it already says the record's judge effort is unchanged, which still holds. Searched the body for REWARDKIT_JUDGE and judge effort; the CHECK passages name REWARDKIT_JUDGE values only. The rest was not re-read."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/judge-effort"
+  at: "2026-11-10T23:22:32Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Judge levels (2026-11-10): named because run-submission.md changed. Searched each body for judge effort, judge level, REWARDKIT_JUDGE, CLAUDE_CODE_MODEL_EFFORT and judgeTakesEffort; none describes a judge's level (campaigns and task-qa name agent effective_reasoning_effort only). Bodies were not otherwise re-read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/judge-effort"
+  at: "2026-11-10T23:22:32Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Judge levels (2026-11-10): named because run-submission.md changed. Searched each body for judge effort, judge level, REWARDKIT_JUDGE, CLAUDE_CODE_MODEL_EFFORT and judgeTakesEffort; none describes a judge's level (campaigns and task-qa name agent effective_reasoning_effort only). Bodies were not otherwise re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/judge-effort"
+  at: "2026-11-10T23:22:32Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Judge levels (2026-11-10): named because run-submission.md changed. Searched each body for judge effort, judge level, REWARDKIT_JUDGE, CLAUDE_CODE_MODEL_EFFORT and judgeTakesEffort; none describes a judge's level (campaigns and task-qa name agent effective_reasoning_effort only). Bodies were not otherwise re-read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/judge-effort"
+  at: "2026-11-10T23:22:32Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Judge levels (2026-11-10): named because run-submission.md changed. Searched each body for judge effort, judge level, REWARDKIT_JUDGE, CLAUDE_CODE_MODEL_EFFORT and judgeTakesEffort; none describes a judge's level (campaigns and task-qa name agent effective_reasoning_effort only). Bodies were not otherwise re-read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/judge-effort"
+  at: "2026-11-10T23:22:32Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Judge levels (2026-11-10): named because run-submission.md changed. Searched each body for judge effort, judge level, REWARDKIT_JUDGE, CLAUDE_CODE_MODEL_EFFORT and judgeTakesEffort; none describes a judge's level (campaigns and task-qa name agent effective_reasoning_effort only). Bodies were not otherwise re-read."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/judge-effort"
+  at: "2026-11-10T23:22:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Judge levels (2026-11-10): named because model_providers.py and model_shapes.py changed. Searched bodies for effort_env, effort_values, judge rows and reasoning. The matrix's catalog_option_bindings passage binds effort_values only for rows with bindings, and the claude-code row has none; claude-code's levels add nothing to PUBLIC_REASONING_EFFORTS. No run-side level changed. Bodies were not otherwise re-read."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/judge-effort"
+  at: "2026-11-10T23:22:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Judge levels (2026-11-10): named because model_providers.py and model_shapes.py changed. Searched bodies for effort_env, effort_values, judge rows and reasoning. The matrix's catalog_option_bindings passage binds effort_values only for rows with bindings, and the claude-code row has none; claude-code's levels add nothing to PUBLIC_REASONING_EFFORTS. No run-side level changed. Bodies were not otherwise re-read."
+- note: "okf/adrs/adr-0006-self-hosted-endpoints-via-platform-relay.md"
+  by: "claude/judge-effort"
+  at: "2026-11-10T23:22:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Judge levels (2026-11-10): named because model_providers.py and model_shapes.py changed. Searched bodies for effort_env, effort_values, judge rows and reasoning. The matrix's catalog_option_bindings passage binds effort_values only for rows with bindings, and the claude-code row has none; claude-code's levels add nothing to PUBLIC_REASONING_EFFORTS. No run-side level changed. Bodies were not otherwise re-read."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/judge-effort"
+  at: "2026-11-10T23:22:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Judge levels (2026-11-10): named because uv.lock and test_jobs_api.py changed. The lock diff moves only the harbor and harbor-rewardkit git rev (3e692109 to c0d4f902); no package version changed. test_jobs_api.py gained two judge-level tests and no WorkOS setup. Bodies were not re-read."
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "claude/judge-effort"
+  at: "2026-11-10T23:22:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Judge levels (2026-11-10): named because uv.lock and test_jobs_api.py changed. The lock diff moves only the harbor and harbor-rewardkit git rev (3e692109 to c0d4f902); no package version changed. test_jobs_api.py gained two judge-level tests and no WorkOS setup. Bodies were not re-read."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "claude/judge-effort"
+  at: "2026-11-10T23:22:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Judge levels (2026-11-10): named because uv.lock and test_jobs_api.py changed. The lock diff moves only the harbor and harbor-rewardkit git rev (3e692109 to c0d4f902); no package version changed. test_jobs_api.py gained two judge-level tests and no WorkOS setup. Bodies were not re-read."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "claude/judge-effort"
+  at: "2026-11-10T23:22:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Judge levels (2026-11-10): named because uv.lock and test_jobs_api.py changed. The lock diff moves only the harbor and harbor-rewardkit git rev (3e692109 to c0d4f902); no package version changed. test_jobs_api.py gained two judge-level tests and no WorkOS setup. Bodies were not re-read."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "claude/judge-effort"
+  at: "2026-11-10T23:22:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Judge levels (2026-11-10): named because uv.lock and test_jobs_api.py changed. The lock diff moves only the harbor and harbor-rewardkit git rev (3e692109 to c0d4f902); no package version changed. test_jobs_api.py gained two judge-level tests and no WorkOS setup. Bodies were not re-read."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/judge-effort"
+  at: "2026-11-10T23:22:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Judge levels (2026-11-10): named because web/src/data/client.ts changed; the diff adds two optional judge-source fields (effortSelector, effortValues). Searched the body for judge source, effort and client; it describes none of them. Not otherwise re-read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/judge-effort"
+  at: "2026-11-10T23:43:12Z"
+  kind: reread
+  status: pass
+  method: "Review fixes (2026-11-10): read the launcher sentence against routers/judges.py (effort_values from judge_unlisted_levels, default_effort), web run-setup.ts judgeLevels/defaultJudgeLevel/judgeLevel and run-setup.tsx useJudgeSetup. The rest of the note was not re-read."
+  details: "Launcher sentence names default_effort, agy's empty fallback and the hook's shown level."
+- note: "okf/architectures/live-events.md"
+  by: "claude/judge-effort"
+  at: "2026-11-11T00:35:15Z"
+  kind: reread
+  status: pass
+  method: "Judge levels hook fixes (2026-11-10): test_live_changes.py's status-change test now also expects studio-in-use:jobs, which 20261106_studio_in_use_wakes.py sends on a job status change. Read the 'Database: triggers name subjects' section, the subject table and the Studio load progress section: the trigger section describes LIVE_TABLES generically and lists no per-status subjects, and studio-in-use is a worker wake (studio_control._wait_for_endpoint), not a browser subject, documented in self-hosted-model-relay.md. Other sections were not re-read."
+  details: "No text change: the test catches up with main's studio-in-use wake; the note's claims still hold."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/judge-effort"
+  at: "2026-11-11T00:35:16Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Judge levels hook fixes (2026-11-10): test_credentials.py now expects the approved medium judge level and covers claude-code and routed judges in the registry-pairs test. Searched both bodies for effort, selector, REWARDKIT_JUDGE, CODEX_MODEL_EFFORT and CLAUDE_CODE_MODEL_EFFORT: no matches, so nothing they state rests on the changed assertions. Neither note was re-read."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/judge-effort"
+  at: "2026-11-11T00:35:16Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Judge levels hook fixes (2026-11-10): test_credentials.py now expects the approved medium judge level and covers claude-code and routed judges in the registry-pairs test. Searched both bodies for effort, selector, REWARDKIT_JUDGE, CODEX_MODEL_EFFORT and CLAUDE_CODE_MODEL_EFFORT: no matches, so nothing they state rests on the changed assertions. Neither note was re-read."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/judge-effort"
+  at: "2026-11-11T01:54:19Z"
+  kind: reread
+  status: pass
+  method: "Judge levels hook fixes (2026-11-10): test_analyze_board.py's event-loop test now collects and freezes earlier tests' objects before its timing window (a 0.369 s full collection measured in the hook's shared process). Read the statistics paragraph's claim that statistics run in a worker thread (asyncio.to_thread) against analyze_stats.py (group_statistics and board_sectors both go through asyncio.to_thread); it still holds and the test's 0.2 s assertion is unchanged. Other sections were not re-read."
+  details: "No text change: the test fix removes a collector pause from the measurement, not a behaviour."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/judge-effort"
+  at: "2026-11-11T03:03:14Z"
+  kind: reread
+  status: pass
+  method: "Review round 1 (PR 1740, 2026-11-11): re-read the judge-level paragraph against with_default_judge_effort (medium, else the judge's only level), schemas.AgyModelJobEnvSelectors._measured_pairing (an omitted level passes), routers/judges._judge_model (served levels filtered by judge_effort_values) and run-setup.tsx's stale-pick option. The rest of the note was not re-read."
+  details: "Judge default: a judge with one level runs at it; the request check lets agy name none; /judges/models serves only admitted levels; a removed pick stays shown, disabled."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/judge-effort"
+  at: "2026-11-11T04:07:40Z"
+  kind: reread
+  status: pass
+  method: "PR 1740 review round 3: read the judge-level paragraph's new sentences against gate.py enqueue_gate_run_idempotent and enqueue_draft_gate_run_idempotent (the kwargs env fill before the active quality-check comparison), additional_gradings.py add_judge_to_run_group, cli _harbor.secure_gate_run (reached from _gate.run_ladder by se task validate and se push --trust) and job_env.py with_default_judge_effort. The rest of the note was not re-read."
+  details: "Gate rungs, a draft gate before its replay check, the se local gate and the Add a judge check now fill the judge's default level too."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/judge-effort"
+  at: "2026-11-11T05:03:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because this PR edits okf/architectures/run-outcome-classification.md, its only internal source. Searched the survey for run-outcome-classification, provider_default, effort and level: its one use of that note is the reward-contract sentence (line 30), which still matches run-outcome-classification.md line 1859. This PR's edit there is the evaluation_config judge-effort sentence, which the survey does not cite. The survey's per-dataset findings and external sources were not read."
+  details: "No statement in the survey depends on the judge-effort sentence this PR changed."

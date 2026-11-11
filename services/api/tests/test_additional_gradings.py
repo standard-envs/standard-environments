@@ -1235,6 +1235,31 @@ async def test_anyone_who_sees_a_group_adds_a_judge_and_a_key_names_one_request(
     assert other.json()["detail"] == "idempotency key belongs to another request"
 
 
+async def test_add_a_judge_checks_the_level_it_will_run_at(
+    client, api_app, session, users, task, tmp_path
+):
+    """The press checks its judge with the default level filled, as the grading runs,
+    so an agy slug naming no level previews instead of being refused."""
+    source, _, _ = await _scored_source(
+        client, api_app, session, task, tmp_path, suffix="bulk-agy"
+    )
+    group_id = await _group_of(session, task, [source])
+
+    preview = await client.post(
+        f"/run-groups/{group_id}/additional-gradings",
+        json={
+            "idempotency_key": "agy",
+            "env": {"REWARDKIT_JUDGE": "agy", "REWARDKIT_MODEL": "gemini-3.8-flash"},
+            "dry_run": True,
+        },
+        headers=as_user(OWNER),
+    )
+
+    assert preview.status_code == 202, preview.text
+    assert preview.json()["to_grade_count"] == 1
+    assert preview.json()["refused_reasons"] == {}
+
+
 async def test_a_run_groups_analysis_reads_its_additional_gradings(
     client, api_app, session, users, task, tmp_path
 ):

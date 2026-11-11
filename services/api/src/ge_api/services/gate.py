@@ -114,6 +114,7 @@ from ge_core.harbor.reward_errors import reward_error_category
 from ge_core.harbor.scoring import NoMainScore, main_score
 from ge_core.lanes import REMOTE_PHASE_LANES
 from ge_core.models.credential import CredentialRole
+from ge_core.models.job_env import with_default_judge_effort
 from ge_core.models.review import SEALED_STATES
 from ge_core.models.task import RUNG_TARGETS as _RUNG_TARGETS
 from ge_core.models.task import GateError, GateRung
@@ -286,6 +287,8 @@ async def enqueue_draft_gate_run_idempotent(
     )
     kwargs["credential_id"] = None
     kwargs["quality_credential_id"] = quality_credential_id
+    # Filled before the replay check below, which reads the oracle's stored rows.
+    kwargs["env"] = with_default_judge_effort(kwargs.get("env"))
     subject = _GateSubject(
         task_id=None,
         draft_revision_id=revision.revision_id,
@@ -463,7 +466,7 @@ async def enqueue_gate_run_idempotent(
         active_query = active_query.where(JobSubmission.job_id != predecessor_job_id)
     active = list((await session.execute(active_query)).all())
     try:
-        env_rows = build_job_env(env)
+        env_rows = build_job_env(with_default_judge_effort(env))
     except JobEnvRefused as exc:
         raise GateRunRefused(str(exc)) from exc
 
