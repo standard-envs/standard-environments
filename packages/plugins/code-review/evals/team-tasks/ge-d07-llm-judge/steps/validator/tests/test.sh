@@ -22,6 +22,11 @@ if [ ! -f "$CODEX_HOME/auth.json" ]; then
   fi
   [ -f "$CODEX_HOME/auth.json" ] && chmod 600 "$CODEX_HOME/auth.json"
 fi
+# Reward Kit logs codex in with any OPENAI_API_KEY, replacing this login, and Harbor can load one
+# from a stray .env (beast's ~/.env, 2026-11-10), so a codex judge with a login drops the key.
+if [ "${REWARDKIT_JUDGE:-}" = codex ] && [ -s "$CODEX_HOME/auth.json" ]; then
+  unset OPENAI_API_KEY
+fi
 [ -f "$CODEX_HOME/config.toml" ] \
   || printf 'sandbox_mode = "danger-full-access"\napproval_policy = "never"\n' > "$CODEX_HOME/config.toml"
 

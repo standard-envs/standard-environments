@@ -1,0 +1,7 @@
+- note: "okf/architectures/code-review-plugin.md"
+  by: "claude/fix-codex-judge-login"
+  at: "2026-11-11T02:34:57Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Validator step and new Judge login bullets against generator/generate.py (CODEX_LOGIN_SH, test_sh), generator/rubric/judge_prelude.sh (REWARDKIT_FORCE_OAUTH), the vendored Reward Kit 0.1.8 agents.py (CodexCLI.ensure_installed) and Harbor 3e69210's registry/client/harbor/config.py (load_dotenv at import). The rest of the note was not re-read."
+  details: "A codex judge with a sent login drops OPENAI_API_KEY so Reward Kit cannot replace the login with an API-key one."

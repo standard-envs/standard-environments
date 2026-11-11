@@ -658,3 +658,18 @@ def test_generation_builds_each_case_repository_once(tmp_path, monkeypatch):
     assert GEN.main(argv) == 0
 
     assert built == ["ge-d02"]
+
+
+@pytest.mark.parametrize(("judge", "kept"), [("codex", False), ("openai/gpt-6-luna", True)])
+def test_a_sent_codex_login_outranks_a_stray_api_key(tmp_path, judge, kept):
+    """Reward Kit logs codex in with any OPENAI_API_KEY, replacing the run's Codex login, so the
+    grader drops the key when the codex judge has a login; another judge keeps it."""
+    env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "REWARDKIT_JUDGE": judge,
+           "CODEX_AUTH_JSON": '{"auth_mode": "chatgpt"}', "OPENAI_API_KEY": "sk-stray"}  # fmt: skip
+    script = GEN.CODEX_LOGIN_SH + '\necho "key=${OPENAI_API_KEY-unset}"\n'
+    out = subprocess.run(
+        ["bash", "-c", script], env=env, capture_output=True, text=True, check=True
+    )
+
+    assert out.stdout.split()[-1] == ("key=sk-stray" if kept else "key=unset")
+    assert json.loads((tmp_path / ".codex/auth.json").read_text()) == {"auth_mode": "chatgpt"}
