@@ -1058,3 +1058,46 @@ async def test_overlay_gives_a_build_and_image_service_the_built_image_and_never
     assert app["image"] == "built/app:1"
     assert app["pull_policy"] == "never"
     assert "build" not in app
+
+
+async def test_a_recipe_setting_jvm_options_builds_as_written(tmp_path, monkeypatch):
+    """Its own JAVA_TOOL_OPTIONS wins: the original file, no build argument over it;
+    a copied recipe keeps its `<Dockerfile>.dockerignore` beside it."""
+    root = source_task(tmp_path / "task")
+    tests = root / "tests" / "Dockerfile"
+    tests.write_text(tests.read_text() + "ENV JAVA_TOOL_OPTIONS=-Xmx1g\n")
+    (root / "environment" / "Dockerfile.dockerignore").write_text("secret\n")
+    builder = TaskImageBuilder(
+        inspect_image_sources(root), "tests", tmp_path / "e.jsonl"
+    )
+    calls = []
+
+    async def command(*args, **kwargs):
+        """Capture each build and emulate its OCI handoff."""
+        calls.append(args)
+        if args[:2] == ("buildx", "build"):
+            file = Path(args[args.index("--file") + 1])
+            calls.append(
+                ("ignore", file.with_name(f"{file.name}.dockerignore").is_file())
+            )
+            output = next(value for value in args if value.startswith("type=oci,dest="))
+            layout = Path(output.split("dest=", 1)[1].split(",", 1)[0])
+            layout.mkdir()
+            (layout / "index.json").write_text(
+                json.dumps({"manifests": [{"digest": "sha256:" + "a" * 64}]})
+            )
+        return network_command_result(args)
+
+    monkeypatch.setattr(builder, "command", command)
+    try:
+        await builder.build(10)
+        builds = [call for call in calls if call[:2] == ("buildx", "build")]
+        files = {Path(call[call.index("--file") + 1]) for call in builds}
+        assert tests in files and len(files) == 2
+        own = next(
+            call for call in builds if tests == Path(call[call.index("--file") + 1])
+        )
+        assert not any(v.startswith("JAVA_TOOL_OPTIONS=") for v in own)
+        assert ("ignore", True) in calls
+    finally:
+        await builder.close()

@@ -344,10 +344,10 @@ class BuildNetwork:
             for name in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy")
         } | {"NO_PROXY": "", "no_proxy": "", "ALL_PROXY": "", "all_proxy": ""}
 
-    def jvm_proxy_options(self) -> str | None:
-        """`JAVA_TOOL_OPTIONS` naming the RUN steps' proxy: the JVM ignores
-        HTTP(S)_PROXY, so Maven, Gradle and sbt reach nothing without these."""
-        url = urlsplit(self.run_proxy_url or self.proxy_url or "")
+    def jvm_proxy_options(self, proxy: str | None = None) -> str | None:
+        """`JAVA_TOOL_OPTIONS` naming *proxy* (the RUN steps' by default): the JVM
+        ignores HTTP(S)_PROXY, so Maven, Gradle and sbt reach nothing without these."""
+        url = urlsplit(proxy or self.run_proxy_url or self.proxy_url or "")
         if not (url.hostname and url.port):
             return None
         return " ".join(
@@ -355,6 +355,13 @@ class BuildNetwork:
             for scheme in ("http", "https")
             for key, value in (("Host", url.hostname), ("Port", url.port))
         )
+
+    def container_environment(self) -> dict[str, str]:
+        """Variables for a container behind the daemon's proxy, the JVM's included."""
+        environment = self.proxy_environment()
+        if options := self.jvm_proxy_options(self.proxy_url):
+            environment["JAVA_TOOL_OPTIONS"] = options
+        return environment
 
     def build_args(self) -> list[str]:
         """RUN steps' proxy variables, naming their own port when they have one."""

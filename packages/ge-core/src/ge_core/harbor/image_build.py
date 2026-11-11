@@ -424,8 +424,8 @@ class TaskImageBuilder:
         self.images[recipe.key] = tag
         self.save()
         started = time.monotonic()
-        self.record(recipe=recipe.key, status="building", image=tag)
         dockerfile, jvm_args = self.jvm_proxied(recipe)
+        self.record(recipe=recipe.key, status="building", image=tag)
         args = [
             "buildx",
             "build",

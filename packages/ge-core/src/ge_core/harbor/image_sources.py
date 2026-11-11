@@ -258,13 +258,15 @@ def _dockerfile_instructions(text: str, ends: list[int] | None = None) -> Iterat
 
 def with_stage_arg(text: str, name: str) -> str | None:
     """*text* with `ARG name` declared after every FROM, so its RUN steps see that
-    build argument; None when the recipe names *name* itself."""
-    if name in text:
-        return None
+    build argument; None when an ARG or ENV of the recipe sets *name* itself."""
+    own = re.compile(rf"(?:ARG|ENV)\s.*(?<![\w$]){re.escape(name)}(?!\w)", re.I)
     ends: list[int] = []
-    after = {
-        ends[-1] for line in _dockerfile_instructions(text, ends) if _FROM.match(line)
-    }
+    after = set()
+    for line in _dockerfile_instructions(text, ends):
+        if own.match(line):
+            return None
+        if _FROM.match(line):
+            after.add(ends[-1])
     out = []
     for number, line in enumerate(io.StringIO(text.lstrip("\ufeff"), newline=None), 1):
         out.append(line if line.endswith("\n") else line + "\n")

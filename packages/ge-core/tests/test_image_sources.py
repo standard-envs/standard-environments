@@ -914,3 +914,16 @@ def test_a_recipe_setting_the_stage_arg_itself_is_left_alone():
 
     text = "FROM eclipse-temurin:21\nENV JAVA_TOOL_OPTIONS=-Xmx2g\n"
     assert with_stage_arg(text, "JAVA_TOOL_OPTIONS") is None
+
+
+def test_only_an_arg_or_env_setting_the_name_keeps_the_recipe_as_written():
+    """A comment, a longer identifier or a read of `$NAME` leaves the stage arg in."""
+    from ge_core.harbor.image_sources import with_stage_arg
+
+    name = "JAVA_TOOL_OPTIONS"
+    kept = "FROM a\n# JAVA_TOOL_OPTIONS unset here\nARG JAVA_TOOL_OPTIONS_EXTRA\n"
+    assert with_stage_arg(kept, name) == kept.replace(
+        "FROM a\n", f"FROM a\nARG {name}\n"
+    )
+    assert with_stage_arg("FROM a\nENV OPTS=$JAVA_TOOL_OPTIONS\n", name) is not None
+    assert with_stage_arg("FROM a\nARG JAVA_TOOL_OPTIONS=-Xmx1g\n", name) is None

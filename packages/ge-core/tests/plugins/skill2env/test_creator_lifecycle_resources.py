@@ -131,7 +131,9 @@ def test_standalone_owned_network_keeps_resource_bounds(tmp_path, monkeypatch):
     """Standalone creator runs receive all resource bounds alongside owned egress."""
     runner = _runner(tmp_path)
     runner._creator_network = SimpleNamespace(
-        owner="owned-creator", proxy_environment=lambda: {}
+        owner="owned-creator",
+        proxy_environment=lambda: {},
+        container_environment=lambda: {},
     )
     command = []
 

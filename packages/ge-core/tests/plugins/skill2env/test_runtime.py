@@ -526,6 +526,10 @@ async def _generation_rotation_probe(
             """Return no ambient credentials to the creator."""
             return {}
 
+        def container_environment(self):
+            """The creator's variables: none, as above."""
+            return {}
+
     async def close():
         """Close the mock content-addressed storage channel."""
         closed.add("storage")
