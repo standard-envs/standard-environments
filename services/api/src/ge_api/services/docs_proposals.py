@@ -24,6 +24,7 @@ from ge_api.services.docs_content import (
     RejectIn,
     View,
     block_map,
+    media_digest,
 )
 from ge_api.services.docs_pages import (
     append_revision,
@@ -33,7 +34,7 @@ from ge_api.services.docs_pages import (
     operator,
     page_out,
     page_revision,
-    published_image_digests,
+    published_media_digests,
     validate_images,
     walk_blocks,
     write_lock,
@@ -219,12 +220,12 @@ async def add_proposal(
         )
     if public:
         images = {
-            block["props"]["url"].rsplit("/", 1)[-1]
-            for block in walk_blocks(body.blocks)
-            if block["type"] == "image"
+            sha for block in walk_blocks(body.blocks) if (sha := media_digest(block))
         }
-        if images - await published_image_digests(session, images):
-            raise HTTPException(422, "public suggestions may use only published images")
+        if images - await published_media_digests(session, images):
+            raise HTTPException(
+                422, "public suggestions may use only published images and videos"
+            )
     row = DocProposal(
         **values,
         public=public,

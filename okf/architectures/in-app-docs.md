@@ -1,7 +1,7 @@
 ---
 type: architecture
 title: "In-app documentation persistence"
-description: "Documentation persistence, live events, and the page and image API."
+description: "Documentation persistence, live events, and the page, image and video API."
 resource: "services/api/src/ge_api/db/tables/docs.py"
 status: draft
 tags: [architecture, api, database, documentation]
@@ -29,6 +29,7 @@ covers:
   - "services/api/tests/test_docs_proposals.py"
   - "services/api/tests/test_docs_image_candidates.py"
   - "services/api/tests/test_docs_image_admission.py"
+  - "services/api/tests/test_docs_videos.py"
   - "web/src/proxy.test.ts"
   - "web/src/app/api/ge/[[]...path[]]/route.test.ts"
 ---
@@ -143,6 +144,21 @@ private no-store caching, including errors, and advertise PNG, JPEG, WebP and GI
 content. All bridge sign-in lanes admit image uploads under the same request-body limit.
 The API
 pins Pillow at the version already resolved in the shared lock for image validation.
+
+Video uploads use the same operator check and per-user upload slot as images. `POST
+/docs/videos?size=<bytes>` takes the raw MP4 or WebM body; the size is in the query because the
+web bridge forwards the body chunked, with no Content-Length. When the first 12 bytes are not an
+MP4 `ftyp` box or a WebM EBML header it answers 422 and stores nothing; otherwise it streams the
+body into the shared CAS without holding it whole, and a body longer or shorter than `size` is
+refused with 422 and leaves no row. Neither the API nor the web bridge sets a size limit; the
+bridge's upload deadlines (60 seconds with nothing sent, 15 minutes in all) still apply. A video is
+recorded as a `DocImage` row with a `video/mp4` or `video/webm` content type; its `size_bytes` is
+BIGINT (migration `3b8e5d1f9a27`), so a video of 2 GiB or more records its size. A `video` block must name `/api/ge/docs/videos/<sha256>` and an
+`image` block the image route; either naming the other's route is refused. `GET
+/docs/videos/{sha256}` authorizes as image reads do, answers one `Range` header with 206 and
+`Content-Range` (416 with `bytes */<size>` past the end; a position longer than 19 digits is ignored and the whole video served), and reads storage 1 MiB at a time. It
+does not take the image route's read slots or 30-second send deadline, which would cut playback.
+The image route answers 404 for a video row.
 
 A local in-process ASGI and PostgreSQL experiment read the same 75-byte image from
 1, 10 and 100 published pages with 245,271-byte blocks. Six-read warm medians were

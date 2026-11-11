@@ -2039,6 +2039,28 @@ def test_zero_sources_are_owned_by_the_npm_package() -> None:
     assert gate.node_packages(paths) == ["services/zero/"]
 
 
+def test_motion_sources_are_owned_by_their_node_package() -> None:
+    """Motion's Remotion sources select their package, not the unknown-code fallback."""
+    paths = ["motion/src/compositions/how-it-starts.tsx", "motion/remotion.config.ts"]
+    _, _, unknown = gate.touched_surfaces(paths)
+    assert unknown == []
+    assert gate.node_packages(paths) == ["motion/"]
+
+
+def test_motion_installs_web_and_its_lockfile_then_type_checks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Motion's imports resolve from web, so web installs before motion's check."""
+    commands: list[list[str]] = []
+    monkeypatch.setattr(gate, "run", commands.append)
+    gate.run_node_packages(["motion/src/fixture.ts"])
+    assert commands == [
+        ["make", "web/node_modules"],
+        ["pnpm", "--dir", "motion", "install", "--frozen-lockfile"],
+        ["pnpm", "--dir", "motion", "run", "typecheck"],
+    ]
+
+
 def test_zero_runs_its_lockfile_types_and_isolated_tests(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

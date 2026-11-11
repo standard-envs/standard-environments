@@ -1,0 +1,6 @@
+@import "../../web/src/app/globals.css";
+@source "../../web/src/components";
+@source "./";
+
+/* Frames are captured one at a time, so the frame number drives all motion, never CSS time. */
+*, *::before, *::after { transition: none !important; animation: none !important; }

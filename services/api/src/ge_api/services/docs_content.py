@@ -18,7 +18,9 @@ from pydantic import (
     model_validator,
 )
 
-IMAGE_PATH = re.compile(r"^/api/ge/docs/images/([a-f0-9]{64})$")
+MEDIA_PATH = re.compile(r"^/api/ge/docs/(images|videos)/([a-f0-9]{64})$")
+#: Each media block type and the upload route its url must name.
+MEDIA_ROUTES = {"image": "images", "video": "videos"}
 SLUG = r"^[a-z0-9]+(?:-[a-z0-9]+)*$"
 RESERVED_SLUGS = frozenset({"new"})
 MAX_COMMENT_OFFSET = 2_147_483_647
@@ -46,6 +48,7 @@ BLOCK_TYPES = {
     "quote",
     "codeBlock",
     "image",
+    "video",
     "table",
     "divider",
 }
@@ -54,8 +57,8 @@ _TEXT_LAYOUT_TYPES = frozenset(
 )
 _SHARED_PROPERTY_TYPES = {
     "textColor": _TEXT_LAYOUT_TYPES | {"quote", "table"},
-    "backgroundColor": _TEXT_LAYOUT_TYPES | {"quote", "image"},
-    "textAlignment": _TEXT_LAYOUT_TYPES | {"image"},
+    "backgroundColor": _TEXT_LAYOUT_TYPES | {"quote", *MEDIA_ROUTES},
+    "textAlignment": _TEXT_LAYOUT_TYPES | set(MEDIA_ROUTES),
 }
 
 
@@ -289,14 +292,23 @@ def block_map(blocks: list[dict[str, Any]]) -> dict[str, str]:
             table_text(block.get("content"))
             if block["type"] == "table"
             else inline_text(block.get("content", []))
-            if block["type"] != "image"
+            if block["type"] not in MEDIA_ROUTES
             else block.get("props", {}).get("caption", "")
         )
     return result
 
 
+def media_digest(block: dict[str, Any]) -> str | None:
+    """The CAS digest a media block's url names, or None when it is not media or its
+    url is not its own type's upload route."""
+    route = MEDIA_ROUTES.get(block.get("type", ""))
+    url = block.get("props", {}).get("url")
+    match = MEDIA_PATH.fullmatch(url) if route and isinstance(url, str) else None
+    return match.group(2) if match and match.group(1) == route else None
+
+
 def validate_blocks(blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Admit a bounded BlockNote subset with unique IDs and private image references."""
+    """Admit a bounded BlockNote subset with unique IDs and private media references."""
     seen: set[str] = set()
 
     def walk(items: list[dict[str, Any]], depth: int) -> None:
@@ -371,12 +383,8 @@ def validate_blocks(blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
                     and len(value) <= 40
                 ):
                     continue
-                if block["type"] == "image":
-                    if (
-                        name == "url"
-                        and isinstance(value, str)
-                        and IMAGE_PATH.fullmatch(value)
-                    ):
+                if block["type"] in MEDIA_ROUTES:
+                    if name == "url" and media_digest(block) is not None:
                         continue
                     if (
                         name in {"caption", "name"}
@@ -395,15 +403,15 @@ def validate_blocks(blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 raise ValueError("unsupported block property")
             if block["type"] == "table":
                 table_text(block.get("content"))
-            elif block["type"] in {"image", "divider"}:
+            elif block["type"] in {*MEDIA_ROUTES, "divider"}:
                 if block.get("content", []) != []:
                     raise ValueError("non-text blocks cannot contain inline text")
             else:
                 inline_text(block.get("content", []))
-            if block["type"] == "image" and not IMAGE_PATH.fullmatch(
-                str(props.get("url", ""))
-            ):
-                raise ValueError("images must use uploaded documentation assets")
+            if block["type"] in MEDIA_ROUTES and media_digest(block) is None:
+                raise ValueError(
+                    f"{block['type']}s must use uploaded documentation assets"
+                )
             walk(block.get("children", []), depth + 1)
 
     walk(blocks, 0)

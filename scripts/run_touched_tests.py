@@ -1089,6 +1089,12 @@ NODE_PACKAGES: dict[str, tuple[tuple[str, ...], ...]] = {
             "scripts/run_zero_tests.py",
         ),
     ),
+    # Motion renders web's components, and its imports resolve from web's packages.
+    "motion/": (
+        ("make", "web/node_modules"),
+        ("pnpm", "--dir", "motion", "install", "--frozen-lockfile"),
+        ("pnpm", "--dir", "motion", "run", "typecheck"),
+    ),
 }
 
 

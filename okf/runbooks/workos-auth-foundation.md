@@ -262,7 +262,7 @@ SPEC 402 shape under any prefix (`<prefix>-<12 hex>.<secret>`, scheme case-insen
 the web needs no copy of `GE_IDENTITY__API_KEY_PREFIX`. That key is forwarded unchanged,
 without the Origin check, for FastAPI to verify; a session still wins over a key. Each identity
 (session, key or dev user) may have two uploads in flight through the bridge
-(`POST /bundles`, `/harnesses/versions`, `/docs/images`, `/skill-overlays`,
+(`POST /bundles`, `/harnesses/versions`, `/docs/images`, `/docs/videos`, `/skill-overlays`,
 `/rounds/{id}/analyses`, `/analyses`, `/skill2env/sources/upload`, and
 `PUT /uploads/{id}/files/{n}`), and six in all (429 past
 either). `se push` no longer sends task bytes through
@@ -272,7 +272,7 @@ proxied request and passes on only its first 10 MB, so an upload through it arri
 route handler reads the WorkOS session from the cookie with AuthKit's `authkit()` instead of
 `withAuth()`, and puts AuthKit's session cookie writes (refreshed or cleared, never the
 sign-in verifier) on the response, sent when the upload is answered, as the proxy's were. A presented key is not verified until the API reads the body, so on
-every other route its body is capped at 1 MiB (413). An upload session's file list (`POST /uploads`) is held to that 1 MiB on the sign-in lanes too. Documentation image requests have an 8 MiB plus 64 KiB multipart limit in every bridge lane and at the API. The API repeats the per-user limit after
+every other route its body is capped at 1 MiB (413). An upload session's file list (`POST /uploads`) is held to that 1 MiB on the sign-in lanes too. Documentation image requests have an 8 MiB plus 64 KiB multipart limit in every bridge lane and at the API. Documentation video requests have no size limit in any bridge lane or at the API; the upload deadlines below still apply. The API repeats the per-user limit after
 sign-in (`deps.upload_slot`) on bundle, overlay, analysis, Skill2Env source and upload session routes, including open and finalize, whichever keys
 or sessions they use, so one user's self-issued keys cannot hold every upload reader (429). FastAPI still
 authenticates every protected call independently. The bridge default is 256 MiB plus 1 MiB

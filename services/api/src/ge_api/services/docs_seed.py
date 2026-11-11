@@ -9,11 +9,22 @@ import sqlalchemy as sa
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables.docs import DocPage, DocPublication, DocRevision
+from ge_api.db.tables.docs import DocImage, DocPage, DocPublication, DocRevision
 from ge_api.services import docs_content, docs_pages
 from ge_core.ports.identity import Principal
+from ge_core.ports.storage import ObjectStorage
 
 NEW_TASKS_KEYS = {"tasks-create-benchmark", "tasks-build-agent"}
+#: Checked-in files that guides' media blocks name, saved as `<sha256>.<ext>`.
+SEED_MEDIA = Path(__file__).parents[1] / "docs_seed" / "media"
+SEED_MEDIA_TYPES = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
+    ".mp4": "video/mp4",
+    ".webm": "video/webm",
+}
 
 
 def load_seed_guides() -> list[dict[str, Any]]:
@@ -21,6 +32,48 @@ def load_seed_guides() -> list[dict[str, Any]]:
     seed_root = Path(__file__).parents[1]
     paths: list[str] = json.loads((seed_root / "docs_seed.json").read_text())
     return [json.loads((seed_root / path).read_text()) for path in paths]
+
+
+async def store_seed_media(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    principal: Principal,
+    source: list[dict[str, Any]],
+) -> None:
+    """Store each checked-in file the guides' media blocks name, with its DocImage row,
+    so guides validate anywhere; media with no row and no file is refused by digest."""
+    digests = {
+        sha
+        for entry in source
+        for block in docs_content.walk_blocks(entry["blocks"])
+        if (sha := docs_content.media_digest(block))
+    }
+    if not digests:
+        return
+    present = set(
+        await session.scalars(
+            sa.select(DocImage.sha256).where(DocImage.sha256.in_(digests))
+        )
+    )
+    for sha in sorted(digests - present):
+        path = next(iter(SEED_MEDIA.glob(f"{sha}.*")), None)
+        if path is None or path.suffix not in SEED_MEDIA_TYPES:
+            raise HTTPException(
+                422, f"guide media {sha} has no checked-in file in docs_seed/media"
+            )
+        content_type = SEED_MEDIA_TYPES[path.suffix]
+        await storage.put_file(
+            path, expected_digest=f"sha256:{sha}", content_type=content_type
+        )
+        session.add(
+            DocImage(
+                sha256=sha,
+                content_type=content_type,
+                size_bytes=path.stat().st_size,
+                created_by=principal.user_id,
+            )
+        )
+    await session.flush()
 
 
 async def _known_slugs(session: AsyncSession) -> dict[str, UUID]:
@@ -156,11 +209,14 @@ def _guide_owners(source: list[dict[str, Any]], known: dict[str, UUID]) -> list[
     return owners
 
 
-async def import_guides(session: AsyncSession, principal: Principal) -> dict[str, Any]:
+async def import_guides(
+    session: AsyncSession, principal: Principal, storage: ObjectStorage
+) -> dict[str, Any]:
     """Create missing guides privately and return stable IDs for existing guides."""
     docs_pages.operator(principal)
     await docs_pages.write_lock(session)
     source = load_seed_guides()
+    await store_seed_media(session, storage, principal, source)
     known = await _known_slugs(session)
     _guide_owners(source, known)
     draftless = await _draftless_pages(session)
@@ -235,12 +291,17 @@ async def _release_targets_outside_files(
 
 
 async def update_guides(
-    session: AsyncSession, principal: Principal, *, publish: bool
+    session: AsyncSession,
+    principal: Principal,
+    storage: ObjectStorage,
+    *,
+    publish: bool,
 ) -> dict[str, list[str]]:
     """Bring every checked-in guide's draft to its file, all or nothing."""
     docs_pages.operator(principal)
     await docs_pages.write_lock(session)
     source = load_seed_guides()
+    await store_seed_media(session, storage, principal, source)
     known = await _known_slugs(session)
     draftless = await _draftless_pages(session)
     managed_keys = {

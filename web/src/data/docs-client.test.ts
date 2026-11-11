@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import blocks from "@/components/docs/docs-editor-blocknote.fixture.json";
-import { createDocsPage, docsBlockSchema, fetchDocsHistory, fetchDocsPage, fetchDocsPages, publishDocsPage, restoreDocsRevision, saveDocsPage, seedDocsPages, uploadDocsImage } from "./docs-client";
+import { createDocsPage, docsBlockSchema, fetchDocsHistory, fetchDocsPage, fetchDocsPages, publishDocsPage, restoreDocsRevision, saveDocsPage, seedDocsPages, uploadDocsImage, uploadDocsMedia } from "./docs-client";
 
 describe("documentation API contract", /** Check serialized blocks and metadata envelopes. */ () => {
   it("preserves the actual BlockNote 0.56 editor output, including table geometry", /** Check the editor fixture round-trips through the schema. */ () => {
@@ -68,6 +68,27 @@ it("sends the editor mutations and history through the documented routes", /** V
   expect(fetcher.mock.calls[4][1]).toMatchObject({ method: "POST", body: JSON.stringify({ expected_revision_id: "revision", revision_id: "old" }) });
   expect(fetcher.mock.calls[5][1]?.method).toBe("POST");
   expect((fetcher.mock.calls[5][1]?.body as FormData).get("file")).toBe(file);
+});
+
+it("streams a video as the raw body to the video route and keeps images on the image route", /** Route editor uploads by file kind. */ async () => {
+  const sha = "b".repeat(64);
+  const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(/** Answer each upload with its stored digest. */ async () => new Response(JSON.stringify({ sha256: sha, url: "", content_type: "video/mp4", size_bytes: 5 })));
+  const video = new File(["video"], "how-it-starts.mp4", { type: "video/mp4" });
+  expect(await uploadDocsMedia(video)).toContain(`/docs/videos/${sha}`);
+  expect(String(fetcher.mock.calls[0][0])).toMatch(/\/docs\/videos\?size=5$/);
+  expect(fetcher.mock.calls[0][1]?.body).toBe(video);
+  expect(new Headers(fetcher.mock.calls[0][1]?.headers).get("content-type")).toBe("video/mp4");
+  expect(await uploadDocsMedia(new File(["image"], "guide.png", { type: "image/png" }))).toContain(`/docs/images/${sha}`);
+  expect(String(fetcher.mock.calls[1][0])).toMatch(/\/docs\/images$/);
+});
+
+it("sends an MP4 or WebM the browser could not type to the video route", /** Route an untyped video by its extension. */ async () => {
+  const sha = "c".repeat(64);
+  const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(/** Answer each upload with its stored digest. */ async () => new Response(JSON.stringify({ sha256: sha, url: "", content_type: "video/mp4", size_bytes: 5 })));
+  expect(await uploadDocsMedia(new File(["video"], "clip.MP4", { type: "" }))).toContain(`/docs/videos/${sha}`);
+  expect(await uploadDocsMedia(new File(["video"], "clip.webm", { type: "" }))).toContain(`/docs/videos/${sha}`);
+  expect(await uploadDocsMedia(new File(["image"], "photo.mp4.png", { type: "" }))).toContain(`/docs/images/${sha}`);
+  expect(String(fetcher.mock.calls[0][0])).toMatch(/\/docs\/videos\?size=5$/);
 });
 
 it("shows FastAPI validation messages from documentation requests", /** Preserve validation details through the shared API error policy. */ async () => {

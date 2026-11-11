@@ -44794,6 +44794,108 @@
         ]
       }
     },
+    "/docs/videos": {
+      "post": {
+        "description": "Stream an MP4 or WebM body of *size* bytes into the shared CAS without holding\nit whole; the web bridge forwards it chunked, so the query carries the size.",
+        "operationId": "uploadVideo",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "size",
+            "required": true,
+            "schema": {
+              "exclusiveMinimum": 0,
+              "title": "Size",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Uploadvideo",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Upload Video",
+        "tags": [
+          "docs"
+        ]
+      }
+    },
+    "/docs/videos/{sha256}": {
+      "get": {
+        "description": "Serve a video that readable content references, in byte ranges for seeking.",
+        "operationId": "getVideo",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sha256",
+            "required": true,
+            "schema": {
+              "title": "Sha256",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "video/mp4": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              },
+              "video/webm": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The requested video bytes"
+          },
+          "206": {
+            "description": "The requested byte range of the video"
+          },
+          "416": {
+            "description": "The requested range lies outside the video"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Video",
+        "tags": [
+          "docs"
+        ]
+      }
+    },
     "/drafts": {
       "get": {
         "description": "My Tasks' drafts strip: drafts are private authoring state, never\nTask rows, so the task listing cannot surface them \u2014 this can.",

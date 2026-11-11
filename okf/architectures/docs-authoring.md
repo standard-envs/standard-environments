@@ -16,6 +16,7 @@ covers:
   - "web/src/app/(app)/docs/**/edit/page.tsx"
   - "services/api/src/ge_api/docs_seed.json"
   - "services/api/src/ge_api/docs_seed/*.json"
+  - "services/api/src/ge_api/docs_seed/media/*"
   - "services/api/src/ge_api/services/docs_seed.py"
   - "services/api/tests/test_docs_seed.py"
 ---
@@ -23,9 +24,10 @@ covers:
 # Documentation authoring
 
 Admin and Dev operators create and edit private drafts in a full-screen BlockNote
-editor. Edits preserve block IDs, support image upload and Mermaid preview, and
+editor. Edits preserve block IDs, support image and video upload and Mermaid preview, and
 are saved after 900 ms without further edits. Publishing requires an explicit
 operator action after the current local snapshot has been saved.
+The editor's file panel sends a video to the video route and any other file to the image route; a file the browser could not type goes by its `.mp4` or `.webm` extension.
 Opening an existing editor loads its draft and complete hierarchy before enabling
 editing. A failed load offers Retry; each attempt cancels the preceding request.
 
@@ -52,6 +54,11 @@ is titled `Settings`), and its detail guides are children by `parent_slug`. Sect
 context targets bind to the guide that explains them, and `DOCS_TARGETS` names that guide's slug.
 `validate-and-push` states what stops `se push` (a structure failure or a flagged credential stops
 it; a missing `[ge]` profile or canary only prints a note) and how `--allow` globs clear a checked file.
+A guide's image or video block may name a file checked in as `docs_seed/media/<sha256>.<ext>`.
+Import and update store that file in the CAS and record its `DocImage` row before validating, so
+the guide validates on any installation; media with neither a row nor a checked-in file is
+refused with its digest. The Benchmarks guide's Start a campaign section carries the How It Starts
+video this way, right after its first paragraph.
 An operator can import missing guides as private drafts; import never publishes or
 replaces an existing page, and a target key an existing guide still holds stays with that
 guide, so a new draft can arrive without it. **Update from repo** (`POST /docs/seed/update`, operators only) is
