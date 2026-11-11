@@ -196,7 +196,9 @@ The Two-VM GCP Batch Execution Architecture provides cryptographic isolation, an
    here, so Compose with no limits keeps the type it had. A limit that cannot be read (a variable Harbor
    fills, as `cpus: ${CPUS}` in sop-bench; zero; a number too large to convert) is skipped with a warning
    naming the service and field while every other limit still counts. A file that does not parse, or that
-   cannot be read (over the read cap), keeps task.toml's sizes and logs a warning. The grader does not
+   cannot be read (over the read cap), keeps task.toml's sizes and logs a warning. The parse runs in a
+   worker thread, since a worst-case admitted file takes about a second. A grader-only regrade starts no
+   agent environment, so it neither reads nor counts the Compose. The grader does not
    count Compose yet: the file a pass starts depends on its verifier
    mode (a separate pass's `tests/` or `steps/*/tests/`, a shared pass's environment one), and
    `sized_from_peak` and the lowered limits know only `main`'s declaration. The grader's type rides

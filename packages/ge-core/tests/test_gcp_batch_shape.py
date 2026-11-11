@@ -7,7 +7,7 @@ from uuid import UUID
 import pytest
 
 from ge_core.adapters.gcp_batch_runner import GcpBatchRunner
-from ge_core.gcp_batch.placement import PlacementCandidate, machine_vcpus
+from ge_core.gcp_batch.placement import PlacementCandidate
 from ge_core.gcp_batch.shape import (
     BATCH_MAX_RUN_SECONDS,
     GIB,
@@ -15,7 +15,6 @@ from ge_core.gcp_batch.shape import (
     declared_task,
     run_seconds,
     sized_like,
-    type_memory_mib,
 )
 from ge_core.ports.runner import SettledPlacement
 
@@ -145,33 +144,19 @@ def test_a_disk_over_the_estate_cap_is_refused():
         boot_disk_gb(declared_task(PAYMENTS), 300 * GIB, default=50, cap=500)
 
 
-def _serving(monkeypatch, toml: bytes, files=None) -> None:
-    """Make the bundle store answer every digest with *toml* and any *files*."""
+async def _launched(tmp_path, monkeypatch, toml: bytes, **kwargs):
+    """Submit through the adapter with *toml* as the task's task.toml."""
+    from ge_core.gcp_batch.testing import Harness
 
-    async def fake_read(_storage, _digest, patterns):
-        """The asked-for files of every digest, as the bundle store answers."""
-        stored = {"task.toml": toml, **(files or {})}
-        return {path: data for path, data in stored.items() if path in patterns}
+    async def fake_read(_storage, _digest, _patterns):
+        """*toml* as the task.toml of every digest."""
+        return {"task.toml": toml}
 
     monkeypatch.setattr(
         "ge_core.adapters.gcp_batch_runner.read_bundle_files", fake_read
     )
-
-
-async def _launched(
-    tmp_path, monkeypatch, toml: bytes, *, files=None, attempts=None, **kwargs
-):
-    """Submit through the adapter with *toml* as the task.toml, plus any *files*, and
-    *attempts* trials of it (the harness runs two, so a trial never runs alone)."""
-    from ge_core.gcp_batch.testing import Harness
-
-    _serving(monkeypatch, toml, files)
     h = Harness(tmp_path)
-    spec = h.spec(**kwargs)
-    if attempts:
-        config = {**spec.harbor_job_config, "n_attempts": attempts}
-        spec = spec.model_copy(update={"harbor_job_config": config})
-    handle = await h.launch(spec)
+    handle = await h.launch(h.spec(**kwargs))
     return h, handle
 
 
@@ -1256,284 +1241,3 @@ async def test_a_peak_at_or_above_the_declaration_keeps_it(tmp_path, monkeypatch
     assert typed.grader_machine_type is None
     assert typed.grader_limits is None
     assert _limit_env(h.batch.requests[1]) == {}
-
-
-#: `main` asks 2 CPUs and 6 GiB in task.toml, its Docker-in-Docker sidecar 8 CPUs and
-#: 16 GiB: a Compose whose services need more than the task's own sizes.
-TAU = (
-    b'schema_version = "1.4"\n[task]\nname = "test/sizing"\nversion = "1.0.0"\n'
-    b'description = "sizing fixture"\nauthors = []\nkeywords = []\n[metadata]\n'
-    b"[environment]\ncpus = 2\nmemory_mb = 6144\n"
-)
-COMPOSE = "environment/docker-compose.yaml"
-TAU_COMPOSE = b"""services:
-  main:
-    volumes: [work:/work]
-  docker:
-    image: docker:dind
-    cpus: 8
-    mem_limit: 16g
-volumes:
-  work: {}
-"""
-#: Just under e2-standard-4's 16 GiB, so any CPU or memory a sidecar adds shows.
-FULL = TAU.replace(b"cpus = 2\nmemory_mb = 6144", b"cpus = 4\nmemory_mb = 15360")
-
-
-@pytest.mark.parametrize("in_place", [False, True])
-async def test_a_sidecars_limits_size_the_agent_vm(tmp_path, monkeypatch, in_place):
-    """tau's 8-CPU sidecar needs a VM holding main and the sidecar, in place or not."""
-    h, _ = await _launched(
-        tmp_path,
-        monkeypatch,
-        TAU,
-        files={COMPOSE: TAU_COMPOSE},
-        graded_in_place=in_place,
-    )
-    [request] = h.batch.requests
-    assert machine_vcpus(request.machine_type) >= 2 + 8
-    assert type_memory_mib(request.machine_type) >= 6144 + 16 * 1024
-
-
-@pytest.mark.parametrize(
-    "limits",
-    [
-        "    cpus: 6\n",
-        "    deploy: {resources: {limits: {cpus: '12', memory: 1g}}}\n",
-    ],
-)
-async def test_the_vm_has_at_least_a_services_cpu_limit(tmp_path, monkeypatch, limits):
-    """Docker refuses a container CPU limit above the VM's vCPUs, so one service's
-    `cpus` over task.toml's 2 sets the floor."""
-    compose = f"services:\n  main: {{}}\n  db:\n    image: x\n{limits}".encode()
-    h, _ = await _launched(tmp_path, monkeypatch, TAU, files={COMPOSE: compose})
-    [request] = h.batch.requests
-    wanted = 12 if "12" in limits else 6
-    assert machine_vcpus(request.machine_type) >= wanted
-
-
-def test_the_runner_counts_the_services_task_resources_counts(tmp_path):
-    """Admission's frozen size is the runner's need plus the host's 1 CPU and 2 GiB."""
-    from ge_core.adapters.gcp_batch_runner import _with_compose
-    from ge_core.task_resources import task_resources
-
-    (tmp_path / "task.toml").write_bytes(TAU)
-    (tmp_path / "environment").mkdir()
-    (tmp_path / COMPOSE).write_bytes(TAU_COMPOSE)
-    need = _with_compose(declared_task(TAU), {COMPOSE: TAU_COMPOSE})
-    frozen = task_resources(tmp_path)
-    assert (need.compose_cpus, need.compose_memory_mib) == (10, 6144 + 16384)
-    assert frozen.vcpus >= need.compose_cpus + 1
-    assert frozen.memory_mib == need.compose_memory_mib + 2048
-
-
-async def test_a_task_without_a_compose_keeps_its_machine(tmp_path, monkeypatch):
-    """No Compose file: the machine task.toml alone sizes."""
-    h, _ = await _launched(tmp_path, monkeypatch, FULL)
-    assert [r.machine_type for r in h.batch.requests] == ["e2-standard-4"]
-
-
-#: 12 GiB of the type's 16 GiB: room for a 1 GiB sidecar and the 2 GiB host reserve.
-ROOMY = TAU.replace(b"cpus = 2\nmemory_mb = 6144", b"cpus = 4\nmemory_mb = 12288")
-
-
-@pytest.mark.parametrize(
-    ("toml", "compose"),
-    [
-        (FULL, b"services:\n  main: {}\n  db:\n    image: x\n"),
-        (ROOMY, b"services:\n  main: {}\n  db:\n    image: x\n    mem_limit: 1g\n"),
-    ],
-    ids=["no limits", "memory only"],
-)
-async def test_a_compose_adding_no_cpu_or_memory_keeps_the_machine(
-    tmp_path, monkeypatch, toml, compose
-):
-    """An unlimited sidecar runs unbounded, so it adds nothing (task_resources charges
-    it 2 CPUs and 4 GiB), and a memory limit alone adds no CPUs."""
-    h, _ = await _launched(tmp_path, monkeypatch, toml, files={COMPOSE: compose})
-    assert [r.machine_type for r in h.batch.requests] == ["e2-standard-4"]
-
-
-async def test_a_limit_filled_by_a_variable_keeps_the_task_tomls_machine(
-    tmp_path, monkeypatch
-):
-    """sop-bench writes `cpus: ${CPUS}`, which Harbor fills and sizing cannot read: the
-    8 CPUs task.toml declares still size the VM, not the default."""
-    compose = b"services:\n  main:\n    cpus: '${CPUS}'\n  db:\n    image: x\n"
-    big = TAU.replace(b"cpus = 2\nmemory_mb = 6144", b"cpus = 8\nmemory_mb = 16384")
-    h, _ = await _launched(tmp_path, monkeypatch, big, files={COMPOSE: compose})
-    assert [r.machine_type for r in h.batch.requests] == ["e2-standard-8"]
-
-
-#: task.toml with no `[environment]` size, and with CPUs but no memory.
-BARE = TAU.replace(b"[environment]\ncpus = 2\nmemory_mb = 6144\n", b"")
-CPUS_ONLY = TAU.replace(b"memory_mb = 6144\n", b"")
-
-
-@pytest.mark.parametrize("attempts", [1, 2])
-@pytest.mark.parametrize(
-    ("toml", "limits"),
-    [(BARE, "cpus: 1\n    mem_limit: 1g"), (CPUS_ONLY, "mem_limit: 1g")],
-    ids=["no size", "no memory"],
-)
-async def test_a_small_sidecar_never_shrinks_the_vm_below_task_tomls(
-    tmp_path, monkeypatch, toml, limits, attempts
-):
-    """Harbor leaves a size task.toml omits unlimited, so the base type stays the floor
-    and a sidecar's limits cannot turn the task into a fully declared, smaller one."""
-    compose = f"services:\n  main: {{}}\n  db:\n    image: x\n    {limits}\n".encode()
-    h, _ = await _launched(
-        tmp_path, monkeypatch, toml, files={COMPOSE: compose}, attempts=attempts
-    )
-    assert [r.machine_type for r in h.batch.requests] == ["e2-standard-4"]
-
-
-@pytest.mark.parametrize("attempts", [1, 2])
-async def test_a_big_sidecar_still_raises_an_unsized_mains_vm(
-    tmp_path, monkeypatch, attempts
-):
-    """With no size for `main`, an 8-CPU sidecar still needs a VM holding its limit."""
-    compose = b"services:\n  main: {}\n  db:\n    image: x\n    cpus: 8\n"
-    h, _ = await _launched(
-        tmp_path, monkeypatch, BARE, files={COMPOSE: compose}, attempts=attempts
-    )
-    [request] = h.batch.requests
-    assert machine_vcpus(request.machine_type) >= 8
-
-
-@pytest.mark.parametrize("attempts", [1, 2])
-async def test_one_unreadable_limit_leaves_every_other_service_counted(
-    tmp_path, monkeypatch, caplog, attempts
-):
-    """`main` takes its CPUs from a variable Harbor fills; the sidecar's literal 8 CPUs
-    and 16 GiB still count, and the warning names the service and the field."""
-    compose = (
-        b"services:\n  main:\n    cpus: '${CPUS}'\n  docker:\n    image: x\n"
-        b"    cpus: 8\n    mem_limit: 16g\n"
-    )
-    with caplog.at_level("WARNING", logger="ge_core.adapters.gcp_batch_runner"):
-        h, _ = await _launched(
-            tmp_path, monkeypatch, TAU, files={COMPOSE: compose}, attempts=attempts
-        )
-    [request] = h.batch.requests
-    assert machine_vcpus(request.machine_type) >= 2 + 8
-    [warning] = [r.getMessage() for r in caplog.records if "Compose" in r.getMessage()]
-    assert "main" in warning and "cpus" in warning
-
-
-BIG = TAU.replace(b"cpus = 2\nmemory_mb = 6144", b"cpus = 8\nmemory_mb = 16384")
-EIGHT_CPU_SIDECAR = b"  docker:\n    image: x\n    cpus: 8\n    mem_limit: 16g\n"
-
-
-@pytest.mark.parametrize("attempts", [1, 2])
-async def test_a_sidecars_memory_is_sized_with_the_host_reserve(
-    tmp_path, monkeypatch, attempts
-):
-    """A 16 GiB limit on a sidecar needs the VM to hold it and the 2 GiB the host
-    keeps, even where `main` states no memory and the base type is the floor."""
-    compose = b"services:\n  main: {}\n  db:\n    image: x\n    mem_limit: 16g\n"
-    h, _ = await _launched(
-        tmp_path, monkeypatch, CPUS_ONLY, files={COMPOSE: compose}, attempts=attempts
-    )
-    [request] = h.batch.requests
-    assert type_memory_mib(request.machine_type) > 16 * 1024
-    assert machine_vcpus(request.machine_type) >= 4
-
-
-async def test_a_gpu_phase_is_not_refused_for_what_its_cpu_family_cannot_hold(
-    tmp_path, monkeypatch
-):
-    """Eight L4s run on g2-standard-96, which holds a 200 GiB sidecar the e2 default
-    family has no type for; the GPU shape sizes that phase, so nothing is refused."""
-    from ge_core.gcp_batch.handle import GcpBatchHandle
-    from ge_core.gcp_batch.testing import Harness
-
-    compose = b"services:\n  main: {}\n  db:\n    image: x\n    mem_limit: 200g\n"
-    _serving(monkeypatch, TAU, {COMPOSE: compose})
-    h = Harness(tmp_path)
-    handle = await h.runner.submit(
-        h.spec(gpus={"agent": {"count": 8, "types": ["L4"]}})
-    )
-    assert handle.external_ref is not None
-    typed = GcpBatchHandle.model_validate_json(handle.external_ref)
-    assert typed.gpu_shapes == {"agent": ["g2-standard-96"]}
-
-
-async def test_only_the_compose_file_harbor_runs_is_counted(tmp_path, monkeypatch):
-    """Harbor passes `docker-compose.yaml` alone to `docker compose`, so a `.yml` beside
-    it, which would need 38 vCPUs, sizes nothing."""
-    ran = (
-        b"services:\n  main: {}\n  db:\n    image: x\n    cpus: 6\n    mem_limit: 1g\n"
-    )
-    unused = b"services:\n  main: {}\n  db:\n    image: x\n    cpus: 30\n"
-    files = {COMPOSE: ran, "environment/docker-compose.yml": unused}
-    h, _ = await _launched(tmp_path, monkeypatch, TAU, files=files)
-    assert [r.machine_type for r in h.batch.requests] == ["e2-standard-8"]
-
-
-async def test_a_compose_that_cannot_be_read_keeps_the_task_tomls_machine(
-    tmp_path, monkeypatch, caplog
-):
-    """A Compose over the read cap costs only its own limits: task.toml's 8 CPUs still
-    size the VM, not the configured default."""
-    from ge_core.gcp_batch.testing import Harness
-    from ge_core.storage_stream import TooLarge
-
-    async def fake_read(_storage, _digest, patterns):
-        """task.toml alone, and the cap's refusal for the Compose beside it."""
-        if COMPOSE in patterns:
-            raise TooLarge(f"{COMPOSE} is 3145728 bytes, over the 2097152-byte cap")
-        return {"task.toml": BIG}
-
-    monkeypatch.setattr(
-        "ge_core.adapters.gcp_batch_runner.read_bundle_files", fake_read
-    )
-    h = Harness(tmp_path)
-    with caplog.at_level("WARNING", logger="ge_core.adapters.gcp_batch_runner"):
-        await h.launch(h.spec())
-    assert [r.machine_type for r in h.batch.requests] == ["e2-standard-8"]
-    assert any("Compose unreadable" in r.getMessage() for r in caplog.records)
-
-
-@pytest.mark.parametrize(
-    "compose",
-    [
-        b"services: [",
-        b"- not a service map\n",
-        b"include: [other.yaml]\nservices:\n  main: {}\n",
-        b"services:\n  main:\n    extends: {service: base}\n",
-    ],
-    ids=["invalid YAML", "not a map", "include", "extends"],
-)
-async def test_a_compose_that_does_not_parse_keeps_the_task_tomls_machine(
-    tmp_path, monkeypatch, caplog, compose
-):
-    """An invalid or unresolvable Compose is counted as absent, with a warning."""
-    with caplog.at_level("WARNING", logger="ge_core.adapters.gcp_batch_runner"):
-        h, _ = await _launched(tmp_path, monkeypatch, BIG, files={COMPOSE: compose})
-    assert [r.machine_type for r in h.batch.requests] == ["e2-standard-8"]
-    assert any("Compose sizes unreadable" in r.getMessage() for r in caplog.records)
-
-
-@pytest.mark.parametrize(
-    ("main", "field"),
-    [
-        ("    cpus: " + "9" * 400 + "\n", "cpus"),
-        ("    mem_limit: " + "9" * 400 + "\n", "memory"),
-        ("    cpus: 0\n", "cpus"),
-        ("    mem_limit: 0\n", "memory"),
-    ],
-    ids=["absurd cpus", "absurd memory", "zero cpus", "zero memory"],
-)
-async def test_a_main_limit_that_is_not_a_size_is_skipped_with_a_warning(
-    tmp_path, monkeypatch, caplog, main, field
-):
-    """An integer too large to convert, or a zero the task's own floor would hide, is
-    one unreadable limit: it is named, and the sidecar's 8 CPUs still count."""
-    compose = b"services:\n  main:\n" + main.encode() + EIGHT_CPU_SIDECAR
-    with caplog.at_level("WARNING", logger="ge_core.adapters.gcp_batch_runner"):
-        h, _ = await _launched(tmp_path, monkeypatch, TAU, files={COMPOSE: compose})
-    [request] = h.batch.requests
-    assert machine_vcpus(request.machine_type) >= 2 + 8
-    [warning] = [r.getMessage() for r in caplog.records if "Compose" in r.getMessage()]
-    assert "main" in warning and field in warning

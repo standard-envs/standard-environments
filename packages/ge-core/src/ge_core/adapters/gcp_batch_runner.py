@@ -2643,7 +2643,9 @@ class GcpBatchRunner:
             )
         images = {**platform_images, **images}
         # Refused before anything durable is written, so nothing needs cleaning.
-        shape = await self._submit_shape(spec, digests, images, kwargs)
+        shape = await self._submit_shape(
+            spec, digests, images, kwargs, agent_runs=False
+        )
         manifest = PhaseManifest(
             job_id=spec.job_id,
             phase=BatchPhase.GRADER,
@@ -2783,6 +2785,8 @@ class GcpBatchRunner:
         digests: list[str],
         images: dict[str, str],
         kwargs: dict[str, Any],
+        *,
+        agent_runs: bool = True,
     ) -> _SubmitShape:
         """The handle's VM type, boot image, disk, provisioning and run limits, one
         rule for a fresh run and a regrade; a task the estate cannot hold is refused."""
@@ -2793,7 +2797,13 @@ class GcpBatchRunner:
             kwargs.get("provisioning_model") or s.provisioning_model
         ).upper()
         derived = await self._derived_shape(
-            spec, digests, images, kwargs, provisioning_model, frozenset(gpu_shapes)
+            spec,
+            digests,
+            images,
+            kwargs,
+            provisioning_model,
+            frozenset(gpu_shapes),
+            agent_runs=agent_runs,
         )
         machine_type, requested, is_derived, grader, boot_disk_gb = _with_derived(
             derived,
@@ -2826,6 +2836,8 @@ class GcpBatchRunner:
         kwargs: dict[str, Any],
         provisioning_model: str,
         gpu_phases: Collection[str] = (),
+        *,
+        agent_runs: bool = True,
     ) -> _DerivedShape:
         """The VM type, boot disk and run limits the job's tasks declare.
 
@@ -2841,22 +2853,15 @@ class GcpBatchRunner:
         # never aggregates, so no unsized task meets a sized sibling here.
         for digest in digests:
             try:
-                try:
-                    files = await read_bundle_files(
-                        clients.tree_cas, digest, ["task.toml", _ENVIRONMENT_COMPOSE]
-                    )
-                except (FileNotFoundError, ValueError):
-                    # A Compose that cannot be read keeps what task.toml alone sizes.
-                    logger.warning("task %s Compose unreadable; task.toml only", digest)
-                    files = await read_bundle_files(
-                        clients.tree_cas, digest, ["task.toml"]
-                    )
+                files = await _read_task_files(clients.tree_cas, digest, agent_runs)
                 # A TOML or UTF-8 fault is a ValueError too, and keeps the default.
                 task = (
-                    _with_compose(declared_task(files["task.toml"]), files)
-                    if "task.toml" in files
-                    else None
+                    declared_task(files["task.toml"]) if "task.toml" in files else None
                 )
+                if task is not None and agent_runs:
+                    # Parsing a worst-case admitted Compose takes about a second, so it
+                    # runs off the loop the worker dispatches on.
+                    task = await asyncio.to_thread(_with_compose, task, files)
             except (FileNotFoundError, ValueError):
                 logger.warning("task %s unreadable; default VM shape kept", digest)
                 continue
@@ -3941,6 +3946,22 @@ class _SizedSiblingObserver:
 
 #: The Compose file Harbor starts beside `main`; a `.yml` beside it is never run.
 _ENVIRONMENT_COMPOSE = f"environment/{EXECUTED_COMPOSE_FILE}"
+
+
+async def _read_task_files(
+    storage: Any, digest: str, compose: bool
+) -> dict[str, bytes]:
+    """task.toml, and with *compose* the environment Compose beside it; a Compose that
+    cannot be read leaves task.toml alone."""
+    if not compose:
+        return await read_bundle_files(storage, digest, ["task.toml"])
+    try:
+        return await read_bundle_files(
+            storage, digest, ["task.toml", _ENVIRONMENT_COMPOSE]
+        )
+    except (FileNotFoundError, ValueError):
+        logger.warning("task %s Compose unreadable; task.toml only", digest)
+        return await read_bundle_files(storage, digest, ["task.toml"])
 
 
 def _skipped_limit(service: str, field: str) -> None:
