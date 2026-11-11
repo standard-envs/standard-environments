@@ -502,11 +502,12 @@ def classify_step_failures(
     # An agent failure reruns its grading too; a retry helps only if every step's would.
     phase = "agent" if any(f.phase == "agent" for _, f in failed) else "verifier"
     in_phase = [(n, f) for n, f in failed if f.phase == phase]
+    manual = [(n, f) for n, f in failed if not retries_automatically(f.code, f.phase)]
     # Graded steps run on past a failed one; one that would fail again keeps it manual.
-    name, first = next(
-        ((n, f) for n, f in in_phase if not retries_automatically(f.code, f.phase)),
-        in_phase[0],
-    )
+    name, first = next((s for s in in_phase if s in manual), in_phase[0])
+    if manual and (name, first) not in manual:
+        # Only a grader step is manual: the agent's generic reason, as before this rule.
+        first = first._replace(code=AGENT_ENVIRONMENT_ERROR)
     others = f" ({len(failed)} steps failed)" if len(failed) > 1 else ""
     return first._replace(
         message=f"step {name}: {first.message or ''}{others}",

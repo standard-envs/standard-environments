@@ -1285,6 +1285,8 @@ def test_a_step_with_a_malformed_exception_type_is_still_classified() -> None:
     ("later", "code"),
     [
         ("ApiRateLimitError", AGENT_ENVIRONMENT_ERROR),
+        # A grader step's judge out of quota: the other phase keeps the run manual too.
+        ("ApiUsageLimitError", AGENT_ENVIRONMENT_ERROR),
         ("ApiOverloadedError", PROVIDER_UNAVAILABLE),
     ],
 )

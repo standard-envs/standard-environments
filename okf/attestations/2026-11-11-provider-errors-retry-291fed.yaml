@@ -82,3 +82,17 @@
   status: unknown
   method: "Dependency-only: searched the note for retry, step, provider_unavailable, automatic, classify and failed attempt; its only link to run-outcome-classification.md is the reward contract (line 30, reward as a 0-1 mean), which this PR does not change. Body not otherwise re-read."
   details: "Attestation only: run-outcome-classification.md's failed-attempt rows changed (provider_unavailable, multi-step automatic reasons); the reward contract this note cites is unchanged."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/provider-errors-retry"
+  at: "2026-11-11T06:36:48Z"
+  kind: reread
+  status: pass
+  method: "Re-read the failed attempt (step) row against classify_step_failures after the cross-phase change (manual list over every failed step, agent_environment_error fallback). The rest of the note was not re-read."
+  details: "The automatic-reason rule for multi-step attempts now spans both phases; a grader step without an automatic reason keeps the agent's reason at agent_environment_error."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/provider-errors-retry"
+  at: "2026-11-11T06:36:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: re-searched for retry, step, automatic and classify; its only link is the reward contract, unchanged."
+  details: "Attestation only: the failed-attempt (step) row changed again; the reward contract this note cites did not."
