@@ -62,7 +62,7 @@ ceiling    C_max = min( (Q - B) / v,  R,  M,  W × S × A / s,  T × A / e )
 | v | vCPU per VM | 4 | Measured: 4.04 weighted by VM hours |
 | Q | Project-wide CPU quota | 256 | Quota: `CPUS-ALL-REGIONS-per-project` |
 | B | vCPU the control plane holds | 6 | Quota usage: three `e2-standard-2` VMs |
-| R | VMs the regional quotas allow | 3,015 | Quota, below |
+| R | VMs the regional quotas allow | 2,665 | Quota, below |
 | M | `max_concurrent_vms` | 100 | Setting |
 | W | Worker processes serving job queues | 1 | Deployment |
 | S | Steps a second one worker sustains | 20 | Measured once: where the worker fell behind on 2026-10-29 |
@@ -81,7 +81,7 @@ phase. The agent phase averages 19.2 minutes running and the grader 4.8, at 1.65
 | Project CPU quota | 256 vCPU, 6 of them control plane | 62 | Google raises it to at least 4,006 plus any added control-plane vCPU; 5,000 leaves room |
 | `max_concurrent_vms` | 100 | 100 | Raise it after the pool change below |
 | Worker process | One, sharing an `e2-standard-2` with the API and web | 623 at saturation, about 370 at 60% load (estimate) | About three job worker processes on their own machine |
-| Regional quotas | Nine US regions | 3,015 | Nothing |
+| Regional quotas | Nine US regions | 2,665 | Nothing |
 | Temporal | One `e2-standard-2` | Unknown | Size from a load test |
 | Cloud SQL | `db-custom-2-13312`, 400 connections | Unknown | Size from a load test |
 | Google stock | Spread across nine regions | Unknown | Quota reserves no machines, so stock-outs need a load test or reservations |
@@ -122,7 +122,7 @@ us-east4 750, us-central1 750, us-south1 240, us-east5 240, us-west1 375, us-wes
 125, us-west4 375. The general `CPUS` row does not bind N2 machines. With
 `GE_GCPBATCH__EXTERNAL_IP` set (the deployment, since 2026-11-10) each VM also takes one address from
 the region's `IN_USE_ADDRESSES` row, 575 in every batch region on 2026-11-10, so no region places
-more than 575 VMs at once and the regions above 575 in that list are held to it.
+more than 575 VMs at once: us-east4 and us-central1 drop from 750 to 575, which takes `R` from 3,015 to 2,665.
 
 ## Load at 1,000 VMs
 
@@ -172,7 +172,7 @@ The measured parts grow in a straight line with a target of N VMs:
 
 The connections column counts one per activity, as measured on job ends; a poll can hold two, so
 the worst case doubles the activity share. Connections pass Cloud SQL's 400 at four processes, about
-1,100 VMs, or at two in the worst case, and regional quotas bind at 3,015 VMs. Temporal, Cloud SQL's tier and Google's stock are not in this table: none has been
+1,100 VMs, or at two in the worst case, and regional quotas bind at 2,665 VMs. Temporal, Cloud SQL's tier and Google's stock are not in this table: none has been
 measured, and each moves in steps rather than a line. The load test finds those steps.
 
 ## Job activity cap

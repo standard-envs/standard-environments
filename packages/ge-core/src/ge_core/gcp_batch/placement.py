@@ -640,7 +640,7 @@ def _regional_fits(
     machine_type: str,
     provisioning_model: str,
     disk_gb: int,
-    external_ip: bool = False,
+    external_ip: bool,
 ) -> list[_MetricFit]:
     """Every regional row one VM of `machine_type` draws on, as VM counts; a missing
     CPU, instance, disk or (with `external_ip`) address row is a `QuotaRowAbsent`."""
