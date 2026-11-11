@@ -290,7 +290,7 @@ describe("launchOptionRefusal", () => {
   });
 });
 
-/** claude-code on 2026-11-11: an own-key OpenRouter listing row the cut-short gateway page lacks. */
+/** An own-key OpenRouter listing row that the cut-short gateway page lacks. */
 const DEEPSEEK = "openrouter/deepseek/deepseek-v4.1-flash-1017";
 const deepseek: AgentCatalogModel = {
   ...catalogModel(DEEPSEEK, ["high", "low", "none"]),
@@ -353,7 +353,7 @@ describe("launchOptionRefusal for a gateway pick with no catalog row in hand", (
 
   it("leaves an option some gateway takes to admission, whatever the id's shape", () => {
     expect(launchOptionRefusal(claudeCode, pick, undefined, true)).toBeNull();
-    // The platform page lists OpenRouter rows by bare id (`aion-labs/aion-2.0`, 2026-11-11).
+    // The platform page lists OpenRouter rows by bare id, such as `aion-labs/aion-2.0`.
     expect(
       launchOptionRefusal(claudeCode, { ...pick, providerModelId: "deepseek/deepseek-v4.1-flash-1017" }, undefined, true),
     ).toBeNull();

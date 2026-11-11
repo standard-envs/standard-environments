@@ -141,6 +141,7 @@ export function pickedCatalogModel(
   gatewayRouted: boolean,
 ): AgentCatalogModel | undefined {
   if (target.gatewayCatalogModel) return target.gatewayCatalogModel;
+  /** The target's row in `models`, when the list has one. */
   const find = (models?: readonly AgentCatalogModel[]) =>
     models?.find((model) => model.providerModelId === target.providerModelId);
   if (!gatewayRouted) return find(agent.modelCatalog.models);

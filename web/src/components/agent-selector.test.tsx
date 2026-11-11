@@ -266,7 +266,7 @@ describe("AgentSelector", () => {
   });
 
   it("offers an own-key route model's tiers when the gateway page does not list it", () => {
-    // claude-code on 2026-11-11: the key's listing held the model; the cut-short page did not.
+    // An own-key listing can hold a model the cut-short gateway page lacks.
     const providerModelId = "openrouter/deepseek/deepseek-v4.1-flash-1017";
     const listed = {
       ...model("deepseek/deepseek-v4.1-flash-1017"),

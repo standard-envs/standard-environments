@@ -879,8 +879,8 @@ describe("runTargetRefusal with launch options (layer 3)", () => {
 });
 
 describe("runTargetRefusal for an own-key OpenRouter pick the gateway page does not list", () => {
-  // claude-code on 2026-11-11: the page held 501 of 739 rows, and the key's live
-  // listing (merged into its route by `rosterWithListings`) held the model.
+  // The key's live listing, merged into its route by `rosterWithListings`, holds a
+  // model the cut-short gateway page lacks.
   const DEEPSEEK = "openrouter/deepseek/deepseek-v4.1-flash-1017";
   const listed = {
     providerModelId: DEEPSEEK,
