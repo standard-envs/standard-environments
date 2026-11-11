@@ -17446,6 +17446,7 @@
       },
       "ModelTargetRequest": {
         "additionalProperties": false,
+        "description": "An exact target a launch names, parsed into the id ModelTarget holds.",
         "properties": {
           "harness": {
             "maxLength": 200,

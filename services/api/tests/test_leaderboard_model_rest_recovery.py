@@ -110,10 +110,10 @@ async def test_rest_read_retries_failed_saved_preparation(
     monkeypatch.setattr(groups, "score_samples", scorer)
     live = await client.get(url, params=params, headers=as_user(OWNER))
     assert live.status_code == 200, live.text
-    page = live.json()
-    # A setup never built answers Building and reads no evidence (#1597).
-    assert page["building"] and page["items"] == []
-    assert page["computed_at"] is None
+    # A board still marked answers Building and reads no evidence (#1597).
+    assert live.json()["building"] is True
+    assert live.json()["items"] == []
+    assert live.json()["computed_at"] is None
     assert started == [{owner}]
     await session.refresh(context.row)
     assert context.row.dirty

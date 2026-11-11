@@ -734,8 +734,14 @@ async def test_an_anthropic_key_launches_goose_on_its_own_key_route(
     assert route.catalog_endpoint == "https://api.anthropic.com/v1/models"
 
 
+@pytest.mark.parametrize(
+    "provider_model_id",
+    # The roster's selection id, and the Harbor name the launcher sends once the
+    # key's live listing is merged (rosterWithListings, web/src/lib/harness-routing.ts).
+    ["anthropic/claude-haiku-5.5", "openrouter/anthropic/claude-haiku-5.5"],
+)
 async def test_an_openrouter_key_launches_goose_on_its_own_key_route(
-    client, api_app, session, task, tmp_path
+    client, api_app, session, task, tmp_path, provider_model_id: str
 ) -> None:
     """Review of the own-key branch (P1): OpenRouter's public catalog ignored the key,
     so admission found no credential-scoped price; the route lists the key's account."""
@@ -808,10 +814,7 @@ async def test_an_openrouter_key_launches_goose_on_its_own_key_route(
         "/jobs",
         json={
             "task_id": str(task.task_id),
-            # The roster offers OpenRouter's bare id, as its other routes do.
-            "targets": [
-                {"harness": "goose", "provider_model_id": "anthropic/claude-haiku-5.5"}
-            ],
+            "targets": [{"harness": "goose", "provider_model_id": provider_model_id}],
             "credential_id": str(credential.credential_id),
             "gateway": "litellm",
         },

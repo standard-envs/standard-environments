@@ -1352,7 +1352,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             evidence=(
                 "--agent-env=KIMI_MODEL_BASE_URL",
                 "--agent-env=KIMI_MODEL_API_KEY",
-                'env["KIMI_MODEL_NAME"] = model',
+                'env["KIMI_MODEL_NAME"] = self.model_name if supplied else model',
             ),
             key_resolution=KeyResolution.SCOPED_ENV,
             routing_class=HarnessRoutingClass.ADAPTER_ROUTING,
@@ -1360,7 +1360,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             gateway_protocol=GatewayProtocol.OPENAI_COMPATIBLE,
             gateway_evidence=(
                 "--agent-env=KIMI_MODEL_BASE_URL",
-                'env["KIMI_MODEL_NAME"] = model',
+                'env["KIMI_MODEL_NAME"] = self.model_name if supplied else model',
             ),
             gateway_channel=_openrouter_named_channel(
                 api_key_env="KIMI_MODEL_API_KEY",
