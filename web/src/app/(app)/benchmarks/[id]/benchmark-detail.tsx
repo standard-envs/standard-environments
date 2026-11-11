@@ -34,7 +34,9 @@ import {
 } from "@/data/hooks";
 import { datasetSource } from "@/data/run-groups-client";
 import { useIdentity } from "@/lib/identity";
-import { type BenchmarkView as View, useUrlView } from "@/lib/url-view";
+import { CATALOG_BENCHMARK_VIEWS } from "@/lib/benchmark-views";
+import { type BenchmarkView as View, useUrlParam, useUrlView } from "@/lib/url-view";
+import { ViewTab } from "@/components/view-tab";
 import { heldLaunch, type HeldLaunch } from "@/lib/held-launch";
 import { cn } from "@/lib/utils";
 
@@ -75,6 +77,7 @@ async function allBenchmarkTasks(
     if (page.items.length === 0 || read >= page.total) return [...tasks.values()];
   }
 }
+
 
 /** One benchmark with server-filtered tasks and taxonomy, plus retained runs.
  * Initial query state arrives through the server component. */
@@ -118,7 +121,8 @@ function BenchmarkDetailForDataset({
   initialGroupId?: string;
 }) {
   const { identity, capabilities } = useIdentity();
-  const [view, selectView] = useUrlView(initialView);
+  const [view, selectView] = useUrlView(initialView, CATALOG_BENCHMARK_VIEWS);
+  const groupId = useUrlParam("group", initialGroupId);
   const tasksVisible = view === "tasks";
   const [forking, setForking] = useState<{
     count: number;
@@ -426,12 +430,11 @@ function BenchmarkDetailForDataset({
             ["analyze", "Analyze"],
           ] as const
         ).map(([id, label]) => (
-          <button
+          <ViewTab
             key={id}
-            type="button"
-            role="tab"
-            aria-selected={view === id}
-            onClick={() => selectView(id)}
+            view={id}
+            selected={view === id}
+            onSelect={selectView}
             className={cn(
               "rounded px-2 py-1 font-mono text-[11.5px]",
               view === id
@@ -440,13 +443,13 @@ function BenchmarkDetailForDataset({
             )}
           >
             {label}
-          </button>
+          </ViewTab>
         ))}
       </div>
 
       {view === "analyze" ? <BenchmarkAnalyze source={source} /> : null}
       {view === "runs" ? (
-        <BenchmarkRuns key={initialGroupId ?? ""} source={source} initialGroupId={initialGroupId} />
+        <BenchmarkRuns key={groupId ?? ""} source={source} initialGroupId={groupId} />
       ) : null}
       {/* Tasks stays mounted under Runs: its launcher may hold a launch in flight. */}
       <div hidden={view !== "tasks"}>

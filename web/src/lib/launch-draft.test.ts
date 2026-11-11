@@ -1,0 +1,35 @@
+import { afterEach, expect, it, vi } from "vitest";
+
+import { launchDraftSlot, readLaunchDraft, writeLaunchDraft, type LaunchDraft } from "./launch-draft";
+
+const SLOT = launchDraftSlot("dev-contributor", "custom:b1", "tasks");
+/** A draft as the launcher writes it, with one OpenRouter target. */
+const DRAFT: LaunchDraft = {
+  targets: [{ harness: "claude-code", providerModelId: "deepseek/deepseek-v4.1-flash-1017", credentialId: "c1", credentialSource: "byo_api_key", harnessVersion: "2.1.322" }],
+  rounds: 2, maxConcurrency: "4", continuation: "on", useActiveSkill: false,
+  skillOverlay: { overlayId: "", compare: false }, automaticRetries: 1, runLane: "gcpbatch",
+  judge: { backend: "codex", model: "gpt-5.6-sol", effort: "low", credentialId: "j1" },
+};
+
+afterEach(() => { vi.restoreAllMocks(); });
+
+it("reads back what it wrote, without the stored model freshness", () => {
+  const fresh = { ...DRAFT, targets: [{ ...DRAFT.targets[0]!, modelFreshness: "fresh" as const }] };
+  writeLaunchDraft(SLOT, fresh);
+  expect(readLaunchDraft(SLOT)).toEqual(DRAFT);
+  expect(readLaunchDraft(launchDraftSlot("dev-contributor", "custom:b1", "prompts"))).toBeNull();
+});
+
+it("reads a malformed or foreign value as no draft", () => {
+  for (const stored of ["{", "[]", JSON.stringify({ ...DRAFT, rounds: "2" }), JSON.stringify({ ...DRAFT, targets: [{}] })]) {
+    window.sessionStorage.setItem(SLOT, stored);
+    expect(readLaunchDraft(SLOT)).toBeNull();
+  }
+});
+
+it("reads none and writes nothing when the browser refuses storage", () => {
+  vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw new Error("storage off"); });
+  vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("storage off"); });
+  expect(() => writeLaunchDraft(SLOT, DRAFT)).not.toThrow();
+  expect(readLaunchDraft(SLOT)).toBeNull();
+});

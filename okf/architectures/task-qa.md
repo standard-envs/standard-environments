@@ -1087,7 +1087,7 @@ benchmark, unless the issue is dismissed. Other kinds and public datasets show n
 tunes the agent's setup, and a refinement target is a benchmark's Prompts. Production held 525
 `agent_setup` issues of 846 on 2026-11-01.
 
-Refine opens Task QA at `?view=qa&issue=<id>`, and `GET /task-qa/benchmarks/{id}/issues/{issue_id}/start`
+Refine opens Task QA in place at `?view=qa&issue=<id>` (a URL rewrite the page follows, with no router navigation), and `GET /task-qa/benchmarks/{id}/issues/{issue_id}/start`
 (`task_qa_issues.issue_start`) turns the issue into a context: its report, run groups, jobs and
 trials, read through the admin's own rights, with `issue_id` on the context. The largest
 `agent_setup` issue names 60 jobs and trials and the median 2, against a limit of 500, so a start has

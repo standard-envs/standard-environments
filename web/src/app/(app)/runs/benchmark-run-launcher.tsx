@@ -55,6 +55,7 @@ import {
 } from "@/data/run-setup";
 import type { CampaignSetup } from "@/data/campaigns-client";
 import { lockedTarget, seedTarget } from "@/lib/campaign-target";
+import { launchDraftSlot, readLaunchDraft, writeLaunchDraft } from "@/lib/launch-draft";
 
 import { SkillOverlayStep } from "./skill-overlay-step";
 
@@ -236,8 +237,13 @@ function BenchmarkRunLauncherIntent({
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   // A join's setup, whose fields no pick on this form may move.
   const locked = campaign?.setup ?? null;
+  const draftSlot = launchDraftSlot(devUserId, sourceKey(source), promptArms ? "prompts" : campaign ? "campaign" : "tasks");
+  // A free launch reopens on this browser tab's last picks; a join keeps the setup it joins.
+  // Review finding shown invalid (2026-11-11): every mount follows a client action (a task pick, Run,
+  // a chosen benchmark), so the launcher never renders on the server and this read cannot mismatch.
+  const [draft] = useState(() => (locked ? null : readLaunchDraft(draftSlot)));
   const [rawTargets, setTargets] = useState<readonly RunTargetSelection[]>(
-    locked ? [seedTarget(locked)] : [],
+    locked ? [seedTarget(locked)] : (draft?.targets ?? []),
   );
   const agents = usePickerRoster(devUserId, rawTargets);
   const [credentialListings, setCredentialListings] = useState<
@@ -261,16 +267,16 @@ function BenchmarkRunLauncherIntent({
       ? resolved.map((target) => lockedTarget(target, locked, cardRow(roster, target)))
       : resolved;
   }, [roster, rawTargets, locked]);
-  const [rounds, setRounds] = useState(locked?.nAttempts ?? 1);
+  const [rounds, setRounds] = useState(locked?.nAttempts ?? draft?.rounds ?? 1);
   // `null` until the user edits the cap; a cleared field stays uncapped.
-  const [maxConcurrencyInput, setMaxConcurrencyInput] = useState<string | null>(null);
+  const [maxConcurrencyInput, setMaxConcurrencyInput] = useState<string | null>(draft?.maxConcurrency ?? null);
   // "" keeps each task's own default; "on"/"off" applies to every task.
   const [continuation, setContinuation] = useState<"" | "on" | "off">(
-    !locked || locked.continueUntilBudget === null ? "" : locked.continueUntilBudget ? "on" : "off",
+    locked ? (locked.continueUntilBudget === null ? "" : locked.continueUntilBudget ? "on" : "off") : (draft?.continuation ?? ""),
   );
   // "" runs each task image's own skills; an id injects that uploaded overlay.
-  const [useActiveSkill, setUseActiveSkill] = useState(false);
-  const [skillOverlay, setSkillOverlay] = useState({ overlayId: "", compare: false });
+  const [useActiveSkill, setUseActiveSkill] = useState(draft?.useActiveSkill ?? false);
+  const [skillOverlay, setSkillOverlay] = useState(draft?.skillOverlay ?? { overlayId: "", compare: false });
   const [activeStudioLoads, setActiveStudioLoads] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
@@ -295,8 +301,8 @@ function BenchmarkRunLauncherIntent({
       withSamplingPending(prev, formId, gatewayAlias, pending),
     );
   // 194: default budget is 1 automatic retry, matching the server default.
-  const [automaticRetries, setAutomaticRetries] = useState(1);
-  const [runLane, setRunLane] = useState<RunLane | null>(locked?.lane ?? null);
+  const [automaticRetries, setAutomaticRetries] = useState(draft?.automaticRetries ?? 1);
+  const [runLane, setRunLane] = useState<RunLane | null>(locked?.lane ?? draft?.runLane ?? null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   // A launch captures the selection it was given; the owning page holds it until done.
   useEffect(() => {
@@ -481,20 +487,41 @@ function BenchmarkRunLauncherIntent({
     };
   }, []);
 
-  // A join starts on the starter's judge, read once the catalog loads; the joiner may pick another.
-  // Review finding shown invalid: `/judges/models` sends one row per judge provider, so a
-  // loaded list is never empty, and a loading or failed one already blocks the launch.
+  // A join starts on the starter's judge and a free launch on its kept one, read once the catalog
+  // loads; either may pick another. Review finding shown invalid: `/judges/models` sends one row per
+  // judge provider, so a loaded list is never empty, and a loading or failed one already blocks the launch.
   const judgeSeeded = useRef(false);
-  const { judgeSources, pickJudgeBackend, pickJudgeModel, setJudgeEffort } = judge;
+  const keptJudge = draft?.judge.backend ? draft.judge : null;
+  // The kept judge stays stored until it is back on the form, so an early write cannot clear it.
+  const [judgeRestored, setJudgeRestored] = useState(keptJudge === null);
+  const { judgeSources, pickJudgeBackend, pickJudgeModel, setJudgeEffort, setJudgeCredentialId } = judge;
   useEffect(() => {
-    if (!locked || judgeSeeded.current || judgeSources.length === 0) return;
+    if ((!locked && !keptJudge) || judgeSeeded.current || judgeSources.length === 0) return;
     judgeSeeded.current = true;
-    const pick = judgePickFromEnvironment(locked.judge, judgeSources);
+    const pick = locked ? judgePickFromEnvironment(locked.judge, judgeSources) : keptJudge;
+    setJudgeRestored(true);
     if (!pick) return;
     pickJudgeBackend(pick.backend);
     pickJudgeModel(pick.model);
     setJudgeEffort(pick.effort);
-  }, [locked, judgeSources, pickJudgeBackend, pickJudgeModel, setJudgeEffort]);
+    // An empty kept credential is a choice too (no key of the user's), so it restores over the default.
+    if (!locked && keptJudge) setJudgeCredentialId(keptJudge.credentialId);
+  }, [locked, keptJudge, judgeSources, pickJudgeBackend, pickJudgeModel, setJudgeEffort, setJudgeCredentialId]);
+
+  const { judgeBackend, judgeModel, judgeEffort, judgeCredentialId } = judge;
+  // Review finding shown invalid (2026-11-11): a card holds at most one catalog row (about 1 KB on
+  // OpenRouter), so a draft is a few KB against the 5 MB session quota and needs no trimming.
+  useEffect(() => {
+    if (locked) return;
+    writeLaunchDraft(draftSlot, {
+      targets: rawTargets, rounds, maxConcurrency: maxConcurrencyInput, continuation, useActiveSkill,
+      skillOverlay, automaticRetries, runLane,
+      judge: judgeRestored || !keptJudge
+        ? { backend: judgeBackend, model: judgeModel, effort: judgeEffort, credentialId: judgeCredentialId }
+        : keptJudge,
+    });
+  }, [locked, draftSlot, rawTargets, rounds, maxConcurrencyInput, continuation, useActiveSkill, skillOverlay,
+    automaticRetries, runLane, judgeRestored, keptJudge, judgeBackend, judgeModel, judgeEffort, judgeCredentialId]);
 
   useEffect(() => {
     if (previousControlledSelectionKey.current === controlledSelectionKey) {

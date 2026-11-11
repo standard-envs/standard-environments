@@ -30,6 +30,8 @@ const routerReplace = vi.hoisted(() => vi.fn());
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: routerPush, replace: routerReplace }),
+  useSearchParams: () => new URLSearchParams(window.location.search),
+  usePathname: () => window.location.pathname,
 }));
 
 /* Both run surfaces have their own suites; here they only echo their props. */
@@ -757,6 +759,82 @@ it("keeps an order emptied on purpose when the members are read again", async ()
   expect(rowNames()).toEqual([]);
 });
 
+// 2026-11-11: a tab switch was a router navigation, and Next reloads the whole page when the
+// server answers from another build or fails, so the first switch after a deploy wiped the launcher.
+it("switches tabs by rewriting the URL alone, with no router navigation", async () => {
+  window.history.replaceState(null, "", "/");
+  serve([member(1), member(2)]);
+  const user = userEvent.setup();
+
+  renderDetail();
+  await user.click(await screen.findByRole("button", { name: "Move task-1-fork down" }));
+  expect(screen.getByRole("tab", { name: "Runs" })).toHaveAttribute("href", "/?view=runs");
+  await user.click(screen.getByRole("tab", { name: "Runs" }));
+  expect(window.location.search).toBe("?view=runs");
+  await user.click(screen.getByRole("tab", { name: /Tasks/ }));
+
+  expect(window.location.search).toBe("");
+  expect(routerReplace).not.toHaveBeenCalled();
+  expect(rowNames()).toEqual(["task-2-fork", "task-1-fork"]);
+});
+
+/** Opens Prompts and then Leaderboard over an unsaved order, then withdraws the stored row past its
+ *  hold so access is re-read. */
+async function recheckFromLeaderboard() {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
+  const replica = pageReplica((args) => ({ ...pageRow(args, { total: 81 }), benchmarkId: BENCHMARK_ID }));
+  synced.zero = replica;
+  serve([member(1), member(2)]);
+  vi.mocked(customBenchmarksApi.fetchCustomBenchmark).mockResolvedValue(customBenchmark({ taskCount: 2, hasPrompts: true }));
+  vi.spyOn(promptsApi, "fetchPromptListing").mockReturnValue(new Promise(() => {}));
+  vi.spyOn(leaderboardApi, "fetchLeaderboardGroupsSummary").mockImplementation(() => new Promise(() => {}));
+  vi.spyOn(leaderboardApi, "fetchBenchmarkLeaderboard").mockImplementation(() => new Promise(() => {}));
+  const user = userEvent.setup();
+  renderDetail();
+  await user.click(await screen.findByRole("button", { name: "Move task-1-fork down" }));
+  await user.click(screen.getByRole("tab", { name: "Prompts" }));
+  let answer!: { resolve: (value: customBenchmarksApi.CustomBenchmark) => void; reject: (error: Error) => void };
+  const detail = vi.mocked(customBenchmarksApi.fetchCustomBenchmark);
+  detail.mockImplementation(() => new Promise((resolve, reject) => { answer = { resolve, reject }; }));
+  await user.click(screen.getByRole("tab", { name: "Leaderboard" }));
+  expect(await screen.findByRole("table", { name: "Ranked configurations" })).toBeInTheDocument();
+  const reads = detail.mock.calls.length;
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  act(() => replica.publish(() => undefined));
+  act(() => { vi.advanceTimersByTime(ROW_HOLD_MS); });
+  await waitFor(() => expect(detail.mock.calls.length).toBeGreaterThan(reads));
+  vi.useRealTimers();
+  return { user, answer: () => answer };
+}
+
+// 2026-11-11: the re-read unmounted every tab, so Tasks lost the launcher and an unsaved order.
+it("keeps Tasks, its unsaved order and Prompts mounted while access is re-checked", async () => {
+  const { user, answer } = await recheckFromLeaderboard();
+  try {
+    expect(await screen.findByText("Checking access…")).toBeInTheDocument();
+    expect(screen.queryByRole("table", { name: "Ranked configurations" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Benchmark actions" })).not.toBeInTheDocument();
+    // Review finding (2026-11-11): the fields and notes come from the kept detail, so they wait too.
+    expect(screen.queryByText("domain", { selector: "dt" })).not.toBeInTheDocument();
+    // Prompts' editors hold the only copy of unsaved text, so its workspace stays mounted too.
+    expect(document.querySelector('[data-view="prompts"]')).toHaveAttribute("hidden");
+    await act(async () => { answer().resolve(customBenchmark({ taskCount: 2, hasPrompts: true })); });
+    await user.click(await screen.findByRole("tab", { name: /Tasks/ }));
+    expect(rowNames()).toEqual(["task-2-fork", "task-1-fork"]);
+  } finally { vi.unstubAllEnvs(); }
+});
+
+it("drops the kept tabs when the access re-check is refused", async () => {
+  const { answer } = await recheckFromLeaderboard();
+  try {
+    await act(async () => { answer().reject(new Error("Benchmark not found")); });
+    await waitFor(() => expect(screen.queryByText("Checking access…")).not.toBeInTheDocument());
+    expect(screen.queryByRole("table", { name: "Benchmark tasks" })).not.toBeInTheDocument();
+    expect(document.querySelector('[data-view="prompts"]')).toBeNull();
+    expect(screen.queryByRole("tab", { name: /Tasks/ })).not.toBeInTheDocument();
+  } finally { vi.unstubAllEnvs(); }
+});
+
 // Code review, PR 577: the Runs tab unmounted the table, the only copy of an
 // unsaved order, so coming back to Tasks lost it.
 it("keeps an unsaved order across a visit to Runs", async () => {
@@ -1165,7 +1243,8 @@ it.each(["runs", "prompts"] as const)("loads Task QA evidence lazily from a %s d
   expect(open).toHaveAttribute("aria-selected", "true");
   expect(screen.queryByRole("button", { name: "Task QA" })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Close Task QA" })).not.toBeInTheDocument();
-  expect(routerReplace).toHaveBeenCalledWith("/?view=qa", { scroll: false });
+  expect(window.location.search).toBe("?view=qa");
+  expect(routerReplace).not.toHaveBeenCalled();
   const start = await screen.findByRole("button", { name: "Start conversation" });
   await waitFor(() => expect(start).toBeEnabled());
   await user.click(start);
@@ -1593,7 +1672,8 @@ it("shows a Run scores tab that reads the rounds and mirrors ?view=scores", asyn
   await user.click(await screen.findByRole("tab", { name: "Run scores" }));
 
   expect(await screen.findByText(/No scored runs yet/)).toBeVisible();
-  expect(routerReplace).toHaveBeenCalledWith("/?view=scores", { scroll: false });
+  expect(window.location.search).toBe("?view=scores");
+  expect(routerReplace).not.toHaveBeenCalled();
   expect(roundsApi.fetchCustomBenchmarkRounds).toHaveBeenCalledWith(
     BENCHMARK_ID,
     expect.anything(),
@@ -1632,7 +1712,8 @@ it("shows a Prompts tab when the benchmark read says the caller can open it", as
 
   await user.click(await screen.findByRole("tab", { name: "Prompts" }));
 
-  expect(routerReplace).toHaveBeenCalledWith("/?view=prompts", { scroll: false });
+  expect(window.location.search).toBe("?view=prompts");
+  expect(routerReplace).not.toHaveBeenCalled();
   expect(listing).toHaveBeenCalledWith(BENCHMARK_ID, expect.anything());
 
   // Leaving the tab hides the workspace rather than unmounting it, so unsaved editor
@@ -1853,7 +1934,8 @@ it("loads Leaderboard lazily right after Tasks and mirrors its tab in the URL", 
   expect(fetchLeaderboard).not.toHaveBeenCalled();
   await userEvent.setup().click(tab);
   expect(await screen.findByText(/No configuration has completed/)).toBeVisible();
-  expect(routerReplace).toHaveBeenCalledWith("/?view=leaderboard", { scroll: false });
+  expect(window.location.search).toBe("?view=leaderboard");
+  expect(routerReplace).not.toHaveBeenCalled();
 });
 
 it("opens the Leaderboard deep link for a benchmark owner", async () => {

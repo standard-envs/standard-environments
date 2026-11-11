@@ -4,7 +4,7 @@ import { useMutation, useQueries, useQuery, useQueryClient, type QueryClient } f
 import { liveSubject, useBuildingWake, useLiveSubjects } from "@/lib/live-events";
 import { BUILDING_PAGE } from "@/data/custom-benchmark-leaderboard";
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { GEAnalysisResults } from "@/components/ge-analysis-results";
 import { AnalyzeBoard, boardNotFound, useAnalyzeBoardStatus } from "@/components/analyze-board/analyze-board";
@@ -468,7 +468,6 @@ function rememberSelection(key: string, params: URLSearchParams) {
 
 /** Shareable selection, individual master analyses, and baseline comparisons for both benchmark kinds. */
 export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }: { source: BenchmarkSource; hasPrompts?: boolean; canEdit?: boolean }) {
-  const router = useRouter();
   const { identity, capabilities } = useIdentity();
   const urlParams = useSearchParams();
   const storageKey = `ge.analyze-selection:${identity.userId}:${source.kind}:${source.id}`;
@@ -756,7 +755,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
     const kept = url.searchParams.getAll("analysis").filter((other) => !other.startsWith(`${runId}:`));
     url.searchParams.delete("analysis");
     [...kept, `${runId}:${id}`].forEach((value) => url.searchParams.append("analysis", value));
-    router.replace(`${url.pathname}${url.search}`, { scroll: false });
+    replaceUrl(`${url.pathname}${url.search}`);
     rememberSelection(storageKey, url.searchParams);
   }
 
@@ -766,7 +765,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
     url.searchParams.set("previous_analysis", analysisId);
     url.searchParams.set("view", "prompts");
     url.searchParams.delete("group");
-    router.replace(`${url.pathname}${url.search}`, { scroll: false });
+    replaceUrl(`${url.pathname}${url.search}`);
   }
 
   /** Remove the analysis picks *drop* matches from the URL and saved selection, unless the page has gone. */
@@ -777,7 +776,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
     if (!picks.some(drop)) return;
     url.searchParams.delete("analysis");
     picks.filter((id) => !drop(id)).forEach((id) => url.searchParams.append("analysis", id));
-    router.replace(`${url.pathname}${url.search}${url.hash}`, { scroll: false });
+    replaceUrl(`${url.pathname}${url.search}${url.hash}`);
     rememberSelection(storageKey, url.searchParams);
   }
 
