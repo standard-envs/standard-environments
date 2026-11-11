@@ -2121,3 +2121,57 @@ def test_admin_keys_are_offered_only_where_a_reader_exists() -> None:
     from ge_core.credentials.usage import ADMIN_KEY_PROVIDERS
 
     assert frozenset({CredentialProvider.OPENAI}) == ADMIN_KEY_PROVIDERS
+
+
+def test_a_key_missing_from_the_admin_listing_names_where_it_looked() -> None:
+    """The admin read lists active projects only, so the sentence names them."""
+    from ge_core.credentials.usage import KeySpend, assigned_key_read
+
+    spent = UsageBalance("1.00", "USD", "spent this month")
+    admin = UsageRead(UsageStatus.OK, "", key_spend=(KeySpend("AAAA", spent),))
+
+    read = assigned_key_read("ZZZZ", "oai_admin", admin)
+
+    assert read.status is UsageStatus.UNSUPPORTED
+    assert (
+        read.detail == "This key is not in an active project under admin key oai_admin."
+    )
+
+
+async def test_a_failure_after_an_ordinary_event_is_still_an_outage(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Only a `rejected` event keeps a failed turn's events; a reset stream does not."""
+
+    class _Info:
+        """An ordinary five-hour status, before the stream breaks."""
+
+        status = "allowed"
+        rate_limit_type = "five_hour"
+        utilization = 0.25
+        resets_at = 1794560400
+        overage_status = None
+        overage_resets_at = None
+        overage_disabled_reason = None
+
+    class _Message:
+        """The Agent SDK message carrying that event."""
+
+        rate_limit_info = _Info()
+
+    async def broken(prompt: str, env: dict[str, str], cwd: str) -> object:
+        """Yield one ordinary event, then lose the connection."""
+        del prompt, env, cwd
+        yield _Message()
+        raise RuntimeError("connection reset")
+
+    monkeypatch.setattr("ge_core.credentials.usage._sdk_query", broken)
+    async with _client(_no_http) as http:
+        read = await read_usage(
+            CredentialProvider.ANTHROPIC,
+            CredentialKind.OAUTH_SUBSCRIPTION,
+            TOKEN,
+            http=http,
+        )
+    assert read.status is UsageStatus.UNAVAILABLE
+    assert read.detail == "The provider did not answer."

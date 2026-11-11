@@ -452,6 +452,8 @@ def parse_openai_costs(body: object) -> dict[str | None, Decimal] | None:
     """USD spend per `api_key_id` over the buckets; keyless spend is under None."""
     if not isinstance(body, Mapping) or not isinstance(body.get("data"), list):
         return None
+    # Review: no second page is followed. A month is at most 31 daily buckets against
+    # `limit=31`, and the live 11-day read was 11 buckets with `has_more` false.
     if body.get("has_more") is True:
         return None
     totals: dict[str | None, Decimal] = {}
@@ -522,8 +524,10 @@ def assigned_key_read(
         return _unavailable(f"Admin key {admin_label}: {admin.detail}")
     found = [item for item in admin.key_spend if tail and item.tail == tail]
     if not found:
+        # Review: archived projects are not listed (none to probe their `api_keys` with,
+        # 2026-11-11), so this names what was searched rather than the whole org.
         return _unsupported(
-            f"This key is not in admin key {admin_label}'s organization."
+            f"This key is not in an active project under admin key {admin_label}."
         )
     if found[0].spent is None:
         return _unsupported(
@@ -1116,7 +1120,7 @@ async def _anthropic_sdk_events(token: str) -> list[Mapping[str, object]]:
             if _sdk_auth_failure(exc):
                 raise _AnthropicSdkRejected from None
             # A plan whose limit was hit sends a `rejected` event, then ends with a 429.
-            if not events:
+            if not any(event.get("status") == "rejected" for event in events):
                 raise _AnthropicSdkUnavailable from None
         finally:
             await turn.aclose()
@@ -1328,6 +1332,8 @@ async def _openai_key_tails(
     if isinstance(projects, UsageRead):
         return projects
     tails: dict[str, str] = {}
+    # Review: projects are read one after another on purpose. The org had one project
+    # on 2026-11-11 and no click has been measured slow; widen this with a measurement.
     for project in projects:
         project_id = project.get("id")
         if not isinstance(project_id, str) or not project_id:

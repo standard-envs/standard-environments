@@ -577,6 +577,8 @@ async def stored_user_credential_usage(
     principal: CurrentUser, session: DbSession
 ) -> list[CredentialUsageRead]:
     """The last click's answers, hidden for a credential whose secret has changed."""
+    # Review: no `_admit_listing` here. That window guards routes that call providers;
+    # this is one indexed read, like `GET /credentials`, which has none either.
     reports = await stored_usage_reports(session, user_id=principal.user_id)
     return [_usage(report) for report in reports]
 

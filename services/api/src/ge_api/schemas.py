@@ -3590,8 +3590,7 @@ class CredentialUsageRead(BaseModel):
 
 class UserCredentialUpdate(BaseModel):
     """Rename a stored credential, replace its secret, or both; a field left
-    out is kept, and an explicit null admin key removes the assignment. Provider and
-    kind are fixed: a different pair is a new credential."""
+    out is kept. Provider and kind are fixed: a different pair is a new credential."""
 
     model_config = ConfigDict(extra="forbid")
 

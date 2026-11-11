@@ -33587,7 +33587,7 @@
       },
       "UserCredentialUpdate": {
         "additionalProperties": false,
-        "description": "Rename a stored credential, replace its secret, or both; a field left\nout is kept, and an explicit null admin key removes the assignment. Provider and\nkind are fixed: a different pair is a new credential.",
+        "description": "Rename a stored credential, replace its secret, or both; a field left\nout is kept. Provider and kind are fixed: a different pair is a new credential.",
         "properties": {
           "admin_credential_id": {
             "anyOf": [
