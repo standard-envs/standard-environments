@@ -60,6 +60,9 @@ export function lockedTarget(
   row: AgentRosterEntry | undefined,
 ): RunTargetSelection {
   const seen = row && agentForCredential(row, target.credentialId);
+  // Review finding shown invalid (PR 1762): a join's card never holds a level of its own:
+  // it starts from `seedTarget`, its option fields are disabled (`onLockedOption`), and
+  // a route switch carries only options it already had (`carryLaunchOptions`).
   return { ...target, harness: setup.harness, ...lockedFields(setup, seen) };
 }
 

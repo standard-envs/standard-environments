@@ -789,6 +789,61 @@ async def test_completion_funds_an_own_key_gateway_round_with_the_callers_key(
     assert request["run"]["gateway"] == "litellm"
 
 
+async def test_a_native_key_gateway_round_takes_only_an_api_key(
+    client, session, users, fake_catalogs
+) -> None:
+    """A run on an own-key gateway route replays on the gateway, which takes an API key,
+    so a caller's sign-in of the same provider neither funds it nor is offered."""
+    from ge_api.db.tables import JobGatewayRoute
+
+    dataset_id, children, _ = await _round_source(client, session, fake_catalogs)
+    source = children[0]
+    key = UserCredential(
+        user_id=USER,
+        provider=CredentialProvider.OPENAI,
+        kind=CredentialKind.API_KEY,
+        label="user gateway key",
+        secret_ref=f"test:{uuid4().hex}",
+        fingerprint=uuid4().hex,
+        hint="sk-",
+    )
+    session.add(key)
+    await session.flush()
+    await session.execute(
+        sa.delete(JobCredential).where(
+            JobCredential.job_id == source.job_id,
+            JobCredential.role == CredentialRole.AGENT,
+        )
+    )
+    session.add(
+        JobGatewayRoute(
+            job_id=source.job_id,
+            gateway_id="https://gateway.test",
+            key_alias=f"ge-job-{source.job_id}",
+            model="openai/gpt-5.4-mini",
+            token_id=f"gateway-token-{source.job_id}",
+            secret_ref=f"secret://gateway/{source.job_id}",
+            funding_route="byo_api_key",
+            credential_id=key.credential_id,
+            provider=CredentialProvider.OPENAI,
+            upstream_model="gpt-5.4-mini",
+            deployment_alias=f"ge-byok-{source.job_id}",
+            input_cost_per_token=0.00000075,
+            output_cost_per_token=0.0000045,
+            catalog_endpoint="https://api.openai.com/v1/models",
+            catalog_observed_at=datetime.now(UTC),
+        )
+    )
+    await session.commit()
+    session.expire_all()
+    await _own_sign_in(session, OTHER, label="other_sign_in")
+
+    preview = await client.get(_completion_url(dataset_id), headers=as_user(OTHER))
+
+    assert preview.status_code == 409, preview.text
+    assert "needs your own openai API key credential" in preview.json()["detail"]
+
+
 async def test_sources_that_cannot_replay_never_hide_one_that_can(
     client, session, users, fake_catalogs
 ) -> None:

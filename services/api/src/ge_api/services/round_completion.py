@@ -1215,15 +1215,22 @@ async def _source_job(
     )
     # An own-key gateway run names its key on the route, not as a job credential.
     funded = sa.union_all(
-        sa.select(JobCredential.job_id, JobCredential.credential_id).where(
-            JobCredential.role == CredentialRole.AGENT
-        ),
-        sa.select(JobGatewayRoute.job_id, JobGatewayRoute.credential_id).where(
-            JobGatewayRoute.credential_id.is_not(None)
-        ),
+        sa.select(
+            JobCredential.job_id,
+            JobCredential.credential_id,
+            sa.false().label("routed"),
+        ).where(JobCredential.role == CredentialRole.AGENT),
+        sa.select(
+            JobGatewayRoute.job_id,
+            JobGatewayRoute.credential_id,
+            sa.true().label("routed"),
+        ).where(JobGatewayRoute.credential_id.is_not(None)),
     ).subquery()
     this_job = funded.c.job_id == JobSubmission.job_id
     # Each job's own CLI says which kinds fund it, as a pooled row can mix CLIs.
+    # Review finding shown invalid (PR 1762): one job with two CLIs' trials needs an API
+    # launch naming two agents; the launcher sends one per job, and none of
+    # production's 11,545 jobs ever named two.
     clis = (
         sa.select(
             Trial.job_id, Trial.evaluation_config["harness"].astext.label("harness")
@@ -1232,14 +1239,14 @@ async def _source_job(
         .distinct()
         .subquery()
     )
+    # A gateway route's key replays on the gateway, which takes only its own kind.
+    cli = sa.case((funded.c.routed, sa.null()), else_=clis.c.harness)
     source = aliased(UserCredential)
     held = (
         sa.exists()
         .where(this_job, source.credential_id == funded.c.credential_id)
         .where(clis.c.job_id == JobSubmission.job_id)
-        .where(
-            *_usable(principal, source.provider, source.kind, harness=clis.c.harness)
-        )
+        .where(*_usable(principal, source.provider, source.kind, harness=cli))
     )
     tier = sa.case((held, 0), (~sa.exists().where(this_job), 1), else_=2)
     # A kept judge replays on the caller's key of the source judge's kind, as below.
@@ -1565,10 +1572,12 @@ def _agent_source(job: JobSubmission) -> UUID | None:
     return agent or (route.credential_id if route is not None else None)
 
 
-def _agent_kinds(harness: str, source: UserCredential) -> tuple[CredentialKind, ...]:
+def _agent_kinds(
+    harness: str | None, source: UserCredential
+) -> tuple[CredentialKind, ...]:
     """The kinds the round's CLI takes from the source's provider; a provider its row
-    does not own (an own-key gateway key) keeps the source's kind."""
-    row = provider_row_for_harness(harness)
+    does not own, or no CLI (a gateway route's key), keeps the source's kind."""
+    row = provider_row_for_harness(harness) if harness is not None else None
     if row is not None and row.credential_provider is source.provider:
         return row.credential_kinds
     return (source.kind,)
@@ -1595,14 +1604,16 @@ async def _agent_credential(
         raise RoundCompletionRefused("the round's agent credential route is unknown")
     # Review finding shown invalid: a kind is not round identity (ROUND_EXCLUDED_KEYS);
     # 22 production digests mixed sign-in and API-key trials in 30 days to 2026-11-11.
-    kinds = _agent_kinds(harness, source)
+    # A gateway route's key replays on the gateway, which takes only its own kind.
+    cli = harness if job.gateway_route is None else None
+    kinds = _agent_kinds(cli, source)
     # Review finding shown invalid (PR 1762): no `unsupported` health reaches here.
     # Every registry row lists only kinds `usable_kinds_for` accepts, the gateway keeps
     # the kind the source ran on, and no live production credential was unsupported.
     choices = list(
         await session.scalars(
             sa.select(UserCredential)
-            .where(*_usable(principal, source.provider, source.kind, harness=harness))
+            .where(*_usable(principal, source.provider, source.kind, harness=cli))
             .order_by(
                 (UserCredential.credential_id == source.credential_id).desc(),
                 (UserCredential.kind == source.kind).desc(),
