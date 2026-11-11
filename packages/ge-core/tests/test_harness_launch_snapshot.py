@@ -169,14 +169,19 @@ def test_each_agent_launch_matches_the_reviewed_snapshot(tmp_path: Path) -> None
 
 def test_every_gateway_launch_names_its_model_whole(tmp_path: Path) -> None:
     """A gateway key allows one exact model name, so no launch may shorten it."""
-    shortened = sorted(
-        name
-        for name, case in _derive(tmp_path).items()
-        for label, alias in _ALIASES.items()
-        if name.endswith(f" | {label}")
-        and alias not in json.dumps([case.get("exec"), case.get("uploads")])
-    )
-    assert not shortened, f"the gateway model is not sent whole by {shortened}"
+    shortened = []
+    for name, case in _derive(tmp_path).items():
+        alias = next(
+            (a for label, a in _ALIASES.items() if name.endswith(f" | {label}")), ""
+        )
+        sent = json.dumps([case.get("exec"), case.get("uploads")])
+        # The name minus its first segment must not stand alone anywhere.
+        tail = alias.partition("/")[2]
+        if alias and (alias not in sent or (tail and tail in sent.replace(alias, ""))):
+            shortened.append(name)
+    assert not shortened, f"the gateway model is not sent whole by {sorted(shortened)}"
+    # An endpoint a launch gets (goose's host) is a snapshot row, reviewed as a diff;
+    # the fork's own test holds the rule that builds it.
 
 
 if __name__ == "__main__":

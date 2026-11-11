@@ -431,7 +431,10 @@ was `9aa40e3f`. What moved in GE:
   got 404. At `526f8804` the fork sends claude-code and kimi-code the model name whole
   whenever the run supplies an endpoint, and gives goose a host without the `/v1`, as 0.24
   did. No channel row changed, so a recorded run names its model the same way before and
-  after; kimi-code's row quotes the changed source line.
+  after; kimi-code's row quotes the changed source line. One 0.25 difference stays: for a
+  provider-led name Harbor hands Claude Code the gateway key as `ANTHROPIC_AUTH_TOKEN` beside
+  a blank `ANTHROPIC_API_KEY`, where 0.24 used `ANTHROPIC_API_KEY`. The platform gateway
+  accepts either, and the trial above ran that way.
 - **The table re-derives with no drift.** 36 of 57 rows had drifted and 23 accepted no
   provider. Most quoted lines were renames. Gates that changed kind: aider and grok-build no
   longer hold a provider set in source, so their rows name the same providers as branches of

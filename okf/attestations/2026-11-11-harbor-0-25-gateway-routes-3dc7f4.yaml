@@ -1,0 +1,35 @@
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "claude/harbor-0-25-gateway-routes"
+  at: "2026-11-11T20:58:16Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because uv.lock changed. Read the lock diff against origin/main: five lines, all the rev of harbor and harbor-rewardkit moving from fork commit 9aa40e3f to 526f8804; no third-party package changed version. The notes were not re-read."
+  details: "Harbor fork pin move for gateway routes (2026-11-11): the lock moves the two fork packages only."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "claude/harbor-0-25-gateway-routes"
+  at: "2026-11-11T20:58:16Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because uv.lock changed. Read the lock diff against origin/main: five lines, all the rev of harbor and harbor-rewardkit moving from fork commit 9aa40e3f to 526f8804; no third-party package changed version. The notes were not re-read."
+  details: "Harbor fork pin move for gateway routes (2026-11-11): the lock moves the two fork packages only."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "claude/harbor-0-25-gateway-routes"
+  at: "2026-11-11T20:58:16Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because uv.lock changed. Read the lock diff against origin/main: five lines, all the rev of harbor and harbor-rewardkit moving from fork commit 9aa40e3f to 526f8804; no third-party package changed version. The notes were not re-read."
+  details: "Harbor fork pin move for gateway routes (2026-11-11): the lock moves the two fork packages only."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/harbor-0-25-gateway-routes"
+  at: "2026-11-11T20:58:16Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because uv.lock changed. Read the lock diff against origin/main: five lines, all the rev of harbor and harbor-rewardkit moving from fork commit 9aa40e3f to 526f8804; no third-party package changed version. The notes were not re-read."
+  details: "Harbor fork pin move for gateway routes (2026-11-11): the lock moves the two fork packages only."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "claude/harbor-0-25-gateway-routes"
+  at: "2026-11-11T20:58:16Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because uv.lock changed. Read the lock diff against origin/main: five lines, all the rev of harbor and harbor-rewardkit moving from fork commit 9aa40e3f to 526f8804; no third-party package changed version. The notes were not re-read."
+  details: "Harbor fork pin move for gateway routes (2026-11-11): the lock moves the two fork packages only."
