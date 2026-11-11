@@ -218,9 +218,10 @@ class ModelTarget:
 
     def __post_init__(self) -> None:
         """Replace an OpenRouter Harbor name with its bare id; refuse a bad target."""
-        # Review (2026-11-11): only an OpenRouter key's route names `openrouter/<id>`
-        # (the launcher ties a pick's key to its route), so no other key meets this;
-        # stored and prepared targets already hold bare ids (0 of 25 rows prefixed).
+        # Only an OpenRouter key's route names `openrouter/<id>` (the launcher ties
+        # a pick's key to its route). Paired with another key, the name becomes the
+        # bare id on that key, which a launch already admits: a key never takes
+        # another provider's row, so the route and prices still follow the key.
         object.__setattr__(
             self, "provider_model_id", gateway_selection_id(self.provider_model_id)
         )
