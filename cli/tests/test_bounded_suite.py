@@ -767,10 +767,10 @@ def test_a_peak_without_proc_is_the_rusage_reading(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Where /proc is missing, as on macOS, a process's own peak is its `ru_maxrss`."""
-    monkeypatch.syspath_prepend(str(REPO / "scripts" / "lanes"))
+    monkeypatch.syspath_prepend(str(REPO / "scripts" / "lanes" / "lane_plugin"))
     # By package, as `bounded_suite` is: a lane preloads `-p rss_budget` from its
     # runner's checkout, which under an absolute core.hooksPath is the root.
-    from scripts.lanes import rss_budget
+    from scripts.lanes.lane_plugin import rss_budget
 
     def no_proc(_: str) -> SimpleNamespace:
         """Stand in for `Path` where nothing answers under /proc."""
@@ -780,6 +780,35 @@ def test_a_peak_without_proc_is_the_rusage_reading(
     before = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     peak = rss_budget.own_peak()
     assert before <= peak <= resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+
+
+def test_a_lane_imports_none_of_its_runners_modules(tmp_path: Path) -> None:
+    """The memory plugin a lane preloads brings no module of the checkout its runner
+    came from, so the tested tree's own `scripts.suite_lock` is the one it imports."""
+    scripts = (REPO / "scripts").resolve()
+    plugin = scripts / "lanes" / "lane_plugin"
+    lane = f"""\
+import sys
+from pathlib import Path
+
+SCRIPTS = Path({str(scripts)!r})
+PLUGIN = Path({str(plugin)!r})
+
+
+def test_lane():
+    \"\"\"Fail on a runner module or folder in this lane but the plugin's.\"\"\"
+    loaded = {{
+        name
+        for name, module in sys.modules.items()
+        if (file := getattr(module, "__file__", None))
+        and Path(file).resolve().is_relative_to(SCRIPTS)
+        and not Path(file).resolve().is_relative_to(PLUGIN)
+    }}
+    assert not loaded
+    paths = {{Path(entry).resolve() for entry in sys.path if entry}}
+    assert not {{p for p in paths if p.is_relative_to(SCRIPTS) and p != PLUGIN}}
+"""
+    assert _run(tmp_path, {"test_lane.py": lane}) == 0
 
 
 def test_a_finished_child_does_not_count_its_lanes_peak_a_second_time(
