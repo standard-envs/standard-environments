@@ -474,6 +474,10 @@ def classify_agent_record(
             "agent", ENVIRONMENT_IMAGE_UNAVAILABLE, bounded_message(message), False
         )
     kind = str(info.get("exception_type") or "error")
+    # Review (PR 1746) asked if a FAILED Batch phase swaps this for agent_execution.
+    # In Oct-Nov 2026 all 141 Batch agent failures naming a Harbor ApiError stored this
+    # classifier's code as the job's reason and none fell back, so the code reaches the
+    # retry scheduler by the same path the earlier agent_environment_error did.
     code = TRANSIENT_AGENT_EXCEPTIONS.get(kind, AGENT_ENVIRONMENT_ERROR)
     return AttemptFailure("agent", code, exception_detail(kind, info), True)
 
