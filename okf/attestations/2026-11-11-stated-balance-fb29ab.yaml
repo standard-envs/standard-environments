@@ -124,3 +124,17 @@
   status: pass
   method: "Review round 3 (repo review bot): re-read the Entered balance paragraph of oidc-byok-vaulting.md and the Check usage section of auth-byok-user-flows.md against usage.py (_OPENAI_COST_HISTORY, _openai_spend_since, read_usage) and the 2026-11-11 probe of /organization/costs with a start in 2000 and before 1970 (both 400, past year only); other sections not re-read."
   details: "OpenAI serves costs for the past year only: an older entered balance gets a sentence asking for a newer one without a call, and a cursor already followed ends the read."
+- note: "okf/architectures/auth-byok-user-flows.md"
+  by: "claude/stated-balance"
+  at: "2026-11-11T23:58:27Z"
+  kind: reread
+  status: pass
+  method: "Review round 5 (repo review bot, CodeRabbit): re-read the Entered balance paragraph of oidc-byok-vaulting.md and the Check usage section of auth-byok-user-flows.md against usage.py read_usage (one day past UTC today accepted, later days answered before the day-after addition); other sections not re-read."
+  details: "A read-on day after tomorrow (UTC) reads as not come yet instead of a full-amount estimate, which also keeps the last representable date from overflowing."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/stated-balance"
+  at: "2026-11-11T23:58:27Z"
+  kind: reread
+  status: pass
+  method: "Review round 5 (repo review bot, CodeRabbit): re-read the Entered balance paragraph of oidc-byok-vaulting.md and the Check usage section of auth-byok-user-flows.md against usage.py read_usage (one day past UTC today accepted, later days answered before the day-after addition); other sections not re-read."
+  details: "A read-on day after tomorrow (UTC) reads as not come yet instead of a full-amount estimate, which also keeps the last representable date from overflowing."

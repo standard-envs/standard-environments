@@ -1528,15 +1528,17 @@ async def read_usage(
     # when it alone fails, the row keeps its month spend and says the estimate failed.
     if stated is None or since_reader is None or read.status is not UsageStatus.OK:
         return read
+    today = datetime.now(UTC).date()
+    # The form sends the owner's local date, which east of UTC is a day ahead, so one
+    # day past UTC today is accepted; a later day is a mistyped date, not a balance.
+    if stated.on > today + timedelta(days=1):
+        return replace(
+            read,
+            detail=f"{read.detail} The estimate failed: {_day(stated.on)} has not come "
+            "yet, so enter the day you read the balance in Edit.".strip(),
+        )
     since = stated.on + timedelta(days=1)
-    # Review: a day ahead of UTC today is not refused. The form sends the owner's local
-    # date, which east of UTC is a day ahead, so refusing would reject a correct
-    # "today"; nothing is spent after it yet, and the row names the day it counts from.
-    spent = (
-        Decimal(0)
-        if since > datetime.now(UTC).date()
-        else await since_reader(secret, http, since)
-    )
+    spent = Decimal(0) if since > today else await since_reader(secret, http, since)
     if isinstance(spent, UsageRead):
         return replace(
             read, detail=f"{read.detail} The estimate failed: {spent.detail}".strip()

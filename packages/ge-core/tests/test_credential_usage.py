@@ -2375,6 +2375,52 @@ async def test_a_balance_older_than_openais_cost_history_asks_for_a_new_one() ->
     del seen
 
 
+@pytest.mark.parametrize("read_on", ["ten days ahead", date(9999, 12, 31)])
+async def test_a_balance_day_still_to_come_says_so_instead_of_an_estimate(
+    read_on: object,
+) -> None:
+    """A day after tomorrow (UTC) is a mistyped date; the last day must not overflow."""
+    on = (
+        datetime.now(UTC).date() + timedelta(days=10)
+        if read_on == "ten days ahead"
+        else read_on
+    )
+    month = {"object": "page", "data": [_cost_bucket(0, [("key_a", 1.0)])]}
+    seen, admin = _stated_balance_handler(month, [])
+
+    async with _client(admin) as http:
+        read = await read_usage(
+            CredentialProvider.OPENAI,
+            CredentialKind.ADMIN_KEY,
+            "sk-admin-key",
+            http=http,
+            stated=StatedBalance(Decimal("50"), on),
+        )
+
+    assert read.balance is None
+    assert read.spent == UsageBalance("1", "USD", "spent this month")
+    assert "has not come yet" in read.detail
+    assert not [r for r in seen if r.url.params.get("limit") == "180"]
+
+
+async def test_a_balance_read_tomorrow_utc_still_estimates() -> None:
+    """East of UTC the owner's today is tomorrow (UTC); that day is accepted."""
+    month = {"object": "page", "data": [_cost_bucket(0, [("key_a", 1.0)])]}
+    _seen, admin = _stated_balance_handler(month, [])
+    tomorrow = datetime.now(UTC).date() + timedelta(days=1)
+
+    async with _client(admin) as http:
+        read = await read_usage(
+            CredentialProvider.OPENAI,
+            CredentialKind.ADMIN_KEY,
+            "sk-admin-key",
+            http=http,
+            stated=StatedBalance(Decimal("50"), tomorrow),
+        )
+
+    assert read.balance == UsageBalance("50", "USD", "estimated left")
+
+
 async def test_a_spend_since_cursor_that_comes_back_is_refused() -> None:
     """A cursor followed once and offered again (A, B, A) ends the read, not a loop."""
     month = {"object": "page", "data": [_cost_bucket(0, [("key_a", 1.0)])]}
