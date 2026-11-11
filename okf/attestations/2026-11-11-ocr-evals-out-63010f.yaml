@@ -1,0 +1,42 @@
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/ocr-evals-out"
+  at: "2026-11-11T23:40:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for extend-exclude, a ruff exclude list and open-code-review: no hits in any body (the two matches in local-workos-setup.md are earlier attestation text in its frontmatter). The notes were not re-read."
+  details: "pyproject.toml drops packages/plugins/open-code-review/evals/tasks from ruff's extend-exclude because that folder is removed; no note states the list."
+- note: "okf/runbooks/aikido-findings.md"
+  by: "claude/ocr-evals-out"
+  at: "2026-11-11T23:40:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for extend-exclude, a ruff exclude list and open-code-review: no hits in any body (the two matches in local-workos-setup.md are earlier attestation text in its frontmatter). The notes were not re-read."
+  details: "pyproject.toml drops packages/plugins/open-code-review/evals/tasks from ruff's extend-exclude because that folder is removed; no note states the list."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/ocr-evals-out"
+  at: "2026-11-11T23:40:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for extend-exclude, a ruff exclude list and open-code-review: no hits in any body (the two matches in local-workos-setup.md are earlier attestation text in its frontmatter). The notes were not re-read."
+  details: "pyproject.toml drops packages/plugins/open-code-review/evals/tasks from ruff's extend-exclude because that folder is removed; no note states the list."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "claude/ocr-evals-out"
+  at: "2026-11-11T23:40:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for extend-exclude, a ruff exclude list and open-code-review: no hits in any body (the two matches in local-workos-setup.md are earlier attestation text in its frontmatter). The notes were not re-read."
+  details: "pyproject.toml drops packages/plugins/open-code-review/evals/tasks from ruff's extend-exclude because that folder is removed; no note states the list."
+- note: "okf/architectures/open-code-review-eval.md"
+  by: "claude/ocr-evals-out"
+  at: "2026-11-11T23:40:10Z"
+  kind: reread
+  status: pass
+  method: "Read open-code-review-eval.md whole against the private copy davidbzyk/open-code-review-private at 83d58ed (evals/cases.toml, evals/se.toml, evals/tasks) and this repository's code-review team tasks; read the OWNED_TREES and SHARED_GUARD_INPUTS paragraph of pre-push-reviews.md against scripts/run_touched_tests.py."
+  details: "The Open Code Review eval tasks left this repository for the private copy; the note says where each part lives and adds the second real trial; pre-push-reviews.md drops the removed owned tree."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/ocr-evals-out"
+  at: "2026-11-11T23:40:10Z"
+  kind: reread
+  status: pass
+  method: "Read open-code-review-eval.md whole against the private copy davidbzyk/open-code-review-private at 83d58ed (evals/cases.toml, evals/se.toml, evals/tasks) and this repository's code-review team tasks; read the OWNED_TREES and SHARED_GUARD_INPUTS paragraph of pre-push-reviews.md against scripts/run_touched_tests.py."
+  details: "The Open Code Review eval tasks left this repository for the private copy; the note says where each part lives and adds the second real trial; pre-push-reviews.md drops the removed owned tree."

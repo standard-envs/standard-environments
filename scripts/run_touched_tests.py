@@ -108,10 +108,6 @@ SHARED_GUARD_INPUTS = {
         "services/worker/src/*",
         "cli/src/*",
     ),
-    # Copies each case's snapshot, grader and known issues from its team task.
-    "packages/plugins/open-code-review/tests/test_tasks.py": (
-        "packages/plugins/code-review/evals/team-tasks/*",
-    ),
     "services/api/tests/test_row_lock_strength.py": (
         "services/*/src/*",
         "packages/*/src/*",
@@ -1045,9 +1041,6 @@ def _run_shared_contracts(completion: Path | None = None) -> None:
 OWNED_TREES = {
     "packages/plugins/run-analysis/evals/tasks/": (
         "packages/plugins/run-analysis/tests/test_eval_generator.py"
-    ),
-    "packages/plugins/open-code-review/evals/tasks/": (
-        "packages/plugins/open-code-review/tests/test_tasks.py"
     ),
     "services/api/migrations/": "services/api/tests/test_migrations.py",
 }
