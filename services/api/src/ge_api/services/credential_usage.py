@@ -381,8 +381,9 @@ async def stored_usage_reports(
     session: AsyncSession, *, user_id: str
 ) -> list[CredentialUsageReport]:
     """The owner's last reads for live credentials whose secret has not changed."""
-    # Review: a changed admin-key assignment keeps the read. It is the timestamped last
-    # check of this same key, which the owner asked to keep until the next click.
+    # Review: a changed admin-key assignment or a replaced admin-key secret keeps the
+    # read. It is the timestamped last check of this same key's own spend, which the
+    # owner asked to keep until the next click.
     rows = await session.scalars(
         sa.select(StoredCredentialUsage)
         .join(

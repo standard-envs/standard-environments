@@ -1125,6 +1125,8 @@ async def _anthropic_sdk_events(token: str) -> list[Mapping[str, object]]:
             if _sdk_auth_failure(exc):
                 raise _AnthropicSdkRejected from None
             # A plan whose limit was hit sends a `rejected` event, then ends with a 429.
+            # Review: that event is the provider saying the window is spent, so the read
+            # stands whatever error ends the turn after it.
             if not any(event.get("status") == "rejected" for event in events):
                 raise _AnthropicSdkUnavailable from None
         finally:

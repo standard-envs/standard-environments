@@ -2316,7 +2316,8 @@ export function useVault(
     enabled: loadCredentialOptions,
   });
 
-  /** The last Check usage the server stored; read once, replaced by the next click. */
+  /** The last Check usage answers the server stored. Review: the key sits under the
+   *  credentials prefix, so every credential edit and every click re-reads it. */
   const usageKey = useMemo(() => queryKeys.credentialUsage(devUserId), [devUserId]);
   const credentialUsage = useQuery({
     queryKey: usageKey,

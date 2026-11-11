@@ -255,6 +255,8 @@ class CredentialKind(StrEnum):
     API_KEY = "api_key"
     #: An organization admin key: it reads the org's billing for Check usage and
     #: cannot call a model, so `env_for` has no path for it and no run uses it.
+    #: Review: `credential_source_for` still says `byo_api_key` for it; every run
+    #: path refuses it first, so no run reads that source.
     ADMIN_KEY = "admin_key"
 
 

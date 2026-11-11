@@ -1295,6 +1295,27 @@ describe("useVault", () => {
     expect(mounted.result.current.resources.credentialUsage).toEqual([]);
   });
 
+  it("re-reads the stored answers after an edit", async () => {
+    vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
+    vi.spyOn(api, "updateCredential").mockResolvedValue(undefined as never);
+    const stored = vi.spyOn(api, "fetchStoredCredentialUsage").mockResolvedValue([]);
+    const { Wrapper } = wrapper({ gcTime: Infinity });
+    const mounted = renderHook(
+      () => useVault("dev-contributor", { credentialUsage: true }),
+      { wrapper: Wrapper },
+    );
+    await waitFor(() => expect(stored).toHaveBeenCalledTimes(1));
+
+    await act(async () => {
+      await mounted.result.current.actions["credentials.update"]?.(
+        "d13b3791-bba3-4ba8-a328-ad21f0696510",
+        { secret: "sk-or-v1-replaced" },
+      );
+    });
+
+    expect(stored).toHaveBeenCalledTimes(2);
+  });
+
   it("reports a failed stored-usage read apart from the credential list", async () => {
     vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
     vi.spyOn(api, "fetchStoredCredentialUsage").mockRejectedValue(new Error("503"));

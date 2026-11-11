@@ -505,6 +505,8 @@ function AdminKeyField({
         onChange={(e) => onChange(e.target.value)}
       >
         <option value="">None</option>
+        {/* Review: re-picking this restores the saved value, which Edit does not send,
+            so it never reaches the server's revoked-admin-key refusal. */}
         {missing ? <option value={missing}>revoked admin key</option> : null}
         {adminKeys.map((admin) => (
           <option key={admin.id} value={admin.id}>

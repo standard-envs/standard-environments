@@ -1891,6 +1891,7 @@ export async function fetchStoredCredentialUsage(
   );
 }
 
+/** Parses a usage answer list, shared by the Check usage POST and the stored-answer GET. */
 async function credentialUsageResponse(
   response: Response,
 ): Promise<readonly CredentialUsage[]> {
