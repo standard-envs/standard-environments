@@ -13192,6 +13192,20 @@
         "title": "GateSchemaDiagnostic",
         "type": "string"
       },
+      "GatewayCallsSetting": {
+        "description": "Settings' \"Keep a record of my gateway calls\": on, each call through the\ngateway is kept; off, none is, once the gateway has the change.",
+        "properties": {
+          "record": {
+            "title": "Record",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "record"
+        ],
+        "title": "GatewayCallsSetting",
+        "type": "object"
+      },
       "GenerationOptions": {
         "additionalProperties": false,
         "description": "Upstream generation defaults, with bounded optional user choices.",
@@ -53139,6 +53153,71 @@
           }
         },
         "summary": "Probe the server and refresh its model list",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/settings/gateway-calls": {
+      "get": {
+        "description": "The caller's own switch; on for anyone who never changed it.",
+        "operationId": "readGatewayCalls",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayCallsSetting"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Whether your gateway calls are kept as records",
+        "tags": [
+          "settings"
+        ]
+      },
+      "put": {
+        "description": "The row's trigger asks the worker to carry a change to the gateway in this\ncommit; records already kept stay either way.",
+        "operationId": "writeGatewayCalls",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GatewayCallsSetting"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayCallsSetting"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "The caller has no account row"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Keep, or stop keeping, a record of your gateway calls",
         "tags": [
           "settings"
         ]
