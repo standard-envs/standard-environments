@@ -130,7 +130,11 @@ from ge_core.models.trial import (
     validate_reward_outcome,
 )
 from ge_core.ports.identity import Capability, Role
-from ge_core.ports.model_gateway import CatalogFreshness, CatalogUnavailableReason
+from ge_core.ports.model_gateway import (
+    CatalogFreshness,
+    CatalogUnavailableReason,
+    ModelTarget,
+)
 from ge_core.ports.runner import RunStatus
 from ge_core.repo_manifest import MAX_MANIFEST_PATH, manifest_path
 from ge_core.retry_policy import SystemErrorKind
@@ -669,10 +673,22 @@ CompactionChoices = dict[
 
 
 class ModelTargetRequest(BaseModel):
+    """An exact target a launch names, parsed into the id ModelTarget holds."""
+
     model_config = ConfigDict(extra="forbid")
 
     harness: str = Field(min_length=1, max_length=200)
     provider_model_id: str = Field(min_length=1, max_length=200)
+
+    @model_validator(mode="after")
+    def _as_model_target(self) -> Self:
+        """Refuse what ModelTarget refuses here, as a 422; store the id it keeps."""
+        # Round completion rebuilds stored targets, which their launch already built
+        # as ModelTargets; no client sends both `x` and `openrouter/x` in one launch.
+        self.provider_model_id = ModelTarget(
+            self.harness, self.provider_model_id
+        ).provider_model_id
+        return self
 
 
 def _lane_provider_schema(schema: dict[str, Any]) -> None:
@@ -3484,6 +3500,8 @@ class UserCredentialCreate(BaseModel):
     #: When the provider says it stops working, if known. Stored, surfaced, and
     #: enforced at run time; refresh is unspecified and not built.
     expires_at: datetime | None = None
+    #: The owner's admin key this API key reads its spend through, if any.
+    admin_credential_id: UUID | None = None
 
     @model_validator(mode="after")
     def api_key_only_providers(self) -> UserCredentialCreate:
@@ -3553,6 +3571,8 @@ class UserCredentialRead(ORMModel):
     #: Variables that reach this saved key through the gateway with an SE key, the
     #: key shown as a placeholder; None when the gateway cannot serve this row.
     gateway_env: dict[str, str] | None = None
+    #: The admin key this API key reads its spend through, when one is assigned.
+    admin_credential_id: UUID | None = None
 
 
 class UsageWindowRead(BaseModel):
@@ -3598,6 +3618,8 @@ class UserCredentialUpdate(BaseModel):
         | SkipJsonSchema[None]
     ) = None
     secret: CredentialSecret | SkipJsonSchema[None] = None
+    #: An admin key to read this API key's spend through; null removes it.
+    admin_credential_id: UUID | None = None
 
     @model_validator(mode="after")
     def some_field_was_set(self) -> UserCredentialUpdate:

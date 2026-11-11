@@ -98,6 +98,8 @@ from ge_api.services.api_keys import (
 from ge_api.services.credential_usage import (
     CredentialUsageReport,
     check_credential_usage,
+    store_usage_reports,
+    stored_usage_reports,
     usage_http_client,
 )
 from ge_api.services.credentials import (
@@ -106,6 +108,7 @@ from ge_api.services.credentials import (
     CredentialNotFound,
     CredentialUnusable,
     CredentialValidationUnavailable,
+    assign_admin_key,
     credential_health,
     list_credentials,
     read_credential,
@@ -136,6 +139,7 @@ from ge_api.services.profile import read_profile, save_profile
 from ge_api.services.se_key_access import grant_se_key
 from ge_api.services.user_cli_models import request_relisting
 from ge_core.adapters.factory import Services
+from ge_core.credentials.usage import ADMIN_KEY_PROVIDERS
 from ge_core.gcp_batch.objects import NamedObjectMissing
 from ge_core.models.compute_providers import COMPUTE_DELIVERY, COMPUTE_PROVIDERS
 from ge_core.models.credential import (
@@ -354,6 +358,13 @@ async def credential_options(
             )
         else:
             current.kinds = list(dict.fromkeys((*current.kinds, *row.kinds)))
+    # Admin keys are offered only where Check usage has a reader for them.
+    for admin_provider in ADMIN_KEY_PROVIDERS:
+        offered = by_provider.get(admin_provider.value)
+        if offered is not None:
+            offered.kinds = list(
+                dict.fromkeys((*offered.kinds, CredentialKind.ADMIN_KEY))
+            )
     for option in by_provider.values():
         option.task_secret_env = [
             name
@@ -443,6 +454,7 @@ def _read(
             else None
         ),
         gateway_env=_gateway_env(credential, gateway_base_url),
+        admin_credential_id=credential.admin_credential_id,
     )
 
 
@@ -557,6 +569,21 @@ async def list_user_credentials(
     return [_read(credential, gateway_base_url=base_url) for credential in credentials]
 
 
+@router.get(
+    "/credentials/usage",
+    response_model=list[CredentialUsageRead],
+    summary="Read the last allowance check stored for your own live credentials",
+)
+async def stored_user_credential_usage(
+    principal: CurrentUser, session: DbSession
+) -> list[CredentialUsageRead]:
+    """The last click's answers, hidden for a credential whose secret has changed."""
+    # Review: no `_admit_listing` here. That window guards routes that call providers;
+    # this is one indexed read, like `GET /credentials`, which has none either.
+    reports = await stored_usage_reports(session, user_id=principal.user_id)
+    return [_usage(report) for report in reports]
+
+
 @router.post(
     "/credentials/usage",
     response_model=list[CredentialUsageRead],
@@ -567,7 +594,7 @@ async def check_user_credential_usage(
     session: DbSession,
     services: CoreServices,
 ) -> list[CredentialUsageRead]:
-    """One click for every live credential. Nothing is stored and no secret returns."""
+    """One click for every live credential; the answers replace the stored ones."""
     _admit_usage(principal.user_id)
     tenant_slot = _USAGE_TENANT_SLOTS.setdefault(
         principal.user_id, asyncio.Semaphore(1)
@@ -579,6 +606,8 @@ async def check_user_credential_usage(
             user_id=principal.user_id,
             http=http,
         )
+    await store_usage_reports(session, reports)
+    await session.commit()
     return [_usage(report) for report in reports]
 
 
@@ -633,6 +662,7 @@ async def create_user_credential(
             secret=body.secret,
             salt=salt,
             expires_at=body.expires_at,
+            admin_credential_id=body.admin_credential_id,
         )
     return _read(credential)
 
@@ -845,6 +875,14 @@ async def update_user_credential(
                     secret=body.secret,
                     salt=salt,
                 )
+    if "admin_credential_id" in body.model_fields_set:
+        with _material_refusals():
+            credential = await assign_admin_key(
+                session,
+                credential_id=credential_id,
+                user_id=principal.user_id,
+                admin_credential_id=body.admin_credential_id,
+            )
     if body.label is not None:
         with _material_refusals():
             credential = await rename_credential(

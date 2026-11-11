@@ -261,6 +261,7 @@ def test_gemini_inference_refuses_shared_storage_origins(tmp_path):
         task,
         parsed.agents[0],
         parsed.environment,
+        parsed.verifier,
         None,
         verifier_mode=VerifierEnvironmentMode.SHARED,
     )
@@ -330,6 +331,7 @@ def test_a_prebuilt_image_task_gets_install_and_model_hosts(tmp_path, harness, m
         task,
         parsed.agents[0],
         parsed.environment,
+        parsed.verifier,
         None,
         verifier_mode=VerifierEnvironmentMode.SHARED,
     )

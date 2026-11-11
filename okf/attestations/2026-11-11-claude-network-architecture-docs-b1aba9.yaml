@@ -1,0 +1,14 @@
+- note: "okf/architectures/network-topology.md"
+  by: "claude/network-architecture-docs"
+  at: "2026-11-11T19:11:01Z"
+  kind: reread
+  status: pass
+  method: "New note. Every address, range, firewall rule, peering, NAT gateway, Cloud SQL address and Cloud Run IAM binding was read from the live project on 2026-11-11 with gcloud (networks, subnets, firewall-rules, routers nats, addresses, instances, sql instances, run services and their IAM policies), then compared with infra/gcpbatch/README.md, modules/cloud-sql/main.tf and runbooks/main-vm.md. The Cloudflare tunnel's own routes and the NAT billing claim were not verified and the note says so."
+  details: "New note (2026-11-11): the network topology in one place."
+- note: "okf/README.md"
+  by: "claude/network-architecture-docs"
+  at: "2026-11-11T19:11:03Z"
+  kind: reread
+  status: pass
+  method: "Read the three changed index lines against the new note, the redrawn diagram's section 6 and the system design page's new part; the rest of the index was not re-read."
+  details: "Index gains the network topology note and the 2026-11-11 diagram refresh (2026-11-11)."

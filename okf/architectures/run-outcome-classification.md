@@ -682,6 +682,20 @@ its three hosts (`codeload.github.com`, `release-assets.githubusercontent.com`,
 out of the required side as well, and a list recorded without them is still the runner's. Any other host leaves
 the run unresolved, as does `stream: true`. From 2026-10-11 to this change every fresh trial was left unresolved by
 these fields, so no leaderboard gained a run; `evaluation-config-backfill` resolves them.
+
+Harbor 0.25 (the 2026-11-11 pin) records three more things the runner or Harbor writes on every
+run, and `evaluation_config` reads each as no change to what ran. `local_runner` sets
+`environment.kwargs.auto_mounting: true` so a trial's logs stay mounted live; a run recorded
+before the pin has no such key, and any other value leaves the run unresolved. Harbor records
+four agent fields at their defaults (`model_api_format`, `model_api_key_name`, `base_url`,
+`skip_model_parsing`); a value other than the default leaves the run unresolved. A blank
+credential in a retained env is stored as an empty string, where 0.24 masked it as `****`,
+and both are the runner's blank. A run stored in a route's 0.24 form is read under that
+form: the aider, nemo-agent and grok-build rows list it in `earlier_gateway_channels`, and
+`_recorded_channel` picks the first earlier channel whose model prefix and fixed kwargs the
+stored agent carries, so an aider run named `openai/openai/<alias>` keeps its model identity.
+`test_evaluation_config_runner_fields.py` renders a config
+through `local_runner` and Harbor's own `TrialConfig`, so the next such field fails there.
 A test renders a job through `local_runner`, expands it with Harbor's `TrialConfig` and
 requires a resolved configuration, so a new runner or Harbor field fails there first.
 The plain, pinned-image and source-build Docker adapters retain that identity with

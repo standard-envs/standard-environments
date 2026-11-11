@@ -3373,7 +3373,7 @@ async def test_pinned_provider_support_gates_the_openrouter_roster(
     # Harnesses that accept openrouter AND resolve the key through a path the
     # platform can populate -- Harbor's `extra_env`, reached via `_get_env` or
     # a MODEL_CONNECTION. These are the only ones that can actually launch.
-    for harness in ("trae-agent", "grok-build", "deerflow"):
+    for harness in ("trae-agent", "grok-build", "deerflow", "goose", "openclaw"):
         assert by_name[harness]["state"] == "available", harness
         assert by_name[harness]["reason"] is None, harness
         assert by_name[harness]["credential_provider"] == "openrouter", harness
@@ -3394,13 +3394,13 @@ async def test_pinned_provider_support_gates_the_openrouter_roster(
             binding.name
         )
 
-    # goose and aider hardcode a provider set in run(); opencode,
-    # mini-swe-agent and openhands have no static gate at all and fail closed.
-    for harness in ("goose", "aider", "opencode", "mini-swe-agent", "openhands"):
+    # aider's handoff names its providers (goose took OpenRouter in Harbor 0.25);
+    # opencode, mini-swe-agent and openhands have no static gate and fail closed.
+    for harness in ("aider", "opencode", "mini-swe-agent", "openhands"):
         assert by_name[harness]["state"] == "unavailable", harness
         assert by_name[harness]["model_catalog"]["choices"] == [], harness
         assert by_name[harness]["satisfying_credential_id"] is None, harness
-    for harness in ("goose", "aider"):
+    for harness in ("aider",):
         assert by_name[harness]["reason"] == (
             f"Pinned Harbor {HARBOR_PINNED_VERSION} {harness} does not accept provider "
             "openrouter, and declares no supported credential provider of its "
@@ -3425,8 +3425,8 @@ def test_pinned_provider_support_is_rederived_from_installed_harbor(
     monkeypatch.setenv("LITELLM_LOCAL_MODEL_COST_MAP", "true")
     from importlib.metadata import version as metadata_version
 
+    from harbor.agents.agent_auth_resolution import PROVIDERS
     from harbor.agents.factory import AgentFactory
-    from harbor.agents.model_connection import PROVIDERS
 
     from ge_core.harbor.provider_support import (
         HARBOR_PINNED_VERSION,
@@ -3440,7 +3440,7 @@ def test_pinned_provider_support_is_rederived_from_installed_harbor(
     )
 
     assert metadata_version("harbor") == HARBOR_PINNED_VERSION
-    assert PROVIDERS["openrouter"].api_key_envs[0] == OPENROUTER_API_KEY_ENV
+    assert PROVIDERS["openrouter"].api_key_candidate_names[0] == OPENROUTER_API_KEY_ENV
     assert set(PINNED_HARNESS_PROVIDER_SUPPORT) == {
         name.value for name in AgentFactory._AGENT_MAP
     } | {binding.name for binding in CUSTOM_AGENT_BINDINGS}
@@ -3456,15 +3456,17 @@ def test_pinned_provider_support_is_rederived_from_installed_harbor(
     assert accepts == {
         "cline-cli",
         "deerflow",
+        "goose",
         "grok-build",
         "hermes",
         "junie",
         "kimi-cli",
         "kimi-code",
+        "openclaw",
         "trae-agent",
     } | {binding.name for binding in CUSTOM_AGENT_BINDINGS}
     assert harness_accepts_provider("goose", "anthropic") is True
-    assert harness_accepts_provider("goose", "openrouter") is False
+    assert harness_accepts_provider("aider", "openrouter") is False
     assert harness_accepts_provider("not-a-harbor-agent", "openrouter") is False
 
     # Accepting the provider is one half. Our credential reaches Harbor only
@@ -3474,11 +3476,13 @@ def test_pinned_provider_support_is_rederived_from_installed_harbor(
         name: row.key_resolution
         for name, row in PINNED_HARNESS_PROVIDER_SUPPORT.items()
     }
-    assert by_resolution["kimi-cli"] is KeyResolution.HARBOR_ENV
-    assert by_resolution["hermes"] is KeyResolution.HARBOR_ENV
-    assert by_resolution["deerflow"] is KeyResolution.HARBOR_ENV
-    assert by_resolution["grok-build"] is KeyResolution.HARBOR_ENV
-    assert by_resolution["junie"] is KeyResolution.HARBOR_ENV
+    # Harbor 0.25 reads these five through the model connection, not `_get_env`.
+    assert by_resolution["kimi-cli"] is KeyResolution.MODEL_CONNECTION
+    assert by_resolution["hermes"] is KeyResolution.MODEL_CONNECTION
+    assert by_resolution["deerflow"] is KeyResolution.MODEL_CONNECTION
+    assert by_resolution["grok-build"] is KeyResolution.MODEL_CONNECTION
+    assert by_resolution["junie"] is KeyResolution.MODEL_CONNECTION
+    assert by_resolution["kimi-code"] is KeyResolution.SCOPED_ENV
     assert by_resolution["trae-agent"] is KeyResolution.MODEL_CONNECTION
     assert by_resolution["goose"] is KeyResolution.MODEL_CONNECTION
     assert by_resolution["opencode"] is KeyResolution.MODEL_CONNECTION
@@ -3500,6 +3504,8 @@ def test_pinned_provider_support_is_rederived_from_installed_harbor(
         "hermes",
         "kimi-cli",
         "cline-cli",
+        "goose",
+        "openclaw",
     } | {binding.name for binding in CUSTOM_AGENT_BINDINGS}
 
 
@@ -4299,3 +4305,25 @@ def test_own_key_choices_keep_openrouters_bare_ids() -> None:
         "anthropic/claude-haiku-5.5",
         "anthropic/claude-haiku-5-5",
     ]
+
+
+def test_harbors_gemini_provider_is_our_google_credential_provider() -> None:
+    """Harbor 0.25 names Google's API `gemini`; the roster still finds our provider."""
+    from ge_api.adapters import harbor_roster
+
+    assert harbor_roster._provider("gemini") is CredentialProvider.GOOGLE
+    assert harbor_roster._provider("google") is CredentialProvider.GOOGLE
+    assert harbor_roster._provider("no-such-provider") is None
+    by_name = {d.name: d for d in harbor_roster.load_native_agent_definitions()}
+    assert by_name["gemini-cli"].credential_provider is CredentialProvider.GOOGLE
+
+
+def test_an_annotated_provider_outranks_the_default_harbor_declares() -> None:
+    """Harbor 0.25 declares `gemini` for agy; ours is its own sign-in provider."""
+    from ge_api.adapters import harbor_roster
+
+    by_name = {d.name: d for d in harbor_roster.load_native_agent_definitions()}
+    agy = by_name["antigravity-cli"]
+    assert agy.model_connection.default_provider == "gemini"
+    assert agy.credential_provider is CredentialProvider.ANTIGRAVITY
+    assert by_name["grok-build"].credential_provider is CredentialProvider.XAI

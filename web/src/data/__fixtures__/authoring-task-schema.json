@@ -1,5 +1,5 @@
 {
- "harbor_version": "0.24.0",
+ "harbor_version": "0.25.0",
  "schema_version": "1.4",
  "schema_digest": "sha256:6077050acdc3692ff3f20d517dfadc88ca841217cb785679232f1c6bcf81d67b",
  "root": {

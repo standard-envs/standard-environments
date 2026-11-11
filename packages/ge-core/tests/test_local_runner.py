@@ -126,6 +126,7 @@ def test_source_harness_setup_and_inference_have_distinct_allowlists(tmp_path):
         task,
         parsed.agents[0],
         parsed.environment,
+        parsed.verifier,
         None,
         verifier_mode=VerifierEnvironmentMode.SHARED,
     )
@@ -2444,8 +2445,11 @@ async def test_pinned_harbor_codex_uploads_the_host_auth_path_into_the_container
         async def upload_file(self, source: Path, target: str) -> None:
             self.uploads.append((Path(source), target))
 
-        async def exec(self, **_kwargs: object) -> SimpleNamespace:
-            return SimpleNamespace(return_code=0, stdout="", stderr="")
+        async def exec(self, **kwargs: object) -> SimpleNamespace:
+            # Harbor 0.25 asks the container who it runs as before making a home.
+            asked = "CODEX_RUNTIME_ID" in str(kwargs.get("command"))
+            stdout = "\nCODEX_RUNTIME_ID 1000 1000\n" if asked else ""
+            return SimpleNamespace(return_code=0, stdout=stdout, stderr="")
 
     environment = RecordingEnvironment()
     agent = Codex(
@@ -2456,8 +2460,10 @@ async def test_pinned_harbor_codex_uploads_the_host_auth_path_into_the_container
 
     await agent.run("Return the answer.", environment, AgentContext())
 
-    assert environment.uploads == [
-        (selected_path, "/tmp/codex-secrets/auth.json"),
+    # Harbor 0.25 also uploads the config it renders for the agent's own home.
+    assert environment.uploads[0] == (selected_path, "/tmp/codex-secrets/auth.json")
+    assert [target for _, target in environment.uploads[1:]] == [
+        "/installed-agent/codex-home/config.toml"
     ]
 
 
@@ -3276,6 +3282,7 @@ def test_a_docker_job_with_frozen_images_runs_the_pinned_environment(
         "frozen_images": frozen,
         "stream": False,
         "requested_docker_stream": False,
+        "auto_mounting": True,
     }
 
 
@@ -3301,6 +3308,7 @@ def test_a_docker_job_whose_images_are_all_digests_uses_guarded_environment(
         "frozen_images": alias,
         "stream": False,
         "requested_docker_stream": False,
+        "auto_mounting": True,
     }
 
 
@@ -3979,17 +3987,7 @@ def _gateway_spec(agents: list[dict[str, Any]], **overrides: Any) -> JobSpec:
                 "OPENAI_API_KEY": "sk-gw-runtime",
                 "OPENAI_BASE_URL": "https://gw.test/v1",
             },
-            {
-                "grok_config": {
-                    "model": {
-                        _LING: {
-                            "base_url": "https://gw.test/v1",
-                            "api_backend": "chat_completions",
-                            "env_key": "OPENAI_API_KEY",
-                        }
-                    }
-                }
-            },
+            {"model_api_format": "openai_chat_completions"},
         ),
         (
             "deerflow",

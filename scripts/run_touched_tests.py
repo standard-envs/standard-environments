@@ -108,6 +108,10 @@ SHARED_GUARD_INPUTS = {
         "services/worker/src/*",
         "cli/src/*",
     ),
+    # Copies each case's snapshot, grader and known issues from its team task.
+    "packages/plugins/open-code-review/tests/test_tasks.py": (
+        "packages/plugins/code-review/evals/team-tasks/*",
+    ),
     "services/api/tests/test_row_lock_strength.py": (
         "services/*/src/*",
         "packages/*/src/*",
@@ -413,10 +417,10 @@ def python_surface(path: str) -> str | None:
     if path.startswith("cli/"):
         return "cli/tests"
     parts = Path(path).parts
-    if len(parts) >= 4 and parts[:2] == ("packages", "plugins"):
+    if parts[:2] == ("packages", "plugins"):
         # A plugin (packages/plugins/<name>/) is not a uv package; its tests sit
-        # beside it.
-        return f"packages/plugins/{parts[2]}/tests"
+        # beside it. A file directly in the folder is in no plugin.
+        return f"packages/plugins/{parts[2]}/tests" if len(parts) >= 4 else None
     if len(parts) >= 3 and parts[0] in {"packages", "services"}:
         return f"{parts[0]}/{parts[1]}/tests"
     return None
@@ -1041,6 +1045,9 @@ def _run_shared_contracts(completion: Path | None = None) -> None:
 OWNED_TREES = {
     "packages/plugins/run-analysis/evals/tasks/": (
         "packages/plugins/run-analysis/tests/test_eval_generator.py"
+    ),
+    "packages/plugins/open-code-review/evals/tasks/": (
+        "packages/plugins/open-code-review/tests/test_tasks.py"
     ),
     "services/api/migrations/": "services/api/tests/test_migrations.py",
 }

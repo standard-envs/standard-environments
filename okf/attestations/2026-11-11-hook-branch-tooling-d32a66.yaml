@@ -1,0 +1,7 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/hook-branch-tooling"
+  at: "2026-11-11T19:29:31Z"
+  kind: reread
+  status: pass
+  method: "Re-read the bounded runner paragraph (lines 250-265) and the sources list against scripts/lanes/bounded_suite.py run() (plugins folder, -p rss_budget) and scripts/lanes/lane_plugin/{rss_budget,lane_share}.py; the rest of the note was not re-read."
+  details: "The memory plugin moved to scripts/lanes/lane_plugin/ with its two constants, and a lane's PYTHONPATH now gets only that folder, so the runner's checkout no longer loads bounded_suite and scripts.suite_lock into the tested tree's lanes."

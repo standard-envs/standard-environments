@@ -66,7 +66,10 @@ We establish a **Provider-Neutral Model Gateway & Gating Architecture**:
    - Submitting jobs with unverified provider-harness combinations or incompatible model name formats (e.g. `:` vs `/`) fails closed at job validation time.
 4. **Operator Provider Registry and Dynamic Rows**:
    - Platform-funded providers use a provider-qualified name. Unqualified legacy
-     names remain OpenRouter; `cheaperinference/<model>` never aliases to it.
+     names remain OpenRouter; `cheaperinference/<model>` never aliases to it. An
+     exact target (`ModelTarget`) holds an OpenRouter model by that unqualified
+     name, also when a launch names it `openrouter/<id>` (2026-11-11), and a
+     request names a target it refuses with a 422, never a 500.
      460 added `deepseek/<model>` as a second row in the same registry
      (`PLATFORM_GATEWAY_PROVIDERS`), proving a third row is a row, not new
      code; a user's own DeepSeek key funds a run the same way (see

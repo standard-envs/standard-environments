@@ -183,7 +183,7 @@ def _source_hosts(source: str) -> list[str]:
 
 def provider_hosts(providers: frozenset[str]) -> list[str]:
     """Harbor's own endpoint host for each provider it knows one for."""
-    from harbor.agents.model_connection import (
+    from harbor.agents.agent_auth_resolution import (
         PROVIDERS,
         ModelConnectionSpec,
         resolve_model_connection,
@@ -191,7 +191,7 @@ def provider_hosts(providers: frozenset[str]) -> list[str]:
 
     hosts: list[str] = []
     for provider in sorted(providers):
-        # Harbor's public resolver applies its own aliases (gemini -> google).
+        # Harbor's public resolver applies its own aliases (google -> gemini).
         canonical = resolve_model_connection(
             None, ModelConnectionSpec(default_provider=provider), lambda *_: None
         ).provider
@@ -216,7 +216,7 @@ def harness_hosts(harness: str) -> HarnessHosts | None:
 def _offered_harness_hosts(harness: str) -> HarnessHosts:
     """An offered harness's hosts, memoized as it parses pinned source; a host naming
     a provider endpoint never reaches setup."""
-    from harbor.agents.model_connection import PROVIDERS
+    from harbor.agents.agent_auth_resolution import PROVIDERS
 
     from ge_core.harbor.custom_agents import custom_agent_binding
     from ge_core.harbor.provider_support import (
@@ -251,7 +251,7 @@ def run_hosts(
 ) -> HarnessHosts | None:
     """One agent's hosts on one run: *endpoints* (gateway or route URLs), else the
     endpoint of a provider the harness accepts. None when no model host is known."""
-    from harbor.agents.model_connection import PROVIDERS
+    from harbor.agents.agent_auth_resolution import PROVIDERS
 
     from ge_core.harbor.provider_support import PINNED_HARNESS_PROVIDER_SUPPORT
 

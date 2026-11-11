@@ -668,7 +668,9 @@ describes why a terminal job is not sufficient evidence of a valid score.
 
 A docker job that froze at least one image alias at submit launches Harbor with
 `ge_core.harbor.pinned_environment:PinnedDockerEnvironment` and the alias map as
-its only environment kwarg (`local_runner._render_config`). A job that froze
+its own environment kwarg (`local_runner._render_config`), beside the three the runner sets on
+every Docker environment it names: `stream`, `requested_docker_stream` and, since the Harbor
+0.25 pin, `auto_mounting: true`, which keeps a trial's logs mounted on the host while it runs. A job that froze
 nothing, or only digests named as themselves, keeps Harbor's own environment.
 Before a start's first Compose command the class asks Compose for its resolved
 model (`docker compose config --format json`, over the same files and

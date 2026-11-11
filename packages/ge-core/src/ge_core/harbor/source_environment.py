@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import tomllib
 from pathlib import Path
 
 from harbor.models.task.config import EnvironmentConfig
@@ -14,7 +15,21 @@ from ge_core.harbor.guarded_environment import (
     task_environment_root,
 )
 from ge_core.harbor.image_build import TaskImageBuilder, make_task_image_builder
-from ge_core.harbor.image_sources import inspect_image_sources
+from ge_core.harbor.image_sources import ImageSources, inspect_image_sources
+
+
+def source_build_clock(
+    root: Path, role: str, sources: ImageSources, own_sec: float
+) -> float:
+    """A role's build clock: a verifier recipe FROM the task image rebuilds that
+    image first, in the same build, so it gets the task's clock on top of its own."""
+    if role == "environment" or not any(
+        recipe.role == "environment" for recipe in sources.ordered(role)
+    ):
+        return own_sec
+    raw = tomllib.loads((root / "task.toml").read_text(encoding="utf-8"))
+    environment = EnvironmentConfig.model_validate(raw.get("environment") or {})
+    return own_sec + environment.build_timeout_sec
 
 
 def task_build_role(environment_dir: Path) -> tuple[Path, str]:
@@ -84,7 +99,14 @@ class SourceDockerEnvironment(GuardedDockerEnvironment):
             registry_token_path=self._source_registry_token_path,
         )
         try:
-            images = await builder.build(self.task_env_config.build_timeout_sec)
+            clock = await asyncio.to_thread(
+                source_build_clock,
+                root,
+                role,
+                sources,
+                self.task_env_config.build_timeout_sec,
+            )
+            images = await builder.build(clock)
             overlay = builder.root / "compose-images.yaml"
             overlay.write_text(
                 "services:\n"

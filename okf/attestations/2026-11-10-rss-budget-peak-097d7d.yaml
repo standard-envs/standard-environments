@@ -1,0 +1,7 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/rss-budget-peak"
+  at: "2026-11-10T20:38:13Z"
+  kind: reread
+  status: pass
+  method: "Read the lane-share paragraph, the sentence added here and the ones around it, against bounded_suite.enter (SHARE is set only when capped() is false), bounded_suite.run (lanes start by Popen, which vforks) and rss_budget.peak_mb and own_peak. Two new tests in cli/tests/test_bounded_suite.py fail before the change (a lane reads its launcher's peak, and a finished child counts the lane's peak twice) and pass after, and a third pins the ru_maxrss fallback where /proc is missing; the four existing share tests pass. The rest of the note was not re-read."
+  details: "Added one sentence on how rss_budget measures a lane's peak; rss_budget.py is now a listed source."

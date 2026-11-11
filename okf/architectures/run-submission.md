@@ -3036,7 +3036,12 @@ id with an OpenRouter key and no gateway stays on the direct OpenRouter route. O
 pick an OpenRouter key names OpenRouter's bare id, the roster's selection id
 (`gateway_selection_id`, now in `ge_core/models/model_shapes.py`), and `own_key_model` maps
 it to `openrouter/<id>` for the route's model and upstream; it may do so only for a provider
-OpenRouter lists (its upstream's `openrouter_namespace`), so CheaperInference ids stay its own. A gateway-only key (CheaperInference,
+OpenRouter lists (its upstream's `openrouter_namespace`), so CheaperInference ids stay its own.
+The launcher sends that pick by its Harbor name (`openrouter/<id>`) once the key's live listing
+is merged (`rosterWithListings`). `ModelTarget` keeps the bare id for either form, and
+`ModelTargetRequest` builds a `ModelTarget` when a request is parsed, so a target it refuses is a 422 on
+every route. Until 2026-11-11 the Harbor name reached `ModelTarget`, which refused it, and every
+own-key OpenRouter launch answered 500; none had ever launched. A gateway-only key (CheaperInference,
 DeepSeek) is judged by its own row whatever the target, so another provider's model is
 refused with "this <key provider> key cannot be combined with the <model provider> model
 <model>", and an unprefixed one as "<provider> model route is invalid", on every lane. Anthropic and OpenAI list no prices, so a listed model takes

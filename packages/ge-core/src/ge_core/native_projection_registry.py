@@ -205,6 +205,7 @@ HARNESS_LIVE_PROFILES: dict[str, HarnessLiveProfile] = {
                 "devin",
                 "dspy-rlm",
                 "eve",
+                "fabric",
                 "fx",
                 "fx-dev",
                 "gemini-cli",

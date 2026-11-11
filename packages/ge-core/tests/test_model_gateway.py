@@ -844,7 +844,7 @@ def test_gateway_enqueue_agrees_with_the_pinned_harness_support_table(
     # regression names them rather than only reporting a count.
     for harness in ("grok-build", "deerflow", "trae-agent"):
         assert _harbor_compatible(harness, "openrouter/stealth/ox-alpha"), harness
-    assert not _harbor_compatible("goose", "openrouter/stealth/ox-alpha")
+    assert not _harbor_compatible("codex", "openrouter/stealth/ox-alpha")
     assert _harbor_compatible("kimi-cli", "openrouter/stealth/ox-alpha")
     assert not _harbor_compatible("not-a-harbor-agent", "openrouter/stealth/ox-alpha")
     assert os.environ["LITELLM_LOCAL_MODEL_COST_MAP"] == "false"
@@ -853,9 +853,8 @@ def test_gateway_enqueue_agrees_with_the_pinned_harness_support_table(
 async def test_enqueue_refuses_an_unroutable_harness_with_the_exact_message() -> None:
     """The refusal names the harness and the model, and refuses before spend.
 
-    `goose` passes the declarative probe and dies in `run()` with
-    `Unsupported provider: openrouter`; the table is what catches it here,
-    before a route is minted or a catalog is fetched.
+    `codex` runs OpenAI models only (goose, the first case, took OpenRouter in
+    Harbor 0.25); the table catches it before a route or catalog is fetched.
     """
     module = _gateway_module()
     from ge_core.adapters.direct_openrouter_gateway import DirectOpenRouterGateway
@@ -872,11 +871,11 @@ async def test_enqueue_refuses_an_unroutable_harness_with_the_exact_message() ->
 
     with pytest.raises(
         ValueError,
-        match=r"^Harbor cannot route OpenRouter target goose/openai/gpt-4\.1$",
+        match=r"^Harbor cannot route OpenRouter target codex/openai/gpt-4\.1$",
     ):
         await gateway.prepare_run(
             module.ModelSelection(
-                targets=(module.ModelTarget("goose", "openai/gpt-4.1"),),
+                targets=(module.ModelTarget("codex", "openai/gpt-4.1"),),
                 attempts=1,
                 token_bound=100_000,
             ),
@@ -1103,3 +1102,24 @@ def test_openrouter_drops_a_default_effort_it_cannot_offer() -> None:
     model = _catalog_model(row, datetime.now(UTC))
     assert model.efforts == ("high", "low")
     assert model.default_effort is None
+
+
+def test_a_target_named_by_its_harbor_name_keeps_openrouters_bare_selection_id() -> (
+    None
+):
+    """The launcher sends an own-key OpenRouter pick by its Harbor name; a target
+    holds the bare selection id, and other providers' ids stay qualified."""
+    module = _gateway_module()
+
+    picked = module.ModelTarget(
+        "claude-code", "openrouter/deepseek/deepseek-v4.1-flash-1017"
+    )
+
+    assert picked == module.ModelTarget(
+        "claude-code", "deepseek/deepseek-v4.1-flash-1017"
+    )
+    assert module.ModelTarget("goose", "deepseek/deepseek-flash").provider_model_id == (
+        "deepseek/deepseek-flash"
+    )
+    with pytest.raises(ValueError, match="unprefixed"):
+        module.ModelTarget("goose", "openrouter/openrouter/deepseek/x")

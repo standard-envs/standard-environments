@@ -6,10 +6,14 @@ from copy import deepcopy
 from typing import Any
 
 import litellm
-from harbor.agents.model_connection import _PROVIDER_ALIASES
+from harbor.agents.agent_auth_resolution import provider_aliases
 from harbor.llms.utils import split_provider_model_name
 
 from ge_core.benchmark_agents.model import completion_options
+
+_PROVIDER_ALIASES = provider_aliases()
+# Harbor 0.25 calls Google's API `gemini` where 0.24 called it `google`.
+_GOOGLE_PROVIDERS = frozenset({"gemini", "google"})
 
 _MODEL_MAX_TOKENS = {
     "claude-sonnet-4-20250514": 1_000_000,
@@ -79,7 +83,7 @@ def _provider_and_policy_name(model_name: str) -> tuple[str | None, str]:
         )
         provider = candidate if isinstance(candidate, str) and candidate else None
         provider = _PROVIDER_ALIASES.get(provider or "", provider)
-    if provider == "google":
+    if provider in _GOOGLE_PROVIDERS:
         current = f"gemini/{current}"
     elif provider == "xai":
         current = f"xai/{current}"
@@ -149,7 +153,7 @@ def request_options(model_name: str, values: dict | None) -> dict:
                 "budget_tokens": budget,
             }
             options["temperature"] = 1.0
-        elif provider == "google":
+        elif provider in _GOOGLE_PROVIDERS:
             options["thinking"] = {
                 "type": "enabled",
                 "budget_tokens": _GOOGLE_BUDGETS[reasoning],
