@@ -117,3 +117,17 @@
   status: unknown
   method: "Dependency-only: Named because docs_seed/cli.json changed: the sample se doctor output in the CLI guide's set-up block reads harbor: 0.25.0 where it read 0.24.0, and nothing else. Searched the note for se doctor, harbor: 0, sample output and cli.json; no passage quotes that block. test_docs_seed.py passes. Not re-read."
   details: "Harbor 0.25 pin (2026-11-11): one version string in a guide's sample output."
+- note: "okf/datasets/harbor-task-shape.md"
+  by: "claude/harbor-0-25-pin"
+  at: "2026-11-11T17:39:53Z"
+  kind: reread
+  status: pass
+  method: "Re-read the section this branch adds, Harbor 0.25 and RewardKit 0.2.4 (2026-11-11), after the last source change (a comment at DEFAULT_VERIFIER_IMAGE in scaffold.py): the harbor_version stamp against HARBOR_PINNED_VERSION (0.25.0) and scaffold.py, the pass-rule, web-tool and skills-path lines against the fork's CHANGELOG.md for 0.25.0 and the grok-build adapter's docstring, and the lint rule list against uv run harbor lint --help. The sections above it were not re-read."
+  details: "Harbor 0.25 pin (2026-11-11): four upstream rules a task author meets, and the 0.25.0 scaffold stamp."
+- note: "okf/research/harbor-gateway-route-matrix.md"
+  by: "claude/harbor-0-25-pin"
+  at: "2026-11-11T17:39:54Z"
+  kind: reread
+  status: pass
+  method: "Re-read the section this branch adds, 2026-11-11: route mappings at the Harbor 0.25 pin, after the last source change (a comment on the grok-build row): the aider, nemo-agent and grok-build mappings against each row's gateway_channel in provider_support.py (harbor_model and agent_kwargs_for printed from the installed table), goose and openclaw against harness_accepts_provider, and the key-resolution sentence against the rows. The historical tables above it were not re-read; they record earlier pins."
+  details: "Harbor 0.25 pin (2026-11-11): three changed gateway mappings and two new OpenRouter routes, none smoke-proven at this pin."
