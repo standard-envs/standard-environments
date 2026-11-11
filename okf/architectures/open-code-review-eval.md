@@ -25,7 +25,7 @@ covers: []
 
 These evals grade Alibaba's Open Code Review (OCR) on the same pull requests the [code-review team](code-review-plugin.md) is graded on, so one benchmark compares models on reviews with known answers. OCR reviews a change in three stages: it groups the changed files, a sub-agent reviews each group, and the comments are checked and reported. A trial runs those stages as Harbor steps. Each step is a fresh agent session with its own trajectory, and only the last step is scored.
 
-None of it is in this repository. The generator, OCR's skills and a small public set built from the public `code_review` cases live in the public fork `davidbzyk/open-code-review`. The tasks for this repository's changes live in `davidbzyk/open-code-review-private`, a private copy of that fork, because each one carries a snapshot of this repository; they never go to the public fork. This repository supplies the cases: the generator reads the code-review team tasks here at a pinned commit. From 2026-11-11 until the same evening the tasks were also committed here under `packages/plugins/open-code-review/` (#1768); that folder was removed so this repository does not carry 24,000 generated lines.
+None of it is in this repository. The generator, OCR's skills and a small public set built from the public `code_review` cases live in the public fork `davidbzyk/open-code-review`. The tasks for this repository's changes live in `davidbzyk/open-code-review-private`, a private copy of that fork, because each one carries a snapshot of this repository; they never go to the public fork. This repository supplies the cases: the generator reads the code-review team tasks here at a pinned commit.
 
 ![Open Code Review eval architecture](../diagrams/open-code-review-eval.png)
 
@@ -64,7 +64,7 @@ OCR reviews every changed file here, because every `ocr` call gets `ocr-rule.jso
 | OCR's commands and skills | `davidbzyk/open-code-review` (public): `cmd/opencodereview/delegate_group_cmd.go`, `internal/delegate/groups.go`, `skills/open-code-review-orchestrator`, `skills/open-code-review-delegate` | Fork PR 4. Nothing is ever pushed or proposed to `alibaba/open-code-review` |
 | The generator | The fork's `evals/generator/` (`generate.py`, `collect_ocr.py`, `bundle.toml`) | Fork PR 5. Standard library only, plus git and Go |
 | The cases | `evals/cases.toml` in each repository | One row per case. A `ge-*` row names a team task under `packages/plugins/code-review/evals/team-tasks/` in this repository at the commit `[sources.general_environments]` pins |
-| The tasks for this repository's changes | `davidbzyk/open-code-review-private` (private): `evals/tasks/ge-*{,-llm-judge}/` | Generated, committed, never edited by hand. That repository's `public` and `upstream` remotes are fetch-only and its Actions are off |
+| The tasks for this repository's changes | `davidbzyk/open-code-review-private` (private): `evals/tasks/ge-*{,-llm-judge}/` | Generated, committed, never edited by hand |
 | The public tasks | The fork's `evals/tasks/vo-*{,-llm-judge}/` | Built from the public `code_review` cases |
 | The manifest | `evals/se.toml` in each repository | What the app reads when that repository is connected; an import reads only the task folders under `evals/tasks` ([repository imports](repo-imports.md)) |
 | Second CI reviewer | `.github/workflows/open-code-review.yml` | A separate use of OCR; see "The CI path" below |
@@ -89,7 +89,7 @@ So OCR and the review team are scored by the same judge on the same criteria. A 
 | ge-d07 | 8 | 10 | 4 |
 | ge-x599 | 55 | 57 | 9 |
 
-The next case is a row in the private copy's `evals/cases.toml` and a run of `python3 evals/generator/generate.py` there; a team task that changed here reaches the evals by moving the pinned commit. The next agent or model is a launch target and no code.
+The next case is a row in the private copy's `evals/cases.toml` and a run of `python3 evals/generator/generate.py` there; a team task that changed here reaches the evals only when that pinned commit is moved, so the evals grade against the team task as it was at the pin. The next agent or model is a launch target and no code.
 
 ## A task's files
 
@@ -186,7 +186,7 @@ Run on beast on 2026-11-11 with Harbor at `44da4a2e` (harbor-patches#89, the ora
 - An LLM-judge twin rates the review on four scales, so the oracle's score there is a rating and stays under 1.0.
 - One real trial: ge-d04 with `claude-code` on `claude-haiku-5-5` at medium effort finished in 8 minutes with no error. The grouping agent put all six files in one group, so three steps left a trajectory (`grouping` 5 steps, `group-01` 13, `report` 7) and five reviewer steps started no agent. The reviewer raised 4 comments, the report step kept 4, and the judge scored recall 0.5: 3 of 6 known issues, weight 5 of 10.
 - A second real trial: ge-x599 with `claude-code` on `claude-haiku-5-5` finished in 39 minutes with no error. The grouping agent split the 55 files into 12 groups of 3 to 6 files, so 14 steps left a trajectory and 43 reviewer steps started no agent. The reviewers raised 16 comments, the report step kept 16, and the judge scored recall 0.3: 3 of 9 known issues, weight 3 of 10.
-- The fork's tests pass: `go test ./...` and 17 generator tests, which include a simulated trial with an oracle, a do-nothing agent, a three-group answer and a planted report. In the private copy `generate.py --check` matches a fresh run, and its six `ge-*` tasks are byte-identical to the ones gated and trialed above.
+- The fork's tests pass: `go test ./...` and 17 generator tests, which include a simulated trial with an oracle, a do-nothing agent, a three-group answer and a planted report. The private copy's six `ge-*` tasks were compared byte for byte with the ones gated and trialed above before those left this repository.
 
 Not yet proven: a trial on the platform. The local runs built the image with Docker's own network; the platform builds it under `metadata.ge.build_network`, which the first platform trial tests.
 
