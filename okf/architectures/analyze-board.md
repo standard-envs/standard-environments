@@ -784,7 +784,8 @@ count and no button.
 Beside its parts a board keeps what it counted, as rows keyed by its `board_id` (dropped
 with the board row by the trigger that drops its parts): `analyze_board_configs` (one row
 per configuration, or per model group as `group:<hex>`, with the evaluation-config digests
-it admits and its complete, compared, covered and task counts), `analyze_board_trials`
+it admits, its complete, compared, covered and task counts, and what its own
+samples cover: `sampled_tasks` with `sampled_versions`, and `sampled_runs`), `analyze_board_trials`
 (each counted trial of a configuration with its task, run group and job, and whether it
 is an errored attempt the outcome tables add), and `analyze_board_cells` (a
 configuration's `n, mean, sd, lo, hi` per task and measure, before the grader-key rule,
@@ -834,7 +835,16 @@ the follow stores nothing more for that board. A configuration that lost every s
 It stores only configurations holding a narrowed digest (`Follow.held`), in the build or in
 their stored row: a model board lists every saved group, and a group the narrowing left
 without samples was not rebuilt, so storing it would delete its trials and cells. A saved
-group with no sample yet is therefore stored by the rebuild its save starts, not by a follow. The rows may
+group with no sample yet is therefore stored by the rebuild its save starts, not by a follow.
+A row's errored attempts count on the task versions and runs any row of the board sampled, so the
+narrowed build adds what the rows it did not rebuild cover, read from those stored columns
+(`_unrebuilt`); without it a follow dropped every error that counted through another row's sample
+until the next rebuild. The other direction needs the full build: when a stored row has no
+coverage stored yet (stored before 2026-11-10), or the followed row's own coverage moved (its first
+complete round in a new run, or a new task version), or a Standard row that lost every sample is
+pruned with the coverage it held, rows the follow did not rebuild may gain or lose errors, so the
+follow marks the board (`data`) and asks for its rebuild, unless a rebuild stored the board since
+the follow read it. The rows may
 lag the scores, and a lost signal or failed pass is healed by the board's next rebuild; a
 new configuration is found by the same narrowed build, so nothing marks the board for it.
 

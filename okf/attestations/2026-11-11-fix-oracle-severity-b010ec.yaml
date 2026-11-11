@@ -1,0 +1,7 @@
+- note: "okf/architectures/code-review-plugin.md"
+  by: "claude/fix-oracle-severity"
+  at: "2026-11-11T01:48:01Z"
+  kind: reread
+  status: pass
+  method: "Re-read the LLM-judge copies and Oracle bullets against generator/generate.py (_severity, rubric_rows, oracle_lane, write_team_task, the known_issues.json writer) and generator/bundle.toml ([severity.High|Medium|Low]) after folding the oracle level into the rubric rows. The rest of the note was not re-read."
+  details: "Severity weight and oracle level now share one [severity] table and one fold in rubric_rows; known_issues.json omits level; the 0.925 ge-x632 baseline is marked as all-P1."

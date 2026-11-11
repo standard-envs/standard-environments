@@ -68,12 +68,19 @@ allowed_hosts = ["*.anthropic.com", "claude.ai", "*.claude.ai", "platform.claude
 judge_env = ["REWARDKIT_JUDGE", "REWARDKIT_MODEL", "AGY_MODEL_EFFORT", "AGY_AUTH_JSON", "AGY_AUTH_JSON_PATH", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "CODEX_AUTH_JSON", "CODEX_AUTH_JSON_B64", "OPENAI_API_KEY", "OPENROUTER_API_KEY", "GEMINI_API_KEY"]
 judge_timeout_sec = 600
 
-# Rubric weight per golden issue, by the review comment's severity; a severity missing here is an
-# error.
-[weights.severity]
-High = 2.0
-Medium = 1.0
-Low = 1.0
+# Per review-comment severity: the golden issue's rubric weight, and the level on the reviewers'
+# P0-P3 scale at which the oracle states it; a severity missing here is an error.
+[severity.High]
+weight = 2.0
+level = "P1"
+
+[severity.Medium]
+weight = 1.0
+level = "P2"
+
+[severity.Low]
+weight = 1.0
+level = "P3"
 
 # A second grader for the cases listed here, beside their recall task: a judge with file tools rates
 # the whole review on weighted 1-5 scales, written as <slug><suffix>. Its workspace holds the
