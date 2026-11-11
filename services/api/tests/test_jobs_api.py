@@ -5494,7 +5494,7 @@ async def test_regrading_an_openrouter_key_run_moves_its_judge_to_the_gateway(
         json={
             "provider": "openrouter",
             "kind": "api_key",
-            "label": "router judge",
+            "label": "router_judge",
             "secret": "sk-or-v1-router-shaped-A9x_Kd3Qw8Ex2mQw8Ex2mQw8Ex2m",
         },
         headers=as_user("dev-contributor"),

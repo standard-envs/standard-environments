@@ -87,7 +87,7 @@ async def test_judges_and_roster_serve_the_same_codex_catalog(
         users,
         provider="openai",
         kind="oauth_subscription",
-        label="codex subscription",
+        label="codex_subscription",
         secret=json.dumps(
             {
                 "tokens": {
@@ -140,7 +140,7 @@ async def test_claude_oauth_judge_serves_the_live_cli_catalog(
         users,
         provider="anthropic",
         kind="oauth_subscription",
-        label="claude subscription",
+        label="claude_subscription",
         secret="sk-ant-oat01-" + "A9x_Kd3" * 8,
     )
     await seed_cli_listing(
@@ -181,7 +181,7 @@ async def test_a_selected_judge_subscription_lists_past_a_refused_sibling_key(
         users,
         provider="anthropic",
         kind="api_key",
-        label="organization key",
+        label="organization_key",
         secret="sk-ant-api03-" + "K1mZ7pLx" * 8,
     )
     subscription = await _register(
@@ -189,7 +189,7 @@ async def test_a_selected_judge_subscription_lists_past_a_refused_sibling_key(
         users,
         provider="anthropic",
         kind="oauth_subscription",
-        label="claude subscription",
+        label="claude_subscription",
         secret="sk-ant-oat01-" + "A9x_Kd3" * 8,
     )
     await record_listing(
