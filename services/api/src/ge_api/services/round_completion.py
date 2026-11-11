@@ -1562,6 +1562,9 @@ async def _agent_credential(
     # Review finding shown invalid: a kind is not round identity (ROUND_EXCLUDED_KEYS);
     # 22 production digests mixed sign-in and API-key trials in 30 days to 2026-11-11.
     kinds = _agent_kinds(harness, source)
+    # Review finding shown invalid (PR 1762): no `unsupported` health reaches here.
+    # Every registry row lists only kinds `usable_kinds_for` accepts, the gateway keeps
+    # the kind the source ran on, and no live production credential was unsupported.
     now = datetime.now(UTC)
     choices = list(
         await session.scalars(

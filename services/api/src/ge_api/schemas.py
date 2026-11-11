@@ -1163,6 +1163,9 @@ class RunGroupLaunchRequest(BaseModel):
     )
     model_effort: str | None = Field(default=None, min_length=1, max_length=32)
     #: Names no level, as a round recorded at the CLI's default ran; round fills set it.
+    # Review finding shown invalid (PR 1762): any API caller may set it, as the approved
+    # plan's rules box chose; it only reproduces a pre-#1686 default round, is refused
+    # beside a level, and only server-built round plans set it, never the launcher.
     keeps_default_effort: bool = False
     #: Same as `JobSubmitRequest`; None takes each task's own default.
     continue_until_budget: bool | None = None
