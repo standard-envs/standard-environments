@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -13,7 +13,7 @@ function response(payload: unknown, status = 200): Response {
   return { ok: status >= 200 && status < 300, status, json: async () => payload } as Response;
 }
 
-/** Renders the switch in a fresh query client with retries off. */
+/** Renders the switch in a fresh query client with retries off, and returns the client. */
 function mount() {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -23,6 +23,7 @@ function mount() {
       <GatewayCallRecords />
     </QueryClientProvider>,
   );
+  return queryClient;
 }
 
 beforeEach(() => {
@@ -52,6 +53,35 @@ describe("GatewayCallRecords", () => {
     const init = fetchMock.mock.calls[1][1] as RequestInit;
     expect(init.method).toBe("PUT");
     expect(JSON.parse(init.body as string)).toEqual({ record: false });
+    expect(screen.getByRole("button", { name: "Start recording" })).toBeInTheDocument();
+  });
+
+  it("keeps the saved state when an older read lands after the save", async () => {
+    let releaseOldRead: (value: Response) => void = () => {};
+    const oldRead = new Promise<Response>((resolve) => {
+      releaseOldRead = resolve;
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValueOnce(response({ record: true }))
+        .mockReturnValueOnce(oldRead)
+        .mockResolvedValueOnce(response({ record: false })),
+    );
+    const user = userEvent.setup();
+    const queryClient = mount();
+    expect(await screen.findByRole("status")).toHaveTextContent("Recording your gateway calls");
+
+    void queryClient.invalidateQueries();
+    await user.click(screen.getByRole("button", { name: "Stop recording" }));
+    expect(await screen.findByText("Not recording your gateway calls")).toBeInTheDocument();
+    releaseOldRead(response({ record: true }));
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    expect(queryClient.getQueryData(["record-gateway-calls", "dev-contributor"])).toBe(false);
+    expect(screen.getByRole("status")).toHaveTextContent("Not recording your gateway calls");
     expect(screen.getByRole("button", { name: "Start recording" })).toBeInTheDocument();
   });
 

@@ -248,11 +248,12 @@ def object_metadata(record: dict) -> dict[str, str]:
 
 
 def encode(record: dict, provider_key: object) -> bytes:
-    """The record as gzipped JSON, the provider key's value cut wherever it shows."""
+    """The record as JSON, the provider key's value cut wherever it shows; taken on the
+    loop, as the record still shares LiteLLM's objects."""
     text = json.dumps(record, default=str, separators=(",", ":"))
     if isinstance(provider_key, str) and len(provider_key) >= 8:
         text = text.replace(provider_key, "<redacted>")
-    return gzip.compress(text.encode())
+    return text.encode()
 
 
 def record_switch_credential_name(user_id: str) -> str:
@@ -263,9 +264,15 @@ def record_switch_credential_name(user_id: str) -> str:
 
 async def recording_on(user_id: str) -> bool:
     """Whether *user_id* keeps records, read from LiteLLM's database on every call as
-    saved keys are, so a Settings change counts from the next call."""
+    saved keys are, so a change counts once the worker has written it."""
     held = await read_saved_key(record_switch_credential_name(user_id))
     return held is None or held[0].get(RECORD_SWITCH) != RECORD_SWITCH_OFF
+
+
+def _store(bucket: str, name: str, text: bytes, metadata: dict[str, str]) -> None:
+    """Gzip and upload in a worker thread: gzip took ~16 ms of a 1 MB record's
+    ~19 ms loop stall (measured 2026-11-10), JSON ~1 ms."""
+    _upload(bucket, name, gzip.compress(text), metadata)
 
 
 def _upload(bucket: str, name: str, data: bytes, metadata: dict[str, str]) -> None:
@@ -293,9 +300,9 @@ async def keep(record: dict, provider_key: object) -> None:
     try:
         if not await recording_on(record["owner"]["user_id"]):
             return
-        data = encode(record, provider_key)
+        text = encode(record, provider_key)
         await asyncio.to_thread(
-            _upload, bucket, object_name(record), data, object_metadata(record)
+            _store, bucket, object_name(record), text, object_metadata(record)
         )
     except Exception as exc:  # noqa: BLE001 - a lost record must never fail the call
         logger.warning(

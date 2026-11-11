@@ -64,6 +64,10 @@ export function useSaveRecordGatewayCalls(userId: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (record: boolean) => saveRecordGatewayCalls(record),
-    onSuccess: (record) => queryClient.setQueryData(apiKeyKeys.recordCalls(userId), record),
+    // A read still running may predate the save; cancelled, it cannot land over it.
+    onSuccess: async (record) => {
+      await queryClient.cancelQueries({ queryKey: apiKeyKeys.recordCalls(userId) });
+      queryClient.setQueryData(apiKeyKeys.recordCalls(userId), record);
+    },
   });
 }

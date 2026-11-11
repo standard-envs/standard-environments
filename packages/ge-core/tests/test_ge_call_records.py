@@ -8,7 +8,9 @@ import gzip
 import importlib.util
 import json
 import sys
+import threading
 from pathlib import Path
+from types import SimpleNamespace
 from uuid import UUID
 
 import httpx
@@ -508,6 +510,28 @@ async def test_the_failure_hook_returns_before_the_write(bucket, monkeypatch) ->
     assert not written.is_set()
     release.set()
     await asyncio.wait_for(written.wait(), 1)
+
+
+def test_compression_runs_off_the_event_loop(bucket, monkeypatch) -> None:
+    """Gzipping a large record took ~16 ms; on the loop it stalls every other call."""
+    module, store = bucket
+    threads: list[int] = []
+
+    def compress(data: bytes) -> bytes:
+        """The real gzip, noting which thread ran it."""
+        threads.append(threading.get_ident())
+        return gzip.compress(data)
+
+    monkeypatch.setattr(module, "gzip", SimpleNamespace(compress=compress))
+
+    asyncio.run(
+        module.proxy_handler_instance.async_log_success_event(
+            _kwargs("anthropic-messages"), None, None, None
+        )
+    )
+
+    assert store.record()["status"] == "success"
+    assert threads and threading.get_ident() not in threads
 
 
 def test_a_failed_upload_is_logged_not_raised(bucket, monkeypatch, caplog) -> None:
