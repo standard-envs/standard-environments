@@ -1,0 +1,7 @@
+- note: "okf/architectures/alert-triage.md"
+  by: "claude/alert-triage-validation-shape"
+  at: "2026-11-11T00:43:54Z"
+  kind: reread
+  status: pass
+  method: "Re-read the executor role bullet against execute/validation.py and execute/prompt.py after the list-shape fix; nothing else in the note was re-read."
+  details: "Validation reads list-shaped reasons and plan; the prompt asks for strings."

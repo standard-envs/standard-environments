@@ -145,6 +145,20 @@ def test_l5_goes_to_the_executor_and_ends_in_a_pull_request_to_approve(world, se
     assert len(seen.host.opened) == 1
 
 
+def test_a_verdict_written_with_lists_still_reaches_a_pull_request(world, seen):
+    """Every executor run on 2026-11-10 wrote `reasons` and `plan` as JSON lists; that is a verdict."""
+    verdict = {
+        "verdict": "amend",
+        "reasons": ["The plan's target code exists as described.", "The gate is time-bounded."],
+        "plan": ["batch_events.py: add a batch_pulled flag", "main.py: set it on the batch route"],
+    }
+    triage = good_triage(world, level="L5", signals=["secret or token named"])
+    executor = world.report("executor", {**actor_files(world), "validation.json": json.dumps(verdict)})
+    run_after(world, world.outcome(triage=triage, executor=executor))
+    assert seen.labels == [("m-1", "triage/pr")]
+    assert "The gate is time-bounded." in seen.host.opened[0]["body"]
+
+
 def test_the_executor_rejecting_the_plan_ends_as_no_change_with_its_reasons(world, seen):
     """A rejected plan is the executor deciding nothing is warranted, so it needs no one."""
     triage = good_triage(world, level="L3", signals=["major jump"])
