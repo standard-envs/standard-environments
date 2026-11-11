@@ -2,7 +2,7 @@
 routed (LiteLLM) judge's `REWARDKIT_JUDGE_EFFORT` (harbor-patches #84; job_env_sql.py).
 
 Revision ID: 9b4e7f2a1c63
-Revises: 3b8e5d1f9a27
+Revises: 7e2c9b41d5a3
 """
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ from collections.abc import Sequence
 from alembic import op
 
 revision: str = "9b4e7f2a1c63"
-down_revision: str | None = "3b8e5d1f9a27"
+down_revision: str | None = "7e2c9b41d5a3"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
