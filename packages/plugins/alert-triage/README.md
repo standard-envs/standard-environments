@@ -75,6 +75,17 @@ unlisted sender, by design. Replay a real alert through the same front doors ins
   `messages.insert`. The copy keeps Google's original DMARC result and gets a new message id, so
   the intake treats it as a new arrival. The script used on 2026-11-11 is in the logbook below.
 
+Either way, the intake still applies "One issue, one run" (OKF note) to the alert's issue, so
+not every alert can be replayed (`intake/record.py`, `no_run_reason`). A copy starts no run
+while a run of the issue is in progress or its pull request is open, within a day of the issue's
+last run ending, or, for a sender whose merged fix counts as handled (Aikido), once a pull
+request merged or a run ended no-action on proof. Otherwise, after that day, it starts a run:
+pick an issue whose last run failed, recorded no outcome, ended "Needs you", or ended no-action
+because the actor changed nothing. Confirm a run started: a new opening message in
+`#alert-triage`, and a new row in
+`analysis_events` whose `verdict->>'gmail_message_id'` is the copy's id. A copy that only gets
+the no-action label started nothing.
+
 ## Where it stands (2026-11-11)
 
 | Path | Proven on the released code |
@@ -118,7 +129,10 @@ What went wrong along the way, and what fixed it:
 - **GitHub briefly answered "Repository not found"** to a freshly minted token. `step/git.py`
   retries that answer twice (#1696).
 
-The full step-by-step record, commands included, is in the logbooks:
+The full step-by-step record, commands included, is in the logbooks. These and the plans below
+are the owner's private notes: the Claude docs need the owner's sharing, and `.notes/` is a
+separate private repository linked into the owner's checkout, absent from a fresh clone. The OKF
+note is the maintained reference everyone can read.
 
 - Plugin build: https://claude.ai/artifact/FCHBv9N9adKU4ZJDwiXPtN
 - Mail sources and the verdict fix, steps 1–13: https://claude.ai/artifact/CZ6b6q3NALcVcM5auvjAe4
