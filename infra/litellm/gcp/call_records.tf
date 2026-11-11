@@ -36,7 +36,7 @@ resource "google_pubsub_subscription" "call_records" {
   }
 }
 
-# Google's Cloud Storage notification docs: the project's Cloud Storage service agent publishes.
+# Per Google's Cloud Storage notification docs, the project's Cloud Storage service agent publishes.
 resource "google_pubsub_topic_iam_member" "gcs_publishes_call_records" {
   topic  = google_pubsub_topic.call_records.name
   role   = "roles/pubsub.publisher"

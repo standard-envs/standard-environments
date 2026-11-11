@@ -21,13 +21,18 @@
     {"id": "settings-api-keys-call-models-url-model-code", "type": "codeBlock", "props": {"language": "bash"}, "content": [{"type": "text", "text": "export ANTHROPIC_BASE_URL=https://gateway.standardenvs.com/k/<saved key name>/claude-opus-5-5/high", "styles": {}}], "children": []},
     {"id": "settings-api-keys-your-keys", "type": "heading", "props": {"level": 2}, "content": [{"type": "text", "text": "Your keys", "styles": {}}], "children": []},
     {"id": "settings-api-keys-your-keys-p", "type": "paragraph", "props": {}, "content": [{"type": "text", "text": "Lists each active key's prefix, creation date, last use and expiry. ", "styles": {}}, {"type": "text", "text": "Revoke", "styles": {"bold": true}}, {"type": "text", "text": " invalidates a key immediately.", "styles": {}}], "children": []},
-    {"id": "settings-api-keys-your-keys-note", "type": "quote", "props": {"backgroundColor": "blue"}, "content": [{"type": "text", "text": "An API key can't create or revoke keys. Those actions need a browser session, so a leaked key can't mint more.", "styles": {}}], "children": []}
+    {"id": "settings-api-keys-your-keys-note", "type": "quote", "props": {"backgroundColor": "blue"}, "content": [{"type": "text", "text": "An API key can't create or revoke keys. Those actions need a browser session, so a leaked key can't mint more.", "styles": {}}], "children": []},
+    {"id": "settings-api-keys-call-records", "type": "heading", "props": {"level": 2}, "content": [{"type": "text", "text": "Call records", "styles": {}}], "children": []},
+    {"id": "settings-api-keys-call-records-p", "type": "paragraph", "props": {}, "content": [{"type": "text", "text": "Each model call your keys make through the gateway, from an SE key or from a job, is kept as one private record: the request as your client sent it (system prompt and tools included), the response, tokens, cost, timings and status. Records are grouped by the session your client names (Claude Code's session id, Codex's ", "styles": {}}, {"type": "text", "text": "session-id", "styles": {"code": true}}, {"type": "text", "text": " or ", "styles": {}}, {"type": "text", "text": "thread-id", "styles": {"code": true}}, {"type": "text", "text": "), else by the trial or job. No page shows records yet.", "styles": {}}], "children": []},
+    {"id": "settings-api-keys-call-records-switch", "type": "paragraph", "props": {}, "content": [{"type": "text", "text": "Stop recording", "styles": {"bold": true}}, {"type": "text", "text": " turns it off from the next call and ", "styles": {}}, {"type": "text", "text": "Start recording", "styles": {"bold": true}}, {"type": "text", "text": " turns it back on; records already kept stay. A request's ", "styles": {}}, {"type": "text", "text": "no-log", "styles": {"code": true}}, {"type": "text", "text": " field does not skip its record; only this switch does.", "styles": {}}], "children": []},
+    {"id": "settings-api-keys-call-records-note", "type": "quote", "props": {"backgroundColor": "blue"}, "content": [{"type": "text", "text": "Your provider API keys and your SE key are never written into a record. A stream your client stops reading part-way is recorded as ", "styles": {}}, {"type": "text", "text": "client_disconnected", "styles": {"code": true}}, {"type": "text", "text": ", with what arrived before it stopped.", "styles": {}}], "children": []}
   ],
   "targets": [
     {"key": "settings-api-keys", "block_id": null},
     {"key": "settings-api-keys-create", "block_id": "settings-api-keys-create-a-key"},
     {"key": "settings-api-keys-cli", "block_id": "settings-api-keys-use-it-with-the-cli"},
-    {"key": "settings-api-keys-revoke", "block_id": "settings-api-keys-your-keys"}
+    {"key": "settings-api-keys-revoke", "block_id": "settings-api-keys-your-keys"},
+    {"key": "settings-api-keys-call-records", "block_id": "settings-api-keys-call-records"}
   ],
   "source_refs": ["okf/adrs/adr-0013-self-service-api-keys.md", "okf/architectures/platform-gateway.md"]
 }

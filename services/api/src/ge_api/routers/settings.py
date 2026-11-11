@@ -72,6 +72,7 @@ from ge_api.schemas import (
     CredentialModelsRefreshRead,
     CredentialOptionRead,
     CredentialUsageRead,
+    GatewayCallsSetting,
     PluginOwnPickWrite,
     PluginPickWrite,
     PluginRoleRead,
@@ -1041,6 +1042,46 @@ def _own_profile(row: User | None) -> ProfileRead:
             status_code=status.HTTP_404_NOT_FOUND, detail="this account has no profile"
         )
     return ProfileRead.model_validate(row)
+
+
+@router.get(
+    "/gateway-calls",
+    response_model=GatewayCallsSetting,
+    summary="Whether your gateway calls are kept as records",
+)
+async def read_gateway_calls(
+    principal: CurrentUser, session: DbSession
+) -> GatewayCallsSetting:
+    """The caller's own switch; on for anyone who never changed it."""
+    record = await session.scalar(
+        sa.select(User.record_gateway_calls).where(User.user_id == principal.user_id)
+    )
+    return GatewayCallsSetting(record=record is not False)
+
+
+@router.put(
+    "/gateway-calls",
+    response_model=GatewayCallsSetting,
+    summary="Keep, or stop keeping, a record of your gateway calls",
+    responses={404: {"description": "The caller has no account row"}},
+)
+async def write_gateway_calls(
+    principal: CurrentUser, session: DbSession, body: GatewayCallsSetting
+) -> GatewayCallsSetting:
+    """The row's trigger asks the worker to carry a change to the gateway in this
+    commit; records already kept stay either way."""
+    saved = await session.scalar(
+        sa.update(User)
+        .where(User.user_id == principal.user_id)
+        .values(record_gateway_calls=body.record)
+        .returning(User.user_id)
+    )
+    if saved is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="this account has no profile"
+        )
+    await session.commit()
+    return body
 
 
 @router.get(

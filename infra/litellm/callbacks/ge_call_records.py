@@ -17,7 +17,8 @@ logger = logging.getLogger(__name__)
 
 BUCKET_ENV = "GE_CALL_RECORDS_BUCKET"
 RECORD_SCHEMA = "ge.gateway_call.v1"
-#: The switch credential's one value; LiteLLM refuses a credential with none (probe).
+#: The switch credential's one value; LiteLLM refuses a credential with none
+#: (probe 2026-11-10).
 RECORD_SWITCH = "ge_record_calls"
 #: Pinned to `ge_core.models.saved_key_routes` by a test; this module has no ge-core.
 SAVED_KEY_ENTRY_PREFIX = "ge-sk-"
@@ -254,7 +255,8 @@ def _upload(bucket: str, name: str, data: bytes, metadata: dict[str, str]) -> No
     """Create the object; a name already taken is left as it is."""
     global _storage
     if _storage is None:
-        # In the LiteLLM image (probe 2026-11-10); GE's own venv need not have it.
+        # google.cloud.storage is in the LiteLLM image (probe 2026-11-10); GE's own
+        # venv need not have it.
         _storage = importlib.import_module("google.cloud.storage").Client()
     blob = _storage.bucket(bucket).blob(name)
     blob.metadata = metadata

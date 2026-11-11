@@ -95,6 +95,10 @@ class _Gateway:
         """Note the credential was blanked."""
         await self._say("retire", name)
 
+    async def set_record_switch(self, user_id: str, *, on: bool) -> None:
+        """Note the person's call-record switch as written."""
+        await self._say("record_switch", user_id, on)
+
     async def mint_se_key(
         self, *, prefix: str, bearer: str, user_id: str, days: int | None
     ) -> None:
@@ -1019,3 +1023,59 @@ async def test_a_blank_name_takes_the_providers_and_is_numbered(client, users, g
 
     assert first.json()["label"] == "anthropic"
     assert second.json()["label"] == "anthropic_2"
+
+
+RECORDING = "/settings/gateway-calls"
+
+
+async def test_turning_recording_off_and_on_reaches_the_gateway(
+    client, session, users, gateway, api_app
+):
+    """Each change asks once in its own commit; the worker writes the switch the
+    record callback reads on the next call."""
+    response = await client.get(RECORDING, headers=as_user(OWNER))
+    assert response.json() == {"record": True}
+
+    response = await client.put(
+        RECORDING, json={"record": False}, headers=as_user(OWNER)
+    )
+    assert response.status_code == 200, response.text
+    assert await _asks(session) == [("record_switch", OWNER)]
+    assert await _drain(session, gateway, api_app) == (True, False)
+    await client.put(RECORDING, json={"record": True}, headers=as_user(OWNER))
+    await _drain(session, gateway, api_app)
+
+    assert gateway.named("record_switch") == [
+        ("record_switch", OWNER, False),
+        ("record_switch", OWNER, True),
+    ]
+    assert await _asks(session) == []
+    response = await client.get(RECORDING, headers=as_user(OWNER))
+    assert response.json() == {"record": True}
+
+
+async def test_saving_the_switch_unchanged_asks_nothing(
+    client, session, users, gateway
+):
+    """Only a change reaches the gateway."""
+    response = await client.put(
+        RECORDING, json={"record": True}, headers=as_user(OWNER)
+    )
+
+    assert response.status_code == 200, response.text
+    assert await _asks(session) == []
+
+
+async def test_a_switch_the_gateway_could_not_take_waits_for_the_retry(
+    client, session, users, gateway, api_app
+):
+    """An unreachable gateway keeps the ask, so the change is never lost."""
+    await client.put(RECORDING, json={"record": False}, headers=as_user(OWNER))
+    gateway.failing.add("record_switch")
+
+    assert await _drain(session, gateway, api_app) == (True, True)
+    assert await _asks(session) == [("record_switch", OWNER)]
+
+    gateway.failing.clear()
+    await _drain(session, gateway, api_app)
+    assert gateway.named("record_switch") == [("record_switch", OWNER, False)]

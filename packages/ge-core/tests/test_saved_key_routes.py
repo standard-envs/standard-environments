@@ -19,10 +19,12 @@ from ge_core.models.credential import CredentialProvider
 from ge_core.models.model_providers import own_key_gateway_providers
 from ge_core.models.provider_upstreams import provider_upstream
 from ge_core.models.saved_key_routes import (
+    RECORD_SWITCH_FIELD,
     REVOKED_CREDENTIAL_VALUE,
     SAVED_KEY_CREDENTIAL_PREFIX,
     SAVED_KEY_ENTRY_PREFIX,
     SAVED_KEY_NAME_PATTERN,
+    record_switch_credential_name,
     saved_key_credential_name,
     saved_key_name,
     saved_key_providers,
@@ -221,6 +223,35 @@ async def test_retiring_blanks_the_credential_and_never_deletes_it(
         ("PATCH", f"/credentials/{CREDENTIAL_NAME}")
     ]
     assert seen[0][2]["credential_values"] == {"api_key": REVOKED_CREDENTIAL_VALUE}
+
+
+@pytest.mark.parametrize(("on", "value"), [(False, "off"), (True, "on")])
+async def test_the_record_switch_is_one_valued_credential_per_person(
+    tmp_path: Path, on: bool, value: str
+) -> None:
+    """LiteLLM 1.100.4 refuses a credential with no values (probe 2026-11-10), so the
+    switch is its one value, under the name the record callback reads."""
+    seen: list[tuple[str, str, dict]] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        """Answer as LiteLLM does before the person's switch exists."""
+        method, _, _ = _record(seen, request)
+        if method == "PATCH":
+            return httpx.Response(
+                404, json={"error": {"message": "Credential not found in DB."}}
+            )
+        return httpx.Response(200, json={"success": True})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        await _lifecycle(http, tmp_path).set_record_switch("user-7", on=on)
+
+    name = record_switch_credential_name("user-7")
+    assert [(method, path) for method, path, _ in seen] == [
+        ("PATCH", f"/credentials/{name}"),
+        ("POST", "/credentials"),
+    ]
+    assert seen[1][2]["credential_values"] == {RECORD_SWITCH_FIELD: value}
+    assert name.startswith("ge-rec-") and "user-7" not in name
 
 
 @pytest.mark.parametrize(("days", "duration"), [(90, {"duration": "90d"}), (None, {})])

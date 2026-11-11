@@ -16,6 +16,7 @@ import pytest
 
 from ge_core.adapters.litellm_proxy import LiteLlmProxyClient, VirtualKeyRequest
 from ge_core.models.saved_key_routes import (
+    RECORD_SWITCH_FIELD,
     RECORD_SWITCH_OFF,
     SAVED_KEY_ENTRY_PREFIX,
     record_switch_credential_name,
@@ -188,7 +189,8 @@ def test_every_route_builds_a_record_from_what_litellm_passes(
 
 
 def test_a_dropped_stream_is_not_recorded_as_a_finished_reply() -> None:
-    """LiteLLM logs it as success with finish_reason stop; the 499 it also sets wins."""
+    """LiteLLM logs it as success with finish_reason stop; the 499 it also sets makes
+    it client_disconnected."""
     record = _module().build_record(_kwargs("anthropic-stream-client-disconnected"))
 
     assert record["status"] == "client_disconnected"
@@ -405,6 +407,7 @@ def test_the_switch_credential_name_matches_the_registry() -> None:
         record_switch_credential_name("live-check")
     )
     assert module.RECORD_SWITCH_OFF == RECORD_SWITCH_OFF
+    assert module.RECORD_SWITCH == RECORD_SWITCH_FIELD
 
 
 def test_no_bucket_configured_writes_nothing(

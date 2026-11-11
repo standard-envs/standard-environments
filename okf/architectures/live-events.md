@@ -414,7 +414,8 @@ which emits no notice.
 The gateway-sync consumer (`se_key_access.run_gateway_sync`, control workers with a
 gateway) registers `queue:gateway-sync` on the same channel. Triggers append a
 `gateway_sync_asks` row in each commit that changes what LiteLLM must hold for a saved
-key or an SE key, and the row's insert sends the notice. A pass settles each asked
+key, an SE key or a person's call-record switch (`record_switch`, 2026-11-10), and the
+row's insert sends the notice. A pass settles each asked
 subject once and deletes only the asks it read, so one committed meanwhile wakes the
 next pass; an empty table waits for a notice, reconnect or shutdown, and a failed
 subject keeps its asks and backs off from 1 s to 30 s. There is no timer otherwise.

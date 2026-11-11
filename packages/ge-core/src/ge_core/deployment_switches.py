@@ -196,6 +196,14 @@ DEPLOYMENT_SWITCHES: tuple[DeploymentSwitch, ...] = (
     ),
     DeploymentSwitch(
         "worker",
+        "gateway_calls_subscription",
+        "indexing gateway call records from the call-records bucket's object writes",
+        SwitchIntent.PROD_ONLY,
+        reason="a laptop pulling production's subscription would take its "
+        "messages; unset, records stay in GCS unindexed",
+    ),
+    DeploymentSwitch(
+        "worker",
         "plugin_trigger_project",
         "starting plugin runs from their triggers' Pub/Sub messages",
         SwitchIntent.PROD_ONLY,

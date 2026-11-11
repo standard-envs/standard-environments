@@ -45,10 +45,11 @@ SE_KEY_NAMESPACE = "ge-se-"
 SAVED_KEY_CREDENTIAL_PREFIX = "ge-sk-cred-"
 #: Starts the one catch-all entry per provider an SE key call is served by.
 SAVED_KEY_ENTRY_PREFIX = "ge-sk-"
-#: Starts the one credential per person holding their call-record switch; LiteLLM's
-#: record callback keeps a pinned copy. A person with no such credential records.
+#: Name prefix of each person's call-record switch credential; LiteLLM's record
+#: callback keeps a pinned copy. A person with no such credential is recorded.
 RECORD_SWITCH_CREDENTIAL_PREFIX = "ge-rec-"
-#: The switch credential's `ge_record_calls` value when recording is off.
+#: The switch credential's one value, and what it holds when recording is off.
+RECORD_SWITCH_FIELD = "ge_record_calls"
 RECORD_SWITCH_OFF = "off"
 
 #: What a saved key's name may hold, because the name is the `/k/<name>` URL part.

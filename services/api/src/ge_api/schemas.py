@@ -2067,6 +2067,13 @@ class ApiKeyCreate(BaseModel):
     expires_in_days: int = Field(default=90, ge=1, le=365)
 
 
+class GatewayCallsSetting(BaseModel):
+    """Settings' "Keep a record of my gateway calls": on, each call through the
+    gateway is kept from the next call on; off, none is."""
+
+    record: bool
+
+
 class ApiKeyRead(ORMModel):
     """One key as Settings lists it: never its secret or hash."""
 

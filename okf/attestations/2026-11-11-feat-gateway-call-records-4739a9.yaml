@@ -1,0 +1,147 @@
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/gateway-call-records"
+  at: "2026-11-11T03:12:00Z"
+  kind: reread
+  status: pass
+  method: "Read the new section against infra/litellm/callbacks/ge_call_records.py, infra/litellm/config.yaml, infra/litellm/gcp/call_records.tf and main.tf, services/gateway-runtime main.py's _FORWARDED_REQUEST_HEADERS, routers/settings.py's /gateway-calls routes, se_key_access.settle_record_switch, migration 20261110_gateway_call_records.py and batch_events.GATEWAY_CALL_EVENTS at this branch's head; probe claims are the 2026-11-10 records in the logbook. The rest of the note was not re-read."
+  details: "Call records (2026-11-10): new section on the call-record callback, record shape, object naming, the Settings switch and its LiteLLM credential, the bucket and its index, the front door's session headers, and the rules it sets for users; sources add ge_call_records.py, call_records.tf and se_key_access.py."
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "claude/gateway-call-records"
+  at: "2026-11-11T03:12:01Z"
+  kind: reread
+  status: pass
+  method: "Read that paragraph against infra/litellm/gcp/main.tf (google_secret_manager_secret_version.call_records, the /callbacks volume items, the GE_CALL_RECORDS_BUCKET env) and ge_call_records.keep's empty-bucket return. The rest of the runbook was not re-read."
+  details: "Callbacks secret paragraph: ge_call_records.py is a second version mounted beside ge_callbacks.py, and the service gets GE_CALL_RECORDS_BUCKET."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/gateway-call-records"
+  at: "2026-11-11T03:12:02Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentence against batch_events.call_record_notice, store_call_records, GATEWAY_CALL_EVENTS and EventConsumer's store-before-ack order; test_batch_events covers the route. The rest of the runbook was not re-read."
+  details: "The event-consumer paragraph adds the call-record route."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/gateway-call-records"
+  at: "2026-11-11T03:12:03Z"
+  kind: reread
+  status: pass
+  method: "Read the new paragraph against deployment_switches.py's gateway_calls_subscription row, infra/main-vm/env.example and infra/litellm/gcp/outputs.tf's call_records_subscriptions. The rest of the runbook was not re-read."
+  details: "Provider events: GE_WORKER_GATEWAY_CALLS_SUBSCRIPTION is a fifth prod-only row, applied after infra/litellm/gcp, with the env-secret step."
+- note: "okf/architectures/live-events.md"
+  by: "claude/gateway-call-records"
+  at: "2026-11-11T03:12:04Z"
+  kind: reread
+  status: pass
+  method: "Read that paragraph against migration 20261110_gateway_call_records.py's trigger and kind check and se_key_access's drain branch. Searched the rest for batch_events, RELAY_EVENTS and event consumer: the call-record route sends no wake or notice, so nothing else this note describes changes. Not re-read otherwise."
+  details: "The gateway-sync consumer paragraph names the third ask kind, record_switch."
+- note: "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md"
+  by: "claude/gateway-call-records"
+  at: "2026-11-11T03:12:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because this PR touches a file it lists (users table and trigger, gateway_call_records table, /settings/gateway-calls, GatewayCallsSetting, worker gateway_calls_subscription, the gateway Terraform and callbacks, the front door header allowlist, the settings-api-keys guide and its docs target). Searched the body for callback, no-log, gateway_sync, record_gateway, call record, gateway-calls, session-id, traceparent, header allowlist, subscription, deactivation, settings-api-keys and DOCS_TARGETS; every hit is another sense (Claude subscriptions, OAuth callbacks, live stream subscriptions) or unchanged. No passage was re-read against the change."
+  details: "Gateway call records (2026-11-10): this note's text is unchanged."
+- note: "okf/runbooks/relay-operations.md"
+  by: "claude/gateway-call-records"
+  at: "2026-11-11T03:12:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because this PR touches a file it lists (users table and trigger, gateway_call_records table, /settings/gateway-calls, GatewayCallsSetting, worker gateway_calls_subscription, the gateway Terraform and callbacks, the front door header allowlist, the settings-api-keys guide and its docs target). Searched the body for callback, no-log, gateway_sync, record_gateway, call record, gateway-calls, session-id, traceparent, header allowlist, subscription, deactivation, settings-api-keys and DOCS_TARGETS; every hit is another sense (Claude subscriptions, OAuth callbacks, live stream subscriptions) or unchanged. No passage was re-read against the change."
+  details: "Gateway call records (2026-11-10): this note's text is unchanged."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "claude/gateway-call-records"
+  at: "2026-11-11T03:12:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because this PR touches a file it lists (users table and trigger, gateway_call_records table, /settings/gateway-calls, GatewayCallsSetting, worker gateway_calls_subscription, the gateway Terraform and callbacks, the front door header allowlist, the settings-api-keys guide and its docs target). Searched the body for callback, no-log, gateway_sync, record_gateway, call record, gateway-calls, session-id, traceparent, header allowlist, subscription, deactivation, settings-api-keys and DOCS_TARGETS; every hit is another sense (Claude subscriptions, OAuth callbacks, live stream subscriptions) or unchanged. No passage was re-read against the change."
+  details: "Gateway call records (2026-11-10): this note's text is unchanged."
+- note: "okf/research/litellm-runtime-route-inventory.md"
+  by: "claude/gateway-call-records"
+  at: "2026-11-11T03:12:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because this PR touches a file it lists (users table and trigger, gateway_call_records table, /settings/gateway-calls, GatewayCallsSetting, worker gateway_calls_subscription, the gateway Terraform and callbacks, the front door header allowlist, the settings-api-keys guide and its docs target). Searched the body for callback, no-log, gateway_sync, record_gateway, call record, gateway-calls, session-id, traceparent, header allowlist, subscription, deactivation, settings-api-keys and DOCS_TARGETS; every hit is another sense (Claude subscriptions, OAuth callbacks, live stream subscriptions) or unchanged. No passage was re-read against the change."
+  details: "Gateway call records (2026-11-10): this note's text is unchanged."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/gateway-call-records"
+  at: "2026-11-11T03:12:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because this PR touches a file it lists (users table and trigger, gateway_call_records table, /settings/gateway-calls, GatewayCallsSetting, worker gateway_calls_subscription, the gateway Terraform and callbacks, the front door header allowlist, the settings-api-keys guide and its docs target). Searched the body for callback, no-log, gateway_sync, record_gateway, call record, gateway-calls, session-id, traceparent, header allowlist, subscription, deactivation, settings-api-keys and DOCS_TARGETS; every hit is another sense (Claude subscriptions, OAuth callbacks, live stream subscriptions) or unchanged. No passage was re-read against the change."
+  details: "Gateway call records (2026-11-10): this note's text is unchanged."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/gateway-call-records"
+  at: "2026-11-11T03:12:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because this PR touches a file it lists (users table and trigger, gateway_call_records table, /settings/gateway-calls, GatewayCallsSetting, worker gateway_calls_subscription, the gateway Terraform and callbacks, the front door header allowlist, the settings-api-keys guide and its docs target). Searched the body for callback, no-log, gateway_sync, record_gateway, call record, gateway-calls, session-id, traceparent, header allowlist, subscription, deactivation, settings-api-keys and DOCS_TARGETS; every hit is another sense (Claude subscriptions, OAuth callbacks, live stream subscriptions) or unchanged. No passage was re-read against the change."
+  details: "Gateway call records (2026-11-10): this note's text is unchanged."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/gateway-call-records"
+  at: "2026-11-11T03:12:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because this PR touches a file it lists (users table and trigger, gateway_call_records table, /settings/gateway-calls, GatewayCallsSetting, worker gateway_calls_subscription, the gateway Terraform and callbacks, the front door header allowlist, the settings-api-keys guide and its docs target). Searched the body for callback, no-log, gateway_sync, record_gateway, call record, gateway-calls, session-id, traceparent, header allowlist, subscription, deactivation, settings-api-keys and DOCS_TARGETS; every hit is another sense (Claude subscriptions, OAuth callbacks, live stream subscriptions) or unchanged. No passage was re-read against the change."
+  details: "Gateway call records (2026-11-10): this note's text is unchanged."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/gateway-call-records"
+  at: "2026-11-11T03:12:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because this PR touches a file it lists (users table and trigger, gateway_call_records table, /settings/gateway-calls, GatewayCallsSetting, worker gateway_calls_subscription, the gateway Terraform and callbacks, the front door header allowlist, the settings-api-keys guide and its docs target). Searched the body for callback, no-log, gateway_sync, record_gateway, call record, gateway-calls, session-id, traceparent, header allowlist, subscription, deactivation, settings-api-keys and DOCS_TARGETS; every hit is another sense (Claude subscriptions, OAuth callbacks, live stream subscriptions) or unchanged. No passage was re-read against the change."
+  details: "Gateway call records (2026-11-10): this note's text is unchanged."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "claude/gateway-call-records"
+  at: "2026-11-11T03:12:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because this PR touches a file it lists (users table and trigger, gateway_call_records table, /settings/gateway-calls, GatewayCallsSetting, worker gateway_calls_subscription, the gateway Terraform and callbacks, the front door header allowlist, the settings-api-keys guide and its docs target). Searched the body for callback, no-log, gateway_sync, record_gateway, call record, gateway-calls, session-id, traceparent, header allowlist, subscription, deactivation, settings-api-keys and DOCS_TARGETS; every hit is another sense (Claude subscriptions, OAuth callbacks, live stream subscriptions) or unchanged. No passage was re-read against the change."
+  details: "Gateway call records (2026-11-10): this note's text is unchanged."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/gateway-call-records"
+  at: "2026-11-11T03:12:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because this PR touches a file it lists (users table and trigger, gateway_call_records table, /settings/gateway-calls, GatewayCallsSetting, worker gateway_calls_subscription, the gateway Terraform and callbacks, the front door header allowlist, the settings-api-keys guide and its docs target). Searched the body for callback, no-log, gateway_sync, record_gateway, call record, gateway-calls, session-id, traceparent, header allowlist, subscription, deactivation, settings-api-keys and DOCS_TARGETS; every hit is another sense (Claude subscriptions, OAuth callbacks, live stream subscriptions) or unchanged. No passage was re-read against the change."
+  details: "Gateway call records (2026-11-10): this note's text is unchanged."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/gateway-call-records"
+  at: "2026-11-11T03:12:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because this PR touches a file it lists (users table and trigger, gateway_call_records table, /settings/gateway-calls, GatewayCallsSetting, worker gateway_calls_subscription, the gateway Terraform and callbacks, the front door header allowlist, the settings-api-keys guide and its docs target). Searched the body for callback, no-log, gateway_sync, record_gateway, call record, gateway-calls, session-id, traceparent, header allowlist, subscription, deactivation, settings-api-keys and DOCS_TARGETS; every hit is another sense (Claude subscriptions, OAuth callbacks, live stream subscriptions) or unchanged. No passage was re-read against the change."
+  details: "Gateway call records (2026-11-10): this note's text is unchanged."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/gateway-call-records"
+  at: "2026-11-11T03:12:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because this PR touches a file it lists (users table and trigger, gateway_call_records table, /settings/gateway-calls, GatewayCallsSetting, worker gateway_calls_subscription, the gateway Terraform and callbacks, the front door header allowlist, the settings-api-keys guide and its docs target). Searched the body for callback, no-log, gateway_sync, record_gateway, call record, gateway-calls, session-id, traceparent, header allowlist, subscription, deactivation, settings-api-keys and DOCS_TARGETS; every hit is another sense (Claude subscriptions, OAuth callbacks, live stream subscriptions) or unchanged. No passage was re-read against the change."
+  details: "Gateway call records (2026-11-10): this note's text is unchanged."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/gateway-call-records"
+  at: "2026-11-11T03:12:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because this PR touches a file it lists (users table and trigger, gateway_call_records table, /settings/gateway-calls, GatewayCallsSetting, worker gateway_calls_subscription, the gateway Terraform and callbacks, the front door header allowlist, the settings-api-keys guide and its docs target). Searched the body for callback, no-log, gateway_sync, record_gateway, call record, gateway-calls, session-id, traceparent, header allowlist, subscription, deactivation, settings-api-keys and DOCS_TARGETS; every hit is another sense (Claude subscriptions, OAuth callbacks, live stream subscriptions) or unchanged. No passage was re-read against the change."
+  details: "Gateway call records (2026-11-10): this note's text is unchanged."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/gateway-call-records"
+  at: "2026-11-11T03:12:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because this PR touches a file it lists (users table and trigger, gateway_call_records table, /settings/gateway-calls, GatewayCallsSetting, worker gateway_calls_subscription, the gateway Terraform and callbacks, the front door header allowlist, the settings-api-keys guide and its docs target). Searched the body for callback, no-log, gateway_sync, record_gateway, call record, gateway-calls, session-id, traceparent, header allowlist, subscription, deactivation, settings-api-keys and DOCS_TARGETS; every hit is another sense (Claude subscriptions, OAuth callbacks, live stream subscriptions) or unchanged. No passage was re-read against the change."
+  details: "Gateway call records (2026-11-10): this note's text is unchanged."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/gateway-call-records"
+  at: "2026-11-11T03:12:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because this PR touches a file it lists (users table and trigger, gateway_call_records table, /settings/gateway-calls, GatewayCallsSetting, worker gateway_calls_subscription, the gateway Terraform and callbacks, the front door header allowlist, the settings-api-keys guide and its docs target). Searched the body for callback, no-log, gateway_sync, record_gateway, call record, gateway-calls, session-id, traceparent, header allowlist, subscription, deactivation, settings-api-keys and DOCS_TARGETS; every hit is another sense (Claude subscriptions, OAuth callbacks, live stream subscriptions) or unchanged. No passage was re-read against the change."
+  details: "Gateway call records (2026-11-10): this note's text is unchanged."
+- note: "okf/architectures/docs-rendering.md"
+  by: "claude/gateway-call-records"
+  at: "2026-11-11T03:12:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because this PR touches a file it lists (users table and trigger, gateway_call_records table, /settings/gateway-calls, GatewayCallsSetting, worker gateway_calls_subscription, the gateway Terraform and callbacks, the front door header allowlist, the settings-api-keys guide and its docs target). Searched the body for callback, no-log, gateway_sync, record_gateway, call record, gateway-calls, session-id, traceparent, header allowlist, subscription, deactivation, settings-api-keys and DOCS_TARGETS; every hit is another sense (Claude subscriptions, OAuth callbacks, live stream subscriptions) or unchanged. No passage was re-read against the change."
+  details: "Gateway call records (2026-11-10): this note's text is unchanged."

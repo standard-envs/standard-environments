@@ -123,7 +123,7 @@ variable "sql_tier" {
   default = "db-f1-micro"
 }
 
-# One call-records pull subscription per name, the worker's `Settings.deployment`, as in
+# One call-records pull subscription per deployment name (the worker's `Settings.deployment`), as in
 # infra/gcpbatch's event_deployments. Production runs as `prod`.
 variable "event_deployments" {
   type    = set(string)

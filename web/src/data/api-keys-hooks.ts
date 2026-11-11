@@ -1,9 +1,18 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { type ApiKey, createApiKey, fetchApiKeys, revokeApiKey } from "./api-keys-client";
+import {
+  type ApiKey,
+  createApiKey,
+  fetchApiKeys,
+  fetchRecordGatewayCalls,
+  revokeApiKey,
+  saveRecordGatewayCalls,
+} from "./api-keys-client";
 
 export const apiKeyKeys = {
   own: (userId: string) => ["api-keys", userId] as const,
+  // Its own root: invalidating the key list must not refetch the switch.
+  recordCalls: (userId: string) => ["record-gateway-calls", userId] as const,
 };
 
 /** The signed-in user's keys, cached per user. */
@@ -39,5 +48,22 @@ export function useRevokeApiKey(userId: string) {
       queryClient.setQueryData<ApiKey[]>(apiKeyKeys.own(userId), (keys) => keys?.filter((key) => key.prefix !== prefix));
       void queryClient.invalidateQueries({ queryKey: apiKeyKeys.own(userId) });
     },
+  });
+}
+
+/** Whether the signed-in user's gateway calls are kept as call records. */
+export function useRecordGatewayCalls(userId: string) {
+  return useQuery({
+    queryKey: apiKeyKeys.recordCalls(userId),
+    queryFn: ({ signal }) => fetchRecordGatewayCalls(signal),
+  });
+}
+
+/** Saves the call-record switch; the saved value replaces the cached one. */
+export function useSaveRecordGatewayCalls(userId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (record: boolean) => saveRecordGatewayCalls(record),
+    onSuccess: (record) => queryClient.setQueryData(apiKeyKeys.recordCalls(userId), record),
   });
 }
