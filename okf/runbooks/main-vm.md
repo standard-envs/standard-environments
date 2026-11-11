@@ -959,6 +959,12 @@ without the rows still closes every job, since the reconcile finds each end with
 `reconcile_interval_seconds`; the startup report shows the switches off. With them set,
 `batch event missed` / `cloud run event missed` lines drive the `ge/missed_events` alert.
 
+`GE_WORKER_GATEWAY_CALLS_SUBSCRIPTION` (2026-11-10) is another prod-only row: the `-prod`
+subscription in `infra/litellm/gcp`'s `call_records_subscriptions` output, from which the worker
+indexes each gateway call record ([platform gateway](../architectures/platform-gateway.md), "Call
+records"). Apply `infra/litellm/gcp` first, then add the row and take the env-secret step of "After a
+merge that changes the VM's config". Unset, records are still kept in GCS but not indexed.
+
 ### Plugin triggers (2026-11-07)
 
 `GE_WORKER_PLUGIN_TRIGGER_PROJECT` is a fifth prod-only row (`deployment_switches.py`, `env.example`): the project whose

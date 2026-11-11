@@ -41,6 +41,9 @@ sources:
   - resource: "infra/litellm/gcp/main.tf"
   - resource: "infra/litellm/config.yaml"
   - resource: "infra/litellm/callbacks/ge_callbacks.py"
+  - resource: "infra/litellm/callbacks/ge_call_records.py"
+  - resource: "infra/litellm/gcp/call_records.tf"
+  - resource: "services/api/src/ge_api/services/se_key_access.py"
   - resource: "services/api/src/ge_api/services/job_serving_providers.py"
   - resource: "services/api/src/ge_api/db/tables/ledger.py"
   - resource: "services/api/migrations/versions/20261107_job_serving_providers.py"
@@ -987,6 +990,80 @@ A model or level named in the URL replaces the one in the body. Editing or revok
 revoking an SE key, takes effect on the next call once the worker has settled it. An SE key made before
 this shipped must be made again to reach models. An SE key has no scope limits, so it acts as its owner
 across the API.
+
+## Call records (2026-11-10)
+
+Each gateway call a person owns is kept as one gzipped JSON object in the private bucket
+`<project>-gateway-calls`, unless they turned recording off. A call is owned when its LiteLLM key's
+metadata names a person: an SE key's `{ge_user_id, ge_se_key}`, or a job key's
+`{user_id, job_id[, trial_id]}` from `mint_virtual_key`. A call on any other key is not recorded.
+
+**Callback** (`infra/litellm/callbacks/ge_call_records.py`, `ge_call_records.proxy_handler_instance` in
+`config.yaml`). It is a second version of the `callbacks` secret, mounted beside `ge_callbacks.py`.
+`async_log_success_event` runs after LiteLLM has answered, at the end of a stream for a stream.
+`async_log_failure_event` runs before the error reaches the client, so it builds the record at once and
+writes it from a background task. The record (`ge.gateway_call.v1`) holds the call id, session, Claude
+Code agent and parent agent, Codex thread, trace ids, owner and saved-key name, route, the model as the
+client named it, provider, stream flag, status and error, start, first token, end, usage, cost, the
+client headers in `KEPT_HEADERS`, the client's body and the response. Start is
+`proxy_server_request.arrival_time`, because LiteLLM's own start on an Anthropic stream is the first
+upstream byte. The body is the one the client sent, so a client's system prompt and tools are in it.
+LiteLLM logs the body as the pre-call hooks leave it, so before the saved-key hook rewrites the
+model and reasoning fields it keeps the client's own values on `proxy_server_request`
+(`CLIENT_FIELDS`), which no provider is sent; the record puts them back and keeps the address's
+`x-ge-model` and `x-ge-reasoning` as headers.
+The body drops the fields LiteLLM or the hook added (`api_key`, `api_base`, `litellm_credential_name`,
+LiteLLM's own `metadata` with the request headers, and the `stream_options` LiteLLM injects), and the
+provider key's value is cut from the whole record before it is written.
+
+The session is the first of `x-claude-code-session-id`, `session-id` and `thread-id`. The object is
+`users/<user>/sessions/<group>/<start>-<call id>.json.gz`, where the group is the session, else
+`trial-<id>`, else `job-<id>`, else `none/<date>`. Each call has its own object, written with
+`if_generation_match=0`, so two instances never write one name. The indexed fields are set as object
+metadata (`object_metadata`). A failed write logs the call id and the error class and never fails the
+call. `global_disable_no_log_param: true` makes LiteLLM ignore a body's `no-log`, which otherwise skips
+every callback (probe 2026-11-10). LiteLLM logs a stream the client stopped reading as a success with
+error code 499, and the record calls it `client_disconnected`. The gateway's Cloud Run service gets CPU only
+while a request runs, so a write still running after the response is throttled; only an instance stopped within about 10 s of
+its last call can lose one (throwaway `cpu_idle` service, 2026-11-10).
+
+**Switch.** Settings > API keys shows "Keep a record of my gateway calls" (`users.record_gateway_calls`,
+default on; `GET` and `PUT /settings/gateway-calls`). A change writes a `record_switch` ask on
+`gateway_sync_asks` (trigger `gateway_sync_record_switch`, which fires only when the value changes),
+and the worker's `settle_record_switch` writes the LiteLLM credential `ge-rec-<sha256(user)[:32]>`
+with the one value `{ge_record_calls: on|off}`, because LiteLLM refuses a credential with no values.
+Like `settle_saved_key`, it re-reads the row after each write, so when two workers on one database
+drain the same ask, an older value landing last is written over; a switch still changing after
+`SETTLE_ROUNDS` fails the drain, so its asks stay for the retry.
+The callback reads that credential with `read_saved_key` on every call, as the hook reads saved keys,
+so a change counts from the first call after the worker writes it. No credential means on. A deleted person's switch is written
+off. One switch covers SE, job and plugin keys. It is not on the key's metadata because
+`/key/update` replaces a key's whole metadata and would wipe `ge_user_id` (probe 2026-11-10).
+
+**Bucket and index** (`infra/litellm/gcp/call_records.tf`). Uniform access, public access prevention,
+no lifecycle rule and no `force_destroy`. The gateway account holds `roles/storage.objectCreator` on
+that bucket only, so it can add objects but never read or delete one. An `OBJECT_FINALIZE`
+notification on `users/` (`JSON_API_V1`, which carries the object's metadata) publishes to
+`<name>-call-records`, with one pull subscription per `event_deployments` entry, pulled by
+`call_record_subscriber_members`. The worker's `GATEWAY_CALL_EVENTS` route
+(`GE_WORKER_GATEWAY_CALLS_SUBSCRIPTION`) adds one `gateway_call_records` row per object from the
+notice's metadata and size alone, never reading the object, with `on conflict do nothing` on
+`object_name`, and acks after the commit. With the subscription unset, records stay in GCS
+unindexed. No page reads records yet, and nothing deletes them.
+
+**Front door.** It forwards `x-claude-code-session-id`, `x-claude-code-agent-id`,
+`x-claude-code-parent-agent-id`, `session-id`, `thread-id`, `traceparent` and `baggage`, so the
+records can group a session; `x-litellm-*` headers are still dropped. LiteLLM forwards a client's
+`x-*` headers upstream, so `strip_provider_headers.py` removes the three `x-claude-code-*` ones
+before the provider call; the record reads LiteLLM's own copy of the request headers.
+
+**Rules this sets for users.** Every call a person makes through the gateway (SE key, job, judge or
+plugin traffic on their keys) is kept with its full request and response unless they turn the
+switch off. Turning it off stops recording once the worker has written the switch, and records
+already kept stay. The bucket
+is private and no page shows records yet. A body's `no-log: true` does not stop a record; the
+switch is the one way. A provider key, an SE key, and any `api_key`, `api_base` or
+`litellm_credential_name` a client puts in the body are never written into a record.
 
 ## Compute usage metering (2026-10-18)
 

@@ -246,6 +246,58 @@ async def test_proxy_passes_a_trials_session_id_and_cache_key_through_unchanged(
     assert json.loads(seen.content) == body
 
 
+@pytest.mark.parametrize(
+    "header",
+    [
+        "x-claude-code-session-id",
+        "x-claude-code-agent-id",
+        "x-claude-code-parent-agent-id",
+        "session-id",
+        "thread-id",
+        "traceparent",
+        "baggage",
+    ],
+)
+async def test_proxy_forwards_the_ids_a_call_record_groups_by(header: str) -> None:
+    """Claude Code and Codex session ids reach LiteLLM's record callback; a client's
+    request to turn LiteLLM callbacks off does not."""
+    seen: httpx.Request | None = None
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        """Keep the forwarded request and answer as the gateway would."""
+        nonlocal seen
+        seen = request
+        return httpx.Response(200, stream=ByteStream(b"{}"))
+
+    async def identity() -> str:
+        """The Cloud Run identity token the facade attaches."""
+        return "trusted-id-token"
+
+    app = create_app(
+        upstream_base_url="https://litellm-admin.example",
+        upstream_audience="https://litellm-admin.example",
+        token_provider=identity,
+        http=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://runtime"
+    ) as client:
+        response = await client.post(
+            "/v1/messages",
+            headers={
+                "x-api-key": "job-virtual-key",
+                header: "id-0f3a",
+                "x-litellm-disable-callbacks": "ge_call_records",
+            },
+            json={"model": "m", "messages": []},
+        )
+
+    assert response.status_code == 200
+    assert seen is not None
+    assert seen.headers[header] == "id-0f3a"
+    assert "x-litellm-disable-callbacks" not in seen.headers
+
+
 def _job_session(key: str) -> str:
     """The per-job header the facade derives, never the virtual key."""
     return "ge-" + hashlib.sha256(key.encode()).hexdigest()[:40]

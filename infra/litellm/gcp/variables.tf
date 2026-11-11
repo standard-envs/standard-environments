@@ -31,12 +31,12 @@ variable "catalog_sync_image" {
   }
 }
 
-# Built from facade source sha256:6217f00f0f3885dbdfb21814c6e72fc3699621b87479f3a0e59972dd5e59a756
+# Built from facade source sha256:f9338fda730f278388afad6e60987263b3b229335dfe464f204e9ba9ba1a472e
 # by scripts/build_gateway_runtime_image.py on beast; cli/tests/test_gateway_runtime_pin.py fails when they differ.
 variable "runtime_proxy_image" {
   description = "Digest-pinned public inference facade image."
   type        = string
-  default     = "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/gateway-runtime@sha256:4007fefec89cef9b740e0531ac2b8b950b8c0b836e8430e43ee15fa9a016f3ed"
+  default     = "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/gateway-runtime@sha256:67d6430780b5de23af2eb6140274859db7be96d440aa6bb728c34c14c6fb2c00"
   validation {
     condition     = can(regex("^[a-z0-9-]+-docker\\.pkg\\.dev/.+@sha256:[0-9a-f]{64}$", var.runtime_proxy_image))
     error_message = "runtime_proxy_image must be an Artifact Registry digest."
@@ -121,4 +121,21 @@ variable "max_instances" {
 variable "sql_tier" {
   type    = string
   default = "db-f1-micro"
+}
+
+# One call-records pull subscription per deployment name (the worker's `Settings.deployment`), as in
+# infra/gcpbatch's event_deployments. Production runs as `prod`.
+variable "event_deployments" {
+  type    = set(string)
+  default = ["prod"]
+  validation {
+    condition     = alltrue([for d in var.event_deployments : can(regex("^[a-z][a-z0-9-]*$", d))])
+    error_message = "event_deployments must be lowercase deployment names (letters, digits, hyphens)."
+  }
+}
+
+# Who pulls call-record notices: the worker's account, from infra/gcpbatch.
+variable "call_record_subscriber_members" {
+  type    = list(string)
+  default = []
 }

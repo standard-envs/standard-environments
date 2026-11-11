@@ -45,6 +45,7 @@ __all__ = [
     "grant_se_key",
     "hold_on_first_use",
     "run_gateway_sync",
+    "settle_record_switch",
     "settle_saved_key",
     "stop_se_key",
 ]
@@ -324,6 +325,27 @@ async def hold_on_first_use(
     return True
 
 
+async def settle_record_switch(
+    session: AsyncSession, lifecycle: GatewayRouteLifecycle, user_id: str
+) -> None:
+    """Write *user_id*'s call-record switch as their row holds it, re-reading after
+    each write as saved keys do; raises while it keeps moving, so its asks stay."""
+    applied: bool | None = None
+    for _ in range(SETTLE_ROUNDS):
+        on = bool(
+            await session.scalar(
+                sa.select(User.record_gateway_calls).where(User.user_id == user_id)
+            )
+        )
+        if on == applied:
+            return
+        await lifecycle.set_record_switch(user_id, on=on)
+        # Ends the read's transaction, so the re-read sees a settle landed meanwhile.
+        await session.commit()
+        applied = on
+    raise RuntimeError(f"call-record switch for {user_id} kept changing; retried")
+
+
 async def drain_sync_asks(
     sessions: async_sessionmaker[AsyncSession],
     lifecycle: GatewayRouteLifecycle,
@@ -356,6 +378,8 @@ async def drain_sync_asks(
                         UUID(subject),
                         byok_enabled=byok_enabled,
                     )
+                elif kind == "record_switch":
+                    await settle_record_switch(session, lifecycle, subject)
                 else:
                     await stop_se_key(session, lifecycle, subject, gateway_id)
                 await session.execute(

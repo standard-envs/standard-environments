@@ -1,5 +1,6 @@
 """LiteLLM callbacks GE runs inside its gateway."""
 
+import copy
 import hashlib
 import logging
 import os
@@ -26,6 +27,10 @@ URL_REASONING_LEVELS = frozenset(
 )
 #: A call's own reasoning fields, replaced when its address names a level.
 _OWN_REASONING_FIELDS = ("reasoning", "thinking", "reasoning_effort")
+#: What the saved-key rewrite may change; the call record keeps the client's own values.
+REWRITTEN_FIELDS = ("model", *_OWN_REASONING_FIELDS, "output_config")
+#: Where on `proxy_server_request` they are kept; LiteLLM sends it to no provider.
+CLIENT_FIELDS = "ge_client_fields"
 
 
 class ServingProviderStamp(CustomLogger):
@@ -164,6 +169,12 @@ async def _serve_from_saved_key(data: dict, owner: str, headers) -> None:
     model = headers.get("x-ge-model") or str(data.get("model") or "")
     if not model:
         raise HTTPException(400, "name a model in the request or the address")
+    request = data.get("proxy_server_request")
+    if isinstance(request, dict):
+        # LiteLLM logs the body as this hook leaves it (body snapshot refresh).
+        request[CLIENT_FIELDS] = copy.deepcopy(
+            {field: data[field] for field in REWRITTEN_FIELDS if field in data}
+        )
     data["model"] = f"{entry}/{model}"
     data["api_key"] = key
     data["api_base"] = values.get("api_base")

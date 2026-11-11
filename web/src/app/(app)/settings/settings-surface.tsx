@@ -31,6 +31,7 @@ import { ComputeUsage } from "./compute-usage";
 import { CredentialsSettingsSection } from "./credentials-settings-section";
 import { DatasetImports } from "./dataset-imports";
 import { FailedRuns } from "./failed-runs";
+import { GatewayCallRecords } from "./gateway-call-records";
 import { Plugins } from "./plugins";
 import { People } from "./people";
 import { Profile } from "./profile";
@@ -49,7 +50,12 @@ export type { SettingsSection };
 const SECTION_BODY: Record<SettingsSection, () => React.ReactNode> = {
   profile: () => <Profile />,
   credentials: () => <CredentialsSettingsSection />,
-  "api-keys": () => <ApiKeys />,
+  "api-keys": () => (
+    <>
+      <ApiKeys />
+      <GatewayCallRecords />
+    </>
+  ),
   repositories: () => <Repositories />,
   organizations: () => <Organizations />,
   "dataset-imports": () => <DatasetImports />,

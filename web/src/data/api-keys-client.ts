@@ -33,15 +33,15 @@ export interface CreatedApiKey {
   readonly gatewayBaseUrl: string | null;
 }
 
-/** A refused key request, carrying the API's status and its `detail` message. */
-export class ApiKeyRequestError extends Error {
+/** A refused settings request, carrying the API's status and its `detail` message. */
+export class SettingsRequestError extends Error {
   /** Keeps the API's status beside its message. */
   constructor(
     message: string,
     readonly status: number,
   ) {
     super(message);
-    this.name = "ApiKeyRequestError";
+    this.name = "SettingsRequestError";
   }
 }
 
@@ -58,18 +58,23 @@ function fromWire(wire: z.infer<typeof apiKeyWireSchema>): ApiKey {
   };
 }
 
-/** One call under `/settings/api-keys`; a refusal throws `ApiKeyRequestError` with the API's detail. */
-async function apiKeysRequest(path: string, init: RequestInit): Promise<unknown> {
-  const result = await fetch(`${API_BASE_URL}/settings/api-keys${path}`, init);
+/** One call under `/settings`; a refusal throws `SettingsRequestError` with the API's detail. */
+async function settingsRequest(path: string, init: RequestInit): Promise<unknown> {
+  const result = await fetch(`${API_BASE_URL}/settings${path}`, init);
   const payload: unknown = result.status === 204 ? null : await result.json().catch(() => null);
   if (!result.ok) {
     const detail = z.object({ detail: z.unknown() }).safeParse(payload);
     const message = detail.success && typeof detail.data.detail === "string"
       ? detail.data.detail
-      : `API key request failed with HTTP ${result.status}`;
-    throw new ApiKeyRequestError(message, result.status);
+      : `Settings request failed with HTTP ${result.status}`;
+    throw new SettingsRequestError(message, result.status);
   }
   return payload;
+}
+
+/** One call under `/settings/api-keys`. */
+function apiKeysRequest(path: string, init: RequestInit): Promise<unknown> {
+  return settingsRequest(`/api-keys${path}`, init);
 }
 
 /** The caller's live keys: the API leaves out revoked and expired ones. */
@@ -102,4 +107,22 @@ export async function createApiKey(label: string, expiresInDays: number): Promis
 /** Revokes one of the caller's keys by its prefix. */
 export async function revokeApiKey(prefix: string): Promise<void> {
   await apiKeysRequest(`/${encodeURIComponent(prefix)}`, { method: "DELETE" });
+}
+
+/** `GatewayCallsSetting` from `routers/settings.py`: whether gateway calls are kept. */
+const gatewayCallsSchema = z.object({ record: z.boolean() });
+
+/** Whether the caller's gateway calls are kept as call records; on unless they turned it off. */
+export async function fetchRecordGatewayCalls(signal?: AbortSignal): Promise<boolean> {
+  return gatewayCallsSchema.parse(await settingsRequest("/gateway-calls", { signal })).record;
+}
+
+/** Turns call records on or off once the gateway has the change; records already kept stay. */
+export async function saveRecordGatewayCalls(record: boolean): Promise<boolean> {
+  const payload = await settingsRequest("/gateway-calls", {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ record }),
+  });
+  return gatewayCallsSchema.parse(payload).record;
 }

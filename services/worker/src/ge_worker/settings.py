@@ -137,6 +137,9 @@ class WorkerSettings(BaseSettings):
     batch_events_subscription: str | None = None
     run_events_subscription: str | None = None
     relay_events_subscription: str | None = None
+    #: Call-record object writes (`infra/litellm/gcp/call_records.tf`); unset, records
+    #: are kept in GCS but not indexed.
+    gateway_calls_subscription: str | None = None
     #: The project whose pull subscriptions this deployment reads for plugin triggers
     #: (`<manifest subscription>-<deployment>`); unset, no trigger is consumed.
     plugin_trigger_project: str | None = None
@@ -150,6 +153,7 @@ class WorkerSettings(BaseSettings):
         "batch_events_subscription",
         "run_events_subscription",
         "relay_events_subscription",
+        "gateway_calls_subscription",
         "plugin_trigger_project",
         "build_events_recovery_topic",
         mode="before",

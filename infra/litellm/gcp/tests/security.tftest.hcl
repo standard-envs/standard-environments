@@ -19,6 +19,9 @@ variables {
   control_plane_impersonator_members = [
     "user:operator@example.com",
   ]
+  call_record_subscriber_members = [
+    "serviceAccount:ge-worker@ge-security-test.iam.gserviceaccount.com",
+  ]
 }
 
 run "runtime_facade_is_public_and_management_origin_is_private" {
@@ -248,14 +251,18 @@ run "config_updates_roll_the_gateway_revision" {
       for volume in google_cloud_run_v2_service.gateway.template[0].volumes :
       one([for item in volume.secret[0].items : item.version if item.path == "strip_provider_headers.py"])
       if volume.name == "config"
-    ]) == google_secret_manager_secret_version.header_filter.version && one([
+      ]) == google_secret_manager_secret_version.header_filter.version && one([
       for volume in google_cloud_run_v2_service.gateway.template[0].volumes :
       one([for item in volume.secret[0].items : item.version if item.path == "ge_callbacks.py"])
       if volume.name == "callbacks"
-    ]) == google_secret_manager_secret_version.callbacks.version && one([
+      ]) == google_secret_manager_secret_version.callbacks.version && one([
+      for volume in google_cloud_run_v2_service.gateway.template[0].volumes :
+      one([for item in volume.secret[0].items : item.version if item.path == "ge_call_records.py"])
+      if volume.name == "callbacks"
+      ]) == google_secret_manager_secret_version.call_records.version && one([
       for mount in google_cloud_run_v2_service.gateway.template[0].containers[0].volume_mounts :
       mount.mount_path if mount.name == "callbacks"
-    ]) == "/callbacks" && one([
+      ]) == "/callbacks" && one([
       for env in google_cloud_run_v2_service.gateway.template[0].containers[0].env :
       env.value if env.name == "PYTHONPATH"
     ]) == "/callbacks" && google_secret_manager_secret_iam_member.gateway_reads["callbacks"].role == "roles/secretmanager.secretAccessor"
@@ -274,5 +281,40 @@ run "only_the_runtime_proxy_scales_to_zero" {
   assert {
     condition     = google_cloud_run_v2_service.gateway.template[0].scaling[0].min_instance_count == 1
     error_message = "LiteLLM starts in about 60 s, past the worker's 10 s control calls, so it stays warm."
+  }
+}
+
+run "call_records_bucket_is_private_and_the_gateway_only_adds_to_it" {
+  command = apply
+
+  assert {
+    condition = (
+      google_storage_bucket.call_records.uniform_bucket_level_access &&
+      google_storage_bucket.call_records.public_access_prevention == "enforced" &&
+      length(google_storage_bucket.call_records.lifecycle_rule) == 0 &&
+      !google_storage_bucket.call_records.force_destroy
+    )
+    error_message = "The call-records bucket must be private, keep records with no lifecycle rule, and refuse a forced destroy."
+  }
+
+  assert {
+    condition = (
+      google_storage_bucket_iam_member.gateway_creates_call_records.role == "roles/storage.objectCreator" &&
+      one([
+        for env in google_cloud_run_v2_service.gateway.template[0].containers[0].env :
+        env.value if env.name == "GE_CALL_RECORDS_BUCKET"
+      ]) == google_storage_bucket.call_records.name
+    )
+    error_message = "The gateway must be told the bucket and may only create objects in it."
+  }
+
+  assert {
+    condition = (
+      google_storage_notification.call_records.object_name_prefix == "users/" &&
+      google_storage_notification.call_records.event_types == toset(["OBJECT_FINALIZE"]) &&
+      keys(google_pubsub_subscription.call_records) == ["prod"] &&
+      [for m in google_pubsub_subscription_iam_member.worker_consumes_call_records : m.role] == ["roles/pubsub.subscriber"]
+    )
+    error_message = "Each deployment's worker pulls its own subscription to the records' finalize notices, and only pulls."
   }
 }

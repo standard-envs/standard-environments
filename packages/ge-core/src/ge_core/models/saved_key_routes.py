@@ -45,6 +45,12 @@ SE_KEY_NAMESPACE = "ge-se-"
 SAVED_KEY_CREDENTIAL_PREFIX = "ge-sk-cred-"
 #: Starts the one catch-all entry per provider an SE key call is served by.
 SAVED_KEY_ENTRY_PREFIX = "ge-sk-"
+#: Name prefix of each person's call-record switch credential; LiteLLM's record
+#: callback keeps a pinned copy. A person with no such credential is recorded.
+RECORD_SWITCH_CREDENTIAL_PREFIX = "ge-rec-"
+#: The switch credential's one value, and what it holds when recording is off.
+RECORD_SWITCH_FIELD = "ge_record_calls"
+RECORD_SWITCH_OFF = "off"
 
 #: What a saved key's name may hold, because the name is the `/k/<name>` URL part.
 SAVED_KEY_NAME_PATTERN = r"^[a-z0-9_]+$"
@@ -82,6 +88,12 @@ def saved_key_credential_name(user_id: str, name: str) -> str:
     """LiteLLM's name for the credential holding *user_id*'s saved key *name*."""
     digest = hashlib.sha256(f"{user_id}/{name}".encode()).hexdigest()[:32]
     return f"{SAVED_KEY_CREDENTIAL_PREFIX}{digest}"
+
+
+def record_switch_credential_name(user_id: str) -> str:
+    """LiteLLM's name for the credential holding *user_id*'s call-record switch."""
+    digest = hashlib.sha256(user_id.encode()).hexdigest()[:32]
+    return f"{RECORD_SWITCH_CREDENTIAL_PREFIX}{digest}"
 
 
 @dataclass(frozen=True, slots=True)

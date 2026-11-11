@@ -64,6 +64,11 @@ class User(Base):
     is_active: Mapped[bool] = mapped_column(
         sa.Boolean, nullable=False, server_default=sa.true()
     )
+    #: Settings' "Keep a record of my gateway calls"; a change asks the worker to write
+    #: the switch LiteLLM's record callback reads on each call.
+    record_gateway_calls: Mapped[bool] = mapped_column(
+        sa.Boolean, nullable=False, server_default=sa.true()
+    )
     display_scrub_generation: Mapped[int] = mapped_column(
         sa.BigInteger, nullable=False, default=0, server_default="0"
     )

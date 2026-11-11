@@ -40,6 +40,7 @@ export const DOCS_TARGETS = [
   { key: "settings-api-keys-cli", label: "Settings: se command-line tool", href: "/settings?section=api-keys", hostPaths: ["/settings"], slug: "settings-api-keys" },
   { key: "settings-api-keys-create", label: "Settings: Create a key", href: "/settings?section=api-keys", hostPaths: ["/settings"], slug: "settings-api-keys", audience: "write" },
   { key: "settings-api-keys-revoke", label: "Settings: Your keys", href: "/settings?section=api-keys", hostPaths: ["/settings"], slug: "settings-api-keys" },
+  { key: "settings-api-keys-call-records", label: "Settings: Call records", href: "/settings?section=api-keys", hostPaths: ["/settings"], slug: "settings-api-keys" },
   { key: "settings-repositories", label: "Settings: Repositories", href: "/settings?section=repositories", hostPaths: ["/settings"], slug: "settings-repositories" },
   { key: "settings-repositories-connect", label: "Settings: Connect GitHub", href: "/settings?section=repositories", hostPaths: ["/settings"], slug: "settings-repositories" },
   { key: "settings-repositories-import", label: "Settings: Import evals", href: "/settings?section=repositories", hostPaths: ["/settings"], slug: "settings-repositories" },

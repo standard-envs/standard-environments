@@ -144,6 +144,7 @@ from ge_api.db.tables.docs import (
 )
 from ge_api.db.tables.endpoints import EndpointModel, ModelEndpoint, RelaySlot
 from ge_api.db.tables.gateway_routes import (
+    GatewayCallRecord,
     GatewayKeyCredential,
     GatewayLoginModel,
     GatewaySyncAsk,
@@ -435,6 +436,7 @@ __all__ = [
     "JobEnv",
     "JobLogRedactionContext",
     "JobLogRedactionCredential",
+    "GatewayCallRecord",
     "GatewayKeyCredential",
     "GatewayLoginModel",
     "GatewaySyncAsk",

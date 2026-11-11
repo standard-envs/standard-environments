@@ -1,7 +1,7 @@
-"""Pub/Sub consumer for Batch, Cloud Run and relay-bucket events: a job or run event
-sets its row's `look_at` and wakes the workflow once; a relay-object notice announces
-its trial on the private queue channel. A message only says "look", so a repeat is
-cheap."""
+"""Pub/Sub consumer for Batch, Cloud Run, relay-bucket and call-record events: a job or
+run event sets its row's `look_at` and wakes the workflow once; a relay-object notice
+announces its trial on the private queue channel; a call record's notice adds its index
+row. A message only says "look" or names one object, so a repeat is cheap."""
 
 from __future__ import annotations
 
@@ -11,15 +11,18 @@ import json
 import logging
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
+from datetime import datetime
+from decimal import Decimal, InvalidOperation
 from typing import Any, Protocol
 from uuid import UUID
 
 import sqlalchemy as sa
 from google.api_core.exceptions import DeadlineExceeded
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.analysis_targets import AnalysisStatus
-from ge_api.db.tables import Analysis, JobSubmission
+from ge_api.db.tables import Analysis, GatewayCallRecord, JobSubmission
 from ge_api.db.tables.task_qa import TaskQaSession
 from ge_api.services.worker_wakes import QUEUE_CHANNEL
 from ge_core.gcp_batch.handle import batch_job_id
@@ -175,17 +178,105 @@ def relay_announcement(name: tuple[UUID, str]) -> str:
 
 
 @dataclass(frozen=True)
+class CallRecordNotice:
+    """A call record's finalize notice: its object, the metadata the callback set on it
+    (`ge_call_records.object_metadata`), and its stored size."""
+
+    object_name: str
+    fields: tuple[tuple[str, str], ...]
+    size_bytes: int | None
+
+
+def call_record_notice(message: Received) -> CallRecordNotice | None:
+    """The record an object's notice names, from the resource the notice carries (the
+    object is never read); None for another object or one with no owner or status."""
+    name = message.attributes.get("objectId", "")
+    if message.attributes.get("eventType") != "OBJECT_FINALIZE" or not name.startswith(
+        "users/"
+    ):
+        return None
+    try:
+        resource = json.loads(message.data)
+    except ValueError:
+        return None
+    fields = resource.get("metadata") if isinstance(resource, dict) else None
+    if not isinstance(fields, dict) or not all(
+        fields.get(k) for k in ("user_id", "call_id", "status", "key_kind")
+    ):
+        return None
+    size = str(resource.get("size", ""))
+    return CallRecordNotice(
+        name,
+        tuple(sorted((str(k), str(v)) for k, v in fields.items())),
+        int(size) if size.isdigit() else None,
+    )
+
+
+#: Index columns read as text or as whole numbers; cost and start time are parsed apart.
+_TEXT_FIELDS = (
+    "call_id",
+    "user_id",
+    "key_kind",
+    "job_id",
+    "trial_id",
+    "saved_key",
+    "session",
+    "agent",
+    "parent_agent",
+    "model",
+    "provider",
+    "status",
+)
+_COUNT_FIELDS = ("duration_ms", "prompt_tokens", "completion_tokens")
+
+
+def _call_record_row(notice: CallRecordNotice) -> dict[str, Any]:
+    """One index row; a value that does not parse is left empty, never guessed."""
+    # Review 2026-11-10: the callback writes counts as str(int), and call_record_notice
+    # requires every NOT NULL column, so no row can fail the batch's insert.
+    fields = dict(notice.fields)
+    row: dict[str, Any] = {k: fields.get(k) for k in _TEXT_FIELDS}
+    for key in _COUNT_FIELDS:
+        value = fields.get(key, "")
+        row[key] = int(value) if value.lstrip("-").isdigit() else None
+    try:
+        row["cost_usd"] = Decimal(fields["cost_usd"]) if "cost_usd" in fields else None
+    except InvalidOperation:
+        row["cost_usd"] = None
+    try:
+        started = fields.get("started_at", "").replace("Z", "+00:00")
+        row["started_at"] = datetime.fromisoformat(started) if started else None
+    except ValueError:
+        row["started_at"] = None
+    row.update(object_name=notice.object_name, size_bytes=notice.size_bytes)
+    return row
+
+
+async def store_call_records(
+    session: AsyncSession, notices: set[CallRecordNotice]
+) -> None:
+    """Add one index row per record object; a redelivered notice adds nothing."""
+    await session.execute(
+        insert(GatewayCallRecord)
+        .values([_call_record_row(n) for n in notices])
+        .on_conflict_do_nothing(index_elements=["object_name"])
+    )
+
+
+@dataclass(frozen=True)
 class Route:
     """How one subscription's messages find rows: what a message names, and the
     tables whose column holds that name, with the conditions that keep a row live.
     *announce* turns a name into a subject sent on the queue channel in the same
-    commit; *skips_are_normal* silences the "not ours" log for a prefix shared with
-    objects the route never parses."""
+    commit; *store* writes rows of its own from the names in that commit;
+    *skips_are_normal* silences the "not ours" log for a prefix shared with objects
+    the route never parses."""
 
     name: str
     parse: Callable[[Received], Any | None]
     columns: tuple[tuple[WakeTable, Any, tuple[Any, ...]], ...]
     announce: Callable[[Any], str] | None = None
+    store: Callable[[AsyncSession, set[Any]], Awaitable[None]] | None = None
     skips_are_normal: bool = False
 
 
@@ -213,6 +304,13 @@ RELAY_EVENTS = Route(
     (),
     announce=relay_announcement,
     skips_are_normal=True,
+)
+
+GATEWAY_CALL_EVENTS = Route(
+    "gateway-calls",
+    call_record_notice,
+    (),
+    store=store_call_records,
 )
 
 Wake = Callable[[list[Any], WakeTable], Awaitable[int]]
@@ -289,6 +387,8 @@ class EventConsumer:
         if not names:
             return woken
         async with self._sessions() as session:
+            if route.store is not None:
+                await route.store(session, names)
             if route.announce is not None:
                 for name in names:
                     await session.execute(
@@ -323,6 +423,7 @@ async def build_event_consumer(
         (BATCH_EVENTS, worker.batch_events_subscription),
         (RUN_EVENTS, worker.run_events_subscription),
         (RELAY_EVENTS, worker.relay_events_subscription),
+        (GATEWAY_CALL_EVENTS, worker.gateway_calls_subscription),
     )
     configured = [(route, path) for route, path in paths if path]
     if not configured:
