@@ -110,3 +110,17 @@
   status: pass
   method: "Review round 1 (Codex P2, Greptile P1): re-read the Entered balance paragraph of oidc-byok-vaulting.md and the Check usage section of auth-byok-user-flows.md against services/credential_usage.py (CredentialUsageReport.stated, store_usage_reports, stored_usage_reports, _stated_from), services/credentials.py (set_stated_balance), db/tables/credentials.py (StoredCredentialUsage) and migration 20261111_stated_balance.py; other sections not re-read."
   details: "A stored read records the entered balance it used and is hidden once the credential's balance differs, so a check in flight cannot restore an estimate from an old balance."
+- note: "okf/architectures/auth-byok-user-flows.md"
+  by: "claude/stated-balance"
+  at: "2026-11-11T23:42:41Z"
+  kind: reread
+  status: pass
+  method: "Review round 3 (repo review bot): re-read the Entered balance paragraph of oidc-byok-vaulting.md and the Check usage section of auth-byok-user-flows.md against usage.py (_OPENAI_COST_HISTORY, _openai_spend_since, read_usage) and the 2026-11-11 probe of /organization/costs with a start in 2000 and before 1970 (both 400, past year only); other sections not re-read."
+  details: "OpenAI serves costs for the past year only: an older entered balance gets a sentence asking for a newer one without a call, and a cursor already followed ends the read."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/stated-balance"
+  at: "2026-11-11T23:42:41Z"
+  kind: reread
+  status: pass
+  method: "Review round 3 (repo review bot): re-read the Entered balance paragraph of oidc-byok-vaulting.md and the Check usage section of auth-byok-user-flows.md against usage.py (_OPENAI_COST_HISTORY, _openai_spend_since, read_usage) and the 2026-11-11 probe of /organization/costs with a start in 2000 and before 1970 (both 400, past year only); other sections not re-read."
+  details: "OpenAI serves costs for the past year only: an older entered balance gets a sentence asking for a newer one without a call, and a cursor already followed ends the read."

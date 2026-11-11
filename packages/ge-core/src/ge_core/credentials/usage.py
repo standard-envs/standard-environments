@@ -47,6 +47,9 @@ OPENAI_NO_BALANCE = "OpenAI reports no balance to API keys."
 _DAYS_IN_LONGEST_MONTH = 31
 #: Daily buckets per page of a spend-since read; 76 days came back on one page at 180.
 _OPENAI_COST_PAGE = 180
+#: OpenAI serves costs for the past year only: on 2026-11-11 a start before 2025-11-11
+#: answered 400 "Usage and cost data are available for the past year".
+_OPENAI_COST_HISTORY = timedelta(days=365)
 _CENT = Decimal("0.01")
 
 _SDK_WINDOW_LABELS = MappingProxyType(
@@ -1431,11 +1434,18 @@ async def _openai_spend_since(
     secret: str, http: httpx.AsyncClient, since: date
 ) -> Decimal | UsageRead:
     """The org's USD spend from the start of `since` (UTC) to now, over every page."""
+    earliest = datetime.now(UTC).date() - _OPENAI_COST_HISTORY
+    if since < earliest:
+        return _unavailable(
+            "OpenAI keeps costs for the past year only, so enter a balance read since "
+            f"{earliest:%b} {earliest.day}, {earliest.year} in Edit."
+        )
     headers = {"Authorization": f"Bearer {_token(secret)}"}
     url = _upstream(CredentialProvider.OPENAI, _OPENAI_COSTS_PATH)
     start = int(datetime(since.year, since.month, since.day, tzinfo=UTC).timestamp())
     total = Decimal(0)
     page: str | None = None
+    followed: set[str] = set()
     while True:
         params: dict[str, str | int] = {"start_time": start, "limit": _OPENAI_COST_PAGE}
         if page is not None:
@@ -1450,11 +1460,12 @@ async def _openai_spend_since(
         if body.get("has_more") is not True:
             return total
         cursor = body.get("next_page")
-        # Review: no page cap. The host is the fixed registry row for api.openai.com,
-        # each page is bounded (10 s, 1 MiB), and 180 days a page means a balance read
-        # years ago still takes a handful of pages; no incident calls for a limit.
-        if not isinstance(cursor, str) or not cursor or cursor == page:
+        # Review: no page cap. OpenAI refuses a start more than a year back (above), so
+        # at 180 days a page a read is at most three pages, each bounded (10 s, 1 MiB);
+        # a cursor already followed stops a provider that loops.
+        if not isinstance(cursor, str) or not cursor or cursor in followed:
             return _unavailable("unexpected usage response")
+        followed.add(cursor)
         page = cursor
 
 
@@ -1518,6 +1529,9 @@ async def read_usage(
     if stated is None or since_reader is None or read.status is not UsageStatus.OK:
         return read
     since = stated.on + timedelta(days=1)
+    # Review: a day ahead of UTC today is not refused. The form sends the owner's local
+    # date, which east of UTC is a day ahead, so refusing would reject a correct
+    # "today"; nothing is spent after it yet, and the row names the day it counts from.
     spent = (
         Decimal(0)
         if since > datetime.now(UTC).date()

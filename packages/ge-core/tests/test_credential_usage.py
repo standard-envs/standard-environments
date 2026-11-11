@@ -6,7 +6,7 @@ import asyncio
 import dataclasses
 import json
 from collections.abc import Mapping
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 
@@ -2335,6 +2335,78 @@ async def test_a_failed_spend_since_read_keeps_the_month_spend() -> None:
     assert read.balance is None
     assert read.spent == UsageBalance("1", "USD", "spent this month")
     assert "The estimate failed: The provider answered 500." in read.detail
+
+
+async def test_a_balance_older_than_openais_cost_history_asks_for_a_new_one() -> None:
+    """OpenAI refuses costs older than a year, so the row says so instead of a 400."""
+    month = {"object": "page", "data": [_cost_bucket(0, [("key_a", 1.0)])]}
+    seen, admin = _stated_balance_handler(month, [])
+    refusals: list[httpx.Request] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        """The 400 the 2026-11-11 probe recorded for a start more than a year back."""
+        if request.url.params.get("limit") == "180":
+            refusals.append(request)
+            return httpx.Response(
+                400,
+                json={
+                    "error": {
+                        "message": "Usage and cost data are available for the past "
+                        "year. Earliest supported start date: 2025-11-11 (UTC).",
+                        "type": "invalid_request_error",
+                    }
+                },
+            )
+        return admin(request)
+
+    read_on = datetime.now(UTC).date() - timedelta(days=800)
+    async with _client(respond) as http:
+        read = await read_usage(
+            CredentialProvider.OPENAI,
+            CredentialKind.ADMIN_KEY,
+            "sk-admin-key",
+            http=http,
+            stated=StatedBalance(Decimal("50"), read_on),
+        )
+
+    assert refusals == []
+    assert read.balance is None
+    assert "OpenAI keeps costs for the past year only" in read.detail
+    del seen
+
+
+async def test_a_spend_since_cursor_that_comes_back_is_refused() -> None:
+    """A cursor followed once and offered again (A, B, A) ends the read, not a loop."""
+    month = {"object": "page", "data": [_cost_bucket(0, [("key_a", 1.0)])]}
+    pages = [
+        _costs_page([_cost_bucket(0, [("key_a", 1.0)])], cursor=0),
+        _costs_page([_cost_bucket(0, [("key_a", 1.0)])], cursor=1),
+        _costs_page([_cost_bucket(0, [("key_a", 1.0)])], cursor=0),
+    ]
+    _seen, admin = _stated_balance_handler(month, pages)
+    since: list[httpx.Request] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        """Stop a looping read after six pages, so a failure cannot hang the test."""
+        if request.url.params.get("limit") == "180":
+            since.append(request)
+            if len(since) > 6:
+                return httpx.Response(500, json={})
+        return admin(request)
+
+    async with _client(respond) as http:
+        read = await read_usage(
+            CredentialProvider.OPENAI,
+            CredentialKind.ADMIN_KEY,
+            "sk-admin-key",
+            http=http,
+            stated=StatedBalance(
+                Decimal("50"), datetime.now(UTC).date() - timedelta(days=30)
+            ),
+        )
+
+    assert len(since) == 3
+    assert "The estimate failed: unexpected usage response" in read.detail
 
 
 def test_every_admin_key_reader_can_carry_a_stated_balance() -> None:
