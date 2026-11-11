@@ -565,6 +565,8 @@ export interface RunTargetSelection {
   readonly harnessVersion?: string;
   /** False switches compaction off for this card's agent alone; absent is on. */
   readonly compaction?: boolean;
+  /** A join to a campaign locked at the CLI's default effort: it names no level. */
+  readonly keepsDefaultEffort?: boolean;
 }
 
 /** The releases a harness card may pick, newest first (roster `harness_versions`). */

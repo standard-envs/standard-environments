@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.services.evaluation_config import PROVIDER_DEFAULT
 from ge_api.services.harness_releases import (
     HarnessVersionRefused,
     freeze_launch_versions,
@@ -64,6 +65,7 @@ async def test_completing_an_agy_round_replays_its_pin_without_the_digests(
             harness="antigravity-cli",
             harness_version="1.1.28",
             model_name="gemini-3.8-flash-high",
+            reasoning_effort=PROVIDER_DEFAULT,
             agent_options={"max_turns": 12},
         )
     )

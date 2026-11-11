@@ -629,9 +629,10 @@ async def get_round_completion(
     incomplete_offset: Annotated[int, Query(ge=0)] = 0,
     judge: Annotated[list[str] | None, Query(max_length=8)] = None,
     judge_credential_id: UUID | None = None,
+    agent_credential_id: UUID | None = None,
 ) -> RoundCompletionRead:
     """The round at this panel position replayed on the caller's credentials,
-    under another judge when `judge` is given; 409 says why it cannot match."""
+    under another judge or agent credential when given; 409 says why not."""
     override = judge_override(judge, judge_credential_id)
 
     async def plan() -> RoundCompletion:
@@ -651,6 +652,7 @@ async def get_round_completion(
             harness_versions_enabled=services.settings.harness_versions_enabled,
             storage=services.storage,
             judge=override,
+            agent_credential_id=agent_credential_id,
         )
 
     return completion_read(await admitted_round_read(principal, plan))

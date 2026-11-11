@@ -1178,6 +1178,11 @@ class RunGroupLaunchRequest(BaseModel):
         default_factory=dict, max_length=16
     )
     model_effort: str | None = Field(default=None, min_length=1, max_length=32)
+    #: Names no level, as a round recorded at the CLI's default ran; round fills set it.
+    # Review finding shown invalid (PR 1762): any API caller may set it, as the approved
+    # plan's rules box chose; it only reproduces a pre-#1686 default round, is refused
+    # beside a level, and only server-built round plans set it, never the launcher.
+    keeps_default_effort: bool = False
     #: Same as `JobSubmitRequest`; None takes each task's own default.
     continue_until_budget: bool | None = None
     #: Same as `JobSubmitRequest`, applied to every child job.
@@ -4548,6 +4553,15 @@ class RoundRegradeRead(BaseModel):
     trial_id: UUID
 
 
+class RoundAgentCredentialRead(BaseModel):
+    """One of the caller's credentials a completion's agent may run on."""
+
+    credential_id: UUID
+    label: str
+    provider: CredentialProvider
+    kind: CredentialKind
+
+
 class RoundCompletionRead(BaseModel):
     """An incomplete round, the run-group requests that re-run its missing tasks
     (post each unchanged), and the tasks that only need grading again."""
@@ -4566,6 +4580,11 @@ class RoundCompletionRead(BaseModel):
         default=None,
         description="A live campaign holding some of the round's missing tasks, which"
         " these requests leave out.",
+    )
+    agent_credentials: list[RoundAgentCredentialRead] = Field(
+        default_factory=list,
+        description="The caller's credentials the agent may run on"
+        " (`agent_credential_id`); the requests name the picked one.",
     )
 
     @model_validator(mode="after")
