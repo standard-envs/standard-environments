@@ -27,6 +27,7 @@ from ge_api.services.credentials import register_credential
 from ge_api.services.se_key_access import (
     drain_sync_asks,
     hold_on_first_use,
+    settle_record_switch,
     settle_saved_key,
 )
 from ge_api.testing import as_user
@@ -1052,6 +1053,28 @@ async def test_turning_recording_off_and_on_reaches_the_gateway(
     assert await _asks(session) == []
     response = await client.get(RECORDING, headers=as_user(OWNER))
     assert response.json() == {"record": True}
+
+
+async def test_a_switch_settle_overtaken_by_another_writes_the_newer_value(
+    session, users, gateway
+):
+    """Two workers on one database: its "on" lands after the other wrote a newer "off",
+    so it re-reads and writes off, as saved keys do."""
+
+    async def turned_off_and_settled_first() -> None:
+        """The person turns recording off and another settle writes it first."""
+        await session.execute(
+            sa.update(User)
+            .where(User.user_id == OWNER)
+            .values(record_gateway_calls=False)
+        )
+        await session.commit()
+        await settle_record_switch(session, gateway, OWNER)
+
+    gateway.before["record_switch"] = turned_off_and_settled_first
+    await settle_record_switch(session, gateway, OWNER)
+
+    assert gateway.named("record_switch")[-1] == ("record_switch", OWNER, False)
 
 
 async def test_saving_the_switch_unchanged_asks_nothing(

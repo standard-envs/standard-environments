@@ -328,12 +328,21 @@ async def hold_on_first_use(
 async def settle_record_switch(
     session: AsyncSession, lifecycle: GatewayRouteLifecycle, user_id: str
 ) -> None:
-    """Write *user_id*'s call-record switch as their row holds it now; a deleted
-    person's switch is written off."""
-    on = await session.scalar(
-        sa.select(User.record_gateway_calls).where(User.user_id == user_id)
-    )
-    await lifecycle.set_record_switch(user_id, on=bool(on))
+    """Write *user_id*'s call-record switch as their row holds it, re-reading after
+    each write as saved keys do; a deleted person's switch is written off."""
+    applied: bool | None = None
+    for _ in range(SETTLE_ROUNDS):
+        on = bool(
+            await session.scalar(
+                sa.select(User.record_gateway_calls).where(User.user_id == user_id)
+            )
+        )
+        if on == applied:
+            return
+        await lifecycle.set_record_switch(user_id, on=on)
+        # Ends the read's transaction, so the re-read sees a settle landed meanwhile.
+        await session.commit()
+        applied = on
 
 
 async def drain_sync_asks(
