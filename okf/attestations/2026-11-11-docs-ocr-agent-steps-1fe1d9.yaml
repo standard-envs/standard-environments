@@ -1,0 +1,7 @@
+- note: "okf/architectures/open-code-review-eval.md"
+  by: "claude/docs-ocr-agent-steps"
+  at: "2026-11-11T07:42:16Z"
+  kind: reread
+  status: pass
+  method: "Re-read the whole note against open-code-review-evals at 2310f45 (generator/generate.py, ocr_step.py, import_cases.py, answer_grouping.py, collect_ocr.py, ocr-rule.json, README.md, inputs/*/ocr-agents.json and ocr-grouping.json, evals/ge-d04 task.toml, Dockerfile and step files), the fork at 77f7005 (internal/agent/agent.go, system_prompts.go, internal/llm/agent_step_client.go, architecture.md, the grouping prompt), and the beast gate job folders of 2026-11-11 (agent-steps-2026-11-11: lint, nop, oracle rewards and reward-details.json)."
+  details: "Rewrote the note for the one-step-per-model-call design: OCR's own ocr review driven by the agent-step protocol, one Harbor step per call OCR's agents make (1 agent and 5 call steps on ge-d04, 11 agents and 50 call steps on ge-x599), OCR's prompts from ocr delegate prompts, the include rule, OCR's own report graded, new gate results. Redrew panels 6 and 7 of the diagram and corrected its other panels."
