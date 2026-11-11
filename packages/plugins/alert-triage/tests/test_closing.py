@@ -145,6 +145,20 @@ def test_l5_goes_to_the_executor_and_ends_in_a_pull_request_to_approve(world, se
     assert len(seen.host.opened) == 1
 
 
+def test_a_verdict_written_with_lists_still_reaches_a_pull_request(world, seen):
+    """Every executor run on 2026-11-10 wrote `reasons` and `plan` as JSON lists; that is a verdict."""
+    verdict = {
+        "verdict": "amend",
+        "reasons": ["The plan's target code exists as described.", "The gate is time-bounded."],
+        "plan": ["batch_events.py: add a batch_pulled flag", "main.py: set it on the batch route"],
+    }
+    triage = good_triage(world, level="L5", signals=["secret or token named"])
+    executor = world.report("executor", {**actor_files(world), "validation.json": json.dumps(verdict)})
+    run_after(world, world.outcome(triage=triage, executor=executor))
+    assert seen.labels == [("m-1", "triage/pr")]
+    assert "The gate is time-bounded." in seen.host.opened[0]["body"]
+
+
 def test_the_executor_rejecting_the_plan_ends_as_no_change_with_its_reasons(world, seen):
     """A rejected plan is the executor deciding nothing is warranted, so it needs no one."""
     triage = good_triage(world, level="L3", signals=["major jump"])
@@ -182,6 +196,18 @@ def test_an_executor_that_left_no_verdict_on_the_plan_opens_nothing(world, seen)
     run_after(world, world.outcome(triage=triage, executor=world.report("executor", actor_files(world))))
     assert seen.labels == [("m-1", "triage/needs-you")]
     assert seen.host.opened == [] and "no verdict on the plan" in seen.slack[0]
+
+
+def test_a_verdict_file_that_does_not_parse_says_so(world, seen):
+    """A written but malformed verdict names the field at fault, so the next new shape is not read as absent."""
+    triage = good_triage(world, level="L3", signals=["major jump"])
+    bad = json.dumps({"verdict": "maybe", "reasons": "unsure"})
+    run_after(
+        world,
+        world.outcome(triage=triage, executor=world.report("executor", {**actor_files(world), "validation.json": bad})),
+    )
+    assert seen.labels == [("m-1", "triage/needs-you")]
+    assert "verdict did not parse" in seen.slack[0] and "verdict" in seen.slack[0]
 
 
 def test_a_label_failure_does_not_fail_a_run_that_opened_its_pull_request(world, seen, monkeypatch, caplog):
