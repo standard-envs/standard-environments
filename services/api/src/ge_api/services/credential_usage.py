@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
+from typing import TypedDict, cast
 from uuid import UUID
 
 import httpx
+import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.db.tables.credentials import StoredCredentialUsage, UserCredential
 from ge_api.services.credentials import (
     REFRESHABLE,
     CredentialUnusable,
@@ -23,13 +27,17 @@ from ge_core.credentials.oauth_refresh import (
 )
 from ge_core.credentials.usage import (
     USAGE_READERS,
+    UsageBalance,
     UsageRead,
     UsageStatus,
+    UsageWindow,
+    assigned_key_read,
     read_usage,
     unsupported_usage,
 )
 from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.ports.secrets import SecretNotFound, SecretStore
+from ge_core.scrubber import hint_tail
 
 #: How many provider calls one click runs at once. The vault holds a handful.
 USAGE_FANOUT = 4
@@ -42,6 +50,8 @@ class CredentialUsageReport:
     credential_id: UUID
     read: UsageRead
     checked_at: datetime
+    #: The credential's fingerprint when read; a later secret does not inherit it.
+    fingerprint: str
 
 
 def usage_http_client() -> httpx.AsyncClient:
@@ -112,7 +122,11 @@ async def check_credential_usage(
     """Read each live credential. Recheck a subscription when the click reaches it.
     The list transaction ends before those reads, and a refresh commits first."""
     moment = now or datetime.now(UTC)
-    credentials = list(await list_credentials(session, user_id=user_id))
+    # Revoked rows too, so a key assigned a revoked admin key can say so.
+    every = list(await list_credentials(session, user_id=user_id, include_revoked=True))
+    credentials = [credential for credential in every if credential.revoked_at is None]
+    fingerprints = {c.credential_id: c.fingerprint for c in credentials}
+    links = _admin_links(every)
     subjects = [
         (
             credential.credential_id,
@@ -210,13 +224,190 @@ async def check_credential_usage(
                             http=http,
                         )
                     if isinstance(loaded, UsageRead):
-                        return CredentialUsageReport(credential_id, loaded, moment)
+                        return CredentialUsageReport(
+                            credential_id, loaded, moment, fingerprints[credential_id]
+                        )
                     secret = loaded
                 assert secret is not None
                 try:
                     read = await read_usage(provider, kind, secret, http=http)
                 except Exception:
                     read = _unavailable("The provider did not answer.")
-        return CredentialUsageReport(credential_id, read, moment)
+        return CredentialUsageReport(
+            credential_id, read, moment, fingerprints[credential_id]
+        )
 
-    return list(await asyncio.gather(*(one(item) for item in prepared)))
+    reports = list(await asyncio.gather(*(one(item) for item in prepared)))
+    return _with_assigned_spend(reports, links)
+
+
+@dataclass(frozen=True, slots=True)
+class _AdminLink:
+    """An API key's assigned admin key, as the usage check needs it."""
+
+    tail: str | None
+    admin_id: UUID
+    admin_label: str
+    admin_live: bool
+
+
+def _admin_links(credentials: list[UserCredential]) -> dict[UUID, _AdminLink]:
+    """Each live API key's assigned admin key, resolved from the owner's rows."""
+    by_id = {credential.credential_id: credential for credential in credentials}
+    links: dict[UUID, _AdminLink] = {}
+    for credential in credentials:
+        if credential.revoked_at is not None or credential.admin_credential_id is None:
+            continue
+        admin = by_id.get(credential.admin_credential_id)
+        if admin is None:
+            continue
+        links[credential.credential_id] = _AdminLink(
+            hint_tail(credential.hint),
+            admin.credential_id,
+            admin.label,
+            admin.revoked_at is None,
+        )
+    return links
+
+
+def _with_assigned_spend(
+    reports: list[CredentialUsageReport], links: dict[UUID, _AdminLink]
+) -> list[CredentialUsageReport]:
+    """Give each assigned API key the spend its admin key's one read found for it."""
+    reads = {report.credential_id: report.read for report in reports}
+    return [
+        replace(
+            report,
+            read=assigned_key_read(
+                link.tail,
+                link.admin_label,
+                reads.get(link.admin_id) if link.admin_live else None,
+            ),
+        )
+        if (link := links.get(report.credential_id)) is not None
+        else report
+        for report in reports
+    ]
+
+
+class _StoredWindow(TypedDict):
+    """One plan window as `store_usage_reports` writes it."""
+
+    label: str
+    used_percent: float
+    remaining_percent: float
+    resets_at: str | None
+
+
+def _window_from(stored: _StoredWindow) -> UsageWindow:
+    """A stored plan window back as the reader's type."""
+    resets = stored["resets_at"]
+    return UsageWindow(
+        stored["label"],
+        stored["used_percent"],
+        stored["remaining_percent"],
+        datetime.fromisoformat(resets) if resets else None,
+    )
+
+
+def _money_json(balance: UsageBalance | None) -> dict[str, str] | None:
+    """A money chip as stored; the amount stays a decimal string."""
+    if balance is None:
+        return None
+    return {
+        "amount": balance.amount,
+        "currency": balance.currency,
+        "label": balance.label,
+    }
+
+
+def _money_from(stored: dict[str, str] | None) -> UsageBalance | None:
+    """A stored money chip back as the reader's type."""
+    if stored is None:
+        return None
+    return UsageBalance(stored["amount"], stored["currency"], stored["label"])
+
+
+async def store_usage_reports(
+    session: AsyncSession, reports: list[CredentialUsageReport]
+) -> None:
+    """Replace each credential's stored read with this click's answer."""
+    if not reports:
+        return
+    rows = [
+        {
+            "credential_id": report.credential_id,
+            "fingerprint": report.fingerprint,
+            "status": report.read.status.value,
+            "detail": report.read.detail,
+            "windows": [
+                {
+                    "label": window.label,
+                    "used_percent": window.used_percent,
+                    "remaining_percent": window.remaining_percent,
+                    "resets_at": (
+                        window.resets_at.isoformat() if window.resets_at else None
+                    ),
+                }
+                for window in report.read.windows
+            ],
+            "balance": _money_json(report.read.balance),
+            "spent": _money_json(report.read.spent),
+            "checked_at": report.checked_at,
+        }
+        for report in reports
+    ]
+    statement = insert(StoredCredentialUsage).values(rows)
+    await session.execute(
+        statement.on_conflict_do_update(
+            index_elements=[StoredCredentialUsage.credential_id],
+            set_={
+                column: statement.excluded[column]
+                for column in (
+                    "fingerprint",
+                    "status",
+                    "detail",
+                    "windows",
+                    "balance",
+                    "spent",
+                    "checked_at",
+                )
+            },
+        )
+    )
+
+
+async def stored_usage_reports(
+    session: AsyncSession, *, user_id: str
+) -> list[CredentialUsageReport]:
+    """The owner's last reads for live credentials whose secret has not changed."""
+    rows = await session.scalars(
+        sa.select(StoredCredentialUsage)
+        .join(
+            UserCredential,
+            UserCredential.credential_id == StoredCredentialUsage.credential_id,
+        )
+        .where(
+            UserCredential.user_id == user_id,
+            UserCredential.revoked_at.is_(None),
+            UserCredential.fingerprint == StoredCredentialUsage.fingerprint,
+        )
+    )
+    return [
+        CredentialUsageReport(
+            row.credential_id,
+            UsageRead(
+                UsageStatus(row.status),
+                row.detail,
+                tuple(
+                    _window_from(window)
+                    for window in cast("list[_StoredWindow]", row.windows)
+                ),
+                _money_from(row.balance),
+                _money_from(row.spent),
+            ),
+            row.checked_at,
+            row.fingerprint,
+        )
+        for row in rows
+    ]

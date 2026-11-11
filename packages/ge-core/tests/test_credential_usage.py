@@ -464,7 +464,7 @@ def test_deepseek_total_balance_is_what_is_left() -> None:
 @pytest.mark.parametrize(
     ("provider", "kind", "phrase"),
     [
-        (CredentialProvider.ANTHROPIC, CredentialKind.API_KEY, "admin key"),
+        (CredentialProvider.ANTHROPIC, CredentialKind.API_KEY, "no balance"),
         (CredentialProvider.OPENAI, CredentialKind.API_KEY, "admin key"),
         (CredentialProvider.XAI, CredentialKind.API_KEY, "management key"),
         (CredentialProvider.HUGGINGFACE, CredentialKind.API_KEY, "does not report"),
@@ -784,6 +784,51 @@ async def test_an_sdk_outage_is_not_a_rejected_sign_in(
     assert read.detail == "The provider did not answer."
 
 
+class _LimitHitResult(Exception):
+    """The SDK's `ResultError` after a hit plan: a 429, not an outage."""
+
+    api_error_status = 429
+
+
+async def test_a_hit_weekly_limit_is_reported_not_called_an_outage(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Live 2026-11-11: a rejected `seven_day` event, then a 429 `ResultError`."""
+
+    class _Info:
+        """The event two production sign-ins sent before the turn errored."""
+
+        status = "rejected"
+        rate_limit_type = "seven_day"
+        utilization = None
+        resets_at = 1794560400
+        overage_status = None
+        overage_resets_at = None
+        overage_disabled_reason = None
+
+    class _Message:
+        """The Agent SDK message carrying that event."""
+
+        rate_limit_info = _Info()
+
+    async def hit(prompt: str, env: dict[str, str], cwd: str) -> object:
+        """Yield the rejection, then end the turn as the CLI does."""
+        del prompt, env, cwd
+        yield _Message()
+        raise _LimitHitResult("Claude Code returned an error result: weekly limit")
+
+    monkeypatch.setattr("ge_core.credentials.usage._sdk_query", hit)
+    async with _client(_no_http) as http:
+        read = await read_usage(
+            CredentialProvider.ANTHROPIC,
+            CredentialKind.OAUTH_SUBSCRIPTION,
+            TOKEN,
+            http=http,
+        )
+    assert read.status is UsageStatus.OK
+    assert read.detail == "This plan's limit was hit."
+
+
 async def test_a_blank_sign_in_is_not_sent(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -877,8 +922,9 @@ async def test_deepseek_and_openrouter_use_their_upstream_bases() -> None:
     deepseek_base = provider_upstream(CredentialProvider.DEEPSEEK)
     openrouter_base = provider_upstream(CredentialProvider.OPENROUTER)
     assert deepseek_base is not None and openrouter_base is not None
-    assert seen == [
-        f"{deepseek_base.api_base.rstrip('/')}/user/balance",
+    assert seen[0] == f"{deepseek_base.api_base.rstrip('/')}/user/balance"
+    assert sorted(seen[1:]) == [
+        f"{openrouter_base.api_base.rstrip('/')}/credits",
         f"{openrouter_base.api_base.rstrip('/')}/key",
     ]
     assert deepseek.balance is not None and deepseek.balance.amount == "1.5"
@@ -1808,3 +1854,270 @@ async def test_a_sign_in_that_is_not_the_cli_file_is_not_sent() -> None:
     assert codex.status is UsageStatus.UNAVAILABLE
     assert grok.status is UsageStatus.UNAVAILABLE
     assert codex.detail == "The stored sign-in could not be read."
+
+
+# --- Account balances and admin keys (probed 2026-11-11; synthetic ids) ---
+
+#: `GET /api/v1/key` for an inference key with no cap, as OpenRouter answered.
+_OPENROUTER_KEY_BODY = {
+    "data": {
+        "label": "sk-or-v1-abc...123",
+        "is_management_key": False,
+        "limit": None,
+        "limit_remaining": None,
+        "effective_budget": None,
+        "usage": 250.052307872,
+        "usage_monthly": 62.58670918,
+    }
+}
+#: `GET /api/v1/credits` with that same inference key.
+_OPENROUTER_CREDITS_BODY = {
+    "data": {"total_credits": 260, "total_usage": 250.303701932}
+}
+
+
+def _openrouter_handler(
+    key_body: object, credits_status: int = 200
+) -> tuple[list[str], object]:
+    """A transport answering OpenRouter's `/key` and `/credits` routes."""
+    seen: list[str] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        seen.append(request.url.path)
+        if request.url.path.endswith("/credits"):
+            if credits_status != 200:
+                return httpx.Response(credits_status, json={"error": "no"})
+            return httpx.Response(200, json=_OPENROUTER_CREDITS_BODY)
+        return httpx.Response(200, json=key_body)
+
+    return seen, respond
+
+
+def test_openrouter_credits_left_is_bought_minus_used_rounded_down() -> None:
+    """$260 bought and $250.3037 used leaves $9.69, never an overstated cent."""
+    from ge_core.credentials.usage import parse_openrouter_credits
+
+    read = parse_openrouter_credits(_OPENROUTER_CREDITS_BODY)
+    assert read.status is UsageStatus.OK
+    assert read.balance == UsageBalance("9.69", "USD", "credits left")
+
+
+async def test_openrouter_shows_account_credits_beside_the_key_spend() -> None:
+    """The inference key reads `/credits`, so the row shows the account's balance."""
+    seen, respond = _openrouter_handler(_OPENROUTER_KEY_BODY)
+    async with _client(respond) as http:
+        read = await read_usage(
+            CredentialProvider.OPENROUTER,
+            CredentialKind.API_KEY,
+            "sk-or-key",
+            http=http,
+        )
+    assert sorted(seen) == ["/api/v1/credits", "/api/v1/key"]
+    assert read.status is UsageStatus.OK
+    assert read.balance == UsageBalance("9.69", "USD", "credits left")
+    assert read.spent == UsageBalance("250.052307872", "USD", "spent")
+    assert read.detail == ""
+
+
+async def test_openrouter_falls_back_to_the_key_read_when_credits_refuse() -> None:
+    """A refused `/credits` keeps today's `/key` answer instead of failing the row."""
+    _seen, respond = _openrouter_handler(_OPENROUTER_KEY_BODY, credits_status=403)
+    async with _client(respond) as http:
+        read = await read_usage(
+            CredentialProvider.OPENROUTER,
+            CredentialKind.API_KEY,
+            "sk-or-key",
+            http=http,
+        )
+    assert read.status is UsageStatus.OK
+    assert read.balance is None
+    assert read.detail == "No spending cap on this key."
+
+
+async def test_an_openrouter_key_cap_is_said_beside_the_account_balance() -> None:
+    """A capped key keeps its cap as a sentence; the chip is the account's credits."""
+    capped = {
+        "data": {**_OPENROUTER_KEY_BODY["data"], "limit": 20, "limit_remaining": 5}
+    }
+    _seen, respond = _openrouter_handler(capped)
+    async with _client(respond) as http:
+        read = await read_usage(
+            CredentialProvider.OPENROUTER,
+            CredentialKind.API_KEY,
+            "sk-or-key",
+            http=http,
+        )
+    assert read.balance == UsageBalance("9.69", "USD", "credits left")
+    assert read.detail == "This key's cap has 5 USD left."
+
+
+def _cost_bucket(day: int, results: list[tuple[str | None, float]]) -> dict:
+    """One daily bucket of `/v1/organization/costs?group_by=api_key_id`."""
+    return {
+        "object": "bucket",
+        "start_time": 1793491200 + day * 86400,
+        "end_time": 1793577600 + day * 86400,
+        "results": [
+            {
+                "object": "organization.costs.result",
+                "amount": {"currency": "usd", "value": value},
+                "api_key_id": key_id,
+                "project_id": None,
+                "line_item": None,
+            }
+            for key_id, value in results
+        ],
+    }
+
+
+def _project_key(key_id: str, tail: str) -> dict:
+    """One `/projects/{id}/api_keys` item; the secret is masked but its last four."""
+    return {
+        "id": key_id,
+        "object": "organization.project.api_key",
+        "name": key_id,
+        "redacted_value": "sk-proj-" + "*" * 40 + tail,
+    }
+
+
+def _openai_admin_handler(
+    costs: dict, keys: list[dict], *, key_pages: int = 1
+) -> tuple[list[httpx.Request], object]:
+    """A transport answering the admin key's costs, projects and api_keys routes."""
+    seen: list[httpx.Request] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        path = request.url.path
+        if path.endswith("/organization/costs"):
+            return httpx.Response(200, json=costs)
+        if path.endswith("/api_keys"):
+            after = request.url.params.get("after")
+            size = -(-len(keys) // key_pages)
+            start = 0 if after is None else int(after.split("-")[1]) + 1
+            page = keys[start : start + size]
+            more = start + size < len(keys)
+            return httpx.Response(
+                200,
+                json={
+                    "object": "list",
+                    "data": page,
+                    "has_more": more,
+                    "last_id": f"cursor-{start + len(page) - 1}",
+                },
+            )
+        if path.endswith("/organization/projects"):
+            return httpx.Response(
+                200,
+                json={
+                    "object": "list",
+                    "data": [{"id": "proj_example", "name": "Example"}],
+                    "has_more": False,
+                    "last_id": "proj_example",
+                },
+            )
+        raise AssertionError(f"unexpected {request.url}")
+
+    return seen, respond
+
+
+async def test_an_openai_admin_key_reads_month_spend_per_key() -> None:
+    """Spend sums every bucket; each key's share is found by its last four."""
+    costs = {
+        "object": "page",
+        "has_more": False,
+        "data": [
+            _cost_bucket(0, [("key_agent", 26.321564999999998), ("key_grader", 0.0)]),
+            _cost_bucket(1, [("key_agent", 26.57), ("key_grader", 1.25)]),
+            _cost_bucket(2, [(None, 0.5)]),
+        ],
+    }
+    keys = [_project_key("key_agent", "yW8A"), _project_key("key_grader", "LLsA")]
+    seen, respond = _openai_admin_handler(costs, keys)
+    async with _client(respond) as http:
+        read = await read_usage(
+            CredentialProvider.OPENAI, CredentialKind.ADMIN_KEY, "sk-admin-x", http=http
+        )
+    from ge_core.credentials.usage import KeySpend
+
+    assert read.status is UsageStatus.OK
+    assert read.spent == UsageBalance("54.64", "USD", "spent this month")
+    assert read.detail == "OpenAI reports spend, not a balance."
+    assert read.key_spend == (
+        KeySpend("LLsA", UsageBalance("1.25", "USD", "spent this month")),
+        KeySpend("yW8A", UsageBalance("52.89", "USD", "spent this month")),
+    )
+    costs_request = seen[0]
+    assert costs_request.url.params["group_by"] == "api_key_id"
+    assert costs_request.url.params["limit"] == "31"
+    month = datetime.fromtimestamp(int(costs_request.url.params["start_time"]), UTC)
+    assert (month.day, month.hour, month.minute) == (1, 0, 0)
+    assert costs_request.headers["authorization"] == "Bearer sk-admin-x"
+
+
+async def test_two_org_keys_with_one_last_four_are_not_told_apart() -> None:
+    """Keys sharing a last four get no spend, rather than one getting the other's."""
+    costs = {
+        "object": "page",
+        "has_more": False,
+        "data": [_cost_bucket(0, [("a", 3.0)])],
+    }
+    keys = [_project_key("a", "AAAA"), _project_key("b", "AAAA")]
+    _seen, respond = _openai_admin_handler(costs, keys)
+    async with _client(respond) as http:
+        read = await read_usage(
+            CredentialProvider.OPENAI, CredentialKind.ADMIN_KEY, "sk-admin-x", http=http
+        )
+    from ge_core.credentials.usage import KeySpend
+
+    assert read.key_spend == (KeySpend("AAAA", None),)
+
+
+async def test_openai_key_pages_are_followed_to_the_last() -> None:
+    """A key list on several pages is read through `last_id` until `has_more` ends."""
+    costs = {"object": "page", "has_more": False, "data": []}
+    keys = [_project_key(f"k{i}", f"T{i:03d}") for i in range(5)]
+    seen, respond = _openai_admin_handler(costs, keys, key_pages=3)
+    async with _client(respond) as http:
+        read = await read_usage(
+            CredentialProvider.OPENAI, CredentialKind.ADMIN_KEY, "sk-admin-x", http=http
+        )
+    assert len(read.key_spend) == 5
+    assert sum(1 for r in seen if r.url.path.endswith("/api_keys")) == 3
+
+
+async def test_costs_with_more_pages_are_not_a_partial_month() -> None:
+    """A month never needs a second costs page; one that claims to is not summed."""
+    costs = {
+        "object": "page",
+        "has_more": True,
+        "data": [_cost_bucket(0, [("a", 1.0)])],
+    }
+    _seen, respond = _openai_admin_handler(costs, [])
+    async with _client(respond) as http:
+        read = await read_usage(
+            CredentialProvider.OPENAI, CredentialKind.ADMIN_KEY, "sk-admin-x", http=http
+        )
+    assert read.status is UsageStatus.UNAVAILABLE
+    assert read.spent is None
+
+
+async def test_a_project_key_cannot_read_org_costs() -> None:
+    """A non-admin key saved as admin is refused by OpenAI and said so on the row."""
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(401, json={"error": {"message": "Missing scopes"}})
+
+    async with _client(respond) as http:
+        read = await read_usage(
+            CredentialProvider.OPENAI, CredentialKind.ADMIN_KEY, "sk-proj-x", http=http
+        )
+    assert read.status is UsageStatus.UNAVAILABLE
+    assert read.detail == "The provider rejected this credential."
+
+
+def test_admin_keys_are_offered_only_where_a_reader_exists() -> None:
+    """OpenAI has the one admin reader today; Anthropic's needs a probed key first."""
+    from ge_core.credentials.usage import ADMIN_KEY_PROVIDERS
+
+    assert frozenset({CredentialProvider.OPENAI}) == ADMIN_KEY_PROVIDERS

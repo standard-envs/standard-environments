@@ -35,6 +35,7 @@ from datetime import datetime
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ge_api.db.base import Base, Timestamp, created_at, pg_enum
@@ -132,7 +133,35 @@ class UserCredential(Base):
     expires_at: Mapped[datetime | None] = mapped_column(Timestamp)
     #: Set on revocation. The row survives; the material does not.
     revoked_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    #: The owner's admin key an API key reads its own spend through, by choice.
+    admin_credential_id: Mapped[UUID | None] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("user_credentials.credential_id", ondelete="SET NULL"),
+        index=True,
+    )
 
     @property
     def is_live(self) -> bool:
         return self.revoked_at is None
+
+
+class StoredCredentialUsage(Base):
+    """A credential's last Check usage answer, replaced by the next click."""
+
+    __tablename__ = "credential_usage_reads"
+
+    credential_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("user_credentials.credential_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    #: The credential's fingerprint when read; a replaced secret hides the read.
+    fingerprint: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    status: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    detail: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    windows: Mapped[list[dict[str, object]]] = mapped_column(
+        JSONB, nullable=False, server_default=sa.text("'[]'::jsonb")
+    )
+    balance: Mapped[dict[str, str] | None] = mapped_column(JSONB)
+    spent: Mapped[dict[str, str] | None] = mapped_column(JSONB)
+    checked_at: Mapped[datetime] = mapped_column(Timestamp, nullable=False)

@@ -16,6 +16,7 @@ export function CredentialsSettingsSection() {
     endpointsError,
   } = useVault(identity.userId, {
     credentialOptions: true,
+    credentialUsage: true,
     agentRoster: true,
   });
 

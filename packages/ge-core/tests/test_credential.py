@@ -314,3 +314,37 @@ def test_any_antigravity_scope_alone_is_accepted() -> None:
     and refusing what can authenticate is the expensive mistake."""
     partial = _NO_USABLE_SCOPES + " https://www.googleapis.com/auth/cclog"
     reject_wrong_antigravity_token(_google_token(partial))
+
+
+def test_an_admin_key_has_no_run_path_and_reports_unsupported() -> None:
+    """An admin key cannot call a model, so no run, judge or default can use it."""
+    from ge_core.models.credential import (
+        ADMIN_KEY_REASON,
+        CredentialHealth,
+        health_of,
+        reject_kind_without_a_path,
+    )
+
+    with pytest.raises(CredentialNotMaterialisable) as refused:
+        env_for(CredentialProvider.OPENAI, CredentialKind.ADMIN_KEY, "sk-admin-example")
+    assert ADMIN_KEY_REASON in str(refused.value)
+    # Stored, not refused at registration: Check usage is what it is for.
+    reject_kind_without_a_path(CredentialProvider.OPENAI, CredentialKind.ADMIN_KEY)
+    health = health_of(
+        CredentialProvider.OPENAI, CredentialKind.ADMIN_KEY, expires_at=None
+    )
+    assert health is CredentialHealth.UNSUPPORTED
+
+
+@pytest.mark.parametrize(
+    ("stored", "tail"),
+    [("sk-proj…yW8A", "yW8A"), ("auth.json", None), ("…", None), ("sk-…ab", None)],
+)
+def test_hint_tail_is_the_four_characters_a_hint_kept(
+    stored: str, tail: str | None
+) -> None:
+    """The last four a hint shows match a provider's masked key; others are None."""
+    from ge_core.scrubber import hint, hint_tail
+
+    assert hint_tail(stored) == tail
+    assert hint_tail(hint("sk-proj-" + "x" * 40 + "yW8A")) == "yW8A"

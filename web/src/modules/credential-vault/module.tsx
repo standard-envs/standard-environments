@@ -42,6 +42,7 @@ import {
   MAX_CREDENTIAL_LABEL_LENGTH,
   MIN_CREDENTIAL_LENGTH,
   type Credential,
+  type CredentialDraft,
   type CredentialKind,
   type CredentialPatch,
   type CredentialProvider,
@@ -64,7 +65,7 @@ import type { CredentialVaultConfig } from "./manifest";
 
 type Props = ModuleProps<
   CredentialVaultConfig,
-  "credentials" | "credentialOptions",
+  "credentials" | "credentialOptions" | "credentialUsage",
   | "credentials.add"
   | "credentials.revoke"
   | "credentials.setDefault"
@@ -82,9 +83,6 @@ export default function CredentialVault({
   const [showRevoked, setShowRevoked] = useState(false);
   const [checking, setChecking] = useState(false);
   const [usageError, setUsageError] = useState<string | null>(null);
-  const [usageById, setUsageById] = useState<
-    ReadonlyMap<string, { usage: CredentialUsage; fingerprint: string }>
-  >(() => new Map());
   // Stored rows read their task marker here too: only `providers` narrows this list,
   // and no layout sets it (settings-credentials in layouts.ts), so no row loses it.
   const options = useMemo(
@@ -95,37 +93,17 @@ export default function CredentialVault({
   const live = data.credentials.filter((credential) => !credential.revokedAt);
   const revoked = data.credentials.filter((credential) => credential.revokedAt);
   const shown = showRevoked ? data.credentials : live;
-  const usageRows = [...usageById.values()]
-    .filter((row) =>
-      live.some(
-        (credential) =>
-          credential.id === row.usage.credentialId &&
-          credential.fingerprint === row.fingerprint,
-      ),
-    )
-    .map((row) => row.usage);
+  // The server stores the last click and hides a read once its key's secret changes.
+  const usageById = new Map(data.credentialUsage.map((row) => [row.credentialId, row]));
+  const usageRows = live.flatMap((credential) => usageById.get(credential.id) ?? []);
+  const adminKeys = live.filter((credential) => credential.kind === "admin_key");
 
-  /** Ask every live credential and keep the chips until the next click. */
+  /** Ask every live credential; the old answers stay on screen until new ones land. */
   async function checkUsage() {
-    const fingerprints = new Map(
-      live.map((credential) => [credential.id, credential.fingerprint]),
-    );
     setChecking(true);
     setUsageError(null);
-    setUsageById(new Map());
     try {
-      const reported = await actions["credentials.checkUsage"]();
-      if (reported === undefined) return;
-      setUsageById(
-        new Map(
-          reported.flatMap((row) => {
-            const fingerprint = fingerprints.get(row.credentialId);
-            return fingerprint === undefined
-              ? []
-              : [[row.credentialId, { usage: row, fingerprint }] as const];
-          }),
-        ),
-      );
+      await actions["credentials.checkUsage"]();
     } catch (error) {
       setUsageError(error instanceof Error ? error.message : "Usage check failed.");
     } finally {
@@ -201,6 +179,7 @@ export default function CredentialVault({
         <AddCredentialForm
           instanceId={instanceId}
           options={options}
+          adminKeys={adminKeys}
           onCancel={() => setAdding(false)}
           onSubmit={async (draft) => {
             await actions["credentials.add"](draft);
@@ -220,11 +199,18 @@ export default function CredentialVault({
             }
             allowRevoke={config.allowRevoke}
             allowEdit={config.allowEdit}
-            usage={
-              !credential.revokedAt &&
-              usageById.get(credential.id)?.fingerprint === credential.fingerprint
-                ? usageById.get(credential.id)?.usage
-                : undefined
+            usage={credential.revokedAt ? undefined : usageById.get(credential.id)}
+            adminKeys={
+              offersAdminKey(options, credential.provider)
+                ? adminKeys.filter((admin) => admin.provider === credential.provider)
+                : []
+            }
+            assignedTo={live
+              .filter((key) => key.adminCredentialId === credential.id)
+              .map((key) => key.label)}
+            adminLabel={
+              data.credentials.find((row) => row.id === credential.adminCredentialId)
+                ?.label
             }
             checking={checking}
             onSetDefault={() =>
@@ -247,6 +233,16 @@ export default function CredentialVault({
         ) : null}
       </div>
     </div>
+  );
+}
+
+/** Whether the server offers an admin key for this provider. */
+function offersAdminKey(
+  options: readonly ProviderOption[],
+  provider: CredentialProvider,
+): boolean {
+  return options.some(
+    (option) => option.provider === provider && option.kinds.includes("admin_key"),
   );
 }
 
@@ -319,6 +315,9 @@ function CredentialRow({
   allowRevoke,
   allowEdit,
   usage,
+  adminKeys,
+  assignedTo,
+  adminLabel,
   checking,
   onRevoke,
   onSetDefault,
@@ -329,6 +328,12 @@ function CredentialRow({
   allowRevoke: boolean;
   allowEdit: boolean;
   usage: CredentialUsage | undefined;
+  /** Live admin keys this row's provider offers, for an API key's Edit form. */
+  adminKeys: readonly Credential[];
+  /** For an admin key: the names of the API keys assigned to it. */
+  assignedTo: readonly string[];
+  /** For an API key: its assigned admin key's name, revoked or not. */
+  adminLabel: string | undefined;
   checking: boolean;
   onRevoke: () => void;
   onSetDefault: () => void;
@@ -344,8 +349,11 @@ function CredentialRow({
      hour. "expiry unknown" was truthful but read as a gap (principal,
      2026-08-26) — for refresh-managed subscriptions, say what actually
      happens instead. */
-  const health =
-    credential.health === "unknown" && credential.kind === "oauth_subscription"
+  // An admin key is never runnable by design, so it is not shown as a broken key.
+  const admin = credential.kind === "admin_key";
+  const health = admin
+    ? { label: "billing only", tone: "neutral" as const }
+    : credential.health === "unknown" && credential.kind === "oauth_subscription"
       ? { label: "auto-refreshed", tone: "neutral" as const }
       : healthPresentation(credential.health);
   const expiry = expiryNote(credential.expiresAt);
@@ -355,10 +363,10 @@ function CredentialRow({
       <div
         className={cn(
           "flex items-center gap-2.5 px-3 py-2.5",
-          !credential.usable && "opacity-60",
+          !credential.usable && !admin && "opacity-60",
         )}
       >
-        <Glyph tone={credential.usable ? "accent" : "faint"} size="lg">
+        <Glyph tone={credential.usable || admin ? "accent" : "faint"} size="lg">
           {providerGlyph(credential.provider)}
         </Glyph>
 
@@ -381,6 +389,9 @@ function CredentialRow({
                 `expiring soon` is runnable and still worth saying out loud. */}
             <Chip tone={health.tone}>{health.label}</Chip>
             {credential.isDefault ? <Chip tone="ok">default</Chip> : null}
+            {credential.adminCredentialId && !revoked ? (
+              <Chip>{`admin key: ${adminLabel ?? "removed"}`}</Chip>
+            ) : null}
             {taskSecretEnv.length > 0 && !revoked ? (
               <Chip>{`tasks: ${taskSecretEnv.join(", ")}`}</Chip>
             ) : null}
@@ -392,7 +403,13 @@ function CredentialRow({
               {expiry ? ` · ${expiry}` : ""}
             </span>
           </div>
-          {credential.unusableReason ? (
+          {admin && !revoked ? (
+            <p className="mt-1 font-mono text-[10.5px] text-muted">
+              {assignedTo.length > 0
+                ? `Reads spend for ${assignedTo.join(", ")}. Never runs a model.`
+                : "Reads billing only. Assign it to an API key in that key's Edit."}
+            </p>
+          ) : credential.unusableReason ? (
             <p className="mt-1 font-mono text-[10.5px] text-warn">
               {credential.unusableReason}
             </p>
@@ -444,6 +461,7 @@ function CredentialRow({
       {editing && !revoked ? (
         <EditCredentialForm
           credential={credential}
+          adminKeys={adminKeys}
           onClose={() => setEditing(false)}
           onSave={async (patch) => {
             setSaving(true);
@@ -462,6 +480,42 @@ function CredentialRow({
 const FIELD =
   "h-7 w-full rounded-[var(--radius)] border border-border bg-elev px-2 text-[12.5px] text-text outline-none focus:border-accent";
 
+/** The admin key an API key reads its spend through, picked by name. */
+function AdminKeyField({
+  adminKeys,
+  value,
+  onChange,
+  missing,
+}: {
+  adminKeys: readonly Credential[];
+  value: string;
+  onChange: (next: string) => void;
+  /** An assigned admin key that is no longer live, kept selectable until changed. */
+  missing?: string;
+}) {
+  return (
+    <label className="grid gap-1">
+      <span className="font-mono text-[10.5px] text-faint">
+        admin key (shows this key&apos;s spend in Check usage)
+      </span>
+      <select
+        aria-label="admin key"
+        className={FIELD}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+      >
+        <option value="">None</option>
+        {missing ? <option value={missing}>revoked admin key</option> : null}
+        {adminKeys.map((admin) => (
+          <option key={admin.id} value={admin.id}>
+            {admin.label}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
 const SHORT_SECRET =
   `A credential shorter than ${MIN_CREDENTIAL_LENGTH} characters is refused: ` +
   "the artifact scrubber would replace every occurrence of it in trial " +
@@ -469,14 +523,20 @@ const SHORT_SECRET =
 
 function EditCredentialForm({
   credential,
+  adminKeys,
   onClose,
   onSave,
 }: {
   credential: Credential;
+  adminKeys: readonly Credential[];
   onClose: () => void;
   onSave: (patch: CredentialPatch) => Promise<void>;
 }) {
   const [label, setLabel] = useState(credential.label);
+  const [adminId, setAdminId] = useState(credential.adminCredentialId ?? "");
+  const assignable =
+    credential.kind === "api_key" &&
+    (adminKeys.length > 0 || Boolean(credential.adminCredentialId));
   const [secret, setSecret] = useState("");
   const [sourceFile, setSourceFile] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -530,6 +590,9 @@ function EditCredentialForm({
         ? { label: trimmed }
         : {}),
       ...(secret ? { secret } : {}),
+      ...(adminId !== (credential.adminCredentialId ?? "")
+        ? { adminCredentialId: adminId || null }
+        : {}),
     };
     if (Object.keys(patch).length === 0) {
       onClose();
@@ -564,6 +627,20 @@ function EditCredentialForm({
         </EntityChip>
         <Chip>{KIND_LABEL[credential.kind]}</Chip>
       </div>
+
+      {assignable ? (
+        <AdminKeyField
+          adminKeys={adminKeys}
+          value={adminId}
+          onChange={setAdminId}
+          missing={
+            credential.adminCredentialId &&
+            !adminKeys.some((admin) => admin.id === credential.adminCredentialId)
+              ? credential.adminCredentialId
+              : undefined
+          }
+        />
+      ) : null}
 
       <label className="grid gap-1">
         <span className="font-mono text-[10.5px] text-faint">name</span>
@@ -638,18 +715,16 @@ function EditCredentialForm({
 function AddCredentialForm({
   instanceId,
   options,
+  adminKeys,
   onCancel,
   onSubmit,
 }: {
   instanceId: string;
   options: readonly ProviderOption[];
+  /** Every live admin key; the form offers the selected provider's. */
+  adminKeys: readonly Credential[];
   onCancel: () => void;
-  onSubmit: (draft: {
-    provider: CredentialProvider;
-    kind: CredentialKind;
-    label?: string;
-    secret: string;
-  }) => Promise<void>;
+  onSubmit: (draft: CredentialDraft) => Promise<void>;
 }) {
   /**
    * Both selections are *overrides*, null until the user makes one, and the
@@ -663,6 +738,8 @@ function AddCredentialForm({
    */
   const [chosenProvider, setChosenProvider] = useState<string | null>(null);
   const [chosenKind, setChosenKind] = useState<CredentialKind | null>(null);
+  // Null until picked: one admin key for the provider is then preselected.
+  const [chosenAdmin, setChosenAdmin] = useState<string | null>(null);
 
   const selected =
     options.find((option) => option.provider === chosenProvider) ?? options[0];
@@ -702,9 +779,21 @@ function AddCredentialForm({
 
   const descriptor = secretDescriptor(selected.provider, kind);
   const tooShort = secret.length > 0 && secret.length < MIN_CREDENTIAL_LENGTH;
+  const providerAdmins =
+    kind === "api_key" && selected.kinds.includes("admin_key")
+      ? adminKeys.filter((admin) => admin.provider === selected.provider)
+      : [];
+  const adminId =
+    chosenAdmin !== null &&
+    (chosenAdmin === "" || providerAdmins.some((admin) => admin.id === chosenAdmin))
+      ? chosenAdmin
+      : providerAdmins.length === 1
+        ? providerAdmins[0].id
+        : "";
 
   function selectProvider(next: string) {
     setChosenProvider(next);
+    setChosenAdmin(null);
     // Clearing the kind override re-derives it from the new provider's own
     // list, which is why there is no snap-to-valid branch here any more.
     setChosenKind(null);
@@ -752,6 +841,7 @@ function AddCredentialForm({
         // numbers the name when this person already has that one.
         ...(label.trim() ? { label: label.trim() } : {}),
         secret: submittedSecret,
+        ...(adminId ? { adminCredentialId: adminId } : {}),
       });
       setLabel("");
     } catch (caught) {
@@ -804,6 +894,16 @@ function AddCredentialForm({
           </select>
         </label>
       </div>
+
+      {providerAdmins.length > 0 ? (
+        <div className="mt-2.5">
+          <AdminKeyField
+            adminKeys={providerAdmins}
+            value={adminId}
+            onChange={setChosenAdmin}
+          />
+        </div>
+      ) : null}
 
       <label className="mt-2.5 grid gap-1">
         <span className="font-mono text-[10.5px] text-faint">name (lowercase letters, numbers, underscores)</span>
@@ -870,7 +970,9 @@ function AddCredentialForm({
       ) : null}
 
       <p className="mt-2 text-[11px] leading-relaxed text-faint">
-        {selected?.delivery === "task" ? (
+        {kind === "admin_key" ? (
+          "Stored behind a reference and used only by Check usage to read billing. It never runs a model. "
+        ) : selected?.delivery === "task" ? (
           `Stored behind a reference and given only to a task that declares ${(selected.taskSecretEnv ?? []).join(", ")} in its environment, in that task's own run. `
         ) : (
           <>

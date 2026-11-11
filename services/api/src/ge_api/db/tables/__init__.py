@@ -100,7 +100,7 @@ from ge_api.db.tables.compute_usage import (
 )
 from ge_api.db.tables.configuration_efforts import ConfigurationObservedEfforts
 from ge_api.db.tables.content_scans import ContentScan
-from ge_api.db.tables.credentials import UserCredential
+from ge_api.db.tables.credentials import StoredCredentialUsage, UserCredential
 from ge_api.db.tables.custom_benchmarks import CustomBenchmark, CustomBenchmarkTask
 from ge_api.db.tables.dataset_pipelines import (
     DatasetPipelineDefinition,
@@ -545,6 +545,7 @@ __all__ = [
     "HarnessRegistrySnapshot",
     "User",
     "UserCredential",
+    "StoredCredentialUsage",
     "UserPluginPick",
     "UserCliModels",
     "UserCapability",

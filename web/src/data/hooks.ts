@@ -134,6 +134,8 @@ export const queryKeys = {
   trialTask: (trialId: string, devUserId: string) =>
     ["trial", trialId, devUserId, "task"] as const,
   credentials: (devUserId: string) => ["credentials", devUserId] as const,
+  credentialUsage: (devUserId: string) =>
+    ["credentials", devUserId, "usage"] as const,
   credentialOptions: (devUserId: string) =>
     ["credential-options", devUserId] as const,
   endpoints: (devUserId: string) => ["endpoints", devUserId] as const,
@@ -2291,6 +2293,7 @@ export function useVault(
   devUserId: string,
   {
     credentialOptions: loadCredentialOptions = false,
+    credentialUsage: loadCredentialUsage = false,
     agentRoster: loadAgentRoster = false,
   } = {},
 ): Vault {
@@ -2309,6 +2312,14 @@ export function useVault(
     queryKey: queryKeys.credentialOptions(devUserId),
     queryFn: ({ signal }) => api.fetchCredentialOptions(signal),
     enabled: loadCredentialOptions,
+  });
+
+  /** The last Check usage the server stored; read once, replaced by the next click. */
+  const usageKey = useMemo(() => queryKeys.credentialUsage(devUserId), [devUserId]);
+  const credentialUsage = useQuery({
+    queryKey: usageKey,
+    queryFn: ({ signal }) => api.fetchStoredCredentialUsage(signal),
+    enabled: loadCredentialUsage,
   });
 
   /** The roster the self-hosted-servers module requires; opt-in, and never
@@ -2362,11 +2373,12 @@ export function useVault(
         await api.updateCredential(credentialId, patch);
         await invalidatePrivateMetadata();
       },
-      // Allowance stays in the module. The list still refreshes so a rotated
+      // The answers replace the stored ones. The list refreshes so a rotated
       // sign-in's health matches the token the click just stored.
       "credentials.checkUsage": async () => {
         const reported = await api.checkCredentialUsage();
-        await queryClient.invalidateQueries({ queryKey: credentialKey });
+        queryClient.setQueryData(usageKey, reported);
+        await queryClient.invalidateQueries({ queryKey: credentialKey, exact: true });
         return reported;
       },
       // The upstream key in a draft is write-only, so no useMutation here
@@ -2448,18 +2460,20 @@ export function useVault(
         return progress;
       },
     }),
-    [invalidatePrivateMetadata],
+    [credentialKey, invalidatePrivateMetadata, queryClient, usageKey],
   );
 
   const resources: ResourceEnvelope = useMemo(
     () => ({
       credentials: credentials.data,
       credentialOptions: credentialOptions.data ?? [],
+      credentialUsage: credentialUsage.data ?? [],
       endpoints: endpoints.data,
       ...(loadAgentRoster ? { agentRoster: roster.data?.verdicts ?? NO_VERDICTS } : {}),
     }),
     [
       credentialOptions.data,
+      credentialUsage.data,
       credentials.data,
       endpoints.data,
       loadAgentRoster,

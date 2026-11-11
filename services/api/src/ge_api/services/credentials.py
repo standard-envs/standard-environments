@@ -65,9 +65,11 @@ from ge_core.credentials.oauth_refresh import (
     RefreshedAuth,
     SubscriptionRefresh,
 )
+from ge_core.credentials.usage import ADMIN_KEY_PROVIDERS
 from ge_core.harbor.provider_support import credentialless_harnesses
 from ge_core.models.compute_providers import compute_credential_kinds
 from ge_core.models.credential import (
+    ADMIN_KEY_REASON,
     RUNNABLE_HEALTH,
     CredentialHealth,
     CredentialKind,
@@ -75,6 +77,7 @@ from ge_core.models.credential import (
     CredentialNotMaterialisable,
     CredentialProvider,
     CredentialRole,
+    CredentialShapeRejected,
     env_for,
     health_of,
     provider_display_name,
@@ -1378,6 +1381,10 @@ def _reject_inadmissible_secret(
     # refused here rather than stored to report `unsupported` forever. Merely
     # unresearched pairs are untouched -- SPEC 5.3c stores those deliberately.
     reject_kind_without_a_path(provider, kind)
+    if kind is CredentialKind.ADMIN_KEY and provider not in ADMIN_KEY_PROVIDERS:
+        raise CredentialShapeRejected(
+            f"{provider_display_name(provider)} admin keys have no usage reader yet"
+        )
 
     if provider is CredentialProvider.ANTIGRAVITY:
         reject_wrong_antigravity_token(secret)
@@ -1434,6 +1441,7 @@ async def register_credential(
     label: str | None = None,
     default_name: str | None = None,
     expires_at: datetime | None = None,
+    admin_credential_id: UUID | None = None,
 ) -> UserCredential:
     """Store a credential and return its metadata row.
 
@@ -1454,6 +1462,14 @@ async def register_credential(
     now reads as something a person recognises.
     """
     _reject_inadmissible_secret(provider, kind, secret)
+    if admin_credential_id is not None:
+        await _assignable_admin_key(
+            session,
+            user_id=user_id,
+            provider=provider,
+            kind=kind,
+            admin_credential_id=admin_credential_id,
+        )
 
     await lock_secret_registry(session)
     printed = await reject_duplicate_credential(
@@ -1487,6 +1503,7 @@ async def register_credential(
         fingerprint=printed,
         hint=hint(secret),
         expires_at=expires_at,
+        admin_credential_id=admin_credential_id,
     )
     session.add(credential)
     try:
@@ -1654,6 +1671,56 @@ async def replace_credential_secret(
         await store.delete(ref)
         raise
     return credential, replaced
+
+
+async def _assignable_admin_key(
+    session: AsyncSession,
+    *,
+    user_id: str,
+    provider: CredentialProvider,
+    kind: CredentialKind,
+    admin_credential_id: UUID,
+) -> UserCredential:
+    """The owner's live admin key for this provider, or the reason it cannot be."""
+    if kind is not CredentialKind.API_KEY:
+        raise CredentialShapeRejected("only an API key can be assigned an admin key")
+    admin = await session.get(UserCredential, admin_credential_id)
+    # Another person's key is "not found" here, so the refusal says nothing about it.
+    if admin is None or admin.user_id != user_id:
+        raise CredentialShapeRejected("that admin key was not found")
+    if admin.kind is not CredentialKind.ADMIN_KEY:
+        raise CredentialShapeRejected(f"{admin.label!r} is not an admin key")
+    if admin.provider is not provider:
+        raise CredentialShapeRejected(
+            f"{admin.label!r} is a {provider_display_name(admin.provider)} admin key"
+        )
+    if admin.revoked_at is not None:
+        raise CredentialShapeRejected(f"admin key {admin.label!r} was revoked")
+    return admin
+
+
+async def assign_admin_key(
+    session: AsyncSession,
+    *,
+    credential_id: UUID,
+    user_id: str,
+    admin_credential_id: UUID | None,
+) -> UserCredential:
+    """Point an API key at the admin key it reads spend through, or at none."""
+    credential = await _read_credential_for_update(
+        session, credential_id=credential_id, user_id=user_id
+    )
+    if admin_credential_id is not None:
+        await _assignable_admin_key(
+            session,
+            user_id=user_id,
+            provider=credential.provider,
+            kind=credential.kind,
+            admin_credential_id=admin_credential_id,
+        )
+    credential.admin_credential_id = admin_credential_id
+    await session.flush()
+    return credential
 
 
 async def set_default_credential(
@@ -1890,6 +1957,8 @@ def unusable_reason(credential: UserCredential, health: CredentialHealth) -> str
             "(automatic token refresh is not implemented -- SPEC 5.3c does not "
             "specify whether we refresh, prompt, or fail)"
         )
+    if credential.kind is CredentialKind.ADMIN_KEY:
+        return f"credential {credential.label!r} is an admin key: {ADMIN_KEY_REASON}"
     if health is CredentialHealth.UNSUPPORTED:
         return (
             f"{credential.provider.value}/{credential.kind.value} has no verified "

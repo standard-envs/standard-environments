@@ -99,6 +99,8 @@ export interface ResourceMap {
   credentials: readonly Credential[];
   /** Server-authored provider and credential-kind options. */
   credentialOptions: readonly CredentialOption[];
+  /** The last Check usage answers the server stored, one per live credential. */
+  credentialUsage: readonly CredentialUsage[];
   /** The native harness roster. The vault declares it because the roster is
    *  what the server uses to advertise which provider/kind pairs satisfy a
    *  harness, so the add form's options follow the server instead of a table

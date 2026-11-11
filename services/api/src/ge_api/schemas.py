@@ -3484,6 +3484,8 @@ class UserCredentialCreate(BaseModel):
     #: When the provider says it stops working, if known. Stored, surfaced, and
     #: enforced at run time; refresh is unspecified and not built.
     expires_at: datetime | None = None
+    #: The owner's admin key this API key reads its spend through, if any.
+    admin_credential_id: UUID | None = None
 
     @model_validator(mode="after")
     def api_key_only_providers(self) -> UserCredentialCreate:
@@ -3553,6 +3555,8 @@ class UserCredentialRead(ORMModel):
     #: Variables that reach this saved key through the gateway with an SE key, the
     #: key shown as a placeholder; None when the gateway cannot serve this row.
     gateway_env: dict[str, str] | None = None
+    #: The admin key this API key reads its spend through, when one is assigned.
+    admin_credential_id: UUID | None = None
 
 
 class UsageWindowRead(BaseModel):
@@ -3586,7 +3590,8 @@ class CredentialUsageRead(BaseModel):
 
 class UserCredentialUpdate(BaseModel):
     """Rename a stored credential, replace its secret, or both; a field left
-    out is kept. Provider and kind are fixed: a different pair is a new credential."""
+    out is kept, and an explicit null admin key removes the assignment. Provider and
+    kind are fixed: a different pair is a new credential."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -3598,6 +3603,8 @@ class UserCredentialUpdate(BaseModel):
         | SkipJsonSchema[None]
     ) = None
     secret: CredentialSecret | SkipJsonSchema[None] = None
+    #: An admin key to read this API key's spend through; null removes it.
+    admin_credential_id: UUID | None = None
 
     @model_validator(mode="after")
     def some_field_was_set(self) -> UserCredentialUpdate:

@@ -80,6 +80,7 @@ export const PROVIDER_DESCRIPTORS: Record<
         accept: "application/json,.json",
       },
       api_key: { hint: "sk-…", entry: "paste" },
+      admin_key: { hint: "sk-admin-… (reads billing; never runs a model)", entry: "paste" },
     },
   },
   antigravity: {
@@ -145,6 +146,7 @@ export const PROVIDER_DESCRIPTORS: Record<
 export const KIND_LABEL: Record<CredentialKind, string> = {
   oauth_subscription: "OAuth subscription",
   api_key: "API key",
+  admin_key: "Admin key",
 };
 
 /** The four billing tiers a launch snapshot can report (430); a closed enum
@@ -206,7 +208,11 @@ export function filterProviderOptions(
   );
 }
 
-const KIND_ORDER: readonly CredentialKind[] = ["oauth_subscription", "api_key"];
+const KIND_ORDER: readonly CredentialKind[] = [
+  "oauth_subscription",
+  "api_key",
+  "admin_key",
+];
 
 /**
  * The provider/kind pairs to offer, read off the agent roster.
