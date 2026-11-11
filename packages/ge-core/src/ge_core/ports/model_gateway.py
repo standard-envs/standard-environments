@@ -15,6 +15,7 @@ from ge_core.models.credential import (
     CredentialProvider,
 )
 from ge_core.models.market import CredentialSource
+from ge_core.models.model_shapes import gateway_selection_id
 from ge_core.ports.meter import SpendCeiling
 
 #: The route columns' scale (`Numeric(30, 18)`); every price is bounded to it.
@@ -210,10 +211,16 @@ class GatewayKind(StrEnum):
 
 @dataclass(frozen=True)
 class ModelTarget:
+    """One harness and the model it runs; an OpenRouter model is held by its bare id."""
+
     harness: str
     provider_model_id: str
 
     def __post_init__(self) -> None:
+        """Replace an OpenRouter Harbor name with its bare id; refuse a bad target."""
+        object.__setattr__(
+            self, "provider_model_id", gateway_selection_id(self.provider_model_id)
+        )
         if not self.harness.isascii() or not 1 <= len(self.harness) <= 200:
             raise ValueError("harness must be nonempty bounded ASCII")
         if (

@@ -1,0 +1,56 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/byok-openrouter-target"
+  at: "2026-11-11T17:11:31Z"
+  kind: reread
+  status: pass
+  method: "Read the own-key paragraph ('A key never takes another provider's row' through 'on every lane') against services/api/src/ge_api/services/jobs.py (_litellm_byok_intent, _own_key_row_for), ge_core own_key_model and gateway_selection_id, ge_core/ports/model_gateway.py ModelTarget, schemas.py ModelTargetRequest and web/src/lib/harness-routing.ts rosterWithListings. The rest of the note was not re-read."
+  details: "Own-key OpenRouter target id (2026-11-11): the launcher sends the Harbor name; ModelTarget keeps the bare selection id for either form and ModelTargetRequest builds one at parse time, so a refused target is a 422; before, every own-key OpenRouter launch answered 500."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/byok-openrouter-target"
+  at: "2026-11-11T17:11:32Z"
+  kind: reread
+  status: pass
+  method: "Read the 'own-key routes' bullet (native-key harnesses, selection ids) against services/agents.py route choices, ModelTarget and rosterWithListings. The rest of the note was not re-read."
+  details: "Own-key OpenRouter target id (2026-11-11): a launch may name a route's model by its Harbor name; ModelTarget keeps the bare id."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/byok-openrouter-target"
+  at: "2026-11-11T17:11:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check only because run-submission.md changed. Searched each for ModelTarget, own_key_model, gateway_selection_id, 'selection id' and 'Harbor name': no body matches (worker-loop.md matched only in its attestation history), so the own-key target paragraph added to run-submission.md describes nothing these notes state. Not re-read otherwise."
+  details: "Own-key OpenRouter target id (2026-11-11): no text in these notes changes."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/byok-openrouter-target"
+  at: "2026-11-11T17:11:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check only because run-submission.md changed. Searched each for ModelTarget, own_key_model, gateway_selection_id, 'selection id' and 'Harbor name': no body matches (worker-loop.md matched only in its attestation history), so the own-key target paragraph added to run-submission.md describes nothing these notes state. Not re-read otherwise."
+  details: "Own-key OpenRouter target id (2026-11-11): no text in these notes changes."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/byok-openrouter-target"
+  at: "2026-11-11T17:11:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check only because run-submission.md changed. Searched each for ModelTarget, own_key_model, gateway_selection_id, 'selection id' and 'Harbor name': no body matches (worker-loop.md matched only in its attestation history), so the own-key target paragraph added to run-submission.md describes nothing these notes state. Not re-read otherwise."
+  details: "Own-key OpenRouter target id (2026-11-11): no text in these notes changes."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/byok-openrouter-target"
+  at: "2026-11-11T17:11:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check only because run-submission.md changed. Searched each for ModelTarget, own_key_model, gateway_selection_id, 'selection id' and 'Harbor name': no body matches (worker-loop.md matched only in its attestation history), so the own-key target paragraph added to run-submission.md describes nothing these notes state. Not re-read otherwise."
+  details: "Own-key OpenRouter target id (2026-11-11): no text in these notes changes."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/byok-openrouter-target"
+  at: "2026-11-11T17:11:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check only because run-submission.md changed. Searched each for ModelTarget, own_key_model, gateway_selection_id, 'selection id' and 'Harbor name': no body matches (worker-loop.md matched only in its attestation history), so the own-key target paragraph added to run-submission.md describes nothing these notes state. Not re-read otherwise."
+  details: "Own-key OpenRouter target id (2026-11-11): no text in these notes changes."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/byok-openrouter-target"
+  at: "2026-11-11T17:11:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because test_jobs_api.py changed; the OpenRouter own-key launch test gained a parameter for the Harbor-name id. Searched the note for ModelTarget, own_key and OpenRouter: it describes WorkOS sign-in setup, which this diff does not touch. Not re-read otherwise."
+  details: "Attestation only (own-key OpenRouter target id, 2026-11-11): no WorkOS setup step changes."

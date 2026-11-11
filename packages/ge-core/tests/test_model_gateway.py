@@ -1103,3 +1103,24 @@ def test_openrouter_drops_a_default_effort_it_cannot_offer() -> None:
     model = _catalog_model(row, datetime.now(UTC))
     assert model.efforts == ("high", "low")
     assert model.default_effort is None
+
+
+def test_a_target_named_by_its_harbor_name_keeps_openrouters_bare_selection_id() -> (
+    None
+):
+    """The launcher sends an own-key OpenRouter pick by its Harbor name; a target
+    holds the bare selection id, and other providers' ids stay qualified."""
+    module = _gateway_module()
+
+    picked = module.ModelTarget(
+        "claude-code", "openrouter/deepseek/deepseek-v4.1-flash-1017"
+    )
+
+    assert picked == module.ModelTarget(
+        "claude-code", "deepseek/deepseek-v4.1-flash-1017"
+    )
+    assert module.ModelTarget("goose", "deepseek/deepseek-flash").provider_model_id == (
+        "deepseek/deepseek-flash"
+    )
+    with pytest.raises(ValueError, match="unprefixed"):
+        module.ModelTarget("goose", "openrouter/openrouter/deepseek/x")

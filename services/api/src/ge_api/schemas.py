@@ -130,7 +130,11 @@ from ge_core.models.trial import (
     validate_reward_outcome,
 )
 from ge_core.ports.identity import Capability, Role
-from ge_core.ports.model_gateway import CatalogFreshness, CatalogUnavailableReason
+from ge_core.ports.model_gateway import (
+    CatalogFreshness,
+    CatalogUnavailableReason,
+    ModelTarget,
+)
 from ge_core.ports.runner import RunStatus
 from ge_core.repo_manifest import MAX_MANIFEST_PATH, manifest_path
 from ge_core.retry_policy import SystemErrorKind
@@ -669,10 +673,20 @@ CompactionChoices = dict[
 
 
 class ModelTargetRequest(BaseModel):
+    """An exact target a launch names, parsed into the id ModelTarget holds."""
+
     model_config = ConfigDict(extra="forbid")
 
     harness: str = Field(min_length=1, max_length=200)
     provider_model_id: str = Field(min_length=1, max_length=200)
+
+    @model_validator(mode="after")
+    def _as_model_target(self) -> Self:
+        """Refuse what ModelTarget refuses here, as a 422; store the id it keeps."""
+        self.provider_model_id = ModelTarget(
+            self.harness, self.provider_model_id
+        ).provider_model_id
+        return self
 
 
 def _lane_provider_schema(schema: dict[str, Any]) -> None:
