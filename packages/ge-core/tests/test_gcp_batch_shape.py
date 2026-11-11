@@ -1244,8 +1244,9 @@ async def test_a_peak_at_or_above_the_declaration_keeps_it(tmp_path, monkeypatch
 
 
 def test_a_verifier_built_from_the_task_image_counts_the_task_build_clock():
-    """Graded in place, a 3,600 s environment and the verifier rebuilding it under the same
-    clock (`source_build_clock`) both fit the phase, not 3,600 s plus the verifier's 900 s."""
+    """Graded in place, a 3,600 s environment and the verifier rebuilding it under
+    the same clock (`source_build_clock`) both fit the phase, not 3,600 s plus the
+    verifier's 900 s."""
     from ge_core.gcp_batch.shape import PHASE_OVERHEAD_SECONDS, phase_seconds
 
     task = declared_task(

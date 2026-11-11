@@ -21,8 +21,9 @@ from ge_core.harbor.image_sources import ImageSources, inspect_image_sources
 def source_build_clock(
     root: Path, role: str, sources: ImageSources, own_sec: float
 ) -> float:
-    """A role's build clock: a verifier recipe FROM the task image rebuilds it first, so it
-    gets at least the task's clock, which Harbor already bounds a separate verifier by."""
+    """A role's build clock: a verifier recipe FROM the task image rebuilds it
+    first, so it gets at least the task's clock, which Harbor already bounds a
+    separate verifier by."""
     if role == "environment" or not any(
         recipe.role == "environment" for recipe in sources.ordered(role)
     ):

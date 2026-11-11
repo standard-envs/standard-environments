@@ -182,9 +182,11 @@ def declared_task(task_toml: bytes | str | Mapping[str, Any]) -> DeclaredTask:
 
     builds_verifier = any(builds(st) for st in steps) if steps else builds(None)
     if builds_verifier:
-        # A verifier built FROM the task image rebuilds it first, under the larger clock
-        # (`source_build_clock`), so graded in place both builds can run that long.
-        verifier_build = max(verifier_build, number(env.get("build_timeout_sec"), 600.0))
+        # A verifier built FROM the task image rebuilds it first, under the larger
+        # clock (`source_build_clock`), so graded in place both builds can run that
+        # long.
+        task_build = number(env.get("build_timeout_sec"), 600.0)
+        verifier_build = max(verifier_build, task_build)
     passes = [graded_in(st) for st in steps] if steps else [graded_in(None)]
     # Harbor leaves an undeclared size unlimited, so a pass missing CPUs or memory
     # leaves the grader undeclared and its VM at the configured type.

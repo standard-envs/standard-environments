@@ -893,13 +893,15 @@ def with_build_clock(root: Path, seconds: float) -> Path:
     toml = root / "task.toml"
     old = '[environment]\ndocker_image = "task-base:1"\n'
     assert old in toml.read_text(), "source_task's [environment] text moved"
-    toml.write_text(toml.read_text().replace(old, f"{old}build_timeout_sec = {seconds}\n"))
+    clock = f"{old}build_timeout_sec = {seconds}\n"
+    toml.write_text(toml.read_text().replace(old, clock))
     return root
 
 
 def test_a_verifier_rebuilding_the_task_image_gets_the_task_build_clock(tmp_path):
-    """skillsbench latex-formula-extraction's 1,200 s environment timed out rebuilding
-    under the verifier's 600 s; a verifier FROM the task image now gets the task's clock."""
+    """skillsbench latex-formula-extraction's 1,200 s environment timed out
+    rebuilding under the verifier's 600 s; a verifier FROM the task image now gets
+    the task's clock."""
     from ge_core.harbor.source_environment import source_build_clock
 
     root = with_build_clock(source_task(tmp_path), 1200.0)
