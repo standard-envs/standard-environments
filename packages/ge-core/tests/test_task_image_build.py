@@ -827,7 +827,9 @@ async def test_offline_runs_keep_approved_registry_fetches_separate(
 async def test_run_steps_get_the_build_proxy_as_jvm_options(tmp_path, monkeypatch):
     """swe-gen-java on SE: Maven ignores HTTP(S)_PROXY, so each stage declares
     JAVA_TOOL_OPTIONS and the build passes the RUN proxy in it."""
-    sources = inspect_image_sources(source_task(tmp_path / "task"))
+    root = source_task(tmp_path / "task")
+    packaged = {p: p.read_bytes() for p in root.glob("*/Dockerfile")}
+    sources = inspect_image_sources(root)
     builder = TaskImageBuilder(sources, "tests", tmp_path / "events.jsonl")
     calls, recipes = [], []
 
@@ -857,6 +859,8 @@ async def test_run_steps_get_the_build_proxy_as_jvm_options(tmp_path, monkeypatc
                 f"-Dhttps.proxyHost={host} -Dhttps.proxyPort={port}"
             ) in call
             assert recipe.count("ARG JAVA_TOOL_OPTIONS\n") == recipe.count("FROM ")
+        # the task's own recipes (and so their digests) are untouched
+        assert {p: p.read_bytes() for p in packaged} == packaged
     finally:
         await builder.close()
 

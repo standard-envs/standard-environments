@@ -127,13 +127,16 @@ def test_actual_creator_command_bounds_resources_and_preserves_network(
         runner.close()
 
 
+JVM = "-Dhttps.proxyHost=172.18.0.2 -Dhttps.proxyPort=3128"
+
+
 def test_standalone_owned_network_keeps_resource_bounds(tmp_path, monkeypatch):
     """Standalone creator runs receive all resource bounds alongside owned egress."""
     runner = _runner(tmp_path)
     runner._creator_network = SimpleNamespace(
         owner="owned-creator",
         proxy_environment=lambda: {},
-        container_environment=lambda: {},
+        container_environment=lambda: {"JAVA_TOOL_OPTIONS": JVM},
     )
     command = []
 
@@ -158,6 +161,8 @@ def test_standalone_owned_network_keeps_resource_bounds(tmp_path, monkeypatch):
         assert command[command.index("--cpus") + 1] == str(ENVIRONMENT_CPUS)
         assert command[command.index("--memory") + 1] == f"{ENVIRONMENT_MEMORY_MB}m"
         assert command[command.index("--pids-limit") + 1] == "256"
+        # Maven or Gradle in the creator reach the proxy the same way builds do
+        assert f"JAVA_TOOL_OPTIONS={JVM}" in command
     finally:
         runner._creator_network = None
         runner.close()

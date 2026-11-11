@@ -256,17 +256,30 @@ def _dockerfile_instructions(text: str, ends: list[int] | None = None) -> Iterat
         yield line
 
 
+def _assigned_names(line: str) -> set[str]:
+    """The names an ARG or ENV instruction sets, exactly as written."""
+    command, _, rest = line.strip().partition(" ")
+    if command.upper() not in ("ARG", "ENV"):
+        return set()
+    try:
+        words = shlex.split(rest)
+    except ValueError:
+        words = rest.split()
+    if command.upper() == "ENV" and words and "=" not in words[0]:
+        return {words[0]}  # the legacy `ENV NAME value` form
+    return {word.split("=", 1)[0] for word in words}
+
+
 def with_stage_arg(text: str, name: str) -> str | None:
     """*text* with `ARG name` declared after every FROM, so its RUN steps see that
-    build argument; None when an ARG or ENV of the recipe sets *name* itself."""
-    own = re.compile(rf"(?:ARG|ENV)\s.*(?<![\w$]){re.escape(name)}(?!\w)", re.I)
+    build argument; None when a stage's own ARG or ENV sets *name*."""
     ends: list[int] = []
     after = set()
     for line in _dockerfile_instructions(text, ends):
-        if own.match(line):
-            return None
         if _FROM.match(line):
             after.add(ends[-1])
+        elif after and name in _assigned_names(line):
+            return None
     out = []
     for number, line in enumerate(io.StringIO(text.lstrip("\ufeff"), newline=None), 1):
         out.append(line if line.endswith("\n") else line + "\n")

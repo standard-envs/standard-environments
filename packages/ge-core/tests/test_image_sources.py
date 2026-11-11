@@ -916,14 +916,21 @@ def test_a_recipe_setting_the_stage_arg_itself_is_left_alone():
     assert with_stage_arg(text, "JAVA_TOOL_OPTIONS") is None
 
 
-def test_only_an_arg_or_env_setting_the_name_keeps_the_recipe_as_written():
-    """A comment, a longer identifier or a read of `$NAME` leaves the stage arg in."""
+def test_only_a_stage_arg_or_env_setting_the_name_keeps_the_recipe_as_written():
+    """Reads, values, other casings, longer names and a global ARG leave the stage
+    arg in; a stage's own ARG or ENV (either form) keeps the recipe as written."""
     from ge_core.harbor.image_sources import with_stage_arg
 
     name = "JAVA_TOOL_OPTIONS"
-    kept = "FROM a\n# JAVA_TOOL_OPTIONS unset here\nARG JAVA_TOOL_OPTIONS_EXTRA\n"
-    assert with_stage_arg(kept, name) == kept.replace(
-        "FROM a\n", f"FROM a\nARG {name}\n"
+    for body in (
+        "# JAVA_TOOL_OPTIONS unset here\nARG JAVA_TOOL_OPTIONS_EXTRA\n",
+        "ENV OPTS=$JAVA_TOOL_OPTIONS\nENV OPTS2=${JAVA_TOOL_OPTIONS}\n",
+        'ENV X="a JAVA_TOOL_OPTIONS b"\nENV java_tool_options=-Xmx1g\n',
+    ):
+        assert with_stage_arg("FROM a\n" + body, name) == f"FROM a\nARG {name}\n" + body
+    assert (
+        with_stage_arg(f"ARG {name}\nFROM a\n", name)
+        == f"ARG {name}\nFROM a\nARG {name}\n"
     )
-    assert with_stage_arg("FROM a\nENV OPTS=$JAVA_TOOL_OPTIONS\n", name) is not None
-    assert with_stage_arg("FROM a\nARG JAVA_TOOL_OPTIONS=-Xmx1g\n", name) is None
+    for own in ("ARG JAVA_TOOL_OPTIONS=-Xmx1g", "ENV JAVA_TOOL_OPTIONS -Xmx1g"):
+        assert with_stage_arg(f"FROM a\n{own}\n", name) is None
