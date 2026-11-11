@@ -12,13 +12,6 @@
   status: pass
   method: "Read the TM-20 row against infra/gcpbatch/main.tf's two firewall rules and gcp_batch/client._build; live firewall list on ge-batch-vpc showed only deny-all ingress and allow-all egress (2026-11-10). The rest of the note was not re-read."
   details: "TM-20 says the deny-ingress rule, not a missing address, keeps a batch VM unreachable."
-- note: "okf/architectures/capacity-model.md"
-  by: "claude/batch-vm-public-address"
-  at: "2026-11-11T00:48:57Z"
-  kind: reread
-  status: warning
-  method: "Read the R paragraph against placement._regional_fits and the live IN_USE_ADDRESSES rows (575 in us-east1, us-east4, us-central1, us-west1; the other five regions were not read). The rest of the note was not re-read."
-  details: "Adds the 575-address cap per region when VMs take public addresses."
 - note: "okf/runbooks/benchmark-onboarding.md"
   by: "claude/batch-vm-public-address"
   at: "2026-11-11T00:48:59Z"
@@ -69,3 +62,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named by the impact check through main.tf, env.example, gcp_batch_runner.py, client.py and the Skill2Env runner; searched each body for external ip, public address, Cloud NAT, NAT, IN_USE_ADDRESSES, deny-ingress, firewall, ge-batch-vpc and PROVISIONING_MODEL and found no passage about a batch VM's address (main-vm.md's one NAT line is about the main VM); bodies not read."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/batch-vm-public-address"
+  at: "2026-11-11T00:50:04Z"
+  kind: reread
+  status: pass
+  method: "Read the R paragraph against placement._regional_fits and the live IN_USE_ADDRESSES row of all nine batch regions (gcloud compute regions describe, 2026-11-10: 575 each). The rest of the note was not re-read."
+  details: "Adds the 575-address cap per region when VMs take public addresses."
