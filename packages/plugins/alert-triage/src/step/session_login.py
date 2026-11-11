@@ -29,6 +29,9 @@ def _quoted(value: str) -> str:
     return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
+# Reviewed 2026-11-11 (PR 1773): the principal chose this. The actor works its PR as their own session
+# does, so its HOME holds their `gh` login (plan's rules box: `repo` scope, no `workflow`, private repos,
+# nothing merges without them); a target-scoped broker was weighed and not asked for.
 def login_files(token: str, login: str, name: str, email: str) -> dict[str, str]:
     """HOME files that sign `gh` in and point git's credential helper at it."""
     hosts = f"github.com:\n    oauth_token: {token}\n    user: {login}\n    git_protocol: https\n"

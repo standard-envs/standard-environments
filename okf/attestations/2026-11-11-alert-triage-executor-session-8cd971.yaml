@@ -145,3 +145,17 @@
   status: pass
   method: "Re-read the executor step list and the GitHub sign-in paragraph against finish.py, worktree.py, prompt.py and SKILL.md, and the redirect bullet against web/src/lib/api-transport.ts; did not re-read the rest of the threat model."
   details: "Executor runs finish start before editing; publish checks sign-in before committing; the proxy passes named sign-in redirects to Google or GitHub."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/alert-triage-executor-session"
+  at: "2026-11-11T23:42:23Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Batch-lane plugin paragraphs against plugin_run_jobs, BatchPluginJobs.machine_type, ResourcesSpec and shape.sized_for; did not re-read the rest of either note."
+  details: "A Batch plugin starts on the trial lane's machine type and boot disk; [resources] sizes it up; the plugin-only VM row is gone."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "claude/alert-triage-executor-session"
+  at: "2026-11-11T23:42:23Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Batch-lane plugin paragraphs against plugin_run_jobs, BatchPluginJobs.machine_type, ResourcesSpec and shape.sized_for; did not re-read the rest of either note."
+  details: "A Batch plugin starts on the trial lane's machine type and boot disk; [resources] sizes it up; the plugin-only VM row is gone."

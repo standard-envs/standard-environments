@@ -389,6 +389,14 @@ class StepSpec(_Strict):
         return self
 
 
+class ResourcesSpec(_Strict):
+    """What a `gcpbatch` plugin's VM must hold, named as Harbor's `[environment]`; the
+    lane sizes up from its own `machine_type` as it does for a task (`sized_for`)."""
+
+    cpus: int = Field(default=0, ge=0)
+    memory_mb: int = Field(default=0, ge=0)
+
+
 class PluginManifest(_Strict):
     """One `plugin.toml`; a conversational plugin carries no run contract."""
 
@@ -403,6 +411,8 @@ class PluginManifest(_Strict):
     #: Where a run's job runs: the Cloud Run job, or a whole Batch VM (`gcpbatch`) for a
     #: role that needs Docker, a database or hours (`adapters/batch_plugin_jobs.py`).
     lane: Literal["cloud-run", "gcpbatch"] = "cloud-run"
+    #: The Batch VM's need; none runs on the lane's own type and boot disk.
+    resources: ResourcesSpec | None = None
     skill: SkillSpec
     inputs: InputSpec | None = None
     report: ReportSpec | None = None

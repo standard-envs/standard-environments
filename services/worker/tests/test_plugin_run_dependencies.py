@@ -60,3 +60,33 @@ async def test_named_files_use_worker_credentials(monkeypatch, pool_size):
     scheme, adapter = client._http.mount.call_args.args
     assert scheme == "https://"
     assert adapter._pool_maxsize == pool_size
+
+
+def test_a_batch_plugin_starts_on_the_trial_lanes_type_and_disk():
+    """A `gcpbatch` plugin's floor is the trial lane's `machine_type` and boot disk, so
+    it sizes up from what trials run on rather than a plugin-only VM row."""
+    from google.auth.credentials import AnonymousCredentials
+
+    from ge_worker.plugin_runs import plugin_run_jobs
+
+    worker = SimpleNamespace(
+        plugin_run_project="execution-project",
+        plugin_run_service_account="plugin@example.com",
+        plugin_run_region="us-east1",
+        plugin_run_job="plugin",
+        plugin_batch_events_topic=None,
+    )
+    gcpbatch = SimpleNamespace(
+        project="batch-project",
+        region="us-east1",
+        machine_type="n2-standard-4",
+        boot_image="batch-cos",
+        boot_disk_gb=50,
+        network=None,
+        subnetwork=None,
+        external_ip=False,
+        worker_service_account="worker@example.com",
+    )
+    lanes = plugin_run_jobs(worker, AnonymousCredentials(), gcpbatch)
+    shape = lanes._batch._shape
+    assert (shape.machine_type, shape.boot_disk_gb) == ("n2-standard-4", 50)

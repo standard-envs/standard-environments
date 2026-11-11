@@ -41,6 +41,9 @@ def install(pins: Iterable[ClaudePluginPin], dest: Path) -> None:
     """Fetch each pin's commit into *dest* (git checks the commit is the one named)."""
     for pin in pins:
         target = checkout(pin, dest)
+        # Reviewed 2026-11-11 (PR 1773): no partial checkout survives. Its one caller is
+        # one Dockerfile RUN into a fresh dest; a failure fails that step, and Docker
+        # keeps no layer from a failed RUN, so a rebuild starts with no target.
         if target.exists():
             continue
         target.mkdir(parents=True)

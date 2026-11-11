@@ -102,7 +102,13 @@ from ge_core.ports.gateway_route import (
 )
 from ge_core.ports.secrets import SecretNotFound, SecretStore
 from ge_core.ports.storage import ObjectStorage
-from ge_core.run_plugins import Plugin, plugin, plugin_run_workflow_id, plugins_root
+from ge_core.run_plugins import (
+    Plugin,
+    ResourcesSpec,
+    plugin,
+    plugin_run_workflow_id,
+    plugins_root,
+)
 from ge_core.scrubber import scrub
 from ge_core.storage_stream import CorruptObject
 from ge_worker.activity_heartbeat import heartbeating
@@ -145,8 +151,10 @@ class _Jobs(ExecutionListing, Protocol):
         timeout_seconds: int,
         record: LaunchRecorder,
         lane: str = "cloud-run",
+        resources: ResourcesSpec | None = None,
     ) -> str:
-        """Record the launch, then start one execution on *lane*; its name."""
+        """Record the launch, then start one execution on *lane* (a Batch one on the VM
+        *resources* need); its name."""
         ...
 
     async def get(self, name: str) -> ExecutionView | None:
@@ -516,6 +524,7 @@ class PluginRunActivities:
                 subject_id=analysis_id,
             ),
             lane=found.manifest.lane,
+            resources=found.manifest.resources,
         )
         try:
             async with deps.sessions() as session, session.begin():
@@ -940,9 +949,9 @@ def plugin_run_jobs(worker: Any, credentials: Any, gcpbatch: Any = None) -> Any:
         project=gcpbatch.project,
         region=region,
         service_account=worker.plugin_run_service_account,
-        machine_type=worker.plugin_run_batch_machine_type,
+        machine_type=gcpbatch.machine_type,
         boot_image=gcpbatch.boot_image,
-        boot_disk_gb=worker.plugin_run_batch_disk_gb,
+        boot_disk_gb=gcpbatch.boot_disk_gb,
         network=f"global/networks/{network}"
         if network and "/" not in network
         else network,

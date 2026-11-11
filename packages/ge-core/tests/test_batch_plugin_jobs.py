@@ -19,6 +19,7 @@ from ge_core.adapters.batch_plugin_jobs import (
 from ge_core.adapters.cloud_run_jobs import ExecutionState, JobShape
 from ge_core.gcp_batch.client import BatchJobMissing
 from ge_core.gcp_batch.testing import PROJECT, REGION, FakeBatch
+from ge_core.run_plugins import ResourcesSpec
 
 TEMPLATE = Path(__file__).parent / "fixtures" / "cloud_run_jobs" / "job-get.json"
 IMAGE = json.loads(TEMPLATE.read_text())["body"]["template"]["template"]["containers"][
@@ -28,9 +29,9 @@ SHAPE = BatchPluginShape(
     project=PROJECT,
     region=REGION,
     service_account="ge-plugin-run@proj.iam.gserviceaccount.com",
-    machine_type="e2-standard-8",
+    machine_type="e2-standard-4",
     boot_image="batch-cos",
-    boot_disk_gb=100,
+    boot_disk_gb=50,
     events_topic="projects/proj/topics/ge-plugin-batch-events",
 )
 
@@ -239,6 +240,40 @@ async def test_the_usage_record_names_the_batch_lane_machine_and_disk() -> None:
     (shape,) = recorded
     assert (shape.lane, shape.machine_type, shape.boot_disk_gib) == (
         "gcpbatch",
-        "e2-standard-8",
-        100,
+        "e2-standard-4",
+        50,
     )
+
+
+async def test_an_undeclared_plugin_runs_on_the_lanes_own_floor() -> None:
+    """With no `[resources]`, a plugin gets the trial lane's `machine_type`, as an
+    unsized task does."""
+    batch = FakeBatch()
+    await _jobs(batch).run({}, timeout_seconds=60, record=_ignore)
+    assert [r.machine_type for r in batch.requests] == ["e2-standard-4"]
+
+
+async def test_a_declared_need_sizes_the_vm_in_the_lanes_family() -> None:
+    """Declared CPUs and memory pick the cheapest type in the lane's family that holds
+    them with the host reserve (`sized_for`), and the usage record names that type."""
+    batch, recorded = FakeBatch(), []
+
+    async def record(shape: JobShape) -> None:
+        """Keep the shape the adapter records."""
+        recorded.append(shape)
+
+    need = ResourcesSpec(cpus=8, memory_mb=16384)
+    await _jobs(batch).run({}, timeout_seconds=60, record=record, resources=need)
+    assert [r.machine_type for r in batch.requests] == ["e2-standard-8"]
+    assert [shape.machine_type for shape in recorded] == ["e2-standard-8"]
+
+
+async def test_lane_jobs_hands_the_declared_need_to_the_batch_lane() -> None:
+    """`LaneJobs` passes a plugin's `[resources]` through to the Batch lane."""
+    batch = FakeBatch()
+    lanes = LaneJobs(_CloudRun(), _jobs(batch))
+    need = ResourcesSpec(cpus=8, memory_mb=16384)
+    await lanes.run(
+        {}, timeout_seconds=60, record=_ignore, lane="gcpbatch", resources=need
+    )
+    assert [r.machine_type for r in batch.requests] == ["e2-standard-8"]

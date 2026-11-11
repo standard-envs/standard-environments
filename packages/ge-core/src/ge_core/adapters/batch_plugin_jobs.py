@@ -7,7 +7,7 @@ import logging
 import re
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
-from typing import Any, Protocol, cast
+from typing import TYPE_CHECKING, Any, Protocol, cast
 from uuid import uuid4
 
 from ge_core.adapters.cloud_run_jobs import (
@@ -24,6 +24,7 @@ from ge_core.gcp_batch.client import (
     BatchJobView,
     event_times,
 )
+from ge_core.gcp_batch.shape import sized_for
 
 logger = logging.getLogger(__name__)
 #: Every plugin-run Batch job's id starts here; the event route and reconcile key on it.
@@ -44,9 +45,14 @@ class ImageSource(Protocol):
         ...
 
 
+if TYPE_CHECKING:
+    from ge_core.run_plugins import ResourcesSpec
+
+
 @dataclass(frozen=True, slots=True)
 class BatchPluginShape:
-    """What every plugin-run Batch job gets that a release does not set."""
+    """What every plugin-run Batch job gets that a release does not set; its type and
+    disk are the trial lane's own, the floor a declared need sizes up from."""
 
     project: str
     region: str
@@ -80,10 +86,12 @@ class BatchPluginJobs:
         *,
         timeout_seconds: int,
         record: LaunchRecorder,
+        resources: ResourcesSpec | None = None,
     ) -> str:
-        """Record the launch, then create one job with *env*; its full name.
-        A failed record is logged, never a refused launch (`LaunchMeter`)."""
+        """Record the launch, then create one job with *env* on the VM *resources* need;
+        its full name. A failed record is logged, never a refused launch."""
         job_id = f"{JOB_PREFIX}{uuid4().hex}"
+        machine = self.machine_type(resources)
         try:
             s = self._shape
             await record(
@@ -93,7 +101,7 @@ class BatchPluginJobs:
                     None,
                     None,
                     lane=RunnerEnvironment.GCPBATCH.value,
-                    machine_type=s.machine_type,
+                    machine_type=machine,
                     boot_disk_gib=s.boot_disk_gb,
                 )  # fmt: skip
             )
@@ -111,7 +119,7 @@ class BatchPluginJobs:
                 boot_disk_gb=s.boot_disk_gb,
                 provisioning_model="STANDARD",
                 service_account=s.service_account,
-                machine_type=s.machine_type,
+                machine_type=machine,
                 max_run_seconds=timeout_seconds,
                 labels={LABEL: "true"},
                 region=s.region,
@@ -122,6 +130,20 @@ class BatchPluginJobs:
             )
         )
         return view.name
+
+    def machine_type(self, resources: ResourcesSpec | None) -> str:
+        """The lane's type, or the cheapest one in its family holding *resources*;
+        a need the family cannot hold is refused, as a task's is."""
+        base = self._shape.machine_type
+        if resources is None or not (resources.cpus or resources.memory_mb):
+            return base
+        sized = sized_for(base, resources.cpus, resources.memory_mb, at_once=1)
+        if sized is None:
+            raise ValueError(
+                f"the plugin needs {resources.cpus} vCPUs, {resources.memory_mb} MiB; "
+                f"no {base.split('-')[0]} machine type holds that"
+            )
+        return sized
 
     def owns(self, name: str) -> bool:
         """Whether *name* is one of these plugin-run Batch jobs."""
@@ -217,14 +239,17 @@ class LaneJobs:
         timeout_seconds: int,
         record: LaunchRecorder,
         lane: str = "cloud-run",
+        resources: ResourcesSpec | None = None,
     ) -> str:
-        """Start one execution on *lane*; a Batch run with no Batch lane is refused."""
+        """Start one execution on *lane*, a Batch one on the VM *resources* need; a
+        Batch run with no Batch lane is refused."""
         if lane == "gcpbatch":
             if self._batch is None:
                 raise RuntimeError("this deployment has no Batch lane for plugin runs")
-            target: _LaneJobs = self._batch
-        else:
-            target = cast(_LaneJobs, self._cloud_run)
+            return await self._batch.run(
+                env, timeout_seconds=timeout_seconds, record=record, resources=resources
+            )
+        target = cast(_LaneJobs, self._cloud_run)
         return await target.run(env, timeout_seconds=timeout_seconds, record=record)
 
     async def get(self, name: str) -> ExecutionView | None:

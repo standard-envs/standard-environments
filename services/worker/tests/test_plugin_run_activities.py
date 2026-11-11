@@ -100,6 +100,7 @@ class FakeJobs:
         timeout_seconds: int,
         record: LaunchRecorder,
         lane: str = "cloud-run",
+        resources=None,  # noqa: ANN001
     ) -> str:
         """Record the launch and its lane, then start one execution."""
         await record(self.shape)
@@ -1180,7 +1181,9 @@ async def test_an_execution_the_launch_could_not_record_is_stopped(
     jobs, secrets = FakeJobs(), FakeSecrets()
     started = jobs.run
 
-    async def run_then_lose_the_row(env, *, timeout_seconds, record, lane="cloud-run"):  # noqa: ANN001, ANN202
+    async def run_then_lose_the_row(
+        env, *, timeout_seconds, record, lane="cloud-run", resources=None
+    ):  # noqa: ANN001, ANN202
         """Start the execution, then drop the row so the launch cannot record it."""
         name = await started(env, timeout_seconds=timeout_seconds, record=record)
         async with sessions() as other, other.begin():
@@ -1315,7 +1318,9 @@ async def test_a_launch_holds_no_transaction_across_the_cloud_calls(
     started = jobs.run
     idle: list[int] = []
 
-    async def counting(env, *, timeout_seconds, record, lane="cloud-run"):  # noqa: ANN001, ANN202
+    async def counting(
+        env, *, timeout_seconds, record, lane="cloud-run", resources=None
+    ):  # noqa: ANN001, ANN202
         """Start the execution, counting open transactions meanwhile."""
         async with sessions() as looking:
             idle.append(
@@ -1348,7 +1353,9 @@ async def test_a_run_cancelled_while_it_starts_is_recorded_and_stopped_by_the_po
     jobs, secrets = FakeJobs(), FakeSecrets()
     started = jobs.run
 
-    async def run_then_cancel(env, *, timeout_seconds, record, lane="cloud-run"):  # noqa: ANN001, ANN202
+    async def run_then_cancel(
+        env, *, timeout_seconds, record, lane="cloud-run", resources=None
+    ):  # noqa: ANN001, ANN202
         """Start the execution, then cancel the analysis as a revoke would."""
         name = await started(env, timeout_seconds=timeout_seconds, record=record)
         async with sessions() as other, other.begin():
@@ -2033,7 +2040,7 @@ async def test_a_launch_records_its_usage_before_the_execution_starts(
     seen_before_run: list[object] = []
     record_run = jobs.run
 
-    async def run(env, *, timeout_seconds, record, lane="cloud-run"):  # noqa: ANN001, ANN202
+    async def run(env, *, timeout_seconds, record, lane="cloud-run", resources=None):  # noqa: ANN001, ANN202
         """Run with a recorder that also checks the attempt exists before `:run`."""
 
         async def watched(shape):  # noqa: ANN001, ANN202

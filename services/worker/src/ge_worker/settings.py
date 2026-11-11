@@ -130,9 +130,6 @@ class WorkerSettings(BaseSettings):
     plugin_run_job: str = "ge-plugin-run"
     #: The job's account, the one reader each run's `ge-plugin-<id>` secret names.
     plugin_run_service_account: str | None = None
-    #: A `lane = "gcpbatch"` plugin's VM: room for Docker, Postgres, Node and the clone.
-    plugin_run_batch_machine_type: str = "e2-standard-8"
-    plugin_run_batch_disk_gb: int = Field(default=100, ge=50)
     #: The topic Batch plugin jobs publish state changes to (`ge-plugin-batch-events`).
     plugin_batch_events_topic: str | None = None
 
