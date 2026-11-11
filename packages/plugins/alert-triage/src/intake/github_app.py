@@ -11,7 +11,6 @@ import jwt
 
 DEFAULT_BASE_URL = "https://api.github.com"
 READ = {"contents": "read", "pull_requests": "read"}
-WRITE = {"contents": "write", "pull_requests": "write"}
 # GitHub refuses an App assertion that lasts over ten minutes or is dated ahead of its clock.
 ASSERTION_SECONDS = 540
 CLOCK_ALLOWANCE = 30

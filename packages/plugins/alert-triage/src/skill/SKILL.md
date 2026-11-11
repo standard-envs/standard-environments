@@ -1,20 +1,30 @@
 ---
 name: alert-triage
-description: Carry out a triage agent's graded plan in a repository and finish it with the finish command. Use when your prompt names the alert-triage skill.
+description: Carry out a triage agent's graded plan in a repository, publish it as a pull request, work its review rounds and report how they ended. Use when your prompt names the alert-triage skill.
 ---
 
 # Alert triage: the executor
 
 Your prompt holds a plan an agent wrote after reading an alert. You work in `repo/`, a copy of the
-target repository in your home folder. You have no GitHub or Google Cloud credential and need none.
+target repository in your home folder. You are signed in to GitHub through `gh`; you hold no Google
+Cloud credential and need none.
+
+Both commands run from your home folder, with this skill's folder as `<skill>`. The prompt gives
+`<report>`, `<target>`, `<branch>` and `<title>`.
 
 1. Decide first. Write the report folder's `validation.json` as the prompt says, and stop on `reject`.
 2. Carry out the plan and run the tests your change touches. Leave your changes uncommitted.
-3. Finish. The finish command commits your change on the branch, runs the target's pre-push hook, and
-   writes `patch.diff` and `outcome.json` in the report folder. Run it from your home folder, with
-   this skill's folder as `<skill>`:
+3. Publish. This commits your change on the branch as the signed-in account, pushes it through the
+   target's pre-push hook, and opens the pull request with your body (or finds the one already open):
 
-   `PYTHONPATH=<skill>/graph python3 -m alert_triage.execute.finish --repo repo --out <report> --target <target> --branch <branch> --title "<title>" --note "<why nothing changed, if nothing did>"`
+   `PYTHONPATH=<skill>/graph python3 -m alert_triage.execute.finish publish --repo repo --out <report> --target <target> --branch <branch> --title "<title>" --body-file <report>/pr-body.md --note "<why nothing changed, if nothing did>"`
 
-   The prompt gives `<report>`, `<target>`, `<branch>` and `<title>`. Do not push, open a pull request
-   or edit `.git`: a step outside your sandbox applies `patch.diff` and does those.
+   It writes `outcome.json` in the report folder. `"state": "needs_you"` means there is no GitHub
+   sign-in or the push failed; a failed gate prints its last lines, so fix them and publish again.
+4. Work the review rounds on that pull request as the prompt says; every later `git push` runs the
+   same hook.
+5. Report how the rounds ended:
+
+   `PYTHONPATH=<skill>/graph python3 -m alert_triage.execute.finish report --out <report> --state ready --rounds <n>`
+
+   or `--state needs-you --note "<what you could not do>"`. `ready` refuses a run that never published.

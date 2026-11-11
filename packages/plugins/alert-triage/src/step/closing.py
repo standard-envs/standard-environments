@@ -1,4 +1,4 @@
-"""What runs after the roles: the change pushed and its pull request opened, the email labeled, Slack told."""
+"""What runs after the roles: the actor's pull request read back, the email labeled, Slack told."""
 
 from __future__ import annotations
 
@@ -14,20 +14,31 @@ from ..graph.alert_triage.targets import load_target
 from ..graph.alert_triage.triage.gate import section
 from ..intake.gmail.mailbox import gmail_client
 from ..intake.secret_store import SecretStore
-from .ending import end, read_text
+from .ending import end, pr_number, read_text
 from .labels import NEEDS_YOU, NO_ACTION, OPENED, Published, replaced_by
 from .settings import GRAPH, Settings, load_settings
 from .slack import conclude, escape
 
 logger = logging.getLogger(__name__)
 
-HEADLINE = {OPENED: "Pull request to approve", NO_ACTION: "No change", NEEDS_YOU: "Needs you"}
+HEADLINE = {OPENED: "Pull request ready for your review", NO_ACTION: "No change", NEEDS_YOU: "Needs you"}
 
 
-def closing_text(ctx: StepContext, settings: Settings, done: Published, alert: Alert, summary: str) -> str:
+def outcome_line(done: Published, number: str | None) -> str:
+    """How the run ended in one line: the ready pull request, what its pull request needs, or why."""
+    if number is not None and done.label == OPENED:
+        return f"{HEADLINE[OPENED]}: #{number} {done.pr_url}"
+    if number is not None and done.label == NEEDS_YOU:
+        return f"#{number} needs you: {done.why} {done.pr_url}"
+    return f"{HEADLINE[done.label]}: {done.pr_url or done.why}"
+
+
+def closing_text(
+    ctx: StepContext, settings: Settings, done: Published, alert: Alert, summary: str, number: str | None = None
+) -> str:
     """The message that says how the run ended; all of it is masked, and none of it can mention or link."""
     verdict = f" · {done.verdict} at {done.level}" if done.verdict else ""
-    outcome = f"{HEADLINE[done.label]}: {done.pr_url or done.why}"
+    outcome = outcome_line(done, number)
     run = settings.run_url.format(analysis_id=ctx.analysis_id)
     lines = [f"*Alert triage* · {alert.ref}{verdict}", summary, outcome, f"Run: {run}"]
     return escape(redact("\n".join(line for line in lines if line)))
@@ -48,12 +59,13 @@ def after(ctx: StepContext, outcome: StepOutcome) -> dict[str, str | bool | None
     alert = alert_for(event)
     crash: Exception | None = None
     try:
-        done = end(ctx, outcome, target, event, alert)
+        done = end(outcome, target)
     except Exception as error:
         done, crash = Published(NEEDS_YOU, f"the step failed: {type(error).__name__}"), error
     triage = outcome.roles.get(ROLE_TRIAGE)
     summary = section(read_text(triage, TRIAGE), "Summary").strip() if triage else ""
-    conclude(ctx, settings, closing_text(ctx, settings, done, alert, summary), ask=done.label == NEEDS_YOU)
+    text = closing_text(ctx, settings, done, alert, summary, pr_number(target, done.pr_url))
+    conclude(ctx, settings, text, ask=done.label == NEEDS_YOU)
     try:
         label_email(ctx, alert.message_id, done.label)
     except Exception as error:

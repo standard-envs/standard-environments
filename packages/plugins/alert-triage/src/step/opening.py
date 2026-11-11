@@ -30,8 +30,8 @@ def opening_text(event: dict[str, Any], ref: str) -> str:
 
 
 def before(ctx: StepContext) -> RoleFiles:
-    """Clone the target read-only and hand triage the clone and its read tokens; the executor gets a copy and the
-    card's GitHub sign-in, so it pushes and works its PR as the signed-in account. No App write token is minted here."""
+    """Clone the target read-only and hand triage the clone and its read tokens; both roles get the card's GitHub
+    sign-in, so the executor or the fixer pushes and works its PR as the signed-in account."""
     settings = load_settings()
     target = load_target(GRAPH / "targets" / f"{settings.target}.toml")
     event = json.loads((ctx.inputs / EVENT).read_text())
@@ -48,15 +48,16 @@ def before(ctx: StepContext) -> RoleFiles:
             "google": reader_token(ctx.project, settings.reader_account),
         }
     )
+    login = github_login(ctx)
     return {
-        ROLE_TRIAGE: {REPO: clone_dir, RUN_FILE: run_file},
-        ROLE_EXECUTOR: {REPO: clone_dir, **executor_login(ctx)},
+        ROLE_TRIAGE: {REPO: clone_dir, RUN_FILE: run_file, **login},
+        ROLE_EXECUTOR: {REPO: clone_dir, **login},
     }
 
 
-def executor_login(ctx: StepContext) -> dict[str, str]:
-    """The executor's `gh` login from the card's GitHub sign-in; none until an admin has
-    signed in, and the run then ends needs-you saying so when it has to push."""
+def github_login(ctx: StepContext) -> dict[str, str]:
+    """The `gh` login from the card's GitHub sign-in, for the executor and the fixer (triage's shell); none
+    until an admin has signed in, and an actor then ends needs-you saying so when it has to push."""
     try:
         token = read_secret(ctx, GITHUB_TOKEN_SECRET)
     except SecretError:

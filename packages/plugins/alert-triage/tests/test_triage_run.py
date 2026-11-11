@@ -5,12 +5,16 @@ from __future__ import annotations
 import asyncio
 import json
 import shutil
+import subprocess
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from pathlib import Path
 
+import alert_triage.execute.finish as finish_module
 import pytest
 from alert_triage import triage_run
+from alert_triage.execute.pr_body import FIXER_VERDICT, VERDICT_HERE
+from alert_triage.execute.worktree import git
 from alert_triage.layout import RUN_FILE
 from alert_triage.redact import redact
 from alert_triage.targets import load_target
@@ -21,6 +25,7 @@ from step_world import ALERT, DECISION, REPORT
 READ_TOKEN = "github-read-token-0123456789"
 GOOGLE_TOKEN = "google-reader-token-0123456789"
 GAP = "The plan names no file."
+PR_URL = "https://github.com/davidbzyk/ge-smoke-target/pull/9"
 
 
 def grade(result: str, iteration: int, gap: str = GAP) -> dict:
@@ -85,6 +90,19 @@ class Run:
         self.seen: dict = {}
         self.agent: Triage | None = None
         monkeypatch.setenv("HOME", str(self.home))
+        # The git identity `before` writes from the GitHub sign-in, and `gh` answering as that login.
+        (self.home / ".gitconfig").write_text(
+            "[user]\n    name = Octo Cat\n    email = 42+octo@users.noreply.github.com\n"
+        )
+        monkeypatch.delenv("GIT_CONFIG_GLOBAL", raising=False)
+
+        def gh(repo, *args, stdin=None):
+            """`gh` signed in, finding no open pull request and opening one at PR_URL."""
+            self.seen.setdefault("gh", []).append((args, stdin))
+            found = args[:2] != ("pr", "view")
+            return subprocess.CompletedProcess(args, 0 if found else 1, f"{PR_URL}\n" if found else "", "")
+
+        monkeypatch.setattr(finish_module, "_gh", gh)
         real = load_target(GRAPH / "targets/ge-smoke-target.toml")
         monkeypatch.setattr(triage_run, "load_target", lambda path: replace(real, pre_push_hook=""))
 
@@ -180,13 +198,16 @@ def test_the_read_tokens_are_taken_from_the_run_file_before_any_agent_can_read_i
     assert redact(f"fetched with {READ_TOKEN} and {GOOGLE_TOKEN}") == "fetched with [redacted] and [redacted]"
 
 
-def test_a_fixer_route_leaves_a_patch_and_an_outcome_and_counts_the_fixers_messages(run_for):
-    """A fixer route leaves a patch and an outcome and counts the fixers messages."""
+def test_a_fixer_route_publishes_its_own_pull_request_and_counts_the_fixers_messages(run_for):
+    """The fixer's change is pushed as the signed-in account and opened with the target's body."""
     run = run_for(DECISION)
     result = run.invoke()
     outcome = json.loads((run.out / "outcome.json").read_text())
-    assert outcome["changed"] is True and outcome["branch"] == "bot/aikido-52083655"
-    assert b"+fixed" in (run.out / "patch.diff").read_bytes()
+    assert (outcome["state"], outcome["branch"], outcome["pr_url"]) == ("opened", "bot/aikido-52083655", PR_URL)
+    origin = git(run.home / "repo", "remote", "get-url", "origin")
+    assert git(Path(origin), "show", "bot/aikido-52083655:a.txt") == "fixed"
+    [body] = [stdin for args, stdin in run.seen["gh"] if args[:2] == ("pr", "create")]
+    assert "## Summary" in body and FIXER_VERDICT in body
     assert run.seen["plan"].startswith("1. Change a.txt.")
     assert [m.content for m in result["messages"]] == ["alert", "triaged", "plan", "fixed a.txt"]
     assert not (run.out / "executor-prompt.md").exists()
@@ -199,7 +220,8 @@ def test_an_executor_route_writes_the_prompt_the_executor_runs_and_changes_nothi
     prompt = (run.out / "executor-prompt.md").read_text()
     assert "1. Change a.txt." in prompt and "--target ge-smoke-target" in prompt
     assert "--branch bot/aikido-52083655" in prompt and "--out alert-triage" in prompt
-    assert not (run.out / "patch.diff").exists() and "plan" not in run.seen
+    assert "## Pull request body" in prompt and VERDICT_HERE in prompt and "## Summary" in prompt
+    assert not (run.out / "outcome.json").exists() and "plan" not in run.seen
 
 
 def test_l5_goes_to_the_executor_with_a_prompt(run_for):
@@ -223,7 +245,7 @@ def test_an_already_fixed_verdict_with_no_proof_goes_on_to_a_fix(run_for):
     run = run_for({**DECISION, "verdict": "already_fixed", "level": "L0", "signals": ["package absent"]})
     run.invoke()
     assert json.loads((run.out / "decision.json").read_text())["verdict"] == "real"
-    assert (run.out / "patch.diff").exists()
+    assert json.loads((run.out / "outcome.json").read_text())["state"] == "opened"
     assert "no proof" in run.seen["plan"] and "no proof" in (run.out / "SUMMARY.md").read_text()
 
 

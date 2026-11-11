@@ -73,7 +73,7 @@ def test_the_report_records_every_file_a_role_writes(found):
         layout.EXECUTOR_PROMPT,
         layout.VALIDATION,
         layout.OUTCOME,
-        layout.PATCH,
+        layout.PR_BODY,
         "decision.json",
     }
     assert written <= set(found.manifest.report.files)

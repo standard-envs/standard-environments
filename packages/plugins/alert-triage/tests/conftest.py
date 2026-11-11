@@ -32,3 +32,14 @@ def repo(tmp_path: Path) -> Path:
     git(origin, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "base")
     subprocess.run(["git", "clone", "-q", str(origin), str(tmp_path / "clone")], check=True)
     return tmp_path / "clone"
+
+
+@pytest.fixture
+def signed_in(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A HOME holding the git identity `before` writes from the card's GitHub sign-in."""
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / ".gitconfig").write_text("[user]\n    name = Octo Cat\n    email = 42+octo@users.noreply.github.com\n")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.delenv("GIT_CONFIG_GLOBAL", raising=False)
+    return home

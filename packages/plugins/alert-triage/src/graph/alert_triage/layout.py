@@ -17,6 +17,7 @@ GRADES = "grades.json"
 EXECUTOR_PROMPT = "executor-prompt.md"
 VALIDATION = "validation.json"
 OUTCOME = "outcome.json"
-PATCH = "patch.diff"
+#: The executor's pull request body, its verdict filled in, as it published it.
+PR_BODY = "pr-body.md"
 #: In the staged inputs: the intake's verdict for the alert.
 EVENT = "event.json"

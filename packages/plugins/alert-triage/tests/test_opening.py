@@ -174,9 +174,9 @@ def test_the_step_keeps_the_clone_for_after(world, seen):
     assert (world.ctx.work / "repo/.git").is_dir()
 
 
-def test_after_a_github_sign_in_the_executor_is_signed_in_to_gh(world, seen):
-    """The card's OAuth token signs `gh` in and git asks `gh` for it; triage's read
-    token and Google token still never reach the executor."""
+def test_after_a_github_sign_in_both_actors_are_signed_in_to_gh(world, seen):
+    """The card's OAuth token signs `gh` in for both roles (the fixer runs in triage's HOME) and git asks
+    `gh` for it; triage's read token and Google token still never reach the executor."""
     seen.secrets["alert-triage-github-oauth-token"] = OAUTH_TOKEN
     files = step_module("step.opening").before(world.ctx)
     executor = homes(world, files)["executor"]
@@ -184,4 +184,4 @@ def test_after_a_github_sign_in_the_executor_is_signed_in_to_gh(world, seen):
     assert "!gh auth git-credential" in (executor / ".gitconfig").read_text()
     text = everything_in(executor)
     assert READ_TOKEN not in text and GOOGLE_TOKEN not in text
-    assert OAUTH_TOKEN not in json.dumps(files["triage"], default=str)
+    assert files["triage"][".config/gh/hosts.yml"] == files["executor"][".config/gh/hosts.yml"]
