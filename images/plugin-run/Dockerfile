@@ -5,6 +5,8 @@ ARG BASE
 # Node is .nvmrc's release from nodejs.org, refused unless its pinned SHA256 matches
 # (the web image's installer): a Batch-lane role runs the repo's pre-push gate.
 FROM ${BASE} AS node
+# The base ends as uid 65532, which cannot write /opt.
+USER 0:0
 COPY .nvmrc images/web/fetch_node.py images/web/node-releases.json /build/
 RUN python3 /build/fetch_node.py /build/.nvmrc /build/node-releases.json /opt/node
 
