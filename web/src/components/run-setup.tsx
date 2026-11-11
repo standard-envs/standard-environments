@@ -60,7 +60,7 @@ import {
   withSatisfyingCredential,
 } from "@/lib/harness-routing";
 import { type CardPick, cardRow, cardRowKey, rowKeyOf, listingStalledMessage } from "@/lib/harness-versions";
-import { launchOptionRefusal } from "@/lib/launch-options";
+import { launchOptionRefusal, pickedCatalogModel } from "@/lib/launch-options";
 
 const GATE_PROBE_AGENTS = new Set(["nop", "oracle"]);
 const NO_TARGET_REFUSAL = "Select at least one harness to start a run.";
@@ -442,9 +442,7 @@ export function runTargetRefusal(
     const optionRefusal = launchOptionRefusal(
       agent,
       target,
-      target.gatewayCatalogModel ?? (gatewayRouted ? agent.gatewayModels?.models : agent.modelCatalog.models)?.find(
-        (candidate) => candidate.providerModelId === target.providerModelId,
-      ),
+      pickedCatalogModel(agent, target, gatewayRouted),
       gatewayRouted,
       chosenTargets.length === 1,
     );

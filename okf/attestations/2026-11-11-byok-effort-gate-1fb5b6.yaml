@@ -1,0 +1,58 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/byok-effort-gate"
+  at: "2026-11-11T15:59:07Z"
+  kind: reread
+  status: pass
+  method: "Read the 'Launch options (2026-09-14, layer 2)' section against web/src/lib/launch-options.ts (pickedCatalogModel, launchOptionRefusal), web/src/components/run-setup.tsx (runTargetRefusal), web/src/components/agent-selector.tsx (selectedModel), rosterWithListings in web/src/lib/harness-routing.ts, and the gateway admission in services/api/src/ge_api/services/jobs.py (gateway_provider from the id prefix, _refuse_a_gateway_tier_without_effort) plus GATEWAY_OPTION_PROVIDERS in packages/ge-core/src/ge_core/harbor/launch_options.py. The rest of the note was not re-read."
+  details: "Launcher option lookup and refusal (2026-11-11): the effort control and launch gate share pickedCatalogModel, which reads the own-key route's live listing before the gateway page; with no row on a gateway route the gate leaves the tier to admission and refuses other options by name."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/byok-effort-gate"
+  at: "2026-11-11T16:00:08Z"
+  kind: reread
+  status: pass
+  method: "Read the 'Launch options projected from Harbor declarations', 'Provider-named routes in the launcher' and new 2026-11-11 sections against web/src/components/agent-selector.tsx (selectedModel, LaunchOptionControls sites) and web/src/lib/launch-options.ts (pickedCatalogModel). The rest of the note was not re-read."
+  details: "Effort control lookup (2026-11-11): the selector reads the picked row through pickedCatalogModel, so an own-key route pick past the gateway page shows its tiers."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/byok-effort-gate"
+  at: "2026-11-11T16:00:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because run-submission.md changed. Searched each for launchOptionRefusal, pickedCatalogModel, gatewayCatalogModel and 'native route only': no matches, so the launcher-gate paragraph added to run-submission.md does not bear on them. The notes were not read in full."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/byok-effort-gate"
+  at: "2026-11-11T16:00:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because run-submission.md changed. Searched each for launchOptionRefusal, pickedCatalogModel, gatewayCatalogModel and 'native route only': no matches, so the launcher-gate paragraph added to run-submission.md does not bear on them. The notes were not read in full."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/byok-effort-gate"
+  at: "2026-11-11T16:00:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because run-submission.md changed. Searched each for launchOptionRefusal, pickedCatalogModel, gatewayCatalogModel and 'native route only': no matches, so the launcher-gate paragraph added to run-submission.md does not bear on them. The notes were not read in full."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/byok-effort-gate"
+  at: "2026-11-11T16:00:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because run-submission.md changed. Searched each for launchOptionRefusal, pickedCatalogModel, gatewayCatalogModel and 'native route only': no matches, so the launcher-gate paragraph added to run-submission.md does not bear on them. The notes were not read in full."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/byok-effort-gate"
+  at: "2026-11-11T16:00:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because run-submission.md changed. Searched each for launchOptionRefusal, pickedCatalogModel, gatewayCatalogModel and 'native route only': no matches, so the launcher-gate paragraph added to run-submission.md does not bear on them. The notes were not read in full."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/byok-effort-gate"
+  at: "2026-11-11T16:07:26Z"
+  kind: reread
+  status: pass
+  method: "After the pre-push review: reread the new launcher paragraph in run-submission.md against launchOptionRefusal and pickedCatalogModel in web/src/lib/launch-options.ts, and the live claude-code roster (151 OpenRouter gateway rows listed by bare id, e.g. aion-labs/aion-2.0 with provider openrouter); reread the harness-matrix section, which now points to run-submission.md for the lookup order. The rest of both notes was not re-read."
+  details: "No-row gateway rule corrected: the gate refuses only an option with empty gatewayProviders and leaves the rest to admission, since an id's prefix does not name its provider; the harness-matrix section no longer restates the order."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/byok-effort-gate"
+  at: "2026-11-11T16:07:26Z"
+  kind: reread
+  status: pass
+  method: "After the pre-push review: reread the new launcher paragraph in run-submission.md against launchOptionRefusal and pickedCatalogModel in web/src/lib/launch-options.ts, and the live claude-code roster (151 OpenRouter gateway rows listed by bare id, e.g. aion-labs/aion-2.0 with provider openrouter); reread the harness-matrix section, which now points to run-submission.md for the lookup order. The rest of both notes was not re-read."
+  details: "No-row gateway rule corrected: the gate refuses only an option with empty gatewayProviders and leaves the rest to admission, since an id's prefix does not name its provider; the harness-matrix section no longer restates the order."
