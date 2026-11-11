@@ -683,6 +683,8 @@ class ModelTargetRequest(BaseModel):
     @model_validator(mode="after")
     def _as_model_target(self) -> Self:
         """Refuse what ModelTarget refuses here, as a 422; store the id it keeps."""
+        # Review (2026-11-11): rebuilt round targets pass (no gateway route of 1,171
+        # holds a non-ASCII or over-200 id); no client sends `x` and `openrouter/x`.
         self.provider_model_id = ModelTarget(
             self.harness, self.provider_model_id
         ).provider_model_id

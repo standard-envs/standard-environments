@@ -19,7 +19,7 @@ def test_a_harbor_named_openrouter_target_parses_to_its_selection_id() -> None:
     assert target.provider_model_id == "deepseek/deepseek-v4.1-flash-1017"
 
 
-def test_a_target_model_target_refuses_is_a_validation_error() -> None:
+def test_a_target_that_model_target_refuses_is_a_validation_error() -> None:
     """An id ModelTarget refuses is refused where the request is parsed, never later."""
     with pytest.raises(ValidationError, match="unprefixed"):
         ModelTargetRequest(harness="goose", provider_model_id="deepseek/ünïcode")
