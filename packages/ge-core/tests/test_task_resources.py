@@ -78,3 +78,25 @@ def test_a_set_limit_of_zero_is_still_refused():
     """Only a missing limit may count as nothing: `cpus: 0` stays an error."""
     with pytest.raises(ValueError, match="positive"):
         compose_demand({"services": {"db": {"cpus": 0}}}, 2, 4096, unlimited=(0.0, 0))
+
+
+def test_an_unreadable_limit_is_skipped_only_when_the_caller_names_it():
+    """A caller that passes `unreadable` is told each bad limit and counts the rest; the
+    default still refuses, as admission does."""
+    document = {
+        "services": {
+            "main": {"cpus": "${CPUS}"},
+            "docker": {"cpus": 8, "mem_limit": "16g"},
+        }
+    }
+    seen: list[tuple[str, str]] = []
+    assert compose_demand(
+        document,
+        2,
+        6144,
+        unlimited=(0.0, 0),
+        unreadable=lambda s, f: seen.append((s, f)),
+    ) == (10, 6144 + 16384)
+    assert seen == [("main", "cpus")]
+    with pytest.raises(ValueError):
+        compose_demand(document, 2, 6144)

@@ -84,6 +84,9 @@ class DeclaredTask:
     #: table declares no size, so Harbor sets it no limit.
     grader_cpus: int = 0
     grader_memory_mib: int = 0
+    #: What the task environment's Compose services add up to; never below task_*.
+    compose_cpus: int = 0
+    compose_memory_mib: int = 0
 
 
 def declared_task(task_toml: bytes | str | Mapping[str, Any]) -> DeclaredTask:
@@ -367,11 +370,16 @@ def sized_like(machine_type: str, cpus: int, memory_mib: int) -> str | None:
 
 
 def sized_for(
-    machine_type: str, cpus: int, memory_mib: int, *, at_once: int
+    machine_type: str,
+    cpus: int,
+    memory_mib: int,
+    *,
+    at_once: int,
+    declared: bool | None = None,
 ) -> str | None:
-    """The type in *machine_type*'s family one phase runs on: alone and fully declared,
-    the cheapest step holding its need and the host reserve; else never below it."""
-    if at_once > 1 or not (cpus and memory_mib):
+    """The type in *machine_type*'s family a phase runs on: alone and *declared* (by
+    default both sizes given), the cheapest step with the reserve; else never below."""
+    if at_once > 1 or not (cpus and memory_mib if declared is None else declared):
         # Trials at once keep the floor until summed peaks exist: 195 ran on 4 vCPUs
         # with no memory failure (to 2026-11-01). So does a size Harbor left unlimited.
         match = _TYPE.match(machine_type)

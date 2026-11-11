@@ -2870,30 +2870,46 @@ class GcpBatchRunner:
                     grader_memory_mib=max(
                         declared.grader_memory_mib, task.grader_memory_mib
                     ),
+                    compose_cpus=max(declared.compose_cpus, task.compose_cpus),
+                    compose_memory_mib=max(
+                        declared.compose_memory_mib, task.compose_memory_mib
+                    ),
                 )
         # A run group's shared type, else the configured one, names the family.
         base = _cpu_machine_type(kwargs) or s.machine_type
         in_place = bool(kwargs.get(GRADED_IN_PLACE))
         at_once = trials_at_once(spec.harbor_job_config, self._n_concurrent_trials)
 
-        def phase_type(cpus: int, memory_mib: int) -> str:
+        def phase_type(
+            cpus: int, memory_mib: int, compose: tuple[int, int] = (0, 0)
+        ) -> str:
             """*base*'s family type for one phase's need; *base* when none declared."""
-            if _job_named_machine_type(kwargs) or not (cpus or memory_mib):
+            # Compose only raises the need: task.toml alone says whether both sizes are
+            # declared, so a sidecar cannot turn an unsized `main` into a smaller VM.
+            need_cpus, need_mib = max(cpus, compose[0]), max(memory_mib, compose[1])
+            if _job_named_machine_type(kwargs) or not (need_cpus or need_mib):
                 return base
-            sized = sized_for(base, cpus, memory_mib, at_once=at_once)
+            sized = sized_for(
+                base,
+                need_cpus,
+                need_mib,
+                at_once=at_once,
+                declared=bool(cpus and memory_mib),
+            )
             # A family with no sizing row keeps the configured default.
             if sized is None and sizes(base):
                 raise GcpBatchRefused(
-                    f"the task needs {cpus} vCPUs, {memory_mib} MiB; "
+                    f"the task needs {need_cpus} vCPUs, {need_mib} MiB; "
                     f"no {base.split('-')[0]} machine type holds that"
                 )
             return sized or base
 
+        compose = (declared.compose_cpus, declared.compose_memory_mib)
         # Graded in place, one VM holds the task and each verifier environment in turn.
         agent = (
-            phase_type(declared.cpus, declared.memory_mib)
+            phase_type(declared.cpus, declared.memory_mib, compose)
             if in_place
-            else phase_type(declared.task_cpus, declared.task_memory_mib)
+            else phase_type(declared.task_cpus, declared.task_memory_mib, compose)
         )
         grader = phase_type(declared.grader_cpus, declared.grader_memory_mib)
         limits = None
@@ -3911,6 +3927,13 @@ class _SizedSiblingObserver:
 _ENVIRONMENT_COMPOSE = tuple(f"environment/{name}" for name in COMPOSE_FILENAMES)
 
 
+def _skipped_limit(service: str, field: str) -> None:
+    """Warn that a Compose service's *field* limit cannot be read and is not counted."""
+    logger.warning(
+        "Compose limit %s of service %s unreadable; not counted", field, service
+    )
+
+
 def _with_compose(task: DeclaredTask, files: Mapping[str, bytes]) -> DeclaredTask:
     """*task* with its environment Compose's services counted as `task_resources` counts
     them; an unlimited sidecar adds none, and an unreadable file changes nothing."""
@@ -3920,18 +3943,16 @@ def _with_compose(task: DeclaredTask, files: Mapping[str, bytes]) -> DeclaredTas
             if (data := files.get(path)) is not None:
                 document = resolved_bounded_compose(data.decode(), name=path)
                 cpus, memory = compose_demand(
-                    document, cpus, memory, unlimited=(0.0, 0)
+                    document,
+                    cpus,
+                    memory,
+                    unlimited=(0.0, 0),
+                    unreadable=_skipped_limit,
                 )
     except ValueError:
         logger.warning("environment Compose sizes unreadable; task.toml sizes kept")
         return task
-    return replace(
-        task,
-        cpus=max(task.cpus, cpus),
-        memory_mib=max(task.memory_mib, memory),
-        task_cpus=cpus,
-        task_memory_mib=memory,
-    )
+    return replace(task, compose_cpus=cpus, compose_memory_mib=memory)
 
 
 def _holds_less(machine_type: str, than: str) -> bool:

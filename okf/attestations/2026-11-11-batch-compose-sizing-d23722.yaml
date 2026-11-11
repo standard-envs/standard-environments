@@ -26,3 +26,10 @@
   status: unknown
   method: "Dependency-only: Dependency only: named by the impact check because gcp_batch_runner.py is a listed resource. Searched each for sizing, machine type, vCPU, derived shape, _derived_shape, task.toml size and Compose-limit claims about GCP Batch VMs: none found (their runner passages cover submission, preparation, wheels, regrade and the Skill2Env phase VMs). The notes were not otherwise read."
   details: "Dependency only (agent-phase VM sizing counts environment Compose services, 2026-11-11)."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/batch-compose-sizing"
+  at: "2026-11-11T07:29:53Z"
+  kind: reread
+  status: pass
+  method: "Review follow-up: read the rewritten Compose sizing sentences (the floor, the skipped limit, the parse fallback, the grader gap) against GcpBatchRunner._derived_shape's phase_type (compose argument, declared flag), _with_compose and _skipped_limit, task_resources.compose_demand and _skipping, and shape.sized_for's declared parameter; test_a_small_sidecar_never_shrinks_the_vm_below_task_tomls (alone) and test_one_unreadable_limit_leaves_every_other_service_counted were red on 0a4c6dc40 and pass. The rest of the note was not re-read."
+  details: "Compose only raises the agent VM need (task.toml alone says whether both sizes are declared); an unreadable limit is skipped with a warning and the other limits still count."

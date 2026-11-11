@@ -186,11 +186,14 @@ The Two-VM GCP Batch Execution Architecture provides cryptographic isolation, an
    or `replicas`) through `task_resources.compose_demand`, the sum `task_resources` freezes, with `main`
    at the larger of its Compose limit and task.toml's. That sum is at least every service's `cpus`,
    which Docker refuses above the VM's vCPUs (tau-indian-banking's 8-CPU `docker` sidecar on the
-   n2-standard-2 its 2-CPU `main` earned, 2026-11-11); a graded-in-place VM counts it too. Unlike
-   `task_resources`, which charges a sidecar with no limit 2 CPUs and 4 GiB, a missing limit adds
-   nothing here, so Compose with no limits keeps the type it had. A limit Harbor fills from a variable
-   (`cpus: ${CPUS}`, sop-bench) or a file that does not parse keeps task.toml's sizes and logs a
-   warning. The grader does not count Compose yet: the file a pass starts depends on its verifier
+   n2-standard-2 its 2-CPU `main` earned, 2026-11-11); a graded-in-place VM counts it too. Compose only
+   raises the need: whether both of `main`'s sizes are declared stays task.toml's to say (`sized_for`'s
+   `declared`), so a sidecar never gives a smaller VM than task.toml alone would.
+   Unlike `task_resources`, which charges a sidecar with no limit 2 CPUs and 4 GiB, a missing limit adds
+   nothing here, so Compose with no limits keeps the type it had. A limit that cannot be read (a
+   variable Harbor fills, as `cpus: ${CPUS}` in sop-bench) is skipped with a warning naming the service
+   and field while every other limit still counts; a file that does not parse keeps task.toml's sizes
+   and logs a warning. The grader does not count Compose yet: the file a pass starts depends on its verifier
    mode (a separate pass's `tests/` or `steps/*/tests/`, a shared pass's environment one), and
    `sized_from_peak` and the lowered limits know only `main`'s declaration. The grader's type rides
    `GcpBatchHandle.grader_machine_type` with no schema bump (an older worker ignores it and grades
