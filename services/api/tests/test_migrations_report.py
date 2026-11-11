@@ -84,7 +84,7 @@ def test_the_real_chain_ends_at_the_head_the_code_reads() -> None:
     assert len(ordered) == len(files)
     merges = [x.revision for x in ordered if "+" in x.down_revision]
     # Recorded joins preserve the dataset, Skill2Env, analysis, draft, refinement,
-    # metrics and catalog search histories; a new parallel-head join is added here.
+    # metrics, catalog search and gateway call histories; add a new join here.
     assert merges == [
         "149a1b2c3d4e",
         "b980fe205c1b",
@@ -102,6 +102,7 @@ def test_the_real_chain_ends_at_the_head_the_code_reads() -> None:
         "e947b79d42e8",
         "e947b955d610",
         "c71e4a9d2b58",
+        "525956acc6d6",
     ]
 
 
