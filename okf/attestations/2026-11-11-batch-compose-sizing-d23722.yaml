@@ -33,3 +33,10 @@
   status: pass
   method: "Review follow-up: read the rewritten Compose sizing sentences (the floor, the skipped limit, the parse fallback, the grader gap) against GcpBatchRunner._derived_shape's phase_type (compose argument, declared flag), _with_compose and _skipped_limit, task_resources.compose_demand and _skipping, and shape.sized_for's declared parameter; test_a_small_sidecar_never_shrinks_the_vm_below_task_tomls (alone) and test_one_unreadable_limit_leaves_every_other_service_counted were red on 0a4c6dc40 and pass. The rest of the note was not re-read."
   details: "Compose only raises the agent VM need (task.toml alone says whether both sizes are declared); an unreadable limit is skipped with a warning and the other limits still count."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/batch-compose-sizing"
+  at: "2026-11-11T07:54:00Z"
+  kind: reread
+  status: pass
+  method: "PR 1748 round 1: read the machine-type sentence and the rewritten Compose sizing paragraph (executed file, reserve, GPU phase, skipped limits, unreadable file) against GcpBatchRunner._derived_shape (split read, gpu_phases, phase_type reserve), _with_compose and _ENVIRONMENT_COMPOSE, task_resources.compose_demand and _skipping, shape.sized_for, and Harbor's DockerEnvironment._docker_compose_paths (docker-compose.yaml only); the 13 new tests that failed on 3295e5427 pass. The rest of the note was not re-read."
+  details: "Compose sizing reads only docker-compose.yaml, keeps task.toml's sizes when the file cannot be read, adds the host reserve to memory it raises, skips GPU phases' CPU-family fit, and treats zero or overflowing limits as unreadable; the machine-type clause moved out of the boot-disk list."

@@ -376,19 +376,23 @@ def sized_for(
     *,
     at_once: int,
     declared: bool | None = None,
+    reserve: bool = False,
 ) -> str | None:
     """The type in *machine_type*'s family a phase runs on: alone and *declared* (by
     default both sizes given), the cheapest step with the reserve; else never below."""
-    if at_once > 1 or not (cpus and memory_mib if declared is None else declared):
+    alone = at_once <= 1 and (cpus and memory_mib if declared is None else declared)
+    if not alone:
         # Trials at once keep the floor until summed peaks exist: 195 ran on 4 vCPUs
         # with no memory failure (to 2026-11-01). So does a size Harbor left unlimited.
         match = _TYPE.match(machine_type)
-        held = int(match["vcpus"]) if match else 0
-        return sized_like(machine_type, max(cpus, held), memory_mib)
-    # A declaration the family holds only without the reserve runs as it did before.
-    return sized_like(machine_type, cpus, memory_mib + HOST_RESERVE_MIB) or sized_like(
-        machine_type, cpus, memory_mib
-    )
+        cpus = max(cpus, int(match["vcpus"]) if match else 0)
+    # A declaration the family holds only without the reserve runs as it did before; a
+    # floor keeps no reserve unless *reserve* says the memory is a sum of set limits.
+    if alone or reserve:
+        return sized_like(
+            machine_type, cpus, memory_mib + HOST_RESERVE_MIB
+        ) or sized_like(machine_type, cpus, memory_mib)
+    return sized_like(machine_type, cpus, memory_mib)
 
 
 def sized_from_peak(

@@ -46,18 +46,18 @@ def _cpus(value: object, floor: float) -> float:
     """A Compose CPU limit, at least *floor*; ValueError unless a positive number."""
     if not isinstance(value, (str, float, int)) or isinstance(value, bool):
         raise ValueError("compose CPU must be a resolved number")
-    cpus = max(float(value), floor)
+    cpus = float(value)
     if not math.isfinite(cpus) or cpus <= 0:
         raise ValueError("compose resources must be positive resolved numbers")
-    return cpus
+    return max(cpus, floor)
 
 
 def _mebibytes(value: object, floor: int) -> int:
     """A Compose memory limit in MiB, at least *floor*; ValueError unless positive."""
-    memory = max(_memory_mib(value), floor)
+    memory = _memory_mib(value)
     if memory <= 0:
         raise ValueError("compose resources must be positive resolved numbers")
-    return memory
+    return max(memory, floor)
 
 
 @contextlib.contextmanager
@@ -67,7 +67,7 @@ def _skipping(
     """Let a bad limit pass once *unreadable* has been told its service and field."""
     try:
         yield
-    except ValueError:
+    except (ValueError, OverflowError):
         if unreadable is None:
             raise
         unreadable(name, field)

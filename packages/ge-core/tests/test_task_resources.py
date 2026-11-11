@@ -100,3 +100,21 @@ def test_an_unreadable_limit_is_skipped_only_when_the_caller_names_it():
     assert seen == [("main", "cpus")]
     with pytest.raises(ValueError):
         compose_demand(document, 2, 6144)
+
+
+@pytest.mark.parametrize(
+    "limit",
+    [{"cpus": 0}, {"mem_limit": 0}, {"cpus": 10**400}, {"mem_limit": 10**400}],
+    ids=["zero cpus", "zero memory", "absurd cpus", "absurd memory"],
+)
+def test_a_main_limit_is_checked_before_the_tasks_floor_lifts_it(limit):
+    """`cpus: 0` on `main` is refused like the same limit on a sidecar, not floored to
+    the task's ask; a caller that passes `unreadable` is told, and counts the ask."""
+    document = {"services": {"main": limit}}
+    with pytest.raises((ValueError, OverflowError)):
+        compose_demand(document, 2, 4096)
+    seen: list[tuple[str, str]] = []
+    assert compose_demand(
+        document, 2, 4096, unreadable=lambda s, f: seen.append((s, f))
+    ) == (2, 4096)
+    assert [service for service, _ in seen] == ["main"]

@@ -14,7 +14,7 @@ import json
 import logging
 import random
 import time
-from collections.abc import Awaitable, Callable, Iterable, Mapping
+from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
@@ -128,6 +128,7 @@ from ge_core.harbor.batch_evidence import PhaseTree, load_phase_tree
 from ge_core.harbor.compose_networks import resolved_bounded_compose
 from ge_core.harbor.evidence import LOCAL_JOBS_SUBDIR, EvidenceCleanupResult
 from ge_core.harbor.guarded_environment import CONTAINER_CPUS_ENV, CONTAINER_MEMORY_ENV
+from ge_core.harbor.image_sources import EXECUTED_COMPOSE_FILE
 from ge_core.ports.model_gateway import ModelRoute
 from ge_core.ports.runner import (
     JobSpec,
@@ -162,7 +163,6 @@ from ge_core.runner_images import (
     repository_of,
 )
 from ge_core.runner_publications import RunnerPublicationConfigurationError
-from ge_core.task_layout import COMPOSE_FILENAMES
 from ge_core.task_resources import compose_demand
 from ge_core.task_tree import ManifestPath
 
@@ -2793,7 +2793,7 @@ class GcpBatchRunner:
             kwargs.get("provisioning_model") or s.provisioning_model
         ).upper()
         derived = await self._derived_shape(
-            spec, digests, images, kwargs, provisioning_model
+            spec, digests, images, kwargs, provisioning_model, frozenset(gpu_shapes)
         )
         machine_type, requested, is_derived, grader, boot_disk_gb = _with_derived(
             derived,
@@ -2825,6 +2825,7 @@ class GcpBatchRunner:
         images: dict[str, str],
         kwargs: dict[str, Any],
         provisioning_model: str,
+        gpu_phases: Collection[str] = (),
     ) -> _DerivedShape:
         """The VM type, boot disk and run limits the job's tasks declare.
 
@@ -2840,9 +2841,16 @@ class GcpBatchRunner:
         # never aggregates, so no unsized task meets a sized sibling here.
         for digest in digests:
             try:
-                files = await read_bundle_files(
-                    clients.tree_cas, digest, ["task.toml", *_ENVIRONMENT_COMPOSE]
-                )
+                try:
+                    files = await read_bundle_files(
+                        clients.tree_cas, digest, ["task.toml", _ENVIRONMENT_COMPOSE]
+                    )
+                except (FileNotFoundError, ValueError):
+                    # A Compose that cannot be read keeps what task.toml alone sizes.
+                    logger.warning("task %s Compose unreadable; task.toml only", digest)
+                    files = await read_bundle_files(
+                        clients.tree_cas, digest, ["task.toml"]
+                    )
                 # A TOML or UTF-8 fault is a ValueError too, and keeps the default.
                 task = (
                     _with_compose(declared_task(files["task.toml"]), files)
@@ -2881,13 +2889,18 @@ class GcpBatchRunner:
         at_once = trials_at_once(spec.harbor_job_config, self._n_concurrent_trials)
 
         def phase_type(
-            cpus: int, memory_mib: int, compose: tuple[int, int] = (0, 0)
+            phase: str, cpus: int, memory_mib: int, compose: tuple[int, int] = (0, 0)
         ) -> str:
             """*base*'s family type for one phase's need; *base* when none declared."""
             # Compose only raises the need: task.toml alone says whether both sizes are
             # declared, so a sidecar cannot turn an unsized `main` into a smaller VM.
             need_cpus, need_mib = max(cpus, compose[0]), max(memory_mib, compose[1])
-            if _job_named_machine_type(kwargs) or not (need_cpus or need_mib):
+            # A GPU phase runs on its GPU shape, never on the family sized here.
+            if (
+                phase in gpu_phases
+                or _job_named_machine_type(kwargs)
+                or not (need_cpus or need_mib)
+            ):
                 return base
             sized = sized_for(
                 base,
@@ -2895,6 +2908,7 @@ class GcpBatchRunner:
                 need_mib,
                 at_once=at_once,
                 declared=bool(cpus and memory_mib),
+                reserve=compose[1] > memory_mib,
             )
             # A family with no sizing row keeps the configured default.
             if sized is None and sizes(base):
@@ -2907,11 +2921,13 @@ class GcpBatchRunner:
         compose = (declared.compose_cpus, declared.compose_memory_mib)
         # Graded in place, one VM holds the task and each verifier environment in turn.
         agent = (
-            phase_type(declared.cpus, declared.memory_mib, compose)
+            phase_type("agent", declared.cpus, declared.memory_mib, compose)
             if in_place
-            else phase_type(declared.task_cpus, declared.task_memory_mib, compose)
+            else phase_type(
+                "agent", declared.task_cpus, declared.task_memory_mib, compose
+            )
         )
-        grader = phase_type(declared.grader_cpus, declared.grader_memory_mib)
+        grader = phase_type("grader", declared.grader_cpus, declared.grader_memory_mib)
         limits = None
         # Only the grader drops to what it measured: an agent's run is what scores
         # compare, so it keeps its declared size and limits.
@@ -3923,8 +3939,8 @@ class _SizedSiblingObserver:
         return self._fitted(await self._inner.current_placement())
 
 
-#: The agent environment's Compose files, which Harbor starts beside `main`.
-_ENVIRONMENT_COMPOSE = tuple(f"environment/{name}" for name in COMPOSE_FILENAMES)
+#: The Compose file Harbor starts beside `main`; a `.yml` beside it is never run.
+_ENVIRONMENT_COMPOSE = f"environment/{EXECUTED_COMPOSE_FILE}"
 
 
 def _skipped_limit(service: str, field: str) -> None:
@@ -3937,19 +3953,18 @@ def _skipped_limit(service: str, field: str) -> None:
 def _with_compose(task: DeclaredTask, files: Mapping[str, bytes]) -> DeclaredTask:
     """*task* with its environment Compose's services counted as `task_resources` counts
     them; an unlimited sidecar adds none, and an unreadable file changes nothing."""
-    cpus, memory = task.task_cpus, task.task_memory_mib
+    if (data := files.get(_ENVIRONMENT_COMPOSE)) is None:
+        return task
     try:
-        for path in _ENVIRONMENT_COMPOSE:
-            if (data := files.get(path)) is not None:
-                document = resolved_bounded_compose(data.decode(), name=path)
-                cpus, memory = compose_demand(
-                    document,
-                    cpus,
-                    memory,
-                    unlimited=(0.0, 0),
-                    unreadable=_skipped_limit,
-                )
-    except ValueError:
+        document = resolved_bounded_compose(data.decode(), name=_ENVIRONMENT_COMPOSE)
+        cpus, memory = compose_demand(
+            document,
+            task.task_cpus,
+            task.task_memory_mib,
+            unlimited=(0.0, 0),
+            unreadable=_skipped_limit,
+        )
+    except (ValueError, OverflowError):
         logger.warning("environment Compose sizes unreadable; task.toml sizes kept")
         return task
     return replace(task, compose_cpus=cpus, compose_memory_mib=memory)
