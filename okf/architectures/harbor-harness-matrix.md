@@ -388,9 +388,10 @@ build does not constitute a cloud rollout.
 
 ## Harbor 0.25 pin (2026-11-11)
 
-GE pins Harbor 0.25.0 and RewardKit 0.2.4 at fork commit `9aa40e3f` (fork branch
+GE pinned Harbor 0.25.0 and RewardKit 0.2.4 at fork commit `9aa40e3f` (fork branch
 `patched/v0.25.0`: the 83 patches of `patched/v0.24.0` replayed onto upstream v0.25.0, plus
-`model-name-aliases`, harbor-patches#87). What moved in GE:
+`model-name-aliases`, harbor-patches#87). The pin has since moved to `44da4a2e`, which adds only
+the oracle's skipped-step fix ([fork chain](harbor-fork-chain.md)). What moved in GE:
 
 - **Where Harbor resolves credentials.** Upstream deleted `harbor.agents.model_connection`.
   GE reads `harbor.agents.agent_auth_resolution` (`PROVIDERS`, `ModelConnectionSpec`,

@@ -1738,6 +1738,18 @@ def test_a_generated_eval_task_file_is_owned_by_the_generator_test(tail: str) ->
     assert path not in unknown
 
 
+def test_an_open_code_review_eval_task_file_is_owned_by_its_tasks_test() -> None:
+    """The fork's generator writes these tasks, so the test holding them to their
+    inputs owns each task file; a new case's scripts are not refused as unmapped."""
+    # Joined here: naming the path in this file would alone count as an owner.
+    path = "packages/plugins/open-code-review/evals/" + (
+        "tasks/new-case/steps/group-01/workdir/setup.sh"
+    )
+    roots, _, unknown = gate.touched_surfaces([path])
+    assert "packages/plugins/open-code-review/tests/test_tasks.py" in roots
+    assert path not in unknown
+
+
 def test_another_plugin_manifest_does_not_select_the_run_analysis_tests() -> None:
     """The ge-core plugin tests load only run-analysis; task-qa's manifest skips."""
     roots, _, _ = gate.touched_surfaces(["packages/plugins/task-qa/plugin.toml"])

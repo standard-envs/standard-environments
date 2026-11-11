@@ -208,6 +208,19 @@ verifier retains its own network policy. These changes do not change the Harbor
 pin, wheel manifests or installed-commit proof rules.
 
 
+## 2026-11-11 pin move for the oracle after a skipped step
+
+The pin moved from `9aa40e3f` to `44da4a2e` (harbor-patches#89), one commit under the existing
+patch `step-setup-no-agent-work`. Harbor's oracle agent counts steps itself and moved its counter
+only inside `run()`, so after a step whose `setup.sh` exited 78 it ran the skipped step's
+`solve.sh` for the next step that had work. The trial now calls `agent.step_skipped()` in place of
+`run()` for such a step; `BaseAgent` gives it an empty body and the oracle counts the step. No
+other agent keeps a step counter, so real runs are unchanged. It was found by the oracle gate of the
+[Open Code Review eval](open-code-review-eval.md), which scored 0.0 until the fix.
+
+The pin names that commit, not the branch head: harbor-patches#88 (gateway routes for Claude Code,
+Kimi Code and goose) merged onto `patched/v0.25.0` minutes later and is adopted by its own change.
+
 ## 2026-11-11 pin move to Harbor 0.25
 
 The pin moved from `72b84efc`, the last head of `patched/v0.24.0`, to `9aa40e3f`, the head of

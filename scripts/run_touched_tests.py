@@ -1042,6 +1042,9 @@ OWNED_TREES = {
     "packages/plugins/run-analysis/evals/tasks/": (
         "packages/plugins/run-analysis/tests/test_eval_generator.py"
     ),
+    "packages/plugins/open-code-review/evals/tasks/": (
+        "packages/plugins/open-code-review/tests/test_tasks.py"
+    ),
     "services/api/migrations/": "services/api/tests/test_migrations.py",
 }
 

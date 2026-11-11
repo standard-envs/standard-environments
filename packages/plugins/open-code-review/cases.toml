@@ -1,0 +1,21 @@
+# One row per case, in the format of the fork's evals/cases.toml. A case is one of this
+# repository's code-review team tasks: its snapshot, known issues and grader are reused as they
+# are, so Open Code Review is scored on the same criteria as the review team.
+
+[sources.team]
+path = "../code-review/evals/team-tasks"
+
+# Python, Terraform, shell and Markdown; 6 changed files, 6 known issues.
+[[cases]]
+source = "team"
+task = "ge-d04"
+
+# TypeScript and React; 8 changed files, 4 known issues.
+[[cases]]
+source = "team"
+task = "ge-d07"
+
+# Python across the API and the worker; 55 changed files, 9 known issues.
+[[cases]]
+source = "team"
+task = "ge-x599"
