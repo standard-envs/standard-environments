@@ -53,16 +53,30 @@ _PUBLISH_FAILED = "the leaderboard group could not be saved"
 
 
 async def _repair_cells(session: AsyncSession) -> set[UUID]:
-    """Recompute each live cell whose job finished, in one read across all campaigns; a
-    queued score is still owed, and a row locked by a commit is left for that commit."""
+    """Recompute each live cell whose job finished, and each marked one whose trial now
+    counts, in one read across all campaigns; a queued score or a locked row is left."""
+    counted = sa.exists().where(
+        TrialOutcome.trial_id == CampaignTask.trial_id,
+        TrialOutcome.authoritative,
+        TrialOutcome.eligible,
+    )
     stale = (
         await session.execute(
             sa.select(*CELL_COLUMNS)
             .join(RunGroup, RunGroup.group_id == CampaignTask.group_id)
             .join(JobSubmission, JobSubmission.job_id == CampaignTask.job_id)
             .where(
-                CampaignTask.state.in_(("claimed", "running")),
-                JobSubmission.status.in_(_FINISHED_JOB),
+                sa.or_(
+                    sa.and_(
+                        CampaignTask.state.in_(("claimed", "running")),
+                        JobSubmission.status.in_(_FINISHED_JOB),
+                    ),
+                    sa.and_(
+                        CampaignTask.state == "finished",
+                        CampaignTask.last_failure == NOT_COMPARABLE,
+                        counted,
+                    ),
+                ),
                 ~sa.exists().where(ScoreRefreshQueue.job_id == CampaignTask.job_id),
             )
             .order_by(CampaignTask.campaign_id, CampaignTask.ordinal)
@@ -140,6 +154,9 @@ async def _refollow_carried(session: AsyncSession, now: datetime) -> set[UUID]:
 async def _readopt_returned(session: AsyncSession, now: datetime) -> set[UUID]:
     """Finish each handed-back task on the run group of its campaign that scored it,
     so a score that lands or counts after the hand-back is never run again."""
+    # Review finding shown invalid: a scored trial the leaderboard cannot count yet is
+    # adopted on purpose (owner's rule, 2026-11-11: a campaign's own scored run always
+    # counts), and the claim it restores is the one its group's launch already passed.
     scored = sa.exists().where(
         RunGroupAttemptExecution.group_id == RunGroup.group_id,
         RunGroupAttemptExecution.task_id == CampaignTask.task_id,
@@ -207,13 +224,6 @@ async def _readopt_returned(session: AsyncSession, now: datetime) -> set[UUID]:
     return {campaign_id for campaign_id, _ in adopted}
 
 
-def _not_counted(tasks: int) -> str:
-    """Why a complete campaign waits to publish, for its board."""
-    if tasks == 1:
-        return "1 finished task is not on the leaderboard yet"
-    return f"{tasks} finished tasks are not on the leaderboard yet"
-
-
 async def _publish(session: AsyncSession, now: datetime) -> int:
     """Publish each complete campaign of one setup, each in its own commit; a split or
     a failed save is recorded for the board and tried next pass."""
@@ -227,18 +237,17 @@ async def _publish(session: AsyncSession, now: datetime) -> int:
     if not due:
         return 0
     due_ids = uuid_array(c.campaign_id for c in due)
-    marked = {
-        campaign_id: tasks
-        for campaign_id, tasks in await session.execute(
-            sa.select(CampaignTask.campaign_id, sa.func.count())
+    marked = set(
+        await session.scalars(
+            sa.select(CampaignTask.campaign_id)
             .where(
                 CampaignTask.campaign_id == sa.any_(due_ids),
                 CampaignTask.state == "finished",
                 CampaignTask.last_failure == NOT_COMPARABLE,
             )
-            .group_by(CampaignTask.campaign_id)
+            .distinct()
         )
-    }
+    )
     config = Trial.evaluation_config
     identities: dict[
         UUID, set[tuple[str, tuple[str | None, str | None], tuple[str, str, str, str]]]
@@ -272,10 +281,12 @@ async def _publish(session: AsyncSession, now: datetime) -> int:
         )
     published = 0
     for campaign in due:
-        # Publishing now would leave a finished task's score out of the round.
-        if waiting := marked.get(campaign.campaign_id):
-            campaign.publish_error = _not_counted(waiting)
-            await session.commit()
+        # Publishing now would leave a finished task's score out of the round; the
+        # board counts the marked tiles itself, so waiting is not stored as an error.
+        if campaign.campaign_id in marked:
+            if campaign.publish_error is not None:
+                campaign.publish_error = None
+                await session.commit()
             continue
         seen = identities.get(campaign.campaign_id, set())
         models = {model for _, _, model in seen}

@@ -166,8 +166,10 @@ async def _attempts(
         finished,
     ) in outcomes:
         attempts = seen.setdefault((group_id, task_id), _Attempts())
-        # A scored run fills its task whether or not a round can hold it yet: the
-        # 23 such trials on production (2026-11-11) all lacked only their record.
+        # A scored run fills its task before a round can hold it (23 such production
+        # trials, 2026-11-11, lacked only their record). Review finding shown invalid:
+        # `eligible` is the trial's own, never relative to this campaign's round, so
+        # a trial of another judge or lane was already counted here before.
         if reward is not None and (eligible or kind == "scored"):
             attempts.scores.append((finished, trial_id, job_id, reward))
             attempts.uncounted = attempts.uncounted or not eligible

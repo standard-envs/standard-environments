@@ -664,8 +664,8 @@ async def test_a_handed_back_task_short_of_its_attempts_stays_open(
 async def test_a_campaign_with_an_uncounted_score_waits_to_publish(
     client, session, users, fake_catalogs
 ) -> None:
-    """Publishing a round short of a task would hide its score; the board says how
-    many tasks wait, and the campaign publishes once the leaderboard counts them."""
+    """Publishing a round short of a task would hide its score; waiting is no failed
+    publish, and the campaign publishes once the leaderboard counts every task."""
     started, jobs = await _campaign(client, session, fake_catalogs, total=2)
     await _land(session, jobs[0], reward=1.0)
     uncounted = await _land(session, jobs[1], reward=1.0, configured=False)
@@ -675,7 +675,7 @@ async def test_a_campaign_with_an_uncounted_score_waits_to_publish(
 
     campaign = await _fresh_campaign(session, started)
     assert campaign.published_at is None
-    assert campaign.publish_error == "1 finished task is not on the leaderboard yet"
+    assert campaign.publish_error is None
     assert await _community(session, await _dataset_id(session, started)) is None
 
     uncounted.evaluation_config = _evaluated()
@@ -685,3 +685,29 @@ async def test_a_campaign_with_an_uncounted_score_waits_to_publish(
     assert await reconcile_campaigns(session) == 1
     campaign = await _fresh_campaign(session, started)
     assert (campaign.published_at is not None, campaign.publish_error) == (True, None)
+
+
+async def test_a_mark_the_drain_missed_clearing_is_cleared_by_the_sweep(
+    client, session, users, fake_catalogs, monkeypatch
+) -> None:
+    """A failed campaign step on the commit that made the trial count leaves the mark;
+    the sweep reads marked tiles whose trial now counts, so publishing is not held."""
+    started, jobs = await _campaign(client, session, fake_catalogs)
+    trial = await _land(session, jobs[0], reward=0.5, configured=False)
+
+    async def broken(*_args, **_kwargs):
+        """Fail the cell step inside the commit."""
+        raise RuntimeError("campaign step failed")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(campaign_cells, "recompute_cells", broken)
+        trial.evaluation_config = _evaluated()
+        trial.evaluation_config_digest = ROUND_DIGEST
+        await session.commit()
+    [missed, _] = await _cells(session, started["campaign_id"])
+    assert (missed.state, missed.last_failure) == ("finished", "not_comparable")
+
+    await reconcile_campaigns(session)
+
+    [first, _] = await _cells(session, started["campaign_id"])
+    assert (first.state, first.reward, first.last_failure) == ("finished", 0.5, None)

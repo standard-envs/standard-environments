@@ -378,7 +378,7 @@ describe("the task grid", () => {
 
   it("says a complete campaign waits to publish while a score is not on the leaderboard", async () => {
     renderBoard(
-      campaign({ status: "complete", publishError: "1 finished task is not on the leaderboard yet" }),
+      campaign({ status: "complete" }),
       [finished(0, 1), finished(1, 1, { lastFailure: "not_comparable" })],
     );
 

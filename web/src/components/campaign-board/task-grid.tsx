@@ -22,7 +22,7 @@ function tileSize(taskTotal: number): number {
 
 /** Whether a finished task's score is one the leaderboard cannot count yet. */
 export function notOnLeaderboard(tile: CampaignTask): boolean {
-  return tile.state === "finished" && tile.lastFailure !== null;
+  return tile.state === "finished" && tile.lastFailure === "not_comparable";
 }
 
 /** What a tile says on hover and to a screen reader. */

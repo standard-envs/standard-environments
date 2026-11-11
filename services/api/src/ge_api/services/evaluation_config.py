@@ -939,8 +939,10 @@ def _native_identity(
     provider = provider_row_for_harness(harness)
     if provider is None:
         return None
-    # Harbor 0.25 records a name whole, beside its adapter's default provider, when
-    # LiteLLM cannot place the prefix; the name asked for is then the evidence.
+    # Harbor 0.25 records a name LiteLLM cannot place whole, beside its adapter's
+    # default provider. Review finding shown invalid: the split form's provider is
+    # Harbor's split of this same requested name, so neither form says who served
+    # the run, and a routed run never reaches this function.
     whole = observed_name == requested
     # A run launched under an earlier prefix is the same provider's model.
     prefix = next(
