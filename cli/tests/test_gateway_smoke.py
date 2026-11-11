@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import tomllib
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -877,3 +878,17 @@ async def test_operator_smoke_keeps_a_prefixed_control_plane_path(
     assert runtime is not None
     assert runtime.base_url == "http://127.0.0.1:4000/proxy"
     assert runtime.as_env()["OPENAI_BASE_URL"] == "http://127.0.0.1:4000/proxy/v1"
+
+
+def test_the_checked_in_smoke_task_runs_on_any_harness() -> None:
+    """It declares no MCP server, which several harnesses refuse, and grades itself."""
+    root = Path(__file__).resolve().parents[2]
+    task = root / "tests/fixtures/task-bundles/gateway-smoke-hello/task.toml"
+    verify = root / "tests/fixtures/task-bundles/gateway-smoke-hello/tests/test.sh"
+    solve = root / "tests/fixtures/task-bundles/gateway-smoke-hello/solution/solve.sh"
+
+    assert "mcp_servers" not in tomllib.loads(task.read_text()).get("environment", {})
+    assert "/logs/verifier/reward.txt" in verify.read_text()
+    assert (
+        "/app/hello.txt" in verify.read_text() and "/app/hello.txt" in solve.read_text()
+    )
