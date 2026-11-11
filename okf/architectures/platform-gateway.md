@@ -1076,7 +1076,9 @@ Each gateway call a person owns is kept as one gzipped JSON object in the privat
 `<project>-gateway-calls`, unless they turned recording off. A call is owned when its LiteLLM key's
 metadata names a person: an SE key's `{ge_user_id, ge_se_key}`, or a job key's
 `{user_id, job_id[, trial_id]}` from `mint_virtual_key`, which plugin and task QA routes also use. A
-call on any other key is not recorded, and a run on a sign-in calls its provider directly, so it has no record.
+call on any other key is not recorded. A call made with a sign-in goes to its provider directly, so it has
+no record, though a judge in that run on a saved API key has its own gateway key
+(`judge_gateway_runtime`) and is recorded.
 
 **Callback** (`infra/litellm/callbacks/ge_call_records.py`, `ge_call_records.proxy_handler_instance` in
 `config.yaml`). It is a second version of the `callbacks` secret, mounted beside `ge_callbacks.py`.
