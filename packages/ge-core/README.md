@@ -29,7 +29,7 @@ bundle = await services.storage.put_dir(task_dir)
 | Category | Who owns it | How it is stored | Here |
 |---|---|---|---|
 | A | Harbor authors, we receive | validated JSON in `jsonb` + promoted columns | `models/trial.py` |
-| B | we author and mutate | ordinary columns, FKs, enums — no jsonb | `models/{user,review,grading,catalog,market}.py` |
+| B | we author and mutate | ordinary columns, FKs, enums; JSON for a document stored whole | `models/{user,review,grading,catalog,market}.py` |
 | C | task bundle content | object storage, content-addressed | `models/task.py` (index row only) |
 
 The heuristic: jsonb for records that arrive validated from outside and never

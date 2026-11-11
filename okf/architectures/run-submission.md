@@ -1438,7 +1438,7 @@ a failed or cancelled run's files and keeps its rows, stamped `purged_at`
 - **Every purge writes an audit row** (`run_purges`, `run_purge_job_outcomes`;
   migration `455f6a7b8c9d`, which also adds `job_submissions.purged_at`): who,
   when, the filter, the job id set, and one outcome row per job. Normalized, not
-  jsonb, per `test_category_b_tables_have_no_jsonb`.
+  jsonb.
 
 ## Owner-selected run deletion
 

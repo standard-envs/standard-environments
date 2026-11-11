@@ -569,7 +569,7 @@ A model's owner sets temperature, top-p and top-k for runs on it
 of `SAMPLING_FIELDS` in `ge_core/models/sampling.py`: each row states its type,
 range and the gateway protocols that carry it, and every model read returns the
 rows (`sampling_fields`), so the web renders them without naming a field. A value
-is stored in one typed column per field, because authored tables hold no jsonb,
+is stored in one typed column per field,
 so a new field is a registry row plus a migration.
 
 The values go into the deployment's `litellm_params`, which LiteLLM sends when a
