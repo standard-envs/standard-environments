@@ -170,3 +170,6 @@ class StoredCredentialUsage(Base):
     balance: Mapped[dict[str, str] | None] = mapped_column(JSONB)
     spent: Mapped[dict[str, str] | None] = mapped_column(JSONB)
     checked_at: Mapped[datetime] = mapped_column(Timestamp, nullable=False)
+    #: The entered balance the estimate used; a changed balance hides the read.
+    stated_balance: Mapped[Decimal | None] = mapped_column(sa.Numeric)
+    stated_balance_on: Mapped[date | None] = mapped_column(sa.Date)

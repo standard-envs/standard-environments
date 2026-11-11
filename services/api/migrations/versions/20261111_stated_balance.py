@@ -10,16 +10,14 @@ depends_on = None
 
 
 def upgrade() -> None:
-    """Two nullable columns; existing rows carry no balance."""
-    op.add_column(
-        "user_credentials", sa.Column("stated_balance", sa.Numeric(), nullable=True)
-    )
-    op.add_column(
-        "user_credentials", sa.Column("stated_balance_on", sa.Date(), nullable=True)
-    )
+    """The balance and its day on credentials and on the reads that used them."""
+    for table in ("user_credentials", "credential_usage_reads"):
+        op.add_column(table, sa.Column("stated_balance", sa.Numeric(), nullable=True))
+        op.add_column(table, sa.Column("stated_balance_on", sa.Date(), nullable=True))
 
 
 def downgrade() -> None:
-    """Drop the entered balance and its day."""
-    op.drop_column("user_credentials", "stated_balance_on")
-    op.drop_column("user_credentials", "stated_balance")
+    """Drop the entered balance and its day from both tables."""
+    for table in ("credential_usage_reads", "user_credentials"):
+        op.drop_column(table, "stated_balance_on")
+        op.drop_column(table, "stated_balance")

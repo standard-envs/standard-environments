@@ -1367,3 +1367,51 @@ async def test_a_balance_too_large_for_a_chip_is_refused(
         headers=owner,
     )
     assert response.status_code == 422, response.text
+
+
+async def test_a_check_in_flight_does_not_restore_an_estimate_from_an_old_balance(
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+    no_provider_validation: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A balance edited while the click reads hides the answer from the old one."""
+    del no_provider_validation
+    owner = as_user(users["contributor"])
+    admin = await _store(
+        client,
+        owner,
+        provider="openai",
+        kind="admin_key",
+        label="oai_admin",
+        secret=ADMIN,
+        stated_balance="100",
+        stated_balance_on="2026-11-01",
+    )
+    url = f"/settings/credentials/{admin['credential_id']}"
+    edited: list[int] = []
+
+    async def read(provider, kind, secret, *, http, stated=None):
+        """Change the balance mid-read, then answer from the one the click took."""
+        del provider, kind, secret, http
+        from ge_core.credentials.usage import UsageBalance, UsageRead, UsageStatus
+
+        patched = await client.patch(
+            url,
+            json={"stated_balance": "80", "stated_balance_on": "2026-11-05"},
+            headers=owner,
+        )
+        edited.append(patched.status_code)
+        return UsageRead(
+            UsageStatus.OK,
+            f"Estimate: {stated.amount} USD entered.",
+            balance=UsageBalance("45.85", "USD", "estimated left"),
+        )
+
+    monkeypatch.setattr("ge_api.services.credential_usage.read_usage", read)
+
+    checked = await client.post("/settings/credentials/usage", headers=owner)
+
+    assert checked.status_code == 200, checked.text
+    assert edited == [200]
+    assert (await client.get("/settings/credentials/usage", headers=owner)).json() == []
