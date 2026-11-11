@@ -32,8 +32,8 @@ bundle = await services.storage.put_dir(task_dir)
 | B | we author and mutate | ordinary columns, FKs, enums; JSON for a document stored whole | `models/{user,review,grading,catalog,market}.py` |
 | C | task bundle content | object storage, content-addressed | `models/task.py` (index row only) |
 
-The heuristic: jsonb for records that arrive validated from outside and never
-change; columns for anything we write, constrain, or join on.
+The heuristic: jsonb for a validated document stored and read whole, ours or from
+outside; columns for anything SQL filters, constrains, or joins on.
 
 ## Local defaults
 
