@@ -44,7 +44,20 @@ uv run python scripts/cache_probe.py \
   --out <absolute directory>
 ```
 
-`--upstream` is `openrouter` or `cheaperinference`. Pass `--models a,b` or `--from-catalog cache-price` (every model that lists a cache price) or `--from-catalog cheapest` (each author's cheapest of those; a CheaperInference row with no provider is its own author). A repeated model id runs once. `--repeat` is at least 2. Keys are read from `.env` (`OPENROUTER_API_KEY`, `CI_API_KEY`) and are not printed. `--from-catalog` keeps each OpenRouter model's cache-write price on the recorded row. `--via-litellm URL` repeats each call through that gateway with `LITELLM_MASTER_KEY`, not the upstream key, and a failed comparison is reported. The direct call is recorded before the gateway call is sent, so a spent budget is not followed by another request.
+`--upstream` is any provider with a `ProviderUpstream` row. A direct probe needs that provider's platform key in `.env`, which only `openrouter` and `cheaperinference` have; the others are probed through a saved key (below). Pass `--models a,b` or `--from-catalog cache-price` (every model that lists a cache price) or `--from-catalog cheapest` (each author's cheapest of those; a CheaperInference row with no provider is its own author). A repeated model id runs once. `--repeat` is at least 2. Keys are read from `.env` (`OPENROUTER_API_KEY`, `CI_API_KEY`) and are not printed. `--from-catalog` keeps each OpenRouter model's cache-write price on the recorded row. `--via-litellm URL` repeats each call through that gateway with `LITELLM_MASTER_KEY`, not the upstream key, and a failed comparison is reported. The direct call is recorded before the gateway call is sent, so a spent budget is not followed by another request.
+
+## Through a saved key
+
+```bash
+GE_SE_KEY=<SE key> uv run python scripts/cache_probe.py \
+  --upstream anthropic \
+  --models claude-haiku-5-5 \
+  --via-saved-key <saved key name> \
+  --price-ceiling 1,5 \
+  --out <absolute directory>
+```
+
+Every call goes to `<gateway>/k/<name>/v1/chat/completions` as an SE key's caller sends it, so this measures cache reads through a saved key for a client that marks nothing. A cache read on unmarked call 2 does not prove the hook added markers: CheaperInference, OpenAI and DeepSeek cache without them. To check the markers themselves, run the same probe against main's hook and compare, or record the provider request, as the wire check in `platform-gateway.md` "Prompt caching" did. `--gateway` defaults to `GE_METER__LITELLM_PUBLIC_BASE_URL`. The SE key is read from the `GE_SE_KEY` environment variable and never from `.env`. No catalog is read, so `--models` is required and `--from-catalog`, `--pin-provider` and `--via-litellm` are refused. The report lists call-2 cache-read shares per model, with the status of any call the gateway refused, and names no provider class and no override rows, because the gateway may have marked the unmarked call. The gateway reports no cost, so `--price-ceiling IN,OUT` (dollars per million tokens) prices the budget; set the input side at or above the model's cache-write rate. `index.json` records the address as `base`.
 
 ## Pin a provider
 

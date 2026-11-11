@@ -260,6 +260,10 @@ run "config_updates_roll_the_gateway_revision" {
       one([for item in volume.secret[0].items : item.version if item.path == "ge_call_records.py"])
       if volume.name == "callbacks"
       ]) == google_secret_manager_secret_version.call_records.version && one([
+      for volume in google_cloud_run_v2_service.gateway.template[0].volumes :
+      one([for item in volume.secret[0].items : item.version if item.path == "ge_cache_rules.json"])
+      if volume.name == "callbacks"
+      ]) == google_secret_manager_secret_version.cache_rules.version && one([
       for mount in google_cloud_run_v2_service.gateway.template[0].containers[0].volume_mounts :
       mount.mount_path if mount.name == "callbacks"
       ]) == "/callbacks" && one([

@@ -2,11 +2,15 @@
 
 import copy
 import hashlib
+import json
 import logging
 import os
 import re
+from fnmatch import fnmatchcase
+from pathlib import Path
 
 import httpx
+import litellm
 from fastapi import HTTPException
 from litellm.exceptions import AuthenticationError
 from litellm.integrations.custom_logger import CustomLogger
@@ -27,8 +31,19 @@ URL_REASONING_LEVELS = frozenset(
 )
 #: A call's own reasoning fields, replaced when its address names a level.
 _OWN_REASONING_FIELDS = ("reasoning", "thinking", "reasoning_effort")
+#: The per-call field telling LiteLLM where to add cache markers to an unmarked request.
+INJECTION_POINTS = "cache_control_injection_points"
 #: What the saved-key rewrite may change; the call record keeps the client's own values.
-REWRITTEN_FIELDS = ("model", *_OWN_REASONING_FIELDS, "output_config")
+REWRITTEN_FIELDS = ("model", *_OWN_REASONING_FIELDS, "output_config", INJECTION_POINTS)
+#: Call types whose request LiteLLM marks from injection points; on any other, the
+#: field reached the provider as sent (embeddings, wire check 2026-11-11).
+MARKED_CALL_TYPES = frozenset({"acompletion", "anthropic_messages", "aresponses"})
+#: ge-core's cache marker rule per provider API origin, the `api_base` a saved key's
+#: credential holds; `scripts/gateway_cache_rules.py` writes the file from the registry.
+# No catalog vendor reaches this hook, as an own-key login passes none.
+CACHE_RULES: dict[str, dict] = json.loads(
+    Path(__file__).with_name("ge_cache_rules.json").read_text(encoding="utf-8")
+)
 #: Where on `proxy_server_request` they are kept; LiteLLM sends it to no provider.
 CLIENT_FIELDS = "ge_client_fields"
 
@@ -66,7 +81,7 @@ class ServingProviderStamp(CustomLogger):
             return data
         headers = (data.get("proxy_server_request") or {}).get("headers") or {}
         await _serve_from_saved_key(
-            data, str(metadata.get(SE_KEY_OWNER) or ""), headers
+            data, str(metadata.get(SE_KEY_OWNER) or ""), headers, call_type
         )
         return data
 
@@ -143,9 +158,31 @@ def _live(held: tuple[dict, dict] | None) -> bool:
     return bool(key) and key != REVOKED_CREDENTIAL_VALUE and bool(info.get("ge_entry"))
 
 
-async def _serve_from_saved_key(data: dict, owner: str, headers) -> None:
-    """Point this call at the owner's saved key, with the address's model and level;
-    an SE key call that names none, or one that is gone, is refused."""
+def cache_points(rule: dict | None, model: str) -> list[dict] | None:
+    """The cache markers *rule* gives *model*, as ge-core's `cache_control_points` does
+    for a task on the same model; None for a model it leaves unmarked."""
+    if rule is None:
+        return None
+    marked = any(fnmatchcase(model, glob) for glob in rule["models"])
+    prefix = rule["price_rows"]
+    if not marked and prefix:
+        # LiteLLM adds a row to its router and to this cost map in one call, so a row
+        # missing here is not served either; the model then goes unmarked.
+        row = litellm.model_cost.get(f"{prefix}{model}") or {}
+        marked = row.get("cache_creation_input_token_cost") is not None
+    if not marked:
+        return None
+    for glob, points in rule["points"]:
+        if fnmatchcase(model, glob):
+            return [dict(point) for point in points]
+    return [dict(point) for point in rule["default"]]
+
+
+async def _serve_from_saved_key(
+    data: dict, owner: str, headers, call_type: str
+) -> None:
+    """Point this call at the owner's saved key, with the address's model, level and
+    cache markers; an SE key call that names none, or one that is gone, is refused."""
     name = headers.get("x-ge-saved-key") or ""
     if not owner or not SAVED_KEY_NAME.fullmatch(name):
         raise HTTPException(403, "an SE key call must name a saved key: /k/<name>/...")
@@ -178,6 +215,10 @@ async def _serve_from_saved_key(data: dict, owner: str, headers) -> None:
     data["model"] = f"{entry}/{model}"
     data["api_key"] = key
     data["api_base"] = values.get("api_base")
+    if call_type in MARKED_CALL_TYPES and INJECTION_POINTS not in data:
+        points = cache_points(CACHE_RULES.get(values.get("api_base") or ""), model)
+        if points:
+            data[INJECTION_POINTS] = points
     level = headers.get("x-ge-reasoning")
     if level in URL_REASONING_LEVELS:
         for field in _OWN_REASONING_FIELDS:

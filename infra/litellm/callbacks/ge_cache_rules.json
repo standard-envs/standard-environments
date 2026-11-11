@@ -1,0 +1,95 @@
+{
+  "https://api.anthropic.com": {
+    "default": [
+      {
+        "location": "message",
+        "role": "system"
+      },
+      {
+        "index": -1,
+        "location": "message"
+      }
+    ],
+    "models": [
+      "claude-*"
+    ],
+    "points": [],
+    "price_rows": ""
+  },
+  "https://api.cheaperinference.com/v1": {
+    "default": [
+      {
+        "location": "message",
+        "role": "system"
+      },
+      {
+        "index": -1,
+        "location": "message"
+      }
+    ],
+    "models": [
+      "claude-*",
+      "qwen3.5-flash",
+      "qwen3.7-flash"
+    ],
+    "points": [],
+    "price_rows": ""
+  },
+  "https://api.deepseek.com": {
+    "default": [
+      {
+        "location": "message",
+        "role": "system"
+      },
+      {
+        "index": -1,
+        "location": "message"
+      }
+    ],
+    "models": [],
+    "points": [],
+    "price_rows": ""
+  },
+  "https://api.openai.com/v1": {
+    "default": [
+      {
+        "location": "message",
+        "role": "system"
+      },
+      {
+        "index": -1,
+        "location": "message"
+      }
+    ],
+    "models": [],
+    "points": [],
+    "price_rows": ""
+  },
+  "https://openrouter.ai/api/v1": {
+    "default": [
+      {
+        "location": "message",
+        "role": "system"
+      },
+      {
+        "index": -1,
+        "location": "message"
+      }
+    ],
+    "models": [
+      "anthropic/*"
+    ],
+    "points": [
+      [
+        "google/*",
+        [
+          {
+            "location": "message",
+            "role": "system"
+          }
+        ]
+      ]
+    ],
+    "price_rows": "openrouter/"
+  }
+}
