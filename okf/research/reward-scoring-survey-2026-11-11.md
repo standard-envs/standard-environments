@@ -81,8 +81,10 @@ read such a task as close to unsolvable. That reverses the 2026-10-31 reading of
 under `resolved`). Two options are on the table; neither is chosen:
 
 - **Follow the source.** `reward` stays the source's 1-or-0, and the fraction the grader already counts is written beside it under
-  its own key (`pass_fraction`, or the source's own: SWE-bench's F2P fraction, deep-swe's `partial`, CTRF counts), so analysis and
-  the UI can still see near-misses. Whether `harbor analyze` reads keys other than `reward` has not been checked.
+  its own key (`pass_fraction`, or the source's own: SWE-bench's F2P fraction, deep-swe's `partial`, CTRF counts). SE's Analyze
+  board already shows such a key: every scored reward dimension is stored as a `reward:<dimension>` quality metric
+  (`metric_registry.py`) and is selectable on the board, so near-misses stay visible there. Whether Harbor's own `harbor analyze`
+  reads keys other than `reward` has not been checked.
 - **Fraction as reward.** The fraction becomes `reward`, the source's verdict moves to `resolved`, and each set discloses the change.
 
 Under either option, the 81 sets fall into a few generator families, so a fix is a few generator changes, not 81 bundle edits:
