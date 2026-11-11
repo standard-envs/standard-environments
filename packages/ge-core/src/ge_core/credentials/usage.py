@@ -268,18 +268,21 @@ def _currency(value: object, *, default: str | None = "USD") -> str | None:
     return code
 
 
-def _money_balance(value: object, currency: object, label: str) -> UsageBalance | None:
+def _money_balance(
+    value: object, currency: object, label: str, rounding: str = ROUND_DOWN
+) -> UsageBalance | None:
     """One money chip, dropped when the amount or the currency is not usable."""
     amount = _plain_amount(value)
     code = _currency(currency)
     if amount is None or code is None:
         return None
-    return UsageBalance(_money(amount), code, label)
+    return UsageBalance(_money(amount, rounding), code, label)
 
 
-def _money(amount: Decimal) -> str:
-    """A decimal string with no exponent and no trailing zeros."""
-    text = format(amount, "f")
+def _money(amount: Decimal, rounding: str = ROUND_DOWN) -> str:
+    """To the cent, no exponent or trailing zeros; an amount left rounds down so it
+    never overstates, and a spend passes `ROUND_HALF_UP`."""
+    text = format(amount.quantize(_CENT, rounding=rounding), "f")
     if "." in text:
         text = text.rstrip("0").rstrip(".")
     return text or "0"
@@ -372,7 +375,7 @@ def parse_openrouter_key(body: object) -> UsageRead:
     if not isinstance(body, Mapping) or not isinstance(body.get("data"), Mapping):
         return _unavailable("unexpected usage response")
     data = body["data"]
-    spent = _money_balance(data.get("usage"), "USD", "spent")
+    spent = _money_balance(data.get("usage"), "USD", "spent", ROUND_HALF_UP)
     detail, remaining = "", None
     if isinstance(data.get("effective_budget"), Mapping):
         detail, remaining = _effective_budget(data["effective_budget"])
@@ -557,7 +560,9 @@ def parse_cheaperinference_spend(body: object) -> UsageRead:
     """Settled spend. With no dates the API returns the preceding 30 days."""
     if not isinstance(body, Mapping):
         return _unavailable("unexpected usage response")
-    spent = _money_balance(body.get("spend_usd"), body.get("currency"), "spent 30d")
+    spent = _money_balance(
+        body.get("spend_usd"), body.get("currency"), "spent 30d", ROUND_HALF_UP
+    )
     if spent is None:
         return _unavailable("unexpected usage response")
     return UsageRead(UsageStatus.OK, "", spent=spent)

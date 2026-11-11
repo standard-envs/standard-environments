@@ -1915,7 +1915,7 @@ async def test_openrouter_shows_account_credits_beside_the_key_spend() -> None:
     assert sorted(seen) == ["/api/v1/credits", "/api/v1/key"]
     assert read.status is UsageStatus.OK
     assert read.balance == UsageBalance("9.69", "USD", "credits left")
-    assert read.spent == UsageBalance("250.052307872", "USD", "spent")
+    assert read.spent == UsageBalance("250.05", "USD", "spent")
     assert read.detail == ""
 
 
@@ -2175,3 +2175,16 @@ async def test_a_failure_after_an_ordinary_event_is_still_an_outage(
         )
     assert read.status is UsageStatus.UNAVAILABLE
     assert read.detail == "The provider did not answer."
+
+
+def test_money_chips_stop_at_the_cent_and_never_overstate_what_is_left() -> None:
+    """Live 2026-11-11 showed `spent 250.11845531 USD`; spend rounds, balance floors."""
+    key = parse_openrouter_key(
+        {"data": {"usage": 250.11845531, "limit": None, "limit_remaining": None}}
+    )
+    wallet = parse_cheaperinference_balance(
+        {"available_usd": "9.999", "currency": "USD"}
+    )
+
+    assert key.spent == UsageBalance("250.12", "USD", "spent")
+    assert wallet.balance == UsageBalance("9.99", "USD", "available")
