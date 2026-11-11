@@ -61,3 +61,10 @@
   status: pass
   method: "Read the whole body (Decision items 1-4, Consequences, Implementation status) against packages/ge-core/src/ge_core/ports/model_gateway.py (ModelTarget, ModelSelection) and ge_core/models/model_shapes.py gateway_selection_id; item 4's unqualified-OpenRouter rule is what ModelTarget now applies to an openrouter/<id> name."
   details: "Own-key OpenRouter target id (2026-11-11): item 4 says an exact target holds an OpenRouter model by its unqualified name for either form, and a refused target is a 422."
+- note: "okf/architectures/repo-sources.md"
+  by: "claude/byok-openrouter-target"
+  at: "2026-11-11T19:09:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because test_se_toml_manifest_migration.py changed; only its row setup moved from current ORM models to tables reflected at the downgraded revision. Searched the body for se.toml and the migration; the manifest-path rename it describes and the test's assertions are unchanged. Not re-read otherwise."
+  details: "Attestation only (migration test setup, 2026-11-11): no repo-source behavior or note text changes."
