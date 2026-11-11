@@ -815,24 +815,30 @@ is one 1800-second pass; that bound is not a measured catalog time.
 An SE key's call is the fifth caller (2026-11-11). It is served by a keyless
 `ge-sk-<litellm provider>/*` catch-all, and one catch-all serves two upstreams
 (`ge-sk-openai` is OpenAI and CheaperInference), so the entry cannot hold the points.
-`ProviderUpstream.cache_marker_rule` returns the rule as JSON data: the marker globs,
-the per-family points, the default points, and `price_rows`, the prefix of the
-gateway's own rows when the upstream marks on a write price (`openrouter/`, else
-empty). `hold_saved_key` writes it into the credential's `info` as `ge_cache_rule`,
-beside `ge_entry`. The hook's `cache_points` reads it for the call's model and sets
-`cache_control_injection_points` on the call, unless the client named its own. It
+The hook (`ge_callbacks.py`) keeps the rule in `CACHE_RULES`, one row per provider API
+origin, and finds a call's row by the `api_base` its saved key's credential holds. A
+row names the marker globs, the per-family points and `price_rows`, the prefix of the
+gateway's own rows when the upstream marks on a write price (`openrouter/`).
+`cache_points` reads the row for the call's model, and the hook sets
+`cache_control_injection_points` on the call unless the client named its own. It
 takes a write price from `litellm.model_cost["<price_rows><model>"]`, where LiteLLM
 registers each synced catalog row under its name. It passes no vendor, as an own-key
-login passes none, so CheaperInference's Claude ids are marked by `claude-*`. LiteLLM
-may also inherit a cache-write price from its bundled map for a row the catalog
-priced without one, which the catalog sync does not see.
-`test_the_hook_marks_a_model_as_the_one_cache_rule_does` pins the hook to
-`cache_control_points` for every saved-key provider. Before this, an SE-key call that
-sent no markers reached Claude unmarked and read nothing from the cache.
+login passes none; on 2026-11-11 the live CheaperInference catalog (577 rows) had no
+model marked only by its vendor. LiteLLM may also inherit a cache-write price from its
+bundled map for a row the catalog priced without one, which the catalog sync does not
+see.
+
+The hook runs in LiteLLM's image, which has no ge-core, so the table is a copy.
+`test_the_hook_marks_every_upstream_as_the_one_cache_rule_does` compares
+`cache_points` with `cache_control_points` for every `ProviderUpstream` row, every
+glob the row names and both price states, so a rule changed in ge-core fails that test
+until the hook's row matches. Nothing is stored per key: every held key, old or new,
+gets the hook's rule from the call after the hook is deployed.
 
 A wire check on 2026-11-11 ran LiteLLM 1.100.4 with this hook against a local
 server that recorded each provider request, and counted the markers that arrived for
-an unmarked call. Main's hook sent 0 in every row.
+an unmarked call. Each provider origin's rule was also given a local stand-in address
+for the check. Main's hook sent 0 in every row.
 
 | Saved key's provider | Route | Model | Markers sent | Rule |
 | --- | --- | --- | --- | --- |
@@ -849,15 +855,25 @@ an unmarked call. Main's hook sent 0 in every row.
 | OpenRouter | `/v1/chat/completions` | `qwen/qwen3.7-flash`, write-priced | 0 | 2 |
 
 A client that marked its own system block reached the provider with its 1 marker and
-none added. A credential with no `ge_cache_rule`, with no API to hold it again, was
-served with 0.
+none added.
+
+Real providers were probed the same day through a local LiteLLM with each hook, the
+platform's OpenRouter and CheaperInference keys held as saved keys
+(`.notes/plans/probes/2026-11-11-saved-key-cache/`). On OpenRouter
+`anthropic/claude-haiku-5.5` the second unmarked call read 0 of 7,842 prompt tokens
+from the cache with main's hook and 7,824 of 7,845 with this one. CheaperInference
+`claude-haiku-5.5` read 7,825 of 7,846 unmarked with either hook: it caches Claude
+without markers. Anthropic, OpenAI and DeepSeek were not probed with real keys,
+because `.env` holds no platform key for them.
 
 The hook sets the points only on chat, messages and responses calls
 (`MARKED_CALL_TYPES`). On an embeddings call LiteLLM sent the field to the provider as
 an unknown request field, so every other call type goes without it. On
 `/v1/responses` LiteLLM marked only the Anthropic route (1 marker, the system block);
-Claude through CheaperInference or OpenRouter arrived unmarked there. Text completions
-are not marked.
+Claude through CheaperInference or OpenRouter arrived unmarked there. The platform's
+own row `openrouter/anthropic/claude-haiku-5.5`, called with the master key, got 2
+markers on chat and 0 on `/v1/responses`, so this is LiteLLM on every route kind. Text
+completions are not marked.
 
 The last row is LiteLLM, on every route: its OpenRouter request builder removes
 `cache_control` unless the model id contains `claude`, `gemini`, `minimax`, `glm` or
@@ -1001,9 +1017,8 @@ and reads that one row from LiteLLM's own database on every call, so an edit or 
 next call on every instance (p50 1.01 ms on local Postgres, 2026-11-10). It sets the call's
 `api_key`, `api_base` and model `ge-sk-<litellm provider>/<model>`, served by a keyless catch-all in
 `infra/litellm/config.yaml` that drops what the provider's row refuses (a test pins each one to its
-row). It also sets the cache markers the credential's `ge_cache_rule` gives that model (Prompt
-caching, above). A credential held before 2026-11-11 has no rule: the hook asks the API to hold
-it again, once per call until it is rewritten, and serves the call unmarked when the API cannot. A level from the URL is sent as one `reasoning_effort`, which LiteLLM's model map turns into each
+row). It also sets the cache markers that the hook's `CACHE_RULES` row for the credential's `api_base`
+gives that model (Prompt caching, above). A level from the URL is sent as one `reasoning_effort`, which LiteLLM's model map turns into each
 provider's own field, after the body's own thinking and effort fields are cleared; a model missing from
 LiteLLM's map loses the level (`drop_params`). A call that names no saved key, or one its owner does not
 have, is 403; a call naming no model is 400. A retired credential is blanked to `ge-revoked` and never

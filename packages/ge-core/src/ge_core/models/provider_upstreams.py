@@ -113,22 +113,6 @@ class ProviderUpstream:
                 return [dict(point) for point in points]
         return [dict(point) for point in CACHE_CONTROL_INJECTION_POINTS]
 
-    def cache_marker_rule(self) -> dict[str, object]:
-        """This rule as JSON data for the gateway hook, which has no ge-core: it marks
-        as `cache_control_points` does with no vendor, with prices from `price_rows`."""
-        return {
-            "models": list(self.cache_marker_models),
-            # The gateway's own row for a model is `<litellm provider>/<model id>`.
-            "price_rows": (
-                f"{self.litellm_provider}/" if self.marks_on_write_price else ""
-            ),
-            "points": [
-                [glob, [dict(point) for point in points]]
-                for glob, points in self.cache_marker_points
-            ],
-            "default": [dict(point) for point in CACHE_CONTROL_INJECTION_POINTS],
-        }
-
     def openrouter_match(
         self, model_id: str, openrouter_ids: frozenset[str]
     ) -> str | None:

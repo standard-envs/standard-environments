@@ -8,8 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from uuid import UUID
 
 from ge_core.models.credential import CredentialProvider
@@ -19,7 +18,6 @@ from ge_core.ports.gateway_route import GatewayProtocol, gateway_protocol_defini
 __all__ = [
     "PERSONAL_KEY_ENV",
     "REVOKED_CREDENTIAL_VALUE",
-    "SAVED_KEY_CACHE_RULE",
     "SAVED_KEY_CREDENTIAL_PREFIX",
     "SAVED_KEY_ENTRY_PREFIX",
     "SAVED_KEY_NAME_PATTERN",
@@ -47,9 +45,6 @@ SE_KEY_NAMESPACE = "ge-se-"
 SAVED_KEY_CREDENTIAL_PREFIX = "ge-sk-cred-"
 #: Starts the one catch-all entry per provider an SE key call is served by.
 SAVED_KEY_ENTRY_PREFIX = "ge-sk-"
-#: The credential info field holding its upstream's cache marker rule, which
-#: LiteLLM's hook applies to each call; the hook keeps a pinned copy of the name.
-SAVED_KEY_CACHE_RULE = "ge_cache_rule"
 #: Name prefix of each person's call-record switch credential; LiteLLM's record
 #: callback keeps a pinned copy. A person with no such credential is recorded.
 RECORD_SWITCH_CREDENTIAL_PREFIX = "ge-rec-"
@@ -110,8 +105,6 @@ class SavedKeyRoute:
     api_base: str
     #: The protocol this provider's own SDK speaks, from its upstream row.
     client_protocol: GatewayProtocol = GatewayProtocol.OPENAI_COMPATIBLE
-    #: The upstream row's cache marker rule (`ProviderUpstream.cache_marker_rule`).
-    cache_rule: Mapping[str, object] = field(default_factory=dict)
 
     @property
     def entry(self) -> str:
@@ -141,7 +134,6 @@ def saved_key_route(
         litellm_provider=row.upstream.litellm_provider,
         api_base=row.upstream.api_base,
         client_protocol=row.upstream.client_protocol,
-        cache_rule=row.upstream.cache_marker_rule(),
     )
 
 

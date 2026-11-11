@@ -36,9 +36,23 @@ REWRITTEN_FIELDS = ("model", *_OWN_REASONING_FIELDS, "output_config", INJECTION_
 #: Call types whose request LiteLLM marks from injection points; on any other, the
 #: field reached the provider as sent (embeddings, wire check 2026-11-11).
 MARKED_CALL_TYPES = frozenset({"acompletion", "anthropic_messages", "aresponses"})
-#: The credential info field holding the upstream's cache marker rule, as ge-core
-#: writes it (`ProviderUpstream.cache_marker_rule`); pinned by a test.
-CACHE_RULE = "ge_cache_rule"
+_SYSTEM_POINT = {"location": "message", "role": "system"}
+_LAST_POINT = {"location": "message", "index": -1}
+#: ge-core's cache marker rule per provider API origin, the `api_base` a saved key's
+#: credential holds; this module has no ge-core, so a test pins every row to it.
+# Review 2026-11-11: no vendor signal here, as an own-key login passes none; the live
+# CheaperInference catalog (577 rows) had no model marked only by its vendor.
+CACHE_RULES: dict[str, dict] = {
+    "https://api.anthropic.com": {"models": ("claude-*",)},
+    "https://api.cheaperinference.com/v1": {
+        "models": ("claude-*", "qwen3.5-flash", "qwen3.7-flash"),
+    },
+    "https://openrouter.ai/api/v1": {
+        "models": ("anthropic/*",),
+        "price_rows": "openrouter/",
+        "points": (("google/*", (_SYSTEM_POINT,)),),
+    },
+}
 #: Where on `proxy_server_request` they are kept; LiteLLM sends it to no provider.
 CLIENT_FIELDS = "ge_client_fields"
 
@@ -153,23 +167,25 @@ def _live(held: tuple[dict, dict] | None) -> bool:
     return bool(key) and key != REVOKED_CREDENTIAL_VALUE and bool(info.get("ge_entry"))
 
 
-def cache_points(rule: object, model: str) -> list[dict] | None:
-    """The cache markers *rule* gives *model*, as ge-core's one marker rule does for a
-    task on the same model; None for a model it leaves unmarked."""
-    if not isinstance(rule, dict):
+def cache_points(rule: dict | None, model: str) -> list[dict] | None:
+    """The cache markers *rule* gives *model*, as ge-core's `cache_control_points` does
+    for a task on the same model; None for a model it leaves unmarked."""
+    if rule is None:
         return None
-    marked = any(fnmatchcase(model, glob) for glob in rule.get("models") or ())
+    marked = any(fnmatchcase(model, glob) for glob in rule.get("models", ()))
     prefix = rule.get("price_rows")
     if not marked and prefix:
-        # LiteLLM's cost map holds each synced catalog row's prices under its name.
+        # Review 2026-11-11: LiteLLM adds a row to its router and to this cost map in
+        # one call, so a row missing here is not served either; the model then goes
+        # unmarked, as every saved-key call did before.
         row = litellm.model_cost.get(f"{prefix}{model}") or {}
         marked = row.get("cache_creation_input_token_cost") is not None
     if not marked:
         return None
-    for glob, points in rule.get("points") or ():
+    for glob, points in rule.get("points", ()):
         if fnmatchcase(model, glob):
             return [dict(point) for point in points]
-    return [dict(point) for point in rule.get("default") or ()]
+    return [dict(_SYSTEM_POINT), dict(_LAST_POINT)]
 
 
 async def _serve_from_saved_key(
@@ -193,11 +209,6 @@ async def _serve_from_saved_key(
         if status != 204:
             raise HTTPException(503, f"saved key {name!r} is unreachable; try again")
         held = await read_saved_key(credential)
-    elif CACHE_RULE not in held[1]:
-        # Held before the rule travelled with the key: the API writes it again, and
-        # a key it cannot rewrite now is still served, unmarked as before.
-        if await ask_api_to_hold(owner, name) == 204:
-            held = await read_saved_key(credential) or held
     if held is None or not _live(held):
         raise HTTPException(403, f"saved key {name!r} is revoked")
     values, info = held
@@ -215,7 +226,7 @@ async def _serve_from_saved_key(
     data["api_key"] = key
     data["api_base"] = values.get("api_base")
     if call_type in MARKED_CALL_TYPES and INJECTION_POINTS not in data:
-        points = cache_points(info.get(CACHE_RULE), model)
+        points = cache_points(CACHE_RULES.get(values.get("api_base") or ""), model)
         if points:
             data[INJECTION_POINTS] = points
     level = headers.get("x-ge-reasoning")

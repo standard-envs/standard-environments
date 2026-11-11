@@ -721,7 +721,14 @@ def _saved_key_main(args: argparse.Namespace, out: Path) -> int:
         print(f"{SE_KEY_ENV} is not set", file=sys.stderr)
         return 2
     gateway = args.gateway or env_value("GE_METER__LITELLM_PUBLIC_BASE_URL")
+    try:
+        base = saved_key_base(gateway, args.via_saved_key)
+    except ValueError as exc:
+        print(exc, file=sys.stderr)
+        return 2
     models = [item.strip() for item in args.models.split(",") if item.strip()]
+    # Review 2026-11-11: an SE key cannot ask the gateway which provider a saved key
+    # is for, so --upstream is the operator's label here, as it is in a direct probe.
     result = run_probe(
         upstream=args.upstream,
         models=models,
@@ -731,7 +738,7 @@ def _saved_key_main(args: argparse.Namespace, out: Path) -> int:
         out=out,
         repeat=args.repeat,
         rates=dict.fromkeys(models, rate),
-        base=saved_key_base(gateway, args.via_saved_key),
+        base=base,
     )
     print(report(result.records, pinned=False, pin_required=False))
     print(f"spent=${result.spent:.4f} stopped_before_cap={result.stopped}")

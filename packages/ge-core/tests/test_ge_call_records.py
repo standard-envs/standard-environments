@@ -282,10 +282,7 @@ async def test_a_url_model_and_level_leave_the_clients_request_in_the_record(
     async def held(name: str) -> tuple[dict, dict]:
         """The owner's saved key as LiteLLM's credentials table holds it."""
         values = {"api_key": PROVIDER_KEY, "api_base": "https://api.anthropic.com"}
-        return values, {
-            "ge_entry": route.entry,
-            "ge_cache_rule": dict(route.cache_rule),
-        }
+        return values, {"ge_entry": route.entry}
 
     monkeypatch.setattr(hook, "read_saved_key", held)
     kwargs = _kwargs(

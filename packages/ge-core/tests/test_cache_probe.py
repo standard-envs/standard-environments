@@ -1908,6 +1908,30 @@ def test_a_saved_key_probe_needs_a_price_ceiling_and_no_other_route(
     assert code == 2
 
 
+@pytest.mark.parametrize(
+    ("name", "gateway"),
+    [("Bad-Name", "https://gateway.test"), ("anthro_4", "http://gateway.test")],
+)
+def test_a_saved_key_probe_refuses_a_bad_address_without_a_traceback(
+    monkeypatch, capsys, name: str, gateway: str
+) -> None:
+    """A mistyped name or a plain-HTTP gateway ends as the other refusals do."""
+    monkeypatch.setenv(probe.SE_KEY_ENV, "ge-sk-0123456789ab.secret-part")
+    monkeypatch.setattr(probe, "default_transport", lambda *_: pytest.fail("sent"))
+    out = _scratch("saved-key-bad-address")
+    try:
+        code = probe.main(
+            ["--upstream", "anthropic", "--models", "claude-haiku-5-5"]
+            + ["--via-saved-key", name, "--gateway", gateway]
+            + ["--price-ceiling", "1,5", "--out", str(out)]
+        )
+    finally:
+        shutil.rmtree(out, ignore_errors=True)
+
+    assert code == 2
+    assert capsys.readouterr().err.strip()
+
+
 def test_a_saved_key_probe_without_the_se_key_sends_nothing(monkeypatch) -> None:
     """The SE key comes only from the environment, never from .env."""
     monkeypatch.delenv(probe.SE_KEY_ENV, raising=False)
