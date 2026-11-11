@@ -284,6 +284,79 @@ async def test_post_seeds_the_exact_revision_and_idempotently_queues_no_task(
     assert terminal.json()["active_job_status"] is None
 
 
+async def test_a_judge_naming_no_level_gates_at_its_default_and_replays(
+    client, session, users
+) -> None:
+    """A draft gate fills its judge's `medium` as a launch does, and a repeat naming
+    no level replays the active quality check rather than reading as a new intent."""
+    from ge_api.db.tables import DraftQualityCheckRun
+    from ge_api.services.gate import GATE_KIND, _enqueue_oracle_rung, _GateSubject
+    from ge_core.adapters.noop_meter import NoopCostMeter
+    from ge_core.config import MeterSettings
+
+    judge = {"REWARDKIT_JUDGE": "codex", "REWARDKIT_MODEL": "gpt-5.4"}
+    draft = await _create_draft(client, users, name="judge-default-level")
+    revision_id = draft["current"]["revision_id"]
+    credential = await _quality_credential(session, users)
+    path = f"/drafts/{draft['draft_id']}/gate"
+    request = {
+        **_gate_request(revision_id),
+        "credential_id": str(credential.credential_id),
+        "env": judge,
+    }
+
+    first = await client.post(path, headers=as_user(users["contributor"]), json=request)
+    assert first.status_code == 202, first.text
+    assert first.json()["env"] == {**judge, "CODEX_MODEL_EFFORT": "medium"}
+
+    # The ladder moves on as the worker drives it: a clean nop chains the oracle,
+    # and the oracle's quality child is now the active check.
+    nop = await session.get(JobSubmission, UUID(first.json()["job_id"]))
+    nop_run = await session.get(ValidityGateRun, UUID(first.json()["job_id"]))
+    revision = await session.get(DraftRevision, UUID(revision_id))
+    assert nop is not None and nop_run is not None and revision is not None
+    nop.status = RunStatus.SUCCEEDED
+    subject = _GateSubject(
+        task_id=None,
+        draft_revision_id=revision.revision_id,
+        digest=revision.harbor_digest,
+        archive_digest=revision.manifest_digest,
+        org=draft["org"],
+        name=draft["name"],
+    )
+    oracle = await _enqueue_oracle_rung(
+        session, nop_run, subject, nop, meter=NoopCostMeter(MeterSettings())
+    )
+    oracle.job.status = RunStatus.SUCCEEDED
+    # As `draft_quality` writes the child: a gate job with no env rows of its own.
+    quality = JobSubmission(
+        kind=GATE_KIND, harbor_job_config={}, status=RunStatus.PENDING, env=[]
+    )
+    session.add(quality)
+    await session.flush()
+    session.add(
+        DraftQualityCheckRun(
+            job_id=quality.job_id,
+            revision_id=revision.revision_id,
+            digest=revision.harbor_digest,
+            predecessor_oracle_job_id=oracle.job.job_id,
+            harbor_version="fixture",
+            agent="fixture",
+            model="fixture",
+            rubric_digest=revision.harbor_digest,
+            prompt_digest=revision.harbor_digest,
+            output_digest=revision.harbor_digest,
+        )
+    )
+    await session.flush()
+
+    repeat = await client.post(
+        path, headers=as_user(users["contributor"]), json=request
+    )
+    assert repeat.status_code == 202, repeat.text
+    assert repeat.json()["job_id"] == str(quality.job_id)
+
+
 async def test_stale_post_returns_the_winning_revision_and_writes_nothing(
     client, session, users
 ) -> None:

@@ -806,8 +806,11 @@ endpoint (`AccessMode.USER_ENDPOINT`) takes none: its frozen reasoning is its le
 gateway drops a sent one ([self-hosted-model-relay](self-hosted-model-relay.md)). A job whose judge
 names no level gets `medium` where that judge takes it. `with_default_judge_effort` adds it in
 `submit_task_job`, which a launch, round fill, Run again, retry, campaign and `ge-ingest
-job-submit` all pass through, and in a regrade that picks a new judge. A regrade that inherits
-its judge keeps the rows it stored. A judge whose levels lack `medium` runs at its only level
+job-submit` all pass through, and in a regrade that picks a new judge. Every gate rung fills it
+too (`enqueue_gate_run_idempotent`; a draft gate fills it before comparing a repeat with its
+active quality check), as does the local gate behind `se task validate` and `se push --trust`.
+"Add a judge" checks its judge with the level filled, since each grading it queues runs with
+it. A regrade that inherits its judge keeps the rows it stored. A judge whose levels lack `medium` runs at its only level
 when it has one (an agy slug that names its own tier), else is left as it was. A judge's levels
 are its model's own where the catalog lists them, else its row's (`judge_effort_values`), and
 `/judges/models` serves a model only the levels its row's selector admits (DeepSeek's catalog

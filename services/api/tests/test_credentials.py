@@ -3510,6 +3510,40 @@ async def test_the_gate_carries_the_judge_selector_too(
     assert {row.name: row.value for row in job.env} == {"REWARDKIT_JUDGE": "codex"}
 
 
+@pytest.mark.parametrize(
+    ("judge", "model", "selector", "level"),
+    [
+        ("codex", "gpt-5.4", "CODEX_MODEL_EFFORT", "medium"),
+        ("agy", "gemini-3.7-flash-high", "AGY_MODEL_EFFORT", "high"),
+    ],
+)
+async def test_a_gate_judge_naming_no_level_runs_at_its_default(
+    session: AsyncSession,
+    users: dict[str, str],
+    secret_store,
+    judge: str,
+    model: str,
+    selector: str,
+    level: str,
+) -> None:
+    """A gate fills its judge's level as a launch does: `medium`, else the slug's
+    only tier, so an agy slug naming none is queued instead of refused."""
+    from ge_api.services.gate import enqueue_gate_run
+    from ge_core.adapters.noop_meter import NoopCostMeter
+    from ge_core.config import MeterSettings
+
+    env = {"REWARDKIT_JUDGE": judge, "REWARDKIT_MODEL": model}
+    job = await enqueue_gate_run(
+        session,
+        await _stored_task(session, users),
+        meter=NoopCostMeter(MeterSettings()),
+        submitted_by=users["contributor"],
+        env=env,
+    )
+
+    assert {row.name: row.value for row in job.env} == {**env, selector: level}
+
+
 async def test_the_gate_refuses_a_credential_in_its_env_too(
     session: AsyncSession, users: dict[str, str], secret_store
 ) -> None:

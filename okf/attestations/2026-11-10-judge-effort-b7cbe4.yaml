@@ -149,3 +149,10 @@
   status: pass
   method: "Review round 1 (PR 1740, 2026-11-11): re-read the judge-level paragraph against with_default_judge_effort (medium, else the judge's only level), schemas.AgyModelJobEnvSelectors._measured_pairing (an omitted level passes), routers/judges._judge_model (served levels filtered by judge_effort_values) and run-setup.tsx's stale-pick option. The rest of the note was not re-read."
   details: "Judge default: a judge with one level runs at it; the request check lets agy name none; /judges/models serves only admitted levels; a removed pick stays shown, disabled."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/judge-effort"
+  at: "2026-11-11T04:07:40Z"
+  kind: reread
+  status: pass
+  method: "PR 1740 review round 3: read the judge-level paragraph's new sentences against gate.py enqueue_gate_run_idempotent and enqueue_draft_gate_run_idempotent (the kwargs env fill before the active quality-check comparison), additional_gradings.py add_judge_to_run_group, cli _harbor.secure_gate_run (reached from _gate.run_ladder by se task validate and se push --trust) and job_env.py with_default_judge_effort. The rest of the note was not re-read."
+  details: "Gate rungs, a draft gate before its replay check, the se local gate and the Add a judge check now fill the judge's default level too."

@@ -45,6 +45,7 @@ from ge_api.services.run_groups import (
 )
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_api.services.task_storage import TaskStorageUnreachable
+from ge_core.models.job_env import with_default_judge_effort
 from ge_core.ports.gateway_route import GatewayRouteLifecycle
 from ge_core.ports.identity import Principal
 from ge_core.ports.meter import SpendRefused, enforce_ceiling
@@ -152,7 +153,8 @@ async def add_judge_to_run_group(
     if "REWARDKIT_JUDGE" not in env:
         raise RunGroupRefused(JUDGE_REQUIRED)
     try:
-        build_job_env(env)
+        # Checked with its level filled, as `regrade_env` runs each grading.
+        build_job_env(with_default_judge_effort(env))
     except JobEnvRefused as exc:
         raise RunGroupRefused(str(exc)) from exc
     group = await session.scalar(
