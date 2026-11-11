@@ -37,10 +37,10 @@ VISIBILITY = (
 @pytest.mark.parametrize(
     "declaration",
     [
-        'pytest_plugins = "scripts.lanes.rss_budget"',
-        'pytest_plugins = ["scripts.lanes.rss_budget"]',
-        'pytest_plugins = ("scripts.lanes.rss_budget",)',
-        'pytest_plugins: list[str] = ["scripts.lanes.rss_budget"]',
+        'pytest_plugins = "scripts.lanes.lane_plugin.rss_budget"',
+        'pytest_plugins = ["scripts.lanes.lane_plugin.rss_budget"]',
+        'pytest_plugins = ("scripts.lanes.lane_plugin.rss_budget",)',
+        'pytest_plugins: list[str] = ["scripts.lanes.lane_plugin.rss_budget"]',
     ],
 )
 def test_pytest_plugin_declarations_select_conftest_suite_after_change_and_deletion(
@@ -48,7 +48,7 @@ def test_pytest_plugin_declarations_select_conftest_suite_after_change_and_delet
 ) -> None:
     """A nested pytest plugin links its conftest's suite even when deleted."""
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
-    plugin = "scripts/lanes/rss_budget.py"
+    plugin = "scripts/lanes/lane_plugin/rss_budget.py"
     suite = "services/api/tests/flows"
     _commit(
         tmp_path,

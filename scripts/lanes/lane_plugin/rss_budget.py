@@ -10,6 +10,9 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+
+# A bare name, as only this folder is on a lane's path for it: no tree this runs has a
+# top-level `lane_share` or `rss_budget` (`git ls-files` finds only these two).
 from lane_share import OVER_BUDGET, SHARE
 
 
