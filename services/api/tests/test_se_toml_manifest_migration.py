@@ -7,18 +7,8 @@ from alembic import command
 from sqlalchemy.orm import Session
 from test_migrations import _alembic_config
 
-from ge_api.db.tables import (
-    CustomBenchmark,
-    RepoBenchmark,
-    RepoImport,
-    RepoSource,
-    SkillOverlay,
-    SkillRefinement,
-    TaskQaSession,
-    User,
-)
+from ge_api.db.base import Base
 from ge_api.testing import temporary_migrated_database
-from ge_core.ports.identity import Role
 
 BEFORE = "e36188757ba4"
 #: Production's shapes (2026-11-04): a root default, nested set paths, and a
@@ -29,6 +19,23 @@ GE_PATHS = {
     "other": "evals.toml",
 }
 SET_PATH = "packages/plugins/code-review/ge.toml"
+
+
+def _insert(session: Session, table: str, **values: object) -> sa.RowMapping:
+    """Insert into *table* as this revision's schema has it, with the model's Python
+    defaults but not its later columns (#1745 added one); the stored row back."""
+    reflected = sa.Table(table, sa.MetaData(), autoload_with=session.connection())
+    model = Base.metadata.tables[table].c
+    for column in reflected.c:
+        default = model[column.name].default if column.name in model else None
+        if column.name in values or default is None or default.is_clause_element:
+            continue
+        values[column.name] = default.arg(None) if default.is_callable else default.arg
+    return (
+        session.execute(reflected.insert().values(**values).returning(*reflected.c))
+        .mappings()
+        .one()
+    )
 
 
 def _paths(engine: sa.Engine) -> tuple[list[str], list[str], list[str]]:
@@ -58,12 +65,13 @@ def test_manifest_paths_move_to_se_and_back(database_url):
         try:
             command.downgrade(config, BEFORE)
             with Session(engine) as session:
-                user = User(user_id=str(uuid4()), role=Role.ADMIN)
-                session.add(user)
-                session.flush()
+                owner_id = str(uuid4())
+                _insert(session, "users", user_id=owner_id, role="admin")
                 sources = {
-                    key: RepoSource(
-                        owner_id=user.user_id,
+                    key: _insert(
+                        session,
+                        "repo_sources",
+                        owner_id=owner_id,
                         installation_id=1,
                         github_repo_id=number,
                         github_user_id=3,
@@ -73,66 +81,66 @@ def test_manifest_paths_move_to_se_and_back(database_url):
                     )
                     for number, (key, path) in enumerate(GE_PATHS.items(), start=1)
                 }
-                session.add_all(sources.values())
-                session.flush()
-                root = sources["root"].source_id
-                session.add(
-                    RepoImport(
-                        source_id=root,
-                        manifest_path=SET_PATH,
-                        commit_sha="a" * 40,
-                        state="done",
-                    )
+                root = sources["root"]["source_id"]
+                _insert(
+                    session,
+                    "repo_imports",
+                    source_id=root,
+                    manifest_path=SET_PATH,
+                    commit_sha="a" * 40,
+                    state="done",
                 )
-                benchmark = CustomBenchmark(
-                    owner_id=user.user_id,
+                benchmark = _insert(
+                    session,
+                    "custom_benchmarks",
+                    owner_id=owner_id,
                     name="Code review",
                     domain_keys=[],
                     capability_keys=[],
                     environment_keys=[],
                     taxonomy_version="v1",
                 )
-                session.add(benchmark)
-                session.flush()
-                session.add(
-                    RepoBenchmark(
-                        benchmark_id=benchmark.benchmark_id,
-                        source_id=root,
-                        manifest_path=SET_PATH,
-                    )
+                _insert(
+                    session,
+                    "repo_benchmarks",
+                    benchmark_id=benchmark["benchmark_id"],
+                    source_id=root,
+                    manifest_path=SET_PATH,
                 )
                 # Production (2026-11-04): proposed refinements freeze the import's path
                 # in target.prompt_snapshot and in their apply_draft receipts.
-                qa = TaskQaSession(
-                    owner_id=user.user_id,
+                qa = _insert(
+                    session,
+                    "task_qa_sessions",
+                    owner_id=owner_id,
                     plugin="code-review",
                     plugin_version="0.1.0",
                     model="gpt-6-luna",
                 )
-                overlay = SkillOverlay(
-                    owner_id=user.user_id,
+                overlay = _insert(
+                    session,
+                    "skill_overlays",
+                    owner_id=owner_id,
                     manifest_digest="sha256:" + "c" * 64,
                     folders=["code-review"],
                     file_count=1,
                     unpacked_bytes=1,
                 )
-                session.add_all([qa, overlay])
-                session.flush()
                 snapshot = {"commit": "a" * 40, "manifest_path": SET_PATH}
-                session.add(
-                    SkillRefinement(
-                        session_id=qa.session_id,
-                        request_id=uuid4(),
-                        target={"prompt_snapshot": snapshot, "prompt_workspace": True},
-                        context={},
-                        objective="Tighten the review",
-                        base_overlay_id=overlay.overlay_id,
-                        feedback=[
-                            {"decision": "apply_draft", "prompt_snapshot": snapshot},
-                            {"decision": "comment", "text": "keep ge.toml here"},
-                        ],
-                        status="proposed",
-                    )
+                _insert(
+                    session,
+                    "skill_refinements",
+                    session_id=qa["session_id"],
+                    request_id=uuid4(),
+                    target={"prompt_snapshot": snapshot, "prompt_workspace": True},
+                    context={},
+                    objective="Tighten the review",
+                    base_overlay_id=overlay["overlay_id"],
+                    feedback=[
+                        {"decision": "apply_draft", "prompt_snapshot": snapshot},
+                        {"decision": "comment", "text": "keep ge.toml here"},
+                    ],
+                    status="proposed",
                 )
                 session.commit()
 
