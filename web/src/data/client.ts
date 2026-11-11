@@ -299,8 +299,12 @@ export const trialWireSchema = z.object({
  * first provider added server-side would fail validation and take the whole
  * agent roster down with it, which is a worse failure than an unstyled row.
  */
-const credentialProviderWireSchema = z.string().min(1);
-const credentialKindWireSchema = z.enum(["oauth_subscription", "api_key"]);
+export const credentialProviderWireSchema = z.string().min(1);
+export const credentialKindWireSchema = z.enum([
+  "oauth_subscription",
+  "api_key",
+  "admin_key",
+]);
 const catalogReasonWireSchema = z.enum([
   "credential_unusable",
   "harbor_unavailable",
@@ -517,6 +521,7 @@ export const credentialWireSchema = z
     unusable_reason: z.string().min(1).nullable(),
     default_max_concurrency: z.number().int().positive().nullable().optional(),
     gateway_env: z.record(z.string(), z.string()).nullable().optional(),
+    admin_credential_id: z.string().uuid().nullable().optional(),
     created_at: z.string().datetime({ offset: true }),
     last_used_at: z.string().datetime({ offset: true }).nullable(),
     expires_at: z.string().datetime({ offset: true }).nullable(),
@@ -1697,6 +1702,9 @@ export function credentialFromWire(
       ? { defaultMaxConcurrency: wire.default_max_concurrency }
       : {}),
     ...(wire.gateway_env ? { gatewayEnv: wire.gateway_env } : {}),
+    ...(wire.admin_credential_id
+      ? { adminCredentialId: wire.admin_credential_id }
+      : {}),
     createdAt: wire.created_at,
     ...(wire.last_used_at ? { lastUsedAt: wire.last_used_at } : {}),
     ...(wire.expires_at ? { expiresAt: wire.expires_at } : {}),
@@ -1777,11 +1785,16 @@ export async function addCredential(
   draft: CredentialDraft,
 ): Promise<Credential> {
   refuseShortSecret(draft.secret);
+  const { adminCredentialId, ...wire } = draft;
   return credentialResponse(
     await fetch(`${API_BASE_URL}/settings/credentials`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify(draft),
+      body: JSON.stringify(
+        adminCredentialId
+          ? { ...wire, admin_credential_id: adminCredentialId }
+          : wire,
+      ),
     }),
   );
 }
@@ -1800,13 +1813,18 @@ export async function updateCredential(
   patch: CredentialPatch,
 ): Promise<Credential> {
   if (patch.secret !== undefined) refuseShortSecret(patch.secret);
+  const { adminCredentialId, ...wire } = patch;
   return credentialResponse(
     await fetch(
       `${API_BASE_URL}/settings/credentials/${encodeURIComponent(credentialId)}`,
       {
         method: "PATCH",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify(patch),
+        body: JSON.stringify(
+          adminCredentialId === undefined
+            ? wire
+            : { ...wire, admin_credential_id: adminCredentialId },
+        ),
       },
     ),
   );
@@ -1856,9 +1874,28 @@ const credentialUsageWireSchema = z.object({
 export async function checkCredentialUsage(): Promise<
   readonly CredentialUsage[]
 > {
-  const response = await fetch(`${API_BASE_URL}/settings/credentials/usage`, {
-    method: "POST",
-  });
+  return credentialUsageResponse(
+    await fetch(`${API_BASE_URL}/settings/credentials/usage`, { method: "POST" }),
+  );
+}
+
+/** The last click's answers, stored by the server until the next click. */
+export async function fetchStoredCredentialUsage(
+  signal?: AbortSignal,
+): Promise<readonly CredentialUsage[]> {
+  return credentialUsageResponse(
+    await fetch(`${API_BASE_URL}/settings/credentials/usage`, {
+      method: "GET",
+      cache: "no-store",
+      signal,
+    }),
+  );
+}
+
+/** Parses a usage answer list, shared by the Check usage POST and the stored-answer GET. */
+async function credentialUsageResponse(
+  response: Response,
+): Promise<readonly CredentialUsage[]> {
   const payload: unknown = await response.json().catch(() => null);
   if (!response.ok) {
     throw new ApiRequestError(

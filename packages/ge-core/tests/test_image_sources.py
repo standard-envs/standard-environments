@@ -939,3 +939,35 @@ def test_only_a_stage_arg_or_env_setting_the_name_keeps_the_recipe_as_written():
         "ENV\tJAVA_TOOL_OPTIONS\t-Xmx1g",
     ):
         assert with_stage_arg(f"FROM a\n{own}\n", name) is None
+
+
+def with_build_clock(root: Path, seconds: float) -> Path:
+    """The source task with an environment build clock of *seconds*."""
+    toml = root / "task.toml"
+    old = '[environment]\ndocker_image = "task-base:1"\n'
+    assert old in toml.read_text(), "source_task's [environment] text moved"
+    clock = f"{old}build_timeout_sec = {seconds}\n"
+    toml.write_text(toml.read_text().replace(old, clock))
+    return root
+
+
+def test_a_verifier_rebuilding_the_task_image_gets_the_task_build_clock(tmp_path):
+    """skillsbench latex-formula-extraction's 1,200 s image timed out rebuilding
+    under the verifier's 600 s; a verifier FROM it now adds the task's clock."""
+    from ge_core.harbor.source_environment import source_build_clock
+
+    root = with_build_clock(source_task(tmp_path), 1200.0)
+    sources = inspect_image_sources(root)
+    assert source_build_clock(root, "tests", sources, 600.0) == 1800.0
+    assert source_build_clock(root, "environment", sources, 1200.0) == 1200.0
+
+
+def test_a_verifier_on_its_own_base_keeps_its_own_clock(tmp_path):
+    """A verifier that does not build FROM the task image rebuilds nothing of it."""
+    from ge_core.harbor.source_environment import source_build_clock
+
+    root = with_build_clock(source_task(tmp_path), 1200.0)
+    (root / "tests/Dockerfile").write_text("FROM alpine:3.22\nRUN echo tests\n")
+    sources = inspect_image_sources(root)
+    assert "environment/main" not in [r.key for r in sources.ordered("tests")]
+    assert source_build_clock(root, "tests", sources, 600.0) == 600.0

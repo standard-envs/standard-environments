@@ -794,6 +794,7 @@ describe("BenchmarksPage", () => {
         { kind: "dataset", datasetId: APEX_AGENTS.id, configDigest: `sha256:${"c".repeat(64)}`, incompleteOffset: 0 },
         null,
         null,
+        null,
       );
       expect(await screen.findByRole("group", { name: "Confirm round completion" })).toHaveTextContent(
         "Launches the 4 tasks this round is missing with its model locked (codex 0.159.2, high) on your own credential.",
@@ -1089,6 +1090,7 @@ describe("BenchmarksPage", () => {
             incompleteOffset: 0,
           },
           expect.objectContaining({ credentialId: JUDGE_CREDENTIAL_ID }),
+          null,
           null,
         );
       });

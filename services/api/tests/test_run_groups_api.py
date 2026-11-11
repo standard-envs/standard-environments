@@ -1192,6 +1192,7 @@ async def test_an_effortless_replay_matches_a_group_hashed_before_model_effort_e
     pre_pr_intent["run"].pop("skill_overlay_id")  # absent before skill overlays
     pre_pr_intent["run"].pop("use_active_skill")  # absent before refinement
     pre_pr_intent["run"].pop("task_drafts")  # absent before draft slots
+    pre_pr_intent["run"].pop("keeps_default_effort")  # absent before kept defaults
     pre_pr_intent["selection"]["task_ids"] = sorted(
         pre_pr_intent["selection"]["task_ids"]
     )
@@ -1232,6 +1233,7 @@ async def test_default_retry_authority_accepts_a_legacy_request_digest(
     legacy_intent["run"].pop("skill_overlay_id")  # absent before skill overlays
     legacy_intent["run"].pop("use_active_skill")  # absent before refinement
     legacy_intent["run"].pop("task_drafts")  # absent before draft slots
+    legacy_intent["run"].pop("keeps_default_effort")  # absent before kept defaults
     # A genuine pre-154 row predates `model_effort` (PR 384) and has no key at all.
     legacy_intent["run"].pop("model_effort")
     legacy_intent["run"].pop("agent_options")

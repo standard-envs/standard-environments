@@ -111,9 +111,11 @@ from ge_core.harbor.continuation import (
     split_continuation_kwargs,
 )
 from ge_core.harbor.harness_releases import harness_release
+from ge_core.harbor.launch_options import MODEL_PROVIDERS, provider_row_for_harness
 from ge_core.harbor.regrade_policy import agent_outputs_recorded
 from ge_core.models.credential import (
     CredentialKind,
+    CredentialProvider,
     CredentialRole,
     subscription_max_concurrency_default,
 )
@@ -187,6 +189,16 @@ class RoundRegrade:
 
 
 @dataclass(frozen=True, slots=True)
+class AgentCredentialChoice:
+    """One of the caller's credentials a completion's agent may run on."""
+
+    credential_id: UUID
+    label: str
+    provider: CredentialProvider
+    kind: CredentialKind
+
+
+@dataclass(frozen=True, slots=True)
 class RoundCompletion:
     """The incomplete round, the run-group requests that re-run its missing tasks,
     the tasks whose agent output only needs grading again, and the CLI versions."""
@@ -199,6 +211,8 @@ class RoundCompletion:
     harness_version: str | None = None
     #: A live campaign holding some of the round's missing tasks, which this plan skips.
     campaign_id: UUID | None = None
+    #: The caller's credentials the agent may run on; the requests name the picked one.
+    agent_credentials: list[AgentCredentialChoice] = field(default_factory=list)
 
 
 @dataclass(frozen=True, slots=True)
@@ -301,9 +315,10 @@ async def round_completion(
     harness_versions_enabled: bool,
     storage: ObjectStorage,
     judge: JudgeOverride | None = None,
+    agent_credential_id: UUID | None = None,
 ) -> RoundCompletion:
-    """Requests that run every missing task with the round's own model configuration
-    (and `judge` when given); anything not matched exactly is refused with why."""
+    """Requests that run every missing task with the round's model configuration, under
+    `judge` and the agent credential when given; a mismatch is refused with why."""
     progress, missing = await _round_gap(
         session, principal, dataset_id, incomplete_offset, page_size
     )
@@ -322,6 +337,7 @@ async def round_completion(
         harness_versions_enabled=harness_versions_enabled,
         storage=storage,
         judge=judge,
+        agent_credential_id=agent_credential_id,
     )
 
 
@@ -334,9 +350,10 @@ async def complete_gap(
     storage: ObjectStorage,
     judge: JudgeOverride | None = None,
     harness_version: str | None = None,
+    agent_credential_id: UUID | None = None,
 ) -> RoundCompletion:
     """Plan the run groups and regrades that fill `gap` with its model locked, under
-    `judge` and the chosen admitted `harness_version` when given."""
+    `judge`, the admitted `harness_version` and the agent credential when chosen."""
     progress, missing = gap.progress, gap.missing
     if not harness_versions_enabled:
         raise RoundCompletionRefused(
@@ -387,12 +404,16 @@ async def complete_gap(
     configuration, choices = await _launch_configuration(
         session, gap, document, digest, harness_version
     )
+    agent_credential, agent_choices = await _agent_credential(
+        session, principal, configuration.harness, job, agent_credential_id
+    )
     run = await _replayed_launch(
         session,
         principal,
         job,
         configuration,
         judge=judge,
+        agent_credential_id=agent_credential,
     )
     try:
         await freeze_launch_versions(
@@ -431,6 +452,15 @@ async def complete_gap(
         choices,
         configuration.harness_version,
         campaign_id=held_by,
+        agent_credentials=[
+            AgentCredentialChoice(
+                credential.credential_id,
+                credential.label,
+                credential.provider,
+                credential.kind,
+            )
+            for credential in agent_choices
+        ],
     )
 
 
@@ -1185,19 +1215,38 @@ async def _source_job(
     )
     # An own-key gateway run names its key on the route, not as a job credential.
     funded = sa.union_all(
-        sa.select(JobCredential.job_id, JobCredential.credential_id).where(
-            JobCredential.role == CredentialRole.AGENT
-        ),
-        sa.select(JobGatewayRoute.job_id, JobGatewayRoute.credential_id).where(
-            JobGatewayRoute.credential_id.is_not(None)
-        ),
+        sa.select(
+            JobCredential.job_id,
+            JobCredential.credential_id,
+            sa.false().label("routed"),
+        ).where(JobCredential.role == CredentialRole.AGENT),
+        sa.select(
+            JobGatewayRoute.job_id,
+            JobGatewayRoute.credential_id,
+            sa.true().label("routed"),
+        ).where(JobGatewayRoute.credential_id.is_not(None)),
     ).subquery()
     this_job = funded.c.job_id == JobSubmission.job_id
+    # Each job's own CLI says which kinds fund it, as a pooled row can mix CLIs.
+    # Review finding shown invalid (PR 1762): one job with two CLIs' trials needs an API
+    # launch naming two agents; the launcher sends one per job, and none of
+    # production's 11,545 jobs ever named two.
+    clis = (
+        sa.select(
+            Trial.job_id, Trial.evaluation_config["harness"].astext.label("harness")
+        )
+        .where(*produced[:1])
+        .distinct()
+        .subquery()
+    )
+    # A gateway route's key replays on the gateway, which takes only its own kind.
+    cli = sa.case((funded.c.routed, sa.null()), else_=clis.c.harness)
     source = aliased(UserCredential)
     held = (
         sa.exists()
         .where(this_job, source.credential_id == funded.c.credential_id)
-        .where(*_usable(principal, source.provider, source.kind))
+        .where(clis.c.job_id == JobSubmission.job_id)
+        .where(*_usable(principal, source.provider, source.kind, harness=cli))
     )
     tier = sa.case((held, 0), (~sa.exists().where(this_job), 1), else_=2)
     # A kept judge replays on the caller's key of the source judge's kind, as below.
@@ -1322,9 +1371,10 @@ async def _replayed_launch(
     configuration: DatasetLeaderboardProgressConfigurationRead,
     *,
     judge: JudgeOverride | None = None,
+    agent_credential_id: UUID | None = None,
 ) -> RunGroupLaunchRequest:
-    """The source job's launch narrowed to the round's target, pinned to the planned
-    CLI version, and under `judge` instead of the source's judge when given."""
+    """The source job's launch narrowed to the round's target and planned CLI version,
+    under `judge` and the agent credential `complete_gap` resolved when given."""
     harness, harness_version = configuration.harness, configuration.harness_version
     snapshot = execution_snapshot(job)
     entries = job.harbor_job_config.get("agents") or []
@@ -1365,11 +1415,19 @@ async def _replayed_launch(
             f" target for {configuration.model_name}"
         )
     models = [model for _, model in pairs if model is not None]
+    # Review finding shown invalid: when `complete_gap` passed None (platform funding),
+    # this repeats only `_agent_source`'s snapshot read, no query; tests call it bare.
+    if agent_credential_id is None:
+        agent_credential_id, _ = await _agent_credential(
+            session, principal, harness, job, None
+        )
     return RunGroupLaunchRequest(
         agents=[] if targets else [name for name, _ in pairs],
         models=None if targets or not models else models,
         targets=targets,
         agent_options=kwargs,
+        # A round recorded at the CLI's default is filled the way it ran: no level.
+        keeps_default_effort=configuration.reasoning_effort == PROVIDER_DEFAULT,
         continue_until_budget=continues,
         # Off for the round's agent only when its run had a window and sent it no
         # setting; a hosted round says nothing, so its completion's digest stays.
@@ -1385,13 +1443,7 @@ async def _replayed_launch(
         ),
         gateway="litellm" if snapshot.gateway else None,
         n_attempts=1,
-        credential_id=await _own_credential(
-            session,
-            principal,
-            credentials.get(CredentialRole.AGENT)
-            or (gateway_route.credential_id if gateway_route is not None else None),
-            "agent",
-        ),
+        credential_id=agent_credential_id,
         judge_credential_id=(
             judge.credential_id
             if judge is not None
@@ -1412,7 +1464,7 @@ async def _replayed_launch(
         max_concurrency=await _subscription_cap(
             session,
             [
-                credentials.get(CredentialRole.AGENT),
+                agent_credential_id,
                 judge.credential_id
                 if judge is not None
                 else credentials.get(CredentialRole.JUDGE),
@@ -1476,18 +1528,118 @@ async def _subscription_cap(
 
 
 def _usable(
-    principal: Principal, provider: Any, kind: Any
+    principal: Principal,
+    provider: Any,
+    kind: Any,
+    *,
+    harness: str | sa.ColumnElement[str] | None = None,
 ) -> tuple[sa.ColumnElement[bool], ...]:
-    """Filters for a credential of the caller's with this provider and kind that works
-    now; both may be values or columns."""
+    """Filters for a live credential of the caller's with this provider and kind, or any
+    kind the CLI `harness` (a name or column) takes for its registry row's provider."""
     now = datetime.now(UTC)
+    # Review finding shown invalid (PR 1762): a source's own kind never falls outside
+    # its CLI row's kinds; registration refuses a kind its provider does not list,
+    # each CLI row lists every usable kind of its provider, and no production job
+    # ran off-row.
+    takes: list[sa.ColumnElement[bool]] = [UserCredential.kind == kind]
+    for row in MODEL_PROVIDERS.values():
+        if harness is None or row.harness is None or row.credential_provider is None:
+            continue
+        if isinstance(harness, str) and harness != row.harness:
+            continue
+        cli = () if isinstance(harness, str) else (harness == row.harness,)
+        takes.append(
+            sa.and_(
+                *cli,
+                UserCredential.provider == row.credential_provider,
+                UserCredential.kind.in_(row.credential_kinds),
+            )
+        )
     return (
         UserCredential.user_id == principal.user_id,
         UserCredential.provider == provider,
-        UserCredential.kind == kind,
+        sa.or_(*takes),
         UserCredential.revoked_at.is_(None),
         sa.or_(UserCredential.expires_at.is_(None), UserCredential.expires_at > now),
     )
+
+
+def _agent_source(job: JobSubmission) -> UUID | None:
+    """The credential the source job's agent ran on: a job credential, or the key an
+    own-key gateway route names; None for platform funding."""
+    agent = dict(execution_snapshot(job).credentials).get(CredentialRole.AGENT)
+    route = job.gateway_route
+    return agent or (route.credential_id if route is not None else None)
+
+
+def _agent_kinds(
+    harness: str | None, source: UserCredential
+) -> tuple[CredentialKind, ...]:
+    """The kinds the round's CLI takes from the source's provider; a provider its row
+    does not own, or no CLI (a gateway route's key), keeps the source's kind."""
+    row = provider_row_for_harness(harness) if harness is not None else None
+    if row is not None and row.credential_provider is source.provider:
+        return row.credential_kinds
+    return (source.kind,)
+
+
+async def _agent_credential(
+    session: AsyncSession,
+    principal: Principal,
+    harness: str,
+    job: JobSubmission,
+    chosen: UUID | None,
+) -> tuple[UUID | None, list[UserCredential]]:
+    """The agent's credential, `chosen` or the closest to the source's, and each live
+    one of the caller's in the source's provider and a kind the CLI takes."""
+    source_id = _agent_source(job)
+    if source_id is None:
+        if chosen is not None:
+            raise RoundCompletionRefused(
+                "this round ran on platform funding, so its agent takes no credential"
+            )
+        return None, []
+    source = await session.get(UserCredential, source_id)
+    if source is None:
+        raise RoundCompletionRefused("the round's agent credential route is unknown")
+    # Review finding shown invalid: a kind is not round identity (ROUND_EXCLUDED_KEYS);
+    # 22 production digests mixed sign-in and API-key trials in 30 days to 2026-11-11.
+    # A gateway route's key replays on the gateway, which takes only its own kind.
+    cli = harness if job.gateway_route is None else None
+    kinds = _agent_kinds(cli, source)
+    # Review finding shown invalid (PR 1762): no `unsupported` health reaches here.
+    # Every registry row lists only kinds `usable_kinds_for` accepts, the gateway keeps
+    # the kind the source ran on, and no live production credential was unsupported.
+    choices = list(
+        await session.scalars(
+            sa.select(UserCredential)
+            .where(*_usable(principal, source.provider, source.kind, harness=cli))
+            .order_by(
+                (UserCredential.credential_id == source.credential_id).desc(),
+                (UserCredential.kind == source.kind).desc(),
+                UserCredential.is_default.desc(),
+                UserCredential.last_used_at.desc().nulls_last(),
+                UserCredential.created_at.desc(),
+            )
+        )
+    )
+    named = " or ".join(
+        _KIND_LABELS.get(kind, kind.value)
+        for kind in sorted(kinds, key=lambda kind: kind is not source.kind)
+    )
+    if chosen is not None:
+        if not any(choice.credential_id == chosen for choice in choices):
+            raise RoundCompletionRefused(
+                f"the chosen agent credential is not one of your live"
+                f" {source.provider.value} {named} credentials"
+            )
+        return chosen, choices
+    if not choices:
+        raise RoundCompletionRefused(
+            f"completing this round needs your own {source.provider.value}"
+            f" {named} credential for the agent; add one in Settings"
+        )
+    return choices[0].credential_id, choices
 
 
 async def _own_credential(

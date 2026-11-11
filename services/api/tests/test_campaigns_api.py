@@ -84,6 +84,7 @@ LOCKED_LAUNCH_FIELDS = {
     "targets",
     "agent_options",
     "model_effort",
+    "keeps_default_effort",
     "continue_until_budget",
     "n_attempts",
     "sandbox",
@@ -378,6 +379,38 @@ async def test_a_start_names_its_effort_before_it_launches(
     )
 
     assert seen == ["high"]
+
+
+async def test_a_join_on_a_campaign_locked_at_the_default_names_no_level(
+    client, session, users, fake_catalogs
+) -> None:
+    """A campaign converted from a default round locks no level, so a join sends none,
+    as that round ran; the lock, not the joiner, decides it."""
+    from ge_api.services.run_groups import execution_snapshot
+
+    dataset_id, run = await _bench(client, session, fake_catalogs)
+    started = await _start(client, dataset_id, run)
+    campaign = await session.get(Campaign, UUID(started["campaign_id"]))
+    assert campaign is not None
+    campaign.reasoning_effort = None
+    campaign.setup = {**campaign.setup, "reasoning_effort": None}
+    await session.commit()
+    other = {**await _other_run(client, session, run), "agent_options": {}}
+
+    joined = await client.post(
+        f"/campaigns/{started['campaign_id']}/joins",
+        json=_range(other, 2, 3, "join"),
+        headers=as_user(OTHER),
+    )
+
+    assert joined.status_code == 202, joined.text
+    jobs = await session.scalars(
+        sa.select(JobSubmission)
+        .join(RunGroupJob, RunGroupJob.job_id == JobSubmission.job_id)
+        .where(RunGroupJob.group_id == UUID(joined.json()["group_id"]))
+    )
+    kwargs = [dict(execution_snapshot(job).agent_kwargs) for job in jobs]
+    assert kwargs and all("reasoning_effort" not in named for named in kwargs)
 
 
 def test_every_launch_field_is_locked_refused_or_the_contributors_own() -> None:

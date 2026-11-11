@@ -1,0 +1,7 @@
+- note: "okf/architectures/network-topology.md"
+  by: "claude/network-tailnet"
+  at: "2026-11-11T20:01:13Z"
+  kind: reread
+  status: pass
+  method: "Read the Temporal row, the new tailnet section and the Not verified list against infra/temporal/README.md, infra/temporal/tailnet.nft, provision.sh, the temporal:tunnel task in mise.toml and the live secret ge-dev-temporal-tailscale-authkey (one enabled version); the rest of the note was not re-read."
+  details: "Tailnet path to Temporal (2026-11-11)."

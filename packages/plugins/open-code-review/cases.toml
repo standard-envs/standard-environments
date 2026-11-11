@@ -1,0 +1,20 @@
+# One row per case, in the format of the fork's evals/cases.toml: a code-review team task whose
+# snapshot, known issues and grader are reused as they are.
+
+[sources.team]
+path = "../code-review/evals/team-tasks"
+
+# Python, Terraform, shell and Markdown.
+[[cases]]
+source = "team"
+task = "ge-d04"
+
+# TypeScript and React.
+[[cases]]
+source = "team"
+task = "ge-d07"
+
+# Python across the API and the worker; the largest change.
+[[cases]]
+source = "team"
+task = "ge-x599"

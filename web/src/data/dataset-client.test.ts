@@ -577,6 +577,22 @@ describe("fetchRoundCompletion", () => {
     );
   });
 
+  it("sends the picked agent credential and maps the ones the agent may run on", /** The credential route is not a round's identity, so a completion may pick it. */ async () => {
+    const key = "7d6e5f4a-3b2c-4d1e-8f9a-0b1c2d3e4f5a";
+    const fetch = vi.fn().mockResolvedValue(json({
+      progress: { missing_task_total: 1 },
+      requests: [{}],
+      agent_credentials: [{ credential_id: key, label: "work_key", provider: "anthropic", kind: "api_key" }],
+    }));
+    vi.stubGlobal("fetch", fetch);
+
+    await expect(fetchRoundCompletion(DATASET_ROUND(0), null, null, key)).resolves.toMatchObject({
+      kind: "ready",
+      agentCredentials: [{ id: key, label: "work_key", provider: "anthropic", kind: "api_key" }],
+    });
+    expect(fetch.mock.calls[0]?.[0]).toContain(`&agent_credential_id=${key}`);
+  });
+
   it("turns a 409 into the reason the round cannot be matched", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(
       json({ detail: "codex 0.159.2 can no longer be launched: retired" }, 409),

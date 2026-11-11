@@ -18,7 +18,8 @@ sources:
   - "scripts/surface_map.py"
   - "packages/ge-okf/src/ge_okf/surface.py"
   - "scripts/lanes/bounded_suite.py"
-  - "scripts/lanes/rss_budget.py"
+  - "scripts/lanes/lane_plugin/rss_budget.py"
+  - "scripts/lanes/lane_plugin/lane_share.py"
   - "cli/tests/test_bounded_suite.py"
   - "cli/tests/test_bounded_suite_cleanup.py"
   - "cli/tests/test_bounded_suite_lock.py"
@@ -195,7 +196,9 @@ A generic guard that scans many files runs for the input patterns listed beside 
 source, a workspace package's `src` or `pyproject.toml`, `images/gateway-runtime/` or
 `uv.lock`, and fails when the pinned facade image was built from different source.
 A file under an `OWNED_TREES` row is owned by that row's test: the run-analysis eval
-tasks by the test that rebuilds and compares them, migrations by
+tasks by the test that rebuilds and compares them, the Open Code Review eval tasks by
+`packages/plugins/open-code-review/tests/test_tasks.py`, which holds them to the team tasks and
+the generator commit they are written from, migrations by
 `services/api/tests/test_migrations.py`. Any other Python file a plugin's tests cannot
 import runs that plugin's own suite; the next tree is a row. These static links are
 candidates, not proof that the source executed. Empty initializers also require
@@ -255,10 +258,13 @@ holds two files that would import under one module name (`pytest_sessions`), as
 the package-less `test_compare.py` in `ge-criteria` and in the run-analysis plugin
 would. A failed test fails the gate after every chunk has run; a chunk over its
 share runs again a file at a time, and one the memory cap kills, or a single file
-over its share, stops it at once. Where no cap holds the tree, `scripts/lanes/rss_budget.py`
+over its share, stops it at once. Where no cap holds the tree, `scripts/lanes/lane_plugin/rss_budget.py`
 checks that share after each test against the lane's own peak (`VmHWM` on Linux, `ru_maxrss`
 elsewhere) or its largest finished child's, whichever is larger and never their sum, since a
-child starts at its launcher's peak. Each lane leads its own session. After a lane
+child starts at its launcher's peak. A lane's `PYTHONPATH` gets only `lane_plugin/`, whose
+two files import nothing of the runner: under an absolute `core.hooksPath` the runner is the
+root checkout's, and its own folder would load that checkout's `bounded_suite` and
+`scripts.suite_lock` ahead of the tested tree's. Each lane leads its own session. After a lane
 leader exits, the runner discovers live members of that lane's process group and
 registers native exit watches without consuming the leader's wait status. The
 watcher preflight fails before any lane starts if the platform lacks a supported

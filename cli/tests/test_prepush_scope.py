@@ -37,10 +37,10 @@ VISIBILITY = (
 @pytest.mark.parametrize(
     "declaration",
     [
-        'pytest_plugins = "scripts.lanes.rss_budget"',
-        'pytest_plugins = ["scripts.lanes.rss_budget"]',
-        'pytest_plugins = ("scripts.lanes.rss_budget",)',
-        'pytest_plugins: list[str] = ["scripts.lanes.rss_budget"]',
+        'pytest_plugins = "scripts.lanes.lane_plugin.rss_budget"',
+        'pytest_plugins = ["scripts.lanes.lane_plugin.rss_budget"]',
+        'pytest_plugins = ("scripts.lanes.lane_plugin.rss_budget",)',
+        'pytest_plugins: list[str] = ["scripts.lanes.lane_plugin.rss_budget"]',
     ],
 )
 def test_pytest_plugin_declarations_select_conftest_suite_after_change_and_deletion(
@@ -48,7 +48,7 @@ def test_pytest_plugin_declarations_select_conftest_suite_after_change_and_delet
 ) -> None:
     """A nested pytest plugin links its conftest's suite even when deleted."""
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
-    plugin = "scripts/lanes/rss_budget.py"
+    plugin = "scripts/lanes/lane_plugin/rss_budget.py"
     suite = "services/api/tests/flows"
     _commit(
         tmp_path,
@@ -1736,6 +1736,35 @@ def test_a_generated_eval_task_file_is_owned_by_the_generator_test(tail: str) ->
     roots, _, unknown = gate.touched_surfaces([path])
     assert "packages/plugins/run-analysis/tests/test_eval_generator.py" in roots
     assert path not in unknown
+
+
+def test_an_open_code_review_eval_task_file_is_owned_by_its_tasks_test() -> None:
+    """The fork's generator writes these tasks, so the test holding them to their
+    inputs owns each task file; a new case's scripts are not refused as unmapped."""
+    # Joined here: naming the path in this file would alone count as an owner.
+    path = "packages/plugins/open-code-review/evals/" + (
+        "tasks/new-case/steps/group-01/workdir/setup.sh"
+    )
+    roots, _, unknown = gate.touched_surfaces([path])
+    assert "packages/plugins/open-code-review/tests/test_tasks.py" in roots
+    assert path not in unknown
+
+
+def test_a_file_beside_the_plugins_selects_no_folder_that_does_not_exist() -> None:
+    """`packages/plugins/README.md` is in no plugin; pytest cannot run a folder
+    that is not there."""
+    roots, _, _ = gate.touched_surfaces(["packages/plugins/README.md"])
+    assert "packages/plugins/tests" not in roots
+
+
+def test_a_team_task_change_selects_the_open_code_review_tasks_test() -> None:
+    """The Open Code Review tasks copy each team task's grader, snapshot and known
+    issues, so a team task that changes must run the test that compares the copies."""
+    path = "packages/plugins/code-review/evals/" + (
+        "team-tasks/ge-d04/steps/validator/tests/rubric/recall/judge.toml"
+    )
+    roots, _, _ = gate.touched_surfaces([path])
+    assert "packages/plugins/open-code-review/tests/test_tasks.py" in roots
 
 
 def test_another_plugin_manifest_does_not_select_the_run_analysis_tests() -> None:

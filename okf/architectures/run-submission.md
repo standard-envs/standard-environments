@@ -784,9 +784,16 @@ from the catalog that route already fetches with the user's key). A
 tier-bound CLI with a model listing no tiers, a CLI with no level option, or a route that
 cannot pass a level has nothing to choose and runs as before; so does an option named
 `thinking` (Pi, Cline), which this rule does not cover. A judge follows its own rule below. Every launch goes through
-this, `ge-ingest job-submit` (which names one with `--reasoning-effort`) and a round fill or
-Run again of an earlier default configuration included; a retry
-of a launched run keeps its stored configuration. Launch options fit one model, so a
+this, `ge-ingest job-submit` (which names one with `--reasoning-effort`) and a Run again of
+an earlier default configuration included; a retry
+of a launched run keeps its stored configuration. One launch skips it: a fill of a round
+recorded at the default sets `keeps_default_effort` (since 2026-11-11), so it sends no level and
+its trials keep that round's `provider_default` request. A round completion plan sets it,
+so Complete this round and Convert to Campaign do, and a join to a campaign locked with no level
+gets it from the lock (`_kept_default` in `campaigns.py`). The launch field is honoured on any
+`POST /run-groups`; a level named beside it is refused
+(`_refuse_a_level_beside_a_kept_default`). Run again re-posts a group's stored run, so a group
+that filled a default round keeps the default; a group stored before the field is refused. Launch options fit one model, so a
 job of several agy bases is refused with the way out of naming each tier in its
 slug. Any other launch of several agents or models that needs a level is told to split
 into one agent and one model per job (`_how_to_name_a_level`), and the launcher says the
@@ -3036,7 +3043,12 @@ id with an OpenRouter key and no gateway stays on the direct OpenRouter route. O
 pick an OpenRouter key names OpenRouter's bare id, the roster's selection id
 (`gateway_selection_id`, now in `ge_core/models/model_shapes.py`), and `own_key_model` maps
 it to `openrouter/<id>` for the route's model and upstream; it may do so only for a provider
-OpenRouter lists (its upstream's `openrouter_namespace`), so CheaperInference ids stay its own. A gateway-only key (CheaperInference,
+OpenRouter lists (its upstream's `openrouter_namespace`), so CheaperInference ids stay its own.
+The launcher sends that pick by its Harbor name (`openrouter/<id>`) once the key's live listing
+is merged (`rosterWithListings`). `ModelTarget` keeps the bare id for either form, and
+`ModelTargetRequest` builds a `ModelTarget` when a request is parsed, so a target it refuses is a 422 on
+every route. Until 2026-11-11 the Harbor name reached `ModelTarget`, which refused it, and every
+own-key OpenRouter launch answered 500; none had ever launched. A gateway-only key (CheaperInference,
 DeepSeek) is judged by its own row whatever the target, so another provider's model is
 refused with "this <key provider> key cannot be combined with the <model provider> model
 <model>", and an unprefixed one as "<provider> model route is invalid", on every lane. Anthropic and OpenAI list no prices, so a listed model takes

@@ -87,7 +87,7 @@ export type CredentialProvider = KnownCredentialProvider | (string & {});
 /** OAuth is the primary path, not the fallback (R24) — it is materially
  *  cheaper than API billing for Gemini, Claude, and Codex. R27 has users
  *  supplying both, so this is per-credential rather than per-user. */
-export type CredentialKind = "oauth_subscription" | "api_key";
+export type CredentialKind = "oauth_subscription" | "api_key" | "admin_key";
 
 /** One server-authored credential path offered by this deployment. */
 export interface CredentialOption {
@@ -176,6 +176,8 @@ export interface Credential {
   /** Variables that reach this saved key through the gateway with an SE key, the key
    *  shown as a placeholder; absent when the gateway cannot serve this row. */
   readonly gatewayEnv?: Readonly<Record<string, string>>;
+  /** The admin key this API key reads its spend through, when one is assigned. */
+  readonly adminCredentialId?: string;
   readonly createdAt: string;
   readonly lastUsedAt?: string;
   readonly expiresAt?: string;
@@ -199,7 +201,7 @@ export interface CredentialUsageBalance {
 
 /**
  * Allowance from one Check usage click. There is no secret field.
- * The page holds this until the user leaves or clicks again.
+ * The server stores the last click and the page reads it until the next one.
  */
 export interface CredentialUsage {
   readonly credentialId: string;
@@ -218,6 +220,8 @@ export interface CredentialDraft {
   /** Left out, the server names it after the provider. */
   readonly label?: string;
   readonly secret: string;
+  /** An API key's admin key, read for its spend; left out, none is assigned. */
+  readonly adminCredentialId?: string;
 }
 
 /** What the edit form sends. A field left out is kept; a `secret` replaces
@@ -225,6 +229,8 @@ export interface CredentialDraft {
 export interface CredentialPatch {
   readonly label?: string;
   readonly secret?: string;
+  /** A new admin key for an API key; `null` removes the assignment. */
+  readonly adminCredentialId?: string | null;
 }
 
 /**
@@ -559,6 +565,8 @@ export interface RunTargetSelection {
   readonly harnessVersion?: string;
   /** False switches compaction off for this card's agent alone; absent is on. */
   readonly compaction?: boolean;
+  /** A join to a campaign locked at the CLI's default effort: it names no level. */
+  readonly keepsDefaultEffort?: boolean;
 }
 
 /** The releases a harness card may pick, newest first (roster `harness_versions`). */

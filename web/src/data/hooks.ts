@@ -134,6 +134,8 @@ export const queryKeys = {
   trialTask: (trialId: string, devUserId: string) =>
     ["trial", trialId, devUserId, "task"] as const,
   credentials: (devUserId: string) => ["credentials", devUserId] as const,
+  credentialUsage: (devUserId: string) =>
+    ["credentials", devUserId, "usage"] as const,
   credentialOptions: (devUserId: string) =>
     ["credential-options", devUserId] as const,
   endpoints: (devUserId: string) => ["endpoints", devUserId] as const,
@@ -2271,6 +2273,8 @@ export interface Vault {
    *  relay outage cannot read as "your credentials failed to load". */
   endpointsLoading: boolean;
   endpointsError: Error | null;
+  /** The last stored Check usage answers failed to load; the credentials still show. */
+  credentialUsageError: Error | null;
   resources: ResourceEnvelope;
   actions: ActionEnvelope;
 }
@@ -2291,6 +2295,7 @@ export function useVault(
   devUserId: string,
   {
     credentialOptions: loadCredentialOptions = false,
+    credentialUsage: loadCredentialUsage = false,
     agentRoster: loadAgentRoster = false,
   } = {},
 ): Vault {
@@ -2309,6 +2314,15 @@ export function useVault(
     queryKey: queryKeys.credentialOptions(devUserId),
     queryFn: ({ signal }) => api.fetchCredentialOptions(signal),
     enabled: loadCredentialOptions,
+  });
+
+  /** The last Check usage answers the server stored. Review: the key sits under the
+   *  credentials prefix, so every credential edit and every click re-reads it. */
+  const usageKey = useMemo(() => queryKeys.credentialUsage(devUserId), [devUserId]);
+  const credentialUsage = useQuery({
+    queryKey: usageKey,
+    queryFn: ({ signal }) => api.fetchStoredCredentialUsage(signal),
+    enabled: loadCredentialUsage,
   });
 
   /** The roster the self-hosted-servers module requires; opt-in, and never
@@ -2362,8 +2376,8 @@ export function useVault(
         await api.updateCredential(credentialId, patch);
         await invalidatePrivateMetadata();
       },
-      // Allowance stays in the module. The list still refreshes so a rotated
-      // sign-in's health matches the token the click just stored.
+      // Re-read the list and the stored answers: the server drops an answer whose secret
+      // changed mid-check, and a rotated sign-in's health follows its new token.
       "credentials.checkUsage": async () => {
         const reported = await api.checkCredentialUsage();
         await queryClient.invalidateQueries({ queryKey: credentialKey });
@@ -2448,18 +2462,20 @@ export function useVault(
         return progress;
       },
     }),
-    [invalidatePrivateMetadata],
+    [credentialKey, invalidatePrivateMetadata, queryClient],
   );
 
   const resources: ResourceEnvelope = useMemo(
     () => ({
       credentials: credentials.data,
       credentialOptions: credentialOptions.data ?? [],
+      credentialUsage: credentialUsage.data ?? [],
       endpoints: endpoints.data,
       ...(loadAgentRoster ? { agentRoster: roster.data?.verdicts ?? NO_VERDICTS } : {}),
     }),
     [
       credentialOptions.data,
+      credentialUsage.data,
       credentials.data,
       endpoints.data,
       loadAgentRoster,
@@ -2472,6 +2488,7 @@ export function useVault(
     error: (credentials.error as Error | null) ?? null,
     endpointsLoading: endpoints.isPending && endpoints.fetchStatus !== "idle",
     endpointsError: (endpoints.error as Error | null) ?? null,
+    credentialUsageError: (credentialUsage.error as Error | null) ?? null,
     resources,
     actions,
   };

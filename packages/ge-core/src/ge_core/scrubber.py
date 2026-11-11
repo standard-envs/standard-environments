@@ -49,6 +49,7 @@ __all__ = [
     "fingerprint",
     "has_credential_shape",
     "hint",
+    "hint_tail",
     "is_sensitive_key",
     "scrub_keyed_value",
     "scrub_structure",
@@ -212,6 +213,12 @@ def hint(secret: str) -> str:
     if len(secret) <= 8:
         return "…"
     return f"{secret[:3]}…{secret[-4:]}"
+
+
+def hint_tail(stored: str) -> str | None:
+    """The last four characters a `hint` kept, or None when it kept none."""
+    _head, mark, tail = stored.rpartition("…")
+    return tail if mark and len(tail) == 4 else None
 
 
 def shape_label(value: str) -> str:

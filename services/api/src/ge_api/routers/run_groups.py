@@ -430,6 +430,7 @@ async def _fan_out_group(
             env=launch.env.as_mapping(),
             models=launch.models,
             model_effort=launch.model_effort,
+            keeps_default_effort=launch.keeps_default_effort,
             agent_options=launch.agent_options,
             model_catalogs=settings.credential_model_catalogs,
             n_attempts=launch.n_attempts,

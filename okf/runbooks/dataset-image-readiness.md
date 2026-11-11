@@ -378,6 +378,9 @@ per-task errors.
 A Java build that fails only on the platform with `Could not transfer artifact` for an allowed
 host is not getting the JVM proxy options: check whether a stage of its Dockerfile sets
 `JAVA_TOOL_OPTIONS` itself (`ARG` or `ENV`), which makes `TaskImageBuilder.jvm_proxied` build it as written.
+A verifier whose recipes rebuild the task's environment (a `tests/Dockerfile` built `FROM` the
+task image) repeats that build first, so its clock is its own `build_timeout_sec` plus the task
+environment's (`source_environment.source_build_clock`); the Batch grader budget counts the same sum.
 
 Principal decision (2026-10-14): configured Docker and GCP Batch submissions freeze
 approved task dependencies under `GE_RUNNER__SOURCE_IMAGE_MIRRORS`, retaining the
