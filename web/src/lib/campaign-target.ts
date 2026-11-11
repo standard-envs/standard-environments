@@ -5,6 +5,7 @@ import { customBenchmarkSource, datasetSource, sourceHref, type BenchmarkSource 
 import { prettyBenchmarkName } from "@/lib/benchmark-name";
 
 import { agentForCredential } from "./harness-routing";
+import { EFFORT_OPTION } from "./launch-options";
 
 /** A stored option as a launch sends it: a snapshot keeps each value as `str(value)`,
  *  and the option's declared kind says what it was. */
@@ -20,7 +21,7 @@ function lockedOptions(setup: CampaignSetup, row: AgentRosterEntry | undefined) 
     ...Object.fromEntries(
       Object.entries(setup.options).map(([name, value]) => [name, typedOption(value, declared.get(name))]),
     ),
-    ...(setup.reasoningEffort ? { reasoning_effort: setup.reasoningEffort } : {}),
+    ...(setup.reasoningEffort ? { [EFFORT_OPTION]: setup.reasoningEffort } : {}),
   };
 }
 
@@ -41,6 +42,7 @@ function lockedFields(setup: CampaignSetup, row: AgentRosterEntry | undefined) {
     providerModelId: lockedModelId(setup, row),
     ...(setup.harnessVersion ? { harnessVersion: setup.harnessVersion } : {}),
     ...(Object.keys(options).length > 0 ? { options } : {}),
+    ...(setup.reasoningEffort ? {} : { keepsDefaultEffort: true }),
   };
 }
 

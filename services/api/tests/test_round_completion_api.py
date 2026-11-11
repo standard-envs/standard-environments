@@ -317,7 +317,176 @@ async def test_completion_refuses_a_caller_without_the_rounds_credential_route(
     refused = await client.get(_completion_url(dataset_id), headers=as_user(OTHER))
 
     assert refused.status_code == 409
-    assert "your own openai API key credential" in refused.json()["detail"]
+    assert (
+        "your own openai API key or subscription credential"
+        in (refused.json()["detail"])
+    )
+
+
+async def _default_round_source(client, session, fake_catalogs) -> tuple[UUID, list]:
+    """A round recorded at the CLI's default, as launches made one before #1686: the
+    source job's agent sent no level and its trial stored `provider_default`."""
+    request = await _versioned_codex_launch(
+        client, session, fake_catalogs, enabled=True, count=2
+    )
+    created = await client.post(
+        "/run-groups",
+        json=request(
+            "default-round-source",
+            run={
+                "harness_versions": {"codex": "0.155.0"},
+                "agent_options": {"reasoning_effort": "high"},
+            },
+        ),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    children = await _children(session, created)
+    source = children[0]
+    config = dict(source.harbor_job_config)
+    config["agents"] = [
+        {
+            **entry,
+            "kwargs": {
+                name: value
+                for name, value in (entry.get("kwargs") or {}).items()
+                if name != "reasoning_effort"
+            },
+        }
+        for entry in config["agents"]
+    ]
+    source.harbor_job_config = config
+    await _score(session, source, harness_version="0.155.0", effort=None)
+    return UUID(request("unused")["dataset_id"]), children
+
+
+async def test_a_default_effort_round_completes_with_no_level(
+    client, session, users, fake_catalogs
+) -> None:
+    """A round recorded at the CLI's default is filled the way it ran: the plan sends no
+    level and says so, and the launch admits it, so its trials land in that round."""
+    dataset_id, _ = await _default_round_source(client, session, fake_catalogs)
+    await _own_api_key(client, session, OTHER)
+
+    preview = await client.get(_completion_url(dataset_id), headers=as_user(OTHER))
+
+    assert preview.status_code == 200, preview.text
+    [request] = preview.json()["requests"]
+    assert request["run"]["keeps_default_effort"] is True
+    assert "reasoning_effort" not in request["run"]["agent_options"]
+    launched = await client.post("/run-groups", json=request, headers=as_user(OTHER))
+    assert launched.status_code == 202, launched.text
+    [child] = await _children(session, launched)
+    assert "reasoning_effort" not in dict(execution_snapshot(child).agent_kwargs)
+
+
+async def test_a_round_with_a_level_is_not_planned_as_a_default(
+    client, session, users, fake_catalogs
+) -> None:
+    """Only a default round keeps the default; a round run at a level replays it."""
+    dataset_id, _, _ = await _round_source(client, session, fake_catalogs)
+    await _own_api_key(client, session, OTHER)
+
+    preview = await client.get(_completion_url(dataset_id), headers=as_user(OTHER))
+
+    run = preview.json()["requests"][0]["run"]
+    assert run["keeps_default_effort"] is False
+    assert run["agent_options"]["reasoning_effort"] == "high"
+
+
+async def _own_sign_in(session, user: str, *, label: str) -> str:
+    """A codex sign-in of `user`'s, listed at the round's release."""
+    credential = UserCredential(
+        user_id=user,
+        provider=CredentialProvider.OPENAI,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        label=label,
+        secret_ref=f"test:{uuid4().hex}",
+        fingerprint=uuid4().hex,
+        hint="codex",
+    )
+    session.add(credential)
+    await session.commit()
+    await _listed_codex(
+        session,
+        str(credential.credential_id),
+        version="0.155.0",
+        slugs=[("gpt-5.4-mini", ["low", "medium", "high", "xhigh"])],
+    )
+    return str(credential.credential_id)
+
+
+async def test_completion_runs_on_a_sign_in_when_the_round_ran_on_an_api_key(
+    client, session, users, fake_catalogs
+) -> None:
+    """The credential route is not the round's identity, so a caller holding only a
+    sign-in of the round's provider completes an API-key round on it."""
+    dataset_id, _, _ = await _round_source(client, session, fake_catalogs)
+    sign_in = await _own_sign_in(session, OTHER, label="other_sign_in")
+
+    preview = await client.get(_completion_url(dataset_id), headers=as_user(OTHER))
+
+    assert preview.status_code == 200, preview.text
+    assert preview.json()["requests"][0]["run"]["credential_id"] == sign_in
+
+
+async def test_a_picked_agent_credential_is_planned_among_the_offered_ones(
+    client, session, users, fake_catalogs
+) -> None:
+    """The plan offers every live key and sign-in of the round's provider, runs on the
+    picked one with its cap; with no pick it keeps the source's kind."""
+    dataset_id, _, _ = await _round_source(client, session, fake_catalogs)
+    own_key = await _own_api_key(client, session, OTHER)
+    sign_in = await _own_sign_in(session, OTHER, label="other_sign_in")
+
+    unpicked = await client.get(_completion_url(dataset_id), headers=as_user(OTHER))
+    picked = await client.get(
+        f"{_completion_url(dataset_id)}&agent_credential_id={sign_in}",
+        headers=as_user(OTHER),
+    )
+
+    assert unpicked.status_code == 200, unpicked.text
+    assert unpicked.json()["requests"][0]["run"]["credential_id"] == own_key
+    assert picked.status_code == 200, picked.text
+    body = picked.json()
+    assert body["requests"][0]["run"]["credential_id"] == sign_in
+    assert body["requests"][0]["run"]["max_concurrency"] == (
+        subscription_max_concurrency_default(
+            CredentialProvider.OPENAI, CredentialKind.OAUTH_SUBSCRIPTION
+        )
+    )
+    assert [
+        (choice["credential_id"], choice["kind"])
+        for choice in body["agent_credentials"]
+    ] == [(own_key, "api_key"), (sign_in, "oauth_subscription")]
+
+
+async def test_a_picked_agent_credential_must_be_the_callers_and_the_rounds_provider(
+    client, session, users, fake_catalogs
+) -> None:
+    """Another user's credential, or one of another provider, is refused with why."""
+    dataset_id, _, _ = await _round_source(client, session, fake_catalogs)
+    await _own_api_key(client, session, OTHER)
+    someone_elses = await _own_sign_in(session, USER, label="user_sign_in")
+    anthropic = UserCredential(
+        user_id=OTHER,
+        provider=CredentialProvider.ANTHROPIC,
+        kind=CredentialKind.API_KEY,
+        label="other_anthropic",
+        secret_ref=f"test:{uuid4().hex}",
+        fingerprint=uuid4().hex,
+        hint="sk-ant",
+    )
+    session.add(anthropic)
+    await session.commit()
+
+    for chosen in (someone_elses, str(anthropic.credential_id)):
+        refused = await client.get(
+            f"{_completion_url(dataset_id)}&agent_credential_id={chosen}",
+            headers=as_user(OTHER),
+        )
+        assert refused.status_code == 409, refused.text
+        assert "not one of your live openai" in refused.json()["detail"]
 
 
 async def test_completion_refuses_a_version_that_can_no_longer_launch(
@@ -733,15 +902,15 @@ def _other_credential(**overrides: object) -> UserCredential:
     [
         {"revoked_at": datetime.now(UTC)},
         {"expires_at": datetime.now(UTC) - timedelta(days=1)},
-        {"kind": CredentialKind.OAUTH_SUBSCRIPTION},
         {"provider": CredentialProvider.ANTHROPIC},
     ],
-    ids=["revoked", "expired", "other-kind", "other-provider"],
+    ids=["revoked", "expired", "other-provider"],
 )
 async def test_completion_refuses_a_credential_that_does_not_match_the_route(
     client, session, users, fake_catalogs, unusable
 ) -> None:
-    """Only a live credential of the source's provider and kind is ever bound."""
+    """Only a live credential of the source's provider, in a kind its CLI takes, is
+    ever bound; a sign-in for an API-key round is one (see the sign-in test)."""
     dataset_id, _, _ = await _round_source(client, session, fake_catalogs)
     session.add(_other_credential(**unusable))
     await session.commit()
@@ -749,7 +918,10 @@ async def test_completion_refuses_a_credential_that_does_not_match_the_route(
     refused = await client.get(_completion_url(dataset_id), headers=as_user(OTHER))
 
     assert refused.status_code == 409
-    assert "your own openai API key credential" in refused.json()["detail"]
+    assert (
+        "your own openai API key or subscription credential"
+        in (refused.json()["detail"])
+    )
 
 
 async def test_completion_prefers_the_callers_default_matching_credential(

@@ -23,12 +23,16 @@ import { z } from "zod";
 
 import type {
   AttemptFailure,
+  CredentialKind,
+  CredentialProvider,
   TaskProvenance,
   TaskState,
 } from "@/contracts";
 
 import {
   ApiRequestError,
+  credentialKindWireSchema,
+  credentialProviderWireSchema,
   credentialSourceWireSchema,
   requestErrorDetail,
   taskPageWireSchema,
@@ -769,6 +773,14 @@ async function readDatasetLeaderboard(path: string, signal?: AbortSignal): Promi
 
 /** What completing one incomplete round launches, built by the server from a run
  * that produced the round, or why it cannot be matched exactly. */
+/** One of the caller's credentials a round completion's agent may run on. */
+export interface RoundAgentCredential {
+  readonly id: string;
+  readonly label: string;
+  readonly provider: CredentialProvider;
+  readonly kind: CredentialKind;
+}
+
 export type RoundCompletion =
   | {
       readonly kind: "ready";
@@ -785,6 +797,8 @@ export type RoundCompletion =
       /** The planned configuration and missing tasks, when the server sent them. */
       readonly configuration?: DatasetLeaderboardProgressConfiguration;
       readonly missingTasks?: readonly DatasetLeaderboardMissingTask[];
+      /** The caller's credentials the agent may run on; the requests name the picked one. */
+      readonly agentCredentials?: readonly RoundAgentCredential[];
     }
   | {
       readonly kind: "refused";
@@ -860,14 +874,25 @@ const roundCompletionWireSchema = z.object({
   harness_versions: z.array(z.string()).default([]),
   harness_version: z.string().nullable().default(null),
   campaign_id: z.string().uuid().nullable().default(null),
+  agent_credentials: z
+    .array(
+      z.object({
+        credential_id: z.string().uuid(),
+        label: z.string(),
+        provider: credentialProviderWireSchema,
+        kind: credentialKindWireSchema,
+      }),
+    )
+    .default([]),
 });
 
-/** The work that completes `target`'s round, under the round's own judge or `judge`
- *  when one was chosen, and on `harnessVersion` when the round admits a choice. */
+/** The work that completes `target`'s round, under `judge`, `harnessVersion` and
+ *  `agentCredentialId` when chosen, else the round's own. */
 export async function fetchRoundCompletion(
   target: RoundTarget,
   judge: CompletionJudge | null = null,
   harnessVersion: string | null = null,
+  agentCredentialId: string | null = null,
 ): Promise<RoundCompletion> {
   const { path, params } = roundRoute(target, "completion");
   if (judge) {
@@ -877,6 +902,7 @@ export async function fetchRoundCompletion(
     if (judge.credentialId) params.set("judge_credential_id", judge.credentialId);
   }
   if (harnessVersion) params.set("harness_version", harnessVersion);
+  if (agentCredentialId) params.set("agent_credential_id", agentCredentialId);
   const response = await fetch(`${API_BASE_URL}${path}?${params}`, { method: "GET" });
   const payload: unknown = await response.json().catch(() => null);
   if (response.status === 409) {
@@ -915,6 +941,16 @@ export async function fetchRoundCompletion(
     })),
     harnessVersions: wire.harness_versions,
     harnessVersion: wire.harness_version,
+    ...(wire.agent_credentials.length
+      ? {
+          agentCredentials: wire.agent_credentials.map((choice) => ({
+            id: choice.credential_id,
+            label: choice.label,
+            provider: choice.provider,
+            kind: choice.kind,
+          })),
+        }
+      : {}),
     ...(wire.campaign_id ? { campaignId: wire.campaign_id } : {}),
     ...(wire.progress.configuration
       ? { configuration: leaderboardProgressConfigurationFromWire(wire.progress.configuration) }

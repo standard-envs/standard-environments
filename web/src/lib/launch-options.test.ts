@@ -225,6 +225,16 @@ describe("launchOptionRefusal", () => {
     expect(launchOptionRefusal(claude, { ...pick, options: { reasoning_effort: "medium" } })).toBeNull();
   });
 
+  it("asks no level of a join to a campaign locked at the CLI's default", () => {
+    const ownList: LaunchOption = { ...effort, catalogField: undefined, required: true };
+    const claude: AgentRosterEntry = { ...codex, name: "claude-code", launchOptions: [ownList] };
+    const pick: RunTargetSelection = {
+      ...target, harness: "claude-code", providerModelId: "claude-haiku-5-5", keepsDefaultEffort: true,
+    };
+
+    expect(launchOptionRefusal(claude, pick)).toBeNull();
+  });
+
   it("sends a tier-bound CLI on a direct OpenRouter target to the gateway", () => {
     const bound: LaunchOption = { ...effort, required: true };
     const routed: AgentRosterEntry = {
