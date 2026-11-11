@@ -256,9 +256,14 @@ async def test_a_stored_task_toml_gives_the_launch_its_facts(
         default=True,
         agent_timeout_sec=72000.0,
         has_timer=True,
-        # Its separate verifier is built from the task environment, which has one CPU.
+        # Its separate verifier is built from the one-CPU task environment, rebuilding
+        # the task image first, so it adds the default 600 s build clock (#1758).
         clocks=DeclaredTask(
-            cpus=1, agent_sec=72000.0, builds_verifier=True, task_cpus=1
+            cpus=1,
+            agent_sec=72000.0,
+            verifier_build_sec=600.0,
+            builds_verifier=True,
+            task_cpus=1,
         ),
     )
     assert await read_task_continuation(bundle_storage, None) == TaskContinuation(
