@@ -60,7 +60,7 @@ SSH and RDP from anywhere. No machine is attached to it.
 | Piece | Address | Accepts | Reaches out to |
 | --- | --- | --- | --- |
 | Main VM `ge-dev-main` | Private, plus the reserved public address `34.74.189.73` for outbound calls | SSH from Google IAP (`35.235.240.0/20`). Web traffic arrives down the Cloudflare tunnel `ge-main`, which the VM opens outward | Cloud SQL by private address, Temporal on 7233, Zero on 4848, Google's APIs, the gateway |
-| Temporal VM `ge-dev-temporal` | Private, plus a public address for outbound | Port 7233 from `10.123.0.0/24`, and from Google IAP, which also carries SSH (22) and the admin page (8080). The main VM presents a client certificate on 7233; whether the frontend demands one from an IAP caller was not read. An explicit rule denies every other inbound packet | Cloud SQL |
+| Temporal VM `ge-dev-temporal` | Private, plus a public address for outbound | Port 7233 three ways: from `10.123.0.0/24`; from Google IAP, which also carries SSH (22) and the admin page (8080) and is what `mise run temporal:tunnel` uses; and from the tailnet, where the VM is `ge-temporal`. The frontend requires a client certificate on every path (`infra/temporal/README.md`). An explicit firewall rule denies every other inbound packet | Cloud SQL |
 | Zero VM `ge-dev-zero` | Private, plus a public address for outbound | Port 4848 from machines tagged `ge-dev-main`; SSH from IAP. The tunnel sends only `/sync/*` on to it | Cloud SQL |
 | Cloud SQL `ge-dev-pg` | Private `10.124.0.3`; a public address is also on | The app dials the private address with IAM login. The public address has no authorized network, so it answers only connections made through Google's connector with a valid identity; it stays on for developer laptops, and the Temporal VM's Cloud SQL Auth Proxy sits in a network the private range does not reach | Nothing |
 | Batch VMs | A temporary public address each, in the hosted deployment | Nothing: `ge-batch-deny-ingress` denies all inbound | Anything: `ge-batch-allow-egress`. In practice the gateway's runtime facade, model providers, package and image hosts, GCS and Artifact Registry |
@@ -91,6 +91,15 @@ ge-dev-temporal-allow-clients  IN   10.123.0.0/24    tcp:7233
 ge-dev-temporal-allow-iap      IN   35.235.240.0/20  tcp:22,7233,8080
 ge-dev-temporal-deny-ingress   IN   0.0.0.0/0        deny all
 ```
+
+## The tailnet
+
+The Temporal VM also runs Tailscale and joins the tailnet as `ge-temporal` (auth key in
+Secret Manager, `ge-dev-temporal-tailscale-authkey`). Tailscale connects outward, so it
+needs no inbound firewall rule and none of the rules above is for it. On the VM,
+`infra/temporal/tailnet.nft` drops everything arriving on the tailnet interface except
+port 7233: the admin page has no login, so it, SSH and the HTTP API stay on IAP. No other
+machine in this project runs Tailscale.
 
 Google drops any inbound packet that no rule allows, so `ge-dev-app`, which has no deny
 rule of its own, is as closed to the internet as the other two. Outbound is open on all
@@ -135,6 +144,7 @@ principal's notes repository under `plans/2026-11-11-package-cache-plan.md`.
 - The Cloudflare side of the tunnel (its routes and access policy) was not read; only
   the VM side was.
 - The `default` network's rules were listed but nothing was changed.
+- Who is on the tailnet and what its access rules allow was not read; only the VM's side was.
 - Which address the Temporal and Zero VMs' database connections use was not read from the
   machines. The private range is unreachable from `ge-dev-temporal`, so Temporal's proxy
   cannot be using it.
