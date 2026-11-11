@@ -443,12 +443,14 @@ def _finite_amount(value: object) -> Decimal | None:
 
 
 def _key_cap_note(cap: UsageBalance | None) -> str:
-    """A sentence naming an OpenRouter key's own cap, shown with the account credits."""
+    """A sentence naming the OpenRouter key's own cap, or the budget that blocks it
+    first, shown with the account credits."""
     if cap is None:
         return ""
+    what = "This key's budget" if cap.label == "budget left" else "This key's cap"
     if cap.amount == "0":
-        return "This key's cap was hit."
-    return f"This key's cap has {cap.amount} {cap.currency} left."
+        return f"{what} was hit."
+    return f"{what} has {cap.amount} {cap.currency} left."
 
 
 def parse_openai_costs(body: object) -> dict[str | None, Decimal] | None:

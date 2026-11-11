@@ -1883,6 +1883,7 @@ def _openrouter_handler(
     seen: list[str] = []
 
     def respond(request: httpx.Request) -> httpx.Response:
+        """Record the path; answer `/credits` or `/key` with its body and status."""
         seen.append(request.url.path)
         if request.url.path.endswith("/credits"):
             if credits_status != 200:
@@ -1951,6 +1952,32 @@ async def test_an_openrouter_key_cap_is_said_beside_the_account_balance() -> Non
     assert read.detail == "This key's cap has 5 USD left."
 
 
+async def test_an_openrouter_budget_is_not_called_the_keys_cap() -> None:
+    """An `effective_budget` beside the credits is the key's budget, not its cap."""
+    for remaining, said in (
+        (4, "This key's budget has 4 USD left."),
+        (-2, "This key's budget was hit."),
+    ):
+        budgeted = {
+            "data": {
+                **_OPENROUTER_KEY_BODY["data"],
+                "limit": 100,
+                "limit_remaining": 70,
+                "effective_budget": {"remaining_usd": remaining, "limit_usd": 50},
+            }
+        }
+        _seen, respond = _openrouter_handler(budgeted)
+        async with _client(respond) as http:
+            read = await read_usage(
+                CredentialProvider.OPENROUTER,
+                CredentialKind.API_KEY,
+                "sk-or-key",
+                http=http,
+            )
+        assert read.balance == UsageBalance("9.69", "USD", "credits left")
+        assert read.detail == said
+
+
 def _cost_bucket(day: int, results: list[tuple[str | None, float]]) -> dict:
     """One daily bucket of `/v1/organization/costs?group_by=api_key_id`."""
     return {
@@ -1987,6 +2014,7 @@ def _openai_admin_handler(
     seen: list[httpx.Request] = []
 
     def respond(request: httpx.Request) -> httpx.Response:
+        """Record the request; answer the costs, projects or api_keys route it names."""
         seen.append(request)
         path = request.url.path
         if path.endswith("/organization/costs"):
@@ -2106,6 +2134,7 @@ async def test_a_project_key_cannot_read_org_costs() -> None:
     """OpenAI refuses a non-admin key saved as admin, and the row says so."""
 
     def respond(request: httpx.Request) -> httpx.Response:
+        """OpenAI's refusal of a project key on an admin route."""
         return httpx.Response(401, json={"error": {"message": "Missing scopes"}})
 
     async with _client(respond) as http:
