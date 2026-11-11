@@ -886,3 +886,31 @@ def test_the_lenient_and_strict_collectors_name_the_same_bases(tmp_path):
     lenient |= set(dockerfile_bases((tmp_path / "environment/Dockerfile").read_text()))
     assert lenient == expected
     assert {"lib:9", "tools:3", "alpine:3.22"} <= lenient
+
+
+def test_a_stage_arg_follows_every_from_but_never_lands_in_a_heredoc():
+    """Each stage declares the argument; a heredoc line reading FROM is script text."""
+    from ge_core.harbor.image_sources import with_stage_arg
+
+    text = (
+        "# syntax=docker/dockerfile:1.7\n"
+        "FROM alpine:3 AS base\n"
+        "RUN <<EOF\nFROM inside a heredoc\nEOF\n"
+        "FROM \\\n  base\n"
+        "RUN mvn -B package\n"
+    )
+    assert with_stage_arg(text, "JAVA_TOOL_OPTIONS") == (
+        "# syntax=docker/dockerfile:1.7\n"
+        "FROM alpine:3 AS base\nARG JAVA_TOOL_OPTIONS\n"
+        "RUN <<EOF\nFROM inside a heredoc\nEOF\n"
+        "FROM \\\n  base\nARG JAVA_TOOL_OPTIONS\n"
+        "RUN mvn -B package\n"
+    )
+
+
+def test_a_recipe_setting_the_stage_arg_itself_is_left_alone():
+    """Its own JAVA_TOOL_OPTIONS wins; the builder passes nothing over it."""
+    from ge_core.harbor.image_sources import with_stage_arg
+
+    text = "FROM eclipse-temurin:21\nENV JAVA_TOOL_OPTIONS=-Xmx2g\n"
+    assert with_stage_arg(text, "JAVA_TOOL_OPTIONS") is None

@@ -180,12 +180,20 @@ def _platform_key(platform: str) -> tuple[str, ...]:
     return tuple(parts)
 
 
-def _dockerfile_instructions(text: str) -> Iterator[str]:
-    """Keep instruction continuations separate from literal heredoc bodies."""
+def _dockerfile_instructions(text: str, ends: list[int] | None = None) -> Iterator[str]:
+    """Keep instruction continuations separate from literal heredoc bodies; *ends*
+    gets each yielded instruction's last physical line (1-based)."""
     budget = _budget()
-    lines = (
-        line.rstrip("\r\n") for line in io.StringIO(text.lstrip("\ufeff"), newline=None)
-    )
+    consumed = 0
+
+    def physical() -> Iterator[str]:
+        """The text's lines, counted as the parser takes them."""
+        nonlocal consumed
+        for raw in io.StringIO(text.lstrip("\ufeff"), newline=None):
+            consumed += 1
+            yield raw.rstrip("\r\n")
+
+    lines = physical()
     escape = "\\"
     directives = True
     seen_directives: set[str] = set()
@@ -243,7 +251,26 @@ def _dockerfile_instructions(text: str) -> Iterator[str]:
                         break
                 else:
                     raise ImageSourceError("unterminated Dockerfile heredoc")
+        if ends is not None:
+            ends.append(consumed)
         yield line
+
+
+def with_stage_arg(text: str, name: str) -> str | None:
+    """*text* with `ARG name` declared after every FROM, so its RUN steps see that
+    build argument; None when the recipe names *name* itself."""
+    if name in text:
+        return None
+    ends: list[int] = []
+    after = {
+        ends[-1] for line in _dockerfile_instructions(text, ends) if _FROM.match(line)
+    }
+    out = []
+    for number, line in enumerate(io.StringIO(text.lstrip("\ufeff"), newline=None), 1):
+        out.append(line if line.endswith("\n") else line + "\n")
+        if number in after:
+            out.append(f"ARG {name}\n")
+    return "".join(out)
 
 
 def dockerfile_instructions(text: str) -> Iterator[str]:

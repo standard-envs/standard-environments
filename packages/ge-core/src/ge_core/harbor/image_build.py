@@ -16,7 +16,12 @@ from collections.abc import Callable
 from pathlib import Path
 from uuid import uuid4
 
-from ge_core.harbor.image_sources import ImageRecipe, ImageSourceError, ImageSources
+from ge_core.harbor.image_sources import (
+    ImageRecipe,
+    ImageSourceError,
+    ImageSources,
+    with_stage_arg,
+)
 from ge_core.harbor.local_image_staging import (
     ImagePlatformUnavailable,
     choose_platform,
@@ -45,6 +50,10 @@ from ge_core.harbor.source_network import (
 )
 from ge_core.models.sandbox_images import CENTRAL_REGISTRY_PLATFORM
 from ge_core.scrubber import scrub
+
+#: The variable every JVM reads its options from; Maven, Gradle and sbt take the build
+#: proxy from it, since the JVM ignores HTTP(S)_PROXY.
+JVM_PROXY_ARG = "JAVA_TOOL_OPTIONS"
 
 _LOG = logging.getLogger(__name__)
 
@@ -395,6 +404,20 @@ class TaskImageBuilder:
         _LOG.warning(emulation_notice(recipe.key, platform, host))
         return platform
 
+    def jvm_proxied(self, recipe: ImageRecipe) -> tuple[Path, list[str]]:
+        """The recipe to build and its JVM proxy argument: a copy declaring
+        `JAVA_TOOL_OPTIONS` in each stage, unless it is offline or sets that itself."""
+        options = None if self.offline_runs else self.network.jvm_proxy_options()
+        text = recipe.dockerfile.read_text(encoding="utf-8") if options else ""
+        if not options or (copy := with_stage_arg(text, JVM_PROXY_ARG)) is None:
+            return recipe.dockerfile, []
+        path = self.root / f"{recipe.key.replace('/', '-')}.Dockerfile"
+        path.write_text(copy, encoding="utf-8")
+        ignore = recipe.dockerfile.with_name(f"{recipe.dockerfile.name}.dockerignore")
+        if ignore.is_file():
+            shutil.copyfile(ignore, path.with_name(f"{path.name}.dockerignore"))
+        return path, ["--build-arg", f"{JVM_PROXY_ARG}={options}"]
+
     async def build_recipe(self, recipe: ImageRecipe, timeout: float) -> None:
         tag = f"{self.name}:{recipe.key.replace('/', '-')}"
         layout = self.root / recipe.key.replace("/", "-")
@@ -402,6 +425,7 @@ class TaskImageBuilder:
         self.save()
         started = time.monotonic()
         self.record(recipe=recipe.key, status="building", image=tag)
+        dockerfile, jvm_args = self.jvm_proxied(recipe)
         args = [
             "buildx",
             "build",
@@ -410,7 +434,7 @@ class TaskImageBuilder:
             "--progress",
             "plain",
             "--file",
-            str(recipe.dockerfile),
+            str(dockerfile),
             "--tag",
             tag,
             "--output",
@@ -464,7 +488,7 @@ class TaskImageBuilder:
         if self.offline_runs:
             args.extend(["--network", "none"])
         else:
-            args.extend(self.network.build_args())
+            args.extend([*self.network.build_args(), *jvm_args])
         args.append(str(recipe.context))
         try:
             await self.command(*args, timeout=timeout)

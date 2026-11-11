@@ -114,7 +114,10 @@ only the daemon's port (the task's hosts plus approved registries) and FORWARD o
 the `RUN` port (the task's hosts); BuildKit then runs `RUN` workers on its bridge
 network (`--oci-worker-net=bridge`), so their traffic crosses FORWARD rather than
 sharing the daemon's OUTPUT path. Proxy variables make supported downloads work; removing or
-replacing those variables does not grant a direct route. For `none`, the builder
+replacing those variables does not grant a direct route. The JVM ignores them, so each recipe is
+built from a copy that declares `ARG JAVA_TOOL_OPTIONS` after every `FROM` (heredoc text skipped)
+and the build passes the `RUN` proxy as `-Dhttp(s).proxyHost`/`-Dhttp(s).proxyPort` in it; a
+recipe naming `JAVA_TOOL_OPTIONS` itself is built as written (`TaskImageBuilder.jvm_proxied`). For `none`, the builder
 also supplies `--network none` to every recipe and image-only import and withholds
 the daemon proxy from `RUN`. The pinned base fetch remains online while task
 commands have no external routes. No client grants host-network or insecure

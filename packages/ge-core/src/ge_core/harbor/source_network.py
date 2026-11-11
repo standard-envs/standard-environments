@@ -9,6 +9,7 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
+from urllib.parse import urlsplit
 
 from ge_core.gcp_batch.egress import sidecar_local_name
 from ge_core.harbor.host_companions import with_companions, with_platform_hosts
@@ -342,6 +343,18 @@ class BuildNetwork:
             name: url or self.proxy_url or ""
             for name in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy")
         } | {"NO_PROXY": "", "no_proxy": "", "ALL_PROXY": "", "all_proxy": ""}
+
+    def jvm_proxy_options(self) -> str | None:
+        """`JAVA_TOOL_OPTIONS` naming the RUN steps' proxy: the JVM ignores
+        HTTP(S)_PROXY, so Maven, Gradle and sbt reach nothing without these."""
+        url = urlsplit(self.run_proxy_url or self.proxy_url or "")
+        if not (url.hostname and url.port):
+            return None
+        return " ".join(
+            f"-D{scheme}.proxy{key}={value}"
+            for scheme in ("http", "https")
+            for key, value in (("Host", url.hostname), ("Port", url.port))
+        )
 
     def build_args(self) -> list[str]:
         """RUN steps' proxy variables, naming their own port when they have one."""

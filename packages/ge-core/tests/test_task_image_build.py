@@ -819,6 +819,44 @@ async def test_offline_runs_keep_approved_registry_fetches_separate(
                 for value in call
             )
             assert "--allow" not in call
+            assert not any(v.startswith("JAVA_TOOL_OPTIONS=") for v in call)
+    finally:
+        await builder.close()
+
+
+async def test_run_steps_get_the_build_proxy_as_jvm_options(tmp_path, monkeypatch):
+    """swe-gen-java on SE: Maven ignores HTTP(S)_PROXY, so each stage declares
+    JAVA_TOOL_OPTIONS and the build passes the RUN proxy in it."""
+    sources = inspect_image_sources(source_task(tmp_path / "task"))
+    builder = TaskImageBuilder(sources, "tests", tmp_path / "events.jsonl")
+    calls, recipes = [], []
+
+    async def command(*args, **kwargs):
+        """Capture each build and the recipe copy it names."""
+        calls.append(args)
+        if args[:2] == ("buildx", "build"):
+            recipes.append(Path(args[args.index("--file") + 1]).read_text())
+            output = next(value for value in args if value.startswith("type=oci,dest="))
+            layout = Path(output.split("dest=", 1)[1].split(",", 1)[0])
+            layout.mkdir()
+            (layout / "index.json").write_text(
+                json.dumps({"manifests": [{"digest": "sha256:" + "a" * 64}]})
+            )
+        return network_command_result(args)
+
+    monkeypatch.setattr(builder, "command", command)
+    try:
+        await builder.build(10)
+        builds = [call for call in calls if call[:2] == ("buildx", "build")]
+        assert len(builds) == 2
+        proxy = builder.network.run_proxy_url.removeprefix("http://")
+        host, port = proxy.split(":")
+        for call, recipe in zip(builds, recipes, strict=True):
+            assert (
+                f"JAVA_TOOL_OPTIONS=-Dhttp.proxyHost={host} -Dhttp.proxyPort={port} "
+                f"-Dhttps.proxyHost={host} -Dhttps.proxyPort={port}"
+            ) in call
+            assert recipe.count("ARG JAVA_TOOL_OPTIONS\n") == recipe.count("FROM ")
     finally:
         await builder.close()
 
