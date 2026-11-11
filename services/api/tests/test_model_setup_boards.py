@@ -334,6 +334,80 @@ async def test_a_follow_sends_the_board_to_a_rebuild_when_coverage_is_unknown_or
     assert await _follow_one_more(session, benchmark, run, tasks[1], "model-a", board)
 
 
+async def _standard_board(session):
+    """A scored Standard benchmark with its stored board id."""
+    benchmark, tasks, run = await _scored(session)
+    await drain_score_queue(session)
+    board = await session.scalar(
+        sa.select(AnalyzeGroupStats.board_id).where(
+            AnalyzeGroupStats.benchmark_id == benchmark.benchmark_id
+        )
+    )
+    return benchmark, tasks, run, board
+
+
+async def test_a_follow_that_prunes_a_row_sends_the_board_to_a_rebuild(session, users):
+    """A Standard row that lost every sample leaves the board, and the tasks and runs
+    it covered go with it, so the rows a follow did not rebuild need a full build."""
+    from ge_api.db.tables import ScoreRefreshQueue, Trial, TrialReward
+
+    benchmark, tasks, _, board = await _standard_board(session)
+    trials = sa.select(Trial.trial_id).where(Trial.model_name == "model-a")
+    digests = set(
+        await session.scalars(
+            sa.select(Trial.evaluation_config_digest).where(
+                Trial.model_name == "model-a"
+            )
+        )
+    )
+    await session.execute(
+        sa.delete(TrialReward).where(TrialReward.trial_id.in_(trials))
+    )
+    for task in tasks:
+        session.add(ScoreRefreshQueue(task_org=task.org, task_name=task.name))
+    await drain_score_queue(session, rebuild=False)
+    # A queued row left behind is projected at the follow's first commit, and marks.
+    await session.execute(sa.delete(ScoreRefreshQueue))
+    marks = await analyze_parts.marks_of(session, [board])
+    await follow_owner(
+        worker_sessions(session),
+        "benchmark",
+        benchmark.benchmark_id,
+        [(task.org, task.name, sorted(digests)) for task in tasks],
+    )
+    assert await analyze_parts.marks_of(session, [board]) != marks
+
+
+async def test_a_follow_marks_no_board_a_rebuild_stored_after_its_read(
+    session, users, monkeypatch
+):
+    """A rebuild that lands during a follow's writes stored every row, coverage
+    included, so the follow asks for no second one."""
+    from ge_api.services import analyze_stats
+
+    benchmark, tasks, run, board = await _standard_board(session)
+    await session.execute(
+        sa.update(AnalyzeBoardConfig)
+        .where(AnalyzeBoardConfig.board_id == board)
+        .values(sampled_tasks=None, sampled_versions=None, sampled_runs=None)
+    )
+    prune = analyze_stats.prune_inputs
+
+    async def rebuilt_meanwhile(inner, *args, **kwargs):
+        """Prune, then stamp the board as a rebuild committing right after would."""
+        await prune(inner, *args, **kwargs)
+        await inner.execute(
+            sa.update(AnalyzeGroupStats)
+            .where(AnalyzeGroupStats.board_id == board)
+            .values(computed_at=sa.func.clock_timestamp())
+        )
+
+    monkeypatch.setattr(analyze_stats, "prune_inputs", rebuilt_meanwhile)
+    assert not await _follow_one_more(
+        session, benchmark, run, tasks[1], "model-a", board
+    )
+
+
 async def test_a_dataset_groups_errors_stay_inside_its_version_window(session, users):
     """A dataset names every version of a task by the one it pins, so a v1-only group
     takes no error that ran on v2, though its v1 sample carries the same task id."""

@@ -841,8 +841,10 @@ narrowed build adds what the rows it did not rebuild cover, read from those stor
 (`_unrebuilt`); without it a follow dropped every error that counted through another row's sample
 until the next rebuild. The other direction needs the full build: when a stored row has no
 coverage stored yet (stored before 2026-11-10), or the followed row's own coverage moved (its first
-complete round in a new run, or a new task version), rows the follow did not rebuild may gain or
-lose errors, so the follow marks the board (`data`) and asks for its rebuild. The rows may
+complete round in a new run, or a new task version), or a Standard row that lost every sample is
+pruned with the coverage it held, rows the follow did not rebuild may gain or lose errors, so the
+follow marks the board (`data`) and asks for its rebuild, unless a rebuild stored the board since
+the follow read it. The rows may
 lag the scores, and a lost signal or failed pass is healed by the board's next rebuild; a
 new configuration is found by the same narrowed build, so nothing marks the board for it.
 

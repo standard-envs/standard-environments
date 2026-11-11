@@ -580,6 +580,9 @@ async def _unrebuilt(
     follow = FOLLOW.get()
     if follow is None or board is None:
         return []
+    # Review finding (PR 1743, stored keys are short `c…` keys and never match) does
+    # not hold: `board_inputs` stores `row_ids[key]`, the full `_row_id`, and
+    # `test_board_cells` reads rows back as `group:<hex>`.
     rebuilt = {_row_id(row) for row in rows if row.evidence}
     stored = await session.scalars(
         sa.select(AnalyzeBoardConfig).where(AnalyzeBoardConfig.board_id == board)
@@ -2063,14 +2066,13 @@ async def _store_followed(
             covered = {key: tuple(found) for key, _, *found in rows}
             # Other rows' errors count on what a row covers and a follow rebuilds none
             # of them: a row with no coverage stored, or one that moved, needs a build.
-            stale = any(None in found for found in covered.values())
-            await prune_inputs(
-                session,
-                board,
-                {c.key for c in inputs.configs},
-                whole=False,
-                follow=follow,
+            named = {c.key for c in inputs.configs}
+            stale = any(None in found for found in covered.values()) or any(
+                # A Standard row that lost every sample is pruned, coverage and all.
+                key not in named and follow.digests & digests and any(covered[key])
+                for key, digests in stored.items()
             )
+            await prune_inputs(session, board, named, whole=False, follow=follow)
         for config in inputs.configs:
             # A row the narrowing left without samples (a model board lists every saved
             # group) was not rebuilt; storing it would delete its trials and cells.
@@ -2098,7 +2100,11 @@ async def _store_followed(
                 )
         if stale:
             async with sessions() as session, session.begin():
-                await mark_boards(session, [board], DATA)
+                # A rebuild that landed since the read already stored every row.
+                stale = await _as_read(session, table, board, seen)
+                if stale:
+                    await mark_boards(session, [board], DATA)
+        if stale:
             async with sessions() as session:
                 await start_marked(session, [board])
 
