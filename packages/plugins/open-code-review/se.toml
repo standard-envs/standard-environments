@@ -10,5 +10,6 @@ command = ["python3", "packages/plugins/open-code-review/regenerate.py"]
 output = "packages/plugins/open-code-review/evals/tasks"
 
 [pipeline]
-# Moves whenever the generator commit (source.toml) or the cases (cases.toml) move.
+# Moves whenever the generator commit (source.toml), the cases (cases.toml) or what the generator
+# reads from a case's team task (snapshot, image, known issues, grader, intent) moves.
 digest_command = ["python3", "packages/plugins/open-code-review/regenerate.py", "--digest"]

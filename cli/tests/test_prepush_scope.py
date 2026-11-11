@@ -1750,6 +1750,16 @@ def test_an_open_code_review_eval_task_file_is_owned_by_its_tasks_test() -> None
     assert path not in unknown
 
 
+def test_a_team_task_change_selects_the_open_code_review_tasks_test() -> None:
+    """The Open Code Review tasks copy each team task's grader, snapshot and known
+    issues, so a team task that changes must run the test that compares the copies."""
+    path = "packages/plugins/code-review/evals/" + (
+        "team-tasks/ge-d04/steps/validator/tests/rubric/recall/judge.toml"
+    )
+    roots, _, _ = gate.touched_surfaces([path])
+    assert "packages/plugins/open-code-review/tests/test_tasks.py" in roots
+
+
 def test_another_plugin_manifest_does_not_select_the_run_analysis_tests() -> None:
     """The ge-core plugin tests load only run-analysis; task-qa's manifest skips."""
     roots, _, _ = gate.touched_surfaces(["packages/plugins/task-qa/plugin.toml"])
