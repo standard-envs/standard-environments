@@ -166,6 +166,7 @@ def test_smoke_gateway_names_no_model_of_its_own(tmp_path: Path, monkeypatch) ->
     task.mkdir()
 
     async def smoke(**kwargs):
+        """Fail if the runner is called without an explicit model."""
         raise AssertionError(f"smoke ran with {kwargs['gateway_model']}")
 
     monkeypatch.setattr("ge_cli.main.run_gateway_smoke", smoke)

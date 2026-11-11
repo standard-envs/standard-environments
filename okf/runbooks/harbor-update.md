@@ -193,11 +193,24 @@ move adds three steps before this repo's pin pull request opens.
      --record-dir <jobs folder> --record-tag <tag>
    ```
 
+   computer-1 drives a desktop, which this task's image does not have; its trial
+   uses `cli/example/demo-computer`. It was not run at the 0.25.0 move.
+
    `proven` means the trial ended with no exception. Read the reward and the token
    counts in the recorded `result.json`: a harness whose model call failed can still
-   print `proven`. Run a failing harness on the baseline worktree before blaming the
-   update; `GE_RUNNER__HARBOR_BIN` picks that worktree's Harbor and `GE_DATA_DIR`
-   keeps its proofs out of the main ledger.
+   print `proven`. Run a failing harness on the old pin before blaming the update.
+   The old-pin trial uses the baseline worktree's own `se` and Harbor, so one release
+   chooses the model name, runs the trial and checks the result. Run it from the root
+   checkout, which holds `.env`, with its proofs kept out of the main ledger:
+
+   ```bash
+   B=<root>/.worktrees/harbor-<old version>-baseline
+   GE_DATA_DIR=$HOME/.cache/ge-baseline-data \
+   GE_RUNNER__HARBOR_BIN=$B/.venv/bin/harbor \
+     mise exec -- $B/.venv/bin/se registry smoke-gateway --harness <name> \
+     --task <root>/cli/example/gateway-smoke-hello \
+     --model <the same model> --record-dir <jobs folder> --record-tag <tag>
+   ```
 
 A route that passes on the old pin and fails on the new one is fixed in the fork, so
 the model names runs record do not change, and the pin moves to that commit. The pull
