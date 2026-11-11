@@ -46,10 +46,22 @@ def wake_due(request: ReconcileInput, last: datetime, now: datetime) -> bool:
     )
 
 
+#: Background watchers of started rows; held so the event loop cannot drop them.
+_WATCHING: set[asyncio.Task[None]] = set()
+
+
+async def _watch_row(handle: workflow.ChildWorkflowHandle, row: ReconcileRow) -> None:
+    """Read a started row's result so its failure is handled here, not left unread."""
+    try:
+        await handle
+    except Exception as error:
+        workflow.logger.warning("housekeeping row %s failed: %s", row.method, error)
+
+
 async def _start_row(request: ReconcileInput, row: ReconcileRow) -> int:
     """Start *row* as a child that outlives the loop; 0 if it is still running."""
     try:
-        await workflow.start_child_workflow(
+        handle = await workflow.start_child_workflow(
             "HousekeepingWorkflow",
             HousekeepingInput(row.method, request.heartbeat_seconds),
             id=f"housekeeping-{row.row_id}.{request.deployment}",
@@ -57,6 +69,9 @@ async def _start_row(request: ReconcileInput, row: ReconcileRow) -> int:
         )
     except WorkflowAlreadyStartedError:
         return 0
+    watcher = asyncio.create_task(_watch_row(handle, row))
+    _WATCHING.add(watcher)
+    watcher.add_done_callback(_WATCHING.discard)
     return 1
 
 

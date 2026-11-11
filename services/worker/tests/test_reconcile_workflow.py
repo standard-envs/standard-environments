@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 import shutil
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
@@ -14,6 +15,7 @@ from uuid import uuid4
 import pytest
 from temporalio import workflow
 from temporalio.client import WorkflowExecutionStatus, WorkflowHistory
+from temporalio.exceptions import ApplicationError
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Replayer, UnsandboxedWorkflowRunner, Worker
 
@@ -41,10 +43,15 @@ class _FakeHousekeeping:
 
     @workflow.run
     async def run(self, request: HousekeepingInput) -> None:
-        """Record the method; a `slow` sweep stays running until the test ends."""
+        """Record the method; `slow` stays running until the test ends, and `fail`
+        fails the way a 504 deadline does."""
         STARTED.append(request.method)
         if request.method == "slow":
             await workflow.wait_condition(lambda: False)
+        if request.method == "fail":
+            raise ApplicationError(
+                "504 DeadlineExceeded", type="DeadlineExceeded", non_retryable=True
+            )
 
 
 #: What the fake dispatcher saw: one "start" per run, one "wake" per signal.
@@ -271,6 +278,21 @@ async def test_a_stalled_sweep_does_not_hold_back_the_dispatcher_signal(
         await _events(4)
     assert STARTED.count("slow") == 1
     assert DISPATCHER_EVENTS.count("wake") >= 3
+
+
+async def test_a_failed_row_is_read_and_logged_and_the_loop_keeps_ticking(
+    temporal, caplog
+) -> None:
+    """A failing housekeeping child is read and logged as a WARNING, never left as an
+    unretrieved ERROR, and the loop keeps starting rows."""
+    caplog.set_level(logging.WARNING)
+    async with _running(temporal, _input(("fail", 1), ("fast", 1))):
+        await asyncio.sleep(4.5)
+    assert STARTED.count("fail") >= 2
+    assert STARTED.count("fast") >= 3
+    warned = [r.getMessage() for r in caplog.records if "failed" in r.getMessage()]
+    assert any("housekeeping row fail failed" in m for m in warned)
+    assert [r for r in caplog.records if r.levelno >= logging.ERROR] == []
 
 
 async def test_a_run_continues_as_new_without_losing_a_tick(temporal) -> None:
