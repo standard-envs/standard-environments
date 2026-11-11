@@ -70,6 +70,7 @@ import {
 import {
   carryLaunchOptions,
   offersCompaction,
+  pickedCatalogModel,
   withCompaction,
 } from "@/lib/launch-options";
 import { KIND_LABEL, providerLabel } from "@/lib/credential-catalog";
@@ -1304,10 +1305,11 @@ export function AgentSelector({
             .some((model) => model.providerModelId === gatewayModel) ||
             agent.modelCatalog.choices.includes(gatewayModel ?? "") ||
             Boolean(agent.gatewayModels?.choices.includes(gatewayModel ?? ""));
-          const selectedModel = target.gatewayCatalogModel ??
-            [...(models ?? []), ...(gatewayModels ?? [])].find(
-              (model) => model.providerModelId === target.providerModelId,
-            ) ?? liveModels[target.providerModelId ?? ""];
+          const selectedModel = pickedCatalogModel(
+            agent,
+            target,
+            agentUsesGatewayRoute(agent, target.providerModelId, target.gateway, target.credentialId),
+          ) ?? liveModels[target.providerModelId ?? ""];
           const selfHostedTarget = agentOffersSelfHostedModel(
             agent,
             target.providerModelId,

@@ -103,6 +103,13 @@ DEPLOYMENT_SWITCHES: tuple[DeploymentSwitch, ...] = (
         prod_value="true",
     ),
     DeploymentSwitch(
+        "core",
+        "gcpbatch.external_ip",
+        "a temporary public address per GCP Batch VM, so its traffic skips Cloud NAT",
+        _R,
+        prod_value="true",
+    ),
+    DeploymentSwitch(
         "api",
         "image_liveness_check",
         "the submit-time image liveness probe",
@@ -186,6 +193,14 @@ DEPLOYMENT_SWITCHES: tuple[DeploymentSwitch, ...] = (
         SwitchIntent.PROD_ONLY,
         reason="a laptop pulling production's subscription would take its "
         "messages; unset, an open stream updates only on job events",
+    ),
+    DeploymentSwitch(
+        "worker",
+        "gateway_calls_subscription",
+        "indexing gateway call records from the call-records bucket's object writes",
+        SwitchIntent.PROD_ONLY,
+        reason="a laptop pulling production's subscription would take its "
+        "messages; unset, records stay in GCS unindexed",
     ),
     DeploymentSwitch(
         "worker",

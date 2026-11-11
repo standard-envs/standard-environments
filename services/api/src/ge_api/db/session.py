@@ -311,7 +311,10 @@ def get_engine(settings: ApiSettings | None = None) -> AsyncEngine:
         extra: dict[str, Any] = {}
         if resolved.cloud_sql_instance:
             _cloud_sql = CloudSqlCreator(
-                resolved.cloud_sql_instance, url, resolved.cloud_sql_impersonate
+                resolved.cloud_sql_instance,
+                url,
+                resolved.cloud_sql_impersonate,
+                resolved.cloud_sql_ip_type,
             )
             extra["async_creator"] = _cloud_sql
         _engine = create_async_engine(

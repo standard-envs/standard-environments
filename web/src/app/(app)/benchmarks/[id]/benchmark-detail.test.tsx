@@ -19,6 +19,8 @@ const routerReplace = vi.hoisted(() => vi.fn());
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: routerPush, replace: routerReplace }),
+  useSearchParams: () => new URLSearchParams(window.location.search),
+  usePathname: () => window.location.pathname,
 }));
 
 /* Stubs the real launcher with one that renders its exact props, so ticket
@@ -2047,13 +2049,11 @@ describe("BenchmarkDetail runs tab", () => {
       `/benchmarks/${APEX_AGENTS_ID}?domain=finance&view=runs&group=receipt-group`,
     );
 
+    routerReplace.mockClear();
     renderDetail(APEX_AGENTS_ID, "finance", "runs");
     await userEvent.click(await screen.findByRole("tab", { name: "Tasks" }));
 
-    expect(routerReplace).toHaveBeenLastCalledWith(
-      `/benchmarks/${APEX_AGENTS_ID}?domain=finance`,
-      { scroll: false },
-    );
+    expect(`${window.location.pathname}${window.location.search}`).toBe(`/benchmarks/${APEX_AGENTS_ID}?domain=finance`);
 
     window.history.replaceState(
       {},
@@ -2061,10 +2061,8 @@ describe("BenchmarkDetail runs tab", () => {
       `/benchmarks/${APEX_AGENTS_ID}?domain=finance`,
     );
     await userEvent.click(screen.getByRole("tab", { name: "Runs" }));
-    expect(routerReplace).toHaveBeenLastCalledWith(
-      `/benchmarks/${APEX_AGENTS_ID}?domain=finance&view=runs`,
-      { scroll: false },
-    );
+    expect(`${window.location.pathname}${window.location.search}`).toBe(`/benchmarks/${APEX_AGENTS_ID}?domain=finance&view=runs`);
+    expect(routerReplace).not.toHaveBeenCalled();
   });
 
   it("keeps Runs as history without prospective launch controls", async () => {

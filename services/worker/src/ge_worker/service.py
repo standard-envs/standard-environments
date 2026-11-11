@@ -281,6 +281,7 @@ from ge_core.ports.runner import (
 from ge_core.ports.secrets import EnumerableSecretStore, SecretNotFound
 from ge_core.ports.storage import ObjectStorage
 from ge_core.retry_policy import (
+    ATTEMPT_PHASE_STAGE,
     agent_failure_is_retryable,
     grading_failure_is_retryable,
     retryable_per_policy,
@@ -393,6 +394,35 @@ _DOCKER_DAEMON_FAILURE = (
 )
 
 
+#: Wake requests in flight by address: held so the loop keeps them, and so a job's agent
+#: and judge routes send one between them.
+_GATEWAY_WAKES: dict[str, asyncio.Task[None]] = {}
+
+
+async def _wake_gateway(
+    base_url: str, transport: httpx.AsyncBaseTransport | None = None
+) -> None:
+    """Send the lane's gateway one request so a service scaled to zero starts while the
+    VM boots; best-effort, since the agent's own first call waits out a cold start."""
+    try:
+        async with httpx.AsyncClient(timeout=60.0, transport=transport) as client:
+            # Any path the service itself answers: Cloud Run's front takes `/healthz`
+            # on a run.app address and starts no instance (measured 2026-11-10).
+            await client.get(f"{base_url.rstrip('/')}/")
+    except httpx.HTTPError as exc:
+        logger.info("gateway wake-up did not answer: %s", type(exc).__name__)
+
+
+def wake_gateway_at_launch(base_url: str) -> None:
+    """Start one wake-up request for *base_url* without holding the launch; a second
+    ask while one is in flight sends nothing."""
+    if base_url in _GATEWAY_WAKES:
+        return
+    task = asyncio.get_running_loop().create_task(_wake_gateway(base_url))
+    _GATEWAY_WAKES[base_url] = task
+    task.add_done_callback(lambda _done: _GATEWAY_WAKES.pop(base_url, None))
+
+
 def _reject_untrusted_artifact(_value: str) -> str:
     raise ValueError("exact terminal scrubber is unavailable")
 
@@ -432,10 +462,6 @@ def _terminal_handle_from_row(job: JobSubmission, handle: RunHandle) -> RunHandl
             "retained_output_ref": job.retained_output_ref,
         }
     )
-
-
-#: Attempt phases (166) in the job's failure-stage vocabulary.
-_ATTEMPT_PHASE_STAGE = {"agent": "agent", "verifier": "grader"}
 
 
 def _trial_agent_execution_failed(trial: Trial) -> bool:
@@ -920,7 +946,9 @@ class JobService:
         if current_gateway:
             lane_url = meter.runtime_base_url_for(job.environment)
             if lane_url:
-                return replace(runtime, base_url=validated_runtime_base_url(lane_url))
+                lane_url = validated_runtime_base_url(lane_url)
+                wake_gateway_at_launch(lane_url)
+                return replace(runtime, base_url=lane_url)
         elif job.environment != RunnerEnvironment.DOCKER.value:
             unreachable = meter.unreachable_gateway_host(runtime.base_url)
             if unreachable is not None:
@@ -4450,7 +4478,7 @@ class JobService:
             update={
                 "status": RunStatus.FAILED,
                 "error": first.get("message") or first.get("code"),
-                "failure_stage": _ATTEMPT_PHASE_STAGE.get(
+                "failure_stage": ATTEMPT_PHASE_STAGE.get(
                     str(first.get("phase")), "agent"
                 ),
                 "failure_reason": str(first.get("code") or "attempt_failed"),

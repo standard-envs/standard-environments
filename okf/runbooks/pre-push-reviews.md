@@ -189,6 +189,11 @@ imports it. The full import walk answers only that yes-or-no question, since fro
 hub file it reaches 600 tests. Support-file launches count only when a runnable test
 reaches that helper. Generic guards do not supply that link. A missing link stops the
 push before checks start; add an affected test that imports or reads the source.
+A generic guard that scans many files runs for the input patterns listed beside it in
+`SHARED_GUARD_INPUTS` (`scripts/run_touched_tests.py`). Since 2026-11-10 that includes
+`cli/tests/test_gateway_runtime_pin.py`, which runs for a change to the gateway facade's
+source, a workspace package's `src` or `pyproject.toml`, `images/gateway-runtime/` or
+`uv.lock`, and fails when the pinned facade image was built from different source.
 A file under an `OWNED_TREES` row is owned by that row's test: the run-analysis eval
 tasks by the test that rebuilds and compares them, migrations by
 `services/api/tests/test_migrations.py`. Any other Python file a plugin's tests cannot
@@ -214,16 +219,19 @@ list and tuple extensions are included, while sequence elements and `-p` argumen
 remain individual names. A runnable test declared as a plugin selects its literal
 consumers in the same test root. Zero changes run its npm lockfile install with lifecycle scripts disabled, type check
 and serial tests. The tests use a disposable migrated local `ge_test` database under
-the shared suite lock; the helper must come from the pushed checkout.
+the shared suite lock; the helper must come from the pushed checkout. Motion changes install
+web's packages (its imports resolve from web), then its own lockfile, then run its type check;
+a web change does not run motion's check.
 An unknown renamed-away Python source can
 use its present destination's confirmed reader, but generic fallbacks, copies,
 true deletions, test/document destinations and unlinked replacements supply no
 such proof. Exact Git path spellings preserve case-only renames on case-insensitive
 filesystems while retaining old-name import readers.
 
-Push with `--no-verify` only when another session holds the gate lock, a test outside
-the change is red, or Git rule 10 exempts the change (docs, rules files, prompt text),
-and name which in the PR body. Necessary language checks such as `tsc` may still
+Push with `--no-verify` only when another session holds the gate lock or Git rule 10
+exempts the change (docs, rules files, prompt text), and name which in the PR body.
+A red test is never a reason to bypass, even one unrelated to the change: fix it, run
+the hook again, then push. Necessary language checks such as `tsc` may still
 require project context; state that scope separately from test selection. The hook
 runs its selection through its own `scripts/lanes/bounded_suite.py` on the gate budget,
 never `-n auto`: five-file chunks of one pytest process per lane, each lane within 1 GB

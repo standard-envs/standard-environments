@@ -18,6 +18,7 @@ export function proxy(request: NextRequest, event: NextFetchEvent) {
 // api/blog/, the public site's Worker, which presents its own token or none.
 export const config = {
   // api/workos/webhook and api/slack/interactions are WorkOS and Slack calling with a
-  // signature and no session; the API checks each signature.
-  matcher: ["/((?!_next/static|_next/image|favicon.ico|icon$|opengraph-image$|api/zero/authorize$|api/blog/|api/workos/webhook$|api/slack/interactions$|api/ge/(?:harnesses/versions|bundles|docs/images|skill-overlays|rounds/[^/]+/analyses|analyses|skill2env/sources/upload|uploads/[^/]+/files/\\d+)$).*)"],
+  // signature and no session; the API checks each signature. LiteLLM's hook calls
+  // api/internal/gateway/saved-keys with its token and no session; the API checks it.
+  matcher: ["/((?!_next/static|_next/image|favicon.ico|icon$|opengraph-image$|api/zero/authorize$|api/blog/|api/workos/webhook$|api/slack/interactions$|api/internal/gateway/saved-keys$|api/ge/(?:harnesses/versions|bundles|docs/images|docs/videos|skill-overlays|rounds/[^/]+/analyses|analyses|skill2env/sources/upload|uploads/[^/]+/files/\\d+)$).*)"],
 };

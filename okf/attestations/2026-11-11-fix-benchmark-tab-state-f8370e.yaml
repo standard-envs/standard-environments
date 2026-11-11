@@ -1,0 +1,67 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/fix-benchmark-tab-state"
+  at: "2026-11-11T16:59:11Z"
+  kind: reread
+  status: pass
+  method: "Read the launcher-and-Runs-view paragraph (useUrlView, BenchmarkRuns keyed by group) and the added 2026-11-11 sentences against custom-benchmark-detail.tsx (ViewTab strip, rechecking/kept detail, hidden wrappers), components/view-tab.tsx, lib/url-view.ts and lib/launch-draft.ts; the new detail tests fail on the previous code and pass. The rest of the note was not re-read."
+  details: "View tabs are links that switch in place with no router navigation; an access re-check shows Checking access and keeps Tasks, Prompts and Task QA mounted but hidden; the benchmark launcher keeps its picks in session storage."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/fix-benchmark-tab-state"
+  at: "2026-11-11T16:59:12Z"
+  kind: reread
+  status: pass
+  method: "Read the Analyze URL-state paragraph against replaceUrl, useUrlView and useUrlParam in lib/url-view.ts and the pick, openRecommendations and dropPicks writers in benchmark-analyze.tsx plus refine in analyze-issues.tsx; url-view.test.tsx fails on the previous code. The rest of the note was not re-read."
+  details: "No URL write on a benchmark page is a router navigation; Analyze's writers use replaceUrl and the page follows view, group and issue from the URL."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/fix-benchmark-tab-state"
+  at: "2026-11-11T16:59:13Z"
+  kind: reread
+  status: pass
+  method: "Read the web-launcher paragraph (siblingRunGroups, idempotency key in localStorage) against benchmark-run-launcher.tsx and the added sentence against lib/launch-draft.ts and the launcher's draft seeding and judge restore; the kept-picks launcher test fails on the previous code. The rest of the note was not re-read."
+  details: "A launch that joins no campaign keeps its picks in sessionStorage per viewer, benchmark and launcher; a join stores nothing."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix-benchmark-tab-state"
+  at: "2026-11-11T16:59:15Z"
+  kind: reread
+  status: pass
+  method: "Read the Tasks-view launcher paragraph against benchmarks/[id]/benchmark-detail.tsx (launcher kept mounted under Runs, ViewTab strip, useUrlParam group) and lib/launch-draft.ts. The rest of the note was not re-read."
+  details: "A reload in the same browser tab reopens the launcher's picks."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/fix-benchmark-tab-state"
+  at: "2026-11-11T16:59:16Z"
+  kind: reread
+  status: pass
+  method: "Read the Refine handoff paragraph against analyze-issues.tsx refine (replaceUrl) and custom-benchmark-detail.tsx (useUrlParam issue, onIssueLeft via replaceUrl), and the comparison-launcher paragraph against benchmark-run-launcher.tsx, whose launch checks this change does not touch. The rest of the note was not re-read."
+  details: "Refine opens Task QA in place with a URL rewrite the page follows."
+- note: "okf/architectures/docs-rendering.md"
+  by: "claude/fix-benchmark-tab-state"
+  at: "2026-11-11T16:59:17Z"
+  kind: reread
+  status: pass
+  method: "Read the pending-navigation paragraph against the subscribeRouterTransitions effect in docs-context.tsx; the change there only rewords a review-note comment, dropping its useUrlView example. The rest of the note was not re-read."
+  details: "No text change: same-location navigations are still not held."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-benchmark-tab-state"
+  at: "2026-11-11T16:59:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because custom-benchmarks.md or ge-analyze-implementation.md changed. Searched both for ?view=, url-view, useUrlView, replaceUrl, router.replace and launch-draft: no matches; analyze-board's one launcher mention is the analysis launcher. Neither note was read otherwise."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/fix-benchmark-tab-state"
+  at: "2026-11-11T16:59:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because custom-benchmarks.md or ge-analyze-implementation.md changed. Searched both for ?view=, url-view, useUrlView, replaceUrl, router.replace and launch-draft: no matches; analyze-board's one launcher mention is the analysis launcher. Neither note was read otherwise."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/fix-benchmark-tab-state"
+  at: "2026-11-11T17:00:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-outcome-classification.md changed (one sentence on the Tasks-view launcher). Searched the survey for launcher, tab, reload and launch-draft: no matches about the web launcher. The survey was not read otherwise."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/fix-benchmark-tab-state"
+  at: "2026-11-11T17:43:25Z"
+  kind: reread
+  status: pass
+  method: "Read the view-tab sentence against lib/benchmark-views.ts, both page.tsx routes (viewFrom) and useUrlView; benchmark-views.test.tsx fails before the module existed. The rest of the note was not re-read."
+  details: "Each benchmark page's views are listed once in lib/benchmark-views.ts, read by the server route and the client."

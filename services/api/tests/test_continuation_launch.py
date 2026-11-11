@@ -284,7 +284,7 @@ async def test_a_long_horizon_codex_launch_continues_unless_turned_off(
         json={
             "provider": "openai",
             "kind": "api_key",
-            "label": "codex continuation",
+            "label": "codex_continuation",
             "secret": "sk-proj-" + "C9vLq4T" * 7,
         },
         headers=as_user("dev-contributor"),

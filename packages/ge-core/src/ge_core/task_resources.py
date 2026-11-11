@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import contextlib
 import math
 import re
 import tomllib
+from collections.abc import Callable, Iterator
 from typing import Literal
 
 from harbor.models.task.config import TaskConfig, TaskOS
@@ -40,6 +42,82 @@ def _memory_mib(value: object) -> int:
     return math.ceil(float(match[1]) * scale / 1024**2)
 
 
+def _cpus(value: object, floor: float) -> float:
+    """A Compose CPU limit, at least *floor*; ValueError unless a positive number."""
+    if not isinstance(value, (str, float, int)) or isinstance(value, bool):
+        raise ValueError("compose CPU must be a resolved number")
+    cpus = float(value)
+    if not math.isfinite(cpus) or cpus <= 0:
+        raise ValueError("compose resources must be positive resolved numbers")
+    return max(cpus, floor)
+
+
+def _mebibytes(value: object, floor: int) -> int:
+    """A Compose memory limit in MiB, at least *floor*; ValueError unless positive."""
+    memory = _memory_mib(value)
+    if memory <= 0:
+        raise ValueError("compose resources must be positive resolved numbers")
+    return max(memory, floor)
+
+
+@contextlib.contextmanager
+def _skipping(
+    unreadable: Callable[[str, str], None] | None, name: str, field: str
+) -> Iterator[None]:
+    """Let a bad limit pass once *unreadable* has been told its service and field."""
+    try:
+        yield
+    except (ValueError, OverflowError):
+        if unreadable is None:
+            raise
+        unreadable(name, field)
+
+
+def compose_demand(
+    document: object,
+    cpus: int,
+    memory: int,
+    *,
+    unlimited: tuple[float, int] = (2.0, 4096),
+    unreadable: Callable[[str, str], None] | None = None,
+) -> tuple[int, int]:
+    """Sum a Compose document's services into (CPUs, MiB), floored at the ask; a sidecar
+    with no limit counts *unlimited*, a bad one raises or is told to *unreadable*."""
+    if not isinstance(document, dict) or document.get("include"):
+        raise ValueError("compose resources require a self-contained service map")
+    services = document.get("services", {})
+    if not isinstance(services, dict):
+        raise ValueError("compose requires a service map")
+    total_cpus, total_memory = (0.0, 0) if "main" in services else (float(cpus), memory)
+    for name, service in services.items():
+        if not isinstance(service, dict) or service.get("extends"):
+            raise ValueError("compose resources cannot resolve extended services")
+        deploy = service.get("deploy") or {}
+        if not isinstance(deploy, dict):
+            raise ValueError("compose deploy must be a map")
+        resource_limits = deploy.get("resources") or {}
+        if not isinstance(resource_limits, dict):
+            raise ValueError("compose resource limits must be a map")
+        limits = resource_limits.get("limits") or {}
+        if not isinstance(limits, dict):
+            raise ValueError("compose limits must be a map")
+        main = name == "main"
+        cpu, mem = (float(cpus), memory) if main else unlimited
+        floor_cpu, floor_mem = (float(cpus), memory) if main else (0.0, 0)
+        if "cpus" in service or "cpus" in limits:
+            with _skipping(unreadable, name, "cpus"):
+                cpu = _cpus(service.get("cpus", limits.get("cpus")), floor_cpu)
+        if (value := service.get("mem_limit", limits.get("memory"))) is not None:
+            with _skipping(unreadable, name, "memory"):
+                mem = _mebibytes(value, floor_mem)
+        replicas = service.get("scale", deploy.get("replicas", 1))
+        if type(replicas) is not int or replicas < 1:
+            raise ValueError("compose resources must be positive resolved numbers")
+        total_cpus += cpu * replicas
+        total_memory += mem * replicas
+    return max(cpus, math.ceil(total_cpus)), max(memory, total_memory)
+
+
 def _compose_resources(
     root: TaskPath, phase: str, cpus: int, memory: int
 ) -> tuple[int, int]:
@@ -59,56 +137,7 @@ def _compose_resources(
             privileged_environment=name.endswith(".yaml")
             and privileged_environment_unlocked(root, phase, egress_controlled=egress),
         )
-        if not isinstance(document, dict) or document.get("include"):
-            raise ValueError("compose resources require a self-contained service map")
-        services = document.get("services", {})
-        if not isinstance(services, dict):
-            raise ValueError("compose requires a service map")
-        total_cpus, total_memory = (
-            (0.0, 0) if "main" in services else (float(cpus), memory)
-        )
-        for name, service in services.items():
-            if not isinstance(service, dict) or service.get("extends"):
-                raise ValueError("compose resources cannot resolve extended services")
-            deploy = service.get("deploy") or {}
-            if not isinstance(deploy, dict):
-                raise ValueError("compose deploy must be a map")
-            resource_limits = deploy.get("resources") or {}
-            if not isinstance(resource_limits, dict):
-                raise ValueError("compose resource limits must be a map")
-            limits = resource_limits.get("limits") or {}
-            if not isinstance(limits, dict):
-                raise ValueError("compose limits must be a map")
-            cpu_value = service.get(
-                "cpus", limits.get("cpus", cpus if name == "main" else 2)
-            )
-            if not isinstance(cpu_value, (str, float, int)) or isinstance(
-                cpu_value, bool
-            ):
-                raise ValueError("compose CPU must be a resolved number")
-            cpu = float(cpu_value)
-            mem = service.get("mem_limit", limits.get("memory"))
-            mem = (
-                _memory_mib(mem)
-                if mem is not None
-                else memory
-                if name == "main"
-                else 4096
-            )
-            if name == "main":
-                cpu, mem = max(cpu, cpus), max(mem, memory)
-            replicas = service.get("scale", deploy.get("replicas", 1))
-            if (
-                not math.isfinite(cpu)
-                or type(replicas) is not int
-                or replicas < 1
-                or cpu <= 0
-                or mem <= 0
-            ):
-                raise ValueError("compose resources must be positive resolved numbers")
-            total_cpus += cpu * replicas
-            total_memory += mem * replicas
-        cpus, memory = max(cpus, math.ceil(total_cpus)), max(memory, total_memory)
+        cpus, memory = compose_demand(document, cpus, memory)
     return cpus, memory
 
 

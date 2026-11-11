@@ -1,0 +1,7 @@
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "claude/gateway-runbook-callbacks-files"
+  at: "2026-11-11T16:49:19Z"
+  kind: reread
+  status: pass
+  method: "Re-read section 1's paragraph on the callbacks secret against infra/litellm/gcp/main.tf (the callbacks, call_records and cache_rules secret versions and the three items of the callbacks volume), infra/litellm/callbacks/ge_callbacks.py (CACHE_RULES read at import), scripts/gateway_cache_rules.py and test_the_gateway_mounts_every_file_beside_the_hook; and against the serving revision ge-litellm-poc-00009-hn4, which mounts versions 5, 4 and 6 after the 2026-11-11 apply. The rest of the runbook was not re-read."
+  details: "Callbacks files (2026-11-11): section 1 names the third file in the callbacks secret, ge_cache_rules.json, that scripts/gateway_cache_rules.py generates it from the provider upstream registry, and that every revision must mount it; PR 1752 added the file without updating this sentence."

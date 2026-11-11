@@ -71,13 +71,13 @@ export function TurnView({ turn, onFeedback, title = "Task QA", sources = true }
     </div>
   );
   return (
-    <div className="space-y-3">
+    <div className={styles.turn}>
       <div className={styles.userMessage}>
         <div className="sr-only">You</div>
         <MarkdownText text={turn.message} />
       </div>
       <div className={styles.assistantMessage} aria-busy={running || undefined}>
-        <div className="mb-1 text-xs text-muted">{title}</div>
+        <div className={`${styles.agentRole} mb-1 text-xs`}>{title}</div>
         <MarkdownText text={answerText(turn, sources)} />
         {running ? null : !sources ? feedback : (
           <details className={styles.sources}>

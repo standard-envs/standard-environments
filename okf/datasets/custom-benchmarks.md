@@ -891,6 +891,17 @@ in many. The public benchmark page has no such column, since its rows are the or
   subset holds at most `MAX_SUBSET_TASKS` (500), the API's cap. The Runs view
   reads no members until Task QA opens, and a same-page `?view=runs&group=` link switches to Runs in
   place (`useUrlView`), remounting only `BenchmarkRuns`, which is keyed by group.
+  Since 2026-11-11 each view tab on this page and the catalog benchmark page is a link to its
+  `?view=` (`components/view-tab.tsx`). Each page's views are listed once, in `lib/benchmark-views.ts`,
+  which the server route and the client both read. A plain click switches in place and only rewrites the URL,
+  with no router navigation, since Next reloads the page when the server answers from another build.
+  A middle, modified or right click opens the view in a new browser tab. When a Zero reconnect or a
+  withdrawn stored row moves Leaderboard's or Analyze's access boundary, the page shows "Checking
+  access…" and keeps Tasks, Prompts and Task QA mounted but hidden until the benchmark re-read
+  answers; the actions, fields, notes and repository panel wait too, and a refused re-read removes them. The benchmark launcher keeps its picks (targets, rounds,
+  cap, continuation, skills, retries, lane and judge) in session storage per user, benchmark and
+  launcher (`lib/launch-draft.ts`), so a reload in the same browser tab reopens the form as left; a
+  campaign join keeps the setup it joins and stores nothing.
   Member rows offer the same 50, 100, 200 and 500 per-page choices as public benchmarks,
   defaulting to 100 while public pages default to 50. The task count, per-page selector
   and Previous/Next buttons sit above the member table for every reader.
@@ -1068,8 +1079,8 @@ Migration `5e1b7c2d9a40` moved the former `custom_benchmarks.leaderboard_groups`
 rows and dropped that column. Deleting a benchmark deletes its rows. Services reach the
 rows through `group_owners.GroupOwner`. The `PUT` still replaces the whole list under the
 benchmark lock: it updates kept rows, adds new ones and deletes the rest. SQL never queries
-a definition's fields, an explicit category-B JSONB exception alongside the existing
-validated configuration documents.
+a definition's fields: it is a validated document stored whole, like the existing
+configuration documents.
 
 The Leaderboard tab has `Grouping: Standard | Model groups`. Choosing a button remembers
 it for that viewer and benchmark in the browser's storage

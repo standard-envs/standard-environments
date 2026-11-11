@@ -9,7 +9,7 @@ CLAUDE.md and {runbook}. Use the alert-triage skill.
 1. Read the code the plan names, the repository's CLAUDE.md and {runbook}, then decide. `accept`: \
 the plan stands. `amend`: it needs changes. `reject`: it should not be carried out. Write \
 `{report}/{validation}` as JSON with the keys `verdict`, `reasons` and `plan` (the plan you will \
-follow). On `reject` stop here and change nothing.
+follow), `reasons` and `plan` each one string. On `reject` stop here and change nothing.
 2. Carry out the plan. Leave your changes uncommitted.
 3. Finish with the skill's finish command, as its SKILL.md says, with `--out {report} --target \
 {name} --branch {branch} --title "{title}"`. Put one line in `--note` saying why nothing changed, \

@@ -342,8 +342,8 @@ export function Workbench({
   }
 
   return (
-    <div className="grid h-full grid-rows-[auto_1fr_auto] overflow-hidden">
-      <div className="workspace-header flex h-[45px] shrink-0 items-center gap-2.5 px-3.5">
+    <div className="grid h-full grid-cols-1 grid-rows-[auto_1fr_auto] min-h-0 min-w-0 overflow-clip">
+      <div className="workspace-header flex h-[45px] shrink-0 items-center gap-2.5 overflow-x-auto px-3.5">
         <span className="text-[13px] text-muted">{task.org}</span>
         <span className="text-faint">/</span>
         <b className="font-mono text-[12.5px] font-medium">{task.name}</b>
@@ -514,10 +514,10 @@ export function Workbench({
       <div
         ref={paneRow}
         style={panes.style}
-        className="grid min-h-0 grid-cols-1 overflow-hidden lg:grid-cols-[minmax(var(--pane-floor-left),var(--pane-left,1fr))_1px_minmax(var(--pane-floor-right),1.1fr)]"
+        className="grid min-h-0 grid-cols-1 min-w-0 overflow-x-auto lg:grid-cols-[minmax(var(--pane-floor-left),var(--pane-left,1fr))_1px_minmax(var(--pane-floor-right),1.1fr)]"
       >
-        <section aria-label="Task definition" className="flex min-h-0 flex-col overflow-hidden">
-          <div className="workspace-header flex h-[40px] shrink-0 items-center gap-2 px-3">
+        <section aria-label="Task definition" className="flex min-h-0 flex-col min-w-0 overflow-clip">
+          <div className="workspace-header flex h-[40px] shrink-0 items-center gap-2 overflow-x-auto px-3">
             <span className="section-label">Task definition</span>
             <div className="flex-1" />
             <Button
@@ -577,14 +577,14 @@ export function Workbench({
 
         <PaneResizer rowRef={paneRow} share={panes.share} onShare={panes.setShare} label="Resize the task definition and run panes" />
 
-        <section className="flex min-h-0 flex-col overflow-hidden border-t border-border lg:border-t-0">
+        <section className="flex min-h-0 flex-col min-w-0 overflow-clip border-t border-border lg:border-t-0">
           {/* A finished run of this task can be analyzed on its own. */}
           {run.job && sourceJobTerminal && !configuring ? (
             <div className="flex shrink-0 items-center justify-end border-b border-border-soft px-3 py-1">
               <AnalyzeControl target={{ kind: "jobs", jobIds: [run.job.id] }} launchable={run.job.submittedBy === identity.userId || capabilities.isAdmin} />
             </div>
           ) : null}
-          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+          <div className="flex min-h-0 flex-1 flex-col min-w-0 overflow-clip">
           {trackedJobId && !activeTrial && !configuring ? (
             <ExactRunPending
               lanes={lanes}

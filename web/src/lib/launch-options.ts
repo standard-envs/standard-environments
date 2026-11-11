@@ -133,6 +133,29 @@ export function carryLaunchOptions(
   return Object.keys(kept).length > 0 ? { ...next, options: kept } : next;
 }
 
+/** The catalog row a target's options are checked against: the row it carried, its own-key
+ *  route's listing, then its route's catalog. The picker and the launch gate both read it. */
+export function pickedCatalogModel(
+  agent: AgentRosterEntry,
+  target: RunTargetSelection,
+  gatewayRouted: boolean,
+): AgentCatalogModel | undefined {
+  if (target.gatewayCatalogModel) return target.gatewayCatalogModel;
+  /** The target's row in `models`, when the list has one. */
+  const find = (models?: readonly AgentCatalogModel[]) =>
+    models?.find((model) => model.providerModelId === target.providerModelId);
+  if (!gatewayRouted) return find(agent.modelCatalog.models);
+  // A gateway pick never reads the native catalog: admission judges it by the gateway row's
+  // provider and tiers. A credential has one provider, so it names one own-key route.
+  const route = target.credentialId
+    ? agent.modelRoutes?.find(
+        (candidate) =>
+          candidate.fundingRoute === "byo_api_key" && candidate.credentialId === target.credentialId,
+      )
+    : undefined;
+  return find(route?.catalog.models) ?? find(agent.gatewayModels?.models);
+}
+
 /** The launch-time refusal for a target's options, mirroring the server's rules;
  *  `alone` says the target is the whole order, since options fit one target only. */
 export function launchOptionRefusal(
@@ -160,11 +183,17 @@ export function launchOptionRefusal(
   }
   if (entries.length === 0) return null;
   if (gatewayRouted) {
-    const offered = offeredLaunchOptions(agent, { ...target, gateway: "litellm" }, model);
+    // With no row, only an option no gateway takes is sure to fail; admission judges the rest.
+    // An id's prefix is no provider: the platform page lists OpenRouter rows by bare id.
+    const offered = model
+      ? offeredLaunchOptions(agent, { ...target, gateway: "litellm" }, model)
+      : (agent.launchOptions ?? []).filter((option) => option.gatewayProviders?.length);
     for (const [name, value] of entries) {
       const option = offered.find((candidate) => candidate.name === name);
-      if (!option) return "Launch options apply to the native route only.";
-      if (!option.choices.includes(String(value))) return `Launch option ${name} does not accept ${String(value)}.`;
+      if (!option) return `${agent.name} cannot set ${name.replaceAll("_", " ")} on this route.`;
+      if (model && !option.choices.includes(String(value))) {
+        return `Launch option ${name} does not accept ${String(value)}.`;
+      }
     }
     return null;
   }

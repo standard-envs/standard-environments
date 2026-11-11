@@ -15,6 +15,7 @@ import {
   launchOptionRequired,
   offeredLaunchOptions,
   offersCompaction,
+  pickedCatalogModel,
   withCompaction,
   withLaunchOption,
 } from "./launch-options";
@@ -199,7 +200,7 @@ describe("launchOptionRefusal", () => {
         astra,
         true,
       ),
-    ).toBe("Launch options apply to the native route only.");
+    ).toBe("codex cannot set web search on this route.");
   });
 
   it("refuses a catalog-bound value the picked model does not offer", () => {
@@ -286,6 +287,97 @@ describe("launchOptionRefusal", () => {
     expect(
       launchOptionRefusal(codex, { ...target, options: { stream: "yes" } }),
     ).toBe("Launch option stream is on or off.");
+  });
+});
+
+/** An own-key OpenRouter listing row that the cut-short gateway page lacks. */
+const DEEPSEEK = "openrouter/deepseek/deepseek-v4.1-flash-1017";
+const deepseek: AgentCatalogModel = {
+  ...catalogModel(DEEPSEEK, ["high", "low", "none"]),
+  harborModelName: DEEPSEEK,
+  provider: "openrouter",
+};
+const claudeEffort: LaunchOption = {
+  name: "reasoning_effort",
+  kind: "enum",
+  choices: ["low", "medium", "high", "xhigh", "max"],
+  source: "cli_flag",
+  required: true,
+  gatewayProviders: ["openrouter"],
+};
+const claudeCode: AgentRosterEntry = {
+  ...codex,
+  name: "claude-code",
+  launchOptions: [claudeEffort],
+  gatewayModels: {
+    state: "gateway_proven",
+    choices: [],
+    freshness: "fresh",
+    models: [catalogModel("openrouter/vendor/gw")],
+    providerTotal: 739,
+    truncated: true,
+  },
+  modelRoutes: [
+    {
+      fundingRoute: "byo_api_key",
+      provider: "openrouter",
+      credentialId: "cred-or",
+      gateway: "litellm",
+      catalog: { state: "gateway_proven", choices: [DEEPSEEK], freshness: "fresh", models: [deepseek] },
+    },
+  ],
+};
+const ownKeyPick: RunTargetSelection = {
+  harness: "claude-code",
+  providerModelId: DEEPSEEK,
+  gateway: "litellm",
+  credentialId: "cred-or",
+  credentialSource: "byo_api_key",
+};
+
+describe("pickedCatalogModel", () => {
+  it("reads a gateway pick's row from the own-key route its credential names", () => {
+    expect(pickedCatalogModel(claudeCode, ownKeyPick, true)).toBe(deepseek);
+    expect(pickedCatalogModel(claudeCode, { ...ownKeyPick, credentialId: undefined }, true)).toBeUndefined();
+  });
+
+  it("prefers the row the pick carried, and reads a native pick from the native catalog", () => {
+    const carried = { ...deepseek, efforts: ["high"] };
+    expect(pickedCatalogModel(claudeCode, { ...ownKeyPick, gatewayCatalogModel: carried }, true)).toBe(carried);
+    expect(pickedCatalogModel(codex, target, false)).toBe(astra);
+  });
+});
+
+describe("launchOptionRefusal for a gateway pick with no catalog row in hand", () => {
+  const pick = { ...ownKeyPick, options: { reasoning_effort: "high" } };
+
+  it("leaves an option some gateway takes to admission, whatever the id's shape", () => {
+    expect(launchOptionRefusal(claudeCode, pick, undefined, true)).toBeNull();
+    // The platform page lists OpenRouter rows by bare id, such as `aion-labs/aion-2.0`.
+    expect(
+      launchOptionRefusal(claudeCode, { ...pick, providerModelId: "deepseek/deepseek-v4.1-flash-1017" }, undefined, true),
+    ).toBeNull();
+  });
+
+  it("names an option no gateway takes, and one the row's provider cannot take", () => {
+    const turns: LaunchOption = { ...maxTurns, choices: [] };
+    const claude = { ...claudeCode, launchOptions: [claudeEffort, turns] };
+    expect(launchOptionRefusal(claude, { ...pick, options: { max_turns: 3 } }, undefined, true)).toBe(
+      "claude-code cannot set max turns on this route.",
+    );
+    expect(
+      launchOptionRefusal(claude, pick, { ...deepseek, provider: "cheaperinference" }, true),
+    ).toBe("claude-code cannot set reasoning effort on this route.");
+  });
+
+  it("holds a carried row to its tiers", () => {
+    expect(launchOptionRefusal(claudeCode, ownKeyPick, deepseek, true)).toBe(
+      `${DEEPSEEK} needs a reasoning effort; pick one of its tiers.`,
+    );
+    expect(launchOptionRefusal(claudeCode, pick, deepseek, true)).toBeNull();
+    expect(
+      launchOptionRefusal(claudeCode, { ...pick, options: { reasoning_effort: "max" } }, deepseek, true),
+    ).toBe("Launch option reasoning_effort does not accept max.");
   });
 });
 

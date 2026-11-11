@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { AgentRosterEntry, RunTargetSelection } from "@/contracts";
 import type { JudgeSourceCatalog } from "@/data/client";
+import { JUDGE_SOURCE_LEVELS } from "@/data/judge-source-levels.fixture";
 
 import type { Credential } from "@/contracts";
 
@@ -16,16 +17,19 @@ import {
 // agy's judge list after the 2026-10-02 fold: one base, its tiers, no default tier.
 const agy: JudgeSourceCatalog = {
   id: "agy",
+  ...JUDGE_SOURCE_LEVELS["agy"],
   state: "live",
   models: [{ slug: "gemini-3.8-flash", efforts: ["high", "medium", "low"] }],
   label: "agy",
   credentialProvider: "antigravity",
+  credentialKinds: ["oauth_subscription"],
   credentialRequired: true,
 };
 
 const cheaperinference: JudgeSourceCatalog = {
   ...agy,
   id: "cheaperinference",
+  ...JUDGE_SOURCE_LEVELS["cheaperinference"],
   models: [{ slug: "glm-5.3-flash", efforts: [] }],
   credentialProvider: "cheaperinference",
   credentialRequired: false,
@@ -38,16 +42,23 @@ describe("a judge on a saved API key", () => {
   it("takes the own-key route only when a key is picked", () => {
     expect(
       judgeSelectionEnvironment([cheaperinference], "cheaperinference", "glm-5.3-flash", "", "key-1"),
-    ).toEqual({ REWARDKIT_JUDGE: "openai/byok/cheaperinference/glm-5.3-flash" });
+    ).toEqual({
+      REWARDKIT_JUDGE: "openai/byok/cheaperinference/glm-5.3-flash",
+      REWARDKIT_JUDGE_EFFORT: "medium",
+    });
     expect(
       judgeSelectionEnvironment([cheaperinference], "cheaperinference", "glm-5.3-flash", ""),
-    ).toEqual({ REWARDKIT_JUDGE: "openai/cheaperinference/glm-5.3-flash" });
+    ).toEqual({
+      REWARDKIT_JUDGE: "openai/cheaperinference/glm-5.3-flash",
+      REWARDKIT_JUDGE_EFFORT: "medium",
+    });
   });
 
   it("uses the gateway route for an OpenRouter key", () => {
     const openrouter: JudgeSourceCatalog = {
       ...cheaperinference,
       id: "openrouter",
+      ...JUDGE_SOURCE_LEVELS["openrouter"],
       credentialProvider: "openrouter",
       credentialRequired: true,
       judgeRoutePrefix: "openrouter",
@@ -56,7 +67,10 @@ describe("a judge on a saved API key", () => {
 
     expect(
       judgeSelectionEnvironment([openrouter], "openrouter", "anthropic/claude-opus-5-5", "", "key-1"),
-    ).toEqual({ REWARDKIT_JUDGE: "openai/byok/openrouter/anthropic/claude-opus-5-5" });
+    ).toEqual({
+      REWARDKIT_JUDGE: "openai/byok/openrouter/anthropic/claude-opus-5-5",
+      REWARDKIT_JUDGE_EFFORT: "medium",
+    });
   });
 
   it("reads a stored own-key route back to its row and model", () => {
@@ -81,12 +95,14 @@ describe("a judge on a saved API key", () => {
     const anthropic: JudgeSourceCatalog = {
       ...agy,
       id: "anthropic",
+      ...JUDGE_SOURCE_LEVELS["anthropic"],
       credentialProvider: "anthropic",
       credentialKinds: ["api_key"],
     };
     const claudeCode: JudgeSourceCatalog = {
       ...anthropic,
       id: "claude-code",
+      ...JUDGE_SOURCE_LEVELS["claude-code"],
       credentialKinds: ["oauth_subscription", "api_key"],
     };
 
@@ -100,6 +116,7 @@ describe("a judge on a saved API key", () => {
     const selfHosted: JudgeSourceCatalog = {
       ...agy,
       id: "self-hosted",
+      ...JUDGE_SOURCE_LEVELS["self-hosted"],
       credentialProvider: "self_hosted",
       credentialRequired: false,
       credentialKinds: [],
@@ -116,6 +133,7 @@ describe("judgePickFromEnvironment", () => {
       {
         ...agy,
         id: "cheaperinference",
+        ...JUDGE_SOURCE_LEVELS["cheaperinference"],
         judgeRoutePrefix: "openai/cheaperinference",
       },
     ];
@@ -137,12 +155,32 @@ describe("judgeSelectionEnvironment", () => {
     });
   });
 
-  it("falls back to the first listed tier when none is picked", () => {
+  it("starts at medium when none is picked and the model lists it (2026-11-10)", () => {
     expect(judgeSelectionEnvironment([agy], "agy", "gemini-3.8-flash", "")).toEqual({
       REWARDKIT_JUDGE: "agy",
       REWARDKIT_MODEL: "gemini-3.8-flash",
-      AGY_MODEL_EFFORT: "high",
+      AGY_MODEL_EFFORT: "medium",
     });
+  });
+
+  it("sends a claude-code judge's level and the routed judge's level by row", () => {
+    const claude: JudgeSourceCatalog = {
+      ...agy,
+      id: "claude-code",
+      ...JUDGE_SOURCE_LEVELS["claude-code"],
+      models: [{ slug: "claude-opus-5-5", efforts: [] }],
+    };
+    expect(judgeSelectionEnvironment([claude], "claude-code", "claude-opus-5-5", "max")).toEqual({
+      REWARDKIT_JUDGE: "claude-code",
+      REWARDKIT_MODEL: "claude-opus-5-5",
+      CLAUDE_CODE_MODEL_EFFORT: "max",
+    });
+    expect(
+      judgePickFromEnvironment(
+        { REWARDKIT_JUDGE: "openai/cheaperinference/glm-5", REWARDKIT_JUDGE_EFFORT: "high" },
+        [cheaperinference],
+      ),
+    ).toEqual({ backend: "cheaperinference", model: "glm-5", effort: "high" });
   });
 });
 

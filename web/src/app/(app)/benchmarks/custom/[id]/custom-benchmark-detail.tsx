@@ -51,7 +51,9 @@ import { rereadAfterDelete } from "@/data/delete-reread";
 import type { CorpusTask } from "@/data/dataset-client";
 import { customBenchmarkSource } from "@/data/run-groups-client";
 import { useIdentity } from "@/lib/identity";
-import { type BenchmarkView as View, useUrlView } from "@/lib/url-view";
+import { CUSTOM_BENCHMARK_VIEWS } from "@/lib/benchmark-views";
+import { type BenchmarkView as View, replaceUrl, useUrlParam, useUrlView } from "@/lib/url-view";
+import { ViewTab } from "@/components/view-tab";
 import { heldLaunch, type HeldLaunch } from "@/lib/held-launch";
 import { moveTo } from "@/lib/reorder";
 import { cn, formatViewerTimestamp } from "@/lib/utils";
@@ -63,6 +65,7 @@ import { useLeaderboardGroupSelection } from "@/lib/leaderboard-group-selection"
 import { BenchmarkAnalyze } from "@/components/benchmark-analyze";
 import { BenchmarkRuns } from "../../../runs/benchmark-runs";
 import { useMountedRef } from "@/lib/use-mounted";
+
 
 
 /** The initial page size for private benchmark members. */
@@ -114,7 +117,9 @@ function CustomBenchmarkDetailView({
   const queryClient = useQueryClient();
   const label = useTaxonomyLabels();
   const source = customBenchmarkSource(benchmarkId);
-  const [requestedView, selectView] = useUrlView(initialView);
+  const [requestedView, selectView] = useUrlView(initialView, CUSTOM_BENCHMARK_VIEWS);
+  const groupId = useUrlParam("group", initialGroupId);
+  const issue = useUrlParam("issue", issueId);
   const view = requestedView === "qa" && !capabilities.isAdmin ? "tasks" : requestedView;
   const comparisonEnabled = view === "analyze" || view === "leaderboard";
   const comparisonNavigation = useLeaderboardGroupSelection(identity.userId, benchmarkId, comparisonEnabled);
@@ -131,7 +136,6 @@ function CustomBenchmarkDetailView({
   // Set during render, React's pattern for state that follows a prop, so no effect pass.
   const [promptsOpened, setPromptsOpened] = useState(view === "prompts");
   if (view === "prompts" && !promptsOpened) setPromptsOpened(true);
-  const hasPrompts = benchmark.data?.hasPrompts === true;
   const qaWorkspace = useRef<HTMLDivElement>(null);
   const [qaOpened, setQaOpened] = useState(view === "qa");
   if (view === "qa" && !qaOpened) setQaOpened(true);
@@ -238,23 +242,31 @@ function CustomBenchmarkDetailView({
     adminChange(() => setBenchmarkListed(benchmarkId, listed), listed ? "Listing failed" : "Unlisting failed");
 
   const authorizedData = Number.isFinite(readEpoch) ? benchmark.data : undefined;
-  const listed = Boolean(authorizedData?.listedAt);
-  const data = authorizedData;
+  // The last detail this reader was authorized for keeps the hidden tabs that hold unsaved work
+  // mounted while a moved access boundary re-reads it; a failed re-read drops it.
+  const keptKey = `${identity.userId}:${benchmarkId}`;
+  const [kept, setKept] = useState<{ key: string; data: CustomBenchmark } | null>(null);
+  if (authorizedData && (kept?.key !== keptKey || kept.data !== authorizedData)) setKept({ key: keptKey, data: authorizedData });
+  if (!authorizedData && benchmark.error && kept) setKept(null);
+  const rechecking = !authorizedData && !benchmark.error && kept?.key === keptKey;
+  const data = authorizedData ?? (rechecking ? kept.data : undefined);
+  const hasPrompts = data?.hasPrompts === true;
+  const listed = Boolean(data?.listedAt);
   const archived = data?.archivedAt != null;
   const published = data?.visibility === "public";
   const owned = data?.ownerId === identity.userId;
-  const mayManage = !!authorizedData && (authorizedData.canShare ?? (capabilities.isAdmin || authorizedData.ownerId === identity.userId));
-  const mayShare = !!authorizedData && canShareBenchmark(authorizedData, identity.userId, capabilities.isAdmin);
-  const mayPublish = authorizedData?.canPublish === true;
+  const mayManage = !!data && (data.canShare ?? (capabilities.isAdmin || data.ownerId === identity.userId));
+  const mayShare = !!data && canShareBenchmark(data, identity.userId, capabilities.isAdmin);
+  const mayPublish = data?.canPublish === true;
   // Leaderboard, Analyze and Prompts settings follow Edit access; publishing does not freeze them.
-  const settingsEditable = !!authorizedData && capabilities.canWrite && (authorizedData.canEdit ?? (capabilities.isAdmin || authorizedData.ownerId === identity.userId)) && !archived;
+  const settingsEditable = !!data && capabilities.canWrite && (data.canEdit ?? (capabilities.isAdmin || data.ownerId === identity.userId)) && !archived;
   // Only an admin changes a published benchmark's fields and members.
-  const editable = settingsEditable && authorizedData?.locked !== true;
-  const launchable = !!authorizedData && (authorizedData.canLaunch ?? settingsEditable) && !archived;
+  const editable = settingsEditable && data?.locked !== true;
+  const launchable = !!data && (data.canLaunch ?? settingsEditable) && !archived;
 
   return (
     <ZeroLeaderboardPageProvider input={comparisonInput} value={liveComparison} enabled={comparisonEnabled}>
-    <div className={view === "qa" ? "flex h-full min-h-0 flex-col overflow-hidden [&>.workspace-header]:shrink-0" : "h-full overflow-y-auto"}>
+    <div className={view === "qa" ? "flex h-full min-h-0 flex-col min-w-0 overflow-clip [&>.workspace-header]:shrink-0" : "h-full overflow-y-auto"}>
       <WorkspaceHeader
         compact={view === "qa"}
         eyebrow={
@@ -277,7 +289,7 @@ function CustomBenchmarkDetailView({
           </>
         }
         actions={
-          (editable || mayManage || mayPublish) && data && !editing ? (
+          (editable || mayManage || mayPublish) && data && !editing && !rechecking ? (
             confirmArchive ? (
               <>
                 <span className="font-mono text-[11px] text-muted">Archive it?</span>
@@ -345,7 +357,7 @@ function CustomBenchmarkDetailView({
         }
       />
 
-      {sharing && mayShare ? <BenchmarkSharing benchmarkId={benchmarkId} userId={identity.userId} onClose={() => setSharing(false)} /> : null}
+      {sharing && mayShare && !rechecking ? <BenchmarkSharing benchmarkId={benchmarkId} userId={identity.userId} onClose={() => setSharing(false)} /> : null}
 
       {!data ? (
         benchmark.error ? (
@@ -359,7 +371,7 @@ function CustomBenchmarkDetailView({
           {benchmark.error ? (
             <LoadError error={benchmark.error} onRetry={() => void benchmark.refetch()} />
           ) : null}
-          {archived ? (
+          {archived && !rechecking ? (
             <p
               role="status"
               className="border-b border-border-soft bg-warn-dim px-4 py-2 font-mono text-[11.5px] text-warn"
@@ -367,14 +379,14 @@ function CustomBenchmarkDetailView({
               Archived. Its tasks and runs stay readable; it can no longer be edited or run.
             </p>
           ) : null}
-          {authorizedData?.locked && owned ? (
+          {data.locked && owned && !rechecking ? (
             <p role="status" className="border-b border-border-soft bg-accent-dim px-4 py-2 font-mono text-[11.5px] text-accent">
               Only an admin changes its fields or tasks now.
             </p>
           ) : null}
-          {listed ? (
+          {listed && !rechecking ? (
             <p role="status" className="border-b border-border-soft px-4 py-2 font-mono text-[11.5px] text-muted">
-              On the public site · {authorizedData?.listingRefreshedAt ? `refreshed ${formatViewerTimestamp(authorizedData.listingRefreshedAt)}` : "first refresh pending"}
+              On the public site · {data.listingRefreshedAt ? `refreshed ${formatViewerTimestamp(data.listingRefreshedAt)}` : "first refresh pending"}
             </p>
           ) : null}
           {removal.note ? (
@@ -391,7 +403,7 @@ function CustomBenchmarkDetailView({
           {/* Task QA keeps its own band preference, collapsed until the user opens it. */}
           <BenchmarkDetails key={`${identity.userId}:${benchmarkId}`} storageKey={`ge.benchmark-details:${identity.userId}:${benchmarkId}${view === "qa" ? ":qa" : ""}`}
             defaultCollapsed={view === "qa"} holdOpen={Boolean(editing)} workspaceRef={view === "qa" ? qaWorkspace : undefined}>
-          {editing ? (
+          {rechecking ? null : editing ? (
             <section aria-label="Edit benchmark" className="surface-card m-4 max-w-xl p-4">
               <CustomBenchmarkForm
                 value={editing}
@@ -429,7 +441,7 @@ function CustomBenchmarkDetailView({
 
           {/* Review note (PR 804): a repository benchmark's members stay editable on purpose;
               the next import, or Make current on another import, replaces them again. */}
-          <div className={view === "analyze" ? "hidden" : undefined}>
+          <div className={view === "analyze" || rechecking ? "hidden" : undefined}>
           <RepoBenchmarkPanel
             benchmarkId={benchmarkId}
             canWrite={editable}
@@ -455,13 +467,12 @@ function CustomBenchmarkDetailView({
                 ...(capabilities.isAdmin ? ([["qa", "Task QA"]] as const) : []),
               ] as const
             ).map(([id, text]) => (
-              <button
+              <ViewTab
                 key={id}
-                type="button"
-                role="tab"
-                data-docs-follow-target={id === "qa" ? "task-qa" : undefined}
-                aria-selected={view === id}
-                onClick={() => selectView(id)}
+                view={id}
+                docsFollowTarget={id === "qa" ? "task-qa" : undefined}
+                selected={view === id}
+                onSelect={selectView}
                 className={cn(
                   "rounded px-2 py-1 font-mono text-[11.5px]",
                   view === id
@@ -470,12 +481,17 @@ function CustomBenchmarkDetailView({
                 )}
               >
                 {text}
-              </button>
+              </ViewTab>
             ))}
           </div>
+          {rechecking ? (
+            <p role="status" className="px-4 py-3 font-mono text-[11.5px] text-faint">
+              Checking access…
+            </p>
+          ) : null}
 
           {qaOpened && capabilities.isAdmin ? (
-            <div ref={qaWorkspace} hidden={view !== "qa"} data-view="qa" className={view === "qa" ? "min-h-0 flex-1" : undefined}>
+            <div ref={qaWorkspace} hidden={view !== "qa" || rechecking} data-view="qa" className={view === "qa" && !rechecking ? "min-h-0 flex-1" : undefined}>
               <TaskQa
                 inline
                 benchmarkId={benchmarkId}
@@ -483,11 +499,11 @@ function CustomBenchmarkDetailView({
                 availableTasksPending={!members.data && members.isPending}
                 availableTasksError={!members.data ? members.error?.message : undefined}
                 onRetryAvailableTasks={() => void members.refetch()}
-                issueId={issueId}
+                issueId={issue}
                 onIssueLeft={() => {
                   const url = new URL(window.location.href);
                   url.searchParams.delete("issue");
-                  router.replace(`${url.pathname}${url.search}`, { scroll: false });
+                  replaceUrl(`${url.pathname}${url.search}`);
                 }}
               />
             </div>
@@ -495,7 +511,7 @@ function CustomBenchmarkDetailView({
 
           {/* Prompts stays mounted once opened: its editors hold the only copy of unsaved text. */}
           {promptsOpened && hasPrompts ? (
-            <div hidden={view !== "prompts"} data-view="prompts">
+            <div hidden={view !== "prompts" || rechecking} data-view="prompts">
               <PromptsWorkspace
                 benchmarkId={benchmarkId}
                 devUserId={identity.userId}
@@ -507,20 +523,20 @@ function CustomBenchmarkDetailView({
                   selectView("runs");
                 }}
                 readOnly={!settingsEditable}
-                canPick={benchmark.data?.canShare === true}
+                canPick={data.canShare === true}
               />
             </div>
           ) : null}
-          {view === "leaderboard" ? <CustomBenchmarkLeaderboard benchmarkId={benchmarkId} devUserId={identity.userId} canEdit={settingsEditable} canLaunch={launchable} canConvert={published && launchable} /> : null}
-          {view === "scores" ? (
+          {view === "leaderboard" && !rechecking ? <CustomBenchmarkLeaderboard benchmarkId={benchmarkId} devUserId={identity.userId} canEdit={settingsEditable} canLaunch={launchable} canConvert={published && launchable} /> : null}
+          {view === "scores" && !rechecking ? (
             <CustomBenchmarkRounds benchmarkId={benchmarkId} devUserId={identity.userId} />
           ) : null}
-          {view === "analyze" ? <BenchmarkAnalyze source={source} hasPrompts={hasPrompts} canEdit={settingsEditable} /> : null}
-      {view === "runs" ? (
-            <BenchmarkRuns key={initialGroupId ?? ""} source={source} initialGroupId={initialGroupId} />
+          {view === "analyze" && !rechecking ? <BenchmarkAnalyze source={source} hasPrompts={hasPrompts} canEdit={settingsEditable} /> : null}
+      {view === "runs" && !rechecking ? (
+            <BenchmarkRuns key={groupId ?? ""} source={source} initialGroupId={groupId} />
           ) : null}
           {/* Tasks stays mounted once read: its table holds the only copy of an unsaved order. */}
-          <div hidden={view !== "tasks"}>
+          <div hidden={view !== "tasks" || rechecking}>
             {/* An archive or field save in flight holds the table and the launcher too. */}
             <fieldset disabled={busy || removal.busy} className="contents">
               {!members.data ? (

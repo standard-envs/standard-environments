@@ -159,6 +159,22 @@ async def test_a_session_from_before_the_column_reads_as_task_qa(session):
     assert default == "'task-qa'::text"
 
 
+async def test_a_new_conversation_launches_before_its_first_message(session, qa, chat):
+    """Every plugin's new conversation is queued at creation, so its runtime boots while
+    the user types instead of after the first message."""
+    for created in (qa[0], chat):
+        stored = await session.get(
+            TaskQaSession, UUID(created["session_id"]), populate_existing=True
+        )
+        turns = await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(TaskQaTurn)
+            .where(TaskQaTurn.session_id == stored.session_id)
+        )
+
+        assert (stored.status, turns) == ("queued", 0)
+
+
 async def test_a_session_keeps_the_plugin_it_named(session, qa, chat):
     """A new row freezes its plugin's skill and title; Task QA stays the default."""
     stored = await session.get(TaskQaSession, UUID(chat["session_id"]))
@@ -1544,8 +1560,12 @@ async def test_a_conversation_on_another_providers_key_runs_the_id_the_key_serve
     """Claude Code on an OpenAI key, picked as the roster offers it, runs `gpt-6-luna`
     on the OpenAI entry through the Anthropic channel."""
     _, context = qa
+    # The `qa` fixture already saved `openai_key`, and key names are unique (#1724).
     credential = await _credential(
-        client, provider="openai", secret="sk-proj-" + "Zq9Wm3x" * 7
+        client,
+        provider="openai",
+        secret="sk-proj-" + "Zq9Wm3x" * 7,
+        label="openai_claude_code",
     )
     saved = await client.put(
         "/settings/plugins/task-qa",

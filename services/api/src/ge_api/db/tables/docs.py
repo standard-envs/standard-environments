@@ -212,6 +212,6 @@ class DocImage(Base):
     __tablename__ = "doc_images"
     sha256: Mapped[str] = mapped_column(sa.String(64), primary_key=True)
     content_type: Mapped[str] = mapped_column(sa.Text)
-    size_bytes: Mapped[int] = mapped_column(sa.Integer)
+    size_bytes: Mapped[int] = mapped_column(sa.BigInteger)
     created_by: Mapped[str] = mapped_column(sa.Text, sa.ForeignKey("users.user_id"))
     created_at: Mapped[datetime] = created_at()

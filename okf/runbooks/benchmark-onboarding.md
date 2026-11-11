@@ -92,6 +92,8 @@ make bake-batch-boot-image GE_BATCH_PROJECT=<project> GE_BATCH_ZONE=us-east1-b \
 
 Verify that the new image family `ge-batch-<dataset>` exists in GCP Compute Engine.
 
+A dataset whose tasks run Docker inside the task on the Sysbox runtime (`runtime: sysbox-runc` under `[metadata.ge] privileged_environment = true`, `okf/schemas/task-toml.md`) needs `--sysbox` in `IMAGES` too, ahead of the refs; the script then installs `fuse3` and Sysbox CE 0.7.1 before the images pull. Without it the environment fails to start on that family.
+
 ## Step 5: Update Terraform Infrastructure Configuration
 Add the dataset to the `datasets` variable in `infra/gcpbatch/<env>.auto.tfvars` (for example `poc.auto.tfvars`). The key is the task org and the value names the baked family:
 
@@ -118,6 +120,11 @@ Each region's Cloud NAT allocates ports dynamically, 4,096 per VM doubling up to
 from 64 lagged `npm install` (2026-10-30: 78,710 drops as `OUT_OF_RESOURCES` on five VMs at 384 to
 2,043 ports, which failed its builds with `ECONNRESET`). A plan that turns
 `enable_dynamic_port_allocation` off on `google_compute_router_nat.nat` is wrong.
+
+Since 2026-11-10 the deployment sets `GE_GCPBATCH__EXTERNAL_IP=true`, so a batch VM leaves through its
+own temporary public address and the NAT carries nothing; the NAT and its port settings stay for a
+deployment that leaves the setting off. A VM with an address draws one from the region's
+`IN_USE_ADDRESSES` quota, and a group held by it reads "quota-paced by IN_USE_ADDRESSES".
 
 ## Step 6: Execute End-to-End Trial and Verify Attestation
 Submit a verification trial and confirm output attestation:

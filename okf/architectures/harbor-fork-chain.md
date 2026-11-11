@@ -279,6 +279,30 @@ trajectory budget of an unmapped model is now that of a mapped model that declar
 other side of the rule, a mapped model without vision is still refused, so it passes at both pins
 and fails a replay that skips the check for every model.
 
+## 2026-11-10 pin move for judge levels
+
+The pin moved from `3e692109` to `c0d4f902`, the head of `patched/v0.24.0` after harbor-patches PR
+84 merged and the only commit between the two. Reward Kit reads `REWARDKIT_JUDGE_EFFORT` over an
+LLM judge's rubric `reasoning_effort`, and refuses a value outside LiteLLM's `REASONING_EFFORT`.
+The claude-code judge passes `CLAUDE_CODE_MODEL_EFFORT` as `claude --effort`. The codex, agy and
+claude-code rows in `judge_clis.py` state their level variable and levels, and one `row_effort`
+check reads them. `test_the_level_selectors_are_the_pinned_rewardkits_own` in
+`packages/ge-core/tests/test_judge_effort.py` imports the installed Reward Kit's
+`JUDGE_EFFORT_ENV` and rows, so it fails at `3e692109` and whenever GE's selectors and the
+pinned rows disagree.
+
+## 2026-11-10 pin move for provider outages
+
+The pin moved from `c0d4f902` (above) to `72b84efc`, the head of `patched/v0.24.0` after
+harbor-patches PR 85 merged. Its tree is `c0d4f902`'s plus one patch. `provider-5xx-transient` adds two rows to `BaseInstalledAgent.ERROR_PATTERNS` for a
+status a CLI prints after "API Error". `500` maps to `ApiInternalServerError`, and `502`-`504` and
+`520`-`529` map to `ApiOverloadedError`. `501`, `505`-`511` and every 4xx stay `UnknownApiError`.
+Before this, xAI's HTTP 525 ended four Grok runs on 2026-11-09 as `UnknownApiError`, and no retry
+fired. GE maps the transient types to `provider_unavailable`
+([run outcome classification](run-outcome-classification.md)).
+`test_the_pin_reads_a_provider_outage_as_transient` in `packages/ge-core/tests/test_harbor_pin.py`
+fails if a later replay loses the rows.
+
 ## 2026-11-09 pin move for offline verifiers
 
 The pin moved from `60847aaa` to `a60b4927`, the head of `patched/v0.24.0` after harbor-patches PR

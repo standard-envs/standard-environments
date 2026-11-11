@@ -6,11 +6,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentRosterEntry, Credential } from "@/contracts";
 import type { CampaignSetup } from "@/data/campaigns-client";
 import type { JudgeSourceCatalog } from "@/data/client";
+import { JUDGE_SOURCE_LEVELS } from "@/data/judge-source-levels.fixture";
 import * as api from "@/data/client";
 import { stubAgentRoster } from "@/data/roster.test-support";
-import { datasetSource } from "@/data/run-groups-client";
+import { datasetSource, sourceKey } from "@/data/run-groups-client";
 import * as runGroupsApi from "@/data/run-groups-client";
 import * as skillOverlaysApi from "@/data/skill-overlays-client";
+import { launchDraftSlot, readLaunchDraft, writeLaunchDraft, type LaunchDraft } from "@/lib/launch-draft";
 
 import { BenchmarkRunLauncher } from "./benchmark-run-launcher";
 
@@ -31,10 +33,12 @@ const SETUP: CampaignSetup = {
 };
 const CODEX_JUDGE: JudgeSourceCatalog = {
   id: "codex",
+  ...JUDGE_SOURCE_LEVELS["codex"],
   state: "live",
   models: [{ slug: "gpt-5.6-sol", efforts: [], defaultEffort: "low" }],
   label: "codex — Codex CLI",
   credentialProvider: "openai",
+  credentialKinds: ["oauth_subscription", "api_key"],
   credentialRequired: true,
 };
 
@@ -142,6 +146,33 @@ afterEach(() => {
 });
 
 describe("a join's locked launcher", () => {
+  // A start keeps this tab's picks across a reload; a join opens on the setup it joins and stores nothing.
+  it("opens on the campaign's setup, not this tab's kept picks, and keeps none", async () => {
+    const slot = launchDraftSlot("dev-contributor", sourceKey(datasetSource(DATASET_ID)), "campaign");
+    const kept: LaunchDraft = {
+      targets: [], rounds: 4, maxConcurrency: null, continuation: "", useActiveSkill: false,
+      skillOverlay: { overlayId: "", compare: false }, automaticRetries: 3, runLane: "docker",
+      judge: { backend: "", model: "", effort: "", credentialId: "" },
+    };
+    writeLaunchDraft(slot, kept);
+    stubAgentRoster({ items: [rosterRow()], total: 1, limit: 100, offset: 0 });
+    renderCampaign(SETUP);
+    await screen.findByRole("button", { name: "Join campaign" });
+    expect(screen.getByRole("combobox", { name: "Automatic retries" })).toHaveValue("1");
+    expect(readLaunchDraft(slot)).toEqual(kept);
+  });
+
+  it("lets a campaign start reopen on this tab's kept picks", async () => {
+    writeLaunchDraft(launchDraftSlot("dev-contributor", sourceKey(datasetSource(DATASET_ID)), "campaign"), {
+      targets: [], rounds: 4, maxConcurrency: null, continuation: "", useActiveSkill: false,
+      skillOverlay: { overlayId: "", compare: false }, automaticRetries: 3, runLane: "docker",
+      judge: { backend: "", model: "", effort: "", credentialId: "" },
+    });
+    stubAgentRoster({ items: [rosterRow()], total: 1, limit: 100, offset: 0 });
+    renderCampaign(null);
+    expect(await screen.findByRole("combobox", { name: "Automatic retries" })).toHaveValue("3");
+  });
+
   it("keeps the harness and model out of reach and says the name is public", async () => {
     stubAgentRoster({ items: [rosterRow()], total: 1, limit: 100, offset: 0 });
     renderCampaign(SETUP);
@@ -250,10 +281,12 @@ describe("a join's locked launcher", () => {
   it("opens a join on the starter's judge and lets the joiner pick their own", async () => {
     const claude: JudgeSourceCatalog = {
       id: "claude-code",
+      ...JUDGE_SOURCE_LEVELS["claude-code"],
       state: "live",
       models: [{ slug: "claude-haiku-5-5", efforts: [], defaultEffort: "low" }],
       label: "claude-code — Claude Code",
       credentialProvider: "anthropic",
+      credentialKinds: ["oauth_subscription", "api_key"],
       credentialRequired: true,
     };
     vi.spyOn(api, "fetchJudgeCatalog").mockResolvedValue([CODEX_JUDGE, claude]);

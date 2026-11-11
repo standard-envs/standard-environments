@@ -43,6 +43,13 @@ supersedes: []
 
 # Nightly Database Dumps
 
+**Stopped on 2026-11-10 at the principal's word.** The agent is unloaded and disabled on the
+Mac (`launchctl bootout` and `launchctl disable` on `com.general-environments.ge-backup`); its
+plist, scripts and the copies under `~/Backups` are left in place. It was pulling about 23 GiB
+a day out of the CAS bucket and a 6 GB dump out of Cloud SQL, both billed as internet transfer.
+Cloud SQL's own backups and GCS soft delete are the recovery copies now. The rest of this note
+describes the job as it ran, and how to install it again.
+
 Every night at 04:00 local time a launchd agent on the operator's Mac runs
 `infra/db-dumps/nightly.sh`. It does three things, and always tries all of them:
 

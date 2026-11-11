@@ -21,7 +21,8 @@ def alert_for(event: Mapping[str, Any]) -> Alert:
     message_id = str(event["gmail_message_id"])
     ref = str(event.get("source_ref") or message_id)
     headers = [f"From: {event.get('sender', '')}", f"Subject: {event.get('subject', '')}"]
-    links = [link for link in event.get("links", []) if ref in link]
+    found = event.get("links", [])
+    links = [link for link in found if ref in link] if event.get("source_ref") else list(found)
     text = "\n".join([*headers, f"Date: {event.get('received_at', '')}", "", str(event.get("text", ""))])
     earlier = [str(event["history"])] if event.get("history") else []
     return Alert(message_id, redact("\n".join([text, *links, *earlier])), ref)

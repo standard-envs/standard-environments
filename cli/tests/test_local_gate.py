@@ -587,6 +587,8 @@ def test_secure_gate_transports_exact_judge_secret_outside_argv_and_env(
             "OPENAI_API_KEY": secret,
             "REWARDKIT_JUDGE": "codex",
             "REWARDKIT_MODEL": "gpt-5.2",
+            # No --judge-effort: the launch default (2026-11-10).
+            "CODEX_MODEL_EFFORT": "medium",
         },
         "unset": ["CODEX_HOME"],
     }
@@ -1254,18 +1256,66 @@ def test_secure_gate_sends_the_judges_effort_as_its_own_selector(
     }
 
 
+@pytest.mark.parametrize(
+    ("judge", "model", "selector", "level"),
+    [
+        ("codex", "gpt-5.4", "CODEX_MODEL_EFFORT", "medium"),
+        ("agy", "gemini-3.7-flash-high", "AGY_MODEL_EFFORT", "high"),
+    ],
+)
+def test_secure_gate_runs_a_judge_naming_no_level_at_its_default(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    judge: str,
+    model: str,
+    selector: str,
+    level: str,
+) -> None:
+    """A local gate naming no --judge-effort runs its judge as a launch does: at
+    `medium`, else at the slug's only tier."""
+    task_dir = tmp_path / "task"
+    jobs_dir = tmp_path / "jobs"
+    task_dir.mkdir()
+    jobs_dir.mkdir()
+    monkeypatch.setattr(_harbor, "require", lambda *_args: "/usr/bin/true")
+    observed: dict[str, object] = {}
+
+    def fake_run(
+        command: list[str], **kwargs: object
+    ) -> subprocess.CompletedProcess[str]:
+        """Read the verifier channel the supervisor would receive."""
+        channel_path = Path(command[command.index("--verifier-channel") + 1])
+        observed["channel"] = json.loads(channel_path.read_text())
+        Path(command[command.index("--exit-code") + 1]).write_text("0")
+        Path(command[command.index("--log") + 1]).write_text("")
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    _harbor.secure_gate_run(
+        task_dir=task_dir,
+        rung=GateRung.ORACLE,
+        jobs_dir=jobs_dir,
+        judge=judge,
+        model=model,
+    )
+    assert observed["channel"] == {
+        "env": {"REWARDKIT_JUDGE": judge, "REWARDKIT_MODEL": model, selector: level},
+        "unset": [],
+    }
+
+
 def test_secure_gate_refuses_an_effort_for_a_judge_without_one(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """claude-code takes no effort, so --judge-effort is refused before Harbor."""
+    """A self-hosted judge's endpoint fixes its reasoning (every other judge takes a
+    level since 2026-11-10), so --judge-effort is refused before Harbor."""
     monkeypatch.setattr(_harbor, "require", lambda *_args: "/usr/bin/true")
     with pytest.raises(ValueError, match="takes no --judge-effort"):
         _harbor.secure_gate_run(
             task_dir=tmp_path,
             rung=GateRung.ORACLE,
             jobs_dir=tmp_path,
-            judge="claude-code",
-            model="sonnet",
+            judge="openai/sh-0123abcd-qwen",
             effort="low",
         )
 

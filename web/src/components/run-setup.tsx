@@ -32,7 +32,9 @@ import {
   credentialsForJudge,
   judgeConfigurationRefusal,
   judgeRouteRefusal,
-  judgeTakesEffort,
+  defaultJudgeLevel,
+  judgeLevel,
+  judgeLevels,
   selectPreferredCredential,
   startConfiguredRun,
 } from "@/data/run-setup";
@@ -58,7 +60,7 @@ import {
   withSatisfyingCredential,
 } from "@/lib/harness-routing";
 import { type CardPick, cardRow, cardRowKey, rowKeyOf, listingStalledMessage } from "@/lib/harness-versions";
-import { launchOptionRefusal } from "@/lib/launch-options";
+import { launchOptionRefusal, pickedCatalogModel } from "@/lib/launch-options";
 
 const GATE_PROBE_AGENTS = new Set(["nop", "oracle"]);
 const NO_TARGET_REFUSAL = "Select at least one harness to start a run.";
@@ -440,9 +442,7 @@ export function runTargetRefusal(
     const optionRefusal = launchOptionRefusal(
       agent,
       target,
-      target.gatewayCatalogModel ?? (gatewayRouted ? agent.gatewayModels?.models : agent.modelCatalog.models)?.find(
-        (candidate) => candidate.providerModelId === target.providerModelId,
-      ),
+      pickedCatalogModel(agent, target, gatewayRouted),
       gatewayRouted,
       chosenTargets.length === 1,
     );
@@ -773,7 +773,7 @@ export function useJudgeSetup(devUserId: string) {
   const queryClient = useQueryClient();
   const [judgeBackend, setJudgeBackend] = useState("");
   const [judgeModel, setJudgeModel] = useState("");
-  const [judgeEffort, setJudgeEffort] = useState("");
+  const [judgeEffortChoice, setJudgeEffort] = useState("");
   const [judgeCredentialChoice, setJudgeCredentialChoice] = useState<
     string | null
   >(null);
@@ -810,6 +810,12 @@ export function useJudgeSetup(devUserId: string) {
   // The picked credential's own listing, so a refused sibling key cannot hide it.
   const selectedCatalog = useJudgeCatalog(devUserId, judgeCredentialId);
   const judgeSources = selectedCatalog.data ?? catalogSources;
+  // Every reader (the control, a summary, the request) sees the level the judge runs at.
+  const judgeEffort = judgeLevel(
+    judgeSources.find((source) => source.id === judgeBackend),
+    judgeModel,
+    judgeEffortChoice,
+  );
   const setJudgeCredentialId = useCallback((credentialId: string) => {
     setJudgeCredentialChoice(credentialId);
   }, []);
@@ -925,9 +931,7 @@ export function JudgeControls({
 }) {
   const judgeSource = judgeSources.find((source) => source.id === judgeBackend);
   const judgeModelChoices = judgeSource?.models ?? [];
-  const selectedJudgeModel = judgeModelChoices.find(
-    (model) => model.slug === judgeModel,
-  );
+  const judgeLevelChoices = judgeLevels(judgeSource, judgeModel);
   const judgeCredentialChoices = credentialsForJudge(judgeChoices, judgeSource);
   const soleJudgeCredential = judgeCredentialChoices[0];
   const soleUsableCredentialIsSelected =
@@ -1025,21 +1029,21 @@ export function JudgeControls({
           ) : null}
         </label>
       ) : null}
-      {judgeModel && judgeTakesEffort(judgeBackend) && selectedJudgeModel?.efforts.length ? (
+      {judgeModel && judgeLevelChoices.length ? (
         <label className="grid gap-1 font-mono text-[10.5px] text-faint">
           judge effort
           <select
             className="input"
-            value={judgeEffort}
+            value={judgeEffort || defaultJudgeLevel(judgeSource, judgeModel)}
             onChange={(event) => onPickJudgeEffort(event.target.value)}
           >
-            {/* A model naming no default tier (agy's base) runs its first. */}
-            <option value="">
-              {selectedJudgeModel.defaultEffort
-                ? `model default: ${selectedJudgeModel.defaultEffort}`
-                : `first listed: ${selectedJudgeModel.efforts[0]}`}
-            </option>
-            {selectedJudgeModel.efforts.map((effort) => (
+            {/* A pick a catalog refresh removed stays shown, so the refusal names what is seen. */}
+            {judgeEffort && !judgeLevelChoices.includes(judgeEffort) ? (
+              <option value={judgeEffort} disabled>
+                {judgeEffort} (no longer offered)
+              </option>
+            ) : null}
+            {judgeLevelChoices.map((effort) => (
               <option key={effort} value={effort}>
                 {effort}
               </option>

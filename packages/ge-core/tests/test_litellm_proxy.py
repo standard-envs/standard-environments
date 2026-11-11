@@ -542,8 +542,12 @@ async def test_proxy_error_retains_sanitized_http_status() -> None:
 def test_local_proxy_config_routes_openrouter_without_retaining_secrets() -> None:
     """OpenRouter routes stay in config, and session forwarding is explicit."""
     config = yaml.safe_load((ROOT / "infra/litellm/config.yaml").read_text())
+    # SE key catch-alls hold no key; test_ge_callbacks.py pins them to the registry.
+    platform = [
+        m for m in config["model_list"] if not m["model_name"].startswith("ge-sk-")
+    ]
 
-    assert config["model_list"] == [
+    assert platform == [
         {
             "model_name": "openrouter/anthropic/*",
             "litellm_params": {
@@ -574,7 +578,9 @@ def test_local_proxy_config_routes_openrouter_without_retaining_secrets() -> Non
     assert config["litellm_settings"]["callbacks"] == [
         "strip_provider_headers.handler",
         "ge_callbacks.proxy_handler_instance",
+        "ge_call_records.proxy_handler_instance",
     ]
+    assert config["litellm_settings"]["global_disable_no_log_param"] is True
 
 
 def test_local_gateway_task_can_import_the_serving_provider_callback() -> None:
@@ -589,13 +595,19 @@ def test_local_gateway_task_can_import_the_serving_provider_callback() -> None:
     callbacks = str(ROOT / "infra" / "litellm" / "callbacks")
     sys.path.insert(0, callbacks)
     try:
-        handler = get_instance_fn(
-            "ge_callbacks.proxy_handler_instance",
-            config_file_path=str(ROOT / "infra" / "litellm" / "config.yaml"),
-        )
+        handlers = [
+            get_instance_fn(
+                f"{module}.proxy_handler_instance",
+                config_file_path=str(ROOT / "infra" / "litellm" / "config.yaml"),
+            )
+            for module in ("ge_callbacks", "ge_call_records")
+        ]
     finally:
         sys.path.remove(callbacks)
-    assert type(handler).__name__ == "ServingProviderStamp"
+    assert [type(h).__name__ for h in handlers] == [
+        "ServingProviderStamp",
+        "CallRecords",
+    ]
 
 
 def test_provider_header_filter_drops_the_hop_token_and_request_id() -> None:
@@ -618,6 +630,29 @@ def test_provider_header_filter_drops_the_hop_token_and_request_id() -> None:
 
     assert data["headers"] == {"x-session-id": "ge-kept"}
     assert "hop-token" not in str(data["headers"])
+
+
+def test_provider_header_filter_keeps_claude_code_ids_for_the_record_only() -> None:
+    """The facade forwards them so call records can group a session; no provider got
+    them before, and the record reads LiteLLM's own copy of the request headers."""
+    from litellm.proxy.types_utils.utils import get_instance_fn
+
+    handler = get_instance_fn(
+        "strip_provider_headers.handler",
+        config_file_path=str(ROOT / "infra/litellm/config.yaml"),
+    )
+    headers = {
+        "x-session-id": "ge-kept",
+        "x-claude-code-session-id": "8d1c2a0e-session",
+        "X-Claude-Code-Agent-Id": "agent-7",
+        "x-claude-code-parent-agent-id": "agent-1",
+    }
+
+    data = asyncio.run(
+        handler.async_pre_call_hook(None, None, {"headers": headers}, "acompletion")
+    )
+
+    assert data["headers"] == {"x-session-id": "ge-kept"}
 
 
 async def test_proxy_lists_only_one_platform_providers_db_models() -> None:

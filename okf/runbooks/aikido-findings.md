@@ -53,7 +53,7 @@ Search every lockfile, not just the one the finding names:
 | Ecosystem | Lockfiles |
 | --- | --- |
 | Python (uv) | `uv.lock`, `infra/litellm/uv.lock` |
-| pnpm | `web/pnpm-lock.yaml`, `landing/pnpm-lock.yaml`, `ramp-up/pnpm-lock.yaml` |
+| pnpm | `web/pnpm-lock.yaml`, `landing/pnpm-lock.yaml`, `ramp-up/pnpm-lock.yaml`, `motion/pnpm-lock.yaml` |
 | npm | `services/zero/package-lock.json`, `packages/ge-core/src/ge_core/plugins/skill2env/_upstream/generator-package-lock.json` (the skill2env creator image; its manifest is `generator-package.json`) |
 
 For each copy, record the lockfile, the locked version, its major line and the dependency path that pulls it in (#1439's note tables these).
@@ -90,7 +90,7 @@ Then search the whole repository for the package name outside the lockfiles: ima
   When the fix is newer than 14 days, its `[tool.uv.exclude-newer-package]` cutoff sits just after the chosen release, so the lock takes that release and nothing newer (#1165's certifi cutoff takes 2026.10.19, not 2026.10.23).
 - For a transitive Node copy, first check its parent: when a newer release of the parent accepts the fixed version, upgrade the parent (#1124 moved `solid-js` to 1.9.16, whose `~1.6.8` range takes the fixed seroval; 1.9.15 allowed only `~1.5.4`).
 - An exact override in the root's `package.json` is for a parent that still pins the vulnerable release:
-  - pnpm roots (`web`, `landing`, `ramp-up`) keep overrides under `pnpm.overrides`;
+  - pnpm roots (`web`, `landing`, `ramp-up`, `motion`) keep overrides under `pnpm.overrides`;
   - `services/zero` (npm) keeps them under top-level `overrides`.
 - When one root locks the package on several major lines, write one override per major, keyed by its range (`"undici@^7": "7.30.1"`, `"undici@^8": "8.12.3"`), so an override never moves a copy to another major.
 - The research note names the parent that pins the vulnerable release. An override stays after that parent moves, because a `pinned` floor row requires it (#1124's `sharp` override is the example).
@@ -122,7 +122,7 @@ For the same reason, pass `--no-build` to every `uv lock`, so no build backend r
 `uv sync` cannot take `--no-build`, since `harbor` has no wheel, so pass it `--no-build-package` for every package the lock diff adds or updates, not only the fixed one; no registry package in either `uv.lock` is sdist-only today.
 Run the floor test again; it passes against the new lockfiles.
 Then run the build or tests of every app whose dependency or parent changed, whether or not its major moved: #1439 ran Zero's web tests, landing's Astro diagnostics and its build tests.
-The pre-push hook's Node table (`NODE_PACKAGES` in `scripts/run_touched_tests.py`) covers only `landing`, so `ramp-up` and `services/zero` need their checks run by hand, and the skill2env lock needs `packages/ge-core/tests/plugins/skill2env/`.
+The pre-push hook's Node table (`NODE_PACKAGES` in `scripts/run_touched_tests.py`) covers `landing`, `services/zero` and `motion`, so `ramp-up` needs its checks run by hand, and the skill2env lock needs `packages/ge-core/tests/plugins/skill2env/`.
 These checks run in the session's own checkout, as #1439's did, with no sandbox: the 14-day cooldown and the disabled install and build hooks above guard against a compromised release.
 A review on 2026-11-05 asked for a credential-free sandbox; it was declined under the principal's direction to default to the less strict design.
 

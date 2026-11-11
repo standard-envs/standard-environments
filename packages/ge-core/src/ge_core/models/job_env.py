@@ -30,6 +30,9 @@ from ge_core.models.model_providers import (
 from ge_core.models.model_shapes import (
     CLAUDE_JUDGE_MODEL_PATTERN,
     CODEX_JUDGE_MODEL_PATTERN,
+    DEFAULT_JUDGE_EFFORT,
+    MODEL_JUDGE_EFFORT_ENV,
+    MODEL_JUDGE_EFFORT_VALUES,
     OPENROUTER_JUDGE_ROUTE_PATTERN,
     is_claude_judge_model,
     is_codex_judge_model,
@@ -41,12 +44,15 @@ __all__ = [
     "CODEX_JUDGE_MODEL_PATTERN",
     "JOB_ENV_SELECTOR_HELP",
     "JOB_ENV_SELECTOR_NAMES",
+    "JOB_ENV_SELECTOR_RULES",
     "JOB_ENV_SELECTOR_VALUES",
     "JUDGE_MODEL_VALUES",
     "OPENROUTER_JUDGE_ROUTE_PATTERN",
     "ROUTED_JUDGE_PREFIXES",
     "SHAPED_JUDGE_MODELS",
     "effort_selector",
+    "judge_effort_levels",
+    "with_default_judge_effort",
     "is_claude_judge_model",
     "is_codex_judge_model",
     "judge_provider_for_selector",
@@ -148,6 +154,11 @@ JOB_ENV_SELECTOR_VALUES: Mapping[str, frozenset[str]] = MappingProxyType(
         "REWARDKIT_JUDGE": frozenset(provider.id for provider in _CLI_JUDGES),
         "REWARDKIT_MODEL": frozenset().union(*JUDGE_MODEL_VALUES.values()),
         **{name: provider.effort_values for name, provider in _EFFORT_JUDGES.items()},
+        **(
+            {MODEL_JUDGE_EFFORT_ENV: MODEL_JUDGE_EFFORT_VALUES}
+            if _ROUTED_JUDGES
+            else {}
+        ),
     }
 )
 
@@ -160,25 +171,65 @@ UNOFFERED_REWARDKIT_JUDGES: frozenset[str] = frozenset({"fx"})
 
 def effort_selector(judge: str | None) -> str | None:
     """The selector carrying *judge*'s reasoning effort, or None if it takes none."""
-    return next(
-        (name for name, provider in _EFFORT_JUDGES.items() if provider.id == judge),
-        None,
-    )
+    provider = judge_provider_for_selector(judge)
+    return provider.judge_effort_env if provider is not None else None
 
 
-JOB_ENV_SELECTOR_HELP = (
-    "Per-job selector, repeatable. Approved values: REWARDKIT_JUDGE="
+def judge_effort_levels(env: Mapping[str, str]) -> frozenset[str]:
+    """The levels *env*'s judge may run at: an effort-tiered CLI's per-slug ones,
+    else its judge's whole vocabulary; empty when the judge takes none."""
+    judge, model = env.get("REWARDKIT_JUDGE"), env.get("REWARDKIT_MODEL")
+    provider = judge_provider_for_selector(judge)
+    if provider is None or provider.judge_effort_env is None:
+        return frozenset()
+    if provider.judge_selector is JudgeSelector.PROVIDER_ROUTE:
+        return provider.judge_effort_values
+    if not model:
+        return frozenset()
+    if provider.effort_required:
+        return provider.efforts_for_slug(model)
+    return provider.judge_effort_values
+
+
+def with_default_judge_effort(env: Mapping[str, str] | None) -> dict[str, str] | None:
+    """*env* plus its judge's default level when it names none: `medium` (principal,
+    2026-11-10), else its only level (an agy slug's own tier); else unchanged."""
+    if env is None:
+        return None
+    # Review 2026-11-10: `medium` is no new level. The pinned Reward Kit already sent
+    # its rubric default `medium` to routed judges, and every production codex catalog
+    # model lists `medium`; a judge whose levels lack it is left unchanged.
+    selector = effort_selector(env.get("REWARDKIT_JUDGE"))
+    if selector is None or selector in env:
+        return dict(env)
+    levels = judge_effort_levels(env)
+    if DEFAULT_JUDGE_EFFORT in levels:
+        return {**env, selector: DEFAULT_JUDGE_EFFORT}
+    if len(levels) == 1:
+        return {**env, selector: next(iter(levels))}
+    return dict(env)
+
+
+#: What each selector admits, for the CLI's help and the API's refusal alike.
+JOB_ENV_SELECTOR_RULES = (
+    "REWARDKIT_JUDGE="
     "codex|claude-code|agy for a CLI judge, or openrouter/<vendor>/<model> "
     "for a provider LLM judge, or openai/byok/<provider>/<model> for a judge on "
     "a saved API key; REWARDKIT_MODEL must name a value reviewed for "
     "that CLI judge (codex: the account catalog, query with `codex debug "
     "models`; claude-code: claude CLI ids/aliases; agy: the live `agy "
     "models` catalog) and never accompanies a provider judge; "
-    "CODEX_MODEL_EFFORT=low|medium|high|xhigh|max|ultra optionally overrides "
-    "a selected codex model; AGY_MODEL_EFFORT=low|medium|high pairs only with "
+    "CODEX_MODEL_EFFORT=low|medium|high|xhigh|max|ultra sets a selected codex "
+    "model's level and CLAUDE_CODE_MODEL_EFFORT=low|medium|high|xhigh|max a "
+    "claude-code one; AGY_MODEL_EFFORT=low|medium|high pairs only with "
     "REWARDKIT_JUDGE=agy "
     "and the slug's measured effort, and is required for effort-tiered agy "
-    "slugs."
+    "slugs; REWARDKIT_JUDGE_EFFORT sets a provider LLM judge's level "
+    "(none|minimal|low|medium|high|xhigh). A judge that takes a level and names "
+    f"none runs at {DEFAULT_JUDGE_EFFORT}."
+)
+JOB_ENV_SELECTOR_HELP = (
+    f"Per-job selector, repeatable. Approved values: {JOB_ENV_SELECTOR_RULES}"
 )
 
 
@@ -250,6 +301,12 @@ def refused_job_env_selector_names(env: Mapping[str, str]) -> frozenset[str]:
             # Effort-tiered slugs hard-reject at the CLI's arg parse when the
             # flag is absent; refusing here fails submit, not grading.
             refused.add(name)
+    # A routed judge's level pairs with a routed judge only; its value is checked above.
+    if (
+        MODEL_JUDGE_EFFORT_ENV in env
+        and effort_selector(judge) != MODEL_JUDGE_EFFORT_ENV
+    ):
+        refused.add(MODEL_JUDGE_EFFORT_ENV)
     return frozenset(refused)
 
 

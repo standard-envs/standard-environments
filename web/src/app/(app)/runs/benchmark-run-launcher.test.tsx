@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AgentRosterEntry, Credential } from "@/contracts";
 import type { JudgeSourceCatalog } from "@/data/client";
+import { JUDGE_SOURCE_LEVELS } from "@/data/judge-source-levels.fixture";
 import type { CorpusTask, CorpusTaskPage } from "@/data/dataset-client";
 import * as datasetApi from "@/data/dataset-client";
 import * as api from "@/data/client";
@@ -87,6 +88,7 @@ function runGroup(overrides: Partial<RunGroup> = {}): RunGroup {
 const JUDGE_SOURCES: readonly JudgeSourceCatalog[] = [
   {
     id: "codex",
+    ...JUDGE_SOURCE_LEVELS["codex"],
     state: "live",
     models: [
       {
@@ -97,6 +99,7 @@ const JUDGE_SOURCES: readonly JudgeSourceCatalog[] = [
     ],
     label: "codex — Codex CLI",
     credentialProvider: "openai",
+    credentialKinds: ["oauth_subscription", "api_key"],
     credentialRequired: true,
   },
 ];
@@ -104,10 +107,12 @@ const JUDGE_SOURCES: readonly JudgeSourceCatalog[] = [
 const OPENROUTER_JUDGE_SOURCES: readonly JudgeSourceCatalog[] = [
   {
     id: "openrouter",
+    ...JUDGE_SOURCE_LEVELS["openrouter"],
     state: "static",
     models: [{ slug: "openai/gpt-5", efforts: [] }],
     label: "OpenRouter",
     credentialProvider: "openrouter",
+    credentialKinds: ["api_key"],
     credentialRequired: true,
   },
 ];
@@ -1828,7 +1833,7 @@ describe("BenchmarkRunLauncher", () => {
     expect(await screen.findByText(/shares one account's rate limit/)).toBeInTheDocument();
   });
 
-  it("offers a judge effort only on a backend that sends one (L7 review #3)", async () => {
+  it("offers a judge effort on every judge, the model's own levels first (2026-11-10)", async () => {
     vi.mocked(api.fetchJudgeCatalog).mockResolvedValue([
       ...JUDGE_SOURCES,
       {
@@ -1852,7 +1857,11 @@ describe("BenchmarkRunLauncher", () => {
       await screen.findByRole("combobox", { name: /^judge model/ }),
       "openai/gpt-5",
     );
-    expect(screen.queryByRole("combobox", { name: "judge effort" })).not.toBeInTheDocument();
+    const routed = await screen.findByRole("combobox", { name: "judge effort" });
+    expect(within(routed).getAllByRole("option").map((o) => o.textContent)).toEqual([
+      "low",
+      "high",
+    ]);
 
     await user.selectOptions(screen.getByRole("combobox", { name: "judge" }), "codex");
     await user.selectOptions(
@@ -2340,7 +2349,7 @@ describe("BenchmarkRunLauncher", () => {
         harborModelName: `openai/${judgeAlias}`, loadOptions: {...entryModel.loadOptions!, contextLength: 128000, parallelSlots: 1}},
     ]}]);
     vi.mocked(api.fetchJudgeCatalog).mockResolvedValue([{
-      id: "self-hosted", state: "live", label: "Self-hosted", credentialProvider: "openai",
+      id: "self-hosted", state: "live", label: "Self-hosted", credentialProvider: "openai", credentialKinds: [],
       credentialRequired: false, judgeRoutePrefix: "openai",
       models: [{slug: judgeAlias, efforts: []}],
     }]);
@@ -2439,7 +2448,7 @@ describe("BenchmarkRunLauncher", () => {
   it("awaits the Studio judge settings and refuses a failed load before submission", async () => {
     const alias = "sh-1a2b3c4d-muse";
     vi.mocked(api.fetchJudgeCatalog).mockResolvedValue([{
-      id: "self-hosted", state: "live", label: "Self-hosted", credentialProvider: "openai",
+      id: "self-hosted", state: "live", label: "Self-hosted", credentialProvider: "openai", credentialKinds: [],
       credentialRequired: false, judgeRoutePrefix: "openai", models: [{slug: alias, efforts: []}],
     }]);
     vi.mocked(api.fetchEndpoints).mockResolvedValue([{
@@ -2474,7 +2483,7 @@ describe("BenchmarkRunLauncher", () => {
   it.each([true, false])("checks fresh Studio judge certification after settings save (changed: %s)", async (changed) => {
     const alias = "sh-1a2b3c4d-muse";
     vi.mocked(api.fetchJudgeCatalog).mockResolvedValue([{
-      id: "self-hosted", state: "live", label: "Self-hosted", credentialProvider: "openai",
+      id: "self-hosted", state: "live", label: "Self-hosted", credentialProvider: "openai", credentialKinds: [],
       credentialRequired: false, judgeRoutePrefix: "openai", models: [{slug: alias, efforts: []}],
     }]);
     vi.mocked(api.fetchEndpoints).mockResolvedValue([{
@@ -2523,7 +2532,7 @@ describe("BenchmarkRunLauncher", () => {
   it.each(["loaded", "failed"] as const)("rebinds a judge variant alias after %s settlement and holds the obsolete launch request", async (outcome) => {
     const alias = "sh-1a2b3c4d-muse";
     vi.mocked(api.fetchJudgeCatalog).mockResolvedValue([{
-      id: "self-hosted", state: "live", label: "Self-hosted", credentialProvider: "openai",
+      id: "self-hosted", state: "live", label: "Self-hosted", credentialProvider: "openai", credentialKinds: [],
       credentialRequired: false, judgeRoutePrefix: "openai", models: [{slug: alias, efforts: []}],
     }]);
     vi.mocked(api.fetchEndpoints).mockResolvedValue([{
@@ -2553,7 +2562,7 @@ describe("BenchmarkRunLauncher", () => {
               speculativeType: null, gpuMemoryMode: null, llamaExtraArgs: []}},
           harborModelName: `openai/${updatedAlias}`}))})));
       vi.mocked(api.fetchJudgeCatalog).mockResolvedValue([{
-        id: "self-hosted", state: "live", label: "Self-hosted", credentialProvider: "openai",
+        id: "self-hosted", state: "live", label: "Self-hosted", credentialProvider: "openai", credentialKinds: [],
         credentialRequired: false, judgeRoutePrefix: "openai", models: [{slug: updatedAlias, efforts: []}],
       }]);
       return {state: original[0]!.models[0]!.gatewayAlias === alias ? outcome : "loaded", phase: null, fraction: null, bytesLoaded: null, bytesTotal: null, startedAt: null, error: null};
@@ -4576,4 +4585,86 @@ it("allows a launch that will prepare its runner automatically", async () => {
   await user.click(screen.getByRole("radio", { name: "GCP Batch" }));
   expect(screen.getByText("prepares automatically")).toBeVisible();
   expect(screen.getByRole("button", { name: "Launch run group" })).toBeEnabled();
+});
+
+describe("BenchmarkRunLauncher kept picks", () => {
+  beforeEach(() => {
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({ items: [task(1)], total: 1, limit: 500, offset: 0 });
+    stubAgentRoster({ items: [rosterEntry()], total: 1, limit: 100, offset: 0 });
+  });
+
+  /** Picks a harness, two rounds, the codex judge on the chosen credential and GCP Batch. */
+  async function pickEverything() {
+    const user = userEvent.setup();
+    const view = await renderLauncher();
+    await screen.findByRole("option", { name: /aider/ });
+    await user.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "aider");
+    await user.selectOptions(screen.getByRole("combobox", { name: "Rounds" }), "2");
+    await user.selectOptions(screen.getByRole("combobox", { name: "judge" }), "codex");
+    await user.selectOptions(await screen.findByRole("combobox", { name: /^judge model/ }), "gpt-5.6-sol");
+    await user.selectOptions(await screen.findByRole("combobox", { name: "judge effort" }), "ultra");
+    await user.selectOptions(await screen.findByRole("combobox", { name: "judge credential" }), JUDGE_CREDENTIAL_ID);
+    await user.click(screen.getByRole("radio", { name: "GCP Batch" }));
+    view.unmount();
+  }
+
+  // A deploy, a failed page request or a refresh reloads the page; the form reopens as it was left.
+  it("reopens on this tab's last picks after the page reloads", async () => {
+    await pickEverything();
+    await renderLauncher(DATASET_ID, "dev-contributor", false);
+
+    expect(await screen.findByRole("status", { name: "aider model selection" })).toHaveTextContent("vendor/model");
+    expect(screen.getByRole("combobox", { name: "Rounds" })).toHaveValue("2");
+    await waitFor(() => expect(screen.getByRole("combobox", { name: "judge" })).toHaveValue("codex"));
+    expect(screen.getByRole("combobox", { name: /^judge model/ })).toHaveValue("gpt-5.6-sol");
+    expect(await screen.findByRole("combobox", { name: "judge effort" })).toHaveValue("ultra");
+    expect(screen.getByRole("combobox", { name: "judge credential" })).toHaveValue(JUDGE_CREDENTIAL_ID);
+    expect(await screen.findByRole("radio", { name: "GCP Batch" })).toBeChecked();
+  });
+
+  // Review finding (2026-11-11): a judge credential the user cleared came back as the default after a reload.
+  it("keeps a judge credential the user cleared, though another is the default", async () => {
+    vi.spyOn(api, "fetchCredentials").mockResolvedValue([
+      runCredential(),
+      { ...judgeCredential("f170263d-a7da-4471-9eb4-97d1972ba455", "first judge"), isDefault: true },
+      judgeCredential(JUDGE_CREDENTIAL_ID, "chosen judge"),
+    ]);
+    const user = userEvent.setup();
+    const view = await renderLauncher();
+    await screen.findByRole("option", { name: /aider/ });
+    await user.selectOptions(screen.getByRole("combobox", { name: "judge" }), "codex");
+    const credential = await screen.findByRole("combobox", { name: "judge credential" });
+    await waitFor(() => expect(credential).toHaveValue("f170263d-a7da-4471-9eb4-97d1972ba455"));
+    await user.selectOptions(credential, "");
+    view.unmount();
+
+    await renderLauncher(DATASET_ID, "dev-contributor", false);
+    await waitFor(() => expect(screen.getByRole("combobox", { name: "judge" })).toHaveValue("codex"));
+    await screen.findByRole("option", { name: /first judge/ });
+    expect(screen.getByRole("combobox", { name: "judge credential" })).toHaveValue("");
+  });
+
+  it("keeps picks apart per benchmark and per user", async () => {
+    await pickEverything();
+    const other = await renderLauncher(OTHER_DATASET_ID, "dev-contributor", false);
+    await screen.findByRole("option", { name: /aider/ });
+    expect(screen.queryByRole("status", { name: "aider model selection" })).not.toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Rounds" })).toHaveValue("1");
+    other.unmount();
+
+    await renderLauncher(DATASET_ID, "dev-lab", false);
+    await screen.findByRole("option", { name: /aider/ });
+    expect(screen.queryByRole("status", { name: "aider model selection" })).not.toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Rounds" })).toHaveValue("1");
+  });
+
+  it("works as before when the browser refuses session storage", async () => {
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw new Error("storage off"); });
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("storage off"); });
+    const user = userEvent.setup();
+    await renderLauncher();
+    await screen.findByRole("option", { name: /aider/ });
+    await user.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "aider");
+    expect(screen.getByRole("status", { name: "aider model selection" })).toHaveTextContent("vendor/model");
+  });
 });

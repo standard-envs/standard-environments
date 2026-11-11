@@ -230,8 +230,11 @@ The conversation is one terminal window in the mono family on the app's theme to
 so it follows light and dark. It has a 1px border with 12px corners, sits 12px inside its
 pane, has a screen one step darker than the page in dark mode, and has a title bar naming the
 plugin and the conversation (`TerminalTitle` in `conversation.tsx`). The start view before a conversation exists is the
-same window. A user message is a `>` prompt line and its answer is indented to the same
-column. Task QA and the Benchmark builder share this view.
+same window. Each message is a bordered bubble (`.turn`, `.userMessage` and `.assistantMessage`
+in `conversation.module.css`). The person's message is on the right on a sky tint, after a
+`>` prompt. The agent's answer is on the left in a neutral bubble, under the plugin's name in
+the model color. The composer is a box with a 1px border, and the border turns sky on focus.
+Task QA and the Benchmark builder share this view.
 The transcript is one centered column between the header and the composer. Each answer
 keeps its sources in a collapsed `Sources · N` disclosure with its feedback buttons, so
 evidence reads per message rather than as a summary above the chat. Revision cards and
@@ -722,6 +725,13 @@ tool route cancels the call and any query it is running, and answers 499. Shell,
 tools are disabled by the pinned session command. Evidence text remains untrusted
 model input.
 
+`create_session` stores a new conversation as `queued`, so its first generation launches
+when the conversation is created, not at its first message. The runtime opens the CLI and
+waits up to `idle_seconds` (600) for a message. If none comes, it sends `idle` and exits,
+and a later message launches a new generation as before. A launch that fails before any
+message marks the new conversation failed with its error, and its first message requeues
+it (`submit_message`). Opening an existing conversation starts nothing.
+
 The image installs every pinned row with run instructions and a download into
 `/opt/ge/conversation-clis`:
 Codex 0.159.2 with its separately checksummed code-mode host, Claude Code 2.1.319,
@@ -889,8 +899,8 @@ conversion still leave usage unknown. Conversation usage is unchanged.
 The schema retains whole selection snapshots, native usage/artifact records,
 events and proposal/comparison receipts as JSON documents. SQL never queries
 inside them. Ownership, status, lease generation, sequence and approval identity
-remain relational columns. The category-B guard names these exact document columns;
-the execution-host allowlist confines checkpoint materialization to the Cloud Run job.
+remain relational columns.
+The execution-host allowlist confines checkpoint materialization to the Cloud Run job.
 
 ## Prompt changes and comparisons
 
@@ -1077,7 +1087,7 @@ benchmark, unless the issue is dismissed. Other kinds and public datasets show n
 tunes the agent's setup, and a refinement target is a benchmark's Prompts. Production held 525
 `agent_setup` issues of 846 on 2026-11-01.
 
-Refine opens Task QA at `?view=qa&issue=<id>`, and `GET /task-qa/benchmarks/{id}/issues/{issue_id}/start`
+Refine opens Task QA in place at `?view=qa&issue=<id>` (a URL rewrite the page follows, with no router navigation), and `GET /task-qa/benchmarks/{id}/issues/{issue_id}/start`
 (`task_qa_issues.issue_start`) turns the issue into a context: its report, run groups, jobs and
 trials, read through the admin's own rights, with `issue_id` on the context. The largest
 `agent_setup` issue names 60 jobs and trials and the median 2, against a limit of 500, so a start has

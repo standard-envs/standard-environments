@@ -5,10 +5,20 @@ from __future__ import annotations
 from collections.abc import Sequence
 from uuid import UUID
 
+from pydantic import SecretStr
+
 from ge_core.adapters.litellm_proxy import (
     ByokModelRegistration,
     LiteLlmProxyClient,
     VirtualKeyRequest,
+)
+from ge_core.models.saved_key_routes import (
+    RECORD_SWITCH_FIELD,
+    RECORD_SWITCH_OFF,
+    REVOKED_CREDENTIAL_VALUE,
+    SavedKeyRoute,
+    record_switch_credential_name,
+    se_key_alias,
 )
 from ge_core.ports.gateway_route import (
     GatewayRoute,
@@ -37,6 +47,11 @@ class LiteLlmRouteLifecycle:
     @property
     def gateway_id(self) -> str:
         return self._proxy.base_url
+
+    @property
+    def gateway_ids(self) -> frozenset[str]:
+        """Every gateway this deployment can still reach, retired ones included."""
+        return frozenset(self._proxies)
 
     def secret_ref(self, job_id: UUID) -> str:
         return self._secret_ref_for(self.gateway_id, job_id)
@@ -122,6 +137,55 @@ class LiteLlmRouteLifecycle:
     async def forget_login_model(self, alias: str) -> None:
         """Remove one login's entry; a missing entry is already removed."""
         await self._proxy.delete_model(alias)
+
+    async def hold_saved_key(
+        self, name: str, route: SavedKeyRoute, api_key: SecretStr
+    ) -> None:
+        """Create or overwrite the credential *name* with this saved key, its base URL
+        and provider, which LiteLLM's hook reads on every call."""
+        await self._proxy.set_named_credential(
+            name,
+            {"api_key": api_key.get_secret_value(), "api_base": route.api_base},
+            info={"ge_entry": route.entry},
+        )
+
+    async def retire_saved_key(self, name: str) -> None:
+        """Blank the credential; a deleted one is fetched again on the next call."""
+        await self._proxy.set_named_credential(
+            name, {"api_key": REVOKED_CREDENTIAL_VALUE}, info={}
+        )
+
+    async def set_record_switch(self, user_id: str, *, on: bool) -> None:
+        """Create or overwrite the person's switch credential; LiteLLM refuses one with
+        no values, so the switch is its one value (probe 2026-11-10)."""
+        # The callback reads only RECORD_SWITCH_OFF; any other value records (review).
+        value = "on" if on else RECORD_SWITCH_OFF
+        await self._proxy.set_named_credential(
+            record_switch_credential_name(user_id),
+            {RECORD_SWITCH_FIELD: value},
+            info={},
+        )
+
+    async def mint_se_key(
+        self, *, prefix: str, bearer: str, user_id: str, days: int | None
+    ) -> None:
+        """Mint the SE key's LiteLLM key; it may name any model because LiteLLM's
+        hook serves every call it makes from a saved key or refuses it."""
+        await self._proxy.mint_scoped_key(
+            alias=se_key_alias(prefix),
+            models=[],
+            # No cap (review 2026-11-10): an SE key acts as its owner (ADR-0013) on the
+            # owner's own saved keys, and a cap needs a measured reason first.
+            max_budget_usd=None,
+            duration=f"{days}d" if days is not None else None,
+            metadata={"ge_user_id": user_id, "ge_se_key": prefix},
+            key=bearer,
+        )
+
+    async def revoke_se_key(self, prefix: str, *, gateway_id: str) -> None:
+        """Revoke an SE key's LiteLLM key by alias, as a job route with no token is
+        released; a missing key is already revoked."""
+        await self._proxy_for(gateway_id).revoke_virtual_key_alias(se_key_alias(prefix))
 
     async def runtime(self, route: GatewayRoute) -> GatewayRuntime:
         self._validate_route_identity(route)

@@ -782,8 +782,8 @@ OpenRouter target cannot carry a tier-bound level, so a CLI that could take a ti
 is refused there and launches through the gateway instead (`_direct_target_without_effort`, read
 from the catalog that route already fetches with the user's key). A
 tier-bound CLI with a model listing no tiers, a CLI with no level option, or a route that
-cannot pass a level has nothing to choose and runs as before; so do a judge's effort and
-an option named `thinking` (Pi, Cline), which this rule does not cover. Every launch goes through
+cannot pass a level has nothing to choose and runs as before; so does an option named
+`thinking` (Pi, Cline), which this rule does not cover. A judge follows its own rule below. Every launch goes through
 this, `ge-ingest job-submit` (which names one with `--reasoning-effort`) and a round fill or
 Run again of an earlier default configuration included; a retry
 of a launched run keeps its stored configuration. Launch options fit one model, so a
@@ -795,8 +795,50 @@ of several targets is told to go through the gateway, one target per job, and th
 sends a tier-bound CLI on a direct OpenRouter target to the gateway the same way.
 The launcher's effort control offers no "model default" and picks no tier for the
 user, since every catalog-bound effort option is `required`; an earlier run's tier-suffixed agy slug
-still admits through its base. The launcher's judge effort shows only for the agy and
-codex judges, the two whose selector carries one (`judgeTakesEffort`). An agy judge takes a base with one of agy's tiers in
+still admits through its base.
+
+The launcher's effort control and its launch gate read the picked model's row through one lookup
+(`pickedCatalogModel`, 2026-11-11). It takes the row the pick carried, then the own-key route's
+catalog for the target's credential, which holds that key's live listing. Only then does it fall
+back to the gateway page or the native catalog. Before, the gate read only the gateway page, and
+the roster sends that page cut short, so an own-key OpenRouter model past it was offered an effort
+and then refused it ("Launch options apply to the native route only."). With no row in hand on a
+gateway route, the gate refuses only an option that no gateway takes (empty `gatewayProviders`)
+and leaves every other option, and its tier, to admission. A model id's prefix does not name its
+provider: the platform page lists OpenRouter rows by bare id (`aion-labs/aion-2.0`). With a row,
+the gate refuses an option the row's provider cannot take, by name ("claude-code cannot set
+reasoning effort on this route."). This holds on every lane: the gate runs before the lane is chosen.
+
+Every judge runs at a level (principal, 2026-11-10: "Every judge has a level"). Each judge
+row names the selector carrying it (`ModelProvider.judge_effort_env`): `CODEX_MODEL_EFFORT`,
+`AGY_MODEL_EFFORT` and `CLAUDE_CODE_MODEL_EFFORT` (passed as `claude --effort`) for the CLI
+judges, and `REWARDKIT_JUDGE_EFFORT` for every routed (LiteLLM) judge, which the pinned
+RewardKit applies over the rubric's `reasoning_effort` (harbor-patches #84). A self-hosted
+endpoint (`AccessMode.USER_ENDPOINT`) takes none: its frozen reasoning is its level and the
+gateway drops a sent one ([self-hosted-model-relay](self-hosted-model-relay.md)). A job whose judge
+names no level gets `medium` where that judge takes it. `with_default_judge_effort` adds it in
+`submit_task_job`, which a launch, round fill, Run again, retry, campaign and `ge-ingest
+job-submit` all pass through, and in a regrade that picks a new judge. Every gate rung fills it
+too (`enqueue_gate_run_idempotent`; a draft gate fills it before comparing a repeat with its
+active quality check), as does the local gate behind `se task validate` and `se push --trust`.
+"Add a judge" checks its judge with the level filled, since each grading it queues runs with
+it. A regrade that inherits its judge keeps the rows it stored. A judge whose levels lack `medium` runs at its only level
+when it has one (an agy slug that names its own tier), else is left as it was. A judge's levels
+are its model's own where the catalog lists them, else its row's (`judge_effort_values`), and
+`/judges/models` serves a model only the levels its row's selector admits (DeepSeek's catalog
+lists `max`). LiteLLM's `max` is never offered, since the pinned LiteLLM runs it as `xhigh`. The launcher shows a judge effort on every judge that takes
+a level, from what `/judges/models` serves: `effort_selector`, `effort_values` for a model that
+lists no levels of its own (`judge_unlisted_levels`, empty on agy, whose slugs carry their tier)
+and `default_effort`. It starts at `default_effort` (`medium`), else the model's default, and has
+no unset choice. `useJudgeSetup` returns the level the control shows, and a picked level that a
+catalog refresh removes still refuses the launch and stays shown, disabled, as `(no longer
+offered)`. A run records its judge's level
+as `judge.effort` in its evaluation config. Runs from before this keep `provider_default`:
+nothing was backfilled, and the round digest leaves the judge out, so no configuration splits.
+A launch that names no judge level is never refused for it: the request check lets an agy judge
+name none too, and `build_job_env` refuses a tiered slug only if submit left it unfilled. A launch naming a level its judge
+does not take is refused by the selector check, and the `job_env` CHECK and trigger refuse
+the stored row (migration `9b4e7f2a1c63`). An agy judge takes a base with one of agy's tiers in
 `AGY_MODEL_EFFORT`, or a suffixed slug with its own, in the selector, `job_env` and
 the `enforce_job_env_complete_mapping` trigger (migration `2c7d9e1f3a5b`). The local gate
 (`se task validate`, `se push --trust`) takes the same effort as `--judge-effort`, sent under
@@ -874,6 +916,25 @@ do not become retryable. This adds no credential substitution or budget authorit
 2026-11-01) is a GCP Batch grader under limits lowered to its measured peak that was killed
 out of memory, timed out, or could not be watched: its grade is dropped and the retained
 output regrades at the declaration (`two-vm-gcp-batch.md`).
+`provider_unavailable` (agent stage, `TRANSIENT_PROVIDER_5XX`, automatic, since 2026-11-10)
+is a model provider's 5xx, overload or dropped stream that ended the agent's run, named from
+Harbor's transient API error types (`run-outcome-classification.md`). Rate limits stay out,
+since in production they were mostly quotas that reset hours later.
+
+- **A run that kept a trial is retried automatically only past a failure that clears by
+  itself.** `schedule_automatic_run_group_retries` refuses a source job that kept any
+  trial (`replacement_refused`, "automatic retry requires a source with no retained
+  trials"), because a packed job's kept trial may be another slot's success (388 of 6,422
+  GCP Batch jobs in Oct-Nov 2026 backed more than one slot). A row with `after_trial`
+  lifts that for a job that ever ran for one slot only, whose kept trial is the failed
+  attempt itself; only `provider_unavailable` carries it (principal, 2026-11-11: a failure
+  a rerun would repeat, such as a quota, spent credit or an expired sign-in, stays on the
+  Retry failed button for after it is fixed). xAI's 525 on 2026-11-09 ended four one-slot
+  runs that had each kept a trial, so without this they never retried. The kept trial stays
+  in the slot's lineage, and the replacement spends from the group's retry budget like any
+  automatic retry. This applies to every lane. A single-step Docker run never reaches
+  `provider_unavailable`, because Docker classifies no agent record, but a multi-step Docker run
+  does through its steps (`classify_step_failures`), and then retries like any other.
 
 - **Terminalization narrows, never widens.** A runner reports
   `failure_retryable`; the worker's `_record_terminal_failure` ANDs that
@@ -1438,7 +1499,7 @@ a failed or cancelled run's files and keeps its rows, stamped `purged_at`
 - **Every purge writes an audit row** (`run_purges`, `run_purge_job_outcomes`;
   migration `455f6a7b8c9d`, which also adds `job_submissions.purged_at`): who,
   when, the filter, the job id set, and one outcome row per job. Normalized, not
-  jsonb, per `test_category_b_tables_have_no_jsonb`.
+  jsonb.
 
 ## Owner-selected run deletion
 
@@ -1896,7 +1957,9 @@ with compatibility exports from the existing bundle and instruction modules.
 Docker groups close each view after retaining compact image facts and check the
 whole group's candidate budget before mapping any images.
 Compose validation runs in a worker thread; cancellation drains that worker before
-the admission view closes. A selected build dependency that needs an unresolved
+the admission view closes. Source approval, which parses every step recipe's Dockerfile,
+and the per-step task.toml checks also run in worker threads; the admission view is an
+in-memory tree, so a thread a cancelled admission leaves running reads nothing its exit removes. A selected build dependency that needs an unresolved
 Compose build argument is refused before image mapping or publication on both
 lanes, rather than dropping its base from inventory. Inventory never reads the
 controller's environment to resolve authored arguments; known Harbor context paths
@@ -1921,14 +1984,19 @@ or image writes rather than reporting a successful import. These checks do not
 claim host isolation for a privileged verifier; see the accepted scope in
 [the security threat model](security-threat-model.md).
 
-A task may opt its own agent environment into the boolean `privileged` key with
-`[metadata.ge] privileged_environment = true` (2026-11-09), for example for a
-Docker-in-Docker daemon. Import, admission, resource parsing and Docker startup read the
-flag from task.toml through `privileged_environment_unlocked` and open only that key, only
-in `environment/`; a non-boolean value is refused, and so is the opt-in whenever the agent
-environment has an allowlist or no-network baseline or phase, by the task's declared policy
-even where the host gives Harbor no egress firewall. Such an environment controls its VM,
-the grader on it included, so its results are only as trustworthy as its agent.
+A task may opt its own agent environment into the boolean `privileged` key, or into
+`runtime: sysbox-runc`, with `[metadata.ge] privileged_environment = true` (2026-11-09,
+Sysbox 2026-11-10), for example for a Docker-in-Docker daemon. Import, admission, resource
+parsing and Docker startup read the flag from task.toml through
+`privileged_environment_unlocked` and open only those two keys, only in `environment/`; a
+non-boolean `privileged`, or any `runtime` but the exact string `sysbox-runc`, is refused
+(`runtime` stays refused without the opt-in and in verifier services), and so is the opt-in
+whenever the agent environment has an allowlist or no-network baseline or phase, by the
+task's declared policy even where the host gives Harbor no egress firewall. A privileged
+service controls its VM, the grader on it included, so its results are only as trustworthy
+as its agent; a Sysbox service maps container root to an unprivileged host user and sees no host devices (measured once on the Batch image, not a proof of isolation), and needs a Sysbox host (on the GCP Batch lane a
+boot image baked with `scripts/bake_batch_boot_image.py --sysbox`, mapped to the dataset's
+org), and fails to start without one.
 
 ## Docker lane stages digest-pinned public images (2026-10-02)
 
@@ -2997,7 +3065,7 @@ Two versions of the same harness are compared as sibling run groups over the sam
 
 `POST /run-groups/comparisons` (`RunGroupComparisonSubmitRequest`: one `dataset_id`, `selection` and `idempotency_key`, and a `runs` list of 2 to 4 launches, since every version fans out inside one held transaction) creates every sibling in the request's one transaction, or none: any refusal names the compared version and rolls all of them back. Sibling i is stored under `<idempotency_key>:<i>` through the same check, resolve and fan-out steps as `POST /run-groups`. The route first looks every sibling key up: all present with the same intent, and as many as the stored comparison created, returns those groups and their stored `comparison_id`; only some present, or a different intent, is a 409; none present mints a new `comparison_id`. Every sibling must name the same sandbox, so its sandboxes resolve once (under the LiteLLM gateway when any version routes through it, since only resolution refuses an unreachable gateway), after every version's gateway and credential-ownership checks, the lane readiness and one live credential preflight shared by all versions; a publish therefore starts at most once per comparison, as on the single-group route. A harness left on newest resolves once for the whole comparison (across exact-target and agent-form versions alike), two siblings with the same launch and frozen releases are refused as identical, a sibling whose frozen releases equal an earlier one's is refused because nothing it compares is a release, and `max_concurrency` is the comparison's total, which every version must state identically, split evenly; a total smaller than the number of versions is refused, since each version runs at least one at a time. The single-group request no longer takes a `comparison_id`, so a comparison can only come from this route. The created or replayed groups come back from one batched read whose statement count does not grow with the number of versions. The request's optional `origin` names the analysis and issue the comparison tests; `comparison_origins` keeps what the launcher reads and drops the rest without refusing, and a rerun copies its source's row (`ge-analyze-implementation.md`).
 
-Since 2026-10-02 the launcher reads one row per card, at the card's release (`usePickerRoster` keyed by `cardRowKey`), and its launch gate (`run-setup.tsx`) judges each card against that row (`cardRow`); a stored CLI list is checked as of its release rather than as a live catalog. The web launcher (`benchmark-run-launcher.tsx`) builds those siblings with `siblingRunGroups` in `web/src/lib/harness-versions.ts`: group i takes each harness's i-th card. Before launch it refuses two cards that would run the same harness, route, model and release (a card left on newest resolves to the roster's `newestVersion`), two sibling groups that resolve to the same releases, more than `MAX_COMPARED_VERSIONS` (4) groups, and a second card for a harness that cannot pick a version; the selector stops offering cards at that cap, and counts a kept pick that aged out of the roster window as a release. More than one group is sent as one `submitComparison` request; a single group still uses `submitRunGroup` with the same body as before. `harness_versions` carries the cards' explicit picks, including a pick older than the roster's window (the picker still shows it and the API checks it against the catalog); a pick on a harness the roster cannot version is dropped. Subset task ids, including a subset handed in by the benchmark page, are sorted as the server's canonical intent sorts them. The launch's idempotency key is kept in `localStorage` in a slot per viewer, dataset and exact request, and decided under a Web Lock named for that slot where the browser has one, so two tabs launching the same request share one key; the in-page key of an unsettled launch is reused only for the same request, so a request a roster refresh changed gets a new key; so a retry of the same request within 15 minutes of a lost response, even after a page reload, replays the launch instead of running it again (an older entry is ignored, so a later identical launch runs again); it is cleared once any response arrives or the API refuses with a status below 500, and an identical launch after an accepted one runs again under a new key. The form says the concurrency and execution caps are shared across the compared versions. A response that arrives while the benchmark page shows a different task selection than it was launched for, or after the launcher unmounted, updates nothing (a selection changed and changed back still shows it), and Launch stays disabled until that request settles. The runs table tags each group of a comparison with the first eight characters of its `comparison_id`. An empty card list keeps the "Select at least one harness" refusal.
+Since 2026-10-02 the launcher reads one row per card, at the card's release (`usePickerRoster` keyed by `cardRowKey`), and its launch gate (`run-setup.tsx`) judges each card against that row (`cardRow`); a stored CLI list is checked as of its release rather than as a live catalog. The web launcher (`benchmark-run-launcher.tsx`) builds those siblings with `siblingRunGroups` in `web/src/lib/harness-versions.ts`: group i takes each harness's i-th card. Before launch it refuses two cards that would run the same harness, route, model and release (a card left on newest resolves to the roster's `newestVersion`), two sibling groups that resolve to the same releases, more than `MAX_COMPARED_VERSIONS` (4) groups, and a second card for a harness that cannot pick a version; the selector stops offering cards at that cap, and counts a kept pick that aged out of the roster window as a release. More than one group is sent as one `submitComparison` request; a single group still uses `submitRunGroup` with the same body as before. `harness_versions` carries the cards' explicit picks, including a pick older than the roster's window (the picker still shows it and the API checks it against the catalog); a pick on a harness the roster cannot version is dropped. Subset task ids, including a subset handed in by the benchmark page, are sorted as the server's canonical intent sorts them. The launch's idempotency key is kept in `localStorage` in a slot per viewer, dataset and exact request, and decided under a Web Lock named for that slot where the browser has one, so two tabs launching the same request share one key; the in-page key of an unsettled launch is reused only for the same request, so a request a roster refresh changed gets a new key; so a retry of the same request within 15 minutes of a lost response, even after a page reload, replays the launch instead of running it again (an older entry is ignored, so a later identical launch runs again); it is cleared once any response arrives or the API refuses with a status below 500, and an identical launch after an accepted one runs again under a new key. The form says the concurrency and execution caps are shared across the compared versions. A response that arrives while the benchmark page shows a different task selection than it was launched for, or after the launcher unmounted, updates nothing (a selection changed and changed back still shows it), and Launch stays disabled until that request settles. The runs table tags each group of a comparison with the first eight characters of its `comparison_id`. An empty card list keeps the "Select at least one harness" refusal. Since 2026-11-11 a launch that joins no campaign also keeps its picks (cards, rounds, cap, continuation, skills, retries, lane and judge) in `sessionStorage` per viewer, benchmark and launcher (`web/src/lib/launch-draft.ts`), so a reload in the same browser tab reopens the form as it was left; a stored model freshness is dropped on reading, and a campaign join stores nothing.
 
 The runs table labels a pinned target `harness@version` in both the row and its details (`run-groups-table.tsx`, from `harness_version` on the target read), and leaves an unpinned target as the bare harness. The row's details name each task by the `org/name` the group ran (`RunGroupChildRead.task_name`) in the task list, the Harbor metrics and the execution lineage, falling back to the task's short id when no name was recorded. A trial's transcript header names a mismatch with both versions, says "version unverified", or otherwise shows the version the trial ran (the CLI's report, else Harbor's), from the trial-level check in [Run outcome classification](run-outcome-classification.md).
 
@@ -3277,7 +3345,7 @@ length is outside it; the server applies nothing there either, on both lanes. A
 
 ## Declared GPUs (2026-10-02)
 
-A gcpbatch submission records the GPUs each phase's task environment declares as `job_sandbox_gpus` rows (phase, count, types; migration `3b8d5f2a0c6e`), not jsonb, since `job_submissions` is category B; a declaration no registered GCP shape can hold is refused at submit. Agent and grading retries, and run-group frozen replacements, copy the rows. A `[[steps]]` or shared-verifier task is no longer refused there: admission sets `job_submissions.sandbox_graded_in_place` (migration `e4b7c19a0d52`), which `environment_kwargs` hands the runner as `graded_in_place`, so the job runs one agent phase graded in place (`two-vm-gcp-batch.md`); agent retries and run-group frozen replacements copy it. A grading retry never copies it: since 2026-10-15 such a trial regrades afterwards as a grader phase, from its retained output and (for a shared verifier) its container state records, per Harbor's rule in `regrade_policy.harbor_regrade_refusal`.
+A gcpbatch submission records the GPUs each phase's task environment declares as `job_sandbox_gpus` rows (phase, count, types; migration `3b8d5f2a0c6e`), as typed rows; a declaration no registered GCP shape can hold is refused at submit. Agent and grading retries, and run-group frozen replacements, copy the rows. A `[[steps]]` or shared-verifier task is no longer refused there: admission sets `job_submissions.sandbox_graded_in_place` (migration `e4b7c19a0d52`), which `environment_kwargs` hands the runner as `graded_in_place`, so the job runs one agent phase graded in place (`two-vm-gcp-batch.md`); agent retries and run-group frozen replacements copy it. A grading retry never copies it: since 2026-10-15 such a trial regrades afterwards as a grader phase, from its retained output and (for a shared verifier) its container state records, per Harbor's rule in `regrade_policy.harbor_regrade_refusal`.
 
 Worker preparation (2026-10-03) stores a composite runner identity, exact publication run, immutable digest, permanent error and original hold clock on the job. The control holder selects provider, repository, contract, signing authority and full configured reference in `runner_preparation_policies` per deployment/environment. Queued completion must match that selection before admission; explicit pointer changes return it to preparation, while an unchanged pointer retains its exact pin. Actual Temporal build IDs remain shared. This worker layer precedes launch-readiness activation in the next stack layer, which maps runner-image holds to preparation stages in run, job and run-group projections.
 

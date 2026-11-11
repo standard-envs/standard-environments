@@ -36,10 +36,11 @@ from ge_core.models.model_providers import (
     ModelSurface,
     judge_billed_by_platform_gateway,
 )
-from ge_core.models.model_shapes import OWN_KEY_JUDGE_WRAPPER
+from ge_core.models.model_shapes import DEFAULT_JUDGE_EFFORT, OWN_KEY_JUDGE_WRAPPER
 from ge_core.models.platform_gateway_providers import PLATFORM_GATEWAY_PROVIDERS
 from ge_core.ports.model_gateway import (
     CatalogFreshness,
+    CatalogModel,
     CatalogUnavailableReason,
     ModelCatalog,
 )
@@ -74,6 +75,12 @@ class JudgeSourceRead(BaseModel):
     #: The stored kinds this row can run on, so an API-key row lists API keys only.
     credential_kinds: list[CredentialKind] = []
     disabled_reason: str | None = None
+    #: The env selector carrying this judge's level, and the levels a model whose own
+    #: `JudgeModelRead.efforts` is empty runs at (none on agy: its slugs carry theirs).
+    effort_selector: str | None = None
+    effort_values: list[str] = []
+    #: The level a launch that names none gives this judge, where its model takes it.
+    default_effort: str | None = None
 
 
 class JudgeCatalogRead(BaseModel):
@@ -89,6 +96,18 @@ def _holds_runnable_key(
         and credential.kind is CredentialKind.API_KEY
         and credential_health(credential) in RUNNABLE_HEALTH
         for credential in credentials
+    )
+
+
+def _judge_model(provider: ModelProvider, model: CatalogModel) -> JudgeModelRead:
+    """*model* with only the levels its judge's selector admits (DeepSeek lists max)."""
+    admitted = provider.judge_effort_values
+    return JudgeModelRead(
+        slug=model.provider_model_id,
+        efforts=[effort for effort in model.efforts if effort in admitted],
+        default_effort=model.default_effort
+        if model.default_effort in admitted
+        else None,
     )
 
 
@@ -257,14 +276,7 @@ async def judge_model_catalogs(
                     )
                 ),
                 reason=catalog.reason,
-                models=[
-                    JudgeModelRead(
-                        slug=model.provider_model_id,
-                        efforts=list(model.efforts),
-                        default_effort=model.default_effort,
-                    )
-                    for model in catalog.models
-                ],
+                models=[_judge_model(provider, model) for model in catalog.models],
                 label=provider.label,
                 credential_provider=provider.credential_provider.value,
                 access_mode=provider.access_mode,
@@ -284,6 +296,11 @@ async def judge_model_catalogs(
                     else None
                 ),
                 credential_kinds=list(provider.credential_kinds),
+                effort_selector=provider.judge_effort_env,
+                effort_values=sorted(provider.judge_unlisted_levels),
+                default_effort=(
+                    DEFAULT_JUDGE_EFFORT if provider.judge_effort_env else None
+                ),
                 disabled_reason=_disabled_reason(
                     provider,
                     owners_only=provider.id in owners_judges

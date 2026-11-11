@@ -10,11 +10,11 @@ import "@blocknote/ariakit/style.css";
 import "./docs-editor.css";
 
 import { ApiRequestError } from "@/data/client";
-import { createDocsPage, fetchDocsHistory, fetchDocsPage, fetchDocsPageById, fetchDocsPages, publishDocsPage, restoreDocsRevision, saveDocsPage, seedDocsPages, uploadDocsImage, type DocsBlock, type DocsDraft, type DocsPage, type DocsPageSummary, type DocsRevision } from "@/data/docs-client";
+import { createDocsPage, fetchDocsHistory, fetchDocsPage, fetchDocsPageById, fetchDocsPages, publishDocsPage, restoreDocsRevision, saveDocsPage, seedDocsPages, uploadDocsImage, uploadDocsMedia, type DocsBlock, type DocsDraft, type DocsPage, type DocsPageSummary, type DocsRevision } from "@/data/docs-client";
 import { DOCS_TARGETS } from "@/lib/docs-targets";
 import { docsEditorHref, safeDocsEditorReturn } from "@/lib/docs-editor-return";
 import { useIdentity } from "@/lib/identity";
-import { DocsBlocks, docsImageUrl } from "./docs-blocks";
+import { DocsBlocks, docsImageUrl, docsVideoUrl } from "./docs-blocks";
 import { docsDraft, docsLiveTargets, docsParentChoices, docsSections } from "./docs-editor-state";
 import { docsEditorSchema } from "./docs-editor-schema";
 import { forgetDocsRecovery, readDocsRecovery, readPendingDocsSave, rememberDocsRecovery, savedDocsRecovery, setDocsRecoveryIdentity, trackPendingDocsSave } from "./docs-editor-recovery";
@@ -43,8 +43,8 @@ async function isRevisionConflict(error: unknown, pageId: string, baseRevisionId
 function DocsImagePanel({ blockId }: FilePanelProps) {
   const components = useComponentsContext()!;
   const [loading, setLoading] = useState(false);
-  const [tab, setTab] = useState("Upload image");
-  return <components.FilePanel.Root className="bn-panel" loading={loading} openTab={tab} setOpenTab={setTab} defaultOpenTab="Upload image" tabs={[{ name: "Upload image", tabPanel: <UploadTab blockId={blockId} setLoading={setLoading} /> }]} />;
+  const [tab, setTab] = useState("Upload");
+  return <components.FilePanel.Root className="bn-panel" loading={loading} openTab={tab} setOpenTab={setTab} defaultOpenTab="Upload" tabs={[{ name: "Upload", tabPanel: <UploadTab blockId={blockId} setLoading={setLoading} /> }]} />;
 }
 
 /** Guard both browser exits and internal anchor navigation while edits are unsaved. */
@@ -182,8 +182,8 @@ function EditorDocument({ initial, pages, userId, returnTo }: { initial: DocsPag
   const editor = useCreateBlockNote({
     schema: docsEditorSchema,
     initialContent: draft.blocks.length ? draft.blocks as EditorBlock[] : undefined,
-    uploadFile: uploadDocsImage,
-    resolveFileUrl: /** Resolve authenticated image URLs for the editor. */ async (url) => docsImageUrl(url) ?? "",
+    uploadFile: uploadDocsMedia,
+    resolveFileUrl: /** Resolve authenticated video and image URLs for the editor. */ async (url) => docsVideoUrl(url) ?? docsImageUrl(url) ?? "",
     domAttributes: { editor: { "aria-label": "Documentation content" } },
   });
   useUnsavedDocs(dirty, leave);
@@ -368,7 +368,7 @@ function EditorDocument({ initial, pages, userId, returnTo }: { initial: DocsPag
     {(error || notice) && <p className={`border-b border-border px-5 py-3 text-sm ${error ? "text-danger" : "text-muted"}`} role={error ? "alert" : "status"}>{error || notice}</p>}
     {error && dirty && !conflict && <p className="border-b border-border px-5 py-2 text-xs text-muted">Autosave paused. Use Save draft to retry.</p>}
     {conflict && <div className="flex flex-wrap items-center gap-3 border-b border-warning bg-warning/10 px-5 py-3 text-sm"><p className="mr-auto">The draft may have changed or could not be checked. Your local edits are preserved. Choose which version to keep.</p><button className={button} onClick={download}>Download local draft</button><button className={button} disabled={busy} onClick={/** Replace local edits with the server draft. */ () => void resolveConflict(false)}>Load server draft</button><button className={button} disabled={busy} onClick={/** Save the local draft over the latest revision. */ () => void resolveConflict(true)}>Save my version over latest draft</button></div>}
-    <div className="flex min-h-0 flex-1 overflow-hidden">
+    <div className="flex min-h-0 flex-1 min-w-0 overflow-clip">
       <aside className="w-72 shrink-0 space-y-5 overflow-y-auto border-r border-border p-5 max-md:w-56">
         <h2 className="text-sm font-semibold">Page settings</h2><fieldset disabled={busy} className="space-y-4"><label className="block text-sm">Title<input className={input} value={draft.title} onChange={/** Update the title setting. */ (event) => change({ title: event.target.value })} /></label><label className="block text-sm">URL slug<input className={input} value={draft.slug} onChange={/** Update the slug setting. */ (event) => change({ slug: event.target.value })} /></label><label className="block text-sm">Parent page<select className={input} value={draft.parent_id ?? ""} onChange={/** Update the draft’s parent page. */ (event) => change({ parent_id: event.target.value || null })}><option value="">Top level</option>{docsParentChoices(pages, page.id).map(/** Offer this page as a parent. */ (parent) => <option key={parent.id} value={parent.id}>{parent.title}</option>)}</select></label><label className="block text-sm">Order among siblings<input className={input} type="number" min="0" step="1" value={draft.position} onChange={/** Update the draft’s sibling position. */ (event) => change({ position: Number(event.target.value) })} /></label></fieldset>
         <div className="border-t border-border pt-4"><h2 className="text-sm font-semibold">Product links</h2><p className="my-2 text-xs text-muted">Connect each product destination to this page or one of its sections.</p><fieldset disabled={busy} className="space-y-3">{DOCS_TARGETS.map(/** Offer a section binding for this product target. */ (target) => <label key={target.key} className="block text-xs">{target.label}<select className={input} value={draft.targets.find(/** Find the registered documentation target. */ (binding) => binding.key === target.key)?.block_id ?? (draft.targets.some(/** Check whether this target is registered. */ (binding) => binding.key === target.key) ? "page" : "none")} onChange={/** Replace this product target’s section binding. */ (event) => change({ targets: [...draft.targets.filter(/** Keep bindings for other targets. */ (binding) => binding.key !== target.key), ...(event.target.value === "none" ? [] : [{ key: target.key, block_id: event.target.value === "page" ? null : event.target.value }])] })}><option value="none">Unlinked</option><option value="page">This page</option>{sections.map(/** Offer this section as a target destination. */ (section) => <option key={section.id} value={section.id}>{section.label}</option>)}</select></label>)}</fieldset></div>

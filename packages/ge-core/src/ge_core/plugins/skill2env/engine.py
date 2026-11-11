@@ -59,6 +59,7 @@ from ge_core.plugins.skill2env.contracts import (
     validate_regular_tree,
 )
 from ge_core.plugins.skill2env.project import (
+    read_task_config,
     snapshot_digest,
     verify_project_world,
     verify_task_project,
@@ -452,14 +453,16 @@ async def validate_candidates(
                     )
                 # The auditor admits only FROM dependencies, refusing Compose,
                 # external COPY images and Dockerfile frontends before retention.
-                approvals = approved_source_images(root, sources)
+                approvals = await asyncio.to_thread(
+                    approved_source_images, root, sources
+                )
                 for reference, approved in approvals.items():
                     pinned = pinned_image(reference)
                     if image_digest(pinned) != image_digest(approved):
                         raise ValueError(
                             "revalidation source image differs from approval"
                         )
-                build_policy = read_build_network_policy(root)
+                build_policy = await asyncio.to_thread(read_build_network_policy, root)
                 if not set(build_policy.allowed_hosts).issubset(build_allowed_hosts):
                     raise ValueError(
                         "revalidation build network exceeds the operator allowlist"
@@ -492,9 +495,7 @@ async def validate_candidates(
                 work_dir / "audit" / str(variant),
                 comparison_commit=project.get("comparison_commit"),
             )
-            config = await asyncio.to_thread(
-                TaskConfig.model_validate_toml, (root / "task.toml").read_text()
-            )
+            config = await asyncio.to_thread(read_task_config, root)
             config.agent.user = agent_user
             await asyncio.to_thread(_write_config, root, config)
             world_probe: dict[str, str | None] = {"agent_user": agent_user}

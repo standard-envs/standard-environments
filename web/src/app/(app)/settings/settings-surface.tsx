@@ -31,6 +31,7 @@ import { ComputeUsage } from "./compute-usage";
 import { CredentialsSettingsSection } from "./credentials-settings-section";
 import { DatasetImports } from "./dataset-imports";
 import { FailedRuns } from "./failed-runs";
+import { GatewayCallRecords } from "./gateway-call-records";
 import { Plugins } from "./plugins";
 import { People } from "./people";
 import { Profile } from "./profile";
@@ -49,7 +50,12 @@ export type { SettingsSection };
 const SECTION_BODY: Record<SettingsSection, () => React.ReactNode> = {
   profile: () => <Profile />,
   credentials: () => <CredentialsSettingsSection />,
-  "api-keys": () => <ApiKeys />,
+  "api-keys": () => (
+    <>
+      <ApiKeys />
+      <GatewayCallRecords />
+    </>
+  ),
   repositories: () => <Repositories />,
   organizations: () => <Organizations />,
   "dataset-imports": () => <DatasetImports />,
@@ -73,7 +79,7 @@ export function SettingsSurface({ section }: { section: SettingsSection }) {
   const activeTarget = settingsDocsTarget(section);
 
   return (
-    <div className="grid h-full grid-cols-1 grid-rows-[auto_auto_1fr] overflow-hidden">
+    <div className="grid h-full grid-cols-1 grid-rows-[auto_auto_1fr] min-h-0 min-w-0 overflow-clip">
       <WorkspaceHeader
         sticky={false}
         eyebrow="personal control plane"

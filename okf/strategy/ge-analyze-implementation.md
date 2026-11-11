@@ -742,7 +742,11 @@ the same module; query, mutation and URL state retain one owner. URL selection r
 retain entry-specific group snapshots while Next refreshes search parameters, in
 Metrics and SE Analyze, through `replaceUrl` in `web/src/lib/url-view.ts`. A tab switch
 writes `?view=` with the same helper before the tab mounts, so restoring a saved Analyze
-selection keeps `view=analyze` instead of the tab it left. The large-metrics
+selection keeps `view=analyze` instead of the tab it left. Since 2026-11-11 no URL write on a
+benchmark page is a router navigation, because Next reloads the whole page when a navigation's
+server answer comes from another build or fails. Analyze's report picks, its Recommendations
+handoff to Prompts and the issue list's Task QA handoff use `replaceUrl` too, and the page follows
+`view`, `group` and `issue` from the URL (`useUrlView`, `useUrlParam`). The large-metrics
 publication regression checks the saved manifest entry, byte count and stored bytes,
 so omitting `metrics.json` from the published report fails the test.
 

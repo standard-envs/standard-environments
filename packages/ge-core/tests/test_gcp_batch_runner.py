@@ -1026,6 +1026,11 @@ def test_google_batch_job_mounts_socket_and_work_at_identical_paths() -> None:
     ]
     interface = job.allocation_policy.network.network_interfaces[0]
     assert interface.no_external_ip_address is True
+    # A VM with its own public address skips NAT; ingress stays denied by the VPC.
+    public = client._build(replace(request, external_ip=True))
+    [public_interface] = public.allocation_policy.network.network_interfaces
+    assert public_interface.no_external_ip_address is False
+    assert public_interface.subnetwork == "s"
     assert job.allocation_policy.service_account.email == request.service_account
     policy = job.allocation_policy.instances[0].policy
     assert policy.machine_type == request.machine_type
@@ -2287,6 +2292,26 @@ async def test_a_phase_request_derives_its_subnetwork_from_its_region(
     )
     assert default.region == REGION
     assert default.subnetwork == f"regions/{REGION}/subnetworks/ge-batch-subnet"
+
+
+async def test_a_phase_request_takes_a_public_address_only_when_the_estate_says_so(
+    tmp_path: Path,
+) -> None:
+    """`GE_GCPBATCH__EXTERNAL_IP` is the one switch; unset, VMs stay private."""
+    asks = dict(
+        secret_version="v",
+        machine_type="e2-standard-4",
+        boot_image="img",
+        provisioning_model="STANDARD",
+    )
+    private = Harness(tmp_path / "private")
+    assert (
+        private.runner._job_request(uuid4(), BatchPhase.AGENT, **asks).external_ip
+        is False
+    )
+    public = Harness(tmp_path / "public", settings=batch_settings(external_ip=True))
+    for phase in BatchPhase:
+        assert public.runner._job_request(uuid4(), phase, **asks).external_ip is True
 
 
 def _version_1(external_ref: str | None) -> dict[str, object]:

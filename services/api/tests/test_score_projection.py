@@ -646,9 +646,19 @@ async def test_the_migration_keeps_a_failed_family_stale_in_the_queue(isolated_e
         )
     )
 
+    progress = run_path(
+        str(
+            Path(__file__).parents[1]
+            / "migrations/versions/20261107_drop_studio_progress.py"
+        )
+    )
+
     def round_trip(connection):
         """Downgrade, record a failed family the old way, upgrade again."""
         with Operations.context(MigrationContext.configure(connection)):
+            # The live-change trigger watches Studio's progress columns, which a later
+            # revision dropped, so that one comes off first and goes back last.
+            progress["downgrade"]()
             # The live-change triggers watch the queue's failed_at, which the
             # revision under test drops, so they come off first and go back last.
             live["downgrade"]()
@@ -670,6 +680,7 @@ async def test_the_migration_keeps_a_failed_family_stale_in_the_queue(isolated_e
             stored["upgrade"]()
             pages["upgrade"]()
             live["upgrade"]()
+            progress["upgrade"]()
         return connection.execute(
             sa.text(
                 "SELECT task_org, task_name, job_id, failed_at IS NOT NULL, last_error "

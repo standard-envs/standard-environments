@@ -1,14 +1,28 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { useEffect } from "react";
-import { afterEach, expect, it, vi } from "vitest";
-import { useUrlView, type BenchmarkView } from "./url-view";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { replaceUrl, useUrlParam, useUrlView, viewHref, type BenchmarkView } from "./url-view";
 
-// Next commits a router.replace after the click handler returns, as the app router does.
-vi.mock("next/navigation", () => ({
-  useRouter: () => ({ replace: (href: string) => { setTimeout(() => window.history.replaceState(null, "", href), 0); } }),
-}));
+// Next re-renders `useSearchParams` readers when page code calls history.replaceState, as here.
+const nav = vi.hoisted(() => ({ replace: vi.fn(), listeners: new Set<() => void>() }));
+vi.mock("next/navigation", async () => {
+  const { useSyncExternalStore } = await import("react");
+  /** Subscribe to the URL writes the patched history reports. */
+  const subscribe = (listener: () => void) => { nav.listeners.add(listener); return () => { nav.listeners.delete(listener); }; };
+  return {
+    useRouter: () => ({ replace: nav.replace }),
+    useSearchParams: () => new URLSearchParams(useSyncExternalStore(subscribe, () => window.location.search)),
+  };
+});
 
-afterEach(() => { cleanup(); window.history.replaceState(null, "", "/"); });
+const replaceState = window.history.replaceState.bind(window.history);
+beforeEach(() => {
+  nav.replace.mockReset();
+  window.history.replaceState = (...args: Parameters<History["replaceState"]>) => { replaceState(...args); nav.listeners.forEach((listener) => listener()); };
+});
+afterEach(() => { cleanup(); window.history.replaceState = replaceState; window.history.replaceState(null, "", "/"); });
+
+const VIEWS: readonly BenchmarkView[] = ["tasks", "leaderboard", "runs", "analyze", "prompts"];
 
 /** A view that records the URL it sees when it mounts, as Analyze's selection restore reads it. */
 function View({ name, seen }: { name: BenchmarkView; seen: string[] }) {
@@ -18,7 +32,7 @@ function View({ name, seen }: { name: BenchmarkView; seen: string[] }) {
 
 /** A page with two tabs, rendering only the selected view. */
 function Page({ seen }: { seen: string[] }) {
-  const [view, selectView] = useUrlView("leaderboard");
+  const [view, selectView] = useUrlView("leaderboard", VIEWS);
   return <>
     <button onClick={/** Open Analyze. */ () => selectView("analyze")}>Analyze</button>
     <View key={view} name={view} seen={seen} />
@@ -32,4 +46,44 @@ it("puts the selected tab in the URL before that tab's view mounts", async () =>
   await act(async () => { screen.getByRole("button", { name: "Analyze" }).click(); });
   expect(seen).toContain("analyze:?view=analyze");
   expect(window.location.search).toBe("?view=analyze");
+});
+
+// A router navigation reloads the whole page when the server answers from another build.
+it("switches tabs without a router navigation", async () => {
+  window.history.replaceState(null, "", "/?view=leaderboard");
+  render(<Page seen={[]} />);
+  await act(async () => { screen.getByRole("button", { name: "Analyze" }).click(); });
+  expect(screen.getByText("analyze")).toBeInTheDocument();
+  expect(nav.replace).not.toHaveBeenCalled();
+});
+
+it("follows a view another part of the page writes into the URL", async () => {
+  window.history.replaceState(null, "", "/?view=leaderboard");
+  render(<Page seen={[]} />);
+  act(() => replaceUrl("/?view=prompts&previous_analysis=a1"));
+  expect(screen.getByText("prompts")).toBeInTheDocument();
+  act(() => replaceUrl("/?view=unknown"));
+  expect(screen.getByText("tasks")).toBeInTheDocument();
+});
+
+/** Shows the group the page follows. */
+function Group() {
+  return <p>group {useUrlParam("group", "g1") ?? "none"}</p>;
+}
+
+it("starts a parameter at the server's value and follows later in-page writes", () => {
+  render(<Group />);
+  expect(screen.getByText("group g1")).toBeInTheDocument();
+  act(() => replaceUrl("/?view=runs&group=g2"));
+  expect(screen.getByText("group g2")).toBeInTheDocument();
+  act(() => replaceUrl("/"));
+  expect(screen.getByText("group none")).toBeInTheDocument();
+});
+
+it("builds each tab's URL the way a switch writes it", () => {
+  const search = "?docs=benchmarks&docsBlock=&view=runs&group=g1";
+  expect(viewHref("/b/1", search, "runs")).toBe("/b/1?docs=benchmarks&docsBlock=&view=runs&group=g1");
+  expect(viewHref("/b/1", search, "analyze")).toBe("/b/1?docs=benchmarks&docsBlock=&view=analyze");
+  expect(viewHref("/b/1", search, "tasks")).toBe("/b/1?docs=benchmarks&docsBlock=");
+  expect(viewHref("/b/1", "?view=runs", "tasks")).toBe("/b/1");
 });

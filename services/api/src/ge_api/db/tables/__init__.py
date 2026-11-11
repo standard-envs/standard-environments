@@ -7,7 +7,7 @@ is the stated test for whether Harbor is still the first-class citizen, and it
 is checkable by reading the imports below rather than by argument.
 
     category A   harbor.py   jsonb payload + promoted columns
-    category B   the rest    normalized columns, real FKs, no jsonb
+    category B   the rest    normalized columns, real FKs; JSON for whole documents
     category C   tasks.py    digest + thin index row; content in object storage
 """
 
@@ -144,11 +144,13 @@ from ge_api.db.tables.docs import (
 )
 from ge_api.db.tables.endpoints import EndpointModel, ModelEndpoint, RelaySlot
 from ge_api.db.tables.gateway_routes import (
-    GatewayKey,
+    GatewayCallRecord,
     GatewayKeyCredential,
     GatewayLoginModel,
+    GatewaySyncAsk,
     JobGatewayRoute,
     PluginRunGatewayRoute,
+    SeKeyAccess,
 )
 from ge_api.db.tables.grading import (
     CalibrationPoint,
@@ -434,11 +436,13 @@ __all__ = [
     "JobEnv",
     "JobLogRedactionContext",
     "JobLogRedactionCredential",
-    "GatewayKey",
+    "GatewayCallRecord",
     "GatewayKeyCredential",
     "GatewayLoginModel",
+    "GatewaySyncAsk",
     "JobGatewayRoute",
     "PluginRunGatewayRoute",
+    "SeKeyAccess",
     "JobModelRoute",
     "JobModelTarget",
     "JobProviderPhase",

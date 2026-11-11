@@ -1237,8 +1237,11 @@ def test_a_redirect_does_not_resend_the_gateway_key() -> None:
 
         def do_POST(self):  # noqa: N802
             """Answer 302 and point Location at the steal server."""
+            # An unread request body makes the close a reset the client can see.
+            self.rfile.read(int(self.headers.get("Content-Length") or 0))
             self.send_response(302)
             self.send_header("Location", steal_url)
+            self.send_header("Content-Length", "0")
             self.end_headers()
 
         def log_message(self, format, *args):
@@ -1807,3 +1810,245 @@ def test_probe_records_keep_the_catalog_write_price() -> None:
     finally:
         shutil.rmtree(out, ignore_errors=True)
     assert result.records[0]["catalog"]["write"] == "0.000000038"
+
+
+@pytest.mark.parametrize("provider", sorted(PROVIDER_UPSTREAMS, key=str))
+def test_every_upstream_row_can_be_probed(provider: CredentialProvider) -> None:
+    """A provider added to the upstream registry is a probe choice with no edit here."""
+    args = probe._parser().parse_args(["--upstream", provider.value, "--out", "x"])
+
+    assert args.upstream == provider.value
+
+
+def test_an_upstream_with_no_platform_key_is_probed_through_a_saved_key(
+    monkeypatch, capsys
+) -> None:
+    """Anthropic has no platform key in .env, so a direct probe is refused unsent."""
+    monkeypatch.setattr(probe, "default_transport", lambda *_: pytest.fail("sent"))
+    out = _scratch("no-platform-key")
+    try:
+        code = probe.main(
+            ["--upstream", "anthropic", "--models", "claude-haiku-5-5"]
+            + ["--out", str(out)]
+        )
+    finally:
+        shutil.rmtree(out, ignore_errors=True)
+
+    assert code == 2
+    assert "--via-saved-key" in capsys.readouterr().err
+
+
+def test_a_saved_key_probe_calls_its_gateway_address_with_the_se_key(
+    monkeypatch,
+) -> None:
+    """Every call is the chat route under `/k/<name>` with the SE key; no catalog
+    is read and the budget is priced at the caller's ceiling."""
+    sent: list[tuple[str, str, str]] = []
+
+    def transport(method, url, body, headers):
+        """A gateway answer in LiteLLM's usage shape, which reports no cost."""
+        sent.append((method, url, headers["Authorization"]))
+        return 200, {
+            "usage": {
+                "prompt_tokens": 5600,
+                "completion_tokens": 2,
+                "prompt_tokens_details": {"cached_tokens": 0, "cache_write_tokens": 0},
+            }
+        }
+
+    monkeypatch.setenv(probe.SE_KEY_ENV, "ge-sk-0123456789ab.secret-part")
+    monkeypatch.setattr(probe, "default_transport", transport)
+    out = _scratch("saved-key")
+    try:
+        code = probe.main(
+            ["--upstream", "anthropic", "--models", "claude-haiku-5-5"]
+            + ["--via-saved-key", "anthro_4", "--gateway", "https://gateway.test"]
+            + ["--price-ceiling", "1,5", "--gap-seconds", "0", "--out", str(out)]
+        )
+        index = json.loads((out / "index.json").read_text(encoding="utf-8"))
+        records = _records_in(out)
+    finally:
+        shutil.rmtree(out, ignore_errors=True)
+
+    address = "https://gateway.test/k/anthro_4/v1"
+    assert code == 0
+    assert {(method, url) for method, url, _ in sent} == {
+        ("POST", f"{address}/chat/completions")
+    }
+    assert {key for _, _, key in sent} == {"Bearer ge-sk-0123456789ab.secret-part"}
+    assert index["base"] == address
+    assert {record["upstream"] for record in records} == {"anthropic"}
+    assert "secret-part" not in json.dumps([index, records])
+    # 4 calls a repeat: an unmarked pair and a marked pair, each at 5600 x $1/M.
+    assert index["spent_usd"] == pytest.approx(8 * (5600 * 1e-6 + 2 * 5e-6), abs=1e-4)
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        [],
+        ["--price-ceiling", "0,5"],
+        ["--price-ceiling", "1,5", "--pin-provider"],
+        ["--price-ceiling", "1,5", "--via-litellm", "https://gateway.test"],
+    ],
+)
+def test_a_saved_key_probe_needs_a_price_ceiling_and_no_other_route(
+    monkeypatch, extra: list[str]
+) -> None:
+    """The gateway reports no cost, so with no ceiling the budget could not hold."""
+    monkeypatch.setenv(probe.SE_KEY_ENV, "ge-sk-0123456789ab.secret-part")
+    monkeypatch.setattr(probe, "default_transport", lambda *_: pytest.fail("sent"))
+    out = _scratch("saved-key-refused")
+    try:
+        code = probe.main(
+            ["--upstream", "anthropic", "--models", "claude-haiku-5-5"]
+            + ["--via-saved-key", "anthro_4", "--gateway", "https://gateway.test"]
+            + ["--out", str(out), *extra]
+        )
+    finally:
+        shutil.rmtree(out, ignore_errors=True)
+
+    assert code == 2
+
+
+@pytest.mark.parametrize(
+    ("name", "gateway"),
+    [("Bad-Name", "https://gateway.test"), ("anthro_4", "http://gateway.test")],
+)
+def test_a_saved_key_probe_refuses_a_bad_address_without_a_traceback(
+    monkeypatch, capsys, name: str, gateway: str
+) -> None:
+    """A mistyped name or a plain-HTTP gateway ends as the other refusals do."""
+    monkeypatch.setenv(probe.SE_KEY_ENV, "ge-sk-0123456789ab.secret-part")
+    monkeypatch.setattr(probe, "default_transport", lambda *_: pytest.fail("sent"))
+    out = _scratch("saved-key-bad-address")
+    try:
+        code = probe.main(
+            ["--upstream", "anthropic", "--models", "claude-haiku-5-5"]
+            + ["--via-saved-key", name, "--gateway", gateway]
+            + ["--price-ceiling", "1,5", "--out", str(out)]
+        )
+    finally:
+        shutil.rmtree(out, ignore_errors=True)
+
+    assert code == 2
+    assert capsys.readouterr().err.strip()
+
+
+def test_an_empty_saved_key_name_is_refused_not_probed_directly(monkeypatch) -> None:
+    """An empty `--via-saved-key`, as an unset shell variable gives, must not fall
+    through to a paid direct probe on the platform key."""
+    monkeypatch.setenv(probe.SE_KEY_ENV, "ge-sk-0123456789ab.secret-part")
+    monkeypatch.setattr(probe, "env_value", lambda _name: "platform-key")
+    monkeypatch.setattr(probe, "default_transport", lambda *_: pytest.fail("sent"))
+    out = _scratch("saved-key-empty-name")
+    try:
+        code = probe.main(
+            ["--upstream", "openrouter", "--models", "anthropic/claude-haiku-5.5"]
+            + ["--via-saved-key", "", "--gateway", "https://gateway.test"]
+            + ["--price-ceiling", "1,5", "--out", str(out)]
+        )
+    finally:
+        shutil.rmtree(out, ignore_errors=True)
+
+    assert code == 2
+
+
+def test_a_saved_key_report_names_no_provider_class(monkeypatch, capsys) -> None:
+    """The gateway may mark an unmarked call, so a cache read through a saved key is
+    reported as a share and never as `implicit`, and yields no override rows."""
+
+    def transport(method, url, body, headers):
+        """Every second call of a pair reads its whole prompt from the cache."""
+        cached = 5600 if "call 2" in json.dumps(body) else 0
+        return 200, {
+            "usage": {
+                "prompt_tokens": 5600,
+                "completion_tokens": 2,
+                "prompt_tokens_details": {"cached_tokens": cached},
+            }
+        }
+
+    monkeypatch.setenv(probe.SE_KEY_ENV, "ge-sk-0123456789ab.secret-part")
+    monkeypatch.setattr(probe, "default_transport", transport)
+    monkeypatch.setattr(
+        probe, "classifications", lambda *_: pytest.fail("classified a gateway run")
+    )
+    out = _scratch("saved-key-report")
+    try:
+        code = probe.main(
+            ["--upstream", "anthropic", "--models", "claude-haiku-5-5"]
+            + ["--via-saved-key", "anthro_4", "--gateway", "https://gateway.test"]
+            + ["--price-ceiling", "1,5", "--gap-seconds", "0", "--out", str(out)]
+        )
+    finally:
+        shutil.rmtree(out, ignore_errors=True)
+    printed = capsys.readouterr().out
+
+    assert code == 0
+    assert "claude-haiku-5-5 | " in printed
+    assert printed.splitlines()[1].endswith("| none")
+    assert "implicit" not in printed
+    assert "override rows" not in printed
+
+
+def test_a_saved_key_report_shows_calls_the_gateway_refused(
+    monkeypatch, capsys
+) -> None:
+    """A wrong saved key or a gateway that is down answers 403 or 503, and the report
+    says so beside the shares, which would otherwise read as an empty `-`."""
+    monkeypatch.setenv(probe.SE_KEY_ENV, "ge-sk-0123456789ab.secret-part")
+    monkeypatch.setattr(
+        probe,
+        "default_transport",
+        lambda *_: (403, {"error": {"message": "no saved API key is named 'x'"}}),
+    )
+    out = _scratch("saved-key-refused-calls")
+    try:
+        code = probe.main(
+            ["--upstream", "anthropic", "--models", "claude-haiku-5-5"]
+            + ["--via-saved-key", "anthro_4", "--gateway", "https://gateway.test"]
+            + ["--price-ceiling", "1,5", "--gap-seconds", "0", "--out", str(out)]
+        )
+    finally:
+        shutil.rmtree(out, ignore_errors=True)
+    printed = capsys.readouterr().out
+
+    assert code == 0
+    assert "claude-haiku-5-5 | - | - | 403 x" in printed
+
+
+def test_a_saved_key_probe_without_the_se_key_sends_nothing(monkeypatch) -> None:
+    """The SE key comes only from the environment, never from .env."""
+    monkeypatch.delenv(probe.SE_KEY_ENV, raising=False)
+    monkeypatch.setattr(probe, "default_transport", lambda *_: pytest.fail("sent"))
+    out = _scratch("saved-key-no-se-key")
+    try:
+        code = probe.main(
+            ["--upstream", "anthropic", "--models", "claude-haiku-5-5"]
+            + ["--via-saved-key", "anthro_4", "--gateway", "https://gateway.test"]
+            + ["--price-ceiling", "1,5", "--out", str(out)]
+        )
+    finally:
+        shutil.rmtree(out, ignore_errors=True)
+
+    assert code == 2
+
+
+@pytest.mark.parametrize("name", ["Anthro", "a/b", "", "a-b"])
+def test_a_saved_key_address_takes_only_a_saved_key_name(name: str) -> None:
+    """The name is a URL part, so the probe holds it to the saved-key naming rule."""
+    with pytest.raises(ValueError, match="saved key name"):
+        probe.saved_key_base("https://gateway.test", name)
+
+
+def test_a_saved_key_address_refuses_plain_http_off_this_machine() -> None:
+    """The SE key reaches every saved key, so it is never sent in the clear."""
+    with pytest.raises(ValueError, match="HTTPS"):
+        probe.saved_key_base("http://gateway.test", "anthro_4")
+
+
+def _records_in(out: Path) -> list[dict]:
+    """The records one probe run wrote."""
+    lines = (out / "results.jsonl").read_text(encoding="utf-8").splitlines()
+    return [json.loads(line) for line in lines if line]

@@ -478,6 +478,7 @@ const SELF_HOSTED_JUDGE = {
   models: [{ slug: "sh-1a2b3c4d-gemma-4-2b", efforts: [] }],
   label: "self-hosted",
   credentialProvider: "self_hosted",
+  credentialKinds: [],
   credentialRequired: false,
   judgeRoutePrefix: "openai",
 };
@@ -494,7 +495,7 @@ describe("a self-hosted judge", () => {
       ),
     ).toBeNull();
     expect(
-      judgeEnvironment("self-hosted", "sh-1a2b3c4d-gemma-4-2b", undefined, "", "openai"),
+      judgeEnvironment("self-hosted", "sh-1a2b3c4d-gemma-4-2b", "openai"),
     ).toEqual({ REWARDKIT_JUDGE: "openai/sh-1a2b3c4d-gemma-4-2b" });
     // The pre-144 OpenRouter shape survives without a prefix on the wire.
     expect(judgeEnvironment("openrouter", "openai/gpt-5")).toEqual({

@@ -57,6 +57,16 @@ async def test_judges_endpoint_serves_every_judge_row_with_metadata(
             if provider.judge_route_wrapper == OWN_KEY_JUDGE_WRAPPER
             else provider.disabled_reason
         )
+        # Every judge but a self-hosted endpoint names the selector carrying its level.
+        assert (provider.judge_effort_env is None) is (provider.id == "self-hosted")
+        assert row["effort_selector"] == provider.judge_effort_env
+        # agy's slugs carry their own tier, so a slug listing none takes no level.
+        assert row["effort_values"] == (
+            [] if provider.id == "agy" else sorted(provider.judge_effort_values)
+        )
+        assert row["default_effort"] == (
+            "medium" if provider.judge_effort_env else None
+        )
         if provider.catalog_source is CatalogSource.FROZEN_PROBED:
             assert {model["slug"] for model in row["models"]} == provider.model_values
             assert row["state"] == "static"
@@ -77,7 +87,7 @@ async def test_judges_and_roster_serve_the_same_codex_catalog(
         users,
         provider="openai",
         kind="oauth_subscription",
-        label="codex subscription",
+        label="codex_subscription",
         secret=json.dumps(
             {
                 "tokens": {
@@ -130,7 +140,7 @@ async def test_claude_oauth_judge_serves_the_live_cli_catalog(
         users,
         provider="anthropic",
         kind="oauth_subscription",
-        label="claude subscription",
+        label="claude_subscription",
         secret="sk-ant-oat01-" + "A9x_Kd3" * 8,
     )
     await seed_cli_listing(
@@ -171,7 +181,7 @@ async def test_a_selected_judge_subscription_lists_past_a_refused_sibling_key(
         users,
         provider="anthropic",
         kind="api_key",
-        label="organization key",
+        label="organization_key",
         secret="sk-ant-api03-" + "K1mZ7pLx" * 8,
     )
     subscription = await _register(
@@ -179,7 +189,7 @@ async def test_a_selected_judge_subscription_lists_past_a_refused_sibling_key(
         users,
         provider="anthropic",
         kind="oauth_subscription",
-        label="claude subscription",
+        label="claude_subscription",
         secret="sk-ant-oat01-" + "A9x_Kd3" * 8,
     )
     await record_listing(
@@ -366,6 +376,54 @@ async def test_cheaperinference_judge_is_unavailable_without_a_platform_gateway(
     )
     assert source["state"] == "unavailable"
     assert source["models"] == []
+
+
+async def test_a_judge_model_is_served_only_the_levels_its_selector_admits(
+    client: httpx.AsyncClient,
+    api_app,
+    monkeypatch: pytest.MonkeyPatch,
+    users: dict[str, str],
+) -> None:
+    """DeepSeek's recorded catalog lists `max`, which the routed judge's selector
+    refuses, so the launcher is never offered it (review 2026-11-11)."""
+    from test_credential_models_api import (
+        DEEPSEEK_MODELS_BODY,
+        _FakeSecretStore,
+        _register_cheaperinference_credential,
+    )
+
+    from ge_api.deps import get_model_catalogs
+    from ge_core.adapters.model_catalogs import ModelCatalogService
+    from ge_core.adapters.provider_http_catalogs import OpenAICompatibleModelsCatalog
+
+    await _register_cheaperinference_credential(
+        client, users, monkeypatch, api_app, provider="deepseek"
+    )
+    source = OpenAICompatibleModelsCatalog(
+        MODEL_PROVIDERS["deepseek"],
+        _FakeSecretStore(),
+        transport=httpx.AsyncClient(
+            transport=httpx.MockTransport(
+                lambda _request: httpx.Response(200, content=DEEPSEEK_MODELS_BODY)
+            )
+        ),
+    )
+    api_app.dependency_overrides[get_model_catalogs] = lambda: ModelCatalogService(
+        {"deepseek": source}, MODEL_PROVIDERS
+    )
+    try:
+        response = await client.get(
+            "/judges/models", headers=as_user(users["contributor"])
+        )
+    finally:
+        api_app.dependency_overrides.pop(get_model_catalogs)
+
+    assert response.status_code == 200, response.text
+    deepseek = next(r for r in response.json()["sources"] if r["id"] == "deepseek")
+    assert deepseek["models"], deepseek
+    for model in deepseek["models"]:
+        assert model["efforts"] == ["low", "high"]
+        assert model["default_effort"] == "high"
 
 
 def _with_gateway(api_app, *, on: bool, **settings: object) -> None:

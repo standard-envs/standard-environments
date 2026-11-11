@@ -295,7 +295,7 @@ async def test_only_the_owner_hears_activity(session, users) -> None:
 
 async def test_a_committed_status_change_names_its_job_and_owner(isolated_engine):
     """A watched column notifies each subject once at commit; an unwatched one, none.
-    A status change also wakes the owner's Settings > Activity (`activity`)."""
+    A status change also wakes Settings > Activity and Studio loads (9f3d7a2c4e61)."""
     factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
     async with factory() as seed:
         seed.add(User(user_id="owner", role=Role.CONTRIBUTOR, display_name="Owner"))
@@ -312,8 +312,13 @@ async def test_a_committed_status_change_names_its_job_and_owner(isolated_engine
                     .values(status=status)
                 )
             await writer.commit()
-        subjects = {await asyncio.wait_for(heard.get(), timeout=5) for _ in range(3)}
-        assert subjects == {f"job:{job.job_id}", "user:owner", "activity"}
+        subjects = {await asyncio.wait_for(heard.get(), timeout=5) for _ in range(4)}
+        assert subjects == {
+            f"job:{job.job_id}",
+            "user:owner",
+            "activity",
+            "studio-in-use:jobs",
+        }
         async with factory() as writer:
             await writer.execute(
                 sa.update(JobSubmission)

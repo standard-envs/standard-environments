@@ -9,6 +9,7 @@ import dataclasses
 import json
 import logging
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -23,7 +24,7 @@ from google.pubsub_v1.types import PubsubMessage, PullResponse, ReceivedMessage
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 
 from ge_api.analysis_targets import AnalysisStatus, AnalysisTarget
-from ge_api.db.tables import Analysis, JobSubmission, User
+from ge_api.db.tables import Analysis, GatewayCallRecord, JobSubmission, User
 from ge_api.db.tables.task_qa import TaskQaSession
 from ge_core.adapters.cloud_run_jobs import ExecutionState, ExecutionView
 from ge_core.gcp_batch.handle import batch_job_id
@@ -33,12 +34,15 @@ from ge_core.ports.runner import RunStatus
 from ge_worker.activities import JOBS, PLUGIN_RUNS, TASK_QA
 from ge_worker.batch_events import (
     BATCH_EVENTS,
+    GATEWAY_CALL_EVENTS,
     RELAY_EVENTS,
     RUN_EVENTS,
     EventConsumer,
     PubSubSubscription,
     Received,
+    _call_record_row,
     batch_job_row,
+    call_record_notice,
     cloud_run_execution,
 )
 from ge_worker.service import JobService
@@ -831,9 +835,11 @@ async def test_a_worker_with_no_subscription_builds_no_consumer() -> None:
         batch_events_subscription="",
         run_events_subscription=None,
         relay_events_subscription="",
+        gateway_calls_subscription="",
     )
     assert worker.batch_events_subscription is None
     assert worker.relay_events_subscription is None
+    assert worker.gateway_calls_subscription is None
     assert await build_event_consumer(worker, SimpleNamespace(), None, Waker()) is None  # type: ignore[arg-type]
 
 
@@ -1127,3 +1133,110 @@ def test_the_recorded_notice_carries_the_attributes_the_parse_reads() -> None:
     name = f"jobs/{job_id}/agent/live/task__trial/batches/00000001.jsonl"
     assert relay_object_name(_notice(name)) == (job_id, "task__trial")
     assert relay_object_name(Received("x", {}, b"")) is None
+
+
+def _call_record_notice(*, ack_id: str = "ack-call", **fields: str | None) -> Received:
+    """A real call record's notice (logbook Step 22) as the client library hands it
+    over; *fields* replace its object metadata, None removing one."""
+    message = json.loads(
+        (DATA / "gateway_calls" / "call-record-notice.json").read_text()
+    )[0]["message"]
+    data = base64.urlsafe_b64decode(message["data"])
+    if fields:
+        resource = json.loads(data)
+        merged = {**resource["metadata"], **fields}
+        resource["metadata"] = {k: v for k, v in merged.items() if v is not None}
+        data = json.dumps(resource).encode()
+    return Received(ack_id, dict(message["attributes"]), data)
+
+
+async def test_a_call_record_notice_adds_its_index_row_once(sessions) -> None:
+    """The row is built from the notice's object metadata alone, the object is never
+    read, a redelivery adds nothing, and the pull is acked after the commit."""
+    subscription = FakeSubscription()
+    consumer = EventConsumer(
+        sessions, DEPLOYMENT, Waker(), [(GATEWAY_CALL_EVENTS, subscription)]
+    )
+    notice = _call_record_notice()
+
+    await consumer.handle(
+        GATEWAY_CALL_EVENTS,
+        subscription,
+        [notice, dataclasses.replace(notice, ack_id="again")],
+    )
+    await consumer.handle(
+        GATEWAY_CALL_EVENTS,
+        subscription,
+        [dataclasses.replace(notice, ack_id="later")],
+    )
+
+    async with sessions() as session:
+        rows = (await session.scalars(sa.select(GatewayCallRecord))).all()
+    assert len(rows) == 1
+    row = rows[0]
+    assert row.object_name == notice.attributes["objectId"]
+    assert (row.user_id, row.key_kind, row.saved_key, row.status) == (
+        "live-check",
+        "se",
+        "anthro_4_2",
+        "success",
+    )
+    assert (row.session, row.agent, row.model, row.provider) == (
+        "probe-session-1",
+        "probe-agent-1",
+        "claude-haiku-5-5",
+        "anthropic",
+    )
+    assert (row.prompt_tokens, row.completion_tokens, row.duration_ms) == (367, 4, 814)
+    assert row.size_bytes == 988
+    assert row.cost_usd == Decimal("3.87e-05")
+    assert row.started_at == datetime(2026, 11, 11, 2, 22, 19, 644738, tzinfo=UTC)
+    assert subscription.acked == ["ack-call", "again", "later"]
+    assert subscription.nacked == []
+
+
+@pytest.mark.parametrize(
+    "notice",
+    [
+        _call_record_notice(user_id=None),
+        _call_record_notice(status=None),
+        dataclasses.replace(
+            _call_record_notice(),
+            attributes={
+                **_call_record_notice().attributes,
+                "objectId": "elsewhere/x.json.gz",
+            },
+        ),
+    ],
+    ids=["no owner", "no status", "outside users/"],
+)
+async def test_a_notice_that_names_no_record_is_acked_without_a_row(
+    sessions, notice: Received
+) -> None:
+    """Nothing here can be indexed, so it is dropped rather than retried forever."""
+    subscription = FakeSubscription()
+    consumer = EventConsumer(
+        sessions, DEPLOYMENT, Waker(), [(GATEWAY_CALL_EVENTS, subscription)]
+    )
+
+    await consumer.handle(GATEWAY_CALL_EVENTS, subscription, [notice])
+
+    async with sessions() as session:
+        assert (await session.scalars(sa.select(GatewayCallRecord))).all() == []
+    assert subscription.acked == [notice.ack_id]
+
+
+def test_an_unparseable_number_in_metadata_is_left_empty() -> None:
+    """A field that does not parse stays empty instead of failing the whole pull."""
+    notice = call_record_notice(
+        _call_record_notice(prompt_tokens="many", cost_usd="cheap", started_at="soon")
+    )
+
+    assert notice is not None
+    row = _call_record_row(notice)
+    assert (row["prompt_tokens"], row["cost_usd"], row["started_at"]) == (
+        None,
+        None,
+        None,
+    )
+    assert row["completion_tokens"] == 4

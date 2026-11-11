@@ -375,17 +375,22 @@ class LiteLlmProxyClient:
         alias: str,
         models: Sequence[str],
         max_budget_usd: float | None,
-        duration: str,
+        duration: str | None,
         metadata: Mapping[str, str],
         aliases: Mapping[str, str] | None = None,
+        key: str | None = None,
     ) -> VirtualKeyGrant:
+        """Create a key limited to `models`; `key` picks its text, else LiteLLM."""
         payload: dict[str, Any] = {
             "key_alias": alias,
-            "duration": duration,
             "models": list(dict.fromkeys(models)),
             "metadata": dict(metadata),
             "key_type": "llm_api",
         }
+        if key is not None:
+            payload["key"] = key
+        if duration is not None:
+            payload["duration"] = duration
         if aliases:
             payload["aliases"] = dict(aliases)
         if max_budget_usd is not None:
@@ -421,8 +426,29 @@ class LiteLlmProxyClient:
             max_budget_usd=max_budget_usd,
         )
 
+    async def set_named_credential(
+        self, name: str, values: Mapping[str, str], *, info: Mapping[str, str]
+    ) -> None:
+        """Create or overwrite one named credential; a create that loses a race to
+        another create is a 500 here, so it is overwritten instead."""
+        body = {
+            "credential_name": name,
+            "credential_info": dict(info),
+            "credential_values": dict(values),
+        }
+        response = await self._request(
+            "PATCH", f"/credentials/{name}", json=body, accept_missing_credential=True
+        )
+        if response.status_code != httpx.codes.NOT_FOUND:
+            return
+        try:
+            await self._request("POST", "/credentials", json=body)
+        except LiteLlmProxyError:
+            await self._request("PATCH", f"/credentials/{name}", json=body)
+
     async def add_model(
-        self, registration: ModelRegistration | ByokModelRegistration
+        self,
+        registration: ModelRegistration | ByokModelRegistration,
     ) -> None:
         """Upsert one deployment without a delete window (live 1.97.0: a second
         /model/new on one id is a 500; /model/update on a missing id says so)."""
@@ -740,6 +766,7 @@ class LiteLlmProxyClient:
         json: Mapping[str, Any] | None = None,
         accept_missing_key: bool = False,
         accept_missing_model: bool = False,
+        accept_missing_credential: bool = False,
         accept_saved_not_live: bool = False,
     ) -> httpx.Response:
         headers = {"Authorization": f"Bearer {self._master_key}"}
@@ -774,6 +801,10 @@ class LiteLlmProxyClient:
             missing_model = accept_missing_model and self._is_missing_model_response(
                 response
             )
+            missing_credential = (
+                accept_missing_credential
+                and response.status_code == httpx.codes.NOT_FOUND
+            )
             saved = accept_saved_not_live and self._is_saved_not_live_response(response)
             if saved:
                 # The write is durable; a degraded pod is still worth seeing.
@@ -783,7 +814,7 @@ class LiteLlmProxyClient:
                 logger.warning(
                     "gateway saved %s but its pod lagged: %s", endpoint, said[:600]
                 )
-            if not (missing_key or missing_model or saved):
+            if not (missing_key or missing_model or missing_credential or saved):
                 response.raise_for_status()
         except httpx.HTTPError as exc:
             status = (

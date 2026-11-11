@@ -22,13 +22,14 @@ from ge_core.scrubber import Scrubber
 
 
 def credential() -> UserCredential:
-    """Create production-shaped credential metadata without storing any secret."""
+    """Production-shaped credential metadata with no stored secret; each call is a new
+    live credential, so it takes its own label (`uq_user_credentials_live_label`)."""
     token = str(uuid4())
     return UserCredential(
         user_id=RUNNER,
         provider=CredentialProvider.OPENAI,
         kind=CredentialKind.API_KEY,
-        label="rotation",
+        label=f"rotation-{token[:8]}",
         secret_ref=token,
         fingerprint=token,
         hint="test",

@@ -41,6 +41,9 @@ sources:
   - resource: "infra/litellm/gcp/main.tf"
   - resource: "infra/litellm/config.yaml"
   - resource: "infra/litellm/callbacks/ge_callbacks.py"
+  - resource: "infra/litellm/callbacks/ge_call_records.py"
+  - resource: "infra/litellm/gcp/call_records.tf"
+  - resource: "services/api/src/ge_api/services/se_key_access.py"
   - resource: "services/api/src/ge_api/services/job_serving_providers.py"
   - resource: "services/api/src/ge_api/db/tables/ledger.py"
   - resource: "services/api/migrations/versions/20261107_job_serving_providers.py"
@@ -230,7 +233,7 @@ and gateway route without passing through submit.
   processes:          |  Cloud Run  ge-litellm-<env>-runtime |
   docker containers   |  public facade, no secrets,          |
   GCP Batch VMs       |  inference routes only               |
-  (Cloud NAT egress)  +------------------+-------------------+
+  (own address/NAT)   +------------------+-------------------+
   ------------------>                    | runtime SA holds run.invoker
                                          v
   API and worker      +-------------------------------+
@@ -245,6 +248,13 @@ and gateway route without passing through submit.
 
 Agent and judge processes call only the public runtime facade; the API and worker
 call the IAM-only management service.
+
+The runtime facade scales to zero when idle (`runtime_min_instances`, 2026-11-10). When the
+worker resolves a job's lane address (`_runtime_on_lane`) it starts one request for `/`
+(not `/healthz`, which Cloud Run's front answers itself on a run.app address) to
+the facade (`wake_gateway_at_launch`), so the facade is up while the VM boots; a wake-up that
+fails is logged and never fails the launch. The management service keeps one instance:
+LiteLLM takes about 60 s to start and the worker's control calls allow 10 s.
 
 ## Provider registry and database catalog
 
@@ -802,6 +812,84 @@ only scheduled reconcile stays the CheaperInference job, because the pinned
 image entrypoint ignores `GE_PROVIDER_SYNC_ID`. The OpenRouter task timeout
 is one 1800-second pass; that bound is not a measured catalog time.
 
+An SE key's call is the fifth caller (2026-11-11). It is served by a keyless
+`ge-sk-<litellm provider>/*` catch-all, and one catch-all serves two upstreams
+(`ge-sk-openai` is OpenAI and CheaperInference), so the entry cannot hold the points.
+The hook (`ge_callbacks.py`) reads the rule from `ge_cache_rules.json` beside it into
+`CACHE_RULES`, one row per provider API origin, and finds a call's row by the
+`api_base` its saved key's credential holds. A row names the marker globs, the
+per-family points, the default points and `price_rows`, the prefix of the gateway's
+own rows when the upstream marks on a write price (`openrouter/`).
+`cache_points` reads the row for the call's model, and the hook sets
+`cache_control_injection_points` on the call unless the client named its own. It
+takes a write price from `litellm.model_cost["<price_rows><model>"]`, where LiteLLM
+registers each synced catalog row under its name. It passes no vendor, as an own-key
+login passes none; on 2026-11-11 the live CheaperInference catalog (577 rows) had no
+model marked only by its vendor. LiteLLM may also inherit a cache-write price from its
+bundled map for a row the catalog priced without one, which the catalog sync does not
+see.
+
+The hook runs in LiteLLM's image, which has no ge-core, so the rules reach it as a
+file. `scripts/gateway_cache_rules.py` writes `ge_cache_rules.json` from
+`gateway_cache_rules()`, which is every `ProviderUpstream` row's `cache_marker_rule()`
+by its `api_base`. Terraform mounts the file in `/callbacks` as a third version of the
+`callbacks` secret. After a row's cache marker fields change, run the script;
+`test_the_hooks_rules_file_is_generated_from_the_registry` fails until the file
+matches, and `test_the_gateway_mounts_every_file_beside_the_hook` fails for a file in
+`callbacks/` that Terraform does not mount. The hook's own matching is compared with
+`cache_control_points` for every row, every glob the row names and both price states
+(`test_the_hook_marks_every_upstream_as_the_one_cache_rule_does`). Nothing is stored
+per key: every held key, old or new, gets the rule from the call after the hook is
+deployed.
+
+A wire check on 2026-11-11 ran LiteLLM 1.100.4 with this hook against a local
+server that recorded each provider request, and counted the markers that arrived for
+an unmarked call. Each provider origin's rule was also given a local stand-in address
+for the check. Main's hook sent 0 in every row.
+
+| Saved key's provider | Route | Model | Markers sent | Rule |
+| --- | --- | --- | --- | --- |
+| Anthropic | `/v1/messages` | `claude-haiku-5-5` | 2 | 2 |
+| Anthropic | `/v1/chat/completions` | `claude-haiku-5-5` | 2 | 2 |
+| OpenAI | `/v1/chat/completions`, `/v1/responses` | `gpt-6-luna` | 0 | none |
+| DeepSeek | `/v1/chat/completions` | `deepseek-chat` | 0 | none |
+| CheaperInference | `/v1/chat/completions` | `claude-haiku-5.5` | 2 | 2 |
+| CheaperInference | `/v1/chat/completions` | `qwen3.7-flash` | 2 | 2 |
+| CheaperInference | `/v1/chat/completions` | `qwen3.6-plus` | 0 | none |
+| OpenRouter | `/v1/chat/completions` | `anthropic/claude-haiku-5.5` | 2 | 2 |
+| OpenRouter | `/v1/chat/completions` | `google/gemini-3.7-flash`, write-priced | 1 | 1 |
+| OpenRouter | `/v1/chat/completions` | `google/gemini-3.6-flash`, no write price | 0 | none |
+| OpenRouter | `/v1/chat/completions` | `qwen/qwen3.7-flash`, write-priced | 0 | 2 |
+
+A client that marked its own system block reached the provider with its 1 marker and
+none added.
+
+Real providers were probed the same day through a local LiteLLM with each hook, the
+platform's OpenRouter and CheaperInference keys held as saved keys
+(`.notes/plans/probes/2026-11-11-saved-key-cache/`). On OpenRouter
+`anthropic/claude-haiku-5.5` the second unmarked call read 0 of 7,842 prompt tokens
+from the cache with main's hook and 7,824 of 7,845 with this one. CheaperInference
+`claude-haiku-5.5` read 7,825 of 7,846 unmarked with either hook: it caches Claude
+without markers. Anthropic, OpenAI and DeepSeek were not probed with real keys,
+because `.env` holds no platform key for them.
+
+The hook sets the points only on chat, messages and responses calls
+(`MARKED_CALL_TYPES`). On an embeddings call LiteLLM sent the field to the provider as
+an unknown request field, so every other call type goes without it. On
+`/v1/responses` LiteLLM marked only the Anthropic route (1 marker, the system block);
+Claude through CheaperInference or OpenRouter arrived unmarked there. The platform's
+own row `openrouter/anthropic/claude-haiku-5.5`, called with the master key, got 2
+markers on chat and 0 on `/v1/responses`, so this is LiteLLM on every route kind. Text
+completions are not marked.
+
+The last row is LiteLLM, on every route: its OpenRouter request builder removes
+`cache_control` unless the model id contains `claude`, `gemini`, `minimax`, `glm` or
+`z-ai` (`CacheControlSupportedModels`, the same on LiteLLM's main branch that day).
+The same check called the synced row `openrouter/qwen/qwen3.7-flash` as a platform job
+does, with the points the catalog sync wrote, and 0 markers arrived there too. So a
+write-priced OpenRouter model outside those five names is unmarked through the
+gateway whatever the rule returns.
+
 A direct-lane job never reaches that proxy route. `LocalHarborRunner._credential_channels`
 asks `provider_upstream` for each admitted target's `cache_control_points`, passing that
 target's `input_cache_write_usd_per_token`. When any target needs markers, the agent
@@ -899,9 +987,175 @@ Whether a model caches, and whether marking helps, is measured with the
 refuses any call naming a credential that holds no key, because LiteLLM falls back to the
 gateway's own provider key when a named credential is missing.
 
-The one-key-per-saved-key feature from #1650 was removed on 2026-11-09 because it did not do
-what was asked. `gateway.standardenvs.com`, this guard and the `gateway_keys` and
-`gateway_key_credentials` tables stay for its replacement, one SE key that reaches every saved key.
+## One SE key reaches every saved API key (2026-11-10)
+
+An SE key (Settings > API keys, `ge-sk-<prefix>.<secret>`) calls models on every API key its owner
+saved, from any machine. The URL picks the saved key by name, and may also name the model and the
+reasoning level, `/k/<name>[/<model>][/<level>]/<route>`:
+
+```
+export ANTHROPIC_BASE_URL=https://gateway.standardenvs.com/k/anthro_4_2
+export ANTHROPIC_AUTH_TOKEN=<SE key>
+```
+
+Anthropic-style lines use `ANTHROPIC_AUTH_TOKEN`, not `ANTHROPIC_API_KEY`: a signed-in Claude Code sent
+only its own sign-in token with the latter and the SE key with the former (live check 2026-11-10).
+The one row is `saved_key_routes.PERSONAL_KEY_ENV`; a job's runtime env keeps `ANTHROPIC_API_KEY`.
+
+This replaced #1650's one key per saved key. Sign-ins can't be used this way.
+`GE_METER__LITELLM_PUBLIC_BASE_URL` is the address Settings shows; unset, it shows the runtime address.
+
+**Front door** (`services/gateway-runtime`). A path `/k/...` needs a key starting `ge-sk-`, or it
+answers 401. It strips the known route suffix (`/v1/messages`, `/v1/chat/completions`,
+`/v1/responses`, ...), reads the name, a trailing level from `URL_REASONING_LEVELS`, and the model in
+between (it may hold slashes), and sends them as `x-ge-saved-key`, `x-ge-model` and `x-ge-reasoning`
+with the internal LiteLLM key `sk-ge-se-<hash>` derived from the SE key. The body and the response
+pass unchanged. It holds no database and no secrets. It runs the image pinned in
+`infra/litellm/gcp/variables.tf`, and `test_gateway_runtime_pin` fails when the facade's source differs
+from what that image was built from. #1677 and #1724 changed the facade without a new image, and
+after #1724's release on 2026-11-10 production answered every `/k/` path 404.
+
+**LiteLLM.** An SE key's LiteLLM key is minted when the SE key is made (`mint_se_key`), allowed every
+model, alias `ge-se-<prefix>`, metadata `{ge_user_id, ge_se_key}`. Its `se_key_access` row commits
+before the mint, and a stop revokes by that alias (`revoke_se_key`), so a key LiteLLM made but never
+answered for is still revoked with the SE key; the creation then says it does not reach models. For a call on such a key,
+`ServingProviderStamp.async_pre_call_hook` names the credential `ge-sk-cred-<sha256(user/name)[:32]>`
+and reads that one row from LiteLLM's own database on every call, so an edit or revoke counts on the
+next call on every instance (p50 1.01 ms on local Postgres, 2026-11-10). It sets the call's
+`api_key`, `api_base` and model `ge-sk-<litellm provider>/<model>`, served by a keyless catch-all in
+`infra/litellm/config.yaml` that drops what the provider's row refuses (a test pins each one to its
+row). It also sets the cache markers that the hook's `CACHE_RULES` row for the credential's `api_base`
+gives that model (Prompt caching, above). A level from the URL is sent as one `reasoning_effort`, which LiteLLM's model map turns into each
+provider's own field, after the body's own thinking and effort fields are cleared; a model missing from
+LiteLLM's map loses the level (`drop_params`). A call that names no saved key, or one its owner does not
+have, is 403; a call naming no model is 400. A retired credential is blanked to `ge-revoked` and never
+deleted, since a missing one makes LiteLLM fall back to the gateway's own provider key.
+
+**First use** (`hold_on_first_use`). When the row is missing or blank, the hook asks the API once,
+`POST {GE_GATEWAY_API_URL}/internal/gateway/saved-keys` with `x-ge-gateway-token`, through the web
+relay `/api/internal/gateway/saved-keys` (the API listens only on the VM). The API checks the token
+(`GE_METER__GATEWAY_HOOK_TOKEN`; unset or wrong is 401), refuses while own-key routing is off (503),
+answers 404 unless the owner can sign in and has a saved API key by that name that a run could use
+(`credential_health` in `RUNNABLE_HEALTH`, so a revoked or expired key is refused, and Settings shows
+it no gateway lines), and otherwise
+does what a task's first use does: records the key in `gateway_key_credentials`, reads it from the
+vault, writes the named credential, and reads the key again in case it moved meanwhile. A key never
+called never leaves the vault.
+
+**Edits and stops** (`services/api/src/ge_api/services/se_key_access.py`). Triggers append a
+`gateway_sync_asks` row in the writing commit: a saved API key's secret, fingerprint, name or revoke
+(`saved_key`); an SE key's revoke, its owner's deactivation or identity deletion, or its
+`se_key_access` row being deleted (`se_key`, carrying the prefix and gateway so a cascade can still stop it). The
+worker's `run_gateway_sync` wakes on `queue:gateway-sync`, settles each subject once and deletes the
+asks it read; a failure keeps them and backs off from 1 s to 30 s. A saved key with no
+`gateway_key_credentials` row on this gateway needs nothing. Otherwise the settle writes its current
+state (a rename blanks the old name and commits the new one before the value lands under it, so a
+rename that fails halfway is finished by the next, and a settle overtaken by another blanks the name
+it wrote; a revoke blanks it), then reads it again and writes again while it moved, up to three
+times, with no lock: a later edit has its own ask. A write that fails, and the last write of a settle
+that ran out of rounds, is left blank, since either may land after a newer settle that nothing
+repeats; the next call then asks the API again. A lock was tried and dropped, as its waiters held
+pool connections the holder needed.
+With own-key routing off only revokes reach the gateway. An SE key is revoked on LiteLLM only once
+the key no longer works; a revoke that lands while the key is being made may be settled before the
+key exists, so the grant's own re-check reopens the row and writes the ask; a key deleted meanwhile
+took its row with it, so the re-check writes the ask alone.
+
+**Rules this sets for users.** A saved key's name is lowercase letters, digits and underscores, unique
+among one person's live rows; two people can use the same name, and a revoked key's name can be used
+again. Existing names were renamed once by `20261109_one_se_key.py`. A blank name takes the provider's,
+numbered when taken. A call through an SE key must name one of its owner's saved keys (403 otherwise).
+A model or level named in the URL replaces the one in the body. Editing or revoking a saved key, or
+revoking an SE key, takes effect on the next call once the worker has settled it. An SE key made before
+this shipped must be made again to reach models. An SE key has no scope limits, so it acts as its owner
+across the API.
+
+## Call records (2026-11-10)
+
+Each gateway call a person owns is kept as one gzipped JSON object in the private bucket
+`<project>-gateway-calls`, unless they turned recording off. A call is owned when its LiteLLM key's
+metadata names a person: an SE key's `{ge_user_id, ge_se_key}`, or a job key's
+`{user_id, job_id[, trial_id]}` from `mint_virtual_key`, which plugin and task QA routes also use. A
+call on any other key is not recorded. A call made with a sign-in goes to its provider directly, so it has
+no record, though a judge in that run on a saved API key has its own gateway key
+(`judge_gateway_runtime`) and is recorded.
+
+**Callback** (`infra/litellm/callbacks/ge_call_records.py`, `ge_call_records.proxy_handler_instance` in
+`config.yaml`). It is a second version of the `callbacks` secret, mounted beside `ge_callbacks.py`.
+`async_log_success_event` runs after LiteLLM has answered, at the end of a stream for a stream.
+`async_log_failure_event` runs before the error reaches the client, so it builds the record at once and
+writes it from a background task. The record (`ge.gateway_call.v1`) holds the call id, session, Claude
+Code agent and parent agent, Codex thread, trace ids, owner and saved-key name, route, the model as the
+client named it, provider, stream flag, status and error, start, first token, end, usage, cost, the
+client headers in `KEPT_HEADERS`, the client's body and the response. Start is
+`proxy_server_request.arrival_time`, because LiteLLM's own start on an Anthropic stream is the first
+upstream byte. The body is the one the client sent, so a client's system prompt and tools are in it.
+LiteLLM logs the body as the pre-call hooks leave it, so before the saved-key hook rewrites the
+model and reasoning fields it keeps the client's own values on `proxy_server_request`
+(`CLIENT_FIELDS`), which no provider is sent; the record puts them back and keeps the address's
+`x-ge-model` and `x-ge-reasoning` as headers. Cache marker points the hook added are dropped the
+same way; points the client named itself stay.
+The body drops the fields LiteLLM or the hook added (`api_key`, `api_base`, `litellm_credential_name`,
+LiteLLM's own `metadata` with the request headers, and the `stream_options` LiteLLM injects), and the
+provider key's value is cut from the whole record before it is written.
+
+The session is the first of `x-claude-code-session-id`, `session-id` and `thread-id`. The object is
+`users/<user>/sessions/<group>/<start>-<call id>.json.gz`, where the group is the session, else
+`trial-<id>`, else `job-<id>`, else `none/<date>`. Each call has its own object, written with
+`if_generation_match=0`, so two instances never write one name. The indexed fields are set as object
+metadata (`object_metadata`). A failed write logs the call id and the error class and never fails the
+call. `global_disable_no_log_param: true` makes LiteLLM ignore a body's `no-log`, which otherwise skips
+every callback (probe 2026-11-10). LiteLLM logs a stream the client stopped reading as a success with
+error code 499, and the record calls it `client_disconnected`. The gateway's Cloud Run service gets CPU only
+while a request runs, so a write still running after the response is throttled; only an instance stopped within about 10 s of
+its last call can lose one (throwaway `cpu_idle` service, 2026-11-10).
+
+**Switch.** Settings > API keys shows "Keep a record of my gateway calls" (`users.record_gateway_calls`,
+default on; `GET` and `PUT /settings/gateway-calls`). A change writes a `record_switch` ask on
+`gateway_sync_asks` (trigger `gateway_sync_record_switch`, which fires only when the value changes),
+and the worker's `settle_record_switch` writes the LiteLLM credential `ge-rec-<sha256(user)[:32]>`
+with the one value `{ge_record_calls: on|off}`, because LiteLLM refuses a credential with no values.
+Like `settle_saved_key`, it re-reads the row after each write, so when two workers on one database
+drain the same ask, an older value landing last is written over; a switch still changing after
+`SETTLE_ROUNDS` fails the drain, so its asks stay for the retry.
+The callback reads that credential with `read_saved_key` on every call, as the hook reads saved keys,
+so a change counts from the first call after the worker writes it. No credential means on. A deleted person's switch is written
+off. One switch covers SE, job and plugin keys. It is not on the key's metadata because
+`/key/update` replaces a key's whole metadata and would wipe `ge_user_id` (probe 2026-11-10).
+
+**Bucket and index** (`infra/litellm/gcp/call_records.tf`). Uniform access, public access prevention,
+no lifecycle rule and no `force_destroy`. The gateway account holds `roles/storage.objectCreator` on
+that bucket only, so it can add objects but never read or delete one. An `OBJECT_FINALIZE`
+notification on `users/` (`JSON_API_V1`, which carries the object's metadata) publishes to
+`<name>-call-records`, with one pull subscription per `event_deployments` entry, pulled by
+`call_record_subscriber_members`. The worker's `GATEWAY_CALL_EVENTS` route
+(`GE_WORKER_GATEWAY_CALLS_SUBSCRIPTION`) adds one `gateway_call_records` row per object from the
+notice's metadata and size alone, never reading the object, with `on conflict do nothing` on
+`object_name`, and acks after the commit. With the subscription unset, records stay in GCS
+unindexed. No page reads records yet, and nothing deletes them.
+
+**Reading records.** Find a person's calls in `gateway_call_records` by `user_id`, `key_kind`,
+`job_id`, `trial_id`, `saved_key`, `session`, `model`, `status` or `started_at` (it also holds token
+counts, `duration_ms` and `cost_usd`); `object_name` is the object to fetch. Objects are written with
+`Content-Encoding: gzip`, so `gcloud storage cat` and `cp` return plain JSON (GCS decompressive
+transcoding) and a downloaded copy is read as JSON, not with `gzip.open`. The first records come from
+PR 1745's release on 2026-11-11. An earlier call is only in LiteLLM's `LiteLLM_SpendLogs`, which keeps
+usage and no bodies and stores `startTime` as UTC with no zone. On 2026-11-11 each of the 15 calls the
+spend log held since the release had a record.
+
+**Front door.** It forwards `x-claude-code-session-id`, `x-claude-code-agent-id`,
+`x-claude-code-parent-agent-id`, `session-id`, `thread-id`, `traceparent` and `baggage`, so the
+records can group a session; `x-litellm-*` headers are still dropped. LiteLLM forwards a client's
+`x-*` headers upstream, so `strip_provider_headers.py` removes the three `x-claude-code-*` ones
+before the provider call; the record reads LiteLLM's own copy of the request headers.
+
+**Rules this sets for users.** Every call a person makes through the gateway (SE key, job, judge or
+plugin traffic on their keys) is kept with its full request and response unless they turn the
+switch off. Turning it off stops recording once the worker has written the switch, and records
+already kept stay. The bucket
+is private and no page shows records yet. A body's `no-log: true` does not stop a record; the
+switch is the one way. A provider key, an SE key, and any `api_key`, `api_base` or
+`litellm_credential_name` a client puts in the body are never written into a record.
 
 ## Compute usage metering (2026-10-18)
 

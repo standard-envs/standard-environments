@@ -3,7 +3,7 @@ import {chmod, mkdir, mkdtemp, rm} from 'node:fs/promises';
 import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {AUTH_RECHECK_SECONDS} from './auth-recheck.ts';
-import {cloudSqlEnvironment, queryServerPort, replicaDirectory, storageEnvironment} from './config.ts';
+import {cloudSqlEnvironment, cloudSqlIpType, queryServerPort, replicaDirectory, storageEnvironment} from './config.ts';
 import {stopChildren} from './processes.ts';
 import {AuthTypes, Connector, IpAddressTypes} from '@google-cloud/cloud-sql-connector';
 import {PUBLICATION_NAME} from './publication.ts';
@@ -26,7 +26,7 @@ async function main(): Promise<void> {
     await mkdir(socketDir, {recursive: true, mode: 0o700});
     await chmod(socketDir, 0o700);
     await connector.startLocalProxy({instanceConnectionName: process.env.GE_API_CLOUD_SQL_INSTANCE,
-      authType: AuthTypes.IAM, ipType: IpAddressTypes.PUBLIC,
+      authType: AuthTypes.IAM, ipType: IpAddressTypes[cloudSqlIpType(process.env)],
       listenOptions: {path: join(socketDir, '.s.PGSQL.5432')}});
     const user = process.env.GE_ZERO_DATABASE_USER;
     const database = process.env.GE_ZERO_DATABASE_NAME;

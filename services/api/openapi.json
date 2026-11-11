@@ -1968,9 +1968,25 @@
           "api_key": {
             "$ref": "#/components/schemas/ApiKeyRead"
           },
+          "gateway_base_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gateway Base Url"
+          },
           "key": {
             "title": "Key",
             "type": "string"
+          },
+          "reaches_models": {
+            "default": false,
+            "title": "Reaches Models",
+            "type": "boolean"
           }
         },
         "required": [
@@ -5495,6 +5511,17 @@
         "additionalProperties": false,
         "description": "claude-code with a model from the live account catalog.",
         "properties": {
+          "CLAUDE_CODE_MODEL_EFFORT": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Claude Code Model Effort"
+          },
           "REWARDKIT_JUDGE": {
             "const": "claude-code",
             "title": "Rewardkit Judge",
@@ -13176,6 +13203,20 @@
         "title": "GateSchemaDiagnostic",
         "type": "string"
       },
+      "GatewayCallsSetting": {
+        "description": "Settings' \"Keep a record of my gateway calls\": on, each call through the\ngateway is kept; off, none is, once the gateway has the change.",
+        "properties": {
+          "record": {
+            "title": "Record",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "record"
+        ],
+        "title": "GatewayCallsSetting",
+        "type": "object"
+      },
       "GenerationOptions": {
         "additionalProperties": false,
         "description": "Upstream generation defaults, with bounded optional user choices.",
@@ -15824,6 +15865,17 @@
             "title": "Credential Required",
             "type": "boolean"
           },
+          "default_effort": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Effort"
+          },
           "disabled_reason": {
             "anyOf": [
               {
@@ -15834,6 +15886,25 @@
               }
             ],
             "title": "Disabled Reason"
+          },
+          "effort_selector": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effort Selector"
+          },
+          "effort_values": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Effort Values",
+            "type": "array"
           },
           "id": {
             "title": "Id",
@@ -17787,11 +17858,22 @@
       },
       "OpenRouterJudgeJobEnvSelectors": {
         "additionalProperties": false,
-        "description": "A provider LLM judge: `openrouter/<vendor>/<model>` goes to rewardkit's\nLLMJudge (litellm routing -- the same consumer as its shipped default).\nTakes no REWARDKIT_MODEL or effort; the route IS the model pick.",
+        "description": "A provider LLM judge: `openrouter/<vendor>/<model>` goes to rewardkit's\nLLMJudge (litellm routing -- the same consumer as its shipped default).\nTakes no REWARDKIT_MODEL, the route IS the model pick; REWARDKIT_JUDGE_EFFORT\nsets its level.",
         "properties": {
           "REWARDKIT_JUDGE": {
             "title": "Rewardkit Judge",
             "type": "string"
+          },
+          "REWARDKIT_JUDGE_EFFORT": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rewardkit Judge Effort"
           }
         },
         "required": [
@@ -19967,6 +20049,16 @@
             "title": "Roles",
             "type": "array"
           },
+          "sources": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PluginSourcesRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "targets": {
             "items": {
               "$ref": "#/components/schemas/AnalysisTarget"
@@ -20092,6 +20184,72 @@
           }
         },
         "title": "PluginSettingsWrite",
+        "type": "object"
+      },
+      "PluginSourceFieldRead": {
+        "description": "One field of a plugin's source as the Settings form shows it.",
+        "properties": {
+          "help": {
+            "default": "",
+            "title": "Help",
+            "type": "string"
+          },
+          "kind": {
+            "default": "text",
+            "enum": [
+              "text",
+              "list",
+              "flag"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "required": {
+            "default": false,
+            "title": "Required",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "label"
+        ],
+        "title": "PluginSourceFieldRead",
+        "type": "object"
+      },
+      "PluginSourcesRead": {
+        "description": "A triggered plugin's editable sources: the section title, which field names a\nsource, and the fields; the list itself is read from its own route.",
+        "properties": {
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/PluginSourceFieldRead"
+            },
+            "title": "Fields",
+            "type": "array"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "key",
+          "fields"
+        ],
+        "title": "PluginSourcesRead",
         "type": "object"
       },
       "PostReviewOut": {
@@ -33238,6 +33396,7 @@
               {
                 "maxLength": 120,
                 "minLength": 1,
+                "pattern": "^[a-z0-9_]+$",
                 "type": "string"
               },
               {
@@ -33305,6 +33464,20 @@
           "fingerprint": {
             "title": "Fingerprint",
             "type": "string"
+          },
+          "gateway_env": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gateway Env"
           },
           "health": {
             "$ref": "#/components/schemas/CredentialHealth"
@@ -33394,6 +33567,7 @@
           "label": {
             "maxLength": 120,
             "minLength": 1,
+            "pattern": "^[a-z0-9_]+$",
             "title": "Label",
             "type": "string"
           },
@@ -44686,6 +44860,108 @@
         ]
       }
     },
+    "/docs/videos": {
+      "post": {
+        "description": "Stream an MP4 or WebM body of *size* bytes into the shared CAS without holding\nit whole; the web bridge forwards it chunked, so the query carries the size.",
+        "operationId": "uploadVideo",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "size",
+            "required": true,
+            "schema": {
+              "exclusiveMinimum": 0,
+              "title": "Size",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Uploadvideo",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Upload Video",
+        "tags": [
+          "docs"
+        ]
+      }
+    },
+    "/docs/videos/{sha256}": {
+      "get": {
+        "description": "Serve a video that readable content references, in byte ranges for seeking.",
+        "operationId": "getVideo",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sha256",
+            "required": true,
+            "schema": {
+              "title": "Sha256",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "video/mp4": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              },
+              "video/webm": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The requested video bytes"
+          },
+          "206": {
+            "description": "The requested byte range of the video"
+          },
+          "416": {
+            "description": "The requested range lies outside the video"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Video",
+        "tags": [
+          "docs"
+        ]
+      }
+    },
     "/drafts": {
       "get": {
         "description": "My Tasks' drafts strip: drafts are private authoring state, never\nTask rows, so the task listing cannot surface them \u2014 this can.",
@@ -52929,6 +53205,71 @@
           }
         },
         "summary": "Probe the server and refresh its model list",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/settings/gateway-calls": {
+      "get": {
+        "description": "The caller's own switch; on for anyone who never changed it.",
+        "operationId": "readGatewayCalls",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayCallsSetting"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Whether your gateway calls are kept as records",
+        "tags": [
+          "settings"
+        ]
+      },
+      "put": {
+        "description": "The row's trigger asks the worker to carry a change to the gateway in this\ncommit; records already kept stay either way.",
+        "operationId": "writeGatewayCalls",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GatewayCallsSetting"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayCallsSetting"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "The caller has no account row"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Keep, or stop keeping, a record of your gateway calls",
         "tags": [
           "settings"
         ]

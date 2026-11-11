@@ -477,7 +477,7 @@ Three workflows run in turn for every merge:
 |---|---|---|
 | Build images | CI's `merged` marker on every push to `main` | on `beast`, builds the control-plane, web and plugin-run images tagged `sha-<commit>` when the images' paths changed since the last production release, then the Zero image (a warning, not a failure, if it fails) |
 | Migrate database | after Build images succeeds, or `gh workflow run migrate-database.yml` | a merge's run is skipped while `DEPLOY_PAUSED` is `true`; applies `main`'s migrations if any landed since the last applied run, or if the newest run failed |
-| Deploy | after Migrate database, or dispatched with `-f release=<sha>` | on `beast`, names the images by digest (reusing the merge's build), releases Zero first and waits for the Zero VM's report (a rollback releases Zero after the main VM), writes the release to the bucket, points the `ge-plugin-run` job at its image, moves beast's orchestrator and checks it stays up for 30 s, records a GitHub Deployment |
+| Deploy | after Migrate database, or dispatched with `-f release=<sha>` | on `beast`, names the images by digest (reusing the merge's build), releases Zero first and waits for the Zero VM's report (a rollback releases Zero after the main VM), writes the release to the bucket, points the `ge-plugin-run` job at its image, moves beast's orchestrator and checks it stays up for 30 s, records a GitHub Deployment; as the last step of a release that landed (a skipped older merge prunes nothing, and Zero's image is skipped when a rollback could not point the Zero VM), inside the release's turn, it runs `scripts/prune_hosted_images.py --delete`, which keeps each hosted image's two newest `sha-` builds and deletes every older version, by exact package name (2026-11-10); a delete counts as refused only when its version is still listed afterwards, since beast's login may start a delete it cannot read back |
 
 Each merge moves production's code and schema together: Migrate runs before Deploy,
 because the worker's schema gate needs the exact Alembic head. CI → Build images →
@@ -531,6 +531,15 @@ would refuse it. The landing site gets the same rule: when `landing/` changed si
 last successful `deploy-landing.yml` run and the tip has no landing run, the healer
 dispatches that workflow once. Its decisions are in
 `journalctl --user -u ge-release-healer` on beast.
+
+A release or migration run counts as successful when its Deployment's newest status is
+`success` or `inactive`: GitHub writes `inactive` only over an earlier `success`, when it
+retires that Deployment. At 2:42 PM EST on 2026-11-10 it retired all 762
+`main-vm-release` Deployments at once. `last-release.sh`, which then accepted only
+`success`, read every Deployment's statuses, used up the GitHub App installation's API rate
+limit, and ran Build images' and Deploy's decide steps past their 5-minute timeouts.
+`last-release.sh` now reads both statuses as successful in its `state_of`, and Migrate's
+`pending` scan reads each Deployment's status through it (`last-release.sh state <id>`).
 
 Once Migrate's `pending` job has decided, Deploy follows even if `DEPLOY_PAUSED` is set
 afterwards, because the migration may already have committed; a pause stops the next
@@ -949,6 +958,12 @@ rows to `ge-main-control-plane-env` the way the snippet above does (extend its `
 without the rows still closes every job, since the reconcile finds each end within
 `reconcile_interval_seconds`; the startup report shows the switches off. With them set,
 `batch event missed` / `cloud run event missed` lines drive the `ge/missed_events` alert.
+
+`GE_WORKER_GATEWAY_CALLS_SUBSCRIPTION` (2026-11-10) is another prod-only row: the `-prod`
+subscription in `infra/litellm/gcp`'s `call_records_subscriptions` output, from which the worker
+indexes each gateway call record ([platform gateway](../architectures/platform-gateway.md), "Call
+records"). Apply `infra/litellm/gcp` first, then add the row and take the env-secret step of "After a
+merge that changes the VM's config". Unset, records are still kept in GCS but not indexed.
 
 ### Plugin triggers (2026-11-07)
 

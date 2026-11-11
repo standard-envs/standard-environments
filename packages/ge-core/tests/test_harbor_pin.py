@@ -697,6 +697,62 @@ allowed_hosts = ["*.anthropic.com"]
     assert plan.verifier_phase.allowed_hosts == ["*.anthropic.com", "gw.test"]
 
 
+def test_the_pin_reads_a_provider_outage_as_transient(tmp_path: Path) -> None:
+    """xAI's 525 was `UnknownApiError`, so no retry fired; a replay that loses the
+    transient-status rows fails on the pin move, not at the next outage."""
+    from types import SimpleNamespace
+
+    from harbor.agents.installed.base import ApiOverloadedError
+    from harbor.agents.installed.grok_build import GrokBuild
+
+    from ge_core.harbor.attempt_outcome import (
+        PROVIDER_UNAVAILABLE,
+        TRANSIENT_AGENT_EXCEPTIONS,
+    )
+
+    stdout = (
+        '{"type":"result","num_turns":20}\nError: Internal error: {\n  "message": '
+        '"API error (status 525 <unknown status code>): Secure connection to Grok '
+        'failed. (HTTP 525).",\n  "http_status": 525\n}\n'
+    )
+    agent = GrokBuild(logs_dir=tmp_path, model_name="xai/grok-4.7")
+    result = SimpleNamespace(return_code=1, stdout=stdout, stderr=None)
+    error = agent._classify_exec_error("grok ...", result)
+
+    assert isinstance(error, ApiOverloadedError)
+    assert TRANSIENT_AGENT_EXCEPTIONS[type(error).__name__] == PROVIDER_UNAVAILABLE
+
+
+#: Harbor API errors a retry cannot clear: a quota, a refusal, a size limit or unknown.
+_LASTING_API_ERRORS = frozenset(
+    {
+        "ApiError",
+        "ApiRateLimitError",
+        "ApiUsageLimitError",
+        "OutputTokenExceededError",
+        "ContextWindowExceededError",
+        "UnknownApiError",
+        "ApiProviderResourceNotFoundError",
+        "AgentSafetyRefusalError",
+    }
+)
+
+
+def test_every_pinned_api_error_is_classified_for_retry() -> None:
+    """A new Harbor API error fails the pin move until it is named transient or not,
+    instead of silently skipping the automatic retry."""
+    from harbor.agents.installed import base
+
+    from ge_core.harbor.attempt_outcome import TRANSIENT_AGENT_EXCEPTIONS
+
+    names = {
+        name
+        for name, value in vars(base).items()
+        if isinstance(value, type) and issubclass(value, base.ApiError)
+    }
+    assert names - _LASTING_API_ERRORS == set(TRANSIENT_AGENT_EXCEPTIONS)
+
+
 def test_the_pin_runs_setup_clear_of_a_task_preload() -> None:
     """A task's frozen clock failed apt and TLS during Grok's setup; it is meant for the
     agent's run, so a replay that loses the clear fails on the pin move."""

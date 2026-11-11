@@ -292,7 +292,11 @@ async def test_a_queued_run_stops_when_a_later_roles_credential_was_withdrawn(
     )
 
     replacement = await _credential(
-        client, provider="anthropic", secret=ANTHROPIC_KEY + "z", kind="api_key"
+        client,
+        provider="anthropic",
+        secret=ANTHROPIC_KEY + "z",
+        kind="api_key",
+        label="replacement_key",
     )
     changed = await _put(
         client,

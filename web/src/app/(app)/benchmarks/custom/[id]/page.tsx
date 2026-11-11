@@ -1,3 +1,5 @@
+import { CUSTOM_BENCHMARK_VIEWS, viewFrom } from "@/lib/benchmark-views";
+
 import { CustomBenchmarkDetail } from "./custom-benchmark-detail";
 
 /** One of the caller's custom benchmarks, opening on its tasks or, with `?view=runs`, its runs. */
@@ -12,11 +14,7 @@ export default async function CustomBenchmarkPage({
   return (
     <CustomBenchmarkDetail
       benchmarkId={id}
-      initialView={
-        search.view === "runs" || search.view === "scores" || search.view === "prompts" || search.view === "analyze" || search.view === "qa" || search.view === "leaderboard"
-          ? search.view
-          : "tasks"
-      }
+      initialView={viewFrom(search.view, CUSTOM_BENCHMARK_VIEWS)}
       initialGroupId={search.group}
       issueId={search.issue}
     />

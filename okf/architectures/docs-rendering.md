@@ -42,6 +42,12 @@ control characters are rejected and render as text; image URLs must name the
 authenticated documentation image route. An image with its preview disabled has
 a reveal button and is not fetched until opened. Both revealed and preview images
 share at most two active loads, with three failure-only retries and an explicit retry control after exhaustion. Native editor image previews use the same admission and retry policy and release their slot when removed.
+Video URLs must name the authenticated documentation video route. A video block renders the
+browser's player with controls and inline playback above its caption, at its saved width and
+alignment, and fetches only the video's metadata until it is played. A block that hides its
+preview shows its name as a button that reveals the player, as images do. A video block naming
+any other URL shows "Video unavailable". That notice, "Image unavailable" for a bad image URL,
+and the image retry notice share one component in the error status color.
 
 Code blocks render through `docs-code.tsx`, with names and grammars from the registry in
 `web/src/lib/code-languages.ts` that the editor and `source-code.tsx` also read. An untitled `bash`, `sh`,
@@ -67,6 +73,7 @@ invalid diagrams retain their source as a readable fallback.
 ## Reader
 
 The app header opens a resizable documentation pane beside the mounted app.
+The dock's `aside`, workspace and wrapper use `overflow-clip`, not `overflow-hidden`, so a passage jump or an app reveal scrolls only the reader pane or the app's own pane, never the shell that holds the header.
 Initial benchmark-cache setup keeps the shell and documentation mounted while
 routed app content waits. A cross-tab account change removes the private reader,
 editor, recovery state and command palette, leaving role-neutral navigation and Reload.

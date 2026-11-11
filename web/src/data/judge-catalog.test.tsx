@@ -1,7 +1,8 @@
 import { act, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-import { JudgeControls } from "@/components/run-setup";
+import { JudgeControls, useJudgeSetup } from "@/components/run-setup";
+import { JUDGE_SOURCE_LEVELS } from "@/data/judge-source-levels.fixture";
 import { LISTING_DEADLINE_MS } from "@/lib/harness-versions";
 import { emitChange, installFakeEventSource, liveWrapper, streamSubjects } from "@/lib/live-events.test-support";
 import * as api from "./client";
@@ -16,6 +17,7 @@ const pending: JudgeSourceCatalog = {
   reason: "listing",
   models: [],
   credentialProvider: "anthropic",
+  credentialKinds: ["oauth_subscription", "api_key"],
   credentialRequired: true,
 };
 const live: JudgeSourceCatalog = {
@@ -137,4 +139,28 @@ it.each(["credential_unusable", "provider_unavailable", "listing_timed_out"])("o
   expect(screen.getByText(`catalog unavailable — ${reason}`)).toBeVisible();
   expect(screen.queryByRole("button", { name: "Retry judge catalog" })).not.toBeInTheDocument();
   expect(judgeConfigurationRefusal([source], "claude-code", "claude-sonnet-5-5", "", "key-1")).toBe("The judge catalog is unavailable.");
+});
+
+const levelled: JudgeSourceCatalog = { ...live, ...JUDGE_SOURCE_LEVELS["claude-code"] };
+
+it("admits a claude-code level its model lists none of, and refuses one its row lacks", () => {
+  expect(judgeConfigurationRefusal([levelled], "claude-code", "claude-sonnet-5-5", "high", "key-1")).toBeNull();
+  expect(judgeConfigurationRefusal([levelled], "claude-code", "claude-sonnet-5-5", "ultra", "key-1"))
+    .toBe("The selected judge effort is no longer available.");
+});
+
+it("reports the judge level the control shows: the catalog's default until one is picked", async () => {
+  vi.spyOn(api, "fetchJudgeCatalog").mockResolvedValue([{ ...levelled, defaultEffort: "high" }]);
+  vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
+  vi.spyOn(api, "fetchCredentialOptions").mockResolvedValue({} as Awaited<ReturnType<typeof api.fetchCredentialOptions>>);
+  vi.spyOn(api, "fetchEndpoints").mockResolvedValue([]);
+  const { client, Wrapper } = liveWrapper();
+  const view = renderHook(() => useJudgeSetup("contributor"), { wrapper: Wrapper });
+  await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+  act(() => { view.result.current.pickJudgeBackend("claude-code"); });
+  act(() => { view.result.current.pickJudgeModel("claude-sonnet-5-5"); });
+  expect(view.result.current.judgeEffort).toBe("high");
+  act(() => { view.result.current.setJudgeEffort("low"); });
+  expect(view.result.current.judgeEffort).toBe("low");
+  view.unmount(); client.clear();
 });

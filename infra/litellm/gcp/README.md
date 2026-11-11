@@ -13,7 +13,8 @@ What it creates, all in the batch project:
   `--config /config/config.yaml` from `../config.yaml`, min 1 instance so the
   worker's 10 s control-plane calls never hit a cold start.
 - Cloud Run v2 service `ge-litellm-<env>-runtime` with no secrets or database
-  access. It forwards only the reviewed inference route allowlist to LiteLLM.
+  access, min 0 instances: the worker sends it one `/healthz` request when it launches a
+  gateway job, so it is up before the agent's first call. It forwards only the reviewed inference route allowlist to LiteLLM.
 - Cloud SQL Postgres 16 (`db-f1-micro`, 10 GB) for LiteLLM's keys, budgets and
   registered models, reached over the Cloud SQL connector socket.
 - Secret Manager secrets for the master key (generated), database URL,
@@ -32,7 +33,6 @@ and budget inside LiteLLM.
 ```bash
 export TF_VAR_openrouter_api_key="$OPENROUTER_API_KEY"
 export TF_VAR_cheaperinference_api_key="$CI_API_KEY"
-export TF_VAR_runtime_proxy_image="us-east1-docker.pkg.dev/<project>/ge/gateway-runtime@sha256:<digest>"
 cd infra/litellm/gcp
 terraform init -backend-config=bucket=<project>-tfstate
 terraform apply
@@ -54,7 +54,13 @@ uv run python scripts/build_batch_runner_image.py \
   --repository catalog-sync --image-version <commit> --provider catalogsync
 ```
 
-Build the runtime facade from its small package and reviewed lockfile:
+The runtime facade runs the image pinned in `runtime_proxy_image`'s default. A change to
+the facade's sources (its Dockerfile and every workspace package its lockfile export
+installs) ships with a new image in the same PR, and
+`cli/tests/test_gateway_runtime_pin.py` fails until it does. On beast, from a clean
+checkout of the PR's commit, build and push it with the command below, then put the
+printed digest in that default and the printed facade source sha256 on the comment line
+above it:
 
 ```bash
 uv run python scripts/build_gateway_runtime_image.py \

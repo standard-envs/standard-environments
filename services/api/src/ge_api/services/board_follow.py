@@ -24,6 +24,11 @@ class Follow:
     narrowing: frozenset[str] = frozenset()
     found: list[tuple[Any, UUID, Any, Any]] = field(default_factory=list)
 
+    @property
+    def held(self) -> frozenset[str]:
+        """The digests a configuration must hold to be rebuilt, and so to be stored."""
+        return self.narrowing or self.digests
+
 
 FOLLOW: ContextVar[Follow | None] = ContextVar("analyze_follow", default=None)
 
@@ -37,7 +42,7 @@ def narrowed(samples: sa.CTE) -> sa.CTE:
         return samples
     held = (
         sa.select(samples.c.config_key)
-        .where(samples.c.config_digest.in_(sorted(follow.narrowing or follow.digests)))
+        .where(samples.c.config_digest.in_(sorted(follow.held)))
         .distinct()
     )
     return (

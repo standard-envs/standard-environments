@@ -12,7 +12,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables.docs import DocComment, DocPage, DocPublication, DocRevision
 from ge_api.services.docs_collections import bounded_ids, json_text_bytes
-from ge_api.services.docs_content import CommentIn, ResolveIn, View, block_map
+from ge_api.services.docs_content import (
+    CommentIn,
+    ResolveIn,
+    View,
+    block_map,
+    media_digest,
+)
 from ge_api.services.docs_pages import (
     check_view,
     envelope,
@@ -30,11 +36,11 @@ def normalized(text: str | None) -> str:
 
 
 def image_urls(revision: DocRevision) -> dict[str, str]:
-    """Identify images by their content-addressed URL within one revision."""
+    """Identify images and videos by their content-addressed URL within one revision."""
     return {
         block["id"]: block["props"]["url"]
         for block in walk_blocks(json.loads(revision.blocks))
-        if block["type"] == "image"
+        if media_digest(block)
     }
 
 

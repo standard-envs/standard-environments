@@ -31,10 +31,12 @@ variable "catalog_sync_image" {
   }
 }
 
+# Built from facade source sha256:f9338fda730f278388afad6e60987263b3b229335dfe464f204e9ba9ba1a472e
+# by scripts/build_gateway_runtime_image.py on beast; cli/tests/test_gateway_runtime_pin.py fails when they differ.
 variable "runtime_proxy_image" {
   description = "Digest-pinned public inference facade image."
   type        = string
-  default     = "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/gateway-runtime@sha256:6c7955fddf6a5c12c4dc0912416da55c1bf8bb3c2b87b6d4fc4fccd520359ee6"
+  default     = "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/gateway-runtime@sha256:67d6430780b5de23af2eb6140274859db7be96d440aa6bb728c34c14c6fb2c00"
   validation {
     condition     = can(regex("^[a-z0-9-]+-docker\\.pkg\\.dev/.+@sha256:[0-9a-f]{64}$", var.runtime_proxy_image))
     error_message = "runtime_proxy_image must be an Artifact Registry digest."
@@ -91,9 +93,24 @@ variable "cheaperinference_api_key" {
   sensitive = true
 }
 
+# The API's public origin, `/api` included, that LiteLLM's hook asks for saved keys.
+variable "api_base_url" {
+  type    = string
+  default = null
+}
+
+# One: LiteLLM takes about 60 s to start (measured 2026-11-10) and the worker's control
+# calls allow 10 s, so the gateway stays warm.
 variable "min_instances" {
   type    = number
   default = 1
+}
+
+# Zero: the runtime proxy stops when idle (principal, 2026-11-10); the worker wakes it
+# when it launches a gateway job, minutes before the agent's first call.
+variable "runtime_min_instances" {
+  type    = number
+  default = 0
 }
 
 variable "max_instances" {
@@ -104,4 +121,21 @@ variable "max_instances" {
 variable "sql_tier" {
   type    = string
   default = "db-f1-micro"
+}
+
+# One call-records pull subscription per deployment name (the worker's `Settings.deployment`), as in
+# infra/gcpbatch's event_deployments. Production runs as `prod`.
+variable "event_deployments" {
+  type    = set(string)
+  default = ["prod"]
+  validation {
+    condition     = alltrue([for d in var.event_deployments : can(regex("^[a-z][a-z0-9-]*$", d))])
+    error_message = "event_deployments must be lowercase deployment names (letters, digits, hyphens)."
+  }
+}
+
+# Who pulls call-record notices: the worker's account, from infra/gcpbatch.
+variable "call_record_subscriber_members" {
+  type    = list(string)
+  default = []
 }

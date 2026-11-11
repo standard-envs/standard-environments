@@ -1,0 +1,71 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/fix-dockerfile-parse-off-loop"
+  at: "2026-11-10T20:23:04Z"
+  kind: reread
+  status: pass
+  method: "Read the admission paragraph (Compose validation through the new source-approval sentence) against sandbox._resolve_sandbox, _group_facts_with_budget and _approved_sources, which now run approval in asyncio.to_thread, and bundle.open_bundle, whose in-memory tree has no teardown. test_no_async_function_parses_a_dockerfile_on_the_loop was red on c343721d2 and passes. The rest of the note was not re-read."
+  details: "Source approval and the per-step task.toml checks run in worker threads; the in-memory view makes a cancelled thread harmless."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/fix-dockerfile-parse-off-loop"
+  at: "2026-11-10T20:23:05Z"
+  kind: reread
+  status: pass
+  method: "Read the Compose-validation sentence and the one added after it against task_runtime_backfill.facts_from_storage (one thread hop for runtime facts and the case key) and sandbox's approval hops; test_the_case_key_is_parsed_off_the_event_loop was red and passes. The rest of the note was not re-read."
+  details: "Source approval and the backfill's task.toml reads run in worker threads."
+- note: "okf/architectures/source-image-approval.md"
+  by: "claude/fix-dockerfile-parse-off-loop"
+  at: "2026-11-10T20:23:06Z"
+  kind: reread
+  status: pass
+  method: "Read the digest paragraph against approved_source_images (it reads the build policy first, then parses each recipe) and its async callers: sandbox, dataset_images, owner_trust, gcp_batch.runner, skill2env's engine, project and creator_image, and SourceEnvironment.start, all now via asyncio.to_thread. The rest of the note was not re-read."
+  details: "Approval runs in a worker thread at every async caller, TaskImageBuilder's construction included."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/fix-dockerfile-parse-off-loop"
+  at: "2026-11-10T20:23:07Z"
+  kind: reread
+  status: pass
+  method: "Read the off-loop paragraph (lines 679-680) against skill2env engine.validate_candidates, project.verify_project_world and creator_image.creator_image, which now build TaskImageBuilder and read the build policy and approvals in worker threads. The rest of the note was not re-read."
+  details: "No text change: the paragraph already says parsing runs off the API event loop."
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "claude/fix-dockerfile-parse-off-loop"
+  at: "2026-11-10T20:23:09Z"
+  kind: reread
+  status: pass
+  method: "Read the view paragraph (lines 346-352) against bundle.open_bundle and dataset_images._stored_image_inventory, which now runs approved_source_images in a thread and drops its separate read_build_network_policy call (approval reads the policy first). The rest of the note was not re-read."
+  details: "No text change: approval answers the same on the in-memory view, now from a worker thread."
+- note: "okf/architectures/per-task-image-builds.md"
+  by: "claude/fix-dockerfile-parse-off-loop"
+  at: "2026-11-10T20:23:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because dataset_images.py changed. Searched for build_network, approval, event loop and thread; the only hit is a related-note link. Not otherwise re-read."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/fix-dockerfile-parse-off-loop"
+  at: "2026-11-10T20:23:10Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md changed, only by a sentence saying source approval and per-step task.toml checks run in worker threads. Searched this note for source approval, approved_source_images, event loop and worker thread in admission; nothing it states rests on where approval runs. Not otherwise re-read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/fix-dockerfile-parse-off-loop"
+  at: "2026-11-10T20:23:11Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md changed, only by a sentence saying source approval and per-step task.toml checks run in worker threads. Searched this note for source approval, approved_source_images, event loop and worker thread in admission; nothing it states rests on where approval runs. Not otherwise re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/fix-dockerfile-parse-off-loop"
+  at: "2026-11-10T20:23:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md changed, only by a sentence saying source approval and per-step task.toml checks run in worker threads. Searched this note for source approval, approved_source_images, event loop and worker thread in admission; nothing it states rests on where approval runs. Not otherwise re-read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/fix-dockerfile-parse-off-loop"
+  at: "2026-11-10T20:23:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md changed, only by a sentence saying source approval and per-step task.toml checks run in worker threads. Searched this note for source approval, approved_source_images, event loop and worker thread in admission; nothing it states rests on where approval runs. Not otherwise re-read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/fix-dockerfile-parse-off-loop"
+  at: "2026-11-10T20:23:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md changed, only by a sentence saying source approval and per-step task.toml checks run in worker threads. Searched this note for source approval, approved_source_images, event loop and worker thread in admission; nothing it states rests on where approval runs. Not otherwise re-read."

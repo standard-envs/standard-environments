@@ -421,6 +421,11 @@ class MeterSettings(BaseModel):
     #: The gateway address agent containers dial when it differs from the
     #: control-plane URL (local Docker: `http://host.docker.internal:4000`).
     litellm_runtime_base_url: str | None = None
+    #: The address Settings shows beside an SE key; unset shows the runtime one.
+    litellm_public_base_url: str | None = None
+    #: Shared secret LiteLLM's hook sends to ask for a saved key on its first use
+    #: (`/internal/gateway/saved-keys`); unset refuses that route.
+    gateway_hook_token: str | None = None
     #: Per-lane override of the runtime address, keyed by runner environment
     #: (`{"gcpbatch": "https://gateway.example"}`); a VM cannot dial Docker's host.
     litellm_runtime_base_urls: dict[str, str] = Field(default_factory=dict)
@@ -501,6 +506,9 @@ class GcpBatchSettings(BaseModel):
     #: `STANDARD` or `SPOT` (spot needs PREEMPTIBLE_CPUS quota; a preempted
     #: phase is re-run from scratch).
     provisioning_model: str = "STANDARD"
+    #: Each VM takes a temporary public address, so its traffic skips Cloud NAT's
+    #: per-GiB fee; the VPC still denies all ingress. Draws on `IN_USE_ADDRESSES`.
+    external_ip: bool = False
     #: Tried when a phase sits SCHEDULED past `placement_timeout_seconds`
     #: (zone capacity exhausted); None disables the fallback.
     fallback_machine_type: str | None = None

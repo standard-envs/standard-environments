@@ -516,6 +516,7 @@ export const credentialWireSchema = z
     is_default: z.boolean(),
     unusable_reason: z.string().min(1).nullable(),
     default_max_concurrency: z.number().int().positive().nullable().optional(),
+    gateway_env: z.record(z.string(), z.string()).nullable().optional(),
     created_at: z.string().datetime({ offset: true }),
     last_used_at: z.string().datetime({ offset: true }).nullable(),
     expires_at: z.string().datetime({ offset: true }).nullable(),
@@ -928,6 +929,9 @@ const judgeSourceWireSchema = z.object({
   own_key_route_prefix: z.string().min(1).nullable().optional(),
   credential_kinds: z.array(credentialKindWireSchema).default([]),
   disabled_reason: z.string().nullable().optional(),
+  effort_selector: z.string().min(1).nullable().optional(),
+  effort_values: z.array(z.string()).default([]),
+  default_effort: z.string().min(1).nullable().optional(),
 });
 
 const judgeCatalogWireSchema = z.object({
@@ -953,9 +957,17 @@ export interface JudgeSourceCatalog {
   readonly judgeRoutePrefix?: string;
   /** The prefix a picked saved API key uses: every key judges through the gateway. */
   readonly ownKeyRoutePrefix?: string;
-  /** The stored credential kinds this row can run on; empty when it takes none. */
-  readonly credentialKinds?: readonly CredentialKind[];
+  /** The stored credential kinds this row can run on; empty when it takes none.
+   *  Required: the picker lists no credential for a source that names no kind. */
+  readonly credentialKinds: readonly CredentialKind[];
   readonly disabledReason?: string;
+  /** The env selector carrying this judge's level; absent when it takes none. */
+  readonly effortSelector?: string;
+  /** The levels a model listing none of its own runs at; empty for agy, whose slugs
+   *  carry theirs. */
+  readonly effortValues?: readonly string[];
+  /** The level a launch naming none gives this judge, where its model takes it. */
+  readonly defaultEffort?: string;
 }
 
 /** Every judge source with its models and metadata, from the provider table
@@ -996,6 +1008,9 @@ export async function fetchJudgeCatalog(
     ...(source.disabled_reason
       ? { disabledReason: source.disabled_reason }
       : {}),
+    ...(source.effort_selector ? { effortSelector: source.effort_selector } : {}),
+    effortValues: source.effort_values,
+    ...(source.default_effort ? { defaultEffort: source.default_effort } : {}),
   }));
 }
 
@@ -1681,6 +1696,7 @@ export function credentialFromWire(
     ...(wire.default_max_concurrency
       ? { defaultMaxConcurrency: wire.default_max_concurrency }
       : {}),
+    ...(wire.gateway_env ? { gatewayEnv: wire.gateway_env } : {}),
     createdAt: wire.created_at,
     ...(wire.last_used_at ? { lastUsedAt: wire.last_used_at } : {}),
     ...(wire.expires_at ? { expiresAt: wire.expires_at } : {}),

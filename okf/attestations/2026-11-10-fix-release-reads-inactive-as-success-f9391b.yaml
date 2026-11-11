@@ -1,0 +1,14 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/fix-release-reads-inactive-as-success"
+  at: "2026-11-10T20:30:31Z"
+  kind: reread
+  status: pass
+  method: "Read the release-healer section of main-vm.md and the pending-job paragraph of approved-database-migrations.md against infra/main-vm/last-release.sh (state_of, newest_success, newest-state, schema-sha) and migrate-database.yml's pending scan; searched .github/workflows, infra and scripts for every last-release.sh caller and /statuses read (build-images.yml, deploy.yml, release_healer.py, migrate-database.yml). The rest of both notes was not re-read."
+  details: "Both notes now say a Deployment whose newest status is inactive counts as successful, since GitHub writes inactive only over a success; main-vm.md records the 2026-11-10 bulk retirement that hung Build images' and Deploy's decide steps."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "claude/fix-release-reads-inactive-as-success"
+  at: "2026-11-10T20:30:31Z"
+  kind: reread
+  status: pass
+  method: "Read the release-healer section of main-vm.md and the pending-job paragraph of approved-database-migrations.md against infra/main-vm/last-release.sh (state_of, newest_success, newest-state, schema-sha) and migrate-database.yml's pending scan; searched .github/workflows, infra and scripts for every last-release.sh caller and /statuses read (build-images.yml, deploy.yml, release_healer.py, migrate-database.yml). The rest of both notes was not re-read."
+  details: "Both notes now say a Deployment whose newest status is inactive counts as successful, since GitHub writes inactive only over a success; main-vm.md records the 2026-11-10 bulk retirement that hung Build images' and Deploy's decide steps."

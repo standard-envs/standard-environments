@@ -100,6 +100,8 @@ from ge_core.models.model_providers import (
     gateway_only_credential_providers,
 )
 from ge_core.models.model_shapes import (
+    CLAUDE_CODE_EFFORT_VALUES,
+    MODEL_JUDGE_EFFORT_VALUES,
     agy_model_efforts,
     is_agy_model_id,
     is_cheaperinference_judge_route,
@@ -112,6 +114,7 @@ from ge_core.models.review import (
     SubmissionTarget,
 )
 from ge_core.models.sampling import SamplingValues, validate_sampling
+from ge_core.models.saved_key_routes import SAVED_KEY_NAME_PATTERN
 from ge_core.models.self_hosted import EndpointAccess, EndpointStatus, ServerKind
 from ge_core.models.task import (
     GateCredentialPolicy,
@@ -408,6 +411,11 @@ class TaskDetail(TaskRead):
     bundle_url: str | None = None
 
 
+def _unset_level() -> Any:
+    """An optional judge level that a dump leaves out when no level is named."""
+    return Field(default=None, exclude_if=lambda value: value is None)
+
+
 class NoJobEnvSelectors(BaseModel):
     """The default: no per-job selector overrides."""
 
@@ -439,7 +447,7 @@ class CodexModelJobEnvSelectors(BaseModel):
 
     REWARDKIT_JUDGE: Literal["codex"]
     REWARDKIT_MODEL: str
-    CODEX_MODEL_EFFORT: str | None = None
+    CODEX_MODEL_EFFORT: str | None = _unset_level()
 
     @field_validator("REWARDKIT_MODEL")
     @classmethod
@@ -467,6 +475,15 @@ class ClaudeModelJobEnvSelectors(BaseModel):
 
     REWARDKIT_JUDGE: Literal["claude-code"]
     REWARDKIT_MODEL: str
+    CLAUDE_CODE_MODEL_EFFORT: str | None = _unset_level()
+
+    @field_validator("CLAUDE_CODE_MODEL_EFFORT")
+    @classmethod
+    def _reviewed_claude_effort(cls, value: str | None) -> str | None:
+        """A level `claude --effort` takes, or none."""
+        if value is not None and value not in CLAUDE_CODE_EFFORT_VALUES:
+            raise ValueError("CLAUDE_CODE_MODEL_EFFORT is not a supported Claude level")
+        return value
 
     @field_validator("REWARDKIT_MODEL")
     @classmethod
@@ -496,7 +513,7 @@ class AgyModelJobEnvSelectors(BaseModel):
 
     REWARDKIT_JUDGE: Literal["agy"]
     REWARDKIT_MODEL: str
-    AGY_MODEL_EFFORT: str | None = None
+    AGY_MODEL_EFFORT: str | None = _unset_level()
 
     @model_validator(mode="after")
     def _measured_pairing(self) -> AgyModelJobEnvSelectors:
@@ -507,23 +524,37 @@ class AgyModelJobEnvSelectors(BaseModel):
                 "REWARDKIT_MODEL is not an admissible model slug for the "
                 "named judge backend"
             )
+        # No level named: submit fills the default (`with_default_judge_effort`),
+        # and `build_job_env` still refuses a tiered slug left without one.
+        if self.AGY_MODEL_EFFORT is None:
+            return self
         required = agy_model_efforts(self.REWARDKIT_MODEL)
-        if required and self.AGY_MODEL_EFFORT not in required:
-            raise ValueError("AGY_MODEL_EFFORT must be the slug's measured effort")
-        if not required and self.AGY_MODEL_EFFORT is not None:
+        if not required:
             raise ValueError("this slug rejects an effort argument")
+        if self.AGY_MODEL_EFFORT not in required:
+            raise ValueError("AGY_MODEL_EFFORT must be the slug's measured effort")
         return self
 
 
 class OpenRouterJudgeJobEnvSelectors(BaseModel):
     """A provider LLM judge: `openrouter/<vendor>/<model>` goes to rewardkit's
     LLMJudge (litellm routing -- the same consumer as its shipped default).
-    Takes no REWARDKIT_MODEL or effort; the route IS the model pick.
+    Takes no REWARDKIT_MODEL, the route IS the model pick; REWARDKIT_JUDGE_EFFORT
+    sets its level.
     """
 
     model_config = ConfigDict(extra="forbid")
 
     REWARDKIT_JUDGE: str
+    REWARDKIT_JUDGE_EFFORT: str | None = _unset_level()
+
+    @field_validator("REWARDKIT_JUDGE_EFFORT")
+    @classmethod
+    def _reviewed_model_judge_effort(cls, value: str | None) -> str | None:
+        """A level LiteLLM's `REASONING_EFFORT` takes, or none."""
+        if value is not None and value not in MODEL_JUDGE_EFFORT_VALUES:
+            raise ValueError("REWARDKIT_JUDGE_EFFORT is not a supported judge level")
+        return value
 
     @field_validator("REWARDKIT_JUDGE")
     @classmethod
@@ -2066,6 +2097,13 @@ class ApiKeyCreate(BaseModel):
     expires_in_days: int = Field(default=90, ge=1, le=365)
 
 
+class GatewayCallsSetting(BaseModel):
+    """Settings' "Keep a record of my gateway calls": on, each call through the
+    gateway is kept; off, none is, once the gateway has the change."""
+
+    record: bool
+
+
 class ApiKeyRead(ORMModel):
     """One key as Settings lists it: never its secret or hash."""
 
@@ -2084,6 +2122,10 @@ class ApiKeyCreated(BaseModel):
 
     key: str
     api_key: ApiKeyRead
+    #: False when the gateway did not take the key: it works for the API, not models.
+    reaches_models: bool = False
+    #: Where a tool calls models with this key; null with no gateway deployed.
+    gateway_base_url: str | None = None
 
 
 class ShareCreate(BaseModel):
@@ -3427,10 +3469,14 @@ class UserCredentialCreate(BaseModel):
     #: provider are otherwise indistinguishable in a list.
     #:
     #: Optional. A caller who declines to name one gets the provider's own
-    #: display name (`register_credential`), not an empty string and not a
-    #: 422 -- and never whatever ad-hoc debug string a client happened to
+    #: display name in this format (`register_credential`), not an empty string
+    #: and not a 422 -- and never whatever ad-hoc debug string a client happened to
     #: send, which is how a production row ended up named after a test run.
-    label: str | None = Field(default=None, min_length=1, max_length=120)
+    #: Sign-ins follow the same rule by the approved plan (2026-11-09): one name space
+    #: per person, and both Settings forms check the pattern before they send.
+    label: str | None = Field(
+        default=None, min_length=1, max_length=120, pattern=SAVED_KEY_NAME_PATTERN
+    )
     #: The token, key, or `auth.json` blob. Refused under 8 characters -- see
     #: `ge_core.scrubber` for why that is an artifact-integrity rule rather
     #: than a password-strength one.
@@ -3504,6 +3550,9 @@ class UserCredentialRead(ORMModel):
     #: The launcher's pre-filled cap for a subscription judge (442), from the
     #: same (provider, kind) registry row as the roster's credential choices.
     default_max_concurrency: int | None = None
+    #: Variables that reach this saved key through the gateway with an SE key, the
+    #: key shown as a placeholder; None when the gateway cannot serve this row.
+    gateway_env: dict[str, str] | None = None
 
 
 class UsageWindowRead(BaseModel):
@@ -3543,7 +3592,10 @@ class UserCredentialUpdate(BaseModel):
 
     # Absent means keep; an explicit null is refused, so the contract omits it.
     label: (
-        Annotated[str, Field(min_length=1, max_length=120)] | SkipJsonSchema[None]
+        Annotated[
+            str, Field(min_length=1, max_length=120, pattern=SAVED_KEY_NAME_PATTERN)
+        ]
+        | SkipJsonSchema[None]
     ) = None
     secret: CredentialSecret | SkipJsonSchema[None] = None
 
@@ -5201,6 +5253,25 @@ class PluginRoleRead(PluginPickWrite):
     gateway: Literal["litellm"] | None = None
 
 
+class PluginSourceFieldRead(BaseModel):
+    """One field of a plugin's source as the Settings form shows it."""
+
+    name: str
+    label: str
+    kind: Literal["text", "list", "flag"] = "text"
+    required: bool = False
+    help: str = ""
+
+
+class PluginSourcesRead(BaseModel):
+    """A triggered plugin's editable sources: the section title, which field names a
+    source, and the fields; the list itself is read from its own route."""
+
+    title: str
+    key: str
+    fields: list[PluginSourceFieldRead]
+
+
 class PluginSettingsRead(PluginPickWrite):
     """One shipped plugin with its admin settings."""
 
@@ -5221,6 +5292,8 @@ class PluginSettingsRead(PluginPickWrite):
     updated_at: datetime | None = None
     #: Set when the saved pick is a gateway route, so the picker reopens on it.
     gateway: Literal["litellm"] | None = None
+    #: The plugin's `[sources]` table, when it declares one.
+    sources: PluginSourcesRead | None = None
 
 
 class AnalysisDetailRead(AnalysisRead):

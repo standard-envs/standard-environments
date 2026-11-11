@@ -874,7 +874,81 @@ describe("runTargetRefusal with launch options (layer 3)", () => {
           options: { map_tokens: 1024 },
         },
       ]),
-    ).toBe("Launch options apply to the native route only.");
+    ).toBe("aider cannot set map tokens on this route.");
+  });
+});
+
+describe("runTargetRefusal for an own-key OpenRouter pick the gateway page does not list", () => {
+  // The key's live listing, merged into its route by `rosterWithListings`, holds a
+  // model the cut-short gateway page lacks.
+  const DEEPSEEK = "openrouter/deepseek/deepseek-v4.1-flash-1017";
+  const listed = {
+    providerModelId: DEEPSEEK,
+    harborModelName: DEEPSEEK,
+    provider: "openrouter",
+    displayName: "DeepSeek: DeepSeek V4.1 Flash 1017",
+    contextLength: 1_000_000,
+    inputModalities: ["text"],
+    outputModalities: ["text"],
+    supportedParameters: ["reasoning", "tools"],
+    price: null,
+    efforts: ["high", "low", "none"],
+    defaultEffort: "high",
+    isFree: false,
+    available: true,
+  };
+  const claudeCode = agent({
+    name: "claude-code",
+    credentialProvider: "anthropic",
+    credentialKinds: ["oauth_subscription"],
+    satisfyingCredentialId: "cred-sub",
+    satisfyingCredentialSource: "byo_oauth",
+    launchOptions: [
+      {
+        name: "reasoning_effort",
+        kind: "enum",
+        choices: ["low", "medium", "high", "xhigh", "max"],
+        source: "cli_flag",
+        required: true,
+        gatewayProviders: ["openrouter"],
+      },
+    ],
+    gatewayModels: {
+      state: "gateway_proven",
+      choices: [],
+      freshness: "fresh",
+      models: [{ ...listed, providerModelId: "openrouter/vendor/gw", harborModelName: "openrouter/vendor/gw" }],
+      providerTotal: 739,
+      truncated: true,
+    },
+    modelRoutes: [
+      {
+        fundingRoute: "byo_api_key",
+        provider: "openrouter",
+        credentialId: "cred-or",
+        gateway: "litellm",
+        catalog: { state: "gateway_proven", choices: [DEEPSEEK], freshness: "fresh", models: [listed] },
+      },
+    ],
+  });
+  const picked: RunTargetSelection = {
+    harness: "claude-code",
+    providerModelId: DEEPSEEK,
+    gateway: "litellm",
+    credentialId: "cred-or",
+    credentialSource: "byo_api_key",
+  };
+
+  it("launches at a tier the key's listing offers", () => {
+    expect(
+      runTargetRefusal([claudeCode], [{ ...picked, options: { reasoning_effort: "high" } }]),
+    ).toBeNull();
+  });
+
+  it("asks for a tier before launch, as admission does", () => {
+    expect(runTargetRefusal([claudeCode], [picked])).toBe(
+      `${DEEPSEEK} needs a reasoning effort; pick one of its tiers.`,
+    );
   });
 });
 

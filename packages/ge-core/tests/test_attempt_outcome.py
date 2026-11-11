@@ -12,6 +12,7 @@ from ge_core.harbor.attempt_outcome import (
     AGENT_ENVIRONMENT_ERROR,
     AGENT_NO_MODEL_CALLS,
     AGENT_TIMEOUT,
+    PROVIDER_UNAVAILABLE,
     TASK_IMAGE_BUILD_FAILED,
     TASK_IMAGE_BUILD_SETUP_FAILED,
     VERIFIER_NOT_SCORED,
@@ -279,6 +280,68 @@ def test_any_other_agent_record_exception_is_a_retryable_agent_failure() -> None
     assert failure.message == "TimeoutError: x"
     assert classify_agent_record({"exception_info": None}) is None
     assert classify_agent_record(None) is None
+
+
+@pytest.mark.parametrize(
+    ("exception_type", "reason"),
+    [
+        ("ApiOverloadedError", "provider_unavailable"),
+        ("ApiInternalServerError", "provider_unavailable"),
+        ("ApiConnectionClosedError", "provider_unavailable"),
+        ("ApiResponseStalledError", "provider_unavailable"),
+    ],
+)
+def test_a_provider_api_error_names_a_reason_retried_automatically(
+    exception_type, reason
+) -> None:
+    """xAI's HTTP 525 ended job 1f3e454a after 20 model calls (2026-11-09)."""
+    from ge_core.harbor.attempt_outcome import classify_agent_record
+    from ge_core.retry_policy import retry_policy_row
+
+    message = (
+        'Command failed (exit 1): export PATH="$HOME/.grok/bin:$PATH" ... '
+        'Error: Internal error: {\n  "message": "API error (status 525 <unknown '
+        'status code>): Secure connection to Grok failed. (HTTP 525).",\n'
+        '  "http_status": 525\n}\n\nstderr: None'
+    )
+    record = {
+        "exception_info": {
+            "exception_type": exception_type,
+            "exception_message": message,
+        }
+    }
+    failure = classify_agent_record(record)
+    assert failure is not None
+    assert (failure.phase, failure.code, failure.retryable) == ("agent", reason, True)
+    assert (failure.message or "").startswith(f"{exception_type}: Command failed")
+    row = retry_policy_row(failure.code, failure.phase)
+    assert row is not None and row.automatic
+
+
+@pytest.mark.parametrize(
+    "exception_type",
+    [
+        "UnknownApiError",
+        "ApiUsageLimitError",
+        "ApiRateLimitError",
+        "NetworkConnectionError",
+    ],
+)
+def test_an_unclassified_or_lasting_api_error_stays_an_environment_error(
+    exception_type,
+) -> None:
+    """Only Harbor's transient provider types retry; quotas (Harbor files Antigravity's
+    as rate limits) and unknown errors do not."""
+    from ge_core.harbor.attempt_outcome import (
+        AGENT_ENVIRONMENT_ERROR,
+        classify_agent_record,
+    )
+
+    record = {
+        "exception_info": {"exception_type": exception_type, "exception_message": "x"}
+    }
+    failure = classify_agent_record(record)
+    assert failure is not None and failure.code == AGENT_ENVIRONMENT_ERROR
 
 
 def test_a_verifier_that_never_judged_names_the_zero_as_no_answer() -> None:
@@ -1216,6 +1279,36 @@ def test_a_step_with_a_malformed_exception_type_is_still_classified() -> None:
     failure = classify_step_failures(trial)
 
     assert failure is not None and failure.phase == "agent"
+
+
+@pytest.mark.parametrize(
+    ("later", "code"),
+    [
+        ("ApiRateLimitError", AGENT_ENVIRONMENT_ERROR),
+        # A grader step's judge out of quota: the other phase keeps the run manual too.
+        ("ApiUsageLimitError", AGENT_ENVIRONMENT_ERROR),
+        ("ApiOverloadedError", PROVIDER_UNAVAILABLE),
+    ],
+)
+def test_a_run_retries_automatically_only_if_every_failed_step_would(
+    later: str, code: str
+) -> None:
+    """Graded steps run on after a failed one (1 of 35 such trials in Oct-Nov 2026 mixed
+    a 5xx with a lasting error); a step that would fail again keeps the run manual."""
+    overloaded = {"exception_type": "ApiOverloadedError", "exception_message": "529"}
+    trial = {
+        "exception_info": None,
+        "step_results": [
+            _step("security", overloaded, 0.0),
+            _step("tests", {"exception_type": later, "exception_message": "x"}, 0.0),
+        ],
+    }
+
+    failure = classify_step_failures(trial)
+
+    assert failure is not None
+    assert (failure.phase, failure.code, failure.retryable) == ("agent", code, True)
+    assert failure.message is not None and "(2 steps failed)" in failure.message
 
 
 def test_a_split_runs_agent_record_carries_its_step_failures() -> None:

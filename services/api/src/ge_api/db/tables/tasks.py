@@ -521,9 +521,7 @@ class ValidityGateResult(Base):
     gate_error: Mapped[GateError | None] = mapped_column(
         pg_enum(GateError, "gate_error")
     )
-    #: The message behind the code, for a human reading one row. Text, not
-    #: jsonb: `validity_gate_results` is a category-B table and
-    #: `test_category_b_tables_have_no_jsonb` is what keeps it that way.
+    #: The message behind the code, for a human reading one row.
     gate_error_detail: Mapped[str | None] = mapped_column(sa.Text)
 
     #: NULL until the gate has actually been run against the bundle. A gate that

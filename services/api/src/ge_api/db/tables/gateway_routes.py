@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from decimal import Decimal
 from typing import TYPE_CHECKING
 from uuid import UUID
 
@@ -266,11 +267,13 @@ class GatewayLoginModel(Base):
 
 
 class GatewayKeyCredential(Base):
-    """One saved API key as the gateway holds it for gateway keys: what the gateway
-    was last told, so an edit that never reached it is repaired by the sweep."""
+    """One saved API key as the gateway holds it for SE keys, written on first use;
+    with a row its edits reach the gateway, with none it never left the vault."""
 
     __tablename__ = "gateway_key_credentials"
 
+    #: No code deletes a saved key's row (revoke and account deletion keep it), and
+    #: RESTRICT refuses a hand delete of one the gateway has held, so no ask is needed.
     credential_id: Mapped[UUID] = mapped_column(
         sa.Uuid,
         sa.ForeignKey("user_credentials.credential_id", ondelete="RESTRICT"),
@@ -279,41 +282,59 @@ class GatewayKeyCredential(Base):
     gateway_id: Mapped[str] = mapped_column(sa.Text, nullable=False)
     #: The saved key's fingerprint the gateway holds; compared, never a secret.
     synced_fingerprint: Mapped[str] = mapped_column(sa.Text, nullable=False)
-    #: Set once the credential and both entries landed; the row exists before that,
-    #: so a revoke can clear a registration that failed partway.
+    #: The name its credential sits under; a rename blanks this one and holds the new.
+    synced_name: Mapped[str | None] = mapped_column(sa.Text)
+    #: Set once the credential landed; the row exists before that, so an edit made
+    #: during a first use still reaches the gateway.
     registered_at: Mapped[datetime | None] = mapped_column(Timestamp)
-    #: Set once its keys are revoked, its value blanked and its entries removed.
+    #: Set once its value is blanked after a revoke.
     retired_at: Mapped[datetime | None] = mapped_column(Timestamp)
 
 
-class GatewayKey(Base):
-    """A key made in Settings to call models from any machine on one saved API key.
+class SeKeyAccess(Base):
+    """One SE key the gateway may hold, written before its mint so a lost answer is
+    still revoked; it stores no key text, only the prefix its alias derives from."""
 
-    The gateway holds its hash; this table never holds its text."""
+    __tablename__ = "se_key_access"
 
-    __tablename__ = "gateway_keys"
-
-    key_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
+    prefix: Mapped[str] = mapped_column(
+        sa.Text,
+        sa.ForeignKey("api_keys.prefix", ondelete="CASCADE"),
+        primary_key=True,
+    )
     user_id: Mapped[str] = mapped_column(
         sa.Text,
         sa.ForeignKey("users.user_id", ondelete="CASCADE"),
         nullable=False,
         index=True,
     )
-    credential_id: Mapped[UUID] = mapped_column(
-        sa.Uuid,
-        sa.ForeignKey("gateway_key_credentials.credential_id", ondelete="RESTRICT"),
-        nullable=False,
-        index=True,
-    )
     #: The gateway that minted it, the only one a revoke can reach it on.
     gateway_id: Mapped[str] = mapped_column(sa.Text, nullable=False)
-    label: Mapped[str] = mapped_column(sa.Text, nullable=False)
-    token_id: Mapped[str] = mapped_column(sa.Text, nullable=False, unique=True)
-    last_four: Mapped[str] = mapped_column(sa.Text, nullable=False)
-    created_at: Mapped[datetime] = mapped_column(Timestamp, nullable=False)
-    expires_at: Mapped[datetime] = mapped_column(Timestamp, nullable=False)
-    revoked_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    #: Set once its LiteLLM key is revoked.
+    released_at: Mapped[datetime | None] = mapped_column(Timestamp)
+
+
+class GatewaySyncAsk(Base):
+    """One change the gateway must follow, appended by triggers in the writing commit;
+    the worker settles each subject and deletes the asks it answered."""
+
+    __tablename__ = "gateway_sync_asks"
+    __table_args__ = (
+        sa.CheckConstraint(
+            "kind IN ('saved_key', 'se_key', 'record_switch')", name="kind"
+        ),
+        sa.Index("ix_gateway_sync_asks_kind_subject", "kind", "subject"),
+    )
+
+    ask_id: Mapped[int] = mapped_column(
+        sa.BigInteger, sa.Identity(always=True), primary_key=True
+    )
+    #: `saved_key` (subject: a credential id), `se_key` (subject: a LiteLLM token) or
+    #: `record_switch` (subject: a user id).
+    kind: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    subject: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    #: The gateway an `se_key` token lives on, kept so a deleted row can still stop it.
+    gateway_id: Mapped[str | None] = mapped_column(sa.Text)
 
 
 def _own_route_id(context: DefaultExecutionContext) -> UUID:
@@ -389,3 +410,38 @@ class PluginRunGatewayRoute(Base):
     #: When the route's current key was minted; a conversation mints one per
     #: generation, so the stale-entry sweep ages the key by this, not the row.
     minted_at: Mapped[datetime | None] = mapped_column(Timestamp)
+
+
+class GatewayCallRecord(Base):
+    """One gateway call's record, indexed from its GCS object's finalize notice: the
+    object holds the request and response, this row holds what lists and sums need."""
+
+    __tablename__ = "gateway_call_records"
+    __table_args__ = (
+        sa.Index("ix_gateway_call_records_user_started", "user_id", "started_at"),
+        sa.Index("ix_gateway_call_records_user_session", "user_id", "session"),
+    )
+
+    #: The object under `users/<user>/sessions/<session>/` in the call-records bucket.
+    object_name: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    call_id: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    user_id: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    #: `se` for an SE key's call, `job` for a job's.
+    key_kind: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    job_id: Mapped[str | None] = mapped_column(sa.Text)
+    trial_id: Mapped[str | None] = mapped_column(sa.Text)
+    saved_key: Mapped[str | None] = mapped_column(sa.Text)
+    session: Mapped[str | None] = mapped_column(sa.Text)
+    agent: Mapped[str | None] = mapped_column(sa.Text)
+    parent_agent: Mapped[str | None] = mapped_column(sa.Text)
+    model: Mapped[str | None] = mapped_column(sa.Text)
+    provider: Mapped[str | None] = mapped_column(sa.Text)
+    #: `success`, `failure` or `client_disconnected`.
+    status: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    started_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    duration_ms: Mapped[int | None] = mapped_column(sa.BigInteger)
+    prompt_tokens: Mapped[int | None] = mapped_column(sa.BigInteger)
+    completion_tokens: Mapped[int | None] = mapped_column(sa.BigInteger)
+    cost_usd: Mapped[Decimal | None] = mapped_column(sa.Numeric)
+    size_bytes: Mapped[int | None] = mapped_column(sa.BigInteger)
+    created_at: Mapped[datetime] = created_at()

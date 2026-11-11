@@ -5,15 +5,17 @@ locals {
   name          = "ge-litellm-${var.environment_name}"
   config        = file("${path.module}/../config.yaml")
   header_filter = file("${path.module}/../strip_provider_headers.py")
-  secret_ids    = ["master-key", "database-url", "openrouter-api-key", "cheaperinference-api-key", "config", "callbacks"]
+  secret_ids    = ["master-key", "database-url", "openrouter-api-key", "cheaperinference-api-key", "config", "callbacks", "gateway-hook-token"]
 }
 
 resource "google_project_service" "apis" {
   for_each = toset([
     "cloudscheduler.googleapis.com",
+    "pubsub.googleapis.com",
     "run.googleapis.com",
     "sqladmin.googleapis.com",
     "secretmanager.googleapis.com",
+    "storage.googleapis.com",
   ])
   service            = each.value
   disable_on_destroy = false
@@ -28,6 +30,13 @@ resource "random_password" "master_key" {
 
 resource "random_password" "db_password" {
   length  = 32
+  special = false
+}
+
+# The token LiteLLM's hook sends when it asks the API for a saved key on first use;
+# the API's env file holds the same value as GE_METER__GATEWAY_HOOK_TOKEN.
+resource "random_password" "gateway_hook_token" {
+  length  = 48
   special = false
 }
 
@@ -51,6 +60,11 @@ resource "google_secret_manager_secret_version" "database_url" {
   secret_data = "postgresql://litellm:${urlencode(random_password.db_password.result)}@localhost/litellm?host=/cloudsql/${google_sql_database_instance.litellm.connection_name}"
 }
 
+resource "google_secret_manager_secret_version" "gateway_hook_token" {
+  secret      = google_secret_manager_secret.gateway["gateway-hook-token"].id
+  secret_data = random_password.gateway_hook_token.result
+}
+
 resource "google_secret_manager_secret_version" "openrouter_api_key" {
   secret      = google_secret_manager_secret.gateway["openrouter-api-key"].id
   secret_data = var.openrouter_api_key
@@ -70,6 +84,20 @@ resource "google_secret_manager_secret_version" "config" {
 resource "google_secret_manager_secret_version" "callbacks" {
   secret      = google_secret_manager_secret.gateway["callbacks"].id
   secret_data = file("${path.module}/../callbacks/ge_callbacks.py")
+}
+
+# Same secret as ge_callbacks.py so both modules mount in /callbacks, as the header filter does in /config.
+resource "google_secret_manager_secret_version" "call_records" {
+  secret      = google_secret_manager_secret.gateway["callbacks"].id
+  secret_data = file("${path.module}/../callbacks/ge_call_records.py")
+  depends_on  = [google_secret_manager_secret_version.callbacks]
+}
+
+# The cache rules ge_callbacks.py reads at import, written by scripts/gateway_cache_rules.py.
+resource "google_secret_manager_secret_version" "cache_rules" {
+  secret      = google_secret_manager_secret.gateway["callbacks"].id
+  secret_data = file("${path.module}/../callbacks/ge_cache_rules.json")
+  depends_on  = [google_secret_manager_secret_version.call_records]
 }
 
 # Same secret as the yaml so both files mount in /config. A second volume would
@@ -223,6 +251,14 @@ resource "google_cloud_run_v2_service" "gateway" {
           version = google_secret_manager_secret_version.callbacks.version
           path    = "ge_callbacks.py"
         }
+        items {
+          version = google_secret_manager_secret_version.call_records.version
+          path    = "ge_call_records.py"
+        }
+        items {
+          version = google_secret_manager_secret_version.cache_rules.version
+          path    = "ge_cache_rules.json"
+        }
       }
     }
 
@@ -256,6 +292,7 @@ resource "google_cloud_run_v2_service" "gateway" {
           DATABASE_URL         = "database-url"
           OPENROUTER_API_KEY   = "openrouter-api-key"
           CI_API_KEY           = "cheaperinference-api-key"
+          GE_GATEWAY_API_TOKEN = "gateway-hook-token"
         }
         content {
           name = env.key
@@ -274,6 +311,18 @@ resource "google_cloud_run_v2_service" "gateway" {
       env {
         name  = "PYTHONPATH"
         value = "/callbacks"
+      }
+      env {
+        name  = "GE_CALL_RECORDS_BUCKET"
+        value = google_storage_bucket.call_records.name
+      }
+      # Where the hook asks for a saved key on its first use; unset, such a call is 503.
+      dynamic "env" {
+        for_each = var.api_base_url == null ? [] : [var.api_base_url]
+        content {
+          name  = "GE_GATEWAY_API_URL"
+          value = env.value
+        }
       }
       startup_probe {
         initial_delay_seconds = 10
@@ -294,6 +343,10 @@ resource "google_cloud_run_v2_service" "gateway" {
     google_secret_manager_secret_version.cheaperinference_api_key,
     google_secret_manager_secret_version.config,
     google_secret_manager_secret_version.callbacks,
+    google_secret_manager_secret_version.call_records,
+    google_secret_manager_secret_version.cache_rules,
+    google_storage_bucket_iam_member.gateway_creates_call_records,
+    google_secret_manager_secret_version.gateway_hook_token,
     google_secret_manager_secret_iam_member.gateway_reads,
     google_project_iam_member.gateway_sql_client,
     google_sql_user.litellm,
@@ -356,7 +409,7 @@ resource "google_cloud_run_v2_service" "runtime_proxy" {
     timeout                          = "900s"
     max_instance_request_concurrency = 80
     scaling {
-      min_instance_count = var.min_instances
+      min_instance_count = var.runtime_min_instances
       max_instance_count = var.max_instances
     }
 

@@ -54,7 +54,6 @@ REPO_ROOT=$(git rev-parse --show-toplevel)
 set -a; source "$REPO_ROOT/.env"; set +a
 export TF_VAR_openrouter_api_key="$OPENROUTER_API_KEY"     # from the repo .env, never a tfvars file
 export TF_VAR_cheaperinference_api_key="$CI_API_KEY"
-export TF_VAR_runtime_proxy_image="us-east1-docker.pkg.dev/<project>/ge/gateway-runtime@sha256:<digest>"
 terraform -chdir="$REPO_ROOT/infra/litellm/gcp" init -backend-config=bucket=<project>-tfstate
 terraform -chdir="$REPO_ROOT/infra/litellm/gcp" plan
 terraform -chdir="$REPO_ROOT/infra/litellm/gcp" apply
@@ -62,11 +61,17 @@ terraform -chdir="$REPO_ROOT/infra/litellm/gcp" apply
 
 An edit to `infra/litellm/config.yaml` creates a config secret version and changes
 the gateway service template to that version. Apply rolls a new revision so
-LiteLLM loads the changed configuration at startup. The callbacks secret is
-`ge_callbacks.py`, mounted at `/callbacks` (Cloud Run cannot nest it under
-`/config`) with `PYTHONPATH=/callbacks`. A new version of that secret is pinned
-on the template, so editing the callback rolls a revision the same way a config
-edit does. Before the response checks in
+LiteLLM loads the changed configuration at startup. The callbacks secret holds
+`ge_callbacks.py` and, as further versions, `ge_call_records.py` (2026-11-10)
+and `ge_cache_rules.json` (2026-11-11), all mounted at `/callbacks` (Cloud Run
+cannot nest them under `/config`) with `PYTHONPATH=/callbacks`. Each version is
+pinned on the template, so editing any of the three rolls a revision the same
+way a config edit does. `ge_cache_rules.json` is not edited by hand:
+`scripts/gateway_cache_rules.py` writes it from the provider upstream registry,
+and `ge_callbacks.py` reads it at import, so every revision must mount it
+(`test_the_gateway_mounts_every_file_beside_the_hook`). The service
+also gets `GE_CALL_RECORDS_BUCKET`, the `<project>-gateway-calls` bucket that
+`call_records.tf` makes; with it unset, no call record is written. Before the response checks in
 section 3, inspect the serving revision and its mounted secret version:
 
 ```bash
@@ -273,7 +278,13 @@ refuses gcpbatch gateway runs at submit and at claim, naming this env key.
 
 ## 5. Size and cost
 
-Idle: one warm instance with CPU billed only while serving, plus `db-f1-micro`,
+The runtime proxy scales to zero (`runtime_min_instances`, 2026-11-10): the worker sends it
+one request to `/` (Cloud Run's front answers `/healthz` on a run.app address itself
+and starts no instance) when it launches a gateway job (`wake_gateway_at_launch`), minutes
+before the agent's first call. LiteLLM keeps one instance, because it takes about 60 s to
+start and the worker's control calls allow 10 s.
+
+Idle: LiteLLM's one warm instance, billed at Cloud Run's idle rate between requests (the proxy at zero), plus `db-f1-micro`,
 about $15 a month. Raise `max_instances` for large benchmarks; the database is
 the ceiling and can be resized in place (`sql_tier`). Cloud SQL's smallest
 instance takes roughly 25 connections per LiteLLM instance; watch

@@ -16,10 +16,11 @@ from ..advisories import OSVClient, OSVError, lowest_clear_version
 from ..monitoring import MonitoringClient, MonitoringError, Series
 from ..monitoring.iam import IamClient, IamError
 from ..monitoring.logs import LoggingClient, LoggingError, merge_continuations
-from .gate import LOCKED_COPIES_FILE
+from ..web import WebClient, WebError
+from .gate import LOCKED_COPIES_FILE, URL_CHECKS_FILE
 from .locked import locked_copies as find_locked_copies
 
-_REPORTED = (ValueError, MonitoringError, LoggingError, IamError, OSVError)
+_REPORTED = (ValueError, MonitoringError, LoggingError, IamError, OSVError, WebError)
 
 
 def _reported(body: Callable[..., str]) -> Callable[..., str]:
@@ -68,8 +69,10 @@ def read_tools(
     repo_dir: Path,
     run_dir: Path,
     record_start: re.Pattern[str],
+    web: WebClient | None = None,
 ) -> list[BaseTool]:
     """Build the agent's tools; none can write outside the run's own evidence."""
+    site = web or WebClient(sites=())
     # The tool node runs one turn's calls on threads, and the evidence file is read then rewritten.
     evidence_lock = Lock()
 
@@ -153,6 +156,20 @@ def read_tools(
 
     @tool
     @_reported
+    def url_status(url: str) -> str:
+        """Read one URL on this source's sites, without following redirects: status, redirect target, whether
+        robots.txt lets Googlebot in, and a page's canonical and robots tag. One call per URL."""
+        found = site.status(url)
+        with evidence_lock:
+            evidence = run_dir / URL_CHECKS_FILE
+            kept = json.loads(evidence.read_text()) if evidence.exists() else {}
+            kept[url] = found
+            evidence.parent.mkdir(parents=True, exist_ok=True)
+            evidence.write_text(json.dumps(kept, indent=1))
+        return json.dumps(found)
+
+    @tool
+    @_reported
     def git_history(text: str) -> str:
         """Search the repository's commit messages for text, newest first: each match's short hash, date and subject.
         Use a package, policy or issue ID."""
@@ -173,6 +190,7 @@ def read_tools(
         iam_policy,
         locked_copies,
         git_history,
+        url_status,
     ]
     for each in tools:
         each.handle_tool_error = True

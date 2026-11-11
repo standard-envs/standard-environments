@@ -84,6 +84,9 @@ def _node_manifest_pins(manifest: Path, package: str) -> list[str]:
         ("landing/pnpm-lock.yaml", "tinypool", "2.1.2", True),
         ("ramp-up/pnpm-lock.yaml", "seroval", "1.6.3", False),
         ("ramp-up/pnpm-lock.yaml", "dompurify", "3.4.17", True),
+        ("motion/pnpm-lock.yaml", "zod", "4.6.6", True),
+        ("web/pnpm-lock.yaml", "zod", "4.6.6", True),
+        ("services/zero/package-lock.json", "zod", "4.6.6", True),
     ],
 )
 def test_node_security_floor(lock: str, package: str, floor: str, pinned: bool) -> None:

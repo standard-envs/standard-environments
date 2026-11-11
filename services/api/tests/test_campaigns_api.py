@@ -252,7 +252,8 @@ async def test_a_join_brings_its_own_named_judge(
         .where(RunGroupJob.group_id == UUID(joined.json()["group_id"]))
         .distinct()
     )
-    assert dict(rows.all()) == OWN_JUDGE
+    # A judge naming no level runs at medium (2026-11-10).
+    assert dict(rows.all()) == {**OWN_JUDGE, "CLAUDE_CODE_MODEL_EFFORT": "medium"}
 
 
 async def test_a_duplicate_start_on_another_judge_differs_in_nothing(

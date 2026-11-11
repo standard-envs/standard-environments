@@ -1,4 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { JUDGE_SOURCE_LEVELS } from "@/data/judge-source-levels.fixture";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
@@ -485,10 +486,10 @@ describe("run section layout (487)", () => {
     const panel = (await screen.findByText("Set up a run")).parentElement as HTMLElement;
     const column = panel.parentElement as HTMLElement;
     expect([...column.classList]).toEqual(
-      expect.arrayContaining(["flex", "min-h-0", "flex-1", "flex-col", "overflow-hidden"]),
+      expect.arrayContaining(["flex", "min-h-0", "flex-1", "flex-col", "overflow-clip"]),
     );
     expect([...(column.parentElement as HTMLElement).classList]).toEqual(
-      expect.arrayContaining(["flex", "min-h-0", "flex-col", "overflow-hidden"]),
+      expect.arrayContaining(["flex", "min-h-0", "flex-col", "overflow-clip"]),
     );
     expect(column.parentElement?.tagName).toBe("SECTION");
     expect([...panel.classList]).toEqual(expect.arrayContaining(["min-h-0", "flex-1", "overflow-y-auto"]));
@@ -520,7 +521,7 @@ describe("run ingestion", () => {
 });
 
 describe("Codex judge effort", () => {
-  it("offers an explicit override while naming the model default", () => {
+  it("starts at the model default when its levels lack medium, with no unset choice", () => {
     render(
       <EmptyRun
         picker={pickerOf([])}
@@ -542,6 +543,7 @@ describe("Codex judge effort", () => {
         judgeSources={[
           {
             id: "codex",
+            ...JUDGE_SOURCE_LEVELS["codex"],
             state: "live",
             models: [
               {
@@ -552,6 +554,7 @@ describe("Codex judge effort", () => {
             ],
             label: "codex — Codex CLI",
             credentialProvider: "openai",
+            credentialKinds: ["oauth_subscription", "api_key"],
             credentialRequired: true,
           },
         ]}
@@ -561,12 +564,53 @@ describe("Codex judge effort", () => {
     );
 
     const effort = screen.getByRole("combobox", { name: "judge effort" });
-    expect(within(effort).getByRole("option", { name: "model default: low" })).toHaveValue(
-      "",
-    );
-    expect(within(effort).getByRole("option", { name: "ultra" })).toHaveValue(
+    expect(effort).toHaveValue("low");
+    expect(within(effort).getAllByRole("option").map((o) => o.textContent)).toEqual([
+      "low",
       "ultra",
+    ]);
+  });
+
+  it("shows a picked level a refresh removed, disabled, instead of the default (review 2026-11-11)", () => {
+    render(
+      <EmptyRun
+        picker={pickerOf([])}
+        loadAgentModels={modelsFrom([])}
+        target={null}
+        onTargetChange={vi.fn()}
+        sandboxProvider="docker"
+        onPickSandbox={vi.fn()}
+        lanes={LANES}
+        judgeCredentialId=""
+        onPickJudgeCredential={vi.fn()}
+        judgeBackend="codex"
+        onPickJudgeBackend={vi.fn()}
+        judgeModel="gpt-5.6-sol"
+        onPickJudgeModel={vi.fn()}
+        judgeEffort="medium"
+        onPickJudgeEffort={vi.fn()}
+        judgeChoices={[]}
+        judgeSources={[
+          {
+            id: "codex",
+            ...JUDGE_SOURCE_LEVELS["codex"],
+            state: "live",
+            models: [{ slug: "gpt-5.6-sol", efforts: ["low", "ultra"], defaultEffort: "low" }],
+            label: "codex — Codex CLI",
+            credentialProvider: "openai",
+            credentialKinds: ["oauth_subscription", "api_key"],
+            credentialRequired: true,
+          },
+        ]}
+        onRun={vi.fn()}
+        disabled={false}
+      />,
     );
+
+    const effort = screen.getByRole("combobox", { name: "judge effort" });
+    expect(effort).toHaveValue("medium");
+    const stale = within(effort).getByRole("option", { name: "medium (no longer offered)" });
+    expect(stale).toBeDisabled();
   });
 });
 
@@ -960,10 +1004,12 @@ describe("harness routing", () => {
       judgeSources: [
         {
           id: "codex",
+          ...JUDGE_SOURCE_LEVELS["codex"],
           state: "live",
           models: [],
           label: "codex — Codex CLI",
           credentialProvider: "openai",
+          credentialKinds: ["oauth_subscription", "api_key"],
           credentialRequired: true,
         },
       ],
@@ -1106,6 +1152,7 @@ describe("gcpbatch boot disk (ticket 415)", () => {
         judgeSources={[
           {
             id: "codex",
+            ...JUDGE_SOURCE_LEVELS["codex"],
             state: "live",
             models: [
               {
@@ -1116,6 +1163,7 @@ describe("gcpbatch boot disk (ticket 415)", () => {
             ],
             label: "codex — Codex CLI",
             credentialProvider: "openai",
+            credentialKinds: ["oauth_subscription", "api_key"],
             credentialRequired: true,
           },
         ]}
@@ -1153,6 +1201,7 @@ describe("gcpbatch boot disk (ticket 415)", () => {
         judgeSources={[
           {
             id: "codex",
+            ...JUDGE_SOURCE_LEVELS["codex"],
             state: "live",
             models: [
               {
@@ -1163,6 +1212,7 @@ describe("gcpbatch boot disk (ticket 415)", () => {
             ],
             label: "codex — Codex CLI",
             credentialProvider: "openai",
+            credentialKinds: ["oauth_subscription", "api_key"],
             credentialRequired: true,
           },
         ]}
@@ -1196,6 +1246,7 @@ describe("gcpbatch boot disk (ticket 415)", () => {
         judgeSources={[
           {
             id: "codex",
+            ...JUDGE_SOURCE_LEVELS["codex"],
             state: "live",
             models: [
               {
@@ -1206,6 +1257,7 @@ describe("gcpbatch boot disk (ticket 415)", () => {
             ],
             label: "codex — Codex CLI",
             credentialProvider: "openai",
+            credentialKinds: ["oauth_subscription", "api_key"],
             credentialRequired: true,
           },
         ]}

@@ -90,7 +90,7 @@ const campaignWireSchema = z.object({
   viewer_can_end: z.boolean().optional().default(false),
 });
 
-const campaignTaskWireSchema = z.object({
+export const campaignTaskWireSchema = z.object({
   campaign_id: z.string().uuid(),
   task_id: z.string().uuid(),
   ordinal: z.number().int(),
@@ -342,7 +342,7 @@ function campaignFromWire(wire: z.infer<typeof campaignWireSchema>): Campaign {
 }
 
 /** A wire tile in the app's names. */
-function taskFromWire(wire: z.infer<typeof campaignTaskWireSchema>): CampaignTask {
+export function taskFromWire(wire: z.infer<typeof campaignTaskWireSchema>): CampaignTask {
   return {
     campaignId: wire.campaign_id,
     taskId: wire.task_id,

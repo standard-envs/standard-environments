@@ -1,7 +1,7 @@
 ---
 type: architecture
 title: "The Open Code Review evals"
-description: "How a Harbor trial runs Alibaba's Open Code Review on a real General Environments change: the private task repository, the adapter fork, one Harbor step and one fresh agent per OCR model call, the collect hook and the grader, and what each kind of 0 means."
+description: "How a Harbor trial runs Alibaba's Open Code Review on a real General Environments change: the private task repository, OCR's own `ocr review` driven call by call through the fork's agent-step protocol, one Harbor step per model call OCR's agents make, OCR's own report, the collect hook and the grader, and what each kind of 0 means."
 resource: ".github/workflows/open-code-review.yml"
 status: draft
 tags: [code-review, open-code-review, evals, multi-step, rewardkit]
@@ -17,6 +17,7 @@ related:
   - "okf/architectures/code-review-plugin.md"
   - "okf/architectures/repo-imports.md"
   - "okf/architectures/lane-contract.md"
+  - "okf/architectures/harbor-fork-chain.md"
   - "okf/datasets/harbor-task-shape.md"
 depends_on: []
 covers: []
@@ -24,71 +25,101 @@ covers: []
 
 # The Open Code Review evals
 
-These evals grade Alibaba's Open Code Review (OCR) on the same pull requests the [code-review team](code-review-plugin.md) is graded on. Each trial runs OCR's real review loop inside a Harbor task. Like the team's reviewers, every agent is its own Harbor step: one step per OCR model call. Harbor starts each agent, so any agent and model can be compared on one grader.
+These evals grade Alibaba's Open Code Review (OCR) on the same pull requests the [code-review team](code-review-plugin.md) is graded on. Each trial runs OCR's own `ocr review` on the change. Every model call OCR's agents make is a Harbor step, answered by a fresh agent that Harbor starts, so any agent and model can be compared on one grader. OCR then writes its own report, which the team task's grader scores.
 
-The tasks live in the private repository `davidbzyk/open-code-review-evals`, because they carry this repository's code and accepted findings, and they never go in a public repository or benchmark. The public fork `davidbzyk/open-code-review` holds only OCR and its two adapters.
+The tasks live in the private repository `davidbzyk/open-code-review-evals`, because they carry this repository's code and accepted findings, and they never go in a public repository or benchmark. The public fork `davidbzyk/open-code-review` holds only OCR and its additions.
 
 ![Open Code Review eval architecture](../diagrams/open-code-review-eval.png)
 
-The drawing's source is [`open-code-review-eval.excalidraw`](../diagrams/open-code-review-eval.excalidraw). Open it at excalidraw.com to edit it. The drawing and this note were checked against `open-code-review-evals` at `407d157` and the fork at `6b070c1` on 2026-11-09.
+The drawing's source is [`open-code-review-eval.excalidraw`](../diagrams/open-code-review-eval.excalidraw). Open it at excalidraw.com to edit it. The drawing and this note were checked against `open-code-review-evals` at `2310f45` and the fork at `77f7005` on 2026-11-11.
+
+## OCR's agents and their calls
+
+OCR's `architecture.md` says "For every group, OCR fires a sub-agent", and `internal/agent/agent.go` starts one goroutine per file group, each running `executeGroupSubtask`. The groups come from one `GROUPING_TASK` model call once a change has 4 or more files; its prompt groups files that "belong to the same module/feature", never by kind of issue. Each group's agent then makes a fixed series of calls:
+
+| Call | When | OCR's system prompt opens with |
+|---|---|---|
+| `plan_task` | A file has 50 or more changed lines, or 2 or more files have 100 or more | "You are an expert in code review task planning" |
+| `main_task`, round 1 | Always | "## Role / You are a code review assistant" |
+| `review_filter_task`, round 1 | The round left comments | "You are a fact-checker for code review comments." |
+| `main_task` and `review_filter_task`, round 2 | Round 1 confirmed something; 2 rounds at `--effort medium` | As above, with the confirmed comments injected |
+
+Per case:
+
+| Case | Changed files | OCR's groups (agents) | Calls a task declares | Calls a perfect review makes |
+|---|---|---|---|---|
+| ge-d04 | 6 | 1 | 5 | 4 |
+| ge-x599 | 55 | 11: 10 from the grouping call, the 13-file API group split by OCR's 10-file cap | 50 | 29 |
+
+OCR reviews every changed file here, because every `ocr` call gets the evals' `generator/ocr-rule.json`, `{"include": ["**/*"]}`, OCR's documented `include` option. Out of the box OCR skips tests and Markdown. One ge-d04 golden issue is in `infra/beast/runner-publications.md`, so with the defaults no OCR run could find it and the oracle stopped at 0.9. The team's reviewers see every changed file, so OCR does too.
 
 ## Who starts whom
 
 1. Harbor starts a fresh agent for each step, as it does for the team's reviewers.
-2. Before each `call_NN` agent starts, the step's `setup.sh` runs `ocr review` under the fork's `agent-step` protocol. OCR replays the answers already on disk, stops at the first model call nobody has answered, and leaves that call's job in `/workspace/ocr-job.md`.
-3. The agent's instruction says to read the job and do what it says. It reads the repository with its own tools and writes the one answer file the job names.
-4. When OCR needs no more calls, `setup.sh` exits 78 and no agent starts for that step. The last step, `report`, finishes the review. A collect hook converts OCR's report to the format the code-review grader reads, and a separate container grades it.
+2. Before the agent starts, the step's `setup.sh` runs `ocr_step.py prepare`, which runs the real `ocr review` under the fork's agent-step protocol (`OCR_LLM_PROTOCOL=agent-step`). OCR replays every call answered so far from `ocr-steps/call-NNN/result.json` and stops at the first call nobody answered, writing its messages to `prompt.md` and exiting 75.
+3. If that call is this step's, `prepare` copies it to `/workspace/ocr-job.md` and the agent answers it in the file the job names. If it is a later step's call, OCR skipped this step's call: `prepare` deletes the call folder and exits 78, so Harbor starts no agent and the owning step asks the call again. An earlier step's call is an error.
+4. The `report` step's setup runs `ocr_step.py finish`, which lets `ocr review` run to its end and keeps its JSON report. A collect hook converts it to the format the code-review grader reads, and a separate container grades it.
 
-The agent under test does the reading and the judging. OCR decides which files get reviewed, how they are grouped, and what each agent is told.
+The agents do the reading and the judging, one call at a time. OCR decides which files are reviewed, how they are grouped, which calls happen, the prompts, and the final report. Where OCR's messages mention its context tools, the agent uses its own tools on `/workspace/repo`. The fork's agent-step client adds `task_done` to every answer, so one review call is one agent turn.
+
+Two calls happen inside OCR's own bookkeeping rather than as an agent's turn: re-anchoring a comment whose quoted code no longer matches (`re_location_task`) and compressing a long conversation (`memory_compression_task`). `ocr_step.py` answers both empty, which is OCR's own fallback for a failed call: such a comment keeps line 0, OCR's mark for "location unknown".
 
 ## Where each part lives
 
 | Part | Where | Notes |
 |---|---|---|
-| Task repository | `davidbzyk/open-code-review-evals`, private | Generator, inputs, step script, collect hook, generated tasks |
-| OCR with the adapters | `davidbzyk/open-code-review` at `6b070c1`, labelled `v1.13.6+agent-step` | `agent-step` in `internal/llm/agent_step_client.go` for these tasks, `agent-cli` in `agent_cli_client.go` for CI |
-| Harbor patch | `step-setup-no-agent-work` in `davidbzyk/harbor-patches` | A step's `setup.sh` exiting 78 starts no agent for that step |
+| Task repository | `davidbzyk/open-code-review-evals`, private | Generator, inputs, the step driver and collect scripts, generated tasks |
+| OCR | `davidbzyk/open-code-review` at `77f7005`, labelled `v1.13.6+agent-steps` | Upstream OCR plus the fork's `agent-step` and `agent-cli` protocols and `ocr delegate prompts` (fork PR 3) |
 | Case inputs | `packages/plugins/code-review/evals/team-tasks/<case>{,-llm-judge}` in this repository | Copied by `import_cases.py`, never from the public `code_review` repository |
-| Platform benchmarks | "Open Code Review" `860fd497`, from `se push`; "Alibab OCR Evals" `e567a349`, imported | Each holds the four tasks, at the versions pushed or imported |
+| Platform benchmark | "Alibab OCR Evals" `e567a349` | Holds the per-rule-section versions pushed on 2026-11-10 (ge-d04 v5, ge-d04-llm-judge v6, ge-x599 v2, ge-x599-llm-judge v2); this version is not pushed yet |
 | Second CI reviewer | `.github/workflows/open-code-review.yml` | Uses the fork's action; see [the plugin note](code-review-plugin.md) |
+
+## The fork's prompts command
+
+`ocr delegate prompts [--effort E]` prints, as JSON, the system prompt `ocr review` sends with each kind of call, with effort and language applied the way `ocr review` applies them, and the number of review rounds. It calls no model. `internal/agent/system_prompts.go` builds the prompts and `TestSystemPromptsAreWhatEachAgentIsSent` compares each one with the system message OCR's code sends. The step instructions take OCR's prompts from this command, word for word. A copy of the template files would miss "Always respond in English.", which `ocr review` appends to the review and plan prompts at run time.
 
 ## The task repository
 
 | Path | What it holds |
 |---|---|
-| `bundle.toml` | Cases (`ge-d04`, `ge-d07`), the `-llm-judge` suffix, the OCR release and fork commit, `timeout_minutes` 30, `effort` medium, `review_rounds` 2, and the source commit |
+| `bundle.toml` | Cases (`ge-d04`, `ge-x599`), the `-llm-judge` suffix, the OCR fork, commit, label and effort, the Go image pin, and the source commit |
 | `se.toml` | What the platform reads: `generate.output` (`evals`), `pipeline.digest_command`, and `scan.allow`, the paths whose credential findings do not refuse an import |
-| `inputs/<case>/` | `repo.tar.gz` with the base and head commits, `grader/recall` and `grader/llm-judge`, `oracle.json`, `review-plan.json`, `intent.md`, and the team task's `task.toml` files and Dockerfile |
-| `generator/import_cases.py` | Copies the inputs from a General Environments checkout and records OCR's plan with `ocr delegate`, which calls no model |
-| `generator/generate.py` | Writes every folder under `evals/`; `--digest` prints the digest that says the output moved |
-| `generator/ocr_step.py` | Runs `ocr review` for one step (`prepare`, `finish`), the call steps' check (`answered`) and the oracle (`oracle`), standard library only |
+| `inputs/<case>/` | `repo.tar.gz` with the base and head commits, `grader/recall` and `grader/llm-judge`, `oracle.json`, `intent.md`, and the team task's `task.toml` files and Dockerfile; `review-plan.json` (the files OCR reviews), `ocr-agents.json` (the plan and review calls OCR's agents make, by group) and `ocr-grouping.json` (the recorded grouping answer) |
+| `inputs/ocr-prompts.json` | `ocr delegate prompts` at the bundle's effort |
+| `generator/import_cases.py` | Copies the inputs from a General Environments checkout and lists OCR's calls with a run of `ocr review` in which every call is answered "nothing", which calls no model. A case OCR groups with a model call stops the import and writes the request |
+| `generator/answer_grouping.py` | Sends that request once to an Anthropic Messages endpoint and records the answer with the request's sha256; the import refuses a recorded answer whose request changed and drops one OCR no longer asks for |
+| `generator/generate.py` | Writes every folder under `evals/`; `--digest` prints a digest of every input and every file baked into the tasks |
+| `generator/ocr_step.py` | Every step's setup (`prepare`, `finish`), the call steps' check (`answered`) and the oracle (`oracle`); standard library only |
 | `generator/collect_ocr.py` | The collect hook, standard library only |
-| `tests/` | `test_generator`, `test_ocr_step`, `test_conversion` |
+| `generator/ocr-rule.json` | `{"include": ["**/*"]}`, passed to every `ocr` call |
+| `tests/` | `test_generator`, `test_ocr_step` (against a stand-in `ocr`), `test_import_cases`, `test_conversion` |
 | `evals/<case>[-llm-judge]/` | The generated tasks, committed |
+
+The recorded groupings were answered by `claude-sonnet-5-5` through the SE gateway on 2026-11-11. Every trial replays them, because the groups decide which steps exist.
 
 Each generated task has these files:
 
 | File | Purpose |
 |---|---|
-| `task.toml` | `[[steps]]` tables `call_01` up to the most calls the case's files could need, then `report`; `multi_step_reward_strategy = "final"`, the agent user `reviewer`, the separate verifier on `report` and the collect hook |
+| `task.toml` | One `[[steps]]` table per call (`g1-plan`, `g1-review-1`, `g1-filter-1`, `g1-review-2`, `g1-filter-2`, then the next group), then `report`; `multi_step_reward_strategy = "final"`, the agent user `reviewer`, the separate verifier on `report`, the collect hook, and `[metadata.harbor.lint]` naming the three lint rules it ignores and why |
 | `instruction.md` | The overview a person reads. No agent is handed this text |
-| `environment/` | `Dockerfile`, `repo.tar.gz`, and `review-eval/` with the step script and collect hook |
-| `steps/call_NN/instruction.md` | Tells the agent to read `/workspace/ocr-job.md` and do what it says, from `/workspace/repo` |
-| `steps/call_NN/workdir/` | `setup.sh` (`ocr_step.py prepare`), and `background.md` in `call_01` |
+| `environment/` | `Dockerfile`, `repo.tar.gz`, and `review-eval/` with `ocr_step.py`, `collect_ocr.py` and `ocr-rule.json` |
+| `steps/<call>/instruction.md` | OCR's system prompt for that kind of call, word for word, then where OCR wrote the call and the one file to change |
+| `steps/<call>/workdir/setup.sh` | `ocr_step.py prepare --step <call>`; the first step's workdir also brings `background.md` (the intent), `ocr-agents.json` and, when OCR groups with a model, the recorded grouping as `ocr-steps/call-001/result.json` |
+| `tests/test.sh` | The call steps' shared check: did this step's agent answer its call (1.0 also when OCR made none). It never reads the answer key |
+| `solution/` | The oracle: `solve.sh` runs `ocr_step.py oracle`, and `report.json` holds the golden issues in OCR's comment format at the answer key's own severity |
 | `steps/report/workdir/setup.sh` | `ocr_step.py finish` |
-| `tests/test.sh` | The call steps' shared check: did the latest job get an answer |
-| `solution/` | `solve.sh` and a `report.json` holding every golden issue. The oracle answers each job from it, through OCR's real pipeline |
 | `steps/report/tests/` | The grader, copied unchanged from the team task |
 
-The next case costs one word in `cases`, then `import_cases.py` and `generate.py`. The next agent or model is one launch target and no code.
+The next case costs one word in `cases`, then `import_cases.py`, a grouping answer when OCR asks for one, and `generate.py`; its steps come from OCR's own grouping and planning. The next agent or model is one launch target and no code.
 
 ## Getting tasks onto a machine
 
 | Route | How | Result |
 |---|---|---|
-| `se push <folder>` | `cli/src/ge_cli/_push.py`: `unsafe_reasons` scans, `pack` builds the bundle, `upload` opens a session at `/uploads`, or `_upload_packed` posts to `/bundles` when the file list is too large for a session | Private draft tasks tied to no repository; [#1690](https://github.com/davidbzyk/general-environments/issues/1690) asks for the repository connection or a prompt. The scan opens each `repo.tar.gz`, so `--allow` clears the test fixtures it flags inside one |
+| `se push <folder>` | `cli/src/ge_cli/_push.py`: `unsafe_reasons` scans, `pack` builds the bundle, `upload` opens a session at `/uploads`, or `_upload_packed` posts to `/bundles` when the file list is too large for a session | Private draft tasks tied to no repository; [#1690](https://github.com/davidbzyk/general-environments/issues/1690) asks for the repository connection or a prompt. The scan opens each `repo.tar.gz`, so `--allow` with `se.toml`'s globs clears the test fixtures it flags inside one |
 | Import evals | Settings > Repositories, `repo_sources.py` and `repo_manifest.py` | One task per folder holding a `task.toml` under `generate.output`, and a benchmark ([repository imports](repo-imports.md)). The scan does not open archives, so `scan.allow` applies only to the task folder's own files |
-| `harbor run` on beast | `/home/dave/HDD14TB/my-tasks/open-code-review-evals/evals`, jobs under `/mnt/HDD14TB/datasets/jobs/open-code-review/` | Local job folders only: the nop and oracle gates and one-off Haiku trials |
+| `harbor run` on beast | `/home/dave/HDD14TB/my-tasks/open-code-review-evals/evals`, jobs under `/mnt/HDD14TB/datasets/jobs/open-code-review/` | Local job folders: the lint, nop and oracle gates. beast's Docker client is signed in to Docker Hub, and when that account's quota is spent by other builds the base-image lookups fail with 429; a `DOCKER_CONFIG` holding only the Artifact Registry helper makes these lookups anonymous |
 
 ## The image
 
@@ -100,97 +131,58 @@ The next case costs one word in `cases`, then `import_cases.py` and `generate.py
 | `ocr` | `golang:1.26.10-trixie` | `/ocr`, built from the fork at the pinned commit |
 | final | `python:3.13-slim` | git, ripgrep, ca-certificates, curl, Node, Codex, `ocr`; user `reviewer` (uid 1000); `/workspace/repo`, `/workspace/review`, `/opt/review-eval` |
 
-Codex is baked in so Harbor's Codex agent fetches nothing behind the allowlist. Every other agent installs itself at trial start.
+Codex is baked in so Harbor's Codex agent downloads nothing through the network allowlist. Every other agent installs itself at trial start. No skill is installed: the steps carry OCR's prompts themselves.
 
-Per-case values (the commits in each `setup.sh`, and `background.md`) are in the steps' workdirs and stay out of the image. BuildKit reuses a context file whose size and mtime match, so a commit SHA baked into the image could arrive from another case's earlier build.
+Per-case values (the commits, the intent, the step list and the grouping answer) are in the step folders and stay out of the image. BuildKit reuses a context file whose size and mtime match, so a commit SHA baked into the image could arrive from another case's earlier build.
 
 ## One trial, in Harbor's order
 
 | Harbor step | What happens here |
 |---|---|
 | `_setup_agent_environment` | The agent container starts from the image |
-| `_setup_agent` | The agent's install runs; Codex finds itself already present |
-| `_upload_step_workdir`, per step | `setup.sh` reaches `/workspace`, and `background.md` in `call_01` |
-| `_run_step_setup` | `setup.sh` deletes itself and runs `ocr_step.py prepare`, or `finish` on `report`. Exit 78 means no agent work |
-| `_run_step_agent` | Harbor starts a fresh agent with the step's instruction. Skipped after exit 78 |
+| `_setup_agent` | The agent's install runs; Codex's install finds it already in the image |
+| `_upload_step_workdir`, per step | The step's `setup.sh` reaches `/workspace`; the first step also brings the case's inputs |
+| `_run_step_setup` | `setup.sh` deletes itself and runs `ocr_step.py`: exit 0 with this step's call in `ocr-job.md`, or 78 when OCR makes no such call (`StepResult.agent_skipped`, no agent). Any other failure stops the trial with no reward |
+| `_run_step_agent` | Harbor starts a fresh agent with the step's instruction |
 | `_upload_agent_logs` | `/logs/agent` comes back for this step |
 | `resolve_step_verifier_mode` | Call steps are `shared`, `report` is `separate` |
 | `_collect_step_artifacts` | On `report`, `collect_ocr.py` runs as `reviewer`; `/logs/artifacts` is copied out |
 | `_record_container_state` | The state a later regrade starts from |
 | `_stop_agent_environment` | On `report`, the agent container stops before grading starts |
-| `_run_step_verifier` | Call steps run `tests/test.sh`. `report` builds `steps/report/tests/` and runs its `test.sh` |
+| `_run_step_verifier` | Call steps run `tests/test.sh`, skipped ones included. `report` builds `steps/report/tests/` and runs its `test.sh` |
 | `_archive_step_outputs` | Each step's files move under `steps/<name>/` |
 | `_select_multi_step_reward` | Strategy `final`: the trial's reward is `report`'s |
 
-Every declared step is recorded, even one whose agent was skipped, because Harbor's regrade needs the exact declared steps on record.
+## One call, one Harbor step
 
-## One OCR call, one Harbor step
+A review step's instruction for ge-d04, shortened where `...` appears:
 
-Each step's `ocr_step.py prepare` runs this from `/workspace/repo`:
+```text
+## Role
+You are a code review assistant ...
+... OCR's system prompt for a review call, word for word, ending with:
+Always respond in English.
 
-```sh
-OCR_LLM_PROTOCOL=agent-step OCR_STEP_DIR=/workspace/ocr-steps OCR_LLM_MODEL=harbor-step \
-ocr review --from <base> --to <head> --audience agent --format json --timeout 30 \
-  --effort medium --background-file /workspace/background.md
+---
+
+This step is Open Code Review's reviewer (review round 1) for file group 1 of 1: `infra/beast/runner-publications.md`, ...
+`ocr review` started you for this one model call and wrote the call to /workspace/ocr-job.md: its messages to you,
+then how to answer and the one file your answer goes to. Read that whole file and do what it says.
+
+The repository is /workspace/repo, checked out at the change's head `53b9b816...` (base `9a2717bb...`).
+Where OCR's messages mention its context tools, use your own tools to read and search the code
+there. Change no file except the answer file.
 ```
 
-`AgentStepClient.CompletionsWithCtx` numbers each model call in order, `call-001` onward, and looks in that call's folder:
+The job file holds OCR's messages for that call (`## system`, `## user`) and how to answer: `{"content": ...}` or `{"tool_calls": [...]}` with OCR's tools (`code_comment`, `task_done`, `approve_all_comments`), written to the `RESULT_FILE` it names. The next step's setup replays the answer when it runs `ocr review` again.
 
-| The call's folder holds | What happens |
-|---|---|
-| `result.json` | OCR gets that answer, so earlier steps replay at no model cost |
-| `prompt.md` and no answer | OCR gets an error, its normal failure path for that call |
-| Nothing | OCR writes `prompt.md` and `meta.json`, and the process exits 75 |
+## The report step
 
-The client exits the process because plan and fact-check failures are logged and skipped, so an error would not stop the run. `reviewConcurrency` forces one call at a time under this protocol, which keeps the order of calls fixed.
-
-| `ocr` ends with | `ocr_step.py prepare` does |
-|---|---|
-| Exit 75 | Copies the job to `/workspace/ocr-job.md` and exits 0, so Harbor starts the agent |
-| Exit 0 | Writes `report.json` and exits 78 |
-| Exit 1 with a JSON report on stdout | The same: a review OCR itself reports as failed is over, and it scores no findings |
-| Anything else | Fails the step and prints OCR's log, which stops the trial with no reward |
-
-`finish` runs on `report`. It runs `ocr` until the review ends, so a call no agent answered takes OCR's failure path. Stderr goes to `/workspace/review/ocr.log`, which the collect hook copies to the artifacts.
-
-A task declares enough `call_NN` steps for the most calls its files could need, because OCR's first call on a larger change groups the files and the rest depends on that answer. The model, flags and login all stay Harbor's, so the task never needs to know which agent runs or how it signs in.
-
-## Inside `ocr review`
-
-**Selection.** `selectFiles` calls `whyExcluded` on each changed file: binary files, built-in secret paths, user excludes, the extension allowlist and default-path patterns. It also drops deleted files and files too large for the token limit. On these cases the default filter skips Markdown and test files, as each task's `README.md` lists. One of ge-d04's six golden issues is in `infra/beast/runner-publications.md`, so OCR cannot find it.
-
-**Grouping.** `groupDiffs` partitions the remaining files, and `GroupingPlan` picks how in two separate decisions. At `GroupingMinFiles` changed files or more, `callGroupingLLM` spends one model call on the grouping, whatever the churn. Below that count no model call is made, and `GroupingBundleLineThreshold` picks the shape: `groupWithoutLLM` makes one group labelled `small change set` when total churn is under the threshold, and one group per file when it is not.
-
-**Sessions.** Every model call is one Harbor step and one fresh agent, so no session remembers another. They run one at a time under this protocol; the CI's `agent-cli` path runs up to eight groups at once (`MaxConcurrency` defaults to 8).
-
-| Phase | Function | When it runs | The prompt opens with |
-|---|---|---|---|
-| Grouping | `callGroupingLLM` | Once, at `GroupingMinFiles` changed files or more | "You are a file grouping assistant for code review." |
-| Plan | `executeGroupPlanPhase` | Per group, skipped below the plan line thresholds | "You are an expert in code review task planning." |
-| Review | Main task loop | Per group, once per round (`ReviewRounds()`, 1 to 3 by effort) | "You are a code review assistant." |
-| Fact-check | `executeGroupReviewFilter` | After a review round that left comments to check | "You are a fact-checker for code review comments." |
-
-The real ge-d07 trial made seven calls: one grouping, two plans, three reviews and one fact-check.
-
-**One call.** The job is `/workspace/ocr-steps/call-NNN/prompt.md`, copied to `/workspace/ocr-job.md`: OCR's own prompt, this group's material, and a "How to answer" section that names the answer file. OCR's review prompt says "Favor precision over recall: only raise an issue when you are confident it is a real defect, and stay silent when the surrounding context is unclear". The answer must look like this:
-
-```json
-{"tool_calls": [
-  {"name": "code_comment", "arguments": {"comments": [
-    {"path": "infra/control-plane/dev/main_vm.tf", "existing_code": "<lines from the diff>",
-     "severity": "high", "category": "bug", "content": "Title\n\nBody"}
-  ]}},
-  {"name": "task_done", "arguments": {"state": "DONE"}}
-]}
-```
-
-`agentCLIResponse` adds `task_done` when the agent left it out, because a session answers only once. `code_comment` places each comment by the `existing_code` the agent quotes from the diff.
-
-OCR merges the comments and prints `{"status": "complete", "comments": [...]}`.
+No agent runs in `report`. `ocr_step.py finish` deletes any `report.json` already on disk, answers the bookkeeping calls, lets `ocr review` run to its end, and keeps its `--format json` output in `/workspace/review/report.json`. A call no agent answered takes OCR's own failed-call path, and the report still comes out. If `ocr` crashes there is no report at all, so a file an agent wrote can never reach the grader.
 
 ## From the report to findings
 
-`[[steps.verifier.collect]]` runs `collect_ocr.py --out /workspace/review --artifacts /logs/artifacts --max-bytes 5000000` as `reviewer`. It writes `/logs/artifacts/findings.json`, a copy of the report and OCR's log.
+`[[steps.verifier.collect]]` runs `collect_ocr.py --out /workspace/review --artifacts /logs/artifacts --max-bytes 5000000` as `reviewer`. It writes `/logs/artifacts/findings.json` and a copy of the report.
 
 | OCR field | Finding field | Rule |
 |---|---|---|
@@ -212,27 +204,28 @@ The grader is built from `steps/report/tests/`, so the rubric and known issues n
 | Recall (`<case>`) | `rubric/recall/` | One binary criterion per golden issue, weighted |
 | LLM judge (`<case>-llm-judge`) | `rubric/review/` | Likert: `known_issues` 0.3, `finding_validity` 0.25, `severity_and_fixes` 0.15, `economic_value` 0.3 |
 
-`test.sh` runs `judge_prelude.sh` only when there are findings to grade, then `finish.py`. `finish.py` writes `/logs/verifier/reward.json`, for example `{"reward": 0.3125, "review": 0.3125, "format": 1.0, "findings": 3.0}`, and `reward-details.json`.
+`test.sh` runs `judge_prelude.sh` only when there are findings to grade, then `finish.py`. `finish.py` writes `/logs/verifier/reward.json`, for example `{"reward": 1.0, "recall": 1.0, "format": 1.0, "findings": 6.0}`, and `reward-details.json`.
 
 ## What a 0 means
 
 | Outcome | What happened | Where to look |
 |---|---|---|
-| Reward 0.0, `format` 0.0, `findings` 0 | No usable report: no agent answered, so OCR reported the review as failed, or OCR wrote nothing valid | `steps/call_NN/agent/`, `ocr.log` in the artifacts |
-| Reward 0.0, `format` 1.0, `findings` 0 | The report was valid and held no comments, so no judge was called | The agent's sessions: its own reasoning for finding nothing |
+| Reward 0.0, `format` 0.0, `findings` 0 | No usable report: `ocr` crashed in the report step | `harbor.log`, `steps/report/` |
+| Reward 0.0, `format` 1.0, `findings` 0 | OCR's report held no comments, so no judge was called: its reviews found nothing, or their calls went unanswered and OCR took its failed-call path | The review steps' `agent/` folders, the `report.json` artifact |
+| A call step's reward 0.0 | That step's agent wrote no readable answer; OCR treats the call as failed and the run goes on | That step's `agent/` folder |
 | A nonzero reward below 1 | The judge graded the findings | `reward-details.json` |
 | `NonZeroAgentExitCodeError` | The agent in one step failed, and Harbor stops the remaining steps | That step's `agent/` folder, `harbor.log` |
-| `Step 'call_NN' setup.sh exited` | OCR crashed. The message carries OCR's log | `harbor.log` |
+| A step's `setup.sh` exited 1 | `ocr` crashed, or OCR made a call the task has no step for (the grouping or OCR's pin changed without a new import) | `harbor.log` |
 | `ApiRateLimitError` | The agent's provider refused for quota | `harbor.log` |
 | `RewardFileNotFoundError` | The judge failed, so no reward was written. An exception, never a 0.0 | `steps/report/verifier/` |
 
 ## The CI path
 
-The CI review has no Harbor to start agents, so it uses the fork's other protocol, `agent-cli`, where OCR starts the CLI for each model call.
+The CI review has no Harbor to start agents, so it runs `ocr review` under the fork's `agent-cli` protocol, where OCR starts the CLI for each model call.
 
 | | Eval | CI |
 |---|---|---|
-| Protocol | `agent-step`, `agent_step_client.go` | `agent-cli`, `agent_cli_client.go` |
+| What reviews | `ocr review`, `agent-step`, `agent_step_client.go`: each call is a Harbor step | `ocr review`, `agent-cli`, `agent_cli_client.go` |
 | Who starts the agents | Harbor, one step per call | OCR, one process per call, with a command written in `open-code-review.yml` |
 | Login | The run's | `CODEX_AUTH_JSON_B64` |
 | Model and effort | The run's | `vars.OPEN_CODE_REVIEW_MODEL`, default `gpt-6-luna`; `vars.OPEN_CODE_REVIEW_EFFORT`, default `high` |
@@ -240,23 +233,23 @@ The CI review has no Harbor to start agents, so it uses the fork's other protoco
 
 ## What is proven
 
-As of 2026-11-09, on the multi-step task versions:
+As of 2026-11-11, on this version, run on beast with the LLM-judge forms graded by `claude-code` on `claude-haiku-5-5` through the SE gateway, as the app grades:
 
-- The fork's protocol, the Harbor patch and the generator have unit tests that pass.
-- A scripted answerer on `ge-d07`, local and with no model: five calls, and all four golden issues came through OCR's real pipeline.
-- `nop` on `ge-d07` under patched Harbor scores 0.0 with no errors, and unused steps start no agent.
-- `oracle` on `ge-d07` under patched Harbor ran five agent steps and collected the findings. Its grader did not run, because it needs a judge.
-- One real trial on beast, Claude Code on Haiku medium with API credits: `ge-d07-llm-judge` scored 0.3125 from seven agent steps and three findings, in under four minutes. The judge found none of the known issues among them.
+- `harbor lint` (Harbor 0.25.0) exits 0 on all four tasks, and `--select ALL` reports only the three rules each `task.toml` ignores; `agent-image-test-leak` is clean.
+- `nop` scores 0.0 on all four.
+- `oracle` scores 1.0 on ge-d04 (6 of 6 golden issues) and ge-x599 (9 of 9), and 0.9625 on both LLM-judge forms. The judge loses one point on `severity_and_fixes` where it disagrees with severities the answer key gives, such as a missing docstring at P2; the review team's own oracle scored 0.85 on ge-d04-llm-judge.
+- The oracle makes only the calls OCR asks for: 4 of 5 on ge-d04 and 29 of 50 on ge-x599.
+- 66 unit tests pass in the evals repository, and the fork's `go test` passes.
 - The CI job comments on real pull requests.
 
-Not yet proven: a real run by any other agent, and any platform run, which needs this Harbor pin released.
+Not yet proven: any real agent on this version. Real trials run one at a time, and `harbor analyze` then reads the first one's trajectory.
 
-Earlier versions were not comparable. The platform runs of 2026-11-08 used a first version where an agent followed OCR's delegate skill: of 163 trials planned, 38 were graded, all 0.0 with no findings, 105 failed and 20 were cancelled. The next version wrapped known CLIs and let OCR start them, and Grok got a stop note and scored 0. That design is why the tasks now run one Harbor step per call.
+Earlier versions, none of which measured OCR itself: the first followed OCR's delegate skill with one step per file group and no role (of 163 trials planned, 38 graded, all 0.0, 105 failed, 20 cancelled); the second wrapped known CLIs and let OCR start them; the third made each model call a step whose instruction gave no role (146 platform trials, all 0); the fourth gave the review team's seven-role structure one reviewer per section of OCR's rules (2026-11-10).
 
 ## Known gaps
 
-- **One agent has run this for real.** Every agent gets the same instruction and no generated step names a CLI, but only Claude Code on Haiku has been run.
-- **A case can outrun its steps.** Call steps are declared up front. If OCR makes more calls than declared, the calls past the last step take OCR's failure path.
-- **Skipped steps still take a few seconds each.** Harbor runs their setup, verifier and record, so regrade finds every step.
+- **No real agent has run this version.**
+- **A large change is many steps.** ge-x599 declares 50 call steps for its 11 OCR agents; each step that runs starts a fresh agent.
+- **The grouping is one model's answer.** Another model answering OCR's grouping call could group the files differently, which would change the steps; each case replays the recorded answer.
+- **Bookkeeping calls are answered empty.** A comment whose quoted code no longer matches keeps line 0 instead of being re-anchored by a model.
 - **`se push` connects no repository** ([#1690](https://github.com/davidbzyk/general-environments/issues/1690)).
-- **OCR's default filter is part of the test.** It stays as shipped, so a golden issue in a file it skips counts against OCR.
