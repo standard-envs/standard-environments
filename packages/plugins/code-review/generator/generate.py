@@ -537,7 +537,23 @@ def _change_lines(repo: Path, base: str, head: str):
                 yield name, n
 
 
-def oracle_lane(rows: list[dict], repo: Path, base: str, head: str) -> dict:
+def oracle_severities(bundle: dict, golden: dict) -> dict[str, str]:
+    """Each graded issue's severity on the reviewers' P0-P3 scale: the most severe of the review
+    comments folded into it, mapped by the bundle's [oracle.severity]."""
+    scale = bundle["oracle"]["severity"]
+    found: dict[str, str] = {}
+    for c in golden["comments"]:
+        if str(c["severity"]) not in scale:
+            raise GenerationError(f"no oracle severity for {c['severity']!r}; add it to the bundle")
+        level = scale[str(c["severity"])]
+        for target in _same_as(c) or [c["id"]]:
+            found[target] = min(level, found.get(target, level))
+    return found
+
+
+def oracle_lane(
+    rows: list[dict], repo: Path, base: str, head: str, severities: dict[str, str]
+) -> dict:
     """Every golden issue as one reviewer's finding on the first non-blank head line of its range,
     or the change's first line when its lines are blank or gone; two issues may share a line."""
     items = []
@@ -550,7 +566,7 @@ def oracle_lane(rows: list[dict], repo: Path, base: str, head: str) -> dict:
         file, line = site
         items.append({"file": file, "line_start": line, "line_end": line, "side": "new",
                       "quote": _quote(repo, file, line, line), "title": r["title"],
-                      "description": r["detail"], "severity": "P1", "confidence": 100,
+                      "description": r["detail"], "severity": severities[r["id"]], "confidence": 100,
                       "category": "correctness", "reviewer": "correctness", "scope": "in_diff",
                       "fingerprint": None})  # fmt: skip
     return {"schema_version": 1, "reviewer": "correctness", "findings": items}
@@ -744,9 +760,9 @@ a LiteLLM model id, `REWARDKIT_MODEL` its model. Pick one from another family th
 """
 
 
-def write_team_task(*, case: dict, bundle: dict, rows: list[dict], intent: str, out: Path,
-                    work: Path, archives: Path | None = None, source: Path = REPO_ROOT,
-                    built: bool = False) -> Path:  # fmt: skip
+def write_team_task(*, case: dict, bundle: dict, rows: list[dict], golden: dict, intent: str,
+                    out: Path, work: Path, archives: Path | None = None,
+                    source: Path = REPO_ROOT, built: bool = False) -> Path:  # fmt: skip
     """Write one team task folder under out; returns it. `built` says case_rows already built
     the case repository under work, so it is not built again."""
     if not rows:
@@ -760,7 +776,7 @@ def write_team_task(*, case: dict, bundle: dict, rows: list[dict], intent: str, 
     reviewer_msg, validator_msg = orchestrator_messages(
         (SKILLS / "review-orchestrator" / "SKILL.md").read_text(encoding="utf-8")
     )
-    oracle = oracle_lane(rows, repo, base, head)
+    oracle = oracle_lane(rows, repo, base, head, oracle_severities(bundle, golden))
     task = out / slug
     shutil.rmtree(task, ignore_errors=True)
     files = {
@@ -899,8 +915,9 @@ def generate(args) -> list[Path]:
         if problems := lint_intent(intent):
             raise GenerationError(f"intent of {case['slug']} fails its lint: {problems}")
         rows = case_rows(case, b, golden, work=args.work, archives=args.archives)
-        task = write_team_task(case=case, bundle=b, rows=rows, intent=intent, out=args.out,
-                               work=args.work, archives=args.archives, built=True)  # fmt: skip
+        task = write_team_task(case=case, bundle=b, rows=rows, golden=golden, intent=intent,
+                               out=args.out, work=args.work, archives=args.archives,
+                               built=True)  # fmt: skip
         tasks.append(task)
         if case["slug"] in b.get("llm_judge", {}).get("cases", []):
             tasks.append(write_llm_judge_task(task, case=case, bundle=b, rows=rows))

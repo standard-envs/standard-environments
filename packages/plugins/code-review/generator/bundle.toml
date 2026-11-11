@@ -75,6 +75,13 @@ High = 2.0
 Medium = 1.0
 Low = 1.0
 
+# The oracle's severity for a golden issue on the reviewers' P0-P3 scale, by the review comment's
+# severity; a severity missing here is an error.
+[oracle.severity]
+High = "P1"
+Medium = "P2"
+Low = "P3"
+
 # A second grader for the cases listed here, beside their recall task: a judge with file tools rates
 # the whole review on weighted 1-5 scales, written as <slug><suffix>. Its workspace holds the
 # review, the known issues and the code at the reviewed commit. The weights must sum to 1; the

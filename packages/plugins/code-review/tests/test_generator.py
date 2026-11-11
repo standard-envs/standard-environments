@@ -91,8 +91,8 @@ def _generate(tmp_path: Path, case_dir: Path, source: Path, out: Path, archives:
     case, golden, intent = GEN.load_case(case_dir)
     rows = GEN.rubric_rows(case, BUNDLE, golden)
     work = tmp_path / "work"
-    task = GEN.write_team_task(case=case, bundle=BUNDLE, rows=rows, intent=intent, out=out,
-                               work=work, archives=archives, source=source)  # fmt: skip
+    task = GEN.write_team_task(case=case, bundle=BUNDLE, rows=rows, golden=golden, intent=intent,
+                               out=out, work=work, archives=archives, source=source)  # fmt: skip
     return task, rows
 
 
@@ -234,6 +234,22 @@ def test_the_oracle_survives_the_real_aggregator_and_the_grader_sees_every_issue
     assert any(SECRET in f["body"] for f in json.loads((artifacts / "findings.json").read_text()))
 
 
+def test_the_oracle_states_each_issue_at_its_reviewed_severity(made):
+    """An LLM judge grades severity, so the oracle keeps each golden issue's own: the most severe
+    of the comments folded into it, on the reviewers' P0-P3 scale."""
+    _, repo, _ = made
+    comments = [{"id": f"pr-1-g0{n}", "title": f"Issue {n}", "comment": f"defect {n}",
+                 "severity": sev, "file": "cache.py", "line_start": n + 2, "line_end": n + 2}
+                for n, sev in ((1, "High"), (2, "Medium"), (3, "Low"))]  # fmt: skip
+    comments.append({**comments[2], "id": "pr-1-g04", "same_as": "pr-1-g03", "severity": "Medium"})
+    golden = {"comments": comments}
+    rows = GEN.rubric_rows({}, BUNDLE, golden)
+
+    lane = GEN.oracle_lane(rows, repo, "HEAD~1", "HEAD", GEN.oracle_severities(BUNDLE, golden))
+
+    assert [f["severity"] for f in lane["findings"]] == ["P1", "P2", "P2"]
+
+
 def test_the_oracle_places_each_issue_at_its_own_lines(made, tmp_path):
     """Two golden issues on one line (ge-d11's pr-703-g02 and g05) are both placed there, and
     both reach the grader through the real aggregator."""
@@ -241,9 +257,10 @@ def test_the_oracle_places_each_issue_at_its_own_lines(made, tmp_path):
     comments = [{"id": f"pr-1-g0{n}", "title": f"Issue {n}", "comment": f"defect {n}",
                  "severity": "Medium", "file": "cache.py", "line_start": 3, "line_end": 3}
                 for n in (1, 2)]  # fmt: skip
-    rows = GEN.rubric_rows({}, BUNDLE, {"comments": comments})
+    golden = {"comments": comments}
+    rows = GEN.rubric_rows({}, BUNDLE, golden)
 
-    lane = GEN.oracle_lane(rows, repo, "HEAD~1", "HEAD")
+    lane = GEN.oracle_lane(rows, repo, "HEAD~1", "HEAD", GEN.oracle_severities(BUNDLE, golden))
 
     assert [(f["line_start"], f["line_end"]) for f in lane["findings"]] == [(3, 3), (3, 3)]
     out, artifacts = tmp_path / "review", tmp_path / "artifacts"

@@ -1,0 +1,7 @@
+- note: "okf/architectures/code-review-plugin.md"
+  by: "claude/fix-oracle-severity"
+  at: "2026-11-11T01:39:40Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Oracle and LLM-judge copies bullets against generator/generate.py (rubric_rows, oracle_severities, oracle_lane, write_team_task) and generator/bundle.toml ([weights.severity], [oracle.severity]), and the regenerated oracle files. The rest of the note was not re-read; this change touches only the oracle."
+  details: "The oracle keeps each golden issue's severity instead of P1 for all."
