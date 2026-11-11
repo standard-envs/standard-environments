@@ -46,6 +46,10 @@ They are not required by the supported harness contract and could create a
 cross-job object-discovery surface when several routes share one upstream
 provider account.
 
+A named route (2026-11-09) is `/k/<saved key name>` before any `POST` route in this table. The facade
+checks the rest of the path against the same allowlist, and it needs an SE key. See "One SE key
+reaches every saved API key" in `okf/architectures/platform-gateway.md`.
+
 ## Private contract
 
 Everything else is private, including health, docs/OpenAPI/UI, model

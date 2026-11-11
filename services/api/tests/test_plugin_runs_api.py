@@ -107,6 +107,7 @@ async def _credential(
     provider: str = "openai",
     secret: str = OPENAI_KEY,
     kind: str = "api_key",
+    label: str | None = None,
 ) -> str:
     """A native credential *user* saved."""
     response = await client.post(
@@ -114,7 +115,7 @@ async def _credential(
         json={
             "provider": provider,
             "kind": kind,
-            "label": f"{provider} key",
+            "label": label or f"{provider}_key",
             "secret": secret,
         },
         headers=as_user(user),

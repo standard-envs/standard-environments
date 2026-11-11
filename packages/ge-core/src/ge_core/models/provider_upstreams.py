@@ -14,6 +14,7 @@ from fnmatch import fnmatchcase
 from types import MappingProxyType
 
 from ge_core.models.credential import CredentialProvider
+from ge_core.ports.gateway_route import GatewayProtocol
 
 __all__ = [
     "CACHE_CONTROL_INJECTION_POINTS",
@@ -79,6 +80,9 @@ class ProviderUpstream:
     #: Request fields this provider refuses whatever their value, which the gateway
     #: drops from every call on this upstream's entries (DeepSeek, probe 2026-11-09).
     gateway_drop_params: tuple[str, ...] = ()
+    #: The wire protocol this provider's own SDK speaks, which picks the base URL
+    #: and key variables a caller sets to reach a saved key of this provider.
+    client_protocol: GatewayProtocol = GatewayProtocol.OPENAI_COMPATIBLE
 
     def __post_init__(self) -> None:
         """Refuse a non-HTTPS endpoint or a relative listing path."""
@@ -138,6 +142,7 @@ PROVIDER_UPSTREAMS: Mapping[CredentialProvider, ProviderUpstream] = MappingProxy
                 catalog_path="/v1/models",
                 cache_marker_models=("claude-*",),
                 openrouter_namespace="anthropic",
+                client_protocol=GatewayProtocol.ANTHROPIC_COMPATIBLE,
             ),
             ProviderUpstream(
                 CredentialProvider.OPENAI,

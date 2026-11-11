@@ -239,6 +239,7 @@ from ge_api.services.reasoning_effort_backfill import (
 )
 from ge_api.services.run_group_lanes import EXECUTION_LANES, lane_providers
 from ge_api.services.sandbox import resolve_sandbox
+from ge_api.services.se_key_access import grant_se_key
 from ge_api.services.skill_overlays import (
     SkillOverlayNotFound,
     launch_overlay_record,
@@ -279,6 +280,7 @@ from ge_core.adapters.factory import (
     build_model_gateway,
     build_object_storage,
     build_secret_store,
+    build_services,
 )
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.adapters.model_catalogs import build_model_catalog_service
@@ -5226,6 +5228,29 @@ def _api_key_repository() -> ApiKeyRepository:
     )
 
 
+async def _grant_issued_key(user_id: str, key: str, days: int | None) -> bool:
+    """Set up a just-issued key on the gateway; False leaves it API-only."""
+    settings = get_settings()
+    try:
+        services = build_services(settings)
+    except Exception:  # noqa: BLE001 -- the key is issued and printed; only models are off
+        return False
+    prefix = key.removeprefix(settings.identity.api_key_prefix).partition(".")[0]
+    try:
+        async with session_scope() as session:
+            return await grant_se_key(
+                session,
+                services.gateway_route_lifecycle,
+                prefix=prefix,
+                user_id=user_id,
+                key=key,
+                expires_in_days=days,
+                byok_enabled=settings.cheaperinference_byok_enabled,
+            )
+    except Exception:  # noqa: BLE001 -- the key is issued and printed; only models are off
+        return False
+
+
 async def _run_users_api_key_issue(args: argparse.Namespace) -> int:
     # Only the OIDC provider is wrapped in `ApiKeyIdentity`; under dev_header
     # the API never reads api_keys, so a key issued there would never work.
@@ -5262,6 +5287,8 @@ async def _run_users_api_key_issue(args: argparse.Namespace) -> int:
         return 2
     # Printed once and never logged elsewhere -- this is the only copy.
     print(key)
+    if not await _grant_issued_key(args.user_id, key, args.expires_in_days):
+        print("warning: this key cannot call models", file=sys.stderr)
     return 0
 
 

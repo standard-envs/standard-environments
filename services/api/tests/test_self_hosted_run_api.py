@@ -377,7 +377,7 @@ async def test_submission_routes_a_self_hosted_alias_through_the_gateway(
         json={
             "provider": "openrouter",
             "kind": "api_key",
-            "label": "judge key",
+            "label": "judge_key",
             "secret": "sk-or-v1-judge-shaped-A9x_Kd3Qw8Ex2mQw8Ex2mQw8E",
         },
         headers=headers,
@@ -1658,7 +1658,7 @@ async def _self_hosted_grading_source(
         json={
             "provider": "openrouter",
             "kind": "api_key",
-            "label": "regrade key",
+            "label": "regrade_key",
             "secret": "sk-or-v1-regrade-shaped-A9x_Kd3Qw8Ex2mQw8Ex2mQw8E",
         },
         headers=headers,

@@ -75,6 +75,15 @@ class UserCredential(Base):
             unique=True,
             postgresql_where=sa.text("is_default IS TRUE AND revoked_at IS NULL"),
         ),
+        # The name is the address an SE key picks a saved key by, so it is one
+        # person's to use once at a time; two people can use the same name.
+        sa.Index(
+            "uq_user_credentials_live_label",
+            "user_id",
+            "label",
+            unique=True,
+            postgresql_where=sa.text("revoked_at IS NULL"),
+        ),
         sa.CheckConstraint("length(label) > 0", name="label_not_empty"),
         sa.CheckConstraint("length(secret_ref) > 0", name="secret_ref_not_empty"),
     )

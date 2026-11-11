@@ -335,7 +335,7 @@ async def claude_credential(session, users) -> UserCredential:
         user_id=CONTRIBUTOR.user_id,
         provider=CredentialProvider.ANTHROPIC,
         kind=CredentialKind.OAUTH_SUBSCRIPTION,
-        label="check-rung",
+        label="check_rung",
         secret_ref=f"test:check-{uuid4()}",
         fingerprint=uuid4().hex,
         hint="test credential",
@@ -446,7 +446,7 @@ async def test_explicit_judge_credential_is_the_only_binding_on_nop_and_oracle(
             json={
                 "provider": "anthropic",
                 "kind": "oauth_subscription",
-                "label": f"credential {index}",
+                "label": f"credential_{index}",
                 "secret": "sk-ant-oat01-" + str(index) + "A9x_Kd3" * 8,
             },
             headers=headers,

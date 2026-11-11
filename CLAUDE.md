@@ -16,6 +16,11 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
 10. Polling is forbidden in every layer, including timers, timed waits and hidden dependency behavior that repeatedly read unchanged state; a page, job, run or row waits for an event, and the only recurring state-recovery timer is one bounded batched reconcile per application deployment, shared across its jobs and rows.
 11. Failure-only backoff, lease and activity keepalives, one-shot deadlines and expiry, batching after an event, and resource sampling needed for safety are waits rather than polling when they do not repeatedly read unchanged application state; Zero's authorization timers remain only until a server-side invalidation hook passes revocation and expiry checks and durable demand plus shared recovery replaces lost lazy Analyze-board rebuild retries (`okf/architectures/live-events.md`).
 
+## UI
+
+1. Anything a person clicks looks like a button with visible button styling, never a text link or styled text; navigation keeps its `<a>` element (new tab, copy link) under that styling.
+2. Actions, status and notices each get their own color, so none of them blends into the text around it.
+
 ## Tests
 
 1. Before pushing, run only tests and checks for changed files and directly affected behavior; touching one API, worker or web file does not authorize its entire owning suite or the whole gate.

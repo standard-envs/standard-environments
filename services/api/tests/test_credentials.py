@@ -107,7 +107,7 @@ def _body(**overrides) -> dict:
     return {
         "provider": "anthropic",
         "kind": "oauth_subscription",
-        "label": "claude-code subscription",
+        "label": "claude_code_subscription",
         "secret": FAKE_ANTHROPIC_OAUTH,
     } | overrides
 
@@ -254,7 +254,7 @@ async def test_cheaperinference_registration_probes_before_storing(
             "ci-private-key-for-test",
         )
     ]
-    assert response.json()["label"] == "CheaperInference"
+    assert response.json()["label"] == "cheaperinference"
     assert "ci-private-key-for-test" not in response.text
 
 
@@ -284,7 +284,7 @@ async def test_a_deepseek_key_registers_under_provider_deepseek(
 
     assert response.status_code == 201, response.text
     assert response.json()["provider"] == "deepseek"
-    assert response.json()["label"] == "DeepSeek"
+    assert response.json()["label"] == "deepseek"
     assert seen == [
         (
             CredentialProvider.DEEPSEEK,
@@ -339,7 +339,7 @@ def test_an_imported_secret_loses_the_whitespace_a_paste_would(monkeypatch) -> N
     codex = credential_import.Discovered(
         provider=CredentialProvider.OPENAI,
         kind=CredentialKind.OAUTH_SUBSCRIPTION,
-        label="codex auth.json",
+        label="codex_auth_json",
         secret=blob,
         source="auth.json",
     )
@@ -614,7 +614,7 @@ async def test_a_huggingface_token_registers_replaces_and_revokes(
     )
     assert created.status_code == 201, created.text
     body = created.json()
-    assert body["label"] == "Hugging Face"
+    assert body["label"] == "hugging_face"
     assert body["usable"] is True and body["unusable_reason"] is None
     assert FAKE_HF_TOKEN not in created.text
 
@@ -710,7 +710,7 @@ async def test_cheaperinference_failed_validation_never_stores_material(
         json=_body(
             provider="cheaperinference",
             kind="api_key",
-            label="CI",
+            label="ci",
             secret=raw_key,
         ),
         headers=as_user(users["contributor"]),
@@ -750,7 +750,7 @@ async def test_cheaperinference_validation_outage_is_retryable_and_stores_nothin
         json=_body(
             provider="cheaperinference",
             kind="api_key",
-            label="CI",
+            label="ci",
             secret=raw_key,
         ),
         headers=as_user(users["contributor"]),
@@ -777,7 +777,7 @@ async def test_cheaperinference_duplicate_is_refused_before_provider_validation(
         user_id=users["contributor"],
         provider=CredentialProvider.CHEAPERINFERENCE,
         kind=CredentialKind.API_KEY,
-        label="existing CI",
+        label="existing_ci",
         secret=secret,
         salt=api_app.state.services.settings.secrets.fingerprint_salt,
     )
@@ -901,7 +901,7 @@ async def test_a_user_can_designate_and_replace_one_default_per_provider_path(
     )
     same_path = await client.post(
         "/settings/credentials",
-        json=_body(label="same path", secret=FAKE_ANTHROPIC_OAUTH + "-second"),
+        json=_body(label="same_path", secret=FAKE_ANTHROPIC_OAUTH + "-second"),
         headers=headers,
     )
 
@@ -936,11 +936,11 @@ async def test_a_subscription_credential_carries_the_registry_concurrency_defaul
     """442: a subscription judge prefills the launcher's cap from its own row."""
     headers = as_user(users["contributor"])
     subscription = await client.post(
-        "/settings/credentials", json=_body(label="judge sub"), headers=headers
+        "/settings/credentials", json=_body(label="judge_sub"), headers=headers
     )
     api_key = await client.post(
         "/settings/credentials",
-        json=_body(label="judge key", secret=FAKE_ANTHROPIC_KEY, kind="api_key"),
+        json=_body(label="judge_key", secret=FAKE_ANTHROPIC_KEY, kind="api_key"),
         headers=headers,
     )
     assert subscription.status_code == 201, subscription.text
@@ -1042,7 +1042,7 @@ async def test_a_cloud_platform_scoped_google_token_is_accepted_for_antigravity(
         json=_body(
             provider="antigravity",
             kind="oauth_subscription",
-            label="gemini-style token",
+            label="gemini_style_token",
             secret=gemini_style_token,
         ),
         headers=as_user(users["contributor"]),
@@ -1098,7 +1098,7 @@ async def test_a_kind_the_provider_has_no_path_for_is_refused(
         json=_body(
             provider="antigravity",
             kind="api_key",
-            label="wrong kind",
+            label="wrong_kind",
             secret="sk-not-a-real-antigravity-key-000",
         ),
         headers=as_user(users["contributor"]),
@@ -1125,7 +1125,7 @@ async def test_an_unresearched_pair_is_still_stored_not_refused(
         json=_body(
             provider="google",
             kind="oauth_subscription",
-            label="gemini oauth",
+            label="gemini_oauth",
             secret="AIza" + "b7Kq2mZ" * 5,
         ),
         headers=as_user(users["contributor"]),
@@ -1161,7 +1161,7 @@ async def test_an_antigravity_token_registers(
         json=_body(
             provider="antigravity",
             kind="oauth_subscription",
-            label="antigravity subscription",
+            label="antigravity_subscription",
             secret=token,
         ),
         headers=as_user(users["contributor"]),
@@ -1194,7 +1194,7 @@ async def test_the_same_credential_twice_is_a_conflict(
     assert first.status_code == 201
 
     second = await client.post(
-        "/settings/credentials", json=_body(label="a second name"), headers=headers
+        "/settings/credentials", json=_body(label="a_second_name"), headers=headers
     )
 
     assert second.status_code == 409
@@ -1227,7 +1227,10 @@ async def test_registration_has_no_per_user_limit(
     for index in range(25):
         response = await client.post(
             "/settings/credentials",
-            json=_body(secret=f"sk-ant-oat01-many-{index}-A9x_Kd3Qw8Ex2m"),
+            json=_body(
+                label=f"many_{index}",
+                secret=f"sk-ant-oat01-many-{index}-A9x_Kd3Qw8Ex2m",
+            ),
             headers=headers,
         )
         assert response.status_code == 201, response.text
@@ -1288,7 +1291,7 @@ async def test_an_unnamed_credential_takes_the_providers_display_name(
     )
 
     assert created.status_code == 201, created.text
-    assert created.json()["label"] == "Anthropic"
+    assert created.json()["label"] == "anthropic"
 
 
 async def test_rename_changes_the_label_and_nothing_else(
@@ -1307,13 +1310,13 @@ async def test_rename_changes_the_label_and_nothing_else(
 
     renamed = await client.patch(
         f"/settings/credentials/{before['credential_id']}",
-        json={"label": "personal Claude subscription"},
+        json={"label": "personal_claude_subscription"},
         headers=headers,
     )
 
     assert renamed.status_code == 200, renamed.text
     after = renamed.json()
-    assert after["label"] == "personal Claude subscription"
+    assert after["label"] == "personal_claude_subscription"
     for field in ("credential_id", "provider", "kind", "fingerprint", "hint", "health"):
         assert after[field] == before[field]
     assert FAKE_ANTHROPIC_OAUTH not in renamed.text
@@ -1322,7 +1325,7 @@ async def test_rename_changes_the_label_and_nothing_else(
     fetched = await client.get(
         f"/settings/credentials/{before['credential_id']}", headers=headers
     )
-    assert fetched.json()["label"] == "personal Claude subscription"
+    assert fetched.json()["label"] == "personal_claude_subscription"
 
 
 async def test_admin_cannot_rename_another_users_credential(
@@ -1341,7 +1344,7 @@ async def test_admin_cannot_rename_another_users_credential(
 
     renamed = await client.patch(
         f"/settings/credentials/{credential_id}",
-        json={"label": "mine now"},
+        json={"label": "mine_now"},
         headers=as_user(users["admin"]),
     )
 
@@ -1369,6 +1372,75 @@ async def test_rename_refuses_an_empty_label(
     )
 
     assert renamed.status_code == 422, renamed.text
+
+
+async def test_two_renames_to_one_name_answer_a_conflict_not_a_500(
+    engine, tmp_path
+) -> None:
+    """The second rename waits for the first, then is refused by name, not the index."""
+    from ge_api.services.credentials import CredentialConflict, rename_credential
+
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    user_id = f"rename-race-{uuid4()}"
+    store = LocalFileSecretStore(tmp_path / "rename-race")
+    async with factory() as setup:
+        setup.add(User(user_id=user_id, role=Role.CONTRIBUTOR))
+        await setup.commit()
+    try:
+        ids = []
+        for secret in (FAKE_ANTHROPIC_KEY, FAKE_OPENROUTER_KEY):
+            async with factory() as session:
+                credential = await register_credential(
+                    session,
+                    store,
+                    user_id=user_id,
+                    provider=(
+                        CredentialProvider.ANTHROPIC
+                        if secret == FAKE_ANTHROPIC_KEY
+                        else CredentialProvider.OPENROUTER
+                    ),
+                    kind=CredentialKind.API_KEY,
+                    secret=secret,
+                    salt=SALT,
+                )
+                await session.commit()
+                ids.append(credential.credential_id)
+
+        waiting = asyncio.Event()
+
+        def _mark(_connection, _cursor, statement: str, *_rest) -> None:
+            """Note the second rename's first statement that can wait on the first."""
+            if "pg_advisory_xact_lock" in statement or statement.startswith(
+                "UPDATE user_credentials"
+            ):
+                waiting.set()
+
+        async def second_rename() -> None:
+            """Rename the other key to the same name in its own session."""
+            async with factory() as second:
+                connection = await second.connection()
+                sa.event.listen(
+                    connection.sync_connection, "before_cursor_execute", _mark
+                )
+                await rename_credential(
+                    second, credential_id=ids[1], user_id=user_id, label="shared"
+                )
+                await second.commit()
+
+        async with factory() as first:
+            await rename_credential(
+                first, credential_id=ids[0], user_id=user_id, label="shared"
+            )
+            renaming = asyncio.create_task(second_rename())
+            await asyncio.wait_for(waiting.wait(), timeout=5)
+            await asyncio.sleep(0.1)
+            assert not renaming.done()
+            await first.commit()
+        with pytest.raises(CredentialConflict):
+            await renaming
+    finally:
+        async with engine.begin() as connection:
+            await connection.execute(sa.delete(User).where(User.user_id == user_id))
 
 
 async def test_the_list_is_scoped_to_the_caller(
@@ -1407,7 +1479,7 @@ async def test_revoked_credential_still_joins(
         user_id=users["contributor"],
         provider=CredentialProvider.ANTHROPIC,
         kind=CredentialKind.OAUTH_SUBSCRIPTION,
-        label="claude-code subscription",
+        label="claude_code_subscription",
         secret=FAKE_ANTHROPIC_OAUTH,
         salt=SALT,
     )
@@ -1470,7 +1542,7 @@ async def test_revocation_destroys_the_material(
         user_id=users["contributor"],
         provider=CredentialProvider.ANTHROPIC,
         kind=CredentialKind.API_KEY,
-        label="personal key",
+        label="personal_key",
         secret=FAKE_ANTHROPIC_KEY,
         salt=SALT,
     )
@@ -1496,7 +1568,7 @@ async def test_revoking_cheaperinference_requests_active_route_cancellation(
         user_id=users["contributor"],
         provider=CredentialProvider.CHEAPERINFERENCE,
         kind=CredentialKind.API_KEY,
-        label="active CI",
+        label="active_ci",
         secret="ci-active-private-key-A9x_Kd3Qw8Ex2m",
         salt="ci-active-revocation",
     )
@@ -1973,7 +2045,7 @@ async def test_cheaperinference_route_requires_a_complete_price_snapshot(
         user_id=users["contributor"],
         provider=CredentialProvider.CHEAPERINFERENCE,
         kind=CredentialKind.API_KEY,
-        label="priced CI",
+        label="priced_ci",
         secret="ci-priced-private-key-A9x_Kd3Qw8Ex2m",
         salt="ci-complete-price",
     )
@@ -2030,7 +2102,7 @@ async def test_resolving_for_a_run_produces_harbors_env(
         user_id=users["contributor"],
         provider=CredentialProvider.ANTHROPIC,
         kind=CredentialKind.OAUTH_SUBSCRIPTION,
-        label="claude-code subscription",
+        label="claude_code_subscription",
         secret=FAKE_ANTHROPIC_OAUTH,
         salt=SALT,
     )
@@ -2064,7 +2136,7 @@ async def test_a_codex_blob_resolves_to_the_apex_verifier_contract(
         user_id=users["contributor"],
         provider=CredentialProvider.OPENAI,
         kind=CredentialKind.OAUTH_SUBSCRIPTION,
-        label="codex auth.json",
+        label="codex_auth_json",
         secret=FAKE_CODEX_AUTH_JSON,
         salt=SALT,
     )
@@ -2097,7 +2169,7 @@ async def test_an_expired_credential_fails_the_run_by_name(
         user_id=users["contributor"],
         provider=CredentialProvider.ANTHROPIC,
         kind=CredentialKind.OAUTH_SUBSCRIPTION,
-        label="expired subscription",
+        label="expired_subscription",
         secret=FAKE_ANTHROPIC_OAUTH,
         salt=SALT,
         expires_at=datetime.now(UTC) - timedelta(hours=1),
@@ -2150,7 +2222,7 @@ async def test_resolving_someone_elses_credential_is_forbidden(
         user_id=users["contributor"],
         provider=CredentialProvider.ANTHROPIC,
         kind=CredentialKind.API_KEY,
-        label="personal key",
+        label="personal_key",
         secret=FAKE_ANTHROPIC_KEY,
         salt=SALT,
     )
@@ -2611,7 +2683,7 @@ async def test_a_validation_error_does_not_echo_the_secret(
         # `kind` omitted on purpose.
         json={
             "provider": "anthropic",
-            "label": "a key",
+            "label": "a_key",
             "secret": FAKE_ANTHROPIC_KEY,
         },
         headers=as_user(users["contributor"]),
@@ -2819,12 +2891,12 @@ async def test_a_compute_credential_can_be_made_the_default_of_its_path(
 ) -> None:
     """The vault offers Make default on every usable row, a machine token included."""
     headers = as_user(users["contributor"])
-    await _store_compute_token(client, headers, monkeypatch, label="first token")
+    await _store_compute_token(client, headers, monkeypatch, label="first_token")
     second = await _store_compute_token(
         client,
         headers,
         monkeypatch,
-        label="second token",
+        label="second_token",
         secret=FAKE_HF_TOKEN + "Second",
     )
 
@@ -3724,7 +3796,7 @@ async def test_a_same_provider_judge_does_not_make_the_agent_ambiguous(
         "/settings/credentials",
         json=_body(
             provider="openai",
-            label="second codex",
+            label="second_codex",
             secret=FAKE_CODEX_AUTH_JSON.replace("chatgpt", "chatgpt2"),
         ),
         headers=headers,
@@ -4113,7 +4185,7 @@ async def test_agent_credential_ambiguity_does_not_block_the_spendless_gate(
     first = await client.post("/settings/credentials", json=_body(), headers=headers)
     second = await client.post(
         "/settings/credentials",
-        json=_body(label="second claude subscription", secret=FAKE_ANTHROPIC_KEY),
+        json=_body(label="second_claude_subscription", secret=FAKE_ANTHROPIC_KEY),
         headers=headers,
     )
     assert second.status_code in (200, 201), second.text
@@ -4163,7 +4235,7 @@ async def test_openrouter_key_round_trips_as_distinct_provider(
         json=_body(
             provider="openrouter",
             kind="api_key",
-            label="OpenRouter key",
+            label="openrouter_key",
             secret=FAKE_OPENROUTER_KEY,
         ),
         headers=headers,
@@ -4194,7 +4266,7 @@ async def test_openrouter_materializes_through_secret_store_with_api_key_parity(
         json=_body(
             provider="openrouter",
             kind="api_key",
-            label="OpenRouter key",
+            label="openrouter_key",
             secret=FAKE_OPENROUTER_KEY,
         ),
         headers=headers,
@@ -4234,7 +4306,7 @@ async def test_openrouter_oauth_registration_is_refused_without_persistence(
         json=_body(
             provider="openrouter",
             kind="oauth_subscription",
-            label="not supported",
+            label="not_supported",
             secret=FAKE_OPENROUTER_KEY,
         ),
         headers=as_user(users["contributor"]),
@@ -4332,7 +4404,7 @@ async def test_reresolve_for_retry_refuses_an_ambiguous_substitution(
         kind=CredentialKind.API_KEY,
         secret="sk-ant-api03-" + "Nb4Rt9k" * 8,
         salt="retry-ambiguous-a",
-        label="candidate a",
+        label="candidate_a",
     )
     await register_credential(
         session,
@@ -4342,7 +4414,7 @@ async def test_reresolve_for_retry_refuses_an_ambiguous_substitution(
         kind=CredentialKind.API_KEY,
         secret="sk-ant-api03-" + "Vc6Ty1j" * 8,
         salt="retry-ambiguous-b",
-        label="candidate b",
+        label="candidate_b",
     )
 
     with pytest.raises(
@@ -4389,7 +4461,7 @@ async def test_reresolve_for_retry_refuses_the_sole_or_default_candidate(
         kind=CredentialKind.API_KEY,
         secret="sk-ant-api03-" + "Nb4Rt9k" * 8,
         salt="retry-sole-a",
-        label="sole candidate",
+        label="sole_candidate",
     )
 
     with pytest.raises(
@@ -4409,7 +4481,7 @@ async def test_reresolve_for_retry_refuses_the_sole_or_default_candidate(
         kind=CredentialKind.API_KEY,
         secret="sk-ant-api03-" + "Vc6Ty1j" * 8,
         salt="retry-sole-b",
-        label="designated default",
+        label="designated_default",
     )
     await set_default_credential(
         session, credential_id=default.credential_id, user_id=users["contributor"]
@@ -4494,7 +4566,7 @@ async def _codex_credential(session, store, *, user_id: str, exp: int):
         kind=CredentialKind.OAUTH_SUBSCRIPTION,
         secret=blob,
         salt="codex-refresh-test",
-        label="Main Sub",
+        label=f"main_sub_{exp}",
         expires_at=jwt_expiry(_codex_jwt(exp)),
     )
 
@@ -4513,7 +4585,7 @@ async def test_a_saved_sign_in_records_its_token_expiry_without_one_given(
         kind=CredentialKind.OAUTH_SUBSCRIPTION,
         secret=_codex_auth_json(exp=exp),
         salt="codex-refresh-test",
-        label="OAI Main",
+        label="oai_main",
     )
     assert credential.expires_at == datetime.fromtimestamp(exp, UTC)
 
@@ -4790,7 +4862,7 @@ async def test_preflight_probe_marks_a_provider_rejected_token_revoked(
         kind=CredentialKind.OAUTH_SUBSCRIPTION,
         secret="sk-ant-oat01-" + "r" * 40,
         salt="anthropic-revoked",
-        label="main sub",
+        label="main_sub",
     )
     assert credential.revoked_at is None
 
@@ -4872,7 +4944,7 @@ async def test_the_sweep_reads_a_missing_expiry_from_the_stored_token_first(
         kind=CredentialKind.OAUTH_SUBSCRIPTION,
         secret=_codex_auth_json(exp=far),
         salt="codex-no-expiry",
-        label="Main Sub",
+        label="main_sub",
     )
     # A row saved before registration read the expiry (2026-10-23) has none.
     credential.expires_at = None
@@ -5010,7 +5082,7 @@ async def test_the_sweep_rotates_a_token_whose_expiry_cannot_be_decoded(
         kind=CredentialKind.OAUTH_SUBSCRIPTION,
         secret=opaque,
         salt="codex-opaque",
-        label="Opaque Sub",
+        label="opaque_sub",
     )
     assert credential.expires_at is None
     far = int(datetime.now(UTC).timestamp()) + 10 * 86_400
@@ -5078,7 +5150,7 @@ async def test_a_probe_rejection_outlives_the_request_rollback(
                 kind=CredentialKind.OAUTH_SUBSCRIPTION,
                 secret="sk-ant-oat01-" + "q" * 40,
                 salt="anthropic-rollback",
-                label="main sub",
+                label="main_sub",
             )
             await setup.commit()
             credential_id = credential.credential_id
@@ -5524,7 +5596,7 @@ async def test_replacing_a_secret_keeps_the_rows_identity(
         set_default_credential,
     )
 
-    credential = await _anthropic_key(session, secret_store, users, label="work key")
+    credential = await _anthropic_key(session, secret_store, users, label="work_key")
     await set_default_credential(
         session, credential_id=credential.credential_id, user_id=users["contributor"]
     )
@@ -5644,13 +5716,13 @@ async def test_replacing_with_another_live_credentials_secret_is_a_conflict(
         replace_credential_secret,
     )
 
-    edited = await _anthropic_key(session, secret_store, users, label="A")
+    edited = await _anthropic_key(session, secret_store, users, label="a")
     await _anthropic_key(
-        session, secret_store, users, secret=FAKE_ANTHROPIC_KEY_2, label="B"
+        session, secret_store, users, secret=FAKE_ANTHROPIC_KEY_2, label="b"
     )
     before = edited.secret_ref
 
-    with pytest.raises(CredentialConflict, match="'B'"):
+    with pytest.raises(CredentialConflict, match="'b'"):
         await replace_credential_secret(
             session,
             secret_store,
@@ -5881,7 +5953,7 @@ async def _cheaperinference(client, headers, secret: str) -> dict:
     created = await client.post(
         "/settings/credentials",
         json=_body(
-            provider="cheaperinference", kind="api_key", label="CI", secret=secret
+            provider="cheaperinference", kind="api_key", label="ci", secret=secret
         ),
         headers=headers,
     )
@@ -5900,13 +5972,13 @@ async def test_patch_replaces_the_label_and_secret_in_one_request(
 
     edited = await client.patch(
         f"/settings/credentials/{before['credential_id']}",
-        json={"label": "rotated subscription", "secret": new_secret},
+        json={"label": "rotated_subscription", "secret": new_secret},
         headers=headers,
     )
 
     assert edited.status_code == 200, edited.text
     after = edited.json()
-    assert after["label"] == "rotated subscription"
+    assert after["label"] == "rotated_subscription"
     assert after["credential_id"] == before["credential_id"]
     assert after["fingerprint"] != before["fingerprint"]
     assert after["hint"] != before["hint"]
@@ -6031,7 +6103,7 @@ async def test_patch_refuses_a_gateway_secret_while_byok_is_disabled(
         )
         renamed = await client.patch(
             f"/settings/credentials/{before['credential_id']}",
-            json={"label": "still nameable"},
+            json={"label": "still_nameable"},
             headers=headers,
         )
     finally:
@@ -6065,14 +6137,14 @@ async def test_patch_resubmitting_the_stored_secret_skips_replacement_checks(
     try:
         resubmitted = await client.patch(
             f"/settings/credentials/{before['credential_id']}",
-            json={"secret": secret, "label": "renamed alongside"},
+            json={"secret": secret, "label": "renamed_alongside"},
             headers=headers,
         )
     finally:
         api_app.state.services = enabled
 
     assert resubmitted.status_code == 200, resubmitted.text
-    assert resubmitted.json()["label"] == "renamed alongside"
+    assert resubmitted.json()["label"] == "renamed_alongside"
     assert resubmitted.json()["fingerprint"] == before["fingerprint"]
     assert seen == [secret]
 
@@ -6110,13 +6182,13 @@ async def test_patch_refuses_another_live_credentials_secret(
     headers = as_user(users["contributor"])
     edited = (
         await client.post(
-            "/settings/credentials", json=_body(label="A"), headers=headers
+            "/settings/credentials", json=_body(label="a"), headers=headers
         )
     ).json()
     other_secret = "sk-ant-oat01-" + "Mw2pZq7" * 8
     await client.post(
         "/settings/credentials",
-        json=_body(label="B", secret=other_secret),
+        json=_body(label="b", secret=other_secret),
         headers=headers,
     )
 
@@ -6127,7 +6199,7 @@ async def test_patch_refuses_another_live_credentials_secret(
     )
 
     assert refused.status_code == 409, refused.text
-    assert "'B'" in refused.json()["detail"]
+    assert "'b'" in refused.json()["detail"]
 
 
 async def test_patch_scopes_a_secret_replace_to_the_owner(
@@ -6286,7 +6358,7 @@ async def test_revoking_a_sign_in_drops_its_model_lists_only(
         kind=CredentialKind.OAUTH_SUBSCRIPTION,
         secret=_codex_auth_json(exp=now + 86_400, refresh_token="rt-other"),
         salt="codex-refresh-test-other",
-        label="Second Sub",
+        label="second_sub",
     )
     await _listed(session, user_id=user_id, credential_id=gone.credential_id)
     await _listed(session, user_id=user_id, credential_id=kept.credential_id)
@@ -6502,7 +6574,7 @@ async def _grok_credential(
         kind=CredentialKind.OAUTH_SUBSCRIPTION,
         secret=_grok_session(refresh_token=refresh_token),
         salt="grok-refresh-test",
-        label="Grok",
+        label="grok",
         expires_at=expires_at,
     )
 
@@ -6835,7 +6907,7 @@ async def test_the_sweep_keeps_a_live_plugin_runs_gateway_key(
         user_id=users["contributor"],
         provider=CredentialProvider.ANTHROPIC,
         kind=CredentialKind.API_KEY,
-        label="plugin key",
+        label="plugin_key",
         secret=FAKE_ANTHROPIC_KEY,
         salt=SALT,
     )

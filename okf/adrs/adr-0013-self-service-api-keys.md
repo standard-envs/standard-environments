@@ -108,6 +108,11 @@ available for CLI identity lookup. This applies to existing keys as well as new 
    total counts in front of it. The count lives in the API process, so it is service-wide only
    while the API runs as one process.
 
+7. **The same key calls models (2026-11-09).** A key made after this date also reaches every API
+   key its owner saved, through the gateway (`okf/architectures/platform-gateway.md`). The text
+   exists only at creation, so a key made earlier must be made again to reach models. The operator
+   CLI sets its keys up the same way.
+
 ## Alternatives considered
 
 - **Fresh sign-in before issuance** (step-up: send the user back through WorkOS and accept the

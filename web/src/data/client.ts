@@ -516,6 +516,7 @@ export const credentialWireSchema = z
     is_default: z.boolean(),
     unusable_reason: z.string().min(1).nullable(),
     default_max_concurrency: z.number().int().positive().nullable().optional(),
+    gateway_env: z.record(z.string(), z.string()).nullable().optional(),
     created_at: z.string().datetime({ offset: true }),
     last_used_at: z.string().datetime({ offset: true }).nullable(),
     expires_at: z.string().datetime({ offset: true }).nullable(),
@@ -1695,6 +1696,7 @@ export function credentialFromWire(
     ...(wire.default_max_concurrency
       ? { defaultMaxConcurrency: wire.default_max_concurrency }
       : {}),
+    ...(wire.gateway_env ? { gatewayEnv: wire.gateway_env } : {}),
     createdAt: wire.created_at,
     ...(wire.last_used_at ? { lastUsedAt: wire.last_used_at } : {}),
     ...(wire.expires_at ? { expiresAt: wire.expires_at } : {}),

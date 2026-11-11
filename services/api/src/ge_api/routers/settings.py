@@ -131,6 +131,7 @@ from ge_api.services.plugin_runs import (
     save_settings,
 )
 from ge_api.services.profile import read_profile, save_profile
+from ge_api.services.se_key_access import grant_se_key
 from ge_api.services.user_cli_models import request_relisting
 from ge_core.adapters.factory import Services
 from ge_core.gcp_batch.objects import NamedObjectMissing
@@ -150,6 +151,7 @@ from ge_core.models.model_providers import (
     DeliveryMode,
     gateway_only_credential_providers,
 )
+from ge_core.models.saved_key_routes import saved_key_route
 from ge_core.models.task_secrets import TASK_SECRET_DELIVERY, TASK_SECRETS
 from ge_core.pinned_clis import pinned_cli
 
@@ -379,7 +381,43 @@ def _usability(credential: UserCredential) -> tuple[CredentialHealth, str | None
     return health, unusable_reason(credential, health)
 
 
-def _read(credential: UserCredential) -> UserCredentialRead:
+#: Stands for the SE key in a saved key's lines; its text is never kept.
+SE_KEY_PLACEHOLDER = "<your SE key>"
+
+
+def _gateway_base_url(services: Services) -> str | None:
+    """The gateway address Settings shows, or None when SE keys reach no model."""
+    if (
+        services.gateway_route_lifecycle is None
+        or not services.settings.cheaperinference_byok_enabled
+    ):
+        return None
+    meter = services.settings.meter
+    return meter.litellm_public_base_url or meter.litellm_runtime_base_url
+
+
+def _gateway_env(
+    credential: UserCredential, base_url: str | None
+) -> dict[str, str] | None:
+    """This saved key's gateway variables, for an API key a run could use (live and
+    unexpired) that the gateway can serve."""
+    if (
+        base_url is None
+        or credential_health(credential) not in RUNNABLE_HEALTH
+        or credential.kind is not CredentialKind.API_KEY
+    ):
+        return None
+    route = saved_key_route(credential.credential_id, credential.provider)
+    if route is None:
+        return None
+    return route.client_env(
+        base_url=base_url, name=credential.label, key=SE_KEY_PLACEHOLDER
+    )
+
+
+def _read(
+    credential: UserCredential, *, gateway_base_url: str | None = None
+) -> UserCredentialRead:
     health, reason = _usability(credential)
     return UserCredentialRead(
         credential_id=credential.credential_id,
@@ -402,6 +440,7 @@ def _read(credential: UserCredential) -> UserCredentialRead:
             if credential.kind is CredentialKind.OAUTH_SUBSCRIPTION
             else None
         ),
+        gateway_env=_gateway_env(credential, gateway_base_url),
     )
 
 
@@ -492,6 +531,7 @@ def _material_refusals() -> Iterator[None]:
 async def list_user_credentials(
     principal: CurrentUser,
     session: DbSession,
+    services: CoreServices,
     include_revoked: bool = Query(
         False,
         description=(
@@ -511,7 +551,8 @@ async def list_user_credentials(
     credentials = await list_credentials(
         session, user_id=principal.user_id, include_revoked=include_revoked
     )
-    return [_read(credential) for credential in credentials]
+    base_url = _gateway_base_url(services)
+    return [_read(credential, gateway_base_url=base_url) for credential in credentials]
 
 
 @router.post(
@@ -803,12 +844,13 @@ async def update_user_credential(
                     salt=salt,
                 )
     if body.label is not None:
-        credential = await rename_credential(
-            session,
-            credential_id=credential_id,
-            user_id=principal.user_id,
-            label=body.label,
-        )
+        with _material_refusals():
+            credential = await rename_credential(
+                session,
+                credential_id=credential_id,
+                user_id=principal.user_id,
+                label=body.label,
+            )
     # As the endpoint edit does: commit, then destroy the blob nothing points at.
     await session.commit()
     if replaced is not None:
@@ -955,10 +997,24 @@ async def create_api_key(
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)
         ) from exc
+    created = _key_read(row, services.settings.identity.api_key_prefix)
+    prefix = row.prefix
     # Commit before the secret is sent; the request's own commit runs after it.
     await session.commit()
     return ApiKeyCreated(
-        key=key, api_key=_key_read(row, services.settings.identity.api_key_prefix)
+        key=key,
+        api_key=created,
+        reaches_models=await grant_se_key(
+            session,
+            services.gateway_route_lifecycle,
+            prefix=prefix,
+            user_id=principal.user_id,
+            key=key,
+            expires_in_days=body.expires_in_days,
+            byok_enabled=services.settings.cheaperinference_byok_enabled,
+        ),
+        # Only where a key can reach models; the page reads a URL with none as failed.
+        gateway_base_url=_gateway_base_url(services),
     )
 
 

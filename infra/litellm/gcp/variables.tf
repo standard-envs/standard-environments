@@ -91,6 +91,12 @@ variable "cheaperinference_api_key" {
   sensitive = true
 }
 
+# The API's public origin, `/api` included, that LiteLLM's hook asks for saved keys.
+variable "api_base_url" {
+  type    = string
+  default = null
+}
+
 # One: LiteLLM takes about 60 s to start (measured 2026-11-10) and the worker's control
 # calls allow 10 s, so the gateway stays warm.
 variable "min_instances" {

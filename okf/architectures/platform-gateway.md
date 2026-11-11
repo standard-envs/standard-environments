@@ -247,7 +247,8 @@ Agent and judge processes call only the public runtime facade; the API and worke
 call the IAM-only management service.
 
 The runtime facade scales to zero when idle (`runtime_min_instances`, 2026-11-10). When the
-worker resolves a job's lane address (`_runtime_on_lane`) it starts one `/healthz` request to
+worker resolves a job's lane address (`_runtime_on_lane`) it starts one request for `/`
+(not `/healthz`, which Cloud Run's front answers itself on a run.app address) to
 the facade (`wake_gateway_at_launch`), so the facade is up while the VM boots; a wake-up that
 fails is logged and never fails the launch. The management service keeps one instance:
 LiteLLM takes about 60 s to start and the worker's control calls allow 10 s.
@@ -905,9 +906,84 @@ Whether a model caches, and whether marking helps, is measured with the
 refuses any call naming a credential that holds no key, because LiteLLM falls back to the
 gateway's own provider key when a named credential is missing.
 
-The one-key-per-saved-key feature from #1650 was removed on 2026-11-09 because it did not do
-what was asked. `gateway.standardenvs.com`, this guard and the `gateway_keys` and
-`gateway_key_credentials` tables stay for its replacement, one SE key that reaches every saved key.
+## One SE key reaches every saved API key (2026-11-10)
+
+An SE key (Settings > API keys, `ge-sk-<prefix>.<secret>`) calls models on every API key its owner
+saved, from any machine. The URL picks the saved key by name, and may also name the model and the
+reasoning level, `/k/<name>[/<model>][/<level>]/<route>`:
+
+```
+export ANTHROPIC_BASE_URL=https://gateway.standardenvs.com/k/anthro_4_2
+export ANTHROPIC_AUTH_TOKEN=<SE key>
+```
+
+Anthropic-style lines use `ANTHROPIC_AUTH_TOKEN`, not `ANTHROPIC_API_KEY`: a signed-in Claude Code sent
+only its own sign-in token with the latter and the SE key with the former (live check 2026-11-10).
+The one row is `saved_key_routes.PERSONAL_KEY_ENV`; a job's runtime env keeps `ANTHROPIC_API_KEY`.
+
+This replaced #1650's one key per saved key. Sign-ins can't be used this way.
+`GE_METER__LITELLM_PUBLIC_BASE_URL` is the address Settings shows; unset, it shows the runtime address.
+
+**Front door** (`services/gateway-runtime`). A path `/k/...` needs a key starting `ge-sk-`, or it
+answers 401. It strips the known route suffix (`/v1/messages`, `/v1/chat/completions`,
+`/v1/responses`, ...), reads the name, a trailing level from `URL_REASONING_LEVELS`, and the model in
+between (it may hold slashes), and sends them as `x-ge-saved-key`, `x-ge-model` and `x-ge-reasoning`
+with the internal LiteLLM key `sk-ge-se-<hash>` derived from the SE key. The body and the response
+pass unchanged. It holds no database and no secrets.
+
+**LiteLLM.** An SE key's LiteLLM key is minted when the SE key is made (`mint_se_key`), allowed every
+model, alias `ge-se-<prefix>`, metadata `{ge_user_id, ge_se_key}`. Its `se_key_access` row commits
+before the mint, and a stop revokes by that alias (`revoke_se_key`), so a key LiteLLM made but never
+answered for is still revoked with the SE key; the creation then says it does not reach models. For a call on such a key,
+`ServingProviderStamp.async_pre_call_hook` names the credential `ge-sk-cred-<sha256(user/name)[:32]>`
+and reads that one row from LiteLLM's own database on every call, so an edit or revoke counts on the
+next call on every instance (p50 1.01 ms on local Postgres, 2026-11-10). It sets the call's
+`api_key`, `api_base` and model `ge-sk-<litellm provider>/<model>`, served by a keyless catch-all in
+`infra/litellm/config.yaml` that drops what the provider's row refuses (a test pins each one to its
+row). A level from the URL is sent as one `reasoning_effort`, which LiteLLM's model map turns into each
+provider's own field, after the body's own thinking and effort fields are cleared; a model missing from
+LiteLLM's map loses the level (`drop_params`). A call that names no saved key, or one its owner does not
+have, is 403; a call naming no model is 400. A retired credential is blanked to `ge-revoked` and never
+deleted, since a missing one makes LiteLLM fall back to the gateway's own provider key.
+
+**First use** (`hold_on_first_use`). When the row is missing or blank, the hook asks the API once,
+`POST {GE_GATEWAY_API_URL}/internal/gateway/saved-keys` with `x-ge-gateway-token`, through the web
+relay `/api/internal/gateway/saved-keys` (the API listens only on the VM). The API checks the token
+(`GE_METER__GATEWAY_HOOK_TOKEN`; unset or wrong is 401), refuses while own-key routing is off (503),
+answers 404 unless the owner can sign in and has a saved API key by that name that a run could use
+(`credential_health` in `RUNNABLE_HEALTH`, so a revoked or expired key is refused, and Settings shows
+it no gateway lines), and otherwise
+does what a task's first use does: records the key in `gateway_key_credentials`, reads it from the
+vault, writes the named credential, and reads the key again in case it moved meanwhile. A key never
+called never leaves the vault.
+
+**Edits and stops** (`services/api/src/ge_api/services/se_key_access.py`). Triggers append a
+`gateway_sync_asks` row in the writing commit: a saved API key's secret, fingerprint, name or revoke
+(`saved_key`); an SE key's revoke, its owner's deactivation or identity deletion, or its
+`se_key_access` row being deleted (`se_key`, carrying the prefix and gateway so a cascade can still stop it). The
+worker's `run_gateway_sync` wakes on `queue:gateway-sync`, settles each subject once and deletes the
+asks it read; a failure keeps them and backs off from 1 s to 30 s. A saved key with no
+`gateway_key_credentials` row on this gateway needs nothing. Otherwise the settle writes its current
+state (a rename blanks the old name and commits the new one before the value lands under it, so a
+rename that fails halfway is finished by the next, and a settle overtaken by another blanks the name
+it wrote; a revoke blanks it), then reads it again and writes again while it moved, up to three
+times, with no lock: a later edit has its own ask. A write that fails, and the last write of a settle
+that ran out of rounds, is left blank, since either may land after a newer settle that nothing
+repeats; the next call then asks the API again. A lock was tried and dropped, as its waiters held
+pool connections the holder needed.
+With own-key routing off only revokes reach the gateway. An SE key is revoked on LiteLLM only once
+the key no longer works; a revoke that lands while the key is being made may be settled before the
+key exists, so the grant's own re-check reopens the row and writes the ask; a key deleted meanwhile
+took its row with it, so the re-check writes the ask alone.
+
+**Rules this sets for users.** A saved key's name is lowercase letters, digits and underscores, unique
+among one person's live rows; two people can use the same name, and a revoked key's name can be used
+again. Existing names were renamed once by `20261109_one_se_key.py`. A blank name takes the provider's,
+numbered when taken. A call through an SE key must name one of its owner's saved keys (403 otherwise).
+A model or level named in the URL replaces the one in the body. Editing or revoking a saved key, or
+revoking an SE key, takes effect on the next call once the worker has settled it. An SE key made before
+this shipped must be made again to reach models. An SE key has no scope limits, so it acts as its owner
+across the API.
 
 ## Compute usage metering (2026-10-18)
 
