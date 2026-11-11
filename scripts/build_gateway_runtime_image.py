@@ -15,14 +15,8 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = REPO_ROOT / "services" / "gateway-runtime"
 DOCKERFILE = REPO_ROOT / "images" / "gateway-runtime" / "Dockerfile"
 DEFAULT_REGISTRY = "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge"
-#: What the image is built from: a change to any of these needs a new image and pin.
-SOURCES = (
-    "services/gateway-runtime/src",
-    "services/gateway-runtime/pyproject.toml",
-    "packages/ge-cloud-run-identity/src",
-    "packages/ge-cloud-run-identity/pyproject.toml",
-    "images/gateway-runtime",
-)
+#: The image's own build files; the packages it installs come from the lockfile export.
+IMAGE_DIR = "images/gateway-runtime"
 
 
 def _git(*args: str) -> str:
@@ -39,8 +33,8 @@ def _require_clean_checkout(allow_dirty: bool) -> None:
         )
 
 
-def _requirements() -> str:
-    """The facade's third-party requirements, exported from the reviewed lockfile."""
+def _export(*flags: str) -> str:
+    """`uv export` of the facade's locked, non-dev requirements, with extra *flags*."""
     return subprocess.run(
         [
             "uv",
@@ -49,10 +43,7 @@ def _requirements() -> str:
             "--package",
             "ge-gateway-runtime",
             "--no-dev",
-            "--no-emit-package",
-            "ge-gateway-runtime",
-            "--no-emit-package",
-            "ge-cloud-run-identity",
+            *flags,
             "--no-hashes",
             "--no-header",
             "--no-annotate",
@@ -64,11 +55,36 @@ def _requirements() -> str:
     ).stdout
 
 
+def _requirements() -> str:
+    """The facade's third-party requirements, exported from the reviewed lockfile."""
+    return _export(
+        "--no-emit-package",
+        "ge-gateway-runtime",
+        "--no-emit-package",
+        "ge-cloud-run-identity",
+    )
+
+
+def workspace_sources(export: str) -> list[str]:
+    """The `src` and `pyproject.toml` of each workspace package an export installs."""
+    packages = [
+        line[len("-e ./") :] for line in export.splitlines() if line.startswith("-e ./")
+    ]
+    return [
+        f"{package}/{part}"
+        for package in packages
+        for part in ("src", "pyproject.toml")
+    ]
+
+
 def source_digest() -> str:
     """SHA-256 of every tracked file the image is built from, plus its requirements;
     `infra/litellm/gcp/variables.tf` records it beside the pinned image."""
+    sources = [*workspace_sources(_export()), IMAGE_DIR]
+    # Review 2026-11-10: `ls-files` quotes unusual names, but these paths hold none,
+    # and a tracked file deleted locally makes the pin test fail, as it should.
+    files = _git("-C", str(REPO_ROOT), "ls-files", "--", *sources).splitlines()
     digest = hashlib.sha256()
-    files = _git("-C", str(REPO_ROOT), "ls-files", "--", *SOURCES).splitlines()
     for path in sorted(files):
         digest.update(path.encode() + b"\0" + (REPO_ROOT / path).read_bytes() + b"\0")
     digest.update(_requirements().encode())
@@ -76,6 +92,7 @@ def source_digest() -> str:
 
 
 def _stage(context: Path) -> tuple[str, str]:
+    """Stage both wheels and the requirements in *context*; return the wheel names."""
     stage = context / "stage"
     stage.mkdir()
     subprocess.run(
@@ -114,6 +131,8 @@ def _pushed_ref(metadata: Path, tag: str) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Build the facade image and push it unless `--no-push`; print the pushed ref
+    and the facade source digest."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--registry", default=DEFAULT_REGISTRY)
     parser.add_argument("--image-version", default=None)

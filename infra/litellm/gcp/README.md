@@ -55,10 +55,12 @@ uv run python scripts/build_batch_runner_image.py \
 ```
 
 The runtime facade runs the image pinned in `runtime_proxy_image`'s default. A change to
-the facade's sources (`SOURCES` in the build script) ships with a new image in the same PR:
-build it on beast from a clean checkout of the PR's commit, then put the printed digest in
-that default and the printed facade source sha256 on the comment line above it.
-`cli/tests/test_gateway_runtime_pin.py` fails until both move.
+the facade's sources (its Dockerfile and every workspace package its lockfile export
+installs) ships with a new image in the same PR, and
+`cli/tests/test_gateway_runtime_pin.py` fails until it does. On beast, from a clean
+checkout of the PR's commit, build and push it with the command below, then put the
+printed digest in that default and the printed facade source sha256 on the comment line
+above it:
 
 ```bash
 uv run python scripts/build_gateway_runtime_image.py \
