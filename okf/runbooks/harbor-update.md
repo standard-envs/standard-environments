@@ -175,6 +175,7 @@ move adds three steps before this repo's pin pull request opens.
    git fetch origin
    git worktree add --detach .worktrees/harbor-<old version>-baseline origin/main
    cd .worktrees/harbor-<old version>-baseline && uv sync --locked
+   set -o pipefail
    uv pip freeze | grep '^harbor'   # the fork commit must be the old pin
    ```
 
