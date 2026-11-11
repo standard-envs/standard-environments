@@ -29,7 +29,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 /** *value* as a draft this version wrote, or null for anything else. */
 // Review finding shown invalid (2026-11-11): only shapes are checked here. A stale lane, judge or card
 // meets the launcher's existing refusals, a deleted overlay meets the server's SkillOverlayNotFound,
-// and the numbers come only from the launcher's own selects.
+// and rounds and retries come only from this launcher's own 1-8 and 0-8 selects, its sole writer.
 function parseDraft(value: unknown): LaunchDraft | null {
   if (!isRecord(value) || !isRecord(value.skillOverlay) || !isRecord(value.judge)) return null;
   const { targets, rounds, maxConcurrency, continuation, useActiveSkill, skillOverlay, automaticRetries, runLane, judge } = value;

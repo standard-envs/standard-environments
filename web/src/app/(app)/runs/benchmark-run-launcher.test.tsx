@@ -4622,6 +4622,28 @@ describe("BenchmarkRunLauncher kept picks", () => {
     expect(await screen.findByRole("radio", { name: "GCP Batch" })).toBeChecked();
   });
 
+  // Review finding (2026-11-11): a judge credential the user cleared came back as the default after a reload.
+  it("keeps a judge credential the user cleared, though another is the default", async () => {
+    vi.spyOn(api, "fetchCredentials").mockResolvedValue([
+      runCredential(),
+      { ...judgeCredential("f170263d-a7da-4471-9eb4-97d1972ba455", "first judge"), isDefault: true },
+      judgeCredential(JUDGE_CREDENTIAL_ID, "chosen judge"),
+    ]);
+    const user = userEvent.setup();
+    const view = await renderLauncher();
+    await screen.findByRole("option", { name: /aider/ });
+    await user.selectOptions(screen.getByRole("combobox", { name: "judge" }), "codex");
+    const credential = await screen.findByRole("combobox", { name: "judge credential" });
+    await waitFor(() => expect(credential).toHaveValue("f170263d-a7da-4471-9eb4-97d1972ba455"));
+    await user.selectOptions(credential, "");
+    view.unmount();
+
+    await renderLauncher(DATASET_ID, "dev-contributor", false);
+    await waitFor(() => expect(screen.getByRole("combobox", { name: "judge" })).toHaveValue("codex"));
+    await screen.findByRole("option", { name: /first judge/ });
+    expect(screen.getByRole("combobox", { name: "judge credential" })).toHaveValue("");
+  });
+
   it("keeps picks apart per benchmark and per user", async () => {
     await pickEverything();
     const other = await renderLauncher(OTHER_DATASET_ID, "dev-contributor", false);

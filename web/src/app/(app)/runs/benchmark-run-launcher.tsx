@@ -504,7 +504,8 @@ function BenchmarkRunLauncherIntent({
     pickJudgeBackend(pick.backend);
     pickJudgeModel(pick.model);
     setJudgeEffort(pick.effort);
-    if (!locked && keptJudge?.credentialId) setJudgeCredentialId(keptJudge.credentialId);
+    // An empty kept credential is a choice too (no key of the user's), so it restores over the default.
+    if (!locked && keptJudge) setJudgeCredentialId(keptJudge.credentialId);
   }, [locked, keptJudge, judgeSources, pickJudgeBackend, pickJudgeModel, setJudgeEffort, setJudgeCredentialId]);
 
   const { judgeBackend, judgeModel, judgeEffort, judgeCredentialId } = judge;
