@@ -8,7 +8,7 @@ tags:
   - source-builds
   - images
   - compose
-timestamp: "2026-10-06T03:05:00Z"
+timestamp: "2026-11-11T23:39:00Z"
 status: draft
 sources:
   - "packages/ge-core/src/ge_core/harbor/image_sources.py"
@@ -72,6 +72,8 @@ Package the complete agent context in `environment/` and the verifier context in
 `tests/`, each with its Dockerfile. Keep existing task-local `docker_image` aliases:
 the corresponding recipe produces that alias logically, and another recipe can
 reference it in `FROM` or `COPY --from`. Runtime tags are unique to each build.
+So Batch sizing counts an on-demand verifier that names a `docker_image` as built, and
+reads the policy value from `ge_core.task_layout`, which `image_sources.POLICY` re-exports.
 The grader rebuilds its dependency closure from source on its own VM; agent images
 are never transferred between phases. Source bundles and their digests are unchanged
 by execution.
