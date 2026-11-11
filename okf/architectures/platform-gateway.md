@@ -1075,7 +1075,10 @@ across the API.
 Each gateway call a person owns is kept as one gzipped JSON object in the private bucket
 `<project>-gateway-calls`, unless they turned recording off. A call is owned when its LiteLLM key's
 metadata names a person: an SE key's `{ge_user_id, ge_se_key}`, or a job key's
-`{user_id, job_id[, trial_id]}` from `mint_virtual_key`. A call on any other key is not recorded.
+`{user_id, job_id[, trial_id]}` from `mint_virtual_key`, which plugin and task QA routes also use. A
+call on any other key is not recorded. A call made with a sign-in goes to its provider directly, so it has
+no record, though a judge in that run on a saved API key has its own gateway key
+(`judge_gateway_runtime`) and is recorded.
 
 **Callback** (`infra/litellm/callbacks/ge_call_records.py`, `ge_call_records.proxy_handler_instance` in
 `config.yaml`). It is a second version of the `callbacks` secret, mounted beside `ge_callbacks.py`.
@@ -1130,6 +1133,15 @@ notification on `users/` (`JSON_API_V1`, which carries the object's metadata) pu
 notice's metadata and size alone, never reading the object, with `on conflict do nothing` on
 `object_name`, and acks after the commit. With the subscription unset, records stay in GCS
 unindexed. No page reads records yet, and nothing deletes them.
+
+**Reading records.** Find a person's calls in `gateway_call_records` by `user_id`, `key_kind`,
+`job_id`, `trial_id`, `saved_key`, `session`, `model`, `status` or `started_at` (it also holds token
+counts, `duration_ms` and `cost_usd`); `object_name` is the object to fetch. Objects are written with
+`Content-Encoding: gzip`, so `gcloud storage cat` and `cp` return plain JSON (GCS decompressive
+transcoding) and a downloaded copy is read as JSON, not with `gzip.open`. The first records come from
+PR 1745's release on 2026-11-11. An earlier call is only in LiteLLM's `LiteLLM_SpendLogs`, which keeps
+usage and no bodies and stores `startTime` as UTC with no zone. On 2026-11-11 each of the 15 calls the
+spend log held since the release had a record.
 
 **Front door.** It forwards `x-claude-code-session-id`, `x-claude-code-agent-id`,
 `x-claude-code-parent-agent-id`, `session-id`, `thread-id`, `traceparent` and `baggage`, so the
