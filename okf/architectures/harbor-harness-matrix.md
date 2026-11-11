@@ -711,8 +711,7 @@ Not covered yet: an `XAI_API_KEY` credential kind, a grok judge, and a mid-run r
 ## The effort control reads the own-key route's listing (2026-11-11)
 
 The selector's launch option controls take the picked model's row from `pickedCatalogModel`
-(`web/src/lib/launch-options.ts`), the same lookup the launch gate uses. The order is the row the
-pick carried, then the own-key route's catalog for the target's credential (that key's live
-listing, merged by `rosterWithListings`), then the gateway page or native catalog, then the
-selector's own `liveModels`. An own-key OpenRouter model the cut-short gateway page lacks now
-shows its tiers when picked from the route dropdown, not only from the search box.
+(`web/src/lib/launch-options.ts`), the lookup the launch gate uses; its order is stated once, in
+[run submission](run-submission.md) under Launch options. The selector's own `liveModels` comes
+after it. An own-key OpenRouter model the cut-short gateway page lacks now shows its tiers when
+picked from the route dropdown, not only from the search box.

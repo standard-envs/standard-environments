@@ -144,6 +144,8 @@ export function pickedCatalogModel(
   const find = (models?: readonly AgentCatalogModel[]) =>
     models?.find((model) => model.providerModelId === target.providerModelId);
   if (!gatewayRouted) return find(agent.modelCatalog.models);
+  // A gateway pick never reads the native catalog: admission judges it by the gateway row's
+  // provider and tiers. A credential has one provider, so it names one own-key route.
   const route = target.credentialId
     ? agent.modelRoutes?.find(
         (candidate) =>
@@ -180,17 +182,15 @@ export function launchOptionRefusal(
   }
   if (entries.length === 0) return null;
   if (gatewayRouted) {
-    // With no row, admission checks the tier; like admission, take the provider from the model id's prefix.
-    const provider = target.providerModelId?.split("/")[0];
+    // With no row, only an option no gateway takes is sure to fail; admission judges the rest.
+    // An id's prefix is no provider: the platform page lists OpenRouter rows by bare id.
     const offered = model
       ? offeredLaunchOptions(agent, { ...target, gateway: "litellm" }, model)
-      : (agent.launchOptions ?? []).filter(
-          (option) => provider !== undefined && option.gatewayProviders?.includes(provider),
-        );
+      : (agent.launchOptions ?? []).filter((option) => option.gatewayProviders?.length);
     for (const [name, value] of entries) {
       const option = offered.find((candidate) => candidate.name === name);
       if (!option) return `${agent.name} cannot set ${name.replaceAll("_", " ")} on this route.`;
-      if (option.choices.length > 0 && !option.choices.includes(String(value))) {
+      if (model && !option.choices.includes(String(value))) {
         return `Launch option ${name} does not accept ${String(value)}.`;
       }
     }

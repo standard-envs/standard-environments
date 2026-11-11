@@ -803,10 +803,11 @@ catalog for the target's credential, which holds that key's live listing. Only t
 back to the gateway page or the native catalog. Before, the gate read only the gateway page, and
 the roster sends that page cut short, so an own-key OpenRouter model past it was offered an effort
 and then refused it ("Launch options apply to the native route only."). With no row in hand on a
-gateway route, the gate accepts an option whose `gatewayProviders` holds the model id's prefix
-and leaves the tier to admission, which reads the provider the same way. It refuses every other gateway
-option by name ("claude-code cannot set reasoning effort on this route."). This holds on every
-lane: the gate runs before the lane is chosen.
+gateway route, the gate refuses only an option that no gateway takes (empty `gatewayProviders`)
+and leaves every other option, and its tier, to admission. A model id's prefix does not name its
+provider: the platform page lists OpenRouter rows by bare id (`aion-labs/aion-2.0`). With a row,
+the gate refuses an option the row's provider cannot take, by name ("claude-code cannot set
+reasoning effort on this route."). This holds on every lane: the gate runs before the lane is chosen.
 
 Every judge runs at a level (principal, 2026-11-10: "Every judge has a level"). Each judge
 row names the selector carrying it (`ModelProvider.judge_effort_env`): `CODEX_MODEL_EFFORT`,

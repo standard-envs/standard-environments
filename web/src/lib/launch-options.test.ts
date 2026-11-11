@@ -351,13 +351,22 @@ describe("pickedCatalogModel", () => {
 describe("launchOptionRefusal for a gateway pick with no catalog row in hand", () => {
   const pick = { ...ownKeyPick, options: { reasoning_effort: "high" } };
 
-  it("leaves the tier to admission when the model's provider takes the option", () => {
+  it("leaves an option some gateway takes to admission, whatever the id's shape", () => {
     expect(launchOptionRefusal(claudeCode, pick, undefined, true)).toBeNull();
+    // The platform page lists OpenRouter rows by bare id (`aion-labs/aion-2.0`, 2026-11-11).
+    expect(
+      launchOptionRefusal(claudeCode, { ...pick, providerModelId: "deepseek/deepseek-v4.1-flash-1017" }, undefined, true),
+    ).toBeNull();
   });
 
-  it("names the option a provider cannot take on this route", () => {
+  it("names an option no gateway takes, and one the row's provider cannot take", () => {
+    const turns: LaunchOption = { ...maxTurns, choices: [] };
+    const claude = { ...claudeCode, launchOptions: [claudeEffort, turns] };
+    expect(launchOptionRefusal(claude, { ...pick, options: { max_turns: 3 } }, undefined, true)).toBe(
+      "claude-code cannot set max turns on this route.",
+    );
     expect(
-      launchOptionRefusal(claudeCode, { ...pick, providerModelId: "vendor/gw" }, undefined, true),
+      launchOptionRefusal(claude, pick, { ...deepseek, provider: "cheaperinference" }, true),
     ).toBe("claude-code cannot set reasoning effort on this route.");
   });
 
