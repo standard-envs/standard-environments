@@ -3,28 +3,28 @@
   at: "2026-11-11T03:10:02Z"
   kind: reread
   status: pass
-  method: "Searched each body for category B, jsonb and the guard's test name and read each sentence found against test_migrations.py (guard removed) and, for run-submission's GPU sentence, the placement code that reads job_sandbox_gpus; the rest of each note was not re-read."
+  method: "Searched each body for category B, jsonb and the guard's test name and read each sentence found against test_migrations.py (guard removed) and, for run-submission's GPU sentence, tables/jobs.py's JobSandboxGpu; the rest of each note was not re-read."
   details: "The no-JSON guard on authored tables is retired (owner, 2026-11-10); no sentence cites it as a rule."
 - note: "okf/architectures/task-qa.md"
   by: "claude/retire-no-jsonb-test"
   at: "2026-11-11T03:10:02Z"
   kind: reread
   status: pass
-  method: "Searched each body for category B, jsonb and the guard's test name and read each sentence found against test_migrations.py (guard removed) and, for run-submission's GPU sentence, the placement code that reads job_sandbox_gpus; the rest of each note was not re-read."
+  method: "Searched each body for category B, jsonb and the guard's test name and read each sentence found against test_migrations.py (guard removed) and, for run-submission's GPU sentence, tables/jobs.py's JobSandboxGpu; the rest of each note was not re-read."
   details: "The no-JSON guard on authored tables is retired (owner, 2026-11-10); no sentence cites it as a rule."
 - note: "okf/datasets/custom-benchmarks.md"
   by: "claude/retire-no-jsonb-test"
   at: "2026-11-11T03:10:02Z"
   kind: reread
   status: pass
-  method: "Searched each body for category B, jsonb and the guard's test name and read each sentence found against test_migrations.py (guard removed) and, for run-submission's GPU sentence, the placement code that reads job_sandbox_gpus; the rest of each note was not re-read."
+  method: "Searched each body for category B, jsonb and the guard's test name and read each sentence found against test_migrations.py (guard removed) and, for run-submission's GPU sentence, tables/jobs.py's JobSandboxGpu; the rest of each note was not re-read."
   details: "The no-JSON guard on authored tables is retired (owner, 2026-11-10); no sentence cites it as a rule."
 - note: "okf/architectures/self-hosted-model-relay.md"
   by: "claude/retire-no-jsonb-test"
   at: "2026-11-11T03:10:02Z"
   kind: reread
   status: pass
-  method: "Searched each body for category B, jsonb and the guard's test name and read each sentence found against test_migrations.py (guard removed) and, for run-submission's GPU sentence, the placement code that reads job_sandbox_gpus; the rest of each note was not re-read."
+  method: "Searched each body for category B, jsonb and the guard's test name and read each sentence found against test_migrations.py (guard removed) and, for run-submission's GPU sentence, tables/jobs.py's JobSandboxGpu; the rest of each note was not re-read."
   details: "The no-JSON guard on authored tables is retired (owner, 2026-11-10); no sentence cites it as a rule."
 - note: "okf/architectures/analyze-board.md"
   by: "claude/retire-no-jsonb-test"
