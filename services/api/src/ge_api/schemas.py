@@ -524,11 +524,15 @@ class AgyModelJobEnvSelectors(BaseModel):
                 "REWARDKIT_MODEL is not an admissible model slug for the "
                 "named judge backend"
             )
+        # No level named: submit fills the default (`with_default_judge_effort`),
+        # and `build_job_env` still refuses a tiered slug left without one.
+        if self.AGY_MODEL_EFFORT is None:
+            return self
         required = agy_model_efforts(self.REWARDKIT_MODEL)
-        if required and self.AGY_MODEL_EFFORT not in required:
-            raise ValueError("AGY_MODEL_EFFORT must be the slug's measured effort")
-        if not required and self.AGY_MODEL_EFFORT is not None:
+        if not required:
             raise ValueError("this slug rejects an effort argument")
+        if self.AGY_MODEL_EFFORT not in required:
+            raise ValueError("AGY_MODEL_EFFORT must be the slug's measured effort")
         return self
 
 

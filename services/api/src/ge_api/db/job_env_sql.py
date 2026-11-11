@@ -153,6 +153,10 @@ def _effort_selects() -> str:
 
 def _effort_pairings() -> str:
     """One refusal per level selector naming a judge it does not belong to."""
+    # Review (PR 1740): with no judge row this NOT(...) is NULL only when a model is
+    # present, and the trigger's model branch already refuses a model without its judge
+    # (`pair_ok IS NOT TRUE`); with no model it is TRUE and raises. A migrated database
+    # refused both orphan writes, so no `judge_value IS NULL` term is needed here.
     checks = [
         f"""
         IF {_effort_variable(p)} IS NOT NULL

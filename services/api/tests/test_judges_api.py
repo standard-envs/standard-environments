@@ -378,6 +378,54 @@ async def test_cheaperinference_judge_is_unavailable_without_a_platform_gateway(
     assert source["models"] == []
 
 
+async def test_a_judge_model_is_served_only_the_levels_its_selector_admits(
+    client: httpx.AsyncClient,
+    api_app,
+    monkeypatch: pytest.MonkeyPatch,
+    users: dict[str, str],
+) -> None:
+    """DeepSeek's recorded catalog lists `max`, which the routed judge's selector
+    refuses, so the launcher is never offered it (review 2026-11-11)."""
+    from test_credential_models_api import (
+        DEEPSEEK_MODELS_BODY,
+        _FakeSecretStore,
+        _register_cheaperinference_credential,
+    )
+
+    from ge_api.deps import get_model_catalogs
+    from ge_core.adapters.model_catalogs import ModelCatalogService
+    from ge_core.adapters.provider_http_catalogs import OpenAICompatibleModelsCatalog
+
+    await _register_cheaperinference_credential(
+        client, users, monkeypatch, api_app, provider="deepseek"
+    )
+    source = OpenAICompatibleModelsCatalog(
+        MODEL_PROVIDERS["deepseek"],
+        _FakeSecretStore(),
+        transport=httpx.AsyncClient(
+            transport=httpx.MockTransport(
+                lambda _request: httpx.Response(200, content=DEEPSEEK_MODELS_BODY)
+            )
+        ),
+    )
+    api_app.dependency_overrides[get_model_catalogs] = lambda: ModelCatalogService(
+        {"deepseek": source}, MODEL_PROVIDERS
+    )
+    try:
+        response = await client.get(
+            "/judges/models", headers=as_user(users["contributor"])
+        )
+    finally:
+        api_app.dependency_overrides.pop(get_model_catalogs)
+
+    assert response.status_code == 200, response.text
+    deepseek = next(r for r in response.json()["sources"] if r["id"] == "deepseek")
+    assert deepseek["models"], deepseek
+    for model in deepseek["models"]:
+        assert model["efforts"] == ["low", "high"]
+        assert model["default_effort"] == "high"
+
+
 def _with_gateway(api_app, *, on: bool, **settings: object) -> None:
     """Turn the deployment's gateway route lifecycle and own-key routing on or off."""
     import dataclasses

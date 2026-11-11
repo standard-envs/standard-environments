@@ -570,6 +570,48 @@ describe("Codex judge effort", () => {
       "ultra",
     ]);
   });
+
+  it("shows a picked level a refresh removed, disabled, instead of the default (review 2026-11-11)", () => {
+    render(
+      <EmptyRun
+        picker={pickerOf([])}
+        loadAgentModels={modelsFrom([])}
+        target={null}
+        onTargetChange={vi.fn()}
+        sandboxProvider="docker"
+        onPickSandbox={vi.fn()}
+        lanes={LANES}
+        judgeCredentialId=""
+        onPickJudgeCredential={vi.fn()}
+        judgeBackend="codex"
+        onPickJudgeBackend={vi.fn()}
+        judgeModel="gpt-5.6-sol"
+        onPickJudgeModel={vi.fn()}
+        judgeEffort="medium"
+        onPickJudgeEffort={vi.fn()}
+        judgeChoices={[]}
+        judgeSources={[
+          {
+            id: "codex",
+            ...JUDGE_SOURCE_LEVELS["codex"],
+            state: "live",
+            models: [{ slug: "gpt-5.6-sol", efforts: ["low", "ultra"], defaultEffort: "low" }],
+            label: "codex — Codex CLI",
+            credentialProvider: "openai",
+            credentialKinds: ["oauth_subscription", "api_key"],
+            credentialRequired: true,
+          },
+        ]}
+        onRun={vi.fn()}
+        disabled={false}
+      />,
+    );
+
+    const effort = screen.getByRole("combobox", { name: "judge effort" });
+    expect(effort).toHaveValue("medium");
+    const stale = within(effort).getByRole("option", { name: "medium (no longer offered)" });
+    expect(stale).toBeDisabled();
+  });
 });
 
 describe("execution lane", () => {

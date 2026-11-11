@@ -40,6 +40,7 @@ from ge_core.models.model_shapes import DEFAULT_JUDGE_EFFORT, OWN_KEY_JUDGE_WRAP
 from ge_core.models.platform_gateway_providers import PLATFORM_GATEWAY_PROVIDERS
 from ge_core.ports.model_gateway import (
     CatalogFreshness,
+    CatalogModel,
     CatalogUnavailableReason,
     ModelCatalog,
 )
@@ -95,6 +96,18 @@ def _holds_runnable_key(
         and credential.kind is CredentialKind.API_KEY
         and credential_health(credential) in RUNNABLE_HEALTH
         for credential in credentials
+    )
+
+
+def _judge_model(provider: ModelProvider, model: CatalogModel) -> JudgeModelRead:
+    """*model* with only the levels its judge's selector admits (DeepSeek lists max)."""
+    admitted = provider.judge_effort_values
+    return JudgeModelRead(
+        slug=model.provider_model_id,
+        efforts=[effort for effort in model.efforts if effort in admitted],
+        default_effort=model.default_effort
+        if model.default_effort in admitted
+        else None,
     )
 
 
@@ -263,14 +276,7 @@ async def judge_model_catalogs(
                     )
                 ),
                 reason=catalog.reason,
-                models=[
-                    JudgeModelRead(
-                        slug=model.provider_model_id,
-                        efforts=list(model.efforts),
-                        default_effort=model.default_effort,
-                    )
-                    for model in catalog.models
-                ],
+                models=[_judge_model(provider, model) for model in catalog.models],
                 label=provider.label,
                 credential_provider=provider.credential_provider.value,
                 access_mode=provider.access_mode,

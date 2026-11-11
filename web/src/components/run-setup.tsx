@@ -1036,9 +1036,15 @@ export function JudgeControls({
           judge effort
           <select
             className="input"
-            value={judgeLevelChoices.includes(judgeEffort) ? judgeEffort : defaultJudgeLevel(judgeSource, judgeModel)}
+            value={judgeEffort || defaultJudgeLevel(judgeSource, judgeModel)}
             onChange={(event) => onPickJudgeEffort(event.target.value)}
           >
+            {/* A pick a catalog refresh removed stays shown, so the refusal names what is seen. */}
+            {judgeEffort && !judgeLevelChoices.includes(judgeEffort) ? (
+              <option value={judgeEffort} disabled>
+                {judgeEffort} (no longer offered)
+              </option>
+            ) : null}
             {judgeLevelChoices.map((effort) => (
               <option key={effort} value={effort}>
                 {effort}

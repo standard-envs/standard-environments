@@ -192,21 +192,22 @@ def judge_effort_levels(env: Mapping[str, str]) -> frozenset[str]:
 
 
 def with_default_judge_effort(env: Mapping[str, str] | None) -> dict[str, str] | None:
-    """*env* plus `medium` when it picks a judge that takes `medium` and names no level
-    (principal, 2026-11-10); otherwise *env* is returned unchanged."""
+    """*env* plus its judge's default level when it names none: `medium` (principal,
+    2026-11-10), else its only level (an agy slug's own tier); else unchanged."""
     if env is None:
         return None
     # Review 2026-11-10: `medium` is no new level. The pinned Reward Kit already sent
     # its rubric default `medium` to routed judges, and every production codex catalog
     # model lists `medium`; a judge whose levels lack it is left unchanged.
     selector = effort_selector(env.get("REWARDKIT_JUDGE"))
-    if (
-        selector is None
-        or selector in env
-        or DEFAULT_JUDGE_EFFORT not in judge_effort_levels(env)
-    ):
+    if selector is None or selector in env:
         return dict(env)
-    return {**env, selector: DEFAULT_JUDGE_EFFORT}
+    levels = judge_effort_levels(env)
+    if DEFAULT_JUDGE_EFFORT in levels:
+        return {**env, selector: DEFAULT_JUDGE_EFFORT}
+    if len(levels) == 1:
+        return {**env, selector: next(iter(levels))}
+    return dict(env)
 
 
 #: What each selector admits, for the CLI's help and the API's refusal alike.

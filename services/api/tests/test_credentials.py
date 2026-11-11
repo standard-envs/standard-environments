@@ -4102,11 +4102,29 @@ async def test_the_agy_judge_selector_is_accepted_end_to_end(
         JobEnvSelectors.from_mapping(
             {"REWARDKIT_JUDGE": "agy", "REWARDKIT_MODEL": "gpt-5.2"}
         )
-    # An effort-tiered agy slug without its measured effort is refused here,
-    # not at agy arg-parse time inside grading.
+    # An effort-tiered agy slug naming no level passes the request, which submit
+    # fills (2026-11-10); left unfilled it is still refused at submit, never at
+    # agy arg-parse time inside grading. A wrong named tier is refused here.
+    from ge_core.models.job_env import (
+        refused_job_env_selector_names,
+        with_default_judge_effort,
+    )
+
+    for slug, level in (
+        ("gemini-3.7-flash-high", "high"),
+        ("gemini-3.8-flash", "medium"),
+    ):
+        bare = {"REWARDKIT_JUDGE": "agy", "REWARDKIT_MODEL": slug}
+        assert JobEnvSelectors.from_mapping(bare).as_mapping() == bare
+        assert refused_job_env_selector_names(bare) == {"AGY_MODEL_EFFORT"}
+        assert with_default_judge_effort(bare) == {**bare, "AGY_MODEL_EFFORT": level}
     with pytest.raises(ValueError):
         JobEnvSelectors.from_mapping(
-            {"REWARDKIT_JUDGE": "agy", "REWARDKIT_MODEL": "gemini-3.7-flash-high"}
+            {
+                "REWARDKIT_JUDGE": "agy",
+                "REWARDKIT_MODEL": "gemini-3.7-flash-high",
+                "AGY_MODEL_EFFORT": "low",
+            }
         )
     # And a harness name is not a judge backend name.
     with pytest.raises(ValueError):

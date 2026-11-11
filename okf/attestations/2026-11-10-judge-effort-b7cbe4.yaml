@@ -142,3 +142,10 @@
   status: pass
   method: "Judge levels hook fixes (2026-11-10): test_analyze_board.py's event-loop test now collects and freezes earlier tests' objects before its timing window (a 0.369 s full collection measured in the hook's shared process). Read the statistics paragraph's claim that statistics run in a worker thread (asyncio.to_thread) against analyze_stats.py (group_statistics and board_sectors both go through asyncio.to_thread); it still holds and the test's 0.2 s assertion is unchanged. Other sections were not re-read."
   details: "No text change: the test fix removes a collector pause from the measurement, not a behaviour."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/judge-effort"
+  at: "2026-11-11T03:03:14Z"
+  kind: reread
+  status: pass
+  method: "Review round 1 (PR 1740, 2026-11-11): re-read the judge-level paragraph against with_default_judge_effort (medium, else the judge's only level), schemas.AgyModelJobEnvSelectors._measured_pairing (an omitted level passes), routers/judges._judge_model (served levels filtered by judge_effort_values) and run-setup.tsx's stale-pick option. The rest of the note was not re-read."
+  details: "Judge default: a judge with one level runs at it; the request check lets agy name none; /judges/models serves only admitted levels; a removed pick stays shown, disabled."

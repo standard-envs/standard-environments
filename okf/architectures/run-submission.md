@@ -807,18 +807,21 @@ gateway drops a sent one ([self-hosted-model-relay](self-hosted-model-relay.md))
 names no level gets `medium` where that judge takes it. `with_default_judge_effort` adds it in
 `submit_task_job`, which a launch, round fill, Run again, retry, campaign and `ge-ingest
 job-submit` all pass through, and in a regrade that picks a new judge. A regrade that inherits
-its judge keeps the rows it stored, and a judge whose levels lack `medium` (an agy slug that
-names its own tier) is left as it was. A judge's levels are its model's own where the catalog
-lists them, else its row's (`judge_effort_values`). LiteLLM's `max` is never offered, since the
-pinned LiteLLM runs it as `xhigh`. The launcher shows a judge effort on every judge that takes
+its judge keeps the rows it stored. A judge whose levels lack `medium` runs at its only level
+when it has one (an agy slug that names its own tier), else is left as it was. A judge's levels
+are its model's own where the catalog lists them, else its row's (`judge_effort_values`), and
+`/judges/models` serves a model only the levels its row's selector admits (DeepSeek's catalog
+lists `max`). LiteLLM's `max` is never offered, since the pinned LiteLLM runs it as `xhigh`. The launcher shows a judge effort on every judge that takes
 a level, from what `/judges/models` serves: `effort_selector`, `effort_values` for a model that
 lists no levels of its own (`judge_unlisted_levels`, empty on agy, whose slugs carry their tier)
 and `default_effort`. It starts at `default_effort` (`medium`), else the model's default, and has
 no unset choice. `useJudgeSetup` returns the level the control shows, and a picked level that a
-catalog refresh removes still refuses the launch. A run records its judge's level
+catalog refresh removes still refuses the launch and stays shown, disabled, as `(no longer
+offered)`. A run records its judge's level
 as `judge.effort` in its evaluation config. Runs from before this keep `provider_default`:
 nothing was backfilled, and the round digest leaves the judge out, so no configuration splits.
-A launch that names no judge level is never refused for it. A launch naming a level its judge
+A launch that names no judge level is never refused for it: the request check lets an agy judge
+name none too, and `build_job_env` refuses a tiered slug only if submit left it unfilled. A launch naming a level its judge
 does not take is refused by the selector check, and the `job_env` CHECK and trigger refuse
 the stored row (migration `9b4e7f2a1c63`). An agy judge takes a base with one of agy's tiers in
 `AGY_MODEL_EFFORT`, or a suffixed slug with its own, in the selector, `job_env` and
