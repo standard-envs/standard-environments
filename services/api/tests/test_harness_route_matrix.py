@@ -166,10 +166,7 @@ def test_source_proven_openai_handoffs_can_enter_the_smoke_workflow(
     plan = view.gateway_smoke_plan(harness, _LING)
 
     assert plan.gateway_model == _LING
-    # Aider strips Harbor's provider segment before its LiteLLM client sees the
-    # model, so its channel carries the openai/ prefix twice.
-    expected_prefix = "openai/openai" if harness == "aider" else "openai"
-    assert plan.harbor_model == f"{expected_prefix}/{_LING}"
+    assert plan.harbor_model == f"openai/{_LING}"
     assert plan.protocol is GatewayProtocol.OPENAI_COMPATIBLE
     with pytest.raises(ValueError, match="awaiting a retained LiteLLM smoke run"):
         view.platform_litellm_plan((harness,), _LING)

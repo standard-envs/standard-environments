@@ -54,10 +54,9 @@ _OAUTH_AGENTS: dict[str, CredentialProvider] = {
 #:
 #: Discovery derives the provider from `MODEL_CONNECTION.default_provider`,
 #: which is the right default and covers every agent that declares one.
-#: `antigravity-cli` declares none at all -- its `run()` demands a
-#: `provider/model` name and then discards the prefix, because `agy`
-#: authenticates to exactly one place through an OAuth token file. Reading
-#: nothing there would leave the harness permanently unselectable, so the fact
+#: `antigravity-cli` is the exception -- Harbor 0.25 declares `gemini` for it,
+#: but `agy` authenticates to exactly one place through an OAuth token file.
+#: Reading Harbor's default would offer it a Google API key it cannot use, so the fact
 #: Harbor states imperatively is stated here declaratively, and
 #: `_ANNOTATED_KINDS` keeps it from being offered under a credential kind the
 #: CLI has no path for.
@@ -205,9 +204,11 @@ def _load_native_agent_definitions() -> tuple[NativeAgentDefinition, ...]:
             continue
 
         connection = getattr(agent_class, "MODEL_CONNECTION", None)
-        provider = _provider(
+        # An annotation is our own statement and outranks Harbor's default: 0.25
+        # declares `gemini` for agy, which signs in as its own provider here.
+        provider = _annotated_provider(value) or _provider(
             getattr(connection, "default_provider", None)
-        ) or _annotated_provider(value)
+        )
         kinds = _credential_kinds(value, provider)
 
         definitions.append(

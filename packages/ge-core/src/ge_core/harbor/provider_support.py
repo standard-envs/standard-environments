@@ -1830,6 +1830,19 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             ),
         ),
         _row(
+            "fabric",
+            "harbor.agents.installed.fabric",
+            GateKind.UNDETERMINED,
+            frozenset(),
+            _UNDETERMINED_NOTE,
+            gateway_evidence=("from nemo_fabric import FabricConfig",),
+            gateway_blocker=(
+                "New in 0.25. fabric runs a task-supplied NeMo Fabric harness whose "
+                "own config names the model endpoint, and needs Harbor's fabric "
+                "extra, which this platform does not install."
+            ),
+        ),
+        _row(
             "code-puppy",
             "harbor.agents.installed.code_puppy",
             GateKind.PROVIDER_MAPPING_KEYS,

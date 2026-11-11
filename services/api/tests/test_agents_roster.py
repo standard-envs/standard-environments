@@ -4310,3 +4310,14 @@ def test_harbors_gemini_provider_is_our_google_credential_provider() -> None:
     assert harbor_roster._provider("no-such-provider") is None
     by_name = {d.name: d for d in harbor_roster.load_native_agent_definitions()}
     assert by_name["gemini-cli"].credential_provider is CredentialProvider.GOOGLE
+
+
+def test_an_annotated_provider_outranks_the_default_harbor_declares() -> None:
+    """Harbor 0.25 declares `gemini` for agy; ours is its own sign-in provider."""
+    from ge_api.adapters import harbor_roster
+
+    by_name = {d.name: d for d in harbor_roster.load_native_agent_definitions()}
+    agy = by_name["antigravity-cli"]
+    assert agy.model_connection.default_provider == "gemini"
+    assert agy.credential_provider is CredentialProvider.ANTIGRAVITY
+    assert by_name["grok-build"].credential_provider is CredentialProvider.XAI

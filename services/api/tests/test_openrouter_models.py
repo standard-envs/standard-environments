@@ -154,7 +154,7 @@ async def test_harbor_default_endpoint_is_stripped_before_request() -> None:
     secret = "sk-or-v1-production-shaped-A9x_Kd3Qw8Ex2m"
     clock = FakeClock(datetime(2026, 8, 23, 17, tzinfo=UTC))
     transport = ControlledTransport([_response(adapter, _body())])
-    fake_model_connection = ModuleType("harbor.agents.model_connection")
+    fake_model_connection = ModuleType("harbor.agents.agent_auth_resolution")
     fake_model_connection.PROVIDERS = {
         "openrouter": type(
             "Provider",
@@ -163,14 +163,14 @@ async def test_harbor_default_endpoint_is_stripped_before_request() -> None:
         )()
     }
     fake_agents = ModuleType("harbor.agents")
-    fake_agents.model_connection = fake_model_connection
+    fake_agents.agent_auth_resolution = fake_model_connection
     fake_harbor = ModuleType("harbor")
     fake_harbor.agents = fake_agents
     monkeypatch = pytest.MonkeyPatch()
     monkeypatch.setitem(sys.modules, "harbor", fake_harbor)
     monkeypatch.setitem(sys.modules, "harbor.agents", fake_agents)
     monkeypatch.setitem(
-        sys.modules, "harbor.agents.model_connection", fake_model_connection
+        sys.modules, "harbor.agents.agent_auth_resolution", fake_model_connection
     )
     try:
         gateway = adapter.DirectOpenRouterGateway(

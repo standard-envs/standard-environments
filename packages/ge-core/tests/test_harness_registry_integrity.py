@@ -603,8 +603,8 @@ def test_codex_enters_the_gateway_workflow_on_the_forked_pin(
             f"openrouter/{_LING}",
             {"openrouter_base_url"},
         ),
-        ("nemo-agent", "LITELLM_API_KEY", f"openai/openai/{_LING}", {"llm_type"}),
-        ("grok-build", "OPENAI_API_KEY", f"openai/{_LING}", {"grok_config"}),
+        ("nemo-agent", "LITELLM_API_KEY", f"openai/{_LING}", {"llm_type"}),
+        ("grok-build", "OPENAI_API_KEY", f"openai/{_LING}", {"model_api_format"}),
         ("vibe", "OPENAI_API_KEY", f"openai/{_LING}", set()),
         ("openhands-sdk", "LLM_API_KEY", f"openai/{_LING}", set()),
     ],
@@ -1024,7 +1024,7 @@ def test_host_client_credential_handoff_drift_rejects_route(name, monkeypatch):
     def moved(module):
         source = original(module)
         if module == row.module:
-            return source.replace("resolve_litellm_kwargs(", "unscoped_kwargs(")
+            return source.replace("litellm_client_kwargs(", "unscoped_kwargs(")
         return source
 
     monkeypatch.setattr(provider_support, "_module_source", moved)
@@ -1047,7 +1047,8 @@ def test_historical_model_mapping_does_not_poison_new_proofs(tmp_path: Path):
             "installed_harbor_commit": "a" * 40,
             "harbor_pin": "https://github.com/davidbzyk/harbor-patches@" + "a" * 40,
         },
-        harbor_model=f"openai/{_LING}",
+        # nemo-agent's route at that pin, when Harbor dropped one model segment.
+        harbor_model=f"openai/openai/{_LING}",
     )
     record_gateway_smoke_proof(path, historical)
     record_gateway_smoke_proof(path, goose)

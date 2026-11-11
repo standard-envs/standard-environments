@@ -1714,8 +1714,8 @@ def test_a_compaction_variable_harbor_redacts_still_resolves() -> None:
 
 
 def test_a_self_hosted_agent_with_fixed_channel_kwargs_resolves() -> None:
-    """grok-build's channel fixes a `grok_config` kwarg filled with the gateway model;
-    a run stored under the model's own name still matches it, compaction included."""
+    """grok-build's channel fixes an agent kwarg; a run stored with it under the
+    model's own name still matches the channel, compaction included."""
     from ge_core.harbor.provider_support import gateway_channel_for
 
     fixed = gateway_channel_for("grok-build").agent_kwargs_for(
