@@ -1,0 +1,225 @@
+"""Plugin runs as Batch jobs: the same four calls `CloudRunJobs` offers, over FakeBatch,
+with the image read from the recorded Cloud Run job template (2026-10-11)."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from ge_core.adapters.batch_plugin_jobs import (
+    JOB_PREFIX,
+    LABEL,
+    SANDBOX_IMAGE_ENV,
+    BatchPluginJobs,
+    BatchPluginShape,
+    LaneJobs,
+)
+from ge_core.adapters.cloud_run_jobs import ExecutionState, JobShape
+from ge_core.gcp_batch.client import BatchJobMissing
+from ge_core.gcp_batch.testing import PROJECT, REGION, FakeBatch
+
+TEMPLATE = Path(__file__).parent / "fixtures" / "cloud_run_jobs" / "job-get.json"
+IMAGE = json.loads(TEMPLATE.read_text())["body"]["template"]["template"]["containers"][
+    0
+]["image"]
+SHAPE = BatchPluginShape(
+    project=PROJECT,
+    region=REGION,
+    service_account="ge-plugin-run@proj.iam.gserviceaccount.com",
+    machine_type="e2-standard-8",
+    boot_image="batch-cos",
+    boot_disk_gb=100,
+    events_topic="projects/proj/topics/ge-plugin-batch-events",
+)
+
+
+class _Images:
+    """The release's image, as the Cloud Run job's recorded template names it."""
+
+    async def image(self) -> str:
+        """The recorded template's image."""
+        return str(IMAGE)
+
+
+def _jobs(batch: FakeBatch) -> BatchPluginJobs:
+    """The adapter over *batch*."""
+    return BatchPluginJobs(batch=batch, images=_Images(), shape=SHAPE)
+
+
+async def test_run_creates_a_labelled_job_with_the_order_and_event_topic() -> None:
+    """One job runs the release's image with the order as env and the run's timeout."""
+    batch, recorded = FakeBatch(), []
+
+    async def record(shape: JobShape) -> None:
+        recorded.append(shape)
+
+    name = await _jobs(batch).run(
+        {"GE_PLUGIN_ORDER": "{}"}, timeout_seconds=5400, record=record
+    )
+
+    (request,) = batch.requests
+    assert name == batch._name(request.job_id)
+    assert request.job_id.startswith(JOB_PREFIX)
+    assert request.image == IMAGE
+    # The image rides along so `plugin_exec` runs each role in a container of it.
+    assert request.plain_env == {"GE_PLUGIN_ORDER": "{}", SANDBOX_IMAGE_ENV: IMAGE}
+    assert request.max_run_seconds == 5400
+    assert request.labels == {LABEL: "true"}
+    assert request.notification_topic == SHAPE.events_topic
+    assert recorded == [JobShape(request.job_id, REGION, None, None)]
+
+
+async def test_a_failed_usage_record_never_refuses_the_launch() -> None:
+    """The usage books are logged on failure; the job is still created."""
+
+    async def record(shape: JobShape) -> None:
+        raise RuntimeError("books down")
+
+    batch = FakeBatch()
+    await _jobs(batch).run({}, timeout_seconds=60, record=record)
+    assert len(batch.requests) == 1
+
+
+@pytest.mark.parametrize(
+    ("state", "expected"),
+    [
+        ("QUEUED", ExecutionState.RUNNING),
+        ("RUNNING", ExecutionState.RUNNING),
+        ("SUCCEEDED", ExecutionState.SUCCEEDED),
+        ("FAILED", ExecutionState.FAILED),
+        ("CANCELLED", ExecutionState.CANCELLED),
+    ],
+)
+async def test_get_maps_each_batch_state(state: str, expected: ExecutionState) -> None:
+    """A job not yet ended reads as running; an ended one keeps its outcome."""
+    batch = FakeBatch()
+    jobs = _jobs(batch)
+    name = await jobs.run({}, timeout_seconds=60, record=_ignore)
+    if state != "QUEUED":
+        batch.set_state(name, state)
+    view = await jobs.get(name)
+    assert view is not None and view.state is expected
+
+
+async def test_a_failed_job_carries_batchs_last_description() -> None:
+    """The run shows Batch's own reason, as Cloud Run's failure message is shown."""
+    batch = FakeBatch()
+    jobs = _jobs(batch)
+    name = await jobs.run({}, timeout_seconds=60, record=_ignore)
+    batch.set_state(name, "FAILED", description="Job failed: exit code 1")
+    view = await jobs.get(name)
+    assert view is not None and view.message == "Job failed: exit code 1"
+
+
+async def test_a_job_batch_no_longer_has_reads_as_gone_and_cancels_as_stopped() -> None:
+    """A deleted job is None to `get` and already stopped to `cancel`."""
+    batch = FakeBatch()
+    jobs = _jobs(batch)
+    gone = f"projects/{PROJECT}/locations/{REGION}/jobs/{JOB_PREFIX}abc123"
+    assert await jobs.get(gone) is None
+    # The real client raises this for a job Batch no longer has (`cancel_job`).
+    batch.cancel_error = BatchJobMissing(gone)
+    await jobs.cancel(gone)
+
+
+async def test_cancel_stops_the_job() -> None:
+    """`cancel` asks Batch to stop the named job."""
+    batch = FakeBatch()
+    jobs = _jobs(batch)
+    name = await jobs.run({}, timeout_seconds=60, record=_ignore)
+    await jobs.cancel(name)
+    assert batch.cancelled == [name]
+
+
+async def test_executions_lists_only_the_wanted_plugin_jobs() -> None:
+    """The listing filters on the plugin-run label and keeps only the names asked."""
+    batch = FakeBatch()
+    jobs = _jobs(batch)
+    first = await jobs.run({}, timeout_seconds=60, record=_ignore)
+    await jobs.run({}, timeout_seconds=60, record=_ignore)
+    found = await jobs.executions([first])
+    assert list(found) == [first]
+    assert batch.listed_filters == [f'labels."{LABEL}"="true"']
+    assert await jobs.executions([]) == {}
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        f"projects/{PROJECT}/locations/{REGION}/jobs/ge-0000-agent",
+        f"projects/other/locations/{REGION}/jobs/{JOB_PREFIX}abc",
+        f"projects/{PROJECT}/locations/{REGION}/jobs/{JOB_PREFIX}abc/../x",
+    ],
+)
+async def test_a_name_outside_the_plugin_jobs_is_refused(name: str) -> None:
+    """`get` and `cancel` never reach a trial's job or another project's."""
+    jobs = _jobs(FakeBatch())
+    with pytest.raises(ValueError):
+        await jobs.get(name)
+    with pytest.raises(ValueError):
+        await jobs.cancel(name)
+
+
+async def _ignore(shape: JobShape) -> None:
+    """A launch recorder that keeps nothing."""
+
+
+class _CloudRun:
+    """The Cloud Run lane as `LaneJobs` calls it: records what reached it."""
+
+    def __init__(self) -> None:
+        """Nothing run, read or cancelled yet."""
+        self.runs: list[dict[str, str]] = []
+        self.read: list[str] = []
+        self.cancelled: list[str] = []
+        self.listed: list[set[str]] = []
+
+    async def run(self, env, *, timeout_seconds, record):  # noqa: ANN001, ANN201
+        """One Cloud Run execution's name."""
+        self.runs.append(dict(env))
+        return "projects/p/locations/us-east1/jobs/ge-plugin-run/executions/x-1"
+
+    async def get(self, name: str):  # noqa: ANN201
+        """Nothing it knows."""
+        self.read.append(name)
+
+    async def cancel(self, name: str) -> None:
+        """Record the cancel."""
+        self.cancelled.append(name)
+
+    async def executions(self, wanted):  # noqa: ANN001, ANN201
+        """Nothing listed."""
+        self.listed.append(set(wanted))
+        return {}
+
+
+async def test_lane_jobs_runs_each_plugin_on_its_lane_and_routes_names_back() -> None:
+    """A `gcpbatch` plugin starts a Batch job and the rest a Cloud Run execution; every
+    later read, cancel and listing reaches the lane that made the name."""
+    cloud_run, batch = _CloudRun(), FakeBatch()
+    lanes = LaneJobs(cloud_run, _jobs(batch))
+
+    on_run = await lanes.run({}, timeout_seconds=60, record=_ignore)
+    on_batch = await lanes.run({}, timeout_seconds=60, record=_ignore, lane="gcpbatch")
+
+    assert len(cloud_run.runs) == 1 and len(batch.requests) == 1
+    assert (await lanes.get(on_batch)) is not None
+    await lanes.get(on_run)
+    assert cloud_run.read == [on_run]
+    await lanes.cancel(on_batch)
+    await lanes.cancel(on_run)
+    assert batch.cancelled == [on_batch] and cloud_run.cancelled == [on_run]
+    found = await lanes.executions([on_run, on_batch])
+    assert list(found) == [on_batch] and cloud_run.listed == [{on_run}]
+    # Production's Cloud Run job is `ge-plugin-run`: its executions stay on Cloud Run.
+    assert on_run.split("/jobs/")[1].startswith("ge-plugin-run/")
+
+
+async def test_a_batch_run_without_a_batch_lane_is_refused() -> None:
+    """A deployment with no Batch lane says so instead of starting it on Cloud Run."""
+    with pytest.raises(RuntimeError, match="no Batch lane"):
+        await LaneJobs(_CloudRun()).run(
+            {}, timeout_seconds=60, record=_ignore, lane="gcpbatch"
+        )

@@ -27,6 +27,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
+from ge_core.adapters.batch_plugin_jobs import SANDBOX_IMAGE_ENV
 from ge_core.agy_usage import agy_counters, agy_usage
 from ge_core.bundle import MAX_BUNDLE_ENTRIES, skill_reference_parts
 from ge_core.claude_result import claude_result_text
@@ -83,6 +84,24 @@ ORDER_ENV = "GE_PLUGIN_ORDER"
 ERROR_TAIL_BYTES = 4096
 #: Cloud Run's sandbox launcher (gen2, `--sandbox-launcher`); egress needs it as root.
 SANDBOX = Path("/usr/local/gcp/bin/sandbox")
+
+
+@dataclass(frozen=True, slots=True)
+class DockerSandbox:
+    """A Batch VM's dockerd as the sandbox: a container of *image* per role command."""
+
+    image: str
+
+
+Launcher = Path | DockerSandbox
+
+
+def sandbox_launcher() -> Launcher:
+    """Docker on the Batch lane (its image in the env), else Cloud Run's launcher."""
+    image = os.environ.get(SANDBOX_IMAGE_ENV)
+    return DockerSandbox(image) if image else SANDBOX
+
+
 #: The sandbox inherits no environment, so the CLI's PATH is set explicitly.
 SANDBOX_PATH = "/usr/local/bin:/usr/bin:/bin"
 #: Where a run's HOME and logs go: the sandbox refuses to bind-mount `/root`, `/home`
@@ -1061,7 +1080,7 @@ async def final_check(
     home: Path,
     out: Path,
     env: dict[str, str],
-    launcher: Path,
+    launcher: Launcher,
     logs: Path,
     material: Sequence[str] = (),
     input_digest: str | None = None,
@@ -1136,11 +1155,13 @@ def sandboxed(
     *,
     home: Path,
     env: dict[str, str],
-    launcher: Path,
+    launcher: Launcher,
     egress: bool = True,
 ) -> list[str]:
-    """*argv* as `sandbox do` runs it: egress on unless *egress* is False, HOME mounted
-    at the same path, and only *env* set (no metadata server or container env)."""
+    """*argv* as `sandbox do` (or, on the Batch lane, `docker run`) runs it: egress on
+    unless *egress* is False, HOME mounted at the same path, and only *env* set."""
+    if isinstance(launcher, DockerSandbox):
+        return _docker(argv, home=home, env=env, image=launcher.image, egress=egress)
     # Review note: egress does not reach the metadata server. Probed live 2026-10-11 in
     # a gen2 job: from `sandbox do --allow-egress` the token request timed out while the
     # launcher got 200 (.notes/plans/probes/2026-10-11-cloud-run-sandbox-*.json).
@@ -1158,6 +1179,31 @@ def sandboxed(
     for key, value in env.items():
         flags += ["--env", f"{key}={value}"]
     return [str(launcher), *flags, "--", *argv]
+
+
+def _docker(
+    argv: list[str], *, home: Path, env: dict[str, str], image: str, egress: bool
+) -> list[str]:
+    """*argv* in its own container on the bridge network, where the VM's `DOCKER-USER`
+    rule drops the metadata server (`gcp_batch/client.py`), or on none; HOME is a host
+    path under `/work`, bound at the same path as `sandbox do` binds it."""
+    flags = [
+        "docker",
+        "run",
+        "--rm",
+        "--init",
+        "--network",
+        "bridge" if egress else "none",
+        "--mount",
+        f"type=bind,source={home},destination={home}",
+        "--workdir",
+        str(home),
+        "--entrypoint",
+        argv[0],
+    ]
+    for key, value in env.items():
+        flags += ["--env", f"{key}={value}"]
+    return [*flags, image, *argv[1:]]
 
 
 def _converter(
@@ -1355,7 +1401,7 @@ class _Job:
     storage: ObjectStorage
     skill: tuple[str, str]
     work: Path
-    launcher: Path
+    launcher: Launcher
 
 
 class PlacementRefused(ValueError):
@@ -1733,7 +1779,7 @@ async def run_plugin(
     secret: str,
     work: Path,
     binary: Path,
-    launcher: Path = SANDBOX,
+    launcher: Launcher = SANDBOX,
     on_rotation: Callable[[str], Awaitable[None]] | None = None,
     on_result: Callable[[PluginResult], Awaitable[None]] | None = None,
     traces: TraceStore | None = None,
@@ -2057,6 +2103,7 @@ def main(argv: list[str] | None = None) -> int:
             role_binaries=role_binaries,
             role_secret=read_secret_version,
             token=job_token(),
+            launcher=sandbox_launcher(),
         )
 
     result = asyncio.run(_run())

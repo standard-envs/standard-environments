@@ -358,6 +358,9 @@ class PluginManifest(_Strict):
     conversation: ConversationSpec = ConversationSpec()
     targets: tuple[TargetKind, ...] = ()
     agent_timeout_sec: int = Field(gt=0)
+    #: Where a run's job runs: the Cloud Run job, or a whole Batch VM (`gcpbatch`) for a
+    #: role that needs Docker, a database or hours (`adapters/batch_plugin_jobs.py`).
+    lane: Literal["cloud-run", "gcpbatch"] = "cloud-run"
     skill: SkillSpec
     inputs: InputSpec | None = None
     report: ReportSpec | None = None

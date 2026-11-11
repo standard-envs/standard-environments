@@ -122,6 +122,14 @@ class CloudRunJobs:
             _memory_mib(limits.get("memory")),
         )
 
+    async def image(self) -> str:
+        """The image the job's template runs, which each release sets (`deploy.yml`)."""
+        status, body = await self._call("GET", f"{API}/{self._job}")
+        if status != 200:
+            raise _error(status, body)
+        containers = (body.get("template") or {}).get("template", {}).get("containers")
+        return str((containers or [{}])[0]["image"])
+
     async def run(
         self,
         env: Mapping[str, str],

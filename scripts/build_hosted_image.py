@@ -3,7 +3,8 @@
 One row per image in `IMAGES`. `control-plane` stages the API, worker and
 orchestrator wheels plus their locked requirements (harbor from its pinned
 fork, as the batch runner does); `web` stages the Next app from `git archive`;
-`plugin-run` stages nothing and builds on the same version's control-plane image;
+`plugin-run` stages the pinned Node installer and builds on the same version's
+control-plane image;
 `zero` stages the Zero replica service (the Zero VM pulls it).
 Prints the pushed `<repository>@sha256:...` reference for `compose.yaml`.
 
@@ -210,8 +211,12 @@ def _stage_zero(context: Path) -> None:
     )
 
 
-def _stage_nothing(context: Path) -> None:
-    """An image built only from its base needs no files."""
+def _stage_plugin_run(context: Path) -> None:
+    """Stage the pinned Node installer, so a Batch-lane role gets `.nvmrc`'s release for
+    the pre-push gate as the web image does."""
+    _archive(
+        context, ".nvmrc", "images/web/fetch_node.py", "images/web/node-releases.json"
+    )
 
 
 @dataclass(frozen=True)
@@ -246,7 +251,7 @@ IMAGES: dict[str, HostedImage] = {
     "plugin-run": HostedImage(
         "plugin-run",
         REPO_ROOT / "images" / "plugin-run" / "Dockerfile",
-        _stage_nothing,
+        _stage_plugin_run,
         base="control-plane",
     ),
 }

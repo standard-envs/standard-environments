@@ -80,3 +80,12 @@ output "plugin_run_service_account" {
 output "run_events_subscriptions" {
   value = { for deployment, sub in google_pubsub_subscription.run_events : deployment => sub.id }
 }
+
+# The topic Batch plugin jobs publish to, and each deployment's pull subscription on it.
+output "plugin_batch_events_topic" {
+  value = google_pubsub_topic.plugin_batch_events.id
+}
+
+output "plugin_batch_events_subscriptions" {
+  value = { for deployment, sub in google_pubsub_subscription.plugin_batch_events : deployment => sub.id }
+}

@@ -119,7 +119,7 @@ async def test_a_launch_finishing_after_delete_retains_its_handle(
     activities = PluginRunActivities(_deps(sessions, store, tmp_path, jobs, secrets))
     start = jobs.run
 
-    async def delete_during_start(env, *, timeout_seconds, record):
+    async def delete_during_start(env, *, timeout_seconds, record, lane="cloud-run"):
         """Delete the analysis while Cloud Run creates its execution."""
         async with sessions() as session, session.begin():
             row = await session.get(Analysis, analysis_id)

@@ -87,17 +87,24 @@ class FakeJobs:
         self.state = state
         self.runs: list[tuple[dict[str, str], int]] = []
         self.cancelled: list[str] = []
+        self.lanes: list[str] = []
         #: The recorded 2026-10-18 template's shape and execution times.
         self.shape = JobShape("ge-plugin-run", "us-east1", Decimal(2), 8192)
         self.start_time: datetime | None = None
         self.completion_time: datetime | None = None
 
     async def run(
-        self, env: dict[str, str], *, timeout_seconds: int, record: LaunchRecorder
+        self,
+        env: dict[str, str],
+        *,
+        timeout_seconds: int,
+        record: LaunchRecorder,
+        lane: str = "cloud-run",
     ) -> str:
-        """Record the launch, then start one execution."""
+        """Record the launch and its lane, then start one execution."""
         await record(self.shape)
         self.runs.append((env, timeout_seconds))
+        self.lanes.append(lane)
         return EXECUTION
 
     async def get(self, name: str) -> ExecutionView | None:
@@ -282,6 +289,8 @@ async def test_a_launch_hands_the_job_an_order_and_a_secret_only_it_reads(
     assert (order.skill, order.secret_version) == (skill, launched.secret_version)
     # Devin (PR 827): the agent's 6 hours, plus staging, its check and upload.
     assert timeout == 21600 + STAGE_RESERVE_SEC + FINISH_RESERVE_SEC
+    # A plugin that names no lane runs on the Cloud Run job, as before.
+    assert jobs.lanes == ["cloud-run"]
     async with sessions() as session:
         row = await session.get(Analysis, analysis_id)
     assert row is not None and (row.execution, launched.execution) == (
@@ -1171,7 +1180,7 @@ async def test_an_execution_the_launch_could_not_record_is_stopped(
     jobs, secrets = FakeJobs(), FakeSecrets()
     started = jobs.run
 
-    async def run_then_lose_the_row(env, *, timeout_seconds, record):  # noqa: ANN001, ANN202
+    async def run_then_lose_the_row(env, *, timeout_seconds, record, lane="cloud-run"):  # noqa: ANN001, ANN202
         """Start the execution, then drop the row so the launch cannot record it."""
         name = await started(env, timeout_seconds=timeout_seconds, record=record)
         async with sessions() as other, other.begin():
@@ -1306,7 +1315,7 @@ async def test_a_launch_holds_no_transaction_across_the_cloud_calls(
     started = jobs.run
     idle: list[int] = []
 
-    async def counting(env, *, timeout_seconds, record):  # noqa: ANN001, ANN202
+    async def counting(env, *, timeout_seconds, record, lane="cloud-run"):  # noqa: ANN001, ANN202
         """Start the execution, counting open transactions meanwhile."""
         async with sessions() as looking:
             idle.append(
@@ -1339,7 +1348,7 @@ async def test_a_run_cancelled_while_it_starts_is_recorded_and_stopped_by_the_po
     jobs, secrets = FakeJobs(), FakeSecrets()
     started = jobs.run
 
-    async def run_then_cancel(env, *, timeout_seconds, record):  # noqa: ANN001, ANN202
+    async def run_then_cancel(env, *, timeout_seconds, record, lane="cloud-run"):  # noqa: ANN001, ANN202
         """Start the execution, then cancel the analysis as a revoke would."""
         name = await started(env, timeout_seconds=timeout_seconds, record=record)
         async with sessions() as other, other.begin():
@@ -2024,7 +2033,7 @@ async def test_a_launch_records_its_usage_before_the_execution_starts(
     seen_before_run: list[object] = []
     record_run = jobs.run
 
-    async def run(env, *, timeout_seconds, record):  # noqa: ANN001, ANN202
+    async def run(env, *, timeout_seconds, record, lane="cloud-run"):  # noqa: ANN001, ANN202
         """Run with a recorder that also checks the attempt exists before `:run`."""
 
         async def watched(shape):  # noqa: ANN001, ANN202

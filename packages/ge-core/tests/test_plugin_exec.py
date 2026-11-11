@@ -2816,3 +2816,44 @@ async def test_a_langgraph_run_keeps_its_files_and_the_trajectory_by_the_result(
     assert [t["agent"]["name"] for t in trajectory["subagent_trajectories"]] == [
         "researcher"
     ]
+
+
+def test_on_the_batch_lane_a_role_runs_in_a_container_of_the_runs_image(
+    tmp_path: Path,
+) -> None:
+    """`docker run` mirrors `sandbox do`: HOME bound at its path as the workdir, only
+    the given env, and the bridge network (the VM drops metadata traffic) or none."""
+    from ge_core.plugin_exec import DockerSandbox, sandboxed
+
+    home = tmp_path / "home"
+    image = "us-east1-docker.pkg.dev/p/ge/plugin-run@sha256:" + "c" * 64
+    argv = sandboxed(
+        ["/opt/ge/clis/claude", "-p", "go"],
+        home=home,
+        env={"HOME": str(home)},
+        launcher=DockerSandbox(image),
+    )
+    assert argv[:4] == ["docker", "run", "--rm", "--init"]
+    assert argv[argv.index("--network") + 1] == "bridge"
+    assert f"type=bind,source={home},destination={home}" in argv
+    assert argv[argv.index("--workdir") + 1] == str(home)
+    assert argv[argv.index("--entrypoint") + 1] == "/opt/ge/clis/claude"
+    assert argv[-3:] == [image, "-p", "go"]
+    assert argv[argv.index("--env") + 1] == f"HOME={home}"
+    closed = sandboxed(
+        ["/bin/true"], home=home, env={}, launcher=DockerSandbox(image), egress=False
+    )
+    assert closed[closed.index("--network") + 1] == "none"
+
+
+def test_the_sandbox_is_docker_only_when_the_batch_lane_names_an_image(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Cloud Run's launcher stays the default; the Batch job's image env switches it."""
+    from ge_core.adapters.batch_plugin_jobs import SANDBOX_IMAGE_ENV
+    from ge_core.plugin_exec import SANDBOX, DockerSandbox, sandbox_launcher
+
+    monkeypatch.delenv(SANDBOX_IMAGE_ENV, raising=False)
+    assert sandbox_launcher() == SANDBOX
+    monkeypatch.setenv(SANDBOX_IMAGE_ENV, "img@sha256:" + "d" * 64)
+    assert sandbox_launcher() == DockerSandbox("img@sha256:" + "d" * 64)

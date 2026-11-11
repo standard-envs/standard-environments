@@ -130,12 +130,19 @@ class WorkerSettings(BaseSettings):
     plugin_run_job: str = "ge-plugin-run"
     #: The job's account, the one reader each run's `ge-plugin-<id>` secret names.
     plugin_run_service_account: str | None = None
+    #: A `lane = "gcpbatch"` plugin's VM: room for Docker, Postgres, Node and the clone.
+    plugin_run_batch_machine_type: str = "e2-standard-8"
+    plugin_run_batch_disk_gb: int = Field(default=100, ge=50)
+    #: The topic Batch plugin jobs publish state changes to (`ge-plugin-batch-events`).
+    plugin_batch_events_topic: str | None = None
 
     #: Pull subscriptions this deployment reads: Batch job state changes, Cloud Run
     #: execution ends and live-relay object writes. Unset, the provider reconcile finds
     #: every change, and an open trial stream updates only on job events.
     batch_events_subscription: str | None = None
     run_events_subscription: str | None = None
+    #: State changes of plugin runs on the Batch lane (`ge-plugin-batch-events`).
+    plugin_batch_events_subscription: str | None = None
     relay_events_subscription: str | None = None
     #: Call-record object writes (`infra/litellm/gcp/call_records.tf`); unset, records
     #: are kept in GCS but not indexed.
@@ -152,6 +159,7 @@ class WorkerSettings(BaseSettings):
     @field_validator(
         "batch_events_subscription",
         "run_events_subscription",
+        "plugin_batch_events_subscription",
         "relay_events_subscription",
         "gateway_calls_subscription",
         "plugin_trigger_project",
