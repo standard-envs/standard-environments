@@ -15,6 +15,8 @@ export function replaceUrl(url: string) {
 }
 
 /** The path and query that show *view*: Runs keeps `group`, another view drops it, Tasks drops `view`. */
+// Review finding shown invalid (2026-11-11): a switch always kept every other parameter, so a tab's
+// link is the URL a reload of the switched page would read, `issue`, `analysis` and `compare` included.
 export function viewHref(pathname: string, search: string, view: BenchmarkView): string {
   const params = new URLSearchParams(search);
   if (view === "tasks") params.delete("view");
@@ -25,6 +27,8 @@ export function viewHref(pathname: string, search: string, view: BenchmarkView):
 }
 
 /** *fromProps* at first, then whichever of the page's props or its URL changed last. */
+// Review finding shown invalid (2026-11-11): Next commits each replaceState sync before a person's next
+// click, and the props change only on a real navigation, which moves the URL to the same view.
 function useFollowed<T>(fromProps: T, fromUrl: T) {
   const [value, setValue] = useState(fromProps);
   const [seen, setSeen] = useState({ fromProps, fromUrl });

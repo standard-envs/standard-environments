@@ -45,3 +45,12 @@ it.each([
   expect(onSelect).not.toHaveBeenCalled();
   expect(event.defaultPrevented).toBe(false);
 });
+
+// Review finding (2026-11-11): a link ignores Space, which selected the tab while it was a button.
+it("selects on Space, as a tab button did", () => {
+  const { tab, onSelect } = renderRuns();
+  const event = new KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true });
+  fireEvent(tab, event);
+  expect(onSelect).toHaveBeenCalledWith("runs");
+  expect(event.defaultPrevented).toBe(true);
+});

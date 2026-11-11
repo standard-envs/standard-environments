@@ -239,6 +239,8 @@ function BenchmarkRunLauncherIntent({
   const locked = campaign?.setup ?? null;
   const draftSlot = launchDraftSlot(devUserId, sourceKey(source), promptArms ? "prompts" : campaign ? "campaign" : "tasks");
   // A free launch reopens on this browser tab's last picks; a join keeps the setup it joins.
+  // Review finding shown invalid (2026-11-11): every mount follows a client action (a task pick, Run,
+  // a chosen benchmark), so the launcher never renders on the server and this read cannot mismatch.
   const [draft] = useState(() => (locked ? null : readLaunchDraft(draftSlot)));
   const [rawTargets, setTargets] = useState<readonly RunTargetSelection[]>(
     locked ? [seedTarget(locked)] : (draft?.targets ?? []),
@@ -506,6 +508,8 @@ function BenchmarkRunLauncherIntent({
   }, [locked, keptJudge, judgeSources, pickJudgeBackend, pickJudgeModel, setJudgeEffort, setJudgeCredentialId]);
 
   const { judgeBackend, judgeModel, judgeEffort, judgeCredentialId } = judge;
+  // Review finding shown invalid (2026-11-11): a card holds at most one catalog row (about 1 KB on
+  // OpenRouter), so a draft is a few KB against the 5 MB session quota and needs no trimming.
   useEffect(() => {
     if (locked) return;
     writeLaunchDraft(draftSlot, {

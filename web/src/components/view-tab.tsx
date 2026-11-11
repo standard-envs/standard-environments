@@ -1,7 +1,7 @@
 "use client";
 
 import { usePathname, useSearchParams } from "next/navigation";
-import type { MouseEvent, ReactNode } from "react";
+import type { KeyboardEvent, MouseEvent, ReactNode } from "react";
 
 import { viewHref, type BenchmarkView } from "@/lib/url-view";
 
@@ -32,6 +32,13 @@ export function ViewTab({
     onSelect(view);
   }
 
+  /** Space selects a tab as it did when tabs were buttons; Enter already clicks a link. */
+  function keyDown(event: KeyboardEvent<HTMLAnchorElement>) {
+    if (event.key !== " ") return;
+    event.preventDefault();
+    onSelect(view);
+  }
+
   return (
     <a
       role="tab"
@@ -39,6 +46,7 @@ export function ViewTab({
       href={viewHref(pathname, search, view)}
       data-docs-follow-target={docsFollowTarget}
       onClick={click}
+      onKeyDown={keyDown}
       className={className}
     >
       {children}

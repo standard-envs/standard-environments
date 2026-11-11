@@ -814,6 +814,8 @@ it("keeps Tasks, its unsaved order and Prompts mounted while access is re-checke
     expect(await screen.findByText("Checking access…")).toBeInTheDocument();
     expect(screen.queryByRole("table", { name: "Ranked configurations" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Benchmark actions" })).not.toBeInTheDocument();
+    // Review finding (2026-11-11): the fields and notes come from the kept detail, so they wait too.
+    expect(screen.queryByText("domain", { selector: "dt" })).not.toBeInTheDocument();
     // Prompts' editors hold the only copy of unsaved text, so its workspace stays mounted too.
     expect(document.querySelector('[data-view="prompts"]')).toHaveAttribute("hidden");
     await act(async () => { answer().resolve(customBenchmark({ taskCount: 2, hasPrompts: true })); });

@@ -897,7 +897,7 @@ in many. The public benchmark page has no such column, since its rows are the or
   A middle, modified or right click opens the view in a new browser tab. When a Zero reconnect or a
   withdrawn stored row moves Leaderboard's or Analyze's access boundary, the page shows "Checking
   access…" and keeps Tasks, Prompts and Task QA mounted but hidden until the benchmark re-read
-  answers; a refused re-read removes them. The benchmark launcher keeps its picks (targets, rounds,
+  answers; the actions, fields, notes and repository panel wait too, and a refused re-read removes them. The benchmark launcher keeps its picks (targets, rounds,
   cap, continuation, skills, retries, lane and judge) in session storage per user, benchmark and
   launcher (`lib/launch-draft.ts`), so a reload in the same browser tab reopens the form as left; a
   campaign join keeps the setup it joins and stores nothing.

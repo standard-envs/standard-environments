@@ -372,7 +372,7 @@ function CustomBenchmarkDetailView({
           {benchmark.error ? (
             <LoadError error={benchmark.error} onRetry={() => void benchmark.refetch()} />
           ) : null}
-          {archived ? (
+          {archived && !rechecking ? (
             <p
               role="status"
               className="border-b border-border-soft bg-warn-dim px-4 py-2 font-mono text-[11.5px] text-warn"
@@ -380,12 +380,12 @@ function CustomBenchmarkDetailView({
               Archived. Its tasks and runs stay readable; it can no longer be edited or run.
             </p>
           ) : null}
-          {data.locked && owned ? (
+          {data.locked && owned && !rechecking ? (
             <p role="status" className="border-b border-border-soft bg-accent-dim px-4 py-2 font-mono text-[11.5px] text-accent">
               Only an admin changes its fields or tasks now.
             </p>
           ) : null}
-          {listed ? (
+          {listed && !rechecking ? (
             <p role="status" className="border-b border-border-soft px-4 py-2 font-mono text-[11.5px] text-muted">
               On the public site · {data.listingRefreshedAt ? `refreshed ${formatViewerTimestamp(data.listingRefreshedAt)}` : "first refresh pending"}
             </p>
@@ -404,7 +404,7 @@ function CustomBenchmarkDetailView({
           {/* Task QA keeps its own band preference, collapsed until the user opens it. */}
           <BenchmarkDetails key={`${identity.userId}:${benchmarkId}`} storageKey={`ge.benchmark-details:${identity.userId}:${benchmarkId}${view === "qa" ? ":qa" : ""}`}
             defaultCollapsed={view === "qa"} holdOpen={Boolean(editing)} workspaceRef={view === "qa" ? qaWorkspace : undefined}>
-          {editing ? (
+          {rechecking ? null : editing ? (
             <section aria-label="Edit benchmark" className="surface-card m-4 max-w-xl p-4">
               <CustomBenchmarkForm
                 value={editing}
@@ -442,7 +442,7 @@ function CustomBenchmarkDetailView({
 
           {/* Review note (PR 804): a repository benchmark's members stay editable on purpose;
               the next import, or Make current on another import, replaces them again. */}
-          <div className={view === "analyze" ? "hidden" : undefined}>
+          <div className={view === "analyze" || rechecking ? "hidden" : undefined}>
           <RepoBenchmarkPanel
             benchmarkId={benchmarkId}
             canWrite={editable}
