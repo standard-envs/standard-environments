@@ -83,8 +83,10 @@ under `resolved`). Two options are on the table; neither is chosen:
 - **Follow the source.** `reward` stays the source's 1-or-0, and the fraction the grader already counts is written beside it under
   its own key (`pass_fraction`, or the source's own: SWE-bench's F2P fraction, deep-swe's `partial`, CTRF counts). SE's Analyze
   board already shows such a key: every scored reward dimension is stored as a `reward:<dimension>` quality metric
-  (`metric_registry.py`) and is selectable on the board, so near-misses stay visible there. Whether Harbor's own `harbor analyze`
-  reads keys other than `reward` has not been checked.
+  (`metric_registry.py`). The board keeps a grader key only when some run group has it on two or more tasks, or on every task the
+  board covers ([Analyze board](../architectures/analyze-board.md)), so near-misses stay visible when the key has one name across a
+  set's tasks (`pass_fraction`), not when its name varies per task. Whether Harbor's own `harbor analyze` reads keys other than
+  `reward` has not been checked.
 - **Fraction as reward.** The fraction becomes `reward`, the source's verdict moves to `resolved`, and each set discloses the change.
 
 Under either option, the 81 sets fall into a few generator families, so a fix is a few generator changes, not 81 bundle edits:
