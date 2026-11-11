@@ -1,0 +1,7 @@
+- note: "okf/architectures/open-code-review-eval.md"
+  by: "claude/docs-ocr-role-sections"
+  at: "2026-11-11T01:22:36Z"
+  kind: reread
+  status: pass
+  method: "Re-read the whole note against open-code-review-evals 4aab0ba (bundle.toml, generator/generate.py, import_cases.py, merge_comments.py, collect_ocr.py, the generated evals/ge-d04 task folder, its Dockerfile and steps), the fork at 38c3a06 (internal/delegate/sections.go, cmd/opencodereview/delegate_cmd.go), the 2026-11-10 beast gate logs and the live members of benchmark e567a349. Not re-read this pass: .github/workflows/open-code-review.yml, repo_sources.py and repo_manifest.py, whose sections of the note did not change."
+  details: "Rewritten for one Harbor step per OCR rule section plus a report step; diagram panels 6 and 7 redrawn and every other panel corrected to the new layout."
