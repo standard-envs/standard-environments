@@ -1,0 +1,7 @@
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/docs-call-records-reading"
+  at: "2026-11-11T16:36:50Z"
+  kind: reread
+  status: pass
+  method: "Read the Call records section against infra/litellm/callbacks/ge_call_records.py (_upload sets content_encoding gzip), litellm_route_lifecycle.prepare and litellm_proxy.mint_virtual_key (plugin and task QA routes mint job-shaped keys with user_id), and GatewayCallRecord in ge_api/db/tables/gateway_routes.py. The 15-of-15 count is a read-only 2026-11-11 query of LiteLLM_SpendLogs and gateway_call_records since 05:40 UTC. The rest of the note was not re-read."
+  details: "Call records: new Reading records paragraph (index columns, gzip transcoding, first records at PR 1745's release, spend-log startTime is zoneless UTC, 15-of-15 check); owned-key paragraph names plugin and task QA routes and that a sign-in run has no record."
