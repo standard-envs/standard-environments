@@ -697,6 +697,32 @@ allowed_hosts = ["*.anthropic.com"]
     assert plan.verifier_phase.allowed_hosts == ["*.anthropic.com", "gw.test"]
 
 
+def test_the_pin_reads_a_provider_outage_as_transient(tmp_path: Path) -> None:
+    """xAI's 525 was `UnknownApiError`, so no retry fired; a replay that loses the
+    transient-status rows fails on the pin move, not at the next outage."""
+    from types import SimpleNamespace
+
+    from harbor.agents.installed.base import ApiOverloadedError
+    from harbor.agents.installed.grok_build import GrokBuild
+
+    from ge_core.harbor.attempt_outcome import (
+        PROVIDER_UNAVAILABLE,
+        TRANSIENT_AGENT_EXCEPTIONS,
+    )
+
+    stdout = (
+        '{"type":"result","num_turns":20}\nError: Internal error: {\n  "message": '
+        '"API error (status 525 <unknown status code>): Secure connection to Grok '
+        'failed. (HTTP 525).",\n  "http_status": 525\n}\n'
+    )
+    agent = GrokBuild(logs_dir=tmp_path, model_name="xai/grok-4.7")
+    result = SimpleNamespace(return_code=1, stdout=stdout, stderr=None)
+    error = agent._classify_exec_error("grok ...", result)
+
+    assert isinstance(error, ApiOverloadedError)
+    assert TRANSIENT_AGENT_EXCEPTIONS[type(error).__name__] == PROVIDER_UNAVAILABLE
+
+
 def test_the_pin_runs_setup_clear_of_a_task_preload() -> None:
     """A task's frozen clock failed apt and TLS during Grok's setup; it is meant for the
     agent's run, so a replay that loses the clear fails on the pin move."""
