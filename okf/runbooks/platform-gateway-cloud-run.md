@@ -62,10 +62,14 @@ terraform -chdir="$REPO_ROOT/infra/litellm/gcp" apply
 An edit to `infra/litellm/config.yaml` creates a config secret version and changes
 the gateway service template to that version. Apply rolls a new revision so
 LiteLLM loads the changed configuration at startup. The callbacks secret holds
-`ge_callbacks.py` and, as a second version, `ge_call_records.py` (2026-11-10),
-both mounted at `/callbacks` (Cloud Run cannot nest them under `/config`) with
-`PYTHONPATH=/callbacks`. Each version is pinned on the template, so editing
-either callback rolls a revision the same way a config edit does. The service
+`ge_callbacks.py` and, as further versions, `ge_call_records.py` (2026-11-10)
+and `ge_cache_rules.json` (2026-11-11), all mounted at `/callbacks` (Cloud Run
+cannot nest them under `/config`) with `PYTHONPATH=/callbacks`. Each version is
+pinned on the template, so editing any of the three rolls a revision the same
+way a config edit does. `ge_cache_rules.json` is not edited by hand:
+`scripts/gateway_cache_rules.py` writes it from the provider upstream registry,
+and `ge_callbacks.py` reads it at import, so every revision must mount it
+(`test_the_gateway_mounts_every_file_beside_the_hook`). The service
 also gets `GE_CALL_RECORDS_BUCKET`, the `<project>-gateway-calls` bucket that
 `call_records.tf` makes; with it unset, no call record is written. Before the response checks in
 section 3, inspect the serving revision and its mounted secret version:
