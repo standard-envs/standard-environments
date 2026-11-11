@@ -1077,6 +1077,33 @@ async def test_a_switch_settle_overtaken_by_another_writes_the_newer_value(
     assert gateway.named("record_switch")[-1] == ("record_switch", OWNER, False)
 
 
+async def test_a_switch_settle_overtaken_every_round_keeps_its_asks(
+    session, users, gateway, api_app
+):
+    """Every write is overtaken by a newer change, so the drain fails it and keeps the
+    asks for the retry instead of deleting them as settled."""
+    ask = GatewaySyncAsk(kind="record_switch", subject=OWNER)
+    session.add(ask)
+    await session.commit()
+    ask_id = ask.ask_id
+    values = iter([False, True, False])
+
+    async def changed_before_it_lands() -> None:
+        """The person flips recording again while this write is in flight."""
+        await session.execute(
+            sa.update(User)
+            .where(User.user_id == OWNER)
+            .values(record_gateway_calls=next(values))
+        )
+        await session.commit()
+        gateway.before["record_switch"] = changed_before_it_lands
+
+    gateway.before["record_switch"] = changed_before_it_lands
+
+    assert await _drain(session, gateway, api_app) == (True, True)
+    assert await session.get(GatewaySyncAsk, ask_id, populate_existing=True) is not None
+
+
 async def test_saving_the_switch_unchanged_asks_nothing(
     client, session, users, gateway
 ):

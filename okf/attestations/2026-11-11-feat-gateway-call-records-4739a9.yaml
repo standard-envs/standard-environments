@@ -159,3 +159,10 @@
   status: pass
   method: "Re-read the Call records 'Switch' paragraph against se_key_access.settle_record_switch and settle_saved_key after review round 3 (Greptile). The rest of the note was not re-read."
   details: "Switch: settle_record_switch re-reads the row after each write like settle_saved_key, so two workers draining one ask cannot leave an older value."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/gateway-call-records"
+  at: "2026-11-11T04:46:36Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Call records 'Switch' paragraph against se_key_access.settle_record_switch and drain_sync_asks after review round 4 (Codex). The rest of the note was not re-read."
+  details: "Switch: a settle still changing after SETTLE_ROUNDS raises, so drain_sync_asks keeps its asks for the retry."

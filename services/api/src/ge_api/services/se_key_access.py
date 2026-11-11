@@ -329,7 +329,7 @@ async def settle_record_switch(
     session: AsyncSession, lifecycle: GatewayRouteLifecycle, user_id: str
 ) -> None:
     """Write *user_id*'s call-record switch as their row holds it, re-reading after
-    each write as saved keys do; a deleted person's switch is written off."""
+    each write as saved keys do; raises while it keeps moving, so its asks stay."""
     applied: bool | None = None
     for _ in range(SETTLE_ROUNDS):
         on = bool(
@@ -343,6 +343,7 @@ async def settle_record_switch(
         # Ends the read's transaction, so the re-read sees a settle landed meanwhile.
         await session.commit()
         applied = on
+    raise RuntimeError(f"call-record switch for {user_id} kept changing; retried")
 
 
 async def drain_sync_asks(
