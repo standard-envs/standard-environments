@@ -312,7 +312,8 @@ async def test_a_due_refresh_commits_before_the_provider_read(
     response = await client.post("/settings/credentials/usage", headers=owner)
 
     assert response.status_code == 200, response.text
-    assert order == ["refresh", "commit", "read"]
+    # The last commit stores this click's answers, after every read.
+    assert order == ["refresh", "commit", "read", "commit"]
 
 
 async def test_a_fresh_sign_in_is_rechecked_when_the_click_reaches_it(
@@ -441,11 +442,11 @@ async def test_an_api_key_commits_the_list_before_its_read(
     del no_provider_validation
     order: list[str] = []
 
-    async def listing(session, *, user_id):
+    async def listing(session, *, user_id, include_revoked=False):
         """Record the commit that closes the credential list."""
         from ge_api.services.credentials import list_credentials as real
 
-        rows = await real(session, user_id=user_id)
+        rows = await real(session, user_id=user_id, include_revoked=include_revoked)
         commit = session.commit
 
         async def committed():
@@ -479,7 +480,8 @@ async def test_an_api_key_commits_the_list_before_its_read(
     response = await client.post("/settings/credentials/usage", headers=owner)
 
     assert response.status_code == 200, response.text
-    assert order == ["commit", "read"]
+    # The last commit stores this click's answers, after the read.
+    assert order == ["commit", "read", "commit"]
 
 
 @pytest.mark.parametrize(
@@ -741,3 +743,456 @@ async def test_the_usage_window_refuses_the_next_check(
 
     assert first.status_code == 200, first.text
     assert second.status_code == 429, second.text
+
+
+# --- Admin keys, assignment, and stored reads (shapes probed 2026-11-11) ---
+
+ADMIN = "sk-admin-" + "Qw8Ex2m" * 8 + "ADMN"
+AGENT_KEY = "sk-proj-" + "Ju7Lm3q" * 6 + "AGNT"
+GRADER_KEY = "sk-proj-" + "Kf6Vn2w" * 6 + "GRDR"
+
+
+def _admin_respond(request: httpx.Request) -> httpx.Response:
+    """OpenAI's admin routes, shaped as the live org answered (synthetic ids)."""
+    path = request.url.path
+    if path == "/v1/organization/costs":
+        return httpx.Response(
+            200,
+            json={
+                "object": "page",
+                "has_more": False,
+                "data": [
+                    {
+                        "object": "bucket",
+                        "results": [
+                            {
+                                "amount": {"currency": "usd", "value": 52.891565},
+                                "api_key_id": "key_agent",
+                            },
+                            {
+                                "amount": {"currency": "usd", "value": 1.25},
+                                "api_key_id": "key_grader",
+                            },
+                        ],
+                    }
+                ],
+            },
+        )
+    if path == "/v1/organization/projects":
+        return httpx.Response(
+            200,
+            json={"data": [{"id": "proj_x"}], "has_more": False, "last_id": "proj_x"},
+        )
+    if path == "/v1/organization/projects/proj_x/api_keys":
+        return httpx.Response(
+            200,
+            json={
+                "data": [
+                    {"id": "key_agent", "redacted_value": "sk-proj-****AGNT"},
+                    {"id": "key_grader", "redacted_value": "sk-proj-****GRDR"},
+                ],
+                "has_more": False,
+                "last_id": "key_grader",
+            },
+        )
+    raise AssertionError(f"unexpected usage call {request.url}")
+
+
+@pytest.fixture
+def admin_transport(monkeypatch: pytest.MonkeyPatch) -> list[httpx.Request]:
+    """The click's HTTP client answering OpenAI's admin routes."""
+    seen: list[httpx.Request] = []
+
+    def client() -> httpx.AsyncClient:
+        """Record each call and answer from `_admin_respond`."""
+
+        def respond(request: httpx.Request) -> httpx.Response:
+            """Record one call and answer with the stand-in payload."""
+            seen.append(request)
+            return _admin_respond(request)
+
+        return httpx.AsyncClient(transport=httpx.MockTransport(respond))
+
+    monkeypatch.setattr("ge_api.routers.settings.usage_http_client", client)
+    return seen
+
+
+async def _store(
+    client: httpx.AsyncClient, headers: dict[str, str], **body: object
+) -> dict[str, object]:
+    """Create one credential and return its read model."""
+    response = await client.post("/settings/credentials", json=body, headers=headers)
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+async def test_one_admin_key_gives_each_assigned_key_its_own_spend(
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+    no_provider_validation: None,
+    admin_transport: list[httpx.Request],
+) -> None:
+    """An agent key and a grader key share one admin key, read once per click."""
+    del no_provider_validation
+    owner = as_user(users["contributor"])
+    admin = await _store(
+        client,
+        owner,
+        provider="openai",
+        kind="admin_key",
+        label="oai_admin",
+        secret=ADMIN,
+    )
+    agent = await _store(
+        client,
+        owner,
+        provider="openai",
+        kind="api_key",
+        label="agent_key",
+        secret=AGENT_KEY,
+        admin_credential_id=admin["credential_id"],
+    )
+    grader = await _store(
+        client,
+        owner,
+        provider="openai",
+        kind="api_key",
+        label="grader_key",
+        secret=GRADER_KEY,
+    )
+    assigned = await client.patch(
+        f"/settings/credentials/{grader['credential_id']}",
+        json={"admin_credential_id": admin["credential_id"]},
+        headers=owner,
+    )
+    assert assigned.status_code == 200, assigned.text
+    assert assigned.json()["admin_credential_id"] == admin["credential_id"]
+
+    response = await client.post("/settings/credentials/usage", headers=owner)
+
+    assert response.status_code == 200, response.text
+    assert ADMIN not in response.text
+    rows = {row["credential_id"]: row for row in response.json()}
+    assert rows[admin["credential_id"]]["spent"]["amount"] == "54.14"
+    agent_row = rows[agent["credential_id"]]
+    assert agent_row["status"] == "ok"
+    assert agent_row["spent"]["amount"] == "52.89"
+    assert agent_row["detail"].startswith("Via admin key oai_admin.")
+    assert rows[grader["credential_id"]]["spent"]["amount"] == "1.25"
+    costs = [r for r in admin_transport if r.url.path == "/v1/organization/costs"]
+    assert len(costs) == 1
+
+
+async def test_a_stored_check_survives_until_the_next_one(
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+    no_provider_validation: None,
+    admin_transport: list[httpx.Request],
+) -> None:
+    """GET returns the last click to its owner only; the next click replaces it."""
+    del no_provider_validation, admin_transport
+    owner = as_user(users["contributor"])
+    other = as_user(users["reviewer"])
+    admin = await _store(
+        client,
+        owner,
+        provider="openai",
+        kind="admin_key",
+        label="oai_admin",
+        secret=ADMIN,
+    )
+    before = await client.get("/settings/credentials/usage", headers=owner)
+    assert before.status_code == 200 and before.json() == []
+
+    checked = await client.post("/settings/credentials/usage", headers=owner)
+    stored = await client.get("/settings/credentials/usage", headers=owner)
+
+    assert stored.status_code == 200, stored.text
+    assert stored.json() == checked.json()
+    assert (await client.get("/settings/credentials/usage", headers=other)).json() == []
+    again = await client.post("/settings/credentials/usage", headers=owner)
+    restored = await client.get("/settings/credentials/usage", headers=owner)
+    assert restored.json()[0]["checked_at"] == again.json()[0]["checked_at"]
+    assert restored.json()[0]["credential_id"] == admin["credential_id"]
+
+
+async def test_a_replaced_secret_hides_its_old_stored_check(
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+    no_provider_validation: None,
+    usage_transport: list[httpx.Request],
+) -> None:
+    """A read belongs to the key it read: a new secret drops it until the next click."""
+    del no_provider_validation, usage_transport
+    owner = as_user(users["contributor"])
+    claude = await _store(client, owner, **_body())
+    await client.post("/settings/credentials/usage", headers=owner)
+    assert (
+        len((await client.get("/settings/credentials/usage", headers=owner)).json())
+        == 1
+    )
+
+    replaced = await client.patch(
+        f"/settings/credentials/{claude['credential_id']}",
+        json={"secret": OTHER},
+        headers=owner,
+    )
+
+    assert replaced.status_code == 200, replaced.text
+    assert (await client.get("/settings/credentials/usage", headers=owner)).json() == []
+
+
+async def test_an_assigned_key_says_its_admin_key_was_revoked(
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+    no_provider_validation: None,
+    admin_transport: list[httpx.Request],
+) -> None:
+    """Revoking the admin key keeps the link, and the key's row says why."""
+    del no_provider_validation, admin_transport
+    owner = as_user(users["contributor"])
+    admin = await _store(
+        client,
+        owner,
+        provider="openai",
+        kind="admin_key",
+        label="oai_admin",
+        secret=ADMIN,
+    )
+    agent = await _store(
+        client,
+        owner,
+        provider="openai",
+        kind="api_key",
+        label="agent_key",
+        secret=AGENT_KEY,
+        admin_credential_id=admin["credential_id"],
+    )
+    gone = await client.delete(
+        f"/settings/credentials/{admin['credential_id']}", headers=owner
+    )
+    assert gone.status_code == 200, gone.text
+
+    rows = (await client.post("/settings/credentials/usage", headers=owner)).json()
+
+    row = next(r for r in rows if r["credential_id"] == agent["credential_id"])
+    assert row["status"] == "unsupported"
+    assert row["detail"] == "Its admin key oai_admin was revoked."
+
+
+async def test_assignment_refuses_anything_but_the_owners_live_admin_key(
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+    no_provider_validation: None,
+) -> None:
+    """Another's key, a non-admin key, a revoked one and a subscription are refused."""
+    del no_provider_validation
+    owner = as_user(users["contributor"])
+    other = as_user(users["reviewer"])
+    theirs = await _store(
+        client,
+        other,
+        provider="openai",
+        kind="admin_key",
+        label="their_admin",
+        secret=ADMIN,
+    )
+    plain = await _store(
+        client,
+        owner,
+        provider="openai",
+        kind="api_key",
+        label="plain",
+        secret=GRADER_KEY,
+    )
+    codex = await _store(
+        client,
+        owner,
+        provider="openai",
+        kind="oauth_subscription",
+        label="codex",
+        secret=OPENAI,
+    )
+    mine = await _store(
+        client,
+        owner,
+        provider="openai",
+        kind="admin_key",
+        label="mine",
+        secret=ADMIN + "x",
+    )
+
+    async def assign(target: dict[str, object], admin_id: object) -> httpx.Response:
+        """PATCH one assignment as the owner."""
+        return await client.patch(
+            f"/settings/credentials/{target['credential_id']}",
+            json={"admin_credential_id": admin_id},
+            headers=owner,
+        )
+
+    foreign = await assign(plain, theirs["credential_id"])
+    assert foreign.status_code == 422 and "not found" in foreign.text
+    assert "their_admin" not in foreign.text
+    not_admin = await assign(plain, codex["credential_id"])
+    assert not_admin.status_code == 422 and "not an admin key" in not_admin.text
+    on_subscription = await assign(codex, mine["credential_id"])
+    assert on_subscription.status_code == 422
+    await client.delete(f"/settings/credentials/{mine['credential_id']}", headers=owner)
+    revoked = await assign(plain, mine["credential_id"])
+    assert revoked.status_code == 422 and "revoked" in revoked.text
+    anthropic_admin = await client.post(
+        "/settings/credentials",
+        json=_body(
+            kind="admin_key",
+            label="ant_admin",
+            secret="sk-ant-admin01-" + "Zm4Qp7n" * 8,
+        ),
+        headers=owner,
+    )
+    assert anthropic_admin.status_code == 422, anthropic_admin.text
+
+
+async def test_null_removes_an_assignment(
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+    no_provider_validation: None,
+) -> None:
+    """An explicit null clears the link; leaving the field out keeps it."""
+    del no_provider_validation
+    owner = as_user(users["contributor"])
+    admin = await _store(
+        client,
+        owner,
+        provider="openai",
+        kind="admin_key",
+        label="oai_admin",
+        secret=ADMIN,
+    )
+    agent = await _store(
+        client,
+        owner,
+        provider="openai",
+        kind="api_key",
+        label="agent_key",
+        secret=AGENT_KEY,
+        admin_credential_id=admin["credential_id"],
+    )
+    path = f"/settings/credentials/{agent['credential_id']}"
+    renamed = await client.patch(path, json={"label": "agent_two"}, headers=owner)
+    assert renamed.json()["admin_credential_id"] == admin["credential_id"]
+
+    cleared = await client.patch(
+        path, json={"admin_credential_id": None}, headers=owner
+    )
+
+    assert cleared.status_code == 200, cleared.text
+    assert cleared.json()["admin_credential_id"] is None
+
+
+async def test_an_admin_key_never_funds_a_run_or_becomes_default(
+    client: httpx.AsyncClient,
+    session,
+    users: dict[str, str],
+    no_provider_validation: None,
+) -> None:
+    """The row says why, set-default refuses, and run selection refuses its id."""
+    from ge_api.services.credentials import (
+        CredentialUnusable,
+        select_credentials_for_job,
+    )
+
+    del no_provider_validation
+    owner = as_user(users["contributor"])
+    admin = await _store(
+        client,
+        owner,
+        provider="openai",
+        kind="admin_key",
+        label="oai_admin",
+        secret=ADMIN,
+    )
+    assert admin["usable"] is False
+    assert "admin key" in admin["unusable_reason"]
+    default = await client.put(
+        f"/settings/credentials/{admin['credential_id']}/default", headers=owner
+    )
+    assert default.status_code == 409, default.text
+    with pytest.raises(CredentialUnusable, match="admin key"):
+        await select_credentials_for_job(
+            session,
+            user_id=users["contributor"],
+            agents=["codex"],
+            agent_credential_id=admin["credential_id"],
+        )
+    spendless = await select_credentials_for_job(
+        session, user_id=users["contributor"], agents=["nop"]
+    )
+    assert spendless == {}
+
+
+async def test_settings_offers_admin_keys_only_where_usage_reads_them(
+    client: httpx.AsyncClient, users: dict[str, str]
+) -> None:
+    """OpenAI's options include Admin key; Anthropic's do not until it has a reader."""
+    options = await client.get(
+        "/settings/credential-options", headers=as_user(users["contributor"])
+    )
+    kinds = {row["provider"]: row["kinds"] for row in options.json()}
+    assert "admin_key" in kinds["openai"]
+    assert "admin_key" not in kinds["anthropic"]
+
+
+async def test_assignment_takes_the_name_lock_before_the_row(
+    isolated_engine,  # noqa: ANN001
+) -> None:
+    """Assigning takes the secret-registry lock before the key's row, as rename does,
+    so an edit that assigns and renames cannot deadlock against a rename of it."""
+    from uuid import uuid4
+
+    import sqlalchemy as sa
+    from sqlalchemy.exc import DBAPIError
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from ge_api.db.tables import User, UserCredential
+    from ge_api.services.credentials import assign_admin_key, lock_secret_registry
+    from ge_core.models.credential import CredentialKind, CredentialProvider
+    from ge_core.ports.identity import Role
+
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    owner = "dev-assign-order"
+    admin, key = (
+        UserCredential(
+            user_id=owner,
+            provider=CredentialProvider.OPENAI,
+            kind=kind,
+            label=f"{kind.value}_key",
+            secret_ref=f"test:{uuid4().hex}",
+            fingerprint=uuid4().hex,
+            hint="sk-",
+        )
+        for kind in (CredentialKind.ADMIN_KEY, CredentialKind.API_KEY)
+    )
+    async with factory() as seed, seed.begin():
+        seed.add(User(user_id=owner, role=Role.CONTRIBUTOR))
+        await seed.flush()
+        seed.add_all([admin, key])
+
+    async with factory() as holder, holder.begin():
+        await lock_secret_registry(holder)
+        async with factory() as editor:
+            await editor.execute(sa.text("SET LOCAL lock_timeout = '1s'"))
+            with pytest.raises(DBAPIError, match="lock timeout"):
+                await assign_admin_key(
+                    editor,
+                    credential_id=key.credential_id,
+                    user_id=owner,
+                    admin_credential_id=admin.credential_id,
+                )
+            # The timed-out assignment never reached the key's row.
+            async with factory() as probe, probe.begin():
+                await probe.execute(sa.text("SET LOCAL lock_timeout = '1s'"))
+                await probe.execute(
+                    sa.select(UserCredential.credential_id)
+                    .where(UserCredential.credential_id == key.credential_id)
+                    .with_for_update()
+                )
