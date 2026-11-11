@@ -1008,6 +1008,10 @@ client named it, provider, stream flag, status and error, start, first token, en
 client headers in `KEPT_HEADERS`, the client's body and the response. Start is
 `proxy_server_request.arrival_time`, because LiteLLM's own start on an Anthropic stream is the first
 upstream byte. The body is the one the client sent, so a client's system prompt and tools are in it.
+LiteLLM logs the body as the pre-call hooks leave it, so before the saved-key hook rewrites the
+model and reasoning fields it keeps the client's own values on `proxy_server_request`
+(`CLIENT_FIELDS`), which no provider is sent; the record puts them back and keeps the address's
+`x-ge-model` and `x-ge-reasoning` as headers.
 The body drops the fields LiteLLM or the hook added (`api_key`, `api_base`, `litellm_credential_name`,
 LiteLLM's own `metadata` with the request headers, and the `stream_options` LiteLLM injects), and the
 provider key's value is cut from the whole record before it is written.
@@ -1029,7 +1033,7 @@ default on; `GET` and `PUT /settings/gateway-calls`). A change writes a `record_
 and the worker's `settle_record_switch` writes the LiteLLM credential `ge-rec-<sha256(user)[:32]>`
 with the one value `{ge_record_calls: on|off}`, because LiteLLM refuses a credential with no values.
 The callback reads that credential with `read_saved_key` on every call, as the hook reads saved keys,
-so a change counts from the next call. No credential means on. A deleted person's switch is written
+so a change counts from the first call after the worker writes it. No credential means on. A deleted person's switch is written
 off. One switch covers SE, job and plugin keys. It is not on the key's metadata because
 `/key/update` replaces a key's whole metadata and would wipe `ge_user_id` (probe 2026-11-10).
 
@@ -1046,11 +1050,14 @@ unindexed. No page reads records yet, and nothing deletes them.
 
 **Front door.** It forwards `x-claude-code-session-id`, `x-claude-code-agent-id`,
 `x-claude-code-parent-agent-id`, `session-id`, `thread-id`, `traceparent` and `baggage`, so the
-records can group a session; `x-litellm-*` headers are still dropped.
+records can group a session; `x-litellm-*` headers are still dropped. LiteLLM forwards a client's
+`x-*` headers upstream, so `strip_provider_headers.py` removes the three `x-claude-code-*` ones
+before the provider call; the record reads LiteLLM's own copy of the request headers.
 
 **Rules this sets for users.** Every call a person makes through the gateway (SE key, job, judge or
 plugin traffic on their keys) is kept with its full request and response unless they turn the
-switch off. Turning it off stops recording from the next call; records already kept stay. The bucket
+switch off. Turning it off stops recording once the worker has written the switch, and records
+already kept stay. The bucket
 is private and no page shows records yet. A body's `no-log: true` does not stop a record; the
 switch is the one way. A provider key, an SE key, and any `api_key`, `api_base` or
 `litellm_credential_name` a client puts in the body are never written into a record.

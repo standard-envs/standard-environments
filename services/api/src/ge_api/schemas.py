@@ -2069,7 +2069,7 @@ class ApiKeyCreate(BaseModel):
 
 class GatewayCallsSetting(BaseModel):
     """Settings' "Keep a record of my gateway calls": on, each call through the
-    gateway is kept from the next call on; off, none is."""
+    gateway is kept; off, none is, once the gateway has the change."""
 
     record: bool
 

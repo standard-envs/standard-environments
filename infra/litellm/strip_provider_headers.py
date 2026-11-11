@@ -13,12 +13,16 @@ _NOT_FOR_PROVIDER = frozenset(
         "x-ge-saved-key",
         "x-ge-model",
         "x-ge-reasoning",
+        # Forwarded for call records, which read LiteLLM's own copy of the headers.
+        "x-claude-code-session-id",
+        "x-claude-code-agent-id",
+        "x-claude-code-parent-agent-id",
     }
 )
 
 
 def drop_headers_not_for_provider(headers: MutableMapping[str, str]) -> None:
-    """Remove the hop token, x-request-id and saved-key headers from provider ones."""
+    """Remove the hop token, x-request-id, saved-key and Claude Code id headers."""
     for name in [name for name in headers if name.lower() in _NOT_FOR_PROVIDER]:
         del headers[name]
 

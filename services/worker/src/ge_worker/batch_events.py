@@ -232,6 +232,8 @@ _COUNT_FIELDS = ("duration_ms", "prompt_tokens", "completion_tokens")
 
 def _call_record_row(notice: CallRecordNotice) -> dict[str, Any]:
     """One index row; a value that does not parse is left empty, never guessed."""
+    # Review 2026-11-10: the callback writes counts as str(int), and call_record_notice
+    # requires every NOT NULL column, so no row can fail the batch's insert.
     fields = dict(notice.fields)
     row: dict[str, Any] = {k: fields.get(k) for k in _TEXT_FIELDS}
     for key in _COUNT_FIELDS:

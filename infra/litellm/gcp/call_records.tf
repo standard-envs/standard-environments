@@ -2,6 +2,8 @@
 # users/<user>/sessions/<session>/, and each deployment's worker indexes it from the bucket's
 # OBJECT_FINALIZE notice. The gateway may only create objects; nothing here reads, ages or deletes one.
 
+# No lifecycle or retention rule (review 2026-11-10): records are kept until deleted, as the
+# plan's rules for users say; deleting them is later work.
 resource "google_storage_bucket" "call_records" {
   name                        = "${var.project_id}-gateway-calls"
   location                    = var.region

@@ -481,6 +481,32 @@ async def test_the_address_model_and_level_replace_the_bodys(monkeypatch) -> Non
     assert served["output_config"] == {"format": {"type": "json_schema"}}
 
 
+async def test_the_hook_keeps_the_clients_own_fields_for_the_call_record(
+    monkeypatch,
+) -> None:
+    """LiteLLM logs the body as this hook leaves it, so the client's own values of what
+    it rewrites go beside the request, which no provider is sent."""
+    name = saved_key_credential_name(OWNER, "anthro_4")
+    data = _call(
+        {
+            "x-ge-saved-key": "anthro_4",
+            "x-ge-model": "claude-sonnet-5-5",
+            "x-ge-reasoning": "xhigh",
+        },
+        thinking={"type": "enabled", "budget_tokens": 1024},
+        output_config={"effort": "low", "format": {"type": "json_schema"}},
+    )
+
+    served = await _hook(monkeypatch, _Gateway({name: HELD}), data)
+
+    kept = served["proxy_server_request"][_callbacks().CLIENT_FIELDS]
+    assert kept == {
+        "model": "claude-opus-5-5",
+        "thinking": {"type": "enabled", "budget_tokens": 1024},
+        "output_config": {"effort": "low", "format": {"type": "json_schema"}},
+    }
+
+
 async def test_a_body_with_no_model_needs_one_in_the_address(monkeypatch) -> None:
     """The catch-all serves `<entry>/<model>`, so a call with neither is refused."""
     name = saved_key_credential_name(OWNER, "anthro_4")

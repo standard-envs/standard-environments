@@ -10,7 +10,13 @@ import os
 import re
 from datetime import UTC, datetime
 
-from ge_callbacks import SE_KEY_MARK, SE_KEY_OWNER, read_saved_key
+from ge_callbacks import (
+    CLIENT_FIELDS,
+    REWRITTEN_FIELDS,
+    SE_KEY_MARK,
+    SE_KEY_OWNER,
+    read_saved_key,
+)
 from litellm.integrations.custom_logger import CustomLogger
 
 logger = logging.getLogger(__name__)
@@ -40,6 +46,8 @@ KEPT_HEADERS = (
     "traceparent",
     "baggage",
     "x-ge-saved-key",
+    "x-ge-model",
+    "x-ge-reasoning",
 )
 #: Where a call's session comes from, in order: Claude Code, then Codex.
 SESSION_HEADERS = ("x-claude-code-session-id", "session-id", "thread-id")
@@ -51,6 +59,8 @@ ADDED_BODY_FIELDS = frozenset(
         "litellm_credential_name",
         "litellm_call_id",
         "litellm_metadata",
+        "litellm_session_id",
+        "litellm_trace_id",
         "proxy_server_request",
         "secret_fields",
     }
@@ -89,8 +99,9 @@ def served_model(model: str) -> str:
     return model
 
 
-def client_body(body: dict) -> dict:
-    """The request body as the client sent it, minus what LiteLLM and the hook added."""
+def client_body(body: dict, client: object = None) -> dict:
+    """The request body as the client sent it: what LiteLLM and the hook added goes,
+    and *client*, the hook's copy of the fields it rewrote, comes back."""
     kept = {
         k: v
         for k, v in body.items()
@@ -103,6 +114,10 @@ def client_body(body: dict) -> dict:
         kept.pop("stream_options", None)
     if isinstance(kept.get("model"), str):
         kept["model"] = served_model(kept["model"])
+    if isinstance(client, dict):
+        for field in REWRITTEN_FIELDS:
+            kept.pop(field, None)
+        kept.update(client)
     return kept
 
 
@@ -181,7 +196,7 @@ def build_record(kwargs: dict) -> dict | None:
         "cost_usd": slo.get("response_cost"),
         "request": {
             "headers": {h: headers[h] for h in KEPT_HEADERS if headers.get(h)},
-            "body": client_body(body),
+            "body": client_body(body, request.get(CLIENT_FIELDS)),
         },
         "response": slo.get("response"),
     }
@@ -207,6 +222,8 @@ def object_name(record: dict) -> str:
 
 def object_metadata(record: dict) -> dict[str, str]:
     """The fields the record table is built from, as GCS object metadata."""
+    # Not capped (review 2026-11-10): session and agent ids are UUIDs and a saved key's
+    # name is at most 120 characters, far under GCS's 8 KiB of custom metadata.
     usage = record["usage"]
     fields = {
         "call_id": record["call_id"],
@@ -253,6 +270,8 @@ async def recording_on(user_id: str) -> bool:
 
 def _upload(bucket: str, name: str, data: bytes, metadata: dict[str, str]) -> None:
     """Create the object; a name already taken is left as it is."""
+    # No retry of our own (review 2026-11-10): the LiteLLM image's google-cloud-storage
+    # 3.10.1 retries 429 and 5xx on upload for 120 s by default.
     global _storage
     if _storage is None:
         # google.cloud.storage is in the LiteLLM image (probe 2026-11-10); GE's own

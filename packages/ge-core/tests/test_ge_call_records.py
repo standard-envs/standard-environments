@@ -260,6 +260,69 @@ def test_the_body_keeps_a_clients_own_metadata_on_the_messages_route() -> None:
     )
 
 
+async def test_a_url_model_and_level_leave_the_clients_request_in_the_record(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """LiteLLM logs the body as the saved-key hook left it; the record puts back the
+    client's own model and thinking and keeps the address's choices as headers."""
+    from litellm.proxy._types import UserAPIKeyAuth
+    from litellm.proxy.litellm_pre_call_utils import (
+        refresh_proxy_server_request_body_snapshot,
+    )
+
+    module = _module()
+    hook = sys.modules["ge_callbacks"]
+
+    async def held(name: str) -> tuple[dict, dict]:
+        """The owner's saved key as LiteLLM's credentials table holds it."""
+        values = {"api_key": PROVIDER_KEY, "api_base": "https://api.anthropic.com"}
+        return values, {"ge_entry": "ge-sk-anthropic"}
+
+    monkeypatch.setattr(hook, "read_saved_key", held)
+    kwargs = _kwargs(
+        "anthropic-messages",
+        headers={"x-ge-model": "claude-sonnet-5-5", "x-ge-reasoning": "xhigh"},
+    )
+    request = kwargs["litellm_params"]["proxy_server_request"]
+    thinking = {"type": "enabled", "budget_tokens": 1024}
+    data = {**request["body"], "model": "claude-opus-5-5", "thinking": thinking}
+    data.pop("api_base")
+    data["proxy_server_request"] = request
+    auth_metadata = kwargs["standard_logging_object"]["metadata"]
+    auth = UserAPIKeyAuth(metadata=auth_metadata["user_api_key_auth_metadata"])
+
+    await hook.proxy_handler_instance.async_pre_call_hook(
+        auth, None, data, "anthropic_messages"
+    )
+    refresh_proxy_server_request_body_snapshot(data)
+    record = module.build_record(kwargs)
+
+    body = record["request"]["body"]
+    assert data["reasoning_effort"] == "xhigh"
+    assert body["model"] == "claude-opus-5-5"
+    assert body["thinking"] == thinking
+    assert "reasoning_effort" not in body
+    assert record["request"]["headers"]["x-ge-model"] == "claude-sonnet-5-5"
+    assert record["request"]["headers"]["x-ge-reasoning"] == "xhigh"
+
+
+def test_the_body_drops_the_session_fields_litellm_adds() -> None:
+    """With the session header through, LiteLLM writes these into the body (live record,
+    2026-11-10); the client never sent them, and the record keeps the id in `ids`."""
+    session = "5880b85e-a657-4e0e-ac0c-946e2ed785d8"
+    kwargs = _kwargs(
+        "anthropic-messages", headers={"x-claude-code-session-id": session}
+    )
+    body = kwargs["litellm_params"]["proxy_server_request"]["body"]
+    body.update(litellm_session_id=session, litellm_trace_id=session)
+
+    record = _module().build_record(kwargs)
+
+    assert "litellm_session_id" not in record["request"]["body"]
+    assert "litellm_trace_id" not in record["request"]["body"]
+    assert record["ids"]["session"] == session
+
+
 def test_no_key_reaches_a_written_record(bucket) -> None:
     """Body credentials are dropped and the provider key's value is cut everywhere."""
     module, store = bucket

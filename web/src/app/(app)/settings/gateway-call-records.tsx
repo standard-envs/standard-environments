@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { useRecordGatewayCalls, useSaveRecordGatewayCalls } from "@/data/api-keys-hooks";
 import { useIdentity } from "@/lib/identity";
 
-/** The call-record switch under the API keys: on unless turned off; a change counts from the next call. */
+/** The call-record switch under the API keys: on unless turned off; a change counts once the gateway has it. */
 export function GatewayCallRecords() {
   const { identity } = useIdentity();
   const recording = useRecordGatewayCalls(identity.userId);
@@ -17,7 +17,7 @@ export function GatewayCallRecords() {
         <h2 className="text-[12.5px] font-medium">Call records</h2>
         <p className="max-w-3xl text-[12px] leading-relaxed text-muted">
           Each model call your keys make through the gateway is kept with its full request and response, grouped by
-          session. Turning this off stops recording from the next call; records already
+          session. Turning this off stops recording once the gateway has the change; records already
           kept stay.
         </p>
         {recording.data === undefined ? (

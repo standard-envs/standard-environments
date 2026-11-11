@@ -117,7 +117,7 @@ export async function fetchRecordGatewayCalls(signal?: AbortSignal): Promise<boo
   return gatewayCallsSchema.parse(await settingsRequest("/gateway-calls", { signal })).record;
 }
 
-/** Turns call records on or off from the next call; records already kept stay. */
+/** Turns call records on or off once the gateway has the change; records already kept stay. */
 export async function saveRecordGatewayCalls(record: boolean): Promise<boolean> {
   const payload = await settingsRequest("/gateway-calls", {
     method: "PUT",

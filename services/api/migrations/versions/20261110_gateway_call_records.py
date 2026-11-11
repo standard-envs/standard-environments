@@ -37,6 +37,8 @@ def upgrade() -> None:
         ),
     )
     _set_kinds(_KINDS)
+    # No delete trigger (review 2026-11-10): nothing deletes a users row. A person is
+    # deactivated or tombstoned, and 20261109_one_se_key's triggers stop their SE keys.
     op.execute(f"""
         CREATE FUNCTION {_ASK}() RETURNS trigger
         LANGUAGE plpgsql AS $$ BEGIN
