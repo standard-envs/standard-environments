@@ -43,6 +43,12 @@ def _write(out: Path, outcome: Outcome) -> Outcome:
     return outcome
 
 
+def _tail(log: Path, what: str) -> str:
+    """`what`, then the log's last lines, masked: what the actor reads to fix it and publish again."""
+    tail = "\n".join(log.read_text(errors="replace").splitlines()[-TAIL_LINES:])
+    return redact(f"{what}:\n{tail}")
+
+
 def _gh(repo: Path, *args: str, stdin: str | None = None) -> subprocess.CompletedProcess[str]:
     """Run one `gh` command in `repo` with the role's login."""
     return subprocess.run(["gh", *args], cwd=repo, env=_child_env(), input=stdin, capture_output=True, text=True)
@@ -70,21 +76,26 @@ def publish(
     """Commit what changed in `repo` as the signed-in account, push it through the target's pre-push hook, and
     open its pull request. Every later push in the review rounds runs the same hook."""
     git(repo, "checkout", "-q", "-B", branch)
-    if commit_all(repo, title) is None:
+    commit_all(repo, title)
+    # A session may commit its own change (its headless review needs a clean tree), so "no change"
+    # means the branch holds nothing beyond the default branch, not that nothing was left to commit.
+    if git(repo, "rev-list", "--count", f"origin/{target.default_branch}..HEAD") == "0":
         return _write(out, Outcome(state="no_change", branch=branch, note=redact(note)))
     if _gh(repo, "auth", "status").returncode != 0:
         return _write(out, Outcome(state="needs_you", branch=branch, note=NO_SIGN_IN))
+    log.parent.mkdir(parents=True, exist_ok=True)
     if target.pre_push_hook:
         git(repo, "config", "core.hooksPath", str(Path(target.pre_push_hook).parent))
-    log.parent.mkdir(parents=True, exist_ok=True)
+        for command in target.gate_setup:
+            if run_streamed(["sh", "-c", command], cwd=repo, env=_child_env(), out_log=log, out=Printer("setup")) != 0:
+                return _write(out, Outcome(state="needs_you", branch=branch, note=_tail(log, "the gate setup failed")))
     push = (
         ["git", "push", "-u", "origin", branch]
         if target.pre_push_hook
         else ["git", "push", "--no-verify", "-u", "origin", branch]
     )
     if run_streamed(push, cwd=repo, env=_child_env(), out_log=log, out=Printer("push")) != 0:
-        tail = "\n".join(log.read_text(errors="replace").splitlines()[-TAIL_LINES:])
-        return _write(out, Outcome(state="needs_you", branch=branch, note=redact(f"the push failed:\n{tail}")))
+        return _write(out, Outcome(state="needs_you", branch=branch, note=_tail(log, "the push failed")))
     url = _open_pull_request(repo, target, branch, title, body)
     return _write(out, Outcome(state="opened", branch=branch, pr_url=url, note=redact(note)))
 

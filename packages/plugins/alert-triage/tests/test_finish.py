@@ -4,6 +4,7 @@ and opens the pull request; `report` records how the review rounds ended."""
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from dataclasses import replace
 
@@ -56,7 +57,8 @@ def target(run_dir):
     hook.parent.mkdir()
     hook.write_text(f"#!/bin/sh\ntouch {run_dir}/gate-ran\n")
     hook.chmod(0o755)
-    return replace(load_target(GRAPH / "targets/general-environments.toml"), pre_push_hook=str(hook))
+    # The row's own setup is the image's Postgres starter; the gate-setup test sets its own.
+    return replace(load_target(GRAPH / "targets/general-environments.toml"), pre_push_hook=str(hook), gate_setup=())
 
 
 def publish_in(repo, run_dir, target, *, note=""):
@@ -157,8 +159,14 @@ def test_ready_needs_a_published_pull_request(run_dir):
     assert (kept["state"], kept["note"], kept["pr_url"]) == ("needs_you", "stuck", None)
 
 
-def test_the_command_publishes_a_repository_by_its_target_row(repo, run_dir, signed_in, gh):
-    """The skill's command reads the target row and the body file the executor wrote."""
+def test_the_command_publishes_a_repository_by_its_target_row(repo, run_dir, signed_in, gh, monkeypatch):
+    """The skill's command reads the target row (its gate setup included) and the body file the executor wrote."""
+    bin_dir = run_dir / "bin"
+    bin_dir.mkdir()
+    starter = bin_dir / "start-test-postgres"
+    starter.write_text(f"#!/bin/sh\ntouch {run_dir}/postgres-started\n")
+    starter.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ['PATH']}")
     (repo / "a.txt").write_text("fixed\n")
     body = run_dir / "pr-body.md"
     body.write_text("## Summary\n\nfrom the file\n")
@@ -166,7 +174,7 @@ def test_the_command_publishes_a_repository_by_its_target_row(repo, run_dir, sig
             "--branch", BRANCH, "--title", "Fix: a", "--body-file", str(body)]  # fmt: skip
     assert main(argv) == 0
     assert json.loads((run_dir / "out/outcome.json").read_text())["state"] == "opened"
-    assert gh.created() == ["## Summary\n\nfrom the file\n"]
+    assert gh.created() == ["## Summary\n\nfrom the file\n"] and (run_dir / "postgres-started").exists()
 
 
 def test_the_command_refuses_a_target_that_has_no_row(repo, run_dir):
@@ -176,3 +184,23 @@ def test_the_command_refuses_a_target_that_has_no_row(repo, run_dir):
     with pytest.raises(FileNotFoundError):
         main(["publish", "--repo", str(repo), "--out", str(run_dir), "--target", "nowhere", "--branch", BRANCH,
               "--title", "t", "--body-file", str(body)])  # fmt: skip
+
+
+def test_an_actor_that_committed_its_own_change_still_publishes_it(repo, run_dir, target, signed_in, gh):
+    """A session commits before its headless review; a clean tree with commits ahead is a change, not none."""
+    git(repo, "checkout", "-q", "-b", BRANCH)
+    (repo / "a.txt").write_text("fixed\n")
+    git(repo, "commit", "-q", "-am", "Fix: a")
+    outcome = publish_in(repo, run_dir, target)
+    assert outcome.state == "opened" and origin_has_branch(repo)
+
+
+def test_the_gate_setup_runs_before_the_push_and_a_failing_one_pushes_nothing(repo, run_dir, target, signed_in, gh):
+    """The row's setup (the image's Postgres starter) runs in the clone first; its failure is the run's answer."""
+    (repo / "a.txt").write_text("fixed\n")
+    ready = replace(target, gate_setup=(f"touch {run_dir}/setup-ran",))
+    assert publish_in(repo, run_dir, ready).state == "opened" and (run_dir / "setup-ran").exists()
+    broken = replace(target, gate_setup=("sh -c 'echo no postgres; exit 3'",))
+    (repo / "a.txt").write_text("fixed again\n")
+    outcome = publish_in(repo, run_dir, broken)
+    assert outcome.state == "needs_you" and "no postgres" in outcome.note and "gate setup" in outcome.note

@@ -13,7 +13,6 @@ from pathlib import Path
 import alert_triage.execute.finish as finish_module
 import pytest
 from alert_triage import triage_run
-from alert_triage.execute.finish import report
 from alert_triage.execute.pr_body import FIXER_VERDICT, VERDICT_HERE
 from alert_triage.execute.worktree import git
 from alert_triage.layout import RUN_FILE
@@ -58,25 +57,24 @@ class Triage:
 
 
 class Fixer:
-    """A fixer that edits a.txt in its worktree, then works the published pull request's rounds and reports."""
+    """A fixer that edits a.txt in its worktree, publishes with its tool, and reports its rounds."""
 
-    def __init__(self, worktree: Path, home: Path, out: Path, seen: dict) -> None:
-        """Keep the worktree, the HOME, the report folder and the dict the run's observations go into."""
-        self.worktree, self.home, self.out, self.seen = worktree, home, out, seen
+    def __init__(self, worktree: Path, home: Path, tools: list, system_prompt: str, seen: dict) -> None:
+        """Keep the worktree, the HOME, the tools by name and the dict the run's observations go into."""
+        self.worktree, self.home, self.seen = worktree, home, seen
+        self.tools = {tool.name: tool for tool in tools}
+        seen["system_prompt"] = system_prompt
 
     def stream(self, input_value, config, stream_mode):
-        """First the plan: note the run file and plan, edit a.txt. Then the rounds: note the prompt and report."""
-        asked = input_value["messages"][-1]["content"]
-        if "plan" not in self.seen:
-            self.seen["run_file_present"] = (self.home / RUN_FILE).exists()
-            self.seen["plan"] = asked
-            (self.worktree / "a.txt").write_text("fixed\n")
-            yield {"messages": [HumanMessage("plan"), AIMessage("fixed a.txt")]}
-            return
-        self.seen["rounds"] = asked
-        if self.seen.get("reports", True):
-            report(self.out, state="ready", rounds=2, note="")
-        yield {"messages": [*input_value["messages"][:-1], HumanMessage("rounds"), AIMessage("ready")]}
+        """Note the run file and plan, edit a.txt, publish, then report the rounds as the model would."""
+        self.seen["run_file_present"] = (self.home / RUN_FILE).exists()
+        self.seen["plan"] = input_value["messages"][0]["content"]
+        (self.worktree / "a.txt").write_text("fixed\n")
+        if self.seen.get("publishes", True):
+            self.seen["published"] = json.loads(self.tools["publish"].invoke({}))
+            if self.seen.get("reports", True):
+                self.tools["report_rounds"].invoke({"state": "ready", "rounds": 2})
+        yield {"messages": [HumanMessage("plan"), AIMessage("fixed a.txt")]}
 
 
 class Run:
@@ -130,7 +128,7 @@ class Run:
         monkeypatch.setattr(
             triage_run,
             "build_fixer_agent",
-            lambda **kwargs: Fixer(kwargs["worktree"], self.home, kwargs["out"], self.seen),
+            lambda **kwargs: Fixer(kwargs["worktree"], self.home, kwargs["tools"], kwargs["system_prompt"], self.seen),
         )
 
     def invoke(self) -> dict:
@@ -219,18 +217,26 @@ def test_a_fixer_route_publishes_and_works_its_own_pull_request_and_counts_the_f
     [body] = [stdin for args, stdin in run.seen["gh"] if args[:2] == ("pr", "create")]
     assert "## Summary" in body and FIXER_VERDICT in body
     assert run.seen["plan"].startswith("1. Change a.txt.")
-    assert [m.content for m in result["messages"]] == ["alert", "triaged", "plan", "fixed a.txt", "rounds", "ready"]
+    assert [m.content for m in result["messages"]] == ["alert", "triaged", "plan", "fixed a.txt"]
+    assert run.seen["published"]["state"] == "opened"
     assert not (run.out / "executor-prompt.md").exists()
 
 
-def test_the_fixers_rounds_name_its_pull_request_the_kit_and_the_codex_clock(run_for):
-    """The rounds message carries what a person's session uses: the PR, the kit on disk and the watcher."""
+def test_the_fixers_instructions_name_the_kit_and_the_codex_clock(run_for):
+    """The fixer's standing instructions carry what a person's session uses: the kit on disk and the watcher."""
     run = run_for(DECISION)
     run.invoke()
-    rounds = run.seen["rounds"]
-    assert PR_URL in rounds and "davidbzyk/ge-smoke-target 9" in rounds
-    assert str(triage_run.CODEX_WATCHER) in rounds and str(triage_run.KIT) in rounds
-    assert triage_run.CODEX_WATCHER.is_file()
+    prompt = run.seen["system_prompt"]
+    assert f"{triage_run.CODEX_WATCHER} davidbzyk/ge-smoke-target <number>" in prompt
+    assert str(triage_run.KIT) in prompt and triage_run.CODEX_WATCHER.is_file()
+
+
+def test_a_fixer_that_stopped_without_publishing_still_has_its_change_published(run_for):
+    """The fixer said nothing and called no tool; code publishes what it left, so the run still answers."""
+    run = run_for(DECISION)
+    run.seen["publishes"] = False
+    run.invoke()
+    assert json.loads((run.out / "outcome.json").read_text())["state"] == "opened"
 
 
 def test_a_fixer_that_never_reports_leaves_its_pull_request_opened(run_for):

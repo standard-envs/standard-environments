@@ -17,13 +17,13 @@ from langgraph.checkpoint.memory import InMemorySaver
 from .advisories import OSVClient
 from .alert import alert_for
 from .evidence import emit
-from .execute.finish import publish
-from .execute.fixer import build_fixer_agent, rounds_prompt, run_fixer
+from .execute.finish import Outcome, publish
+from .execute.fixer import build_fixer_agent, fixer_prompt, publish_tool, rounds_tool, run_fixer
 from .execute.pr_body import FIXER_VERDICT, VERDICT_HERE, pr_body
 from .execute.prompt import executor_prompt
 from .execute.worktree import create_worktree
 from .github import github_server, github_tools
-from .layout import EVENT, EXECUTOR_PROMPT, GRADES, REPO, RUN_FILE, TRIAGE
+from .layout import EVENT, EXECUTOR_PROMPT, GRADES, OUTCOME, REPO, RUN_FILE, TRIAGE
 from .monitoring import MonitoringClient
 from .monitoring.iam import IamClient
 from .monitoring.logs import LoggingClient
@@ -131,26 +131,30 @@ class TriageRun:
         return {"messages": messages}
 
     def _fix(self, home: Path, out: Path, target: Target, plan: str, branch: str, title: str, body: str) -> list[Any]:
-        """Carry out the plan in a worktree of the clone, publish its pull request, then work its review rounds;
-        the outcome lands in `out`."""
+        """Carry out the plan in a worktree of the clone; the fixer publishes its pull request and works its review
+        rounds through its tools, and the outcome lands in `out`."""
         work = home / WORK
         worktree = create_worktree(home / REPO, work, branch, target)
+        log = work / "push.log"
+
+        def publish_now(note: str) -> Outcome:
+            """`finish.publish` bound to this run's worktree, branch, title and body."""
+            return publish(worktree, out, target=target, branch=branch, title=title, body=body, note=note, log=log)
+
         fixer = build_fixer_agent(
             model=self.model,
             worktree=worktree,
             artifacts_dir=work / "fixer-artifacts",
             agent_dir=AGENT_DIR,
-            runbook=target.runbook,
             kit=KIT,
-            out=out,
+            system_prompt=fixer_prompt(runbook=target.runbook, repo=target.repo, kit=KIT, watcher=CODEX_WATCHER),
+            tools=[publish_tool(publish_now), rounds_tool(out)],
         )
         reply, messages = run_fixer(fixer, plan)
-        log = work / "push.log"
-        outcome = publish(worktree, out, target=target, branch=branch, title=title, body=body, note=reply, log=log)
-        if outcome.state != "opened":
-            return messages
-        rounds = rounds_prompt(outcome, repo=target.repo, kit=KIT, watcher=CODEX_WATCHER)
-        return run_fixer(fixer, rounds, history=messages)[1]
+        # A fixer that stopped without publishing still answers: what it left is published, or it changed nothing.
+        if not (out / OUTCOME).exists():
+            publish_now(reply)
+        return messages
 
 
 def make_graph(config: Mapping[str, Any]) -> TriageRun:

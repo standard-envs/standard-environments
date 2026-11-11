@@ -13,14 +13,15 @@ Both commands run from your home folder, with this skill's folder as `<skill>`. 
 `<report>`, `<target>`, `<branch>` and `<title>`.
 
 1. Decide first. Write the report folder's `validation.json` as the prompt says, and stop on `reject`.
-2. Carry out the plan and run the tests your change touches. Leave your changes uncommitted.
-3. Publish. This commits your change on the branch as the signed-in account, pushes it through the
+2. Carry out the plan and run the tests your change touches. Do what the repository's CLAUDE.md asks
+   before a branch's first push; commit first when that needs a clean tree (its headless review does).
+3. Publish. This commits what is left on the branch as the signed-in account, pushes it through the
    target's pre-push hook, and opens the pull request with your body (or finds the one already open):
 
    `PYTHONPATH=<skill>/graph python3 -m alert_triage.execute.finish publish --repo repo --out <report> --target <target> --branch <branch> --title "<title>" --body-file <report>/pr-body.md --note "<why nothing changed, if nothing did>"`
 
    It writes `outcome.json` in the report folder. `"state": "needs_you"` means there is no GitHub
-   sign-in or the push failed; a failed gate prints its last lines, so fix them and publish again.
+   sign-in, or the gate's setup or the push failed; it prints the last lines, so fix them and publish again.
 4. Work the review rounds on that pull request as the prompt says; every later `git push` runs the
    same hook.
 5. Report how the rounds ended:

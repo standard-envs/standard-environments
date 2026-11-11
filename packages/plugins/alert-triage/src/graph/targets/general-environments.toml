@@ -4,8 +4,10 @@ remote = "https://github.com/davidbzyk/general-environments.git"
 default_branch = "main"
 branch_prefix = "bot/"
 runbook = "okf/runbooks/aikido-findings.md"
-# Empty: this repository's gate needs Postgres and tools the plugin image does not have.
-pre_push_hook = ""
+# Every push runs this hook, as on the principal's machine; `gate_setup` runs first on the role's machine
+# (the plugin image: Postgres with the `ge` login, Node at `.nvmrc`, pnpm, uv, make).
+pre_push_hook = ".githooks/pre-push"
+gate_setup = ["start-test-postgres"]
 # Where one log record starts in this repo's Cloud Logging output; other lines continue it.
 log_record_start = '^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2},\d{3} [A-Z]+ '
 

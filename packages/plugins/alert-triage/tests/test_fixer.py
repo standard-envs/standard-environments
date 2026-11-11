@@ -6,16 +6,28 @@ import json
 from pathlib import Path
 
 from alert_triage.execute.finish import Outcome
-from alert_triage.execute.fixer import rounds_prompt, rounds_tool
+from alert_triage.execute.fixer import fixer_prompt, publish_tool, rounds_tool
 
 URL = "https://github.com/davidbzyk/ge-smoke-target/pull/12"
 
 
-def test_the_rounds_prompt_names_the_pull_request_and_its_watcher_command():
-    """The watcher gets `owner/repo number`, the form `codex_review_watch.sh` takes."""
-    outcome = Outcome(state="opened", branch="bot/aikido-1", pr_url=URL)
-    text = rounds_prompt(outcome, repo="davidbzyk/ge-smoke-target", kit=Path("/k"), watcher=Path("/w.sh"))
-    assert "`/w.sh davidbzyk/ge-smoke-target 12`" in text and URL in text and "from /k on disk" in text
+def test_the_instructions_name_the_watcher_command_and_the_kit():
+    """The watcher takes `owner/repo number`, the form `codex_review_watch.sh` reads."""
+    text = fixer_prompt(runbook="r.md", repo="davidbzyk/ge-smoke-target", kit=Path("/k"), watcher=Path("/w.sh"))
+    assert "`/w.sh davidbzyk/ge-smoke-target <number>`" in text and "from /k on disk" in text and "r.md" in text
+
+
+def test_the_publish_tool_runs_the_bound_publish_and_returns_its_outcome():
+    """The fixer's `publish` is code: the tool only passes the note and hands back the outcome."""
+    notes: list[str] = []
+
+    def bound(note: str) -> Outcome:
+        """Record the note and answer as a publish that opened a pull request."""
+        notes.append(note)
+        return Outcome(state="opened", branch="b", pr_url=URL)
+
+    answer = json.loads(publish_tool(bound).invoke({"note": "n"}))
+    assert notes == ["n"] and (answer["state"], answer["pr_url"]) == ("opened", URL)
 
 
 def test_report_rounds_records_ready_on_the_published_pull_request(tmp_path):
@@ -61,7 +73,7 @@ def test_the_real_fixer_offers_the_kit_as_skills_and_ends_with_report_rounds(tmp
 
     agent = build_fixer_agent(
         model=Model(messages=iter([AIMessage("done")])), worktree=tmp_path / "wt", artifacts_dir=tmp_path / "a",
-        agent_dir=GRAPH, runbook="r.md", kit=tmp_path / "kit", out=tmp_path / "out",
+        agent_dir=GRAPH, kit=tmp_path / "kit", system_prompt="s", tools=[rounds_tool(tmp_path / "out")],
     )  # fmt: skip
     agent.invoke({"messages": [{"role": "user", "content": "hi"}]}, config={"recursion_limit": 20})
     assert "report_rounds" in bound and "/kit/ce-babysit-pr/SKILL.md" in prompts[0]

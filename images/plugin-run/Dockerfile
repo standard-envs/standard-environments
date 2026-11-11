@@ -39,7 +39,7 @@ COPY --from=node /opt/node /usr/local
 COPY --from=ghcr.io/astral-sh/uv:0.13.5@sha256:32a7bb39b496babbd997b0a39a4d66c126bdaf5661b302bf6f06abda8deca6ff /uv /usr/local/bin/uv
 RUN set -eux; \
     apt-get update; \
-    apt-get install --no-install-recommends -y postgresql postgresql-contrib; \
+    apt-get install --no-install-recommends -y make postgresql postgresql-contrib; \
     rm -rf /var/lib/apt/lists/*; \
     curl -fsSL --retry 8 -o /tmp/docker.tgz \
       "https://download.docker.com/linux/static/stable/x86_64/docker-${DOCKER_CLI_VERSION}.tgz"; \
@@ -57,6 +57,7 @@ RUN set -eux; \
     corepack prepare pnpm@10.32.1 --activate; \
     node --version; pnpm --version; gh --version; docker --version; uv --version; \
     ls /usr/lib/postgresql
+COPY images/plugin-run/start-test-postgres.sh /usr/local/bin/start-test-postgres
 # Every Claude Code plugin a plugin role pins (`[[roles.claude_plugins]]`), at its commit.
 RUN python -m ge_core.claude_plugins install --dest /opt/ge/claude-plugins
 # Every pinned CLI with run instructions, so a one-shot plugin's CLI need not be baked.

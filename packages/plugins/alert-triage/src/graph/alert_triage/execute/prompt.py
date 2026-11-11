@@ -12,7 +12,8 @@ CLAUDE.md and {runbook}. Use the alert-triage skill for the two finish commands.
 the plan stands. `amend`: it needs changes. `reject`: it should not be carried out. Write \
 `{report}/{validation}` as JSON with the keys `verdict`, `reasons` and `plan` (the plan you will \
 follow), `reasons` and `plan` each one string. On `reject` stop here and change nothing.
-2. Carry out the plan and run the tests your change touches. Leave your changes uncommitted.
+2. Carry out the plan, run the tests your change touches, and do what the repository's CLAUDE.md \
+asks before a branch's first push (its headless review needs your change committed first).
 3. Write the pull request body below to `{report}/pr-body.md`, replacing `{verdict_here}` with your \
 verdict and reasons.
 4. Publish with the skill's `publish` command: `--out {report} --target {name} --branch {branch} \
