@@ -15,4 +15,6 @@ globalThis.ResizeObserver = ResizeObserverMock;
 // tests keeps `screen` queries from matching a previous test's tree.
 afterEach(() => {
   cleanup();
+  // The launcher keeps its picks in session storage, so one test's picks never open the next one's form.
+  globalThis.sessionStorage?.clear();
 });

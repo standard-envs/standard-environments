@@ -1,0 +1,47 @@
+"use client";
+
+import { usePathname, useSearchParams } from "next/navigation";
+import type { MouseEvent, ReactNode } from "react";
+
+import { viewHref, type BenchmarkView } from "@/lib/url-view";
+
+/** A benchmark page's tab, drawn as a link to its view. A plain click switches in place; a
+ * modified, middle or right click is left to the browser, which opens the view in a new tab. */
+export function ViewTab({
+  view,
+  selected,
+  onSelect,
+  className,
+  docsFollowTarget,
+  children,
+}: {
+  view: BenchmarkView;
+  selected: boolean;
+  onSelect: (view: BenchmarkView) => void;
+  className?: string;
+  docsFollowTarget?: string;
+  children: ReactNode;
+}) {
+  const pathname = usePathname();
+  const search = useSearchParams().toString();
+
+  /** Switches in place on an unmodified primary click; any other click opens the link. */
+  function click(event: MouseEvent<HTMLAnchorElement>) {
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    onSelect(view);
+  }
+
+  return (
+    <a
+      role="tab"
+      aria-selected={selected}
+      href={viewHref(pathname, search, view)}
+      data-docs-follow-target={docsFollowTarget}
+      onClick={click}
+      className={className}
+    >
+      {children}
+    </a>
+  );
+}
