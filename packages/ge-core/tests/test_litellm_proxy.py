@@ -578,7 +578,9 @@ def test_local_proxy_config_routes_openrouter_without_retaining_secrets() -> Non
     assert config["litellm_settings"]["callbacks"] == [
         "strip_provider_headers.handler",
         "ge_callbacks.proxy_handler_instance",
+        "ge_call_records.proxy_handler_instance",
     ]
+    assert config["litellm_settings"]["global_disable_no_log_param"] is True
 
 
 def test_local_gateway_task_can_import_the_serving_provider_callback() -> None:
@@ -593,13 +595,19 @@ def test_local_gateway_task_can_import_the_serving_provider_callback() -> None:
     callbacks = str(ROOT / "infra" / "litellm" / "callbacks")
     sys.path.insert(0, callbacks)
     try:
-        handler = get_instance_fn(
-            "ge_callbacks.proxy_handler_instance",
-            config_file_path=str(ROOT / "infra" / "litellm" / "config.yaml"),
-        )
+        handlers = [
+            get_instance_fn(
+                f"{module}.proxy_handler_instance",
+                config_file_path=str(ROOT / "infra" / "litellm" / "config.yaml"),
+            )
+            for module in ("ge_callbacks", "ge_call_records")
+        ]
     finally:
         sys.path.remove(callbacks)
-    assert type(handler).__name__ == "ServingProviderStamp"
+    assert [type(h).__name__ for h in handlers] == [
+        "ServingProviderStamp",
+        "CallRecords",
+    ]
 
 
 def test_provider_header_filter_drops_the_hop_token_and_request_id() -> None:

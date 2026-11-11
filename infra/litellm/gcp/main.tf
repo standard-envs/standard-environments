@@ -11,9 +11,11 @@ locals {
 resource "google_project_service" "apis" {
   for_each = toset([
     "cloudscheduler.googleapis.com",
+    "pubsub.googleapis.com",
     "run.googleapis.com",
     "sqladmin.googleapis.com",
     "secretmanager.googleapis.com",
+    "storage.googleapis.com",
   ])
   service            = each.value
   disable_on_destroy = false
@@ -82,6 +84,13 @@ resource "google_secret_manager_secret_version" "config" {
 resource "google_secret_manager_secret_version" "callbacks" {
   secret      = google_secret_manager_secret.gateway["callbacks"].id
   secret_data = file("${path.module}/../callbacks/ge_callbacks.py")
+}
+
+# Same secret as ge_callbacks.py so both modules mount in /callbacks, as the header filter does in /config.
+resource "google_secret_manager_secret_version" "call_records" {
+  secret      = google_secret_manager_secret.gateway["callbacks"].id
+  secret_data = file("${path.module}/../callbacks/ge_call_records.py")
+  depends_on  = [google_secret_manager_secret_version.callbacks]
 }
 
 # Same secret as the yaml so both files mount in /config. A second volume would
@@ -235,6 +244,10 @@ resource "google_cloud_run_v2_service" "gateway" {
           version = google_secret_manager_secret_version.callbacks.version
           path    = "ge_callbacks.py"
         }
+        items {
+          version = google_secret_manager_secret_version.call_records.version
+          path    = "ge_call_records.py"
+        }
       }
     }
 
@@ -288,6 +301,10 @@ resource "google_cloud_run_v2_service" "gateway" {
         name  = "PYTHONPATH"
         value = "/callbacks"
       }
+      env {
+        name  = "GE_CALL_RECORDS_BUCKET"
+        value = google_storage_bucket.call_records.name
+      }
       # Where the hook asks for a saved key on its first use; unset, such a call is 503.
       dynamic "env" {
         for_each = var.api_base_url == null ? [] : [var.api_base_url]
@@ -315,6 +332,8 @@ resource "google_cloud_run_v2_service" "gateway" {
     google_secret_manager_secret_version.cheaperinference_api_key,
     google_secret_manager_secret_version.config,
     google_secret_manager_secret_version.callbacks,
+    google_secret_manager_secret_version.call_records,
+    google_storage_bucket_iam_member.gateway_creates_call_records,
     google_secret_manager_secret_version.gateway_hook_token,
     google_secret_manager_secret_iam_member.gateway_reads,
     google_project_iam_member.gateway_sql_client,

@@ -60,6 +60,9 @@ litellm_settings:
   callbacks:
     - strip_provider_headers.handler
     - ge_callbacks.proxy_handler_instance
+    - ge_call_records.proxy_handler_instance
+  # A body's `no-log` would skip every callback; the Settings switch decides records (probe 2026-11-10).
+  global_disable_no_log_param: true
   telemetry: false
   # Drop unsupported harness knobs; the OpenRouter entry preserves reasoning effort.
   drop_params: true

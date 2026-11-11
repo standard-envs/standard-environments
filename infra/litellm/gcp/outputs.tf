@@ -38,3 +38,9 @@ output "catalog_sync_schedule" {
 output "openrouter_catalog_sync_job" {
   value = google_cloud_run_v2_job.openrouter_catalog_sync.name
 }
+
+# Where call records land, and each deployment's pull subscription for their notices.
+output "call_records_bucket" { value = google_storage_bucket.call_records.name }
+output "call_records_subscriptions" {
+  value = { for deployment, sub in google_pubsub_subscription.call_records : deployment => sub.id }
+}

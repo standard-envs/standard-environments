@@ -122,3 +122,20 @@ variable "sql_tier" {
   type    = string
   default = "db-f1-micro"
 }
+
+# One call-records pull subscription per name, the worker's `Settings.deployment`, as in
+# infra/gcpbatch's event_deployments. Production runs as `prod`.
+variable "event_deployments" {
+  type    = set(string)
+  default = ["prod"]
+  validation {
+    condition     = alltrue([for d in var.event_deployments : can(regex("^[a-z][a-z0-9-]*$", d))])
+    error_message = "event_deployments must be lowercase deployment names (letters, digits, hyphens)."
+  }
+}
+
+# Who pulls call-record notices: the worker's account, from infra/gcpbatch.
+variable "call_record_subscriber_members" {
+  type    = list(string)
+  default = []
+}
