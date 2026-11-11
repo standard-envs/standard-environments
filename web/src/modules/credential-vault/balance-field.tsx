@@ -22,14 +22,22 @@ export function shortDay(on: string): string {
 }
 
 /** A plain non-negative amount such as 50 or 12.34; anything else is refused here. */
-export const BALANCE_PATTERN = /^\d+(\.\d+)?$/;
+const BALANCE_PATTERN = /^\d+(\.\d+)?$/;
 
-export const BALANCE_RULE = "Enter the balance as a number, like 50 or 12.34.";
+/** Why the form's balance cannot be sent, or null; the API refuses the same two. */
+export function balanceError(amount: string, on: string): string | null {
+  const trimmed = amount.trim();
+  if (!trimmed) return null;
+  if (!BALANCE_PATTERN.test(trimmed)) {
+    return "Enter the balance as a number, like 50 or 12.34.";
+  }
+  return on ? null : "Enter the day you read the balance.";
+}
 
 /** The amount and its day as the form holds them; a blank amount means none. */
 export function statedFrom(amount: string, on: string): CredentialStatedBalance | null {
   const trimmed = amount.trim();
-  return trimmed ? { amount: trimmed, on: on || today() } : null;
+  return trimmed ? { amount: trimmed, on } : null;
 }
 
 /** The balance field pair for an admin key's Add and Edit forms. */

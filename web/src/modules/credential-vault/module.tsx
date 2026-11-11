@@ -62,8 +62,7 @@ import { cn } from "@/lib/utils";
 
 import type { ModuleProps } from "../types";
 import {
-  BALANCE_PATTERN,
-  BALANCE_RULE,
+  balanceError,
   BalanceField,
   shortDay,
   statedFrom,
@@ -602,8 +601,9 @@ function EditCredentialForm({
       setError(SHORT_SECRET);
       return;
     }
-    if (balance.amount.trim() && !BALANCE_PATTERN.test(balance.amount.trim())) {
-      setError(BALANCE_RULE);
+    const balanceProblem = balanceError(balance.amount, balance.on);
+    if (balanceProblem) {
+      setError(balanceProblem);
       return;
     }
     const stated = statedFrom(balance.amount, balance.on);
@@ -865,11 +865,13 @@ function AddCredentialForm({
       setError(CREDENTIAL_NAME_RULE);
       return;
     }
-    const stated = kind === "admin_key" ? statedFrom(balance.amount, balance.on) : null;
-    if (stated && !BALANCE_PATTERN.test(stated.amount)) {
-      setError(BALANCE_RULE);
+    const balanceProblem =
+      kind === "admin_key" ? balanceError(balance.amount, balance.on) : null;
+    if (balanceProblem) {
+      setError(balanceProblem);
       return;
     }
+    const stated = kind === "admin_key" ? statedFrom(balance.amount, balance.on) : null;
     setBusy(true);
     setError(null);
     const submittedSecret = secret;

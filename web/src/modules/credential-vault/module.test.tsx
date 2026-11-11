@@ -1717,6 +1717,21 @@ describe("admin keys", () => {
     expect(update).toHaveBeenLastCalledWith("funded", { statedBalance: null });
   });
 
+  it("refuses an amount whose read-on day was cleared, instead of using today", async () => {
+    const user = userEvent.setup();
+    const { update } = renderVault([admin], { allowEdit: true }, {}, ADMIN_OPTIONS);
+
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    await user.type(screen.getByLabelText("entered balance"), "50");
+    await user.clear(screen.getByLabelText("balance read on"));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(update).not.toHaveBeenCalled();
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Enter the day you read the balance",
+    );
+  });
+
   it("refuses a balance that is not a number before it travels", async () => {
     const user = userEvent.setup();
     const { update } = renderVault([admin], { allowEdit: true }, {}, ADMIN_OPTIONS);
