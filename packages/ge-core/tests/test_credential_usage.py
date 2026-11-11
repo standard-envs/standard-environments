@@ -785,7 +785,7 @@ async def test_an_sdk_outage_is_not_a_rejected_sign_in(
 
 
 class _LimitHitResult(Exception):
-    """The SDK's `ResultError` after a hit plan: a 429, not an outage."""
+    """The SDK's `ResultError` when a plan's limit was hit: a 429, not an outage."""
 
     api_error_status = 429
 
@@ -1894,7 +1894,7 @@ def _openrouter_handler(
 
 
 def test_openrouter_credits_left_is_bought_minus_used_rounded_down() -> None:
-    """$260 bought and $250.3037 used leaves $9.69, never an overstated cent."""
+    """$260 bought and $250.3037 used leaves $9.69, rounded down."""
     from ge_core.credentials.usage import parse_openrouter_credits
 
     read = parse_openrouter_credits(_OPENROUTER_CREDITS_BODY)
@@ -1920,7 +1920,7 @@ async def test_openrouter_shows_account_credits_beside_the_key_spend() -> None:
 
 
 async def test_openrouter_falls_back_to_the_key_read_when_credits_refuse() -> None:
-    """A refused `/credits` keeps today's `/key` answer instead of failing the row."""
+    """A refused `/credits` falls back to the `/key` answer; the row does not fail."""
     _seen, respond = _openrouter_handler(_OPENROUTER_KEY_BODY, credits_status=403)
     async with _client(respond) as http:
         read = await read_usage(
@@ -1971,7 +1971,7 @@ def _cost_bucket(day: int, results: list[tuple[str | None, float]]) -> dict:
 
 
 def _project_key(key_id: str, tail: str) -> dict:
-    """One `/projects/{id}/api_keys` item; the secret is masked but its last four."""
+    """One `/projects/{id}/api_keys` item; `redacted_value` shows only the last four."""
     return {
         "id": key_id,
         "object": "organization.project.api_key",
@@ -2103,7 +2103,7 @@ async def test_costs_with_more_pages_are_not_a_partial_month() -> None:
 
 
 async def test_a_project_key_cannot_read_org_costs() -> None:
-    """A non-admin key saved as admin is refused by OpenAI and said so on the row."""
+    """OpenAI refuses a non-admin key saved as admin, and the row says so."""
 
     def respond(request: httpx.Request) -> httpx.Response:
         return httpx.Response(401, json={"error": {"message": "Missing scopes"}})

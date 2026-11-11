@@ -98,7 +98,7 @@ export default function CredentialVault({
   const usageRows = live.flatMap((credential) => usageById.get(credential.id) ?? []);
   const adminKeys = live.filter((credential) => credential.kind === "admin_key");
 
-  /** Ask every live credential; the old answers stay on screen until new ones land. */
+  /** Ask every live credential; the old answers stay on screen until new ones return. */
   async function checkUsage() {
     setChecking(true);
     setUsageError(null);

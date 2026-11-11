@@ -133,7 +133,7 @@ class UserCredential(Base):
     expires_at: Mapped[datetime | None] = mapped_column(Timestamp)
     #: Set on revocation. The row survives; the material does not.
     revoked_at: Mapped[datetime | None] = mapped_column(Timestamp)
-    #: The owner's admin key an API key reads its own spend through, by choice.
+    #: The owner's admin key this API key reads its spend through; null when none.
     admin_credential_id: Mapped[UUID | None] = mapped_column(
         sa.Uuid,
         sa.ForeignKey("user_credentials.credential_id", ondelete="SET NULL"),

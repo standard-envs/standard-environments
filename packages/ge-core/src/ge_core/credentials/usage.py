@@ -440,7 +440,7 @@ def _finite_amount(value: object) -> Decimal | None:
 
 
 def _key_cap_note(cap: UsageBalance | None) -> str:
-    """An OpenRouter key's own cap, said beside the account balance above it."""
+    """A sentence naming an OpenRouter key's own cap, shown with the account credits."""
     if cap is None:
         return ""
     if cap.amount == "0":
@@ -1115,7 +1115,7 @@ async def _anthropic_sdk_events(token: str) -> list[Mapping[str, object]]:
         except Exception as exc:
             if _sdk_auth_failure(exc):
                 raise _AnthropicSdkRejected from None
-            # A hit plan ends the turn with a 429 after its `rejected` event.
+            # A plan whose limit was hit sends a `rejected` event, then ends with a 429.
             if not events:
                 raise _AnthropicSdkUnavailable from None
         finally:
@@ -1263,7 +1263,7 @@ async def _xai_oauth(secret: str, http: httpx.AsyncClient) -> UsageRead:
 
 
 async def _openrouter(secret: str, http: httpx.AsyncClient) -> UsageRead:
-    """Account credits left beside this key's spend; `/key` alone when that fails."""
+    """Account credits left and this key's spend; `/key` alone if `/credits` fails."""
     headers = {"Authorization": f"Bearer {_token(secret)}"}
     key_read, credits_read = await asyncio.gather(
         _get_json(
@@ -1389,7 +1389,7 @@ USAGE_READERS: Mapping[tuple[CredentialProvider, CredentialKind], UsageReader] =
     MappingProxyType(_readers())
 )
 
-#: Providers whose admin key has a reader: the only ones Settings offers it for.
+#: Providers with an admin-key usage reader; Settings offers admin keys only for these.
 ADMIN_KEY_PROVIDERS: frozenset[CredentialProvider] = frozenset(
     provider for provider, kind in USAGE_READERS if kind is CredentialKind.ADMIN_KEY
 )

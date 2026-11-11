@@ -328,7 +328,7 @@ def test_an_admin_key_has_no_run_path_and_reports_unsupported() -> None:
     with pytest.raises(CredentialNotMaterialisable) as refused:
         env_for(CredentialProvider.OPENAI, CredentialKind.ADMIN_KEY, "sk-admin-example")
     assert ADMIN_KEY_REASON in str(refused.value)
-    # Stored, not refused at registration: Check usage is what it is for.
+    # Registration accepts it, because Check usage reads billing with it.
     reject_kind_without_a_path(CredentialProvider.OPENAI, CredentialKind.ADMIN_KEY)
     health = health_of(
         CredentialProvider.OPENAI, CredentialKind.ADMIN_KEY, expires_at=None
