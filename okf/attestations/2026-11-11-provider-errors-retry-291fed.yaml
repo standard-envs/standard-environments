@@ -96,3 +96,17 @@
   status: unknown
   method: "Dependency-only: re-searched for retry, step, automatic and classify; its only link is the reward contract, unchanged."
   details: "Attestation only: the failed-attempt (step) row changed again; the reward contract this note cites did not."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/provider-errors-retry"
+  at: "2026-11-11T06:45:47Z"
+  kind: reread
+  status: pass
+  method: "Read results.py's attempt_failure chain (classify_step_failures on the scrubbed trial for every lane, agent_record only on Batch) and corrected both notes' Docker scope. Only the Docker sentences were re-read."
+  details: "A single-step Docker run cannot reach provider_unavailable; a multi-step Docker run can, through its classified steps."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/provider-errors-retry"
+  at: "2026-11-11T06:45:47Z"
+  kind: reread
+  status: pass
+  method: "Read results.py's attempt_failure chain (classify_step_failures on the scrubbed trial for every lane, agent_record only on Batch) and corrected both notes' Docker scope. Only the Docker sentences were re-read."
+  details: "A single-step Docker run cannot reach provider_unavailable; a multi-step Docker run can, through its classified steps."

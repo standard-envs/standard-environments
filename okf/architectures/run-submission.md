@@ -920,8 +920,9 @@ since in production they were mostly quotas that reset hours later.
   Retry failed button for after it is fixed). xAI's 525 on 2026-11-09 ended four one-slot
   runs that had each kept a trial, so without this they never retried. The kept trial stays
   in the slot's lineage, and the replacement spends from the group's retry budget like any
-  automatic retry. This applies to every lane; on Docker no agent record is classified, so
-  no Docker run reaches `provider_unavailable` today.
+  automatic retry. This applies to every lane. A single-step Docker run never reaches
+  `provider_unavailable`, because Docker classifies no agent record, but a multi-step Docker run
+  does through its steps (`classify_step_failures`), and then retries like any other.
 
 - **Terminalization narrows, never widens.** A runner reports
   `failure_retryable`; the worker's `_record_terminal_failure` ANDs that

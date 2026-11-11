@@ -317,7 +317,7 @@ RETRY_POLICY_REGISTRY: dict[str, RetryPolicyRow] = {
     "gateway_transport": RetryPolicyRow(
         SystemErrorKind.TRANSIENT_PROVIDER_5XX, frozenset({"agent"}), automatic=True
     ),
-    # A provider 5xx or dropped stream that ended the agent's run (xAI 525, 2026-11-09).
+    # A provider 5xx or dropped stream that ended the agent's run.
     "provider_unavailable": RetryPolicyRow(
         SystemErrorKind.TRANSIENT_PROVIDER_5XX,
         frozenset({"agent"}),
