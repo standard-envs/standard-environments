@@ -1,5 +1,6 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 
 import {
@@ -7,6 +8,7 @@ import {
   type AgentRosterEntry,
   type Credential,
   type CredentialOption,
+  type CredentialUsage,
 } from "@/contracts";
 import * as fixtures from "@/data/fixtures";
 import { providerOptionsFromRoster } from "@/lib/credential-catalog";
@@ -89,11 +91,54 @@ const OPTIONS: readonly CredentialOption[] = [
   { provider: "openrouter", label: "OpenRouter", kinds: ["api_key"], delivery: "direct" },
 ];
 
+/** Stands in for `useVault`: after a check, the stored usage becomes the check's reply. */
+function VaultHarness({
+  credentials,
+  credentialOptions,
+  usage,
+  vaultConfig,
+  actions,
+}: {
+  credentials: readonly Credential[];
+  credentialOptions: readonly CredentialOption[];
+  usage: readonly CredentialUsage[];
+  vaultConfig: CredentialVaultConfig;
+  actions: Required<
+    Pick<
+      ActionMap,
+      | "credentials.add"
+      | "credentials.revoke"
+      | "credentials.setDefault"
+      | "credentials.update"
+      | "credentials.checkUsage"
+    >
+  >;
+}) {
+  const [stored, setStored] = useState(usage);
+  return (
+    <CredentialVault
+      instanceId="cv"
+      config={vaultConfig}
+      data={{ credentials, credentialOptions, credentialUsage: stored }}
+      actions={{
+        ...actions,
+        "credentials.checkUsage": async () => {
+          const reported = await actions["credentials.checkUsage"]();
+          if (reported) setStored(reported);
+          return reported;
+        },
+      }}
+      capabilities={CAPS}
+    />
+  );
+}
+
 function renderVault(
   credentials: readonly Credential[] = fixtures.credentials,
   overrides: Partial<CredentialVaultConfig> = {},
   actions: Partial<ActionMap> = {},
   offered: readonly CredentialOption[] | readonly AgentRosterEntry[] = OPTIONS,
+  usage: readonly CredentialUsage[] = [],
 ) {
   const credentialOptions =
     offered.length > 0 && "name" in offered[0]
@@ -107,10 +152,11 @@ function renderVault(
   const update = actions["credentials.update"] ?? vi.fn(async () => {});
   const checkUsage = actions["credentials.checkUsage"] ?? vi.fn(async () => []);
   const result = render(
-    <CredentialVault
-      instanceId="cv"
-      config={config(overrides)}
-      data={{ credentials, credentialOptions }}
+    <VaultHarness
+      credentials={credentials}
+      credentialOptions={credentialOptions}
+      usage={usage}
+      vaultConfig={config(overrides)}
       actions={{
         "credentials.add": add,
         "credentials.revoke": revoke,
@@ -118,7 +164,6 @@ function renderVault(
         "credentials.update": update,
         "credentials.checkUsage": checkUsage,
       }}
-      capabilities={CAPS}
     />,
   );
   return { ...result, add, revoke, setDefault, update, checkUsage };
@@ -203,7 +248,7 @@ describe("what the vault shows", () => {
     interval.mockRestore();
   });
 
-  it("drops the previous allowance when the next check fails", async () => {
+  it("keeps the previous allowance when the next check fails", async () => {
     const user = userEvent.setup();
     const checkUsage = vi
       .fn()
@@ -234,33 +279,46 @@ describe("what the vault shows", () => {
 
     await user.click(screen.getByRole("button", { name: "Check usage" }));
 
-    expect(screen.queryByText(/5h 94% left/)).not.toBeInTheDocument();
+    // Replaced only by a check that answers, as the stored read is server-side.
+    expect(screen.getByText(/5h 94% left/)).toBeInTheDocument();
     expect(screen.getByRole("alert")).toHaveTextContent(
       "The provider did not answer.",
     );
   });
 
-  it("drops allowance after the stored fingerprint changes", async () => {
-    const user = userEvent.setup();
-    const checkUsage = vi.fn(async () => [
-      {
-        credentialId: "cred",
-        status: "ok" as const,
-        detail: "",
-        windows: [
-          { label: "5h", usedPercent: 6, remainingPercent: 94 },
-        ],
-        checkedAt: "2026-11-05T18:00:00.000Z",
-      },
-    ]);
-    const view = renderVault(
-      [credential()],
-      { allowUsageCheck: true },
-      { "credentials.checkUsage": checkUsage },
+  it("shows the stored check without a click until the server drops it", async () => {
+    const stored = {
+      credentialId: "cred",
+      status: "ok" as const,
+      detail: "",
+      windows: [{ label: "5h", usedPercent: 6, remainingPercent: 94 }],
+      checkedAt: "2026-11-05T18:00:00.000Z",
+    };
+    const checkUsage = vi.fn(async () => []);
+    const actions = {
+      "credentials.add": vi.fn(async () => {}),
+      "credentials.revoke": vi.fn(async () => {}),
+      "credentials.setDefault": vi.fn(async () => {}),
+      "credentials.update": vi.fn(async () => {}),
+      "credentials.checkUsage": checkUsage,
+    };
+    const view = render(
+      <CredentialVault
+        instanceId="cv"
+        config={config({ allowUsageCheck: true })}
+        data={{
+          credentials: [credential()],
+          credentialOptions: OPTIONS,
+          credentialUsage: [stored],
+        }}
+        actions={actions}
+        capabilities={CAPS}
+      />,
     );
-    await user.click(screen.getByRole("button", { name: "Check usage" }));
     expect(screen.getByText(/5h 94% left/)).toBeInTheDocument();
+    expect(checkUsage).not.toHaveBeenCalled();
 
+    // A replaced secret: the server's stored list no longer carries the read.
     view.rerender(
       <CredentialVault
         instanceId="cv"
@@ -268,14 +326,9 @@ describe("what the vault shows", () => {
         data={{
           credentials: [credential({ fingerprint: "replaced" })],
           credentialOptions: OPTIONS,
+          credentialUsage: [],
         }}
-        actions={{
-          "credentials.add": vi.fn(async () => {}),
-          "credentials.revoke": vi.fn(async () => {}),
-          "credentials.setDefault": vi.fn(async () => {}),
-          "credentials.update": vi.fn(async () => {}),
-          "credentials.checkUsage": checkUsage,
-        }}
+        actions={actions}
         capabilities={CAPS}
       />,
     );
@@ -339,6 +392,15 @@ describe("what the vault shows", () => {
             }),
           ],
           credentialOptions: OPTIONS,
+          credentialUsage: [
+            {
+              credentialId: "cred",
+              status: "ok",
+              detail: "",
+              windows: [{ label: "5h", usedPercent: 6, remainingPercent: 94 }],
+              checkedAt: "2026-11-05T18:00:00.000Z",
+            },
+          ],
         }}
         actions={{
           "credentials.add": vi.fn(async () => {}),
@@ -1051,7 +1113,7 @@ describe("a roster that arrives after the form is open", () => {
       capabilities: CAPS,
     };
     const view = render(
-      <CredentialVault {...props} data={{ credentials: [], credentialOptions: options(offered) }} />,
+      <CredentialVault {...props} data={{ credentials: [], credentialOptions: options(offered), credentialUsage: [] }} />,
     );
     return {
       ...view,
@@ -1059,7 +1121,7 @@ describe("a roster that arrives after the form is open", () => {
         next: readonly CredentialOption[] | readonly AgentRosterEntry[],
       ) =>
         view.rerender(
-          <CredentialVault {...props} data={{ credentials: [], credentialOptions: options(next) }} />,
+          <CredentialVault {...props} data={{ credentials: [], credentialOptions: options(next), credentialUsage: [] }} />,
         ),
     };
   }
@@ -1107,7 +1169,7 @@ describe("a roster that arrives after the form is open", () => {
       capabilities: CAPS,
     };
     const view = render(
-      <CredentialVault {...props} data={{ credentials: [], credentialOptions: [] }} />,
+      <CredentialVault {...props} data={{ credentials: [], credentialOptions: [], credentialUsage: [] }} />,
     );
 
     await user.click(screen.getByRole("button", { name: "+ Add credential" }));
@@ -1119,6 +1181,7 @@ describe("a roster that arrives after the form is open", () => {
           credentialOptions: [
             { provider: "openrouter", label: "OpenRouter", kinds: ["api_key"], delivery: "direct" },
           ],
+          credentialUsage: [],
         }}
       />,
     );
@@ -1528,5 +1591,100 @@ describe("editing a credential", () => {
     await user.click(screen.getByRole("button", { name: "Edit" }));
 
     expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+  });
+});
+
+describe("admin keys", () => {
+  const ADMIN_OPTIONS: readonly CredentialOption[] = [
+    {
+      provider: "openai",
+      label: "OpenAI",
+      kinds: ["oauth_subscription", "api_key", "admin_key"],
+      delivery: "native",
+    },
+  ];
+  const admin = credential({
+    id: "admin",
+    provider: "openai",
+    kind: "admin_key",
+    label: "oai_admin",
+    hint: "sk-admi…ADMN",
+    usable: false,
+    health: "unsupported",
+    unusableReason: "credential 'oai_admin' is an admin key: it cannot call a model",
+  });
+  const agentKey = credential({
+    id: "agent",
+    provider: "openai",
+    kind: "api_key",
+    label: "agent_key",
+    hint: "sk-proj…AGNT",
+    adminCredentialId: "admin",
+  });
+
+  it("shows an admin key as billing only, with the keys it reads for", () => {
+    renderVault([admin, agentKey], {}, {}, ADMIN_OPTIONS);
+
+    expect(screen.getByText("billing only")).toBeInTheDocument();
+    expect(
+      screen.getByText("Reads spend for agent_key. Never runs a model."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/cannot call a model/)).not.toBeInTheDocument();
+    expect(screen.getByText("admin key: oai_admin")).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "Make default" })).toHaveLength(1);
+  });
+
+  it("assigns and removes an API key's admin key by name in Edit", async () => {
+    const user = userEvent.setup();
+    const plain = credential({
+      id: "plain",
+      provider: "openai",
+      kind: "api_key",
+      label: "grader_key",
+    });
+    const { update } = renderVault(
+      [admin, plain, agentKey],
+      { allowEdit: true },
+      {},
+      ADMIN_OPTIONS,
+    );
+
+    const [, graderEdit] = screen.getAllByRole("button", { name: "Edit" });
+    await user.click(graderEdit);
+    await user.selectOptions(screen.getByLabelText("admin key"), "oai_admin");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(update).toHaveBeenLastCalledWith("plain", { adminCredentialId: "admin" });
+
+    const [, , agentEdit] = screen.getAllByRole("button", { name: "Edit" });
+    await user.click(agentEdit);
+    await user.selectOptions(screen.getByLabelText("admin key"), "None");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(update).toHaveBeenLastCalledWith("agent", { adminCredentialId: null });
+  });
+
+  it("preselects the provider's only admin key for a new API key", async () => {
+    const user = userEvent.setup();
+    const { add } = renderVault([admin], {}, {}, ADMIN_OPTIONS);
+
+    await user.click(screen.getByRole("button", { name: "+ Add credential" }));
+    await user.selectOptions(screen.getByRole("combobox", { name: "kind" }), "API key");
+    expect(screen.getByLabelText("admin key")).toHaveValue("admin");
+    await user.type(screen.getByLabelText("credential secret"), "sk-proj-long-enough-key");
+    await user.click(screen.getByRole("button", { name: "Store credential" }));
+
+    expect(add).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "api_key", adminCredentialId: "admin" }),
+    );
+  });
+
+  it("offers Admin key as a kind only where the server lists it", async () => {
+    const user = userEvent.setup();
+    renderVault([], {}, {}, ADMIN_OPTIONS);
+    await user.click(screen.getByRole("button", { name: "+ Add credential" }));
+
+    const kinds = screen.getByRole("combobox", { name: "kind" });
+    await user.selectOptions(kinds, "Admin key");
+    expect(screen.queryByLabelText("admin key")).not.toBeInTheDocument();
+    expect(screen.getByText(/used only by Check usage to read billing/)).toBeInTheDocument();
   });
 });
