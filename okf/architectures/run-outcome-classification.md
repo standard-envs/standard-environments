@@ -1853,7 +1853,10 @@ release never drains those rows between Migrate and Deploy, and a projected fami
 matches.
 
 The contract (2026-10-28): a task's `reward` is a mean from 0 to 1, and a 1-or-0 is a pass@k
-measure only. Score rows today, with `reward` as the pass dimension: DeepSWE (`f2p`),
+measure only. [A 2026-11-11 survey](../research/reward-scoring-survey-2026-11-11.md) found 81
+published sets that write 1-or-0 while holding a partial count; of the 68 whose source scorer
+was read, none scores a task as a fraction (13 are unknown). Whether those sets keep their source's 1-or-0 as
+`reward`, with the fraction beside it, is an open decision recorded there. Score rows today, with `reward` as the pass dimension: DeepSWE (`f2p`),
 hil-bench (`f1`), domainbench-24 (`criterion_fraction`), apex-agents and apex-accounting and
 complex-constraints (`mean_score`), officeeditbench (`composite`), automationbench
 (`partial_credit`) and the family deepsearchqa (`f1`). Plugin templates now write `reward`
