@@ -5,11 +5,6 @@ from contextlib import contextmanager
 
 from harbor.agents.agent_auth_resolution import PROVIDERS, ModelConnectionSpec
 from harbor.environments.base import BaseEnvironment
-from harbor.llms.litellm_config import (
-    _AWS_IDENTITY_PARAMETERS,
-    _AWS_PARAMETERS,
-    _VERTEX_PARAMETERS,
-)
 from harbor.utils.env import is_sensitive_env_key
 
 
@@ -19,6 +14,13 @@ def model_exec_mask(
     connection_spec: ModelConnectionSpec | None = None,
 ) -> dict[str, str]:
     """Blank configured model fields and copies of their nonempty secrets."""
+    # Imported here: this Harbor module loads LiteLLM, which the roster must not.
+    from harbor.llms.litellm_config import (
+        _AWS_IDENTITY_PARAMETERS,
+        _AWS_PARAMETERS,
+        _VERTEX_PARAMETERS,
+    )
+
     native = (connection_spec or ModelConnectionSpec()).agent_provider_access
     # Harbor 0.25 reads cloud identities as LiteLLM arguments, outside its provider
     # table: a scoped SigV4 key pair is a secret, and Vertex's location is a field.

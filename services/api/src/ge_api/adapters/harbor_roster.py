@@ -21,6 +21,7 @@ from ge_core.harbor.provider_support import (
     HARBOR_MODEL_NAME_SEPARATOR,
     PINNED_HARNESS_PROVIDER_SUPPORT,
     GateKind,
+    harbor_provider_names,
     harness_accepts_provider,
     harness_key_path_is_reachable,
 )
@@ -148,10 +149,14 @@ def _pinned_fallback_definitions() -> tuple[NativeAgentDefinition, ...]:
 
 
 def _provider(value: object) -> CredentialProvider | None:
-    try:
-        return CredentialProvider(str(value))
-    except ValueError:
-        return None
+    """Our provider for a name Harbor uses, under any of Harbor's aliases for it."""
+    name = str(value)
+    for candidate in (name, *sorted(harbor_provider_names(name) - {name})):
+        try:
+            return CredentialProvider(candidate)
+        except ValueError:
+            continue
+    return None
 
 
 def load_native_agent_definitions() -> tuple[NativeAgentDefinition, ...]:

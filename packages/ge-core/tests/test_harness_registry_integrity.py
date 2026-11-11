@@ -1073,7 +1073,9 @@ def test_litellm_scoped_resolver_is_required(harness: str) -> None:
         provider_support._derive_key_resolution(row, source)
         is provider_support.KeyResolution.MODEL_CONNECTION
     )
-    altered = source.replace("explicit_env=self._extra_env,", "explicit_env=os.environ,")
+    altered = source.replace(
+        "explicit_env=self._extra_env,", "explicit_env=os.environ,"
+    )
     assert (
         provider_support._derive_key_resolution(row, altered)
         is provider_support.KeyResolution.UNDETERMINED
@@ -1383,3 +1385,12 @@ def test_no_compaction_setting_collides_with_its_rows_channel() -> None:
         route_env = {channel.api_key_env, channel.base_url_env, *channel.extra_env}
         assert not set(row.compaction.env) & route_env, harness
         assert not set(row.compaction.kwargs) & set(channel.agent_kwargs), harness
+
+
+@pytest.mark.parametrize("harness", ["gemini-cli", "antigravity-sdk", "code-puppy"])
+def test_our_google_provider_is_the_one_harbor_calls_gemini(harness: str) -> None:
+    """Harbor 0.25 names Google's API `gemini`; our credential provider is `google`."""
+    assert "gemini" in PINNED_HARNESS_PROVIDER_SUPPORT[harness].accepted_providers
+    assert provider_support.harness_accepts_provider(harness, "google")
+    assert provider_support.harness_accepts_provider(harness, "gemini")
+    assert not provider_support.harness_accepts_provider(harness, "deepseek")

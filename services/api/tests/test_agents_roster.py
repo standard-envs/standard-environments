@@ -4299,3 +4299,14 @@ def test_own_key_choices_keep_openrouters_bare_ids() -> None:
         "anthropic/claude-haiku-5.5",
         "anthropic/claude-haiku-5-5",
     ]
+
+
+def test_harbors_gemini_provider_is_our_google_credential_provider() -> None:
+    """Harbor 0.25 names Google's API `gemini`; the roster still finds our provider."""
+    from ge_api.adapters import harbor_roster
+
+    assert harbor_roster._provider("gemini") is CredentialProvider.GOOGLE
+    assert harbor_roster._provider("google") is CredentialProvider.GOOGLE
+    assert harbor_roster._provider("no-such-provider") is None
+    by_name = {d.name: d for d in harbor_roster.load_native_agent_definitions()}
+    assert by_name["gemini-cli"].credential_provider is CredentialProvider.GOOGLE

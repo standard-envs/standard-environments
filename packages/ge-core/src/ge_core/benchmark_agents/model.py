@@ -13,7 +13,6 @@ from harbor.agents.agent_auth_resolution import (
     resolve_model_connection,
     uses_aws_auth,
 )
-from harbor.llms.litellm_config import litellm_client_kwargs
 from harbor.models.agent.context import AgentContext
 
 # provider_upstreams.py stays out of the direct-port hash. The agent reads a
@@ -159,6 +158,9 @@ def scoped_model_kwargs(model_name: str, extra_env: dict[str, str]) -> dict[str,
             if name in extra_env:
                 return name, extra_env[name]
         return None
+
+    # Imported here: this Harbor module loads LiteLLM, which the roster must not.
+    from harbor.llms.litellm_config import litellm_client_kwargs
 
     connection = resolve_model_connection(
         model_name, DIRECT_MODEL_CONNECTION, scoped_env, explicit_env=extra_env
