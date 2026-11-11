@@ -145,3 +145,10 @@
   status: unknown
   method: "Dependency-only: named because this PR touches a file it lists (users table and trigger, gateway_call_records table, /settings/gateway-calls, GatewayCallsSetting, worker gateway_calls_subscription, the gateway Terraform and callbacks, the front door header allowlist, the settings-api-keys guide and its docs target). Searched the body for callback, no-log, gateway_sync, record_gateway, call record, gateway-calls, session-id, traceparent, header allowlist, subscription, deactivation, settings-api-keys and DOCS_TARGETS; every hit is another sense (Claude subscriptions, OAuth callbacks, live stream subscriptions) or unchanged. No passage was re-read against the change."
   details: "Gateway call records (2026-11-10): this note's text is unchanged."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/gateway-call-records"
+  at: "2026-11-11T04:16:05Z"
+  kind: reread
+  status: pass
+  method: "Re-read the prod-only rows passage (the four batch rows, the gateway-calls row, the plugin-trigger row) against deployment_switches.py after review round 3 (CodeRabbit). The rest of the runbook was not re-read."
+  details: "The gateway-calls row is now 'another prod-only row': the plugin-trigger row already held 'fifth'; 'these four names' still names the four batch rows."
