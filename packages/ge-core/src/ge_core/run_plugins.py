@@ -193,6 +193,24 @@ class FindingsSpec(_Strict):
     suggestions: str | None = None
 
 
+class ClaudePluginPin(_Strict):
+    """A Claude Code plugin a role's session gets, as Harbor ships one: its skills
+    flattened into `~/.claude/skills/` from one pinned commit the image fetched."""
+
+    name: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,62}$")
+    repo: str = Field(pattern=r"^https://github\.com/[\w.-]+/[\w.-]+\.git$")
+    commit: str = Field(pattern=r"^[0-9a-f]{40}$")
+    #: The plugin's skills folder inside the repository.
+    skills: str = "skills"
+
+    @model_validator(mode="after")
+    def skills_inside_repo(self) -> ClaudePluginPin:
+        """The skills folder is a normalized path inside the fetched repository."""
+        if not is_normalized_relative(self.skills):
+            raise ValueError(f"plugin {self.name!r}: skills must be a relative path")
+        return self
+
+
 class RoleSpec(_Strict):
     """One pick a run makes beside its others: a name, and the harnesses it may run on
     (none listed means any harness that runs plugins)."""
@@ -202,6 +220,10 @@ class RoleSpec(_Strict):
     #: A path in the previous role's report folder: this role runs only if that role
     #: wrote it, and its text is this role's prompt. None runs after one that ran.
     prompt_file: str | None = None
+    #: Claude Code plugins whose skills this role's session gets, on any harness.
+    claude_plugins: tuple[ClaudePluginPin, ...] = ()
+    #: A file in the plugin folder placed as the session's `~/.claude/settings.json`.
+    claude_settings: str | None = None
 
     @model_validator(mode="after")
     def prompt_inside_report(self) -> RoleSpec:
@@ -212,6 +234,13 @@ class RoleSpec(_Strict):
         ):
             raise ValueError(
                 f"role {self.name!r}: prompt_file must be a normalized relative path"
+            )
+        if self.claude_settings is not None and not is_normalized_relative(
+            self.claude_settings
+        ):
+            raise ValueError(
+                f"role {self.name!r}: claude_settings must be a normalized "
+                "relative path"
             )
         return self
 

@@ -30,6 +30,7 @@ from pydantic import BaseModel, ConfigDict
 from ge_core.adapters.batch_plugin_jobs import SANDBOX_IMAGE_ENV
 from ge_core.agy_usage import agy_counters, agy_usage
 from ge_core.bundle import MAX_BUNDLE_ENTRIES, skill_reference_parts
+from ge_core.claude_plugins import CLAUDE_PLUGINS_DIR, copy_skills
 from ge_core.claude_result import claude_result_text
 from ge_core.claude_usage import claude_usage
 from ge_core.cli_listing import listing_row, rotated_signin
@@ -1529,6 +1530,22 @@ def _sum_usage(parts: Iterable[dict[str, int] | None]) -> dict[str, int] | None:
     return totals or None
 
 
+def install_session_kit(
+    found: Plugin, role: str, *, home: Path, skills: Path, base: Path | None = None
+) -> None:
+    """Give *role*'s session what its manifest row names: pinned plugins' skills beside
+    the plugin's own, and its Claude Code settings as `~/.claude/settings.json`."""
+    spec = next((r for r in found.manifest.roles if r.name == role), None)
+    if spec is None:
+        return
+    if spec.claude_plugins:
+        copy_skills(spec.claude_plugins, skills, base or CLAUDE_PLUGINS_DIR)
+    if spec.claude_settings is not None:
+        settings = home / ".claude" / "settings.json"
+        settings.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(found.folder / spec.claude_settings, settings)
+
+
 async def _run_role(
     job: _Job,
     role: _Role,
@@ -1552,6 +1569,7 @@ async def _run_role(
     await job.storage.materialise_dir(
         job.skill[0], skills, select=lambda entry: not staged_input(entry)
     )
+    install_session_kit(found, route.role, home=home, skills=skills)
     # Review (PR 1234), shown invalid: the agent works in HOME (`--workdir` in the
     # sandbox argv), so a skill's relative `inputs/...` paths, such as
     # trace-to-skill's, resolve here; before, they named no existing folder.

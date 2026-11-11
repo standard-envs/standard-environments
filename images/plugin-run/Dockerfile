@@ -1,6 +1,13 @@
 # The Cloud Run job an in-app plugin runs in: this commit's control-plane image as root,
 # since `sandbox do --allow-egress` needs root; the agent itself runs only in the sandbox.
 ARG BASE
+
+# Node is .nvmrc's release from nodejs.org, refused unless its pinned SHA256 matches
+# (the web image's installer): a Batch-lane role runs the repo's pre-push gate.
+FROM ${BASE} AS node
+COPY .nvmrc images/web/fetch_node.py images/web/node-releases.json /build/
+RUN python3 /build/fetch_node.py /build/.nvmrc /build/node-releases.json /opt/node
+
 FROM ${BASE}
 
 ARG GE_SOURCE_COMMIT
@@ -20,6 +27,38 @@ RUN set -eux; \
     tar -xzf /opt/mcp.tar.gz -C /usr/local/bin github-mcp-server; \
     rm -f /opt/mcp.tar.gz; \
     git --version
+# On the Batch lane (`lane = "gcpbatch"`) a role runs in its own container on the VM's
+# dockerd, and the session works as a person does: `gh`, Postgres, Node and pnpm for the
+# repo's pre-push gate. Pins match the batch runner (Docker) and `web/package.json` (pnpm).
+ARG DOCKER_CLI_VERSION=29.7.2
+ARG DOCKER_CLI_SHA256=803d433f226db4776e1768fd319fc6c6e4935a456acf84fcc0080818b854bc8f
+ARG GH_VERSION=2.103.3
+ARG GH_SHA256=4c806978ffce1cec70853302a56d70ac6da4f19bae7adca4e1a8ab00633dd91d
+COPY --from=node /opt/node /usr/local
+# The verifier image's uv pin: the gate runs its suites through `uv run`.
+COPY --from=ghcr.io/astral-sh/uv:0.13.5@sha256:32a7bb39b496babbd997b0a39a4d66c126bdaf5661b302bf6f06abda8deca6ff /uv /usr/local/bin/uv
+RUN set -eux; \
+    apt-get update; \
+    apt-get install --no-install-recommends -y postgresql postgresql-contrib; \
+    rm -rf /var/lib/apt/lists/*; \
+    curl -fsSL --retry 8 -o /tmp/docker.tgz \
+      "https://download.docker.com/linux/static/stable/x86_64/docker-${DOCKER_CLI_VERSION}.tgz"; \
+    echo "${DOCKER_CLI_SHA256}  /tmp/docker.tgz" | sha256sum -c -; \
+    tar -xzf /tmp/docker.tgz -C /tmp docker/docker; \
+    install -m 0755 /tmp/docker/docker /usr/local/bin/docker; \
+    rm -rf /tmp/docker /tmp/docker.tgz; \
+    curl -fsSL --retry 8 -o /tmp/gh.tgz \
+      "https://github.com/cli/cli/releases/download/v${GH_VERSION}/gh_${GH_VERSION}_linux_amd64.tar.gz"; \
+    echo "${GH_SHA256}  /tmp/gh.tgz" | sha256sum -c -; \
+    tar -xzf /tmp/gh.tgz -C /tmp; \
+    install -m 0755 "/tmp/gh_${GH_VERSION}_linux_amd64/bin/gh" /usr/local/bin/gh; \
+    rm -rf /tmp/gh.tgz "/tmp/gh_${GH_VERSION}_linux_amd64"; \
+    corepack enable; \
+    corepack prepare pnpm@10.32.1 --activate; \
+    node --version; pnpm --version; gh --version; docker --version; uv --version; \
+    ls /usr/lib/postgresql
+# Every Claude Code plugin a plugin role pins (`[[roles.claude_plugins]]`), at its commit.
+RUN python -m ge_core.claude_plugins install --dest /opt/ge/claude-plugins
 # Every pinned CLI with run instructions, so a one-shot plugin's CLI need not be baked.
 RUN --mount=type=cache,target=/var/cache/ge-clis,sharing=locked \
     cli_dir=$(python -c 'from ge_core.pinned_clis import CONVERSATION_CLI_DIR; print(CONVERSATION_CLI_DIR)') \
