@@ -513,6 +513,9 @@ closure locally using an isolated BuildKit builder. The grader rebuilds any agen
 image dependency from source on the grader VM; task images are neither pushed to a
 registry nor transferred from the agent VM. This policy does not bake task images
 into boot disks or export a persistent build cache.
+A verifier role that rebuilds environment recipes builds under its own `build_timeout_sec` plus the
+task environment's (`source_build_clock`). `shape.py` adds the task clock once per building verify
+pass, summed across steps, and the agent phase of a two-phase job counts only the task build.
 
 The nullable `runtime_image_policy` index is populated during ingestion/backfill.
 Deploy migration `265a1b2c3d4e` before launching opted-in tasks; since 2026-09-23

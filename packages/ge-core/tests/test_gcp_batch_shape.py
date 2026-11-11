@@ -450,17 +450,19 @@ def test_a_multi_step_task_counts_every_step_in_turn():
     assert task.verifier_sec == 3 * 600 + 3600
     assert run_seconds("agent", task, floor=FOUR_HOURS) > 4 * 21600
     assert (task.cpus, task.memory_mib, task.build_sec) == (4, 8192, 1200)
-    assert task.verifier_build_sec == 1200
+    # the step verifier's 1,200 s, plus the task image it may rebuild first
+    assert task.verifier_build_sec == 1200 + 1200
 
 
 def test_graded_in_place_a_phase_counts_both_environment_builds():
-    """ra-be80aadf builds its 1,200 s task and 1,200 s step-verifier images in turn."""
+    """ra-be80aadf builds its 1,200 s task image, then its step verifier (1,200 s,
+    plus the task image again when its recipe builds FROM it)."""
     from ge_core.gcp_batch.shape import PHASE_OVERHEAD_SECONDS, phase_seconds
 
     task = declared_task(RUN_ANALYSIS)
     body = task.agent_sec + task.verifier_sec
     assert phase_seconds("agent", task, graded_in_place=True) == (
-        2400 + body + PHASE_OVERHEAD_SECONDS
+        1200 + 2400 + body + PHASE_OVERHEAD_SECONDS
     )
     assert (
         phase_seconds("agent", task) == 1200 + task.agent_sec + PHASE_OVERHEAD_SECONDS
@@ -1241,3 +1243,33 @@ async def test_a_peak_at_or_above_the_declaration_keeps_it(tmp_path, monkeypatch
     assert typed.grader_machine_type is None
     assert typed.grader_limits is None
     assert _limit_env(h.batch.requests[1]) == {}
+
+
+def test_a_verifier_built_from_the_task_image_counts_the_task_build_clock():
+    """A verifier rebuilding a 3,600 s task image adds that clock to its own 900 s
+    (`source_build_clock`), in place and in its own phase."""
+    from ge_core.gcp_batch.shape import PHASE_OVERHEAD_SECONDS, phase_seconds
+
+    task = declared_task(
+        b"[environment]\nbuild_timeout_sec = 3600.0\n"
+        b'[verifier]\nenvironment_mode = "separate"\ntimeout_sec = 600.0\n'
+        b"[verifier.environment]\nbuild_timeout_sec = 900.0\n"
+        b"[agent]\ntimeout_sec = 1800.0\n"
+    )
+    assert task.builds_verifier and task.verifier_build_sec == 4500.0
+    assert phase_seconds("agent", task, graded_in_place=True) == (
+        3600 + 4500 + 1800 + 600 + PHASE_OVERHEAD_SECONDS
+    )
+    assert phase_seconds("verifier", task) == 4500 + 600 + PHASE_OVERHEAD_SECONDS
+
+
+def test_each_step_verifier_counts_its_own_task_image_rebuild():
+    """Two step verifiers built in turn each rebuild the 3,600 s task image."""
+    task = declared_task(
+        b"[environment]\nbuild_timeout_sec = 3600.0\n"
+        b'[[steps]]\nname = "one"\n'
+        b"[steps.verifier.environment]\nbuild_timeout_sec = 600.0\n"
+        b'[[steps]]\nname = "two"\n'
+        b"[steps.verifier.environment]\nbuild_timeout_sec = 600.0\n"
+    )
+    assert task.builds_verifier and task.verifier_build_sec == 600 + 600 + 2 * 3600
