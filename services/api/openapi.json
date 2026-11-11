@@ -7319,7 +7319,7 @@
         "type": "object"
       },
       "CredentialKind": {
-        "description": "Which of the two credential paths this is (R24, R27).\n\nOAuth is the *primary* path, not the fallback: it is materially cheaper\nthan API billing for Gemini, Claude, and Codex, which is what makes the\nonboarding lever in D14 actually lower a barrier. R27 has users supplying\nboth, so this is a per-credential property rather than a per-user mode.",
+        "description": "Which credential this is: one of the two run paths (R24, R27), or an admin key.\n\nOAuth is the *primary* path, not the fallback: it is materially cheaper\nthan API billing for Gemini, Claude, and Codex, which is what makes the\nonboarding lever in D14 actually lower a barrier. R27 has users supplying\nboth, so this is a per-credential property rather than a per-user mode.",
         "enum": [
           "oauth_subscription",
           "api_key",

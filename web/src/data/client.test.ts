@@ -4084,7 +4084,7 @@ describe("admin key assignment on the wire", () => {
     expect(JSON.parse(String(fetch.mock.calls[1]?.[1]?.body))).toEqual({ label: "renamed" });
   });
 
-  it("reads the stored check with GET", async () => {
+  it("reads the stored check with GET, past the browser cache like the credential list", async () => {
     const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify([]), { status: 200 }));
     vi.stubGlobal("fetch", fetch);
 
@@ -4092,5 +4092,6 @@ describe("admin key assignment on the wire", () => {
 
     expect(String(fetch.mock.calls[0]?.[0])).toContain("/settings/credentials/usage");
     expect(fetch.mock.calls[0]?.[1]?.method).toBe("GET");
+    expect(fetch.mock.calls[0]?.[1]?.cache).toBe("no-store");
   });
 });

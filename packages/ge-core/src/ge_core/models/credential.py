@@ -239,7 +239,7 @@ class CredentialRole(StrEnum):
 
 
 class CredentialKind(StrEnum):
-    """Which of the two credential paths this is (R24, R27).
+    """Which credential this is: one of the two run paths (R24, R27), or an admin key.
 
     OAuth is the *primary* path, not the fallback: it is materially cheaper
     than API billing for Gemini, Claude, and Codex, which is what makes the

@@ -1886,6 +1886,7 @@ export async function fetchStoredCredentialUsage(
   return credentialUsageResponse(
     await fetch(`${API_BASE_URL}/settings/credentials/usage`, {
       method: "GET",
+      cache: "no-store",
       signal,
     }),
   );
