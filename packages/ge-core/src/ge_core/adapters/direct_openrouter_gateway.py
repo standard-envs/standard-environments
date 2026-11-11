@@ -425,8 +425,8 @@ def _harbor_compatible(harness: str, harbor_model_name: str) -> bool:
         return False
     try:
         with local_litellm_model_cost_map():
+            from harbor.agents.agent_auth_resolution import resolve_model_connection
             from harbor.agents.factory import AgentFactory
-            from harbor.agents.model_connection import resolve_model_connection
 
             binding = custom_agent_binding(harness)
             if binding is not None:
@@ -511,7 +511,7 @@ class DirectOpenRouterGateway(ModelGateway):
     def _endpoint(self) -> str:
         if self._url is None:
             try:
-                from harbor.agents.model_connection import PROVIDERS
+                from harbor.agents.agent_auth_resolution import PROVIDERS
 
                 self._url = PROVIDERS["openrouter"].base_url.rstrip("/")
             except Exception as exc:

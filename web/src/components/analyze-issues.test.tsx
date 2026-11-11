@@ -106,9 +106,11 @@ it("opens Task QA on an agent setup issue", async () => {
   serve(wire());
   render(panel());
   await userEvent.click(await screen.findByRole("button", { name: "Refine in Task QA" }));
-  const target = new URL(navigation.replace.mock.calls[0]![0] as string, "http://localhost");
+  const target = new URL(window.location.href);
   expect(target.searchParams.get("issue")).toBe("i1");
   expect(target.searchParams.get("view")).toBe("qa");
+  // A router navigation would reload the page when the server answers from another build.
+  expect(navigation.replace).not.toHaveBeenCalled();
 });
 
 it("offers no refinement of a task's own files, or to a reader without Task QA", async () => {

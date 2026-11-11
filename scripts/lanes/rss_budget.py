@@ -7,18 +7,32 @@ import os
 import resource
 import sys
 from collections.abc import Iterator
+from pathlib import Path
 
 import pytest
 from bounded_suite import OVER_BUDGET, SHARE
 
 
+def own_peak() -> int:
+    """This process's own peak resident memory in `ru_maxrss`'s unit, read as `VmHWM`
+    where `/proc` has it: `ru_maxrss` starts at the peak of whatever launched it."""
+    # proc(5) fixes the `VmHWM:` line, a status without one keeps `ru_maxrss`, and the
+    # only name decoded here is this pytest process's interpreter, never a foreign comm.
+    try:
+        for line in Path("/proc/self/status").read_text().splitlines():
+            if line.startswith("VmHWM:"):
+                return int(line.split()[1])
+    except OSError:
+        pass
+    return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+
+
 def peak_mb() -> float:
-    """This process's peak resident memory plus its largest finished child's, as
-    `ru_maxrss` reports them: kilobytes on Linux, bytes on macOS."""
-    peak = sum(
-        resource.getrusage(who).ru_maxrss
-        for who in (resource.RUSAGE_SELF, resource.RUSAGE_CHILDREN)
-    )
+    """This process's peak resident memory or its largest finished child's, whichever
+    is larger: a child starts at its launcher's peak, so adding them counts it twice."""
+    # A max, not a sum: a finished child's peak already holds its launcher's. Memory a
+    # lane and a child hold at once is the runner's `guard`, which sums the live tree.
+    peak = max(own_peak(), resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss)
     return peak / (1024 * 1024) if sys.platform == "darwin" else peak / 1024
 
 
@@ -27,8 +41,8 @@ def pytest_runtest_protocol(item: pytest.Item) -> Iterator[None]:
     """After each test, stop the session once its peak passes the share."""
     yield
     share = os.environ.get(SHARE)
-    if share and peak_mb() > int(share):
+    if share and (peak := peak_mb()) > int(share):
         pytest.exit(
-            f"rss-budget: {peak_mb():.0f} MB after {item.nodeid}, over {share} MB",
+            f"rss-budget: {peak:.0f} MB after {item.nodeid}, over {share} MB",
             returncode=OVER_BUDGET,
         )

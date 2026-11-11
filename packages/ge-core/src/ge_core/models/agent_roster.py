@@ -71,6 +71,7 @@ HARBOR_PINNED_NATIVE_AGENT_NAMES = (
     "vibe",
     "muse-code",
     "strands",
+    "fabric",
 )
 
 

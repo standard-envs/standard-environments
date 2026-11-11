@@ -74,3 +74,9 @@ Reward Kit judges: `discovery` and `fit`, reading the conversation from the user
 chat that showed no list scores 0.0 with no judge call. Cases are data rows; a `[fault]` table refuses
 a pick, edits the page on a chosen build call, or plants an order in task text. A case's
 `[constraints.lines]` holds a regular expression per metadata line, which every picked task must match.
+
+Dataset 0.3.0 (2026-11-11, the Harbor 0.25 pin) changes no case: the grader installs the
+RewardKit 0.2.4 wheel the run-analysis evals vendor (`run-analysis-evals.md`), and the
+`judge-bridge` service receives the two judge-level names `SERVICE_CHANNEL_NAMES` gained on
+2026-11-11 (`REWARDKIT_JUDGE_EFFORT`, `CLAUDE_CODE_MODEL_EFFORT`), which the committed tasks
+had lagged. Its `weighted-sum` aggregation scores as before.

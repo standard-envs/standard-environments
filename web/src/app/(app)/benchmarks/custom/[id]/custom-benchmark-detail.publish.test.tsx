@@ -11,7 +11,7 @@ import * as identityStore from "@/lib/identity-store";
 
 const synced = vi.hoisted(() => ({ zero: undefined as unknown }));
 vi.mock("@/lib/zero-reads", () => ({ useZeroRunGroupList: () => undefined, useInvalidateZeroReadClient: () => () => undefined, useZeroReadClient: () => synced.zero, zeroReadQueries: { leaderboards: { page: (args: unknown) => args } } }));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }) }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }), useSearchParams: () => new URLSearchParams(window.location.search), usePathname: () => window.location.pathname }));
 vi.mock("../../../runs/benchmark-run-launcher", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../runs/benchmark-run-launcher")>()),
   /** The launcher, reduced to a landmark. */

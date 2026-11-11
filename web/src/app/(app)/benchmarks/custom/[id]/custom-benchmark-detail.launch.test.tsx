@@ -9,7 +9,7 @@ import type { RunGroup } from "@/data/run-groups-client";
 import { BENCHMARK_ID, member, renderDetail, serve } from "./custom-benchmark-detail.test-support";
 
 const replace = vi.hoisted(() => vi.fn());
-vi.mock("next/navigation", () => ({ useRouter: () => ({ replace, push: vi.fn() }), useSearchParams: () => new URLSearchParams(window.location.search) }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ replace, push: vi.fn() }), useSearchParams: () => new URLSearchParams(window.location.search), usePathname: () => window.location.pathname }));
 vi.mock("@/components/prompts-workspace", () => ({
   /** Exercise the detail page's handoff after a queued prompt launch. */
   PromptsWorkspace: ({ onLaunched }: { onLaunched: (groups: RunGroup[]) => void }) => <button onClick={() => onLaunched([{ groupId: "new-group" } as RunGroup])}>Launch prompt</button>,
@@ -33,5 +33,6 @@ it("opens queued prompt launches in Runs without replacing completed comparisons
   window.history.replaceState(null, "", "/?view=prompts&compare=completed&baseline=completed");
   renderDetail("prompts");
   await userEvent.setup().click(await screen.findByRole("button", { name: "Launch prompt" }));
-  expect(replace).toHaveBeenLastCalledWith("/?view=runs&compare=completed&baseline=completed&group=new-group", { scroll: false });
+  expect(window.location.search).toBe("?view=runs&compare=completed&baseline=completed&group=new-group");
+  expect(replace).not.toHaveBeenCalled();
 });

@@ -82,6 +82,23 @@ def test_a_streaming_environment_leaves_the_run_unresolved() -> None:
     assert _own_sign_in(payload, CredentialProvider.ANTHROPIC) is None
 
 
+@pytest.mark.parametrize("mounting", [False, "true", None])
+def test_a_changed_live_mount_setting_leaves_the_run_unresolved(mounting) -> None:
+    """Only the runner's own `auto_mounting: true` is ignored; an older run has none."""
+    from ge_api.services.evaluation_config import _safe_environment
+
+    kwargs = {"stream": False, "requested_docker_stream": False}
+    guarded = "ge_core.harbor.guarded_environment:GuardedDockerEnvironment"
+    environment = {"type": "docker", "import_path": guarded, "kwargs": kwargs}
+    expected = {"type": "docker", "source_build": False}
+
+    assert _safe_environment(environment) == expected
+    kwargs["auto_mounting"] = True
+    assert _safe_environment(environment) == expected
+    kwargs["auto_mounting"] = mounting
+    assert _safe_environment(environment) is None
+
+
 def test_a_route_endpoint_host_is_admitted_only_on_a_routed_run() -> None:
     """An endpoint host is expected only when the run went through a gateway."""
     signin = ["claude.ai", "platform.claude.com", "console.anthropic.com"]
@@ -423,9 +440,10 @@ def test_setup_time_limits_leave_a_run_comparable_and_task_time_does_not() -> No
     assert _old_agy(task) is None
 
 
-@pytest.mark.parametrize("stored", ["****", "abcd****xyz", "${AGY_AUTH_JSON}"])
+@pytest.mark.parametrize("stored", ["****", "abcd****xyz", "${AGY_AUTH_JSON}", ""])
 def test_a_grader_secret_harbor_masked_is_redacted(stored: str) -> None:
-    """Harbor's `redact_sensitive_value` shapes hide a secret; a full value does not."""
+    """Harbor's `redact_sensitive_value` shapes hide a secret, and 0.25 stores the
+    blank that 0.24 wrote as `****` as it is; a full value does not."""
     payload = _payload("antigravity_google_prefix")
     payload["config"]["verifier"]["env"]["AGY_AUTH_JSON"] = stored
     leaked = deepcopy(payload)

@@ -160,3 +160,24 @@ applies on disk. Authoring stores the scaffold's files and those directory entri
 straight from memory through `derive_bundle`, and computes the Harbor digest over the
 resulting `ManifestTree`, so the stored manifest and digest equal what `put_dir_layered`
 of the written tree would produce.
+
+## Harbor 0.25 and RewardKit 0.2.4 (2026-11-11)
+
+The 0.25 pin brings four upstream rules a task author meets.
+
+- **`all-pass`, `any-pass` and `required-pass` count a criterion as passing only at 1.0.**
+  Before, any score above 0 passed. A yes/no criterion is unaffected; a partial-credit
+  criterion under one of these aggregations can score lower, and so can a regrade of an
+  earlier trial that used one.
+- **An agent's built-in web tools follow the task's network policy.** On an offline or
+  allowlist task Harbor turns them off unless the launch sets `disable_web_search` itself.
+  On an open task they are on, which is new for grok-build: 0.24 turned its web search off
+  on every run.
+- **Injected skills default to `/runtime/skills`**, where 0.24 used `/harbor/skills`. GE sets
+  no `skills_dir`, so a task that reads the old path must name the new one.
+- **`harbor lint <task-dir>` checks a task's files statically**: config fields, artifact
+  overlaps, Compose privileges and bind mounts, unpinned images and Python dependencies, and
+  a verifier that installs or downloads at run time.
+
+The scaffold's `harbor_version` stamp is `0.25.0`. Its generated TOML validates against the
+installed `TaskConfig` in the scaffold tests, as at every pin move.

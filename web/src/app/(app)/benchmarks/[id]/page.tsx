@@ -1,3 +1,5 @@
+import { CATALOG_BENCHMARK_VIEWS, viewFrom } from "@/lib/benchmark-views";
+
 import { BenchmarkDetail } from "./benchmark-detail";
 
 export default async function BenchmarkDetailPage({
@@ -19,7 +21,7 @@ export default async function BenchmarkDetailPage({
       datasetId={id}
       initialDomain={search.domain ?? search.sector ?? ""}
       initialCategory={search.category ?? ""}
-      initialView={search.view === "runs" || search.view === "analyze" ? search.view : "tasks"}
+      initialView={viewFrom(search.view, CATALOG_BENCHMARK_VIEWS)}
       initialGroupId={search.group}
     />
   );

@@ -603,8 +603,8 @@ def test_codex_enters_the_gateway_workflow_on_the_forked_pin(
             f"openrouter/{_LING}",
             {"openrouter_base_url"},
         ),
-        ("nemo-agent", "LITELLM_API_KEY", f"openai/openai/{_LING}", {"llm_type"}),
-        ("grok-build", "OPENAI_API_KEY", f"openai/{_LING}", {"grok_config"}),
+        ("nemo-agent", "LITELLM_API_KEY", f"openai/{_LING}", {"llm_type"}),
+        ("grok-build", "OPENAI_API_KEY", f"openai/{_LING}", {"model_api_format"}),
         ("vibe", "OPENAI_API_KEY", f"openai/{_LING}", set()),
         ("openhands-sdk", "LLM_API_KEY", f"openai/{_LING}", set()),
     ],
@@ -1024,7 +1024,7 @@ def test_host_client_credential_handoff_drift_rejects_route(name, monkeypatch):
     def moved(module):
         source = original(module)
         if module == row.module:
-            return source.replace("resolve_litellm_kwargs(", "unscoped_kwargs(")
+            return source.replace("litellm_client_kwargs(", "unscoped_kwargs(")
         return source
 
     monkeypatch.setattr(provider_support, "_module_source", moved)
@@ -1047,7 +1047,8 @@ def test_historical_model_mapping_does_not_poison_new_proofs(tmp_path: Path):
             "installed_harbor_commit": "a" * 40,
             "harbor_pin": "https://github.com/davidbzyk/harbor-patches@" + "a" * 40,
         },
-        harbor_model=f"openai/{_LING}",
+        # nemo-agent's route at that pin, when Harbor dropped one model segment.
+        harbor_model=f"openai/openai/{_LING}",
     )
     record_gateway_smoke_proof(path, historical)
     record_gateway_smoke_proof(path, goose)
@@ -1073,7 +1074,9 @@ def test_litellm_scoped_resolver_is_required(harness: str) -> None:
         provider_support._derive_key_resolution(row, source)
         is provider_support.KeyResolution.MODEL_CONNECTION
     )
-    altered = source.replace("self._resolve_env,", "os.getenv,")
+    altered = source.replace(
+        "explicit_env=self._extra_env,", "explicit_env=os.environ,"
+    )
     assert (
         provider_support._derive_key_resolution(row, altered)
         is provider_support.KeyResolution.UNDETERMINED
@@ -1383,3 +1386,19 @@ def test_no_compaction_setting_collides_with_its_rows_channel() -> None:
         route_env = {channel.api_key_env, channel.base_url_env, *channel.extra_env}
         assert not set(row.compaction.env) & route_env, harness
         assert not set(row.compaction.kwargs) & set(channel.agent_kwargs), harness
+
+
+@pytest.mark.parametrize("harness", ["gemini-cli", "antigravity-sdk", "code-puppy"])
+def test_our_google_provider_is_the_one_harbor_calls_gemini(harness: str) -> None:
+    """Harbor 0.25 names Google's API `gemini`; our credential provider is `google`."""
+    assert "gemini" in PINNED_HARNESS_PROVIDER_SUPPORT[harness].accepted_providers
+    assert provider_support.harness_accepts_provider(harness, "google")
+    assert provider_support.harness_accepts_provider(harness, "gemini")
+    assert not provider_support.harness_accepts_provider(harness, "deepseek")
+
+
+def test_the_pinned_provider_aliases_are_the_installed_harbors() -> None:
+    """A pin move that changes Harbor's alias map must move the pinned copy with it."""
+    from harbor.agents.agent_auth_resolution import provider_aliases
+
+    assert dict(provider_support.PINNED_PROVIDER_ALIASES) == provider_aliases()

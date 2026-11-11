@@ -1,7 +1,7 @@
 # The benchmark-builder evals: one Harbor task per folder under cases/. The agent runs the shipped
 # skill against a frozen catalog and a simulated user who holds a hidden brief. A new case is a new
 # folder and a version bump.
-version = "0.2.0"
+version = "0.3.0"
 dataset = "benchmark-builder"
 schema_version = "1.4"
 canary = "81ef0b6e-ba41-4a80-a99b-9ae04d0fcf07"
@@ -9,7 +9,7 @@ canary = "81ef0b6e-ba41-4a80-a99b-9ae04d0fcf07"
 # evals build the same images and reach the same endpoints.
 shared = "packages/plugins/code-review/generator/bundle.toml"
 # The grader installs Reward Kit from this wheel, the one the run-analysis evals vendor.
-rewardkit_wheel = "harbor_rewardkit-0.2.1-py3-none-any.whl"
+rewardkit_wheel = "harbor_rewardkit-0.2.4-py3-none-any.whl"
 rewardkit_vendor = "packages/plugins/run-analysis/evals/generator/rubric/vendor"
 
 [agent]

@@ -1,7 +1,6 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 
 import { MeasuredRows } from "@/components/measured-verdicts";
@@ -10,6 +9,7 @@ import type { AnalysisStatus } from "@/data/analyses-client";
 import { dismissIssue, issuesQuery, type ImprovementIssue, type IssueState } from "@/data/improvement-issues";
 import type { BenchmarkSource } from "@/data/run-groups-client";
 import { useIdentity } from "@/lib/identity";
+import { replaceUrl } from "@/lib/url-view";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { useZeroImprovementIssues, type ZeroImprovementIssue } from "@/lib/zero-reads";
 
@@ -75,13 +75,12 @@ function DismissForm({ issue, onDone }: { issue: ImprovementIssue; onDone: () =>
  *  *refinable* says this reader can take agent-setup issues into Task QA here. */
 function IssueRow({ issue, refinable }: { issue: ImprovementIssue; refinable: boolean }) {
   const [dismissing, setDismissing] = useState(false);
-  const router = useRouter();
   /** Open Task QA with this issue's reports and trials chosen. */
   function refine() {
     const url = new URL(window.location.href);
     url.searchParams.set("issue", issue.issueId);
     url.searchParams.set("view", "qa");
-    router.replace(`${url.pathname}${url.search}`, { scroll: false });
+    replaceUrl(`${url.pathname}${url.search}`);
   }
   return <li className="space-y-1 rounded border border-border-soft p-3">
     <div className="flex flex-wrap items-baseline gap-2">
