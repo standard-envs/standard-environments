@@ -1,0 +1,13 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/board-follow-keeps-neighbours"
+  at: "2026-11-11T00:18:52Z"
+  kind: reread
+  status: pass
+  method: "Read the 'A scored trial changes no board' follow section against analyze_stats._store_followed, board_follow.narrowed and leaderboard_model_groups' group projection; the rest of the note was not re-read."
+  details: "Follow stores only configurations holding a narrowed digest (2026-11-10)."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/board-follow-keeps-neighbours"
+  at: "2026-11-11T00:18:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check through analyze-board.md; searched it for follow, _store_followed, stored inputs and analyze_board_trials; body not read."
