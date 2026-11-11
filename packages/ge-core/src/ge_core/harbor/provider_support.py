@@ -155,6 +155,9 @@ class HarnessProviderSupport:
     #: How the platform gateway reaches this harness; None means the wire
     #: protocol's default channel.
     gateway_channel: GatewayChannel | None = None
+    #: Channels earlier pins launched this harness under; a stored run that carries
+    #: one's model prefix and fixed kwargs is read under it.
+    earlier_gateway_channels: tuple[GatewayChannel, ...] = ()
     #: How this agent is told to compact at a run's context window; None sends
     #: nothing. Its own values, never part of the job's shared channel.
     compaction: CompactionSetting | None = None
@@ -172,6 +175,13 @@ def gateway_channel_for(harness: str) -> GatewayChannel:
     if row.gateway_protocol is GatewayProtocol.UNPROVEN:
         raise ValueError(f"{harness} has no source-proven gateway route")
     return row.gateway_channel or gateway_protocol_definition(row.gateway_protocol)
+
+
+def recorded_gateway_channels(harness: str) -> tuple[GatewayChannel, ...]:
+    """Every channel a stored run of this harness may carry: earlier pins' first,
+    today's last. Fails closed like `gateway_channel_for`."""
+    current = gateway_channel_for(harness)
+    return (*PINNED_HARNESS_PROVIDER_SUPPORT[harness].earlier_gateway_channels, current)
 
 
 def compaction_setting_for(harness: str) -> CompactionSetting | None:
@@ -757,6 +767,7 @@ def _row(
     gateway_evidence: tuple[str, ...] = (),
     gateway_blocker: str | None = None,
     gateway_channel: GatewayChannel | None = None,
+    earlier_gateway_channels: tuple[GatewayChannel, ...] = (),
     compaction: CompactionSetting | None = None,
 ) -> HarnessProviderSupport:
     return HarnessProviderSupport(
@@ -777,6 +788,7 @@ def _row(
         gateway_evidence=gateway_evidence,
         gateway_blocker=gateway_blocker,
         gateway_channel=gateway_channel,
+        earlier_gateway_channels=earlier_gateway_channels,
         compaction=compaction,
     )
 
@@ -972,6 +984,13 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             # to the endpoint as an OpenAI model named by the alias.
             gateway_channel=_openai_channel(
                 extra_env={"OPENAI_API_BASE": "{base_url}"},
+            ),
+            # Harbor 0.24's aider dropped one segment, so its runs keep `openai/` twice.
+            earlier_gateway_channels=(
+                _openai_channel(
+                    harbor_model_prefix="openai/openai",
+                    extra_env={"OPENAI_API_BASE": "{base_url}"},
+                ),
             ),
             # aider's own variable; it counts chat history only, so the whole prompt
             # is that plus its system prompt, repo map and files when it summarizes.
@@ -1220,6 +1239,22 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             # completions.
             gateway_channel=_openai_channel(
                 agent_kwargs={"model_api_format": "openai_chat_completions"}
+            ),
+            # Harbor 0.24 completed this partial `grok_config` entry itself.
+            earlier_gateway_channels=(
+                _openai_channel(
+                    agent_kwargs={
+                        "grok_config": {
+                            "model": {
+                                "{gateway_model}": {
+                                    "base_url": "{base_url}",
+                                    "api_backend": "chat_completions",
+                                    "env_key": "OPENAI_API_KEY",
+                                }
+                            }
+                        }
+                    }
+                ),
             ),
             # Its own compaction variable: a whole percent of the 200,000 it assumes,
             # so the trigger is up to 2,000 tokens before 90%.
@@ -1508,6 +1543,15 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
                 # NAT's LiteLLM reads `openai/<alias>` as the alias on an OpenAI
                 # endpoint, which is the gateway's exact model name.
                 agent_kwargs={"llm_type": "litellm"},
+            ),
+            # Harbor 0.24 removed one prefix, so its runs keep `openai/` twice.
+            earlier_gateway_channels=(
+                _openai_channel(
+                    api_key_env="LITELLM_API_KEY",
+                    base_url_env="LITELLM_BASE_URL",
+                    harbor_model_prefix="openai/openai",
+                    agent_kwargs={"llm_type": "litellm"},
+                ),
             ),
         ),
         _row(

@@ -50,9 +50,11 @@ def _environment(uploads: dict[str, str], logs: Path) -> AsyncMock:
 
     async def run(*args: Any, **kwargs: Any) -> AsyncMock:
         command = str(kwargs.get("command") or (args[0] if args else ""))
-        stdout = (
-            "\nCODEX_RUNTIME_ID 1000 1000\n" if "CODEX_RUNTIME_ID" in command else ""
-        )
+        stdout = ""
+        if "CODEX_RUNTIME_ID" in command:
+            stdout = "\nCODEX_RUNTIME_ID 1000 1000\n"
+        elif "pwd -P && id -u && id -g" in command:
+            stdout = "/workspace\n1000\n1000\n"  # DeerFlow's workdir and user probe
         return AsyncMock(return_code=0, stdout=stdout, stderr="")
 
     async def upload(source_path: Any, target_path: Any, *_: Any, **__: Any) -> None:
@@ -82,9 +84,18 @@ async def _launch(
             AgentName(harness), logs_dir=logs, model_name=model, extra_env=env, **kwargs
         )
         environment = _environment(uploads, logs)
-        await asyncio.wait_for(
-            agent.run("PROBE-INSTRUCTION", environment, AgentContext()), timeout=30
-        )
+        try:
+            await asyncio.wait_for(
+                agent.run("PROBE-INSTRUCTION", environment, AgentContext()), timeout=30
+            )
+        except RuntimeError:
+            # Its run reads what install prepares (DeerFlow's workdir and user), and
+            # Harbor installs first: do that, then record the run alone.
+            await agent.install(environment)
+            environment.exec.reset_mock()
+            await asyncio.wait_for(
+                agent.run("PROBE-INSTRUCTION", environment, AgentContext()), timeout=30
+            )
     except Exception as error:
         record["error"] = f"{type(error).__name__}: {_scrub(str(error), logs)}"
         return record
@@ -137,6 +148,8 @@ def _derive(logs: Path) -> dict[str, Any]:
 def test_each_agent_launch_matches_the_reviewed_snapshot(tmp_path: Path) -> None:
     """A Harbor bump that changes a model name, key or endpoint a CLI gets is a diff."""
     derived = _derive(tmp_path)
+    failed = sorted(name for name, case in derived.items() if "error" in case)
+    assert not failed, f"no launch was recorded for {failed}: {derived[failed[0]]}"
     expected = json.loads(SNAPSHOT.read_text()) if SNAPSHOT.exists() else None
     changed = sorted(
         name

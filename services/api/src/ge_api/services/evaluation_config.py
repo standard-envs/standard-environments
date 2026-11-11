@@ -27,7 +27,7 @@ from ge_core.harbor.launch_options import (
     provider_row_for_harness,
     user_facing_launch_options,
 )
-from ge_core.harbor.provider_support import gateway_channel_for
+from ge_core.harbor.provider_support import recorded_gateway_channels
 from ge_core.harbor.source_approval import image_digest
 from ge_core.models.credential import (
     AGENT_CREDENTIAL_FILES,
@@ -605,6 +605,21 @@ def _stored_gateway_model(channel: GatewayChannel, requested: object) -> str | N
     return _gateway_model(channel, requested)
 
 
+def _recorded_channel(harness: str, agent: object) -> GatewayChannel:
+    """The channel a stored agent entry was launched under: the first earlier one
+    whose model prefix and fixed kwargs it carries, else today's. Fails closed."""
+    *earlier, current = recorded_gateway_channels(harness)
+    if not isinstance(agent, Mapping):
+        return current
+    kwargs = agent.get("kwargs")
+    held = kwargs if isinstance(kwargs, Mapping) else {}
+    for channel in earlier:
+        named = _stored_gateway_model(channel, agent.get("model_name")) is not None
+        if named and all(name in held for name in channel.agent_kwargs):
+            return channel
+    return current
+
+
 def _expected_compaction(
     frozen: object,
     channel: GatewayChannel | None,
@@ -744,7 +759,7 @@ def _safe_options(
     # A regrade's agent ran under its source job's route, its grader under its own.
     try:
         if agent_routed:
-            agent_channel = gateway_channel_for(harness)
+            agent_channel = _recorded_channel(harness, config.get("agent"))
         # A judge on a saved key reaches the gateway under its own key, route or not.
         if uses_gateway_route or is_own_key_judge_route(
             (judge_env or {}).get("REWARDKIT_JUDGE", "")
@@ -984,7 +999,7 @@ def _model_identity(
 
     native = (harness, requested, observed_provider, observed_name, resolved_model_name)
     try:
-        channel = gateway_channel_for(harness)
+        channel = _recorded_channel(harness, agent)
     except ValueError:
         return _native_identity(*native)
     gateway_model = requested

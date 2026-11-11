@@ -420,7 +420,8 @@ GE pins Harbor 0.25.0 and RewardKit 0.2.4 at fork commit `9aa40e3f` (fork branch
   longer drop a segment or fill a config: aider and nemo-agent send `openai/<alias>` (was
   `openai/openai/<alias>`), and grok-build sends the agent kwarg
   `model_api_format=openai_chat_completions` in place of a `grok_config` overlay, which 0.25
-  keeps as the user's own entry and no longer completes.
+  keeps as the user's own entry and no longer completes. Each of the three rows keeps the
+  0.24 form in `earlier_gateway_channels`, which `evaluation_config` reads a stored run under.
 - **The table re-derives with no drift.** 36 of 57 rows had drifted and 23 accepted no
   provider. Most quoted lines were renames. Gates that changed kind: aider and grok-build no
   longer hold a provider set in source, so their rows name the same providers as branches of

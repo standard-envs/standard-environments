@@ -306,5 +306,9 @@ goose and openclaw newly accept OpenRouter models in Harbor's source. Ten rows r
 through the model connection (`key_resolution` `model_connection`) where the tables say
 `harbor_env`; both deliver the run's scoped key.
 
+The three earlier mappings stay on their rows as `earlier_gateway_channels`, so a run
+recorded under one still resolves.
+
 None of these is proven by a smoke run at this pin. `test_harness_launch_snapshot.py` records
-what each installed agent starts its CLI with for these mappings, with no container.
+what each installed agent starts its CLI with for these mappings, with no container; an
+agent whose run needs its install (DeerFlow) is installed against the same stand-in first.
