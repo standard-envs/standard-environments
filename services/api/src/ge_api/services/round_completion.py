@@ -1530,6 +1530,10 @@ def _usable(
     """Filters for a live credential of the caller's with this provider and kind, or any
     kind the CLI `harness` (a name or column) takes for its registry row's provider."""
     now = datetime.now(UTC)
+    # Review finding shown invalid (PR 1762): a source's own kind never falls outside
+    # its CLI row's kinds; registration refuses a kind its provider does not list,
+    # each CLI row lists every usable kind of its provider, and no production job
+    # ran off-row.
     takes: list[sa.ColumnElement[bool]] = [UserCredential.kind == kind]
     for row in MODEL_PROVIDERS.values():
         if harness is None or row.harness is None or row.credential_provider is None:
