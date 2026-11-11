@@ -1216,7 +1216,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
                 '"env_key": self._connection_key_name(),',
                 '"api_backend": self._connection_backend(),',
             ),
-            # Grok's OpenAI default is the Responses API; the gateway speaks chat.
+            # Grok's OpenAI default is the Responses API; the gateway serves Chat Completions.
             gateway_channel=_openai_channel(
                 agent_kwargs={"model_api_format": "openai_chat_completions"}
             ),
