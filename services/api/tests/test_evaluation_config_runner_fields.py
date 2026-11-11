@@ -82,6 +82,23 @@ def test_a_streaming_environment_leaves_the_run_unresolved() -> None:
     assert _own_sign_in(payload, CredentialProvider.ANTHROPIC) is None
 
 
+@pytest.mark.parametrize("mounting", [False, "true", None])
+def test_a_changed_live_mount_setting_leaves_the_run_unresolved(mounting) -> None:
+    """Only the runner's own `auto_mounting: true` is ignored; an older run has none."""
+    from ge_api.services.evaluation_config import _safe_environment
+
+    kwargs = {"stream": False, "requested_docker_stream": False}
+    guarded = "ge_core.harbor.guarded_environment:GuardedDockerEnvironment"
+    environment = {"type": "docker", "import_path": guarded, "kwargs": kwargs}
+    expected = {"type": "docker", "source_build": False}
+
+    assert _safe_environment(environment) == expected
+    kwargs["auto_mounting"] = True
+    assert _safe_environment(environment) == expected
+    kwargs["auto_mounting"] = mounting
+    assert _safe_environment(environment) is None
+
+
 def test_a_route_endpoint_host_is_admitted_only_on_a_routed_run() -> None:
     """An endpoint host is expected only when the run went through a gateway."""
     signin = ["claude.ai", "platform.claude.com", "console.anthropic.com"]

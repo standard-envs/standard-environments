@@ -1395,3 +1395,10 @@ def test_our_google_provider_is_the_one_harbor_calls_gemini(harness: str) -> Non
     assert provider_support.harness_accepts_provider(harness, "google")
     assert provider_support.harness_accepts_provider(harness, "gemini")
     assert not provider_support.harness_accepts_provider(harness, "deepseek")
+
+
+def test_the_pinned_provider_aliases_are_the_installed_harbors() -> None:
+    """A pin move that changes Harbor's alias map must move the pinned copy with it."""
+    from harbor.agents.agent_auth_resolution import provider_aliases
+
+    assert dict(provider_support.PINNED_PROVIDER_ALIASES) == provider_aliases()

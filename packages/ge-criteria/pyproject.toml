@@ -10,7 +10,7 @@ requires-python = ">=3.12"
 # our own fork (principal, 2026-09-30); see packages/ge-core/pyproject.toml.
 dependencies = [
     "ge-core",
-    "harbor-rewardkit @ git+https://github.com/davidbzyk/harbor-patches@198c98ddfca95788312c54ebcb0e89b7069af63b#subdirectory=packages/rewardkit",
+    "harbor-rewardkit @ git+https://github.com/davidbzyk/harbor-patches@9aa40e3f11948bfc4e7e40e285f08819f6749619#subdirectory=packages/rewardkit",
 ]
 
 [project.scripts]

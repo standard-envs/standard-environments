@@ -36,7 +36,8 @@ _ROUTING_CLASS_CASES = [
         "goose",
         HarnessRoutingClass.SHARED_ROUTING,
         HarnessRoutingMechanism.RESOLVED_MODEL_CONNECTION,
-        False,
+        # Harbor 0.25 added OpenRouter to goose's provider set.
+        True,
         None,
     ),
     (

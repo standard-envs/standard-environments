@@ -11,6 +11,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from enum import StrEnum
 from pathlib import Path
+from types import MappingProxyType
 from typing import cast
 
 from ge_core.harbor.compaction import CompactionSetting
@@ -211,12 +212,29 @@ def harness_accepts_provider(harness: str, provider: str) -> bool:
     return not harbor_provider_names(provider).isdisjoint(row.accepted_providers)
 
 
+#: Pinned Harbor's `provider_aliases()`, kept here so the roster needs no Harbor to read
+#: a provider name; a pin move that changes the map fails the registry tests.
+PINNED_PROVIDER_ALIASES: Mapping[str, str] = MappingProxyType(
+    {
+        "ai21_chat": "ai21",
+        "anthropic_text": "anthropic",
+        "bedrock": "amazon-bedrock",
+        "cohere_chat": "cohere",
+        "github_copilot": "github-copilot",
+        "google": "gemini",
+        "litellm_proxy": "openai",
+        "llamaapi": "llama",
+        "openai_responses": "openai-responses",
+        "together_ai": "together",
+        "vercel": "vercel_ai_gateway",
+    }
+)
+
+
 def harbor_provider_names(provider: str) -> frozenset[str]:
     """Every name pinned Harbor reads as ``provider``: its own and each alias, so
     our `google` and Harbor 0.25's `gemini` are one provider."""
-    from harbor.agents.agent_auth_resolution import provider_aliases
-
-    aliases = provider_aliases()
+    aliases = PINNED_PROVIDER_ALIASES
     canonical = aliases.get(provider, provider)
     return frozenset(
         {canonical, *(alias for alias, name in aliases.items() if name == canonical)}

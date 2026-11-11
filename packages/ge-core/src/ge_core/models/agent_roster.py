@@ -65,13 +65,13 @@ HARBOR_PINNED_NATIVE_AGENT_NAMES = (
     "trae-agent",
     "computer-1",
     "eve",
-    "fabric",
     "fx",
     "fx-dev",
     "dspy-rlm",
     "vibe",
     "muse-code",
     "strands",
+    "fabric",
 )
 
 

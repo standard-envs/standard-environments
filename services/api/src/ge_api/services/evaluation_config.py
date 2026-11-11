@@ -87,6 +87,11 @@ _AGENT_CONTROL_DEFAULTS: dict[str, object] = {
     "load_trajectory": None,
     "extra_allowed_hosts": [],
     "mcp_servers": [],
+    # Harbor 0.25 records these four on every agent; the runner sets none of them.
+    "model_api_format": None,
+    "model_api_key_name": None,
+    "base_url": None,
+    "skip_model_parsing": False,
 }
 _TOP_LEVEL_CONTROL_DEFAULTS: dict[str, object] = {
     "install_only": False,
@@ -127,6 +132,8 @@ _PINNED_IMPORT = "ge_core.harbor.pinned_environment:PinnedDockerEnvironment"
 _GUARDED_IMPORT = "ge_core.harbor.guarded_environment:GuardedDockerEnvironment"
 _DOCKER_IMPORTS = frozenset({_SOURCE_BUILD_IMPORT, _PINNED_IMPORT, _GUARDED_IMPORT})
 _DOCKER_STREAM_KWARGS = {"stream": False, "requested_docker_stream": False}
+#: The runner asks Harbor 0.25 to mount logs live, as every earlier run had them.
+_DOCKER_MOUNT_KWARG = "auto_mounting"
 _SOURCE_BUILD_KWARGS = {
     "source_build_state",
     "source_build_images",
@@ -274,9 +281,11 @@ _HARBOR_MASKED_VALUE = re.compile(r"\*{4}|.{4}\*{4}.{3}", re.S)
 
 
 def _safe_secret_value(name: str, value: str) -> bool:
-    """A retained secret Harbor or we redacted, or its unexpanded `${NAME}` template."""
+    """A retained secret Harbor or we redacted, its unexpanded `${NAME}` template, or a
+    blank, which Harbor 0.25 stores as it is and 0.24 masked like a secret."""
     return (
-        value == f"${{{name}}}"
+        value == ""
+        or value == f"${{{name}}}"
         or _REDACTED_VALUE.fullmatch(value) is not None
         or _HARBOR_MASKED_VALUE.fullmatch(value) is not None
     )
@@ -376,9 +385,7 @@ _UPDATE_SWITCH_NAMES = frozenset(name for env in UPDATE_OFF.values() for name in
 def _is_task_fill(name: str, value: str) -> bool:
     """An entry the runner fills under a task's own key (`task_env.verifier_fills`): a
     saved secret or an unused judge name, empty or redacted; never a judge selector."""
-    return name not in JUDGE_ENV_NAMES and (
-        value == "" or _safe_secret_value(name, value)
-    )
+    return name not in JUDGE_ENV_NAMES and _safe_secret_value(name, value)
 
 
 def _safe_retained_env(
@@ -521,6 +528,14 @@ def _safe_environment(value: object) -> dict[str, object] | None:
                 name: item
                 for name, item in kwargs.items()
                 if name not in _DOCKER_STREAM_KWARGS
+            }
+        if _DOCKER_MOUNT_KWARG in kwargs:
+            if kwargs[_DOCKER_MOUNT_KWARG] is not True:
+                return None
+            kwargs = {
+                name: item
+                for name, item in kwargs.items()
+                if name != _DOCKER_MOUNT_KWARG
             }
     if pinned:
         # The pins are the digests the job froze at submit, so the identity is Docker's.
