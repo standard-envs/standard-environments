@@ -196,10 +196,28 @@
 .exportMenu a:hover, .exportMenu a:focus-visible { background: var(--elev2); outline: none; }
 .transcript { overscroll-behavior-y: contain; scrollbar-color: var(--border) var(--screen); }
 
-/* A turn is a prompt line, then its answer indented to the same column. */
-.userMessage { position: relative; padding-left: 2ch; font-weight: 600; }
-.userMessage::before { content: ">" / ""; position: absolute; left: 0; color: var(--accent); }
-.assistantMessage { padding-left: 2ch; }
+/* A turn is the person's sky bubble on the right, then the agent's neutral bubble on the left. */
+.turn { display: flex; flex-direction: column; gap: 14px; }
+.userMessage {
+  position: relative;
+  align-self: flex-end;
+  max-width: 85%;
+  padding: 9px 14px 9px calc(14px + 2ch);
+  border: 1px solid color-mix(in oklch, var(--accent) 50%, transparent);
+  border-radius: 14px 14px 4px 14px;
+  background: color-mix(in oklch, var(--accent) 22%, var(--screen));
+  font-weight: 600;
+}
+.userMessage::before { content: ">" / ""; position: absolute; top: 9px; left: 14px; color: var(--accent); }
+.assistantMessage {
+  align-self: flex-start;
+  max-width: 100%;
+  padding: 10px 16px 14px;
+  border: 1px solid var(--border-soft);
+  border-radius: 14px 14px 14px 4px;
+  background: color-mix(in oklch, var(--elev) 55%, var(--screen));
+}
+.agentRole { color: var(--model); font-weight: 600; }
 
 .assistantMessage[aria-busy="true"] :global(.prose) > :last-child::after {
   content: "";
@@ -238,8 +256,13 @@
 .turnActions :global(.button-secondary):hover { color: var(--text); }
 .turnActions :global(.button-secondary)[aria-pressed="true"] { color: var(--accent); }
 
-.composer { padding: 10px 12px 8px; border-left: 2px solid var(--accent); background: var(--elev); }
-.composer:focus-within { outline: 1px solid var(--accent); outline-offset: -1px; }
+.composer {
+  padding: 10px 12px 8px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: color-mix(in oklch, var(--elev) 55%, var(--screen));
+}
+.composer:focus-within { border-color: var(--accent); outline: 1px solid var(--accent); }
 .composerInput { color: var(--text); font: inherit; }
 .composer :global(.button-primary), .composer :global(.button-secondary) {
   min-height: 26px;
@@ -263,3 +286,4 @@
   border-bottom: 1px solid var(--border);
   box-shadow: 0 8px 20px oklch(0 0 0 / 0.15);
 }
+
