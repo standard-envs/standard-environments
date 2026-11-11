@@ -758,6 +758,7 @@ def test_a_lane_does_not_inherit_the_peak_of_the_process_that_launched_it(
         cwd=REPO,
         capture_output=True,
         text=True,
+        timeout=60,
     )
     assert done.returncode == 0, done.stdout + done.stderr
 
