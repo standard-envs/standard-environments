@@ -70,7 +70,7 @@ from ge_api.services.effective_effort import effective_effort
 from ge_api.services.orgs import org_name_problem
 from ge_api.services.sandbox_stage import SandboxPhase, SandboxStage
 from ge_api.services.trial_analysis import BlockedCode
-from ge_core.credentials.usage import UsageStatus
+from ge_core.credentials.usage import MAX_STATED_BALANCE, UsageStatus
 from ge_core.harbor.harness_releases import VersionCheck
 from ge_core.harbor.launch_options import GATEWAY_OPTION_PROVIDERS
 from ge_core.harbor.provider_support import KeyResolution
@@ -3503,7 +3503,7 @@ class UserCredentialCreate(BaseModel):
     #: The owner's admin key this API key reads its spend through, if any.
     admin_credential_id: UUID | None = None
     #: An admin key's balance copied from the provider (USD), with the day read.
-    stated_balance: Annotated[Decimal, Field(ge=0)] | None = None
+    stated_balance: Annotated[Decimal, Field(ge=0, lt=MAX_STATED_BALANCE)] | None = None
     stated_balance_on: date | None = None
 
     @model_validator(mode="after")
@@ -3634,7 +3634,7 @@ class UserCredentialUpdate(BaseModel):
     #: An admin key to read this API key's spend through; null removes it.
     admin_credential_id: UUID | None = None
     #: An admin key's entered balance and its day, sent together; both null clear it.
-    stated_balance: Annotated[Decimal, Field(ge=0)] | None = None
+    stated_balance: Annotated[Decimal, Field(ge=0, lt=MAX_STATED_BALANCE)] | None = None
     stated_balance_on: date | None = None
 
     @model_validator(mode="after")

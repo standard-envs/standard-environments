@@ -3,7 +3,9 @@
  * owner copies it from the billing page and Check usage estimates what is left. */
 import type { CredentialStatedBalance } from "@/contracts";
 
-/** Today in the viewer's calendar, as the date input and the API take it. */
+/** Today in the viewer's calendar, as the date input and the API take it. Review: the
+ *  server counts spend in OpenAI's UTC days from the next day, an approved estimate that
+ *  can count an evening's hours twice or miss a morning's; the row names the window. */
 export function today(): string {
   return new Date().toLocaleDateString("en-CA");
 }

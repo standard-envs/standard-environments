@@ -1753,6 +1753,8 @@ async def set_stated_balance(
     """Set or clear an admin key's entered balance; a change drops its saved answer,
     so no estimate from the old figure is shown."""
     # Registry, then row, as assignment and rename take them, so no edit deadlocks.
+    # Review: a revoked row is not refused, as rename and assignment do not refuse one;
+    # Settings offers no Edit on it, and Check usage never reads it.
     await lock_secret_registry(session)
     credential = await _read_credential_for_update(
         session, credential_id=credential_id, user_id=user_id

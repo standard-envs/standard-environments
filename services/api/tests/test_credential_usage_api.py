@@ -1344,3 +1344,26 @@ async def test_a_new_balance_drops_the_saved_answer_and_null_clears_it(
     assert cleared.status_code == 200, cleared.text
     assert cleared.json()["stated_balance"] is None
     assert cleared.json()["stated_balance_on"] is None
+
+
+async def test_a_balance_too_large_for_a_chip_is_refused(
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+    no_provider_validation: None,
+) -> None:
+    """An amount the row cannot print to the cent is a 422, not a misleading row."""
+    del no_provider_validation
+    owner = as_user(users["contributor"])
+    response = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "openai",
+            "kind": "admin_key",
+            "label": "oai_admin",
+            "secret": ADMIN,
+            "stated_balance": "1" + "0" * 25,
+            "stated_balance_on": "2026-11-01",
+        },
+        headers=owner,
+    )
+    assert response.status_code == 422, response.text

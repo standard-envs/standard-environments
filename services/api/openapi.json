@@ -33430,6 +33430,7 @@
           "stated_balance": {
             "anyOf": [
               {
+                "exclusiveMaximum": 10000000000000.0,
                 "minimum": 0.0,
                 "type": "number"
               },
@@ -33669,6 +33670,7 @@
           "stated_balance": {
             "anyOf": [
               {
+                "exclusiveMaximum": 10000000000000.0,
                 "minimum": 0.0,
                 "type": "number"
               },

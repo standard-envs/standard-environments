@@ -232,6 +232,8 @@ def _window(label: str, used: object, resets: object) -> UsageWindow | None:
 _MAX_AMOUNT_EXPONENT = 12
 _MIN_AMOUNT_EXPONENT = -6
 _MAX_AMOUNT_DIGITS = 16
+#: An entered balance must print as a chip; past this, `_money` raised from 1e26 up.
+MAX_STATED_BALANCE = Decimal(10) ** (_MAX_AMOUNT_EXPONENT + 1)
 
 
 def _displayable(amount: Decimal) -> Decimal | None:
@@ -1448,6 +1450,9 @@ async def _openai_spend_since(
         if body.get("has_more") is not True:
             return total
         cursor = body.get("next_page")
+        # Review: no page cap. The host is the fixed registry row for api.openai.com,
+        # each page is bounded (10 s, 1 MiB), and 180 days a page means a balance read
+        # years ago still takes a handful of pages; no incident calls for a limit.
         if not isinstance(cursor, str) or not cursor or cursor == page:
             return _unavailable("unexpected usage response")
         page = cursor
@@ -1508,6 +1513,8 @@ async def read_usage(
         return unsupported_usage(provider, kind)
     read = await reader(secret, http)
     since_reader = SPEND_SINCE_READERS.get((provider, kind))
+    # Review: the spend read follows an OK read, so a refused key is not called twice;
+    # when it alone fails, the row keeps its month spend and says the estimate failed.
     if stated is None or since_reader is None or read.status is not UsageStatus.OK:
         return read
     since = stated.on + timedelta(days=1)
