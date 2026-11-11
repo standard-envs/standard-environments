@@ -116,3 +116,22 @@
   status: pass
   method: "Review fixes (2026-11-10): read the launcher sentence against routers/judges.py (effort_values from judge_unlisted_levels, default_effort), web run-setup.ts judgeLevels/defaultJudgeLevel/judgeLevel and run-setup.tsx useJudgeSetup. The rest of the note was not re-read."
   details: "Launcher sentence names default_effort, agy's empty fallback and the hook's shown level."
+- note: "okf/architectures/live-events.md"
+  by: "claude/judge-effort"
+  at: "2026-11-11T00:35:15Z"
+  kind: reread
+  status: pass
+  method: "Judge levels hook fixes (2026-11-10): test_live_changes.py's status-change test now also expects studio-in-use:jobs, which 20261106_studio_in_use_wakes.py sends on a job status change. Read the 'Database: triggers name subjects' section, the subject table and the Studio load progress section: the trigger section describes LIVE_TABLES generically and lists no per-status subjects, and studio-in-use is a worker wake (studio_control._wait_for_endpoint), not a browser subject, documented in self-hosted-model-relay.md. Other sections were not re-read."
+  details: "No text change: the test catches up with main's studio-in-use wake; the note's claims still hold."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/judge-effort"
+  at: "2026-11-11T00:35:16Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Judge levels hook fixes (2026-11-10): test_credentials.py now expects the approved medium judge level and covers claude-code and routed judges in the registry-pairs test. Searched both bodies for effort, selector, REWARDKIT_JUDGE, CODEX_MODEL_EFFORT and CLAUDE_CODE_MODEL_EFFORT: no matches, so nothing they state rests on the changed assertions. Neither note was re-read."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/judge-effort"
+  at: "2026-11-11T00:35:16Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Judge levels hook fixes (2026-11-10): test_credentials.py now expects the approved medium judge level and covers claude-code and routed judges in the registry-pairs test. Searched both bodies for effort, selector, REWARDKIT_JUDGE, CODEX_MODEL_EFFORT and CLAUDE_CODE_MODEL_EFFORT: no matches, so nothing they state rests on the changed assertions. Neither note was re-read."
