@@ -781,8 +781,8 @@ async def read_private_round_completion(
     judge_credential_id: UUID | None = None,
     agent_credential_id: UUID | None = None,
 ) -> RoundCompletionRead:
-    """The row's round replayed on the caller's credentials with its model locked,
-    under another judge, agent credential or admitted CLI version when given."""
+    """The row's round replayed on the caller's credentials, model locked, under another
+    judge, agent credential or admitted CLI version when given; 409 says why not."""
     override = judge_override(judge, judge_credential_id)
 
     async def plan() -> RoundCompletion:

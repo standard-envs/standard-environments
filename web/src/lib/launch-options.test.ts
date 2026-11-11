@@ -225,7 +225,7 @@ describe("launchOptionRefusal", () => {
     expect(launchOptionRefusal(claude, { ...pick, options: { reasoning_effort: "medium" } })).toBeNull();
   });
 
-  it("asks no level of a join to a campaign locked at the CLI's default", () => {
+  it("asks no level of a join to a campaign locked at the CLI's default", /** The lock decides the level, so the launcher asks for none. */ () => {
     const ownList: LaunchOption = { ...effort, catalogField: undefined, required: true };
     const claude: AgentRosterEntry = { ...codex, name: "claude-code", launchOptions: [ownList] };
     const pick: RunTargetSelection = {

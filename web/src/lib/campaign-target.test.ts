@@ -65,7 +65,7 @@ describe("a join's locked target", () => {
     });
   });
 
-  it("marks a join to a campaign locked at the CLI's default, and only that one", () => {
+  it("marks a join to a campaign locked at the CLI's default, and only that one", /** A setup with no level keeps the default; one with a level does not. */ () => {
     const fallback = { ...setup, reasoningEffort: null };
 
     expect(lockedTarget({ harness: "codex" }, fallback, row([]))).toMatchObject({ keepsDefaultEffort: true });
