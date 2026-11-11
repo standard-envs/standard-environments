@@ -904,6 +904,10 @@ do not become retryable. This adds no credential substitution or budget authorit
 2026-11-01) is a GCP Batch grader under limits lowered to its measured peak that was killed
 out of memory, timed out, or could not be watched: its grade is dropped and the retained
 output regrades at the declaration (`two-vm-gcp-batch.md`).
+`provider_unavailable` (agent stage, `TRANSIENT_PROVIDER_5XX`, automatic, since 2026-11-10)
+is a model provider's 5xx, overload or dropped stream that ended the agent's run, named from
+Harbor's transient API error types (`run-outcome-classification.md`). Rate limits stay out,
+since in production they were mostly quotas that reset hours later.
 
 - **Terminalization narrows, never widens.** A runner reports
   `failure_retryable`; the worker's `_record_terminal_failure` ANDs that

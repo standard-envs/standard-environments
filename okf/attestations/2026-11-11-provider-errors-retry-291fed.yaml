@@ -1,0 +1,56 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/provider-errors-retry"
+  at: "2026-11-11T03:41:15Z"
+  kind: reread
+  status: pass
+  method: "Read the Retry-policy registry section against retry_policy.py RETRY_POLICY_REGISTRY; searched the rest of the note for gateway_transport, transient_provider_5xx and registry and found no other row list. The rest of the note was not re-read."
+  details: "Retry-policy registry section gains the provider_unavailable row (agent stage, TRANSIENT_PROVIDER_5XX, automatic) and why rate limits stay out."
+- note: "okf/architectures/source-build-network.md"
+  by: "claude/provider-errors-retry"
+  at: "2026-11-11T03:41:16Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for retry, registry, gateway_transport and transient_provider_5xx; the only hit is an old attestation line in temporal-orchestration.md. Bodies not otherwise re-read."
+  details: "Attestation only: retry_policy.py gains one registry row (provider_unavailable); no claim here names registry rows."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/provider-errors-retry"
+  at: "2026-11-11T03:41:16Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for retry, registry, gateway_transport and transient_provider_5xx; the only hit is an old attestation line in temporal-orchestration.md. Bodies not otherwise re-read."
+  details: "Attestation only: retry_policy.py gains one registry row (provider_unavailable); no claim here names registry rows."
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "claude/provider-errors-retry"
+  at: "2026-11-11T03:41:17Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: git diff origin/main -- uv.lock: every changed line names harbor-patches. Searched each note for harbor, rewardkit and pin; none records the pinned revision. Bodies not otherwise re-read."
+  details: "Attestation only (Harbor pin 72b84efc, 2026-11-10): uv.lock moves only the harbor and harbor-rewardkit git revisions."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "claude/provider-errors-retry"
+  at: "2026-11-11T03:41:17Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: git diff origin/main -- uv.lock: every changed line names harbor-patches. Searched each note for harbor, rewardkit and pin; none records the pinned revision. Bodies not otherwise re-read."
+  details: "Attestation only (Harbor pin 72b84efc, 2026-11-10): uv.lock moves only the harbor and harbor-rewardkit git revisions."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "claude/provider-errors-retry"
+  at: "2026-11-11T03:41:17Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: git diff origin/main -- uv.lock: every changed line names harbor-patches. Searched each note for harbor, rewardkit and pin; none records the pinned revision. Bodies not otherwise re-read."
+  details: "Attestation only (Harbor pin 72b84efc, 2026-11-10): uv.lock moves only the harbor and harbor-rewardkit git revisions."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/provider-errors-retry"
+  at: "2026-11-11T03:41:17Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: git diff origin/main -- uv.lock: every changed line names harbor-patches. Searched each note for harbor, rewardkit and pin; none records the pinned revision. Bodies not otherwise re-read."
+  details: "Attestation only (Harbor pin 72b84efc, 2026-11-10): uv.lock moves only the harbor and harbor-rewardkit git revisions."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "claude/provider-errors-retry"
+  at: "2026-11-11T03:41:17Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: git diff origin/main -- uv.lock: every changed line names harbor-patches. Searched each note for harbor, rewardkit and pin; none records the pinned revision. Bodies not otherwise re-read."
+  details: "Attestation only (Harbor pin 72b84efc, 2026-11-10): uv.lock moves only the harbor and harbor-rewardkit git revisions."
