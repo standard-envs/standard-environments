@@ -43,18 +43,18 @@ RUN set -eux; \
     apt-get update; \
     apt-get install --no-install-recommends -y make postgresql postgresql-contrib; \
     rm -rf /var/lib/apt/lists/*; \
-    curl -fsSL --retry 8 -o /tmp/docker.tgz \
+    mkdir /opt/fetch; \
+    curl -fsSL --retry 8 -o /opt/fetch/docker.tgz \
       "https://download.docker.com/linux/static/stable/x86_64/docker-${DOCKER_CLI_VERSION}.tgz"; \
-    echo "${DOCKER_CLI_SHA256}  /tmp/docker.tgz" | sha256sum -c -; \
-    tar -xzf /tmp/docker.tgz -C /tmp docker/docker; \
-    install -m 0755 /tmp/docker/docker /usr/local/bin/docker; \
-    rm -rf /tmp/docker /tmp/docker.tgz; \
-    curl -fsSL --retry 8 -o /tmp/gh.tgz \
+    echo "${DOCKER_CLI_SHA256}  /opt/fetch/docker.tgz" | sha256sum -c -; \
+    tar -xzf /opt/fetch/docker.tgz -C /opt/fetch docker/docker; \
+    install -m 0755 /opt/fetch/docker/docker /usr/local/bin/docker; \
+    curl -fsSL --retry 8 -o /opt/fetch/gh.tgz \
       "https://github.com/cli/cli/releases/download/v${GH_VERSION}/gh_${GH_VERSION}_linux_amd64.tar.gz"; \
-    echo "${GH_SHA256}  /tmp/gh.tgz" | sha256sum -c -; \
-    tar -xzf /tmp/gh.tgz -C /tmp; \
-    install -m 0755 "/tmp/gh_${GH_VERSION}_linux_amd64/bin/gh" /usr/local/bin/gh; \
-    rm -rf /tmp/gh.tgz "/tmp/gh_${GH_VERSION}_linux_amd64"; \
+    echo "${GH_SHA256}  /opt/fetch/gh.tgz" | sha256sum -c -; \
+    tar -xzf /opt/fetch/gh.tgz -C /opt/fetch; \
+    install -m 0755 "/opt/fetch/gh_${GH_VERSION}_linux_amd64/bin/gh" /usr/local/bin/gh; \
+    rm -rf /opt/fetch; \
     corepack enable; \
     corepack prepare pnpm@10.32.1 --activate; \
     node --version; pnpm --version; gh --version; docker --version; uv --version; \
