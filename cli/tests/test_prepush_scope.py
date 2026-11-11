@@ -1738,6 +1738,35 @@ def test_a_generated_eval_task_file_is_owned_by_the_generator_test(tail: str) ->
     assert path not in unknown
 
 
+def test_an_open_code_review_eval_task_file_is_owned_by_its_tasks_test() -> None:
+    """The fork's generator writes these tasks, so the test holding them to their
+    inputs owns each task file; a new case's scripts are not refused as unmapped."""
+    # Joined here: naming the path in this file would alone count as an owner.
+    path = "packages/plugins/open-code-review/evals/" + (
+        "tasks/new-case/steps/group-01/workdir/setup.sh"
+    )
+    roots, _, unknown = gate.touched_surfaces([path])
+    assert "packages/plugins/open-code-review/tests/test_tasks.py" in roots
+    assert path not in unknown
+
+
+def test_a_file_beside_the_plugins_selects_no_folder_that_does_not_exist() -> None:
+    """`packages/plugins/README.md` is in no plugin; pytest cannot run a folder
+    that is not there."""
+    roots, _, _ = gate.touched_surfaces(["packages/plugins/README.md"])
+    assert "packages/plugins/tests" not in roots
+
+
+def test_a_team_task_change_selects_the_open_code_review_tasks_test() -> None:
+    """The Open Code Review tasks copy each team task's grader, snapshot and known
+    issues, so a team task that changes must run the test that compares the copies."""
+    path = "packages/plugins/code-review/evals/" + (
+        "team-tasks/ge-d04/steps/validator/tests/rubric/recall/judge.toml"
+    )
+    roots, _, _ = gate.touched_surfaces([path])
+    assert "packages/plugins/open-code-review/tests/test_tasks.py" in roots
+
+
 def test_another_plugin_manifest_does_not_select_the_run_analysis_tests() -> None:
     """The ge-core plugin tests load only run-analysis; task-qa's manifest skips."""
     roots, _, _ = gate.touched_surfaces(["packages/plugins/task-qa/plugin.toml"])

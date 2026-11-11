@@ -1,0 +1,4 @@
+# The generator these tasks are written by: the Open Code Review fork at one commit. Moving the
+# commit and running regenerate.py is how a generator or skill change reaches the tasks here.
+repo = "https://github.com/davidbzyk/open-code-review.git"
+commit = "6d30fbb785f6e11940176e6cde571a34694c8363"

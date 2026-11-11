@@ -1,0 +1,15 @@
+# The Open Code Review evals on this repository's own changes, read by general-environments when
+# this repository is connected with manifest path packages/plugins/open-code-review/se.toml.
+# Paths are relative to the repository root, and the commands run from it.
+schema = 1
+
+[generate]
+# Rewrites the tasks with the fork's generator at the commit source.toml names; a second run
+# changes nothing.
+command = ["python3", "packages/plugins/open-code-review/regenerate.py"]
+output = "packages/plugins/open-code-review/evals/tasks"
+
+[pipeline]
+# Moves whenever the generator commit (source.toml), the cases (cases.toml) or what the generator
+# reads from a case's team task (snapshot, image, known issues, grader, intent) moves.
+digest_command = ["python3", "packages/plugins/open-code-review/regenerate.py", "--digest"]

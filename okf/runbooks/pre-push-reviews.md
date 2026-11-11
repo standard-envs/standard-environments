@@ -196,7 +196,9 @@ A generic guard that scans many files runs for the input patterns listed beside 
 source, a workspace package's `src` or `pyproject.toml`, `images/gateway-runtime/` or
 `uv.lock`, and fails when the pinned facade image was built from different source.
 A file under an `OWNED_TREES` row is owned by that row's test: the run-analysis eval
-tasks by the test that rebuilds and compares them, migrations by
+tasks by the test that rebuilds and compares them, the Open Code Review eval tasks by
+`packages/plugins/open-code-review/tests/test_tasks.py`, which holds them to the team tasks and
+the generator commit they are written from, migrations by
 `services/api/tests/test_migrations.py`. Any other Python file a plugin's tests cannot
 import runs that plugin's own suite; the next tree is a row. These static links are
 candidates, not proof that the source executed. Empty initializers also require
