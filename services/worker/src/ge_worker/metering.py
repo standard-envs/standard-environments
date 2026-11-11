@@ -528,7 +528,8 @@ def cloud_run_recorder(
     subject_id: str,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> LaunchRecorder:
-    """The recorder `CloudRunJobs.run` calls before `:run`, committing on its own."""
+    """The recorder a plugin or Task QA launch calls first, committing on its own; a
+    shape naming a VM lane (Batch) is recorded there with its machine and disk."""
 
     async def record(shape: JobShape) -> None:
         """Write the attempt with the job template's shape."""
@@ -539,14 +540,15 @@ def cloud_run_recorder(
                     attempt_key=attempt_key,
                     user_id=user_id,
                     feature=feature,
-                    lane=CLOUD_RUN_LANE,
+                    lane=shape.lane or CLOUD_RUN_LANE,
                     subject_kind=subject_kind,
                     subject_id=subject_id,
-                    machine_type=None,
+                    machine_type=shape.machine_type,
                     region=shape.region,
                     provisioning_model="STANDARD",
                     vcpus=shape.vcpus,
                     memory_mib=shape.memory_mib,
+                    boot_disk_gib=shape.boot_disk_gib,
                     started_at=clock(),
                 ),
             )

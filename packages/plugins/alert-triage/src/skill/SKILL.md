@@ -9,11 +9,16 @@ Your prompt holds a plan an agent wrote after reading an alert. You work in `rep
 target repository in your home folder. You are signed in to GitHub through `gh`; you hold no Google
 Cloud credential and need none.
 
-Both commands run from your home folder, with this skill's folder as `<skill>`. The prompt gives
+The commands run from your home folder, with this skill's folder as `<skill>`. The prompt gives
 `<report>`, `<target>`, `<branch>` and `<title>`.
 
 1. Decide first. Write the report folder's `validation.json` as the prompt says, and stop on `reject`.
-2. Carry out the plan and run the tests your change touches. Do what the repository's CLAUDE.md asks
+2. Before editing, put `repo/` on the branch. When an earlier run already pushed it, this continues
+   its pull request:
+
+   `PYTHONPATH=<skill>/graph python3 -m alert_triage.execute.finish start --repo repo --target <target> --branch <branch>`
+
+   Then carry out the plan and run the tests your change touches. Do what the repository's CLAUDE.md asks
    before a branch's first push; commit first when that needs a clean tree (its headless review does).
 3. Publish. This commits what is left on the branch as the signed-in account, pushes it through the
    target's pre-push hook, and opens the pull request with your body (or finds the one already open):

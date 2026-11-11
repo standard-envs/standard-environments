@@ -16,6 +16,7 @@ from ge_core.adapters.cloud_run_jobs import (
     JobShape,
     LaunchRecorder,
 )
+from ge_core.config import RunnerEnvironment
 from ge_core.gcp_batch.client import (
     BatchClient,
     BatchJobMissing,
@@ -84,7 +85,18 @@ class BatchPluginJobs:
         A failed record is logged, never a refused launch (`LaunchMeter`)."""
         job_id = f"{JOB_PREFIX}{uuid4().hex}"
         try:
-            await record(JobShape(job_id, self._shape.region, None, None))
+            s = self._shape
+            await record(
+                JobShape(
+                    job_id,
+                    s.region,
+                    None,
+                    None,
+                    lane=RunnerEnvironment.GCPBATCH.value,
+                    machine_type=s.machine_type,
+                    boot_disk_gib=s.boot_disk_gb,
+                )  # fmt: skip
+            )
         except Exception:  # noqa: BLE001 -- the usage books never refuse a launch
             logger.warning("usage record failed for %s", job_id, exc_info=True)
         s, image = self._shape, await self._images.image()

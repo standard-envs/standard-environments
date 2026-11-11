@@ -14,7 +14,7 @@ from ..evidence import Printer, emit, run_streamed
 from ..layout import OUTCOME, PASSED_TO_CHILD
 from ..redact import redact
 from ..targets import Target, load_target
-from .worktree import commit_all, git
+from .worktree import commit_all, git, start_branch
 
 TAIL_LINES = 20
 #: What a run without the card's GitHub sign-in reports when it has a change to push.
@@ -78,13 +78,15 @@ def publish(
     # The body quotes the alert email, so both are masked as every outcome text is.
     title, body = redact(title), redact(body)
     git(repo, "checkout", "-q", "-B", branch)
-    commit_all(repo, title)
     # A session may commit its own change (its headless review needs a clean tree), so "no change"
-    # means the branch holds nothing beyond the default branch, not that nothing was left to commit.
-    if git(repo, "rev-list", "--count", f"origin/{target.default_branch}..HEAD") == "0":
+    # means nothing uncommitted and nothing beyond the default branch.
+    ahead = git(repo, "rev-list", "--count", f"origin/{target.default_branch}..HEAD") != "0"
+    if not ahead and not git(repo, "status", "--porcelain"):
         return _write(out, Outcome(state="no_change", branch=branch, note=redact(note)))
+    # Before the commit: without a sign-in HOME has no git identity, so committing would fail first.
     if _gh(repo, "auth", "status").returncode != 0:
         return _write(out, Outcome(state="needs_you", branch=branch, note=NO_SIGN_IN))
+    commit_all(repo, title)
     log.parent.mkdir(parents=True, exist_ok=True)
     # Reviewed 2026-11-11: no path guard. The principal removed protected_paths; GitHub refuses a workflow
     # edit without the token's `workflow` scope, nobody but the principal merges, and the setup reruns
@@ -114,10 +116,19 @@ def report(out: Path, *, state: Literal["ready", "needs_you"], rounds: int, note
     return _write(out, last.model_copy(update={"state": state, "rounds": rounds, "note": redact(note)}))
 
 
+def _target(name: str) -> Target:
+    """The target row `name` under the graph's targets/ folder."""
+    return load_target(Path(__file__).resolve().parents[2] / "targets" / f"{name}.toml")
+
+
 def main(argv: list[str] | None = None) -> int:
-    """The executor's two commands: `publish` its change, then `report` how the rounds ended."""
+    """The executor's commands: `start` its branch, `publish` its change, `report` how the rounds ended."""
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
+    begin = commands.add_parser("start", help="put the clone on the bot branch before editing")
+    begin.add_argument("--repo", type=Path, required=True)
+    begin.add_argument("--target", required=True, help="the target row's name under targets/")
+    begin.add_argument("--branch", required=True)
     pub = commands.add_parser("publish", help="commit, push through the gate, open the pull request")
     pub.add_argument("--repo", type=Path, required=True)
     pub.add_argument("--target", required=True, help="the target row's name under targets/")
@@ -132,6 +143,9 @@ def main(argv: list[str] | None = None) -> int:
     for sub in (pub, end):
         sub.add_argument("--out", type=Path, required=True)
     args = parser.parse_args(argv)
+    if args.command == "start":
+        start_branch(args.repo, args.branch, _target(args.target))
+        return 0
     if args.command == "report":
         try:
             outcome = report(args.out, state=args.state.replace("-", "_"), rounds=args.rounds, note=args.note)
@@ -139,10 +153,9 @@ def main(argv: list[str] | None = None) -> int:
             print(error, file=sys.stderr)
             return 2
     else:
-        row = Path(__file__).resolve().parents[2] / "targets" / f"{args.target}.toml"
         log = args.out.parent / ".alert-triage" / "push.log"
         outcome = publish(
-            args.repo, args.out, target=load_target(row), branch=args.branch, title=args.title,
+            args.repo, args.out, target=_target(args.target), branch=args.branch, title=args.title,
             body=args.body_file.read_text(), note=args.note, log=log,
         )  # fmt: skip
     emit("finish", outcome.model_dump_json())

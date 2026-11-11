@@ -6,14 +6,16 @@ from ..targets import Target
 from .pr_body import VERDICT_HERE
 
 PROMPT = """Carry out the plan below in the repository at `{repo}/`, your working copy, following its \
-CLAUDE.md and {runbook}. Use the alert-triage skill for the two finish commands.
+CLAUDE.md and {runbook}. Use the alert-triage skill for the finish commands.
 
 1. Read the code the plan names, the repository's CLAUDE.md and {runbook}, then decide. `accept`: \
 the plan stands. `amend`: it needs changes. `reject`: it should not be carried out. Write \
 `{report}/{validation}` as JSON with the keys `verdict`, `reasons` and `plan` (the plan you will \
 follow), `reasons` and `plan` each one string. On `reject` stop here and change nothing.
-2. Carry out the plan, run the tests your change touches, and do what the repository's CLAUDE.md \
-asks before a branch's first push (its headless review needs your change committed first).
+2. Before editing anything, run the skill's `start` command: `--target {name} --branch {branch}`. It \
+puts your copy on the branch, continuing the pull request an earlier run opened. Then carry out the \
+plan, run the tests your change touches, and do what the repository's CLAUDE.md asks before a \
+branch's first push (its headless review needs your change committed first).
 3. Write the pull request body below to `{report}/pr-body.md`, replacing `{verdict_here}` with your \
 verdict and reasons.
 4. Publish with the skill's `publish` command: `--out {report} --target {name} --branch {branch} \

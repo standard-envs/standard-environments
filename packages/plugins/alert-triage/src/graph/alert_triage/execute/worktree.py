@@ -14,14 +14,23 @@ def git(repo: Path, *args: str) -> str:
     return done.stdout.strip()
 
 
-def create_worktree(repo: Path, work_dir: Path, branch: str, target: Target) -> Path:
-    """Add a worktree under the job's work folder on the bot branch: from that branch when an earlier run
-    pushed it (Run again continues its pull request), else from the target's default branch."""
-    path = work_dir / "worktree"
+def start_point(repo: Path, branch: str, target: Target) -> str:
+    """Where the bot branch starts: the branch an earlier run pushed (Run again continues its pull request),
+    else the target's default branch."""
     pushed = f"origin/{branch}"
-    start = pushed if git(repo, "branch", "-r", "--list", pushed) else f"origin/{target.default_branch}"
-    git(repo, "worktree", "add", "-b", branch, str(path), start)
+    return pushed if git(repo, "branch", "-r", "--list", pushed) else f"origin/{target.default_branch}"
+
+
+def create_worktree(repo: Path, work_dir: Path, branch: str, target: Target) -> Path:
+    """Add a worktree under the job's work folder on the bot branch, from its `start_point` (the fixer)."""
+    path = work_dir / "worktree"
+    git(repo, "worktree", "add", "-b", branch, str(path), start_point(repo, branch, target))
     return path
+
+
+def start_branch(repo: Path, branch: str, target: Target) -> None:
+    """Put `repo` itself on the bot branch from its `start_point`, before the executor edits."""
+    git(repo, "checkout", "-q", "-B", branch, start_point(repo, branch, target))
 
 
 def commit_all(worktree: Path, message: str) -> str | None:

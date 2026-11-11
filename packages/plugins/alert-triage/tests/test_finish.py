@@ -218,3 +218,39 @@ def test_the_title_and_body_are_masked_before_they_reach_the_commit_and_pull_req
     )  # fmt: skip
     created = [(args, stdin) for args, stdin in gh.calls if args[:2] == ("pr", "create")]
     assert created and leaked not in str(created) and leaked not in git(repo, "log", "-1", "--format=%B")
+
+
+def test_a_change_with_no_sign_in_asks_for_one_before_anything_is_committed(repo, run_dir, target, gh, monkeypatch):
+    """With no sign-in `before` writes no `.gitconfig`, so a commit would fail for want of an identity;
+    the run must end needs-you asking for a sign-in instead (Codex and Greptile, PR 1773)."""
+    home = run_dir / "empty-home"
+    home.mkdir()
+    (home / ".gitconfig").write_text("[user]\n    useConfigOnly = true\n")  # a container's HOME: no identity
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.delenv("GIT_CONFIG_GLOBAL", raising=False)
+    monkeypatch.delenv("EMAIL", raising=False)
+    gh.signed_in = False
+    (repo / "a.txt").write_text("fixed\n")
+    outcome = publish_in(repo, run_dir, target)
+    assert (outcome.state, outcome.note) == ("needs_you", NO_SIGN_IN)
+    assert git(repo, "status", "--porcelain")  # the change is left uncommitted for the next run
+
+
+def test_start_continues_the_branch_an_earlier_run_pushed(repo, run_dir, signed_in):
+    """Run again on an alert whose run opened a pull request: the executor's `finish start` puts its clone on
+    that branch before it edits, so its publish fast-forwards the open PR (Codex and Greptile, PR 1773)."""
+    git(repo, "checkout", "-q", "-b", BRANCH)
+    (repo / "a.txt").write_text("first run\n")
+    git(repo, "commit", "-q", "-am", "first run")
+    git(repo, "push", "-q", "origin", BRANCH)
+    pushed = git(repo, "rev-parse", "HEAD")
+    git(repo, "checkout", "-q", "main")
+    git(repo, "branch", "-q", "-D", BRANCH)
+    assert main(["start", "--repo", str(repo), "--target", "ge-smoke-target", "--branch", BRANCH]) == 0
+    assert (git(repo, "branch", "--show-current"), git(repo, "rev-parse", "HEAD")) == (BRANCH, pushed)
+
+
+def test_start_without_an_earlier_push_branches_from_the_default_branch(repo, run_dir):
+    """A first run starts the bot branch from the default branch, as the fixer's worktree does."""
+    assert main(["start", "--repo", str(repo), "--target", "ge-smoke-target", "--branch", BRANCH]) == 0
+    assert git(repo, "rev-parse", "HEAD") == git(repo, "rev-parse", "origin/main")

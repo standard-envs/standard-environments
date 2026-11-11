@@ -68,7 +68,9 @@ async def test_run_creates_a_labelled_job_with_the_order_and_event_topic() -> No
     assert request.max_run_seconds == 5400
     assert request.labels == {LABEL: "true"}
     assert request.notification_topic == SHAPE.events_topic
-    assert recorded == [JobShape(request.job_id, REGION, None, None)]
+    assert [(shape.job, shape.region) for shape in recorded] == [
+        (request.job_id, REGION)
+    ]
 
 
 async def test_a_failed_usage_record_never_refuses_the_launch() -> None:
@@ -223,3 +225,20 @@ async def test_a_batch_run_without_a_batch_lane_is_refused() -> None:
         await LaneJobs(_CloudRun()).run(
             {}, timeout_seconds=60, record=_ignore, lane="gcpbatch"
         )
+
+
+async def test_the_usage_record_names_the_batch_lane_machine_and_disk() -> None:
+    """A Batch VM is priced from its machine type and disk, never as Cloud Run."""
+    recorded: list[JobShape] = []
+
+    async def record(shape: JobShape) -> None:
+        """Keep the shape the adapter records."""
+        recorded.append(shape)
+
+    await _jobs(FakeBatch()).run({}, timeout_seconds=60, record=record)
+    (shape,) = recorded
+    assert (shape.lane, shape.machine_type, shape.boot_disk_gib) == (
+        "gcpbatch",
+        "e2-standard-8",
+        100,
+    )

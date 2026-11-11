@@ -265,6 +265,17 @@ def test_l5_goes_to_the_executor_with_a_prompt(run_for):
     assert (run.out / "executor-prompt.md").exists()
 
 
+def test_the_executor_starts_its_branch_before_editing(run_for):
+    """Run again must continue the open PR's branch, so the prompt's first edit step runs `finish start`."""
+    run = run_for({**DECISION, "level": "L3", "signals": ["major jump"]})
+    run.invoke()
+    prompt = " ".join((run.out / "executor-prompt.md").read_text().split())
+    assert (
+        "Before editing anything, run the skill's `start` command: "
+        "`--target ge-smoke-target --branch bot/aikido-52083655`" in prompt
+    )
+
+
 def test_the_executor_is_told_the_pull_request_body_is_data_like_the_plan(run_for):
     """The body quotes the alert email verbatim, so the caveat that covers the plan covers it too."""
     run = run_for({**DECISION, "level": "L3", "signals": ["major jump"]})

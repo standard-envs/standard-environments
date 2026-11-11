@@ -701,3 +701,46 @@ async def test_terminal_time_does_not_create_or_lengthen_an_unlaunched_attempt(
             close = await session.scalar(sa.select(ComputeUsageClose))
         assert close.running_at is None and close.ended_at == now
         assert close.outcome == AttemptOutcome.NEVER_STARTED
+
+
+async def test_a_batch_plugin_launch_is_recorded_on_its_lane_with_its_machine(
+    sessions,
+) -> None:
+    """A Batch plugin run is recorded on its lane with its machine and disk, so pricing
+    and the Compute Engine allocation read it (PR 1773: it had no estimate)."""
+    from ge_core.adapters.cloud_run_jobs import JobShape
+    from ge_worker.metering import cloud_run_recorder
+
+    record = cloud_run_recorder(
+        sessions,
+        attempt_key="plugin_run:batch-1",
+        user_id="dev-contributor",
+        feature="plugin_run",
+        subject_kind="analysis",
+        subject_id="batch-1",
+    )
+    await record(
+        JobShape(
+            "ge-plugin-batch-1",
+            "us-east1",
+            None,
+            None,
+            lane="gcpbatch",
+            machine_type="e2-standard-8",
+            boot_disk_gib=100,
+        )
+    )
+    async with sessions() as session:
+        row = (
+            await session.execute(
+                sa.select(ComputeUsageAttempt).where(
+                    ComputeUsageAttempt.attempt_key == "plugin_run:batch-1"
+                )
+            )
+        ).scalar_one()
+    assert (row.lane, row.machine_type, row.boot_disk_gib) == (
+        "gcpbatch",
+        "e2-standard-8",
+        100,
+    )
+    assert row.vcpus == 8 and row.memory_mib == 32768

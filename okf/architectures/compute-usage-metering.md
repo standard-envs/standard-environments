@@ -105,7 +105,11 @@ it, so the next lane is a registry row, not a forgotten hook. The Batch runner c
 succeeded phase or a replaced placement attempt itself; every other open attempt is
 closed at the worker's terminal ack from the runner's phase report, or as never
 started. Cloud Run executions record the job template's shape (read with `jobs.get`)
-before `:run` and close from the execution's own start and completion; the Task QA
+before `:run` and close from the execution's own start and completion. A plugin on the
+`gcpbatch` lane (`BatchPluginJobs`) records its job with lane `gcpbatch`, its machine type
+and boot disk, so pricing reads its cores and RAM from the machine type and the Compute
+Engine allocation counts it; until 2026-11-11 it was recorded as Cloud Run with no shape
+and got no estimate. The Task QA
 close runs inside the finish guard, so a books error never skips the secret delete.
 A failed record (a template read error, a database error) is logged and the launch
 goes ahead, since the books never refuse a run; a failed Cloud Run close is logged the

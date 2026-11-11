@@ -52,6 +52,10 @@ class JobShape:
     region: str
     vcpus: Decimal | None
     memory_mib: int | None
+    #: A Batch plugin run names its lane, machine and disk; Cloud Run leaves them unset.
+    lane: str | None = None
+    machine_type: str | None = None
+    boot_disk_gib: int | None = None
 
 
 #: Writes the usage record for an execution about to start; it checks nothing.
