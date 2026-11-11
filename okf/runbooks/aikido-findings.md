@@ -122,7 +122,7 @@ For the same reason, pass `--no-build` to every `uv lock`, so no build backend r
 `uv sync` cannot take `--no-build`, since `harbor` has no wheel, so pass it `--no-build-package` for every package the lock diff adds or updates, not only the fixed one; no registry package in either `uv.lock` is sdist-only today.
 Run the floor test again; it passes against the new lockfiles.
 Then run the build or tests of every app whose dependency or parent changed, whether or not its major moved: #1439 ran Zero's web tests, landing's Astro diagnostics and its build tests.
-The pre-push hook's Node table (`NODE_PACKAGES` in `scripts/run_touched_tests.py`) covers only `landing`, so `ramp-up` and `services/zero` need their checks run by hand, and the skill2env lock needs `packages/ge-core/tests/plugins/skill2env/`.
+The pre-push hook's Node table (`NODE_PACKAGES` in `scripts/run_touched_tests.py`) covers `landing`, `services/zero` and `motion`, so `ramp-up` needs its checks run by hand, and the skill2env lock needs `packages/ge-core/tests/plugins/skill2env/`.
 These checks run in the session's own checkout, as #1439's did, with no sandbox: the 14-day cooldown and the disabled install and build hooks above guard against a compromised release.
 A review on 2026-11-05 asked for a credential-free sandbox; it was declined under the principal's direction to default to the less strict design.
 

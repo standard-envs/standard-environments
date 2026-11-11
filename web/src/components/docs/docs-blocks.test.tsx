@@ -33,6 +33,15 @@ describe("documentation blocks", /** Cover the read-only block renderer. */ () =
     expect(container.querySelector("#foreign")).toHaveTextContent("Video unavailable");
   });
 
+  it("shows an image or video that cannot be shown in the error status color", /** UI rule 2: a failure notice must not blend into body text. */ () => {
+    render(<DocsBlocks blocks={[
+      { id: "bad-image", type: "image", props: { url: "https://example.com/a.png" }, children: [] },
+      { id: "bad-video", type: "video", props: { url: "https://example.com/a.mp4" }, children: [] },
+    ]} />);
+    expect(screen.getByText("Image unavailable")).toHaveClass("text-err");
+    expect(screen.getByText("Video unavailable")).toHaveClass("text-err");
+  });
+
   it("keeps a video's saved width and hidden preview, as images do", /** Check previewWidth and showPreview on video blocks. */ () => {
     const sha = "f".repeat(64);
     const { container } = render(<DocsBlocks blocks={[
@@ -374,6 +383,7 @@ it("retries failed image loads a bounded number of times and offers manual retry
   }
   fireEvent.error(screen.getByAltText("Example"));
   expect(screen.getByRole("alert")).toHaveTextContent("Image unavailable");
+  expect(screen.getByRole("alert")).toHaveClass("text-err");
   fireEvent.click(screen.getByRole("button", { name: "Retry Example" }));
   expect(new URL(screen.getByAltText("Example").getAttribute("src")!, window.location.href).searchParams.has("docsRetry")).toBe(true);
 });

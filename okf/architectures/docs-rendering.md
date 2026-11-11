@@ -46,7 +46,8 @@ Video URLs must name the authenticated documentation video route. A video block 
 browser's player with controls and inline playback above its caption, at its saved width and
 alignment, and fetches only the video's metadata until it is played. A block that hides its
 preview shows its name as a button that reveals the player, as images do. A video block naming
-any other URL shows "Video unavailable".
+any other URL shows "Video unavailable". That notice, "Image unavailable" for a bad image URL,
+and the image retry notice share one component in the error status color.
 
 Code blocks render through `docs-code.tsx`, with names and grammars from the registry in
 `web/src/lib/code-languages.ts` that the editor and `source-code.tsx` also read. An untitled `bash`, `sh`,

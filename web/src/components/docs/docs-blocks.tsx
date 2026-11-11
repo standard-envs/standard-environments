@@ -97,6 +97,11 @@ export function reserveImageLoad(start: () => void): () => void {
 /** Use the same bounded backoff for editor and reader image loads. */
 export function docsImageRetryDelay(attempt: number): number { return 1000 * 2 ** attempt + Math.floor(Math.random() * 250); }
 
+/** Notice for an image or video that cannot be shown, in the error status color (UI rule 2). */
+function MediaUnavailable({ kind, retry }: { kind: "Image" | "Video"; retry?: ReactNode }) {
+  return retry ? <p role="alert" className="text-err">{kind} unavailable. {retry}</p> : <p className="text-err">{kind} unavailable</p>;
+}
+
 /** Load one authenticated image with bounded admission and failure-only retries. */
 function DocsImage({ src, name, width, alignment }: { src: string; name: string; width: number; alignment: string }) {
   const [attempt, setAttempt] = useState(0);
@@ -122,7 +127,7 @@ function DocsImage({ src, name, width, alignment }: { src: string; name: string;
     const delay = docsImageRetryDelay(attempt);
     timer.current = setTimeout(/** Start the next attempt after a failure. */ () => { timer.current = undefined; setAttempt(/** Advance the retry count. */ (previous) => previous + 1); }, delay);
   }
-  if (failed) return <p role="alert">Image unavailable. <Button type="button" onClick={/** Restart attempts after an explicit retry. */ () => { setFailed(false); setAttempt(0); setRound(/** Start a fresh manual retry round. */ (previous) => previous + 1); }}>Retry {name}</Button></p>;
+  if (failed) return <MediaUnavailable kind="Image" retry={<Button type="button" onClick={/** Restart attempts after an explicit retry. */ () => { setFailed(false); setAttempt(0); setRound(/** Start a fresh manual retry round. */ (previous) => previous + 1); }}>Retry {name}</Button>} />;
   if (!ready) return <p className="text-sm text-muted">Loading image…</p>;
   return <Image key={`${round}-${attempt}`} unoptimized loading="eager" src={attempt || round ? `${src}?docsRetry=${round}-${attempt}` : src} width={width} height={800} alt={name} onLoad={loaded} onError={failedLoad} className={`h-auto max-h-[36rem] max-w-full rounded-lg object-contain ${alignment}`} />;
 }
@@ -203,13 +208,13 @@ function Block({ block, context, placement = {} }: { block: DocsBlock; context: 
     const width = Number(block.props?.previewWidth);
     const imageAlignment = block.props?.textAlignment === "center" ? "mx-auto" : block.props?.textAlignment === "right" ? "ml-auto" : "";
     const name = String(block.props?.name ?? "") || "Documentation image";
-    body = <figure>{src ? block.props?.showPreview === false ? <DocsImageLink key={src} src={src} width={width > 0 && width <= 4096 ? width : 1200} name={name} alignment={imageAlignment} /> : <DocsImage key={src} src={src} width={width > 0 && width <= 4096 ? width : 1200} name={name} alignment={imageAlignment} /> : <p>Image unavailable</p>}{Boolean(block.props?.caption) && <figcaption data-doc-block-content={block.id} className="mt-2 text-sm text-muted">{String(block.props?.caption)}</figcaption>}</figure>;
+    body = <figure>{src ? block.props?.showPreview === false ? <DocsImageLink key={src} src={src} width={width > 0 && width <= 4096 ? width : 1200} name={name} alignment={imageAlignment} /> : <DocsImage key={src} src={src} width={width > 0 && width <= 4096 ? width : 1200} name={name} alignment={imageAlignment} /> : <MediaUnavailable kind="Image" />}{Boolean(block.props?.caption) && <figcaption data-doc-block-content={block.id} className="mt-2 text-sm text-muted">{String(block.props?.caption)}</figcaption>}</figure>;
   } else if (block.type === "video") {
     const src = docsVideoUrl(block.props?.url);
     const width = Number(block.props?.previewWidth);
     const videoAlignment = block.props?.textAlignment === "center" ? "mx-auto" : block.props?.textAlignment === "right" ? "ml-auto" : "";
     const name = String(block.props?.name ?? "") || "Documentation video";
-    body = <figure>{src ? <DocsVideo key={`${src}:${block.props?.showPreview !== false}`} src={src} name={name} width={width > 0 && width <= 4096 ? width : undefined} alignment={videoAlignment} preview={block.props?.showPreview !== false} /> : <p>Video unavailable</p>}{Boolean(block.props?.caption) && <figcaption data-doc-block-content={block.id} className="mt-2 text-sm text-muted">{String(block.props?.caption)}</figcaption>}</figure>;
+    body = <figure>{src ? <DocsVideo key={`${src}:${block.props?.showPreview !== false}`} src={src} name={name} width={width > 0 && width <= 4096 ? width : undefined} alignment={videoAlignment} preview={block.props?.showPreview !== false} /> : <MediaUnavailable kind="Video" />}{Boolean(block.props?.caption) && <figcaption data-doc-block-content={block.id} className="mt-2 text-sm text-muted">{String(block.props?.caption)}</figcaption>}</figure>;
   } else if (block.type === "codeBlock") {
     body = isCodeWindow(block) ? <DocsCode blockId={block.id} source={codeSource(block)} language={block.props?.language} header={codeHeader} /> : <DocsDiagram code={codeSource(block)} />;
   } else if (callout) {

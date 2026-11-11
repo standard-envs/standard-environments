@@ -117,3 +117,17 @@
   status: pass
   method: "Read the file-panel routing sentence against uploadDocsMedia in web/src/data/docs-client.ts and its docs-client.test.ts case; the rest of the note was not re-read."
   details: "Review round six: a file the browser could not type goes to the video route by its .mp4 or .webm extension."
+- note: "okf/architectures/docs-rendering.md"
+  by: "claude/feat-motion-how-it-starts"
+  at: "2026-11-11T00:49:49Z"
+  kind: reread
+  status: pass
+  method: "Read the video and image fallback sentences against docs-blocks.tsx (MediaUnavailable, DocsImage's failed branch, the image and video branches) and docs-blocks.test.tsx. The rest of the note was not re-read."
+  details: "Video unavailable, Image unavailable and the image retry notice render through MediaUnavailable in the error status color (text-err)."
+- note: "okf/runbooks/aikido-findings.md"
+  by: "claude/feat-motion-how-it-starts"
+  at: "2026-11-11T00:49:50Z"
+  kind: reread
+  status: pass
+  method: "Read the NODE_PACKAGES sentence against scripts/run_touched_tests.py's NODE_PACKAGES keys (landing/, services/zero/, motion/). The rest of the note was not re-read."
+  details: "The pre-push hook's Node table covers landing, services/zero and motion; ramp-up still needs its checks run by hand."
