@@ -20,16 +20,23 @@ function tileSize(taskTotal: number): number {
   return taskTotal <= 1200 ? 20 : 12;
 }
 
+/** Whether a finished task's score is one the leaderboard cannot count yet. */
+export function notOnLeaderboard(tile: CampaignTask): boolean {
+  return tile.state === "finished" && tile.lastFailure !== null;
+}
+
 /** What a tile says on hover and to a screen reader. */
 function tileLabel(ordinal: number, tile: CampaignTask | undefined): string {
   if (!tile) return `Task ${ordinal + 1}: open`;
+  const waiting = notOnLeaderboard(tile);
   return [
     `Task ${ordinal + 1}: ${tile.taskName}`,
     tile.state,
     ...(tile.contributorLabel ? [tile.contributorLabel] : []),
     ...(tile.reward !== null ? [tile.reward.toFixed(2)] : []),
+    ...(waiting ? ["not on the leaderboard yet"] : []),
     ...(tile.returnCount > 0
-      ? [`returned ${tile.returnCount}x${tile.lastFailure ? ` (${tile.lastFailure})` : ""}`]
+      ? [`returned ${tile.returnCount}x${tile.lastFailure && !waiting ? ` (${tile.lastFailure})` : ""}`]
       : []),
   ].join(" · ");
 }
@@ -106,6 +113,9 @@ const Tile = memo(function Tile({ ordinal, tile, selected, numbered }: TileProps
       {tile && tile.returnCount > 0 ? (
         <span aria-hidden className="absolute right-0 top-0 size-1.5 rounded-full bg-warn" />
       ) : null}
+      {tile && notOnLeaderboard(tile) ? (
+        <span aria-hidden data-mark="not-on-leaderboard" className="absolute left-0 top-0 size-1.5 rounded-full bg-model ring-1 ring-black/30" />
+      ) : null}
     </>
   );
   return href ? (
@@ -143,6 +153,7 @@ function TileLegend({ selectable, filling }: { selectable: boolean; filling: boo
         <LegendEntry className="border-2 border-border">{filling ? "Pledged" : "Waiting to run"}</LegendEntry>
         <LegendEntry className="bg-elev">Open</LegendEntry>
         <LegendEntry className="size-1.5 rounded-full bg-warn">Returned</LegendEntry>
+        <LegendEntry className="size-1.5 rounded-full bg-model">Scored, not on the leaderboard yet</LegendEntry>
       </ul>
       {selectable ? <p>Drag across open tasks to pick a range.</p> : null}
     </div>

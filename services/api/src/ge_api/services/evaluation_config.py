@@ -939,19 +939,24 @@ def _native_identity(
     provider = provider_row_for_harness(harness)
     if provider is None:
         return None
+    # Harbor 0.25 records a name whole, beside its adapter's default provider, when
+    # LiteLLM cannot place the prefix; the name asked for is then the evidence.
+    whole = observed_name == requested
     # A run launched under an earlier prefix is the same provider's model.
     prefix = next(
         (
             name
             for name in (provider.harbor_model_prefix, *provider.earlier_prefixes)
-            if requested.startswith(f"{name}/") and observed_provider == name
+            if requested.startswith(f"{name}/") and (whole or observed_provider == name)
         ),
         None,
     )
     if prefix is None:
         return None
     model_name = requested.removeprefix(f"{prefix}/")
-    if not provider.admits_model(model_name) or observed_name != model_name:
+    if not provider.admits_model(model_name) or not (
+        whole or observed_name == model_name
+    ):
         return None
     resolved = _provider_model_name(prefix, resolved_model_name, model_name)
     if resolved is None:

@@ -18,20 +18,27 @@ from ge_api.db.tables import (
     CampaignTask,
     JobSubmission,
     RunGroup,
+    RunGroupAttemptExecution,
     ScoreRefreshQueue,
     Trial,
     TrialOutcome,
+    User,
 )
 from ge_api.services.analyze_stats import mark_dataset_boards
 from ge_api.services.campaign_cells import (
     CELL_COLUMNS,
+    LIVE_STATUSES,
+    NOT_COMPARABLE,
+    finished_cells,
     follow_carried,
     follow_new_versions,
     open_cell,
     recompute_cells,
     recount_campaigns,
 )
+from ge_api.services.campaigns import contributor_ref
 from ge_api.services.dataset_groups import publish_campaign_group
+from ge_api.services.dataset_leaderboard import contributor_label
 from ge_api.services.visibility import carried_tile, signed_in_trial_clause
 from ge_core.ports.runner import RunStatus
 
@@ -130,6 +137,83 @@ async def _refollow_carried(session: AsyncSession, now: datetime) -> set[UUID]:
     return await follow_carried(session, rows, now) if rows else set()
 
 
+async def _readopt_returned(session: AsyncSession, now: datetime) -> set[UUID]:
+    """Finish each handed-back task on the run group of its campaign that scored it,
+    so a score that lands or counts after the hand-back is never run again."""
+    scored = sa.exists().where(
+        RunGroupAttemptExecution.group_id == RunGroup.group_id,
+        RunGroupAttemptExecution.task_id == CampaignTask.task_id,
+        Trial.job_id == RunGroupAttemptExecution.job_id,
+        TrialOutcome.root_trial_id == Trial.trial_id,
+        TrialOutcome.authoritative,
+        TrialOutcome.outcome_class == "scored",
+    )
+    # A tile someone re-claimed is not open, and one moved to a newer task version
+    # has no run of that version, so neither is read here.
+    returned = (
+        await session.execute(
+            sa.select(
+                CampaignTask.campaign_id,
+                CampaignTask.task_id,
+                RunGroup.group_id,
+                RunGroup.n_attempts,
+                RunGroup.submitted_by,
+                RunGroup.created_at,
+                User.display_name,
+            )
+            .join(Campaign, Campaign.campaign_id == CampaignTask.campaign_id)
+            .join(RunGroup, RunGroup.campaign_id == CampaignTask.campaign_id)
+            .join(User, User.user_id == RunGroup.submitted_by)
+            .where(
+                CampaignTask.state == "open",
+                CampaignTask.return_count > 0,
+                Campaign.status.in_(LIVE_STATUSES),
+                scored,
+            )
+            .order_by(
+                CampaignTask.campaign_id, CampaignTask.ordinal, RunGroup.created_at
+            )
+            .with_for_update(of=CampaignTask, skip_locked=True)
+        )
+    ).all()
+    if not returned:
+        return set()
+    finished = await finished_cells(
+        session, {(row.group_id, row.task_id): row.n_attempts for row in returned}
+    )
+    adopted: set[tuple[UUID, UUID]] = set()
+    for row in returned:
+        tile = (row.campaign_id, row.task_id)
+        cell = finished.get((row.group_id, row.task_id))
+        if cell is None or tile in adopted:
+            continue
+        adopted.add(tile)
+        await session.execute(
+            sa.update(CampaignTask)
+            .where(
+                CampaignTask.campaign_id == row.campaign_id,
+                CampaignTask.task_id == row.task_id,
+            )
+            .values(
+                **cell,
+                group_id=row.group_id,
+                contributor_user_id=row.submitted_by,
+                contributor_ref=contributor_ref(row.campaign_id, row.submitted_by),
+                contributor_label=contributor_label(row.display_name, attributed=True),
+                claimed_at=row.created_at,
+                updated_at=now,
+            )
+        )
+    return {campaign_id for campaign_id, _ in adopted}
+
+
+def _not_counted(tasks: int) -> str:
+    """Why a complete campaign waits to publish, for its board."""
+    if tasks == 1:
+        return "1 finished task is not on the leaderboard yet"
+    return f"{tasks} finished tasks are not on the leaderboard yet"
+
+
 async def _publish(session: AsyncSession, now: datetime) -> int:
     """Publish each complete campaign of one setup, each in its own commit; a split or
     a failed save is recorded for the board and tried next pass."""
@@ -142,6 +226,19 @@ async def _publish(session: AsyncSession, now: datetime) -> int:
     )
     if not due:
         return 0
+    due_ids = uuid_array(c.campaign_id for c in due)
+    marked = {
+        campaign_id: tasks
+        for campaign_id, tasks in await session.execute(
+            sa.select(CampaignTask.campaign_id, sa.func.count())
+            .where(
+                CampaignTask.campaign_id == sa.any_(due_ids),
+                CampaignTask.state == "finished",
+                CampaignTask.last_failure == NOT_COMPARABLE,
+            )
+            .group_by(CampaignTask.campaign_id)
+        )
+    }
     config = Trial.evaluation_config
     identities: dict[
         UUID, set[tuple[str, tuple[str | None, str | None], tuple[str, str, str, str]]]
@@ -167,9 +264,7 @@ async def _publish(session: AsyncSession, now: datetime) -> int:
             config["model_name"].astext,
         )
         .join(Trial, Trial.trial_id == CampaignTask.trial_id)
-        .where(
-            CampaignTask.campaign_id == sa.any_(uuid_array(c.campaign_id for c in due))
-        )
+        .where(CampaignTask.campaign_id == sa.any_(due_ids))
         .distinct()
     ):
         identities.setdefault(campaign_id, set()).add(
@@ -177,6 +272,11 @@ async def _publish(session: AsyncSession, now: datetime) -> int:
         )
     published = 0
     for campaign in due:
+        # Publishing now would leave a finished task's score out of the round.
+        if waiting := marked.get(campaign.campaign_id):
+            campaign.publish_error = _not_counted(waiting)
+            await session.commit()
+            continue
         seen = identities.get(campaign.campaign_id, set())
         models = {model for _, _, model in seen}
         # Image kind and continuation follow each task, so each pair holds one digest.
@@ -215,6 +315,7 @@ async def reconcile_campaigns(session: AsyncSession) -> int:
         await _repair_cells(session)
         | await _free_abandoned(session, now)
         | await _refollow_carried(session, now)
+        | await _readopt_returned(session, now)
     )
     await session.execute(
         sa.delete(Campaign).where(
