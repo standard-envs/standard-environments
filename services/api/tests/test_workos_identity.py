@@ -197,7 +197,7 @@ async def test_signed_users_cannot_read_each_others_credentials(
         user_id=users["contributor"],
         provider=CredentialProvider.OPENAI,
         kind=CredentialKind.API_KEY,
-        label="Alice private key",
+        label="alice_private_key",
         secret_ref=f"test:{uuid4()}",
         fingerprint="synthetic",
         hint="test",

@@ -1968,9 +1968,25 @@
           "api_key": {
             "$ref": "#/components/schemas/ApiKeyRead"
           },
+          "gateway_base_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gateway Base Url"
+          },
           "key": {
             "title": "Key",
             "type": "string"
+          },
+          "reaches_models": {
+            "default": false,
+            "title": "Reaches Models",
+            "type": "boolean"
           }
         },
         "required": [
@@ -19967,6 +19983,16 @@
             "title": "Roles",
             "type": "array"
           },
+          "sources": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PluginSourcesRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "targets": {
             "items": {
               "$ref": "#/components/schemas/AnalysisTarget"
@@ -20092,6 +20118,72 @@
           }
         },
         "title": "PluginSettingsWrite",
+        "type": "object"
+      },
+      "PluginSourceFieldRead": {
+        "description": "One field of a plugin's source as the Settings form shows it.",
+        "properties": {
+          "help": {
+            "default": "",
+            "title": "Help",
+            "type": "string"
+          },
+          "kind": {
+            "default": "text",
+            "enum": [
+              "text",
+              "list",
+              "flag"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "required": {
+            "default": false,
+            "title": "Required",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "label"
+        ],
+        "title": "PluginSourceFieldRead",
+        "type": "object"
+      },
+      "PluginSourcesRead": {
+        "description": "A triggered plugin's editable sources: the section title, which field names a\nsource, and the fields; the list itself is read from its own route.",
+        "properties": {
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/PluginSourceFieldRead"
+            },
+            "title": "Fields",
+            "type": "array"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "key",
+          "fields"
+        ],
+        "title": "PluginSourcesRead",
         "type": "object"
       },
       "PostReviewOut": {
@@ -33238,6 +33330,7 @@
               {
                 "maxLength": 120,
                 "minLength": 1,
+                "pattern": "^[a-z0-9_]+$",
                 "type": "string"
               },
               {
@@ -33305,6 +33398,20 @@
           "fingerprint": {
             "title": "Fingerprint",
             "type": "string"
+          },
+          "gateway_env": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gateway Env"
           },
           "health": {
             "$ref": "#/components/schemas/CredentialHealth"
@@ -33394,6 +33501,7 @@
           "label": {
             "maxLength": 120,
             "minLength": 1,
+            "pattern": "^[a-z0-9_]+$",
             "title": "Label",
             "type": "string"
           },

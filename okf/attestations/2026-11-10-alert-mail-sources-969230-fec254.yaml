@@ -1,0 +1,14 @@
+- note: "okf/architectures/alert-triage.md"
+  by: "claude/alert-mail-sources"
+  at: "2026-11-10T20:26:33Z"
+  kind: reread
+  status: pass
+  method: "Re-read the url_status bullet against _googlebot_allowed after the 429 change; nothing else re-read."
+  details: "robots.txt 429 now counts as unknown, as Google reads it."
+- note: "okf/architectures/alert-triage.md"
+  by: "claude/alert-mail-sources"
+  at: "2026-11-10T20:57:31Z"
+  kind: reread
+  status: pass
+  method: "Re-read the triage proof sentence and the url_status bullet against proof._site_is_as_intended/_holds and web/__init__ (_WILDCARD, robots meta) after round 6; nothing else re-read."
+  details: "Site proof now requires subdomain and lookalike URLs too; url_status answers None for wildcard robots rules and combines all robots/googlebot meta tags."

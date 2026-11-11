@@ -222,9 +222,10 @@ true deletions, test/document destinations and unlinked replacements supply no
 such proof. Exact Git path spellings preserve case-only renames on case-insensitive
 filesystems while retaining old-name import readers.
 
-Push with `--no-verify` only when another session holds the gate lock, a test outside
-the change is red, or Git rule 10 exempts the change (docs, rules files, prompt text),
-and name which in the PR body. Necessary language checks such as `tsc` may still
+Push with `--no-verify` only when another session holds the gate lock or Git rule 10
+exempts the change (docs, rules files, prompt text), and name which in the PR body.
+A red test is never a reason to bypass, even one unrelated to the change: fix it, run
+the hook again, then push. Necessary language checks such as `tsc` may still
 require project context; state that scope separately from test selection. The hook
 runs its selection through its own `scripts/lanes/bounded_suite.py` on the gate budget,
 never `-n auto`: five-file chunks of one pytest process per lane, each lane within 1 GB

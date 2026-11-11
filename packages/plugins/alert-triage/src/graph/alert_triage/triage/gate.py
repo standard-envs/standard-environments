@@ -12,6 +12,7 @@ from .policy import Policy
 
 DECISION_FILE = "decision.json"
 LOCKED_COPIES_FILE = "evidence/locked-copies.json"
+URL_CHECKS_FILE = "evidence/url-checks.json"
 
 
 @dataclass(frozen=True)

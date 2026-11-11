@@ -13,7 +13,7 @@ from ge_core.harbor.guarded_environment import (
     GuardedDockerEnvironment,
     task_environment_root,
 )
-from ge_core.harbor.image_build import TaskImageBuilder
+from ge_core.harbor.image_build import TaskImageBuilder, make_task_image_builder
 from ge_core.harbor.image_sources import inspect_image_sources
 
 
@@ -70,7 +70,8 @@ class SourceDockerEnvironment(GuardedDockerEnvironment):
         ):
             await super().start(force_build)
             return
-        self._source_builder = builder = TaskImageBuilder(
+        self._source_builder = builder = await make_task_image_builder(
+            TaskImageBuilder,
             sources,
             role,
             self.trial_paths.trial_dir / f"image-build-{role.replace('/', '-')}.jsonl",

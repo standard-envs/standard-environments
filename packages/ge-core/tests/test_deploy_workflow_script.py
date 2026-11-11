@@ -859,6 +859,7 @@ def _point_zero_vm(
             **dict(os.environ),
             "PATH": f"{bin_dir}:{os.environ['PATH']}",
             "RUNNER_TEMP": str(tmp_path),
+            "GITHUB_ENV": str(tmp_path / "github_env"),
             "COMMIT": "c" * 40,
             "MAIN_VM_RELEASE_BUCKET": "ge-main-vm-release",
         },
@@ -898,6 +899,8 @@ def test_a_failed_zero_write_warns_and_never_fails_the_release(tmp_path: Path) -
 
     assert status == 0
     assert "::warning title=Zero image not released::" in out
+    # Pruning then leaves Zero alone: it still runs a build this release does not name.
+    assert (tmp_path / "github_env").read_text() == "ZERO_KEPT=true\n"
 
 
 def test_a_zero_image_from_another_registry_is_refused_with_a_warning(

@@ -28,6 +28,24 @@ export interface PluginSettings extends PluginPick {
   readonly gateway?: "litellm" | null;
   /** The plugin's declared roles, each picked on its own; none for a plugin with one pick. */
   readonly roles?: readonly PluginRole[];
+  /** The plugin's editable sources, when its manifest declares them. */
+  readonly sources?: PluginSources | null;
+}
+
+/** One field of a source as the Settings form shows it. */
+export interface PluginSourceField {
+  readonly name: string;
+  readonly label: string;
+  readonly kind: "text" | "list" | "flag";
+  readonly required: boolean;
+  readonly help: string;
+}
+
+/** A plugin's `[sources]` table: the section title, the field naming a source, the fields. */
+export interface PluginSources {
+  readonly title: string;
+  readonly key: string;
+  readonly fields: readonly PluginSourceField[];
 }
 
 /** One declared role of a plugin: its saved pick and the CLIs it may run on. */
@@ -118,6 +136,21 @@ const pluginWireSchema = z.object({
   updated_at: z.string().nullable(),
   gateway: z.literal("litellm").nullish(),
   roles: z.array(roleWireSchema).default([]),
+  sources: z
+    .object({
+      title: z.string(),
+      key: z.string(),
+      fields: z.array(
+        z.object({
+          name: z.string(),
+          label: z.string(),
+          kind: z.enum(["text", "list", "flag"]),
+          required: z.boolean(),
+          help: z.string(),
+        }),
+      ),
+    })
+    .nullish(),
 });
 
 /** One plugin's wire form, mapped to the client's names. */
@@ -147,6 +180,7 @@ function fromWire(wire: z.infer<typeof pluginWireSchema>): PluginSettings {
       pickedModel: role.picked_model,
       gateway: role.gateway,
     })),
+    sources: wire.sources ?? null,
   };
 }
 

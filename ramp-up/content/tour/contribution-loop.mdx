@@ -71,7 +71,7 @@ An empty manifest means "no application test surface changed" and the push passe
 
 Not run by the hook: `build-web` and the worker, orchestrator, cli and core suites for an API-only change. The full gate is opt-in: `GE_PRE_PUSH_FULL=1 git push`.
 
-Key facts: the gate selects **from the coverage map**, so one touched API file runs the tests the map recorded running it, and it runs on every push; `--no-verify` is only for a held gate lock, a red test outside the change, or a change Git rule 10 exempts (Git rules 10 and 11). The Python marker set comes from `pyproject.toml:145` (`-m 'not docker and not harbor and not apex and not gcs and not live'`).
+Key facts: the gate selects **from the coverage map**, so one touched API file runs the tests the map recorded running it, and it runs on every push; `--no-verify` is only for a held gate lock or a change Git rule 10 exempts, and a red test, even one unrelated to the change, is fixed and the hook run again before the push (Git rules 10 and 11). The Python marker set comes from `pyproject.toml:145` (`-m 'not docker and not harbor and not apex and not gcs and not live'`).
 
 ## Step 3: the OKF gate (RAN)
 

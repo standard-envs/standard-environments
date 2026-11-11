@@ -46,7 +46,6 @@ from ge_core.harbor.local_image_staging import (
     validate_digest_aliases,
 )
 from ge_core.harbor.source_approval import approved_source_images
-from ge_core.harbor.source_network import read_build_network_policy
 from ge_core.models.catalog import ImageDigestSource, ImageOrigin
 from ge_core.models.review import ReviewState
 from ge_core.ports.storage import ObjectStorage
@@ -808,8 +807,9 @@ async def _stored_image_inventory(
                     source_aliases.update(sources.base_images)
                     source_aliases.update(sources.external_images)
                     try:
-                        read_build_network_policy(root)
-                        dependencies = approved_source_images(root, sources)
+                        dependencies = await asyncio.to_thread(
+                            approved_source_images, root, sources
+                        )
                     except ImageSourceError as exc:
                         raise ImagePublishError(
                             "source_image_approval", f"{digest}: {exc}"

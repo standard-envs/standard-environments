@@ -294,12 +294,14 @@ jobs:
           image="$(jq -r '.zero // ""' "$RUNNER_TEMP/payload.json")"
           if [ -z "$image" ]; then
             echo "this release names no Zero image; the Zero VM keeps its image"
+            echo "ZERO_KEPT=true" >> "$GITHUB_ENV"
             exit 0
           fi
           control="$(jq -r '.control_plane' "$RUNNER_TEMP/payload.json")"
           registry="${control%/control-plane@*}"
           if ! [[ "$image" =~ ^"$registry"/zero@sha256:[0-9a-f]{64}$ ]]; then
             echo "::warning title=Zero image not released::zero is not a zero digest in $registry: $image"
+            echo "ZERO_KEPT=true" >> "$GITHUB_ENV"
             exit 0
           fi
           if jq -cn --arg image "$image" --arg commit "$COMMIT" '{image: $image, commit: $commit}' \
@@ -307,11 +309,24 @@ jobs:
             echo "the Zero VM is pointed at $image"
           else
             echo "::warning title=Zero image not released::could not write zero.json; the next release retries"
+            echo "ZERO_KEPT=true" >> "$GITHUB_ENV"
           fi
 
       - name: Move beast's dataset worker to the release
         if: env.SUPERSEDED != 'true'
         run: infra/beast/release.sh "$(jq -r .commit "$RUNNER_TEMP/payload.json")"
+
+      # Each hosted image keeps its two newest builds and this release. It runs here, inside
+      # the release's turn, so no later release or rollback can change what is live meanwhile.
+      - name: Delete superseded builds of the hosted images
+        if: env.SUPERSEDED != 'true'
+        run: |
+          # Beast's own registry login deletes; the deployer account this job holds cannot.
+          # A Zero VM this release could not point keeps a build this release does not name.
+          env -u CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE -u GOOGLE_APPLICATION_CREDENTIALS \
+            uv run python scripts/prune_hosted_images.py --delete --release "sha-${COMMIT}" \
+            ${ZERO_KEPT:+--skip zero} \
+            || echo "::warning title=Old images not pruned::the next release retries"
 
       - name: Record the outcome
         if: always() && env.DEPLOYMENT_ID != ''

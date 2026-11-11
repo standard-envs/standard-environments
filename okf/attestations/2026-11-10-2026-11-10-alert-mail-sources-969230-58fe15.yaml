@@ -1,0 +1,7 @@
+- note: "okf/architectures/alert-triage.md"
+  by: "claude/alert-mail-sources"
+  at: "2026-11-10T20:19:40Z"
+  kind: reread
+  status: pass
+  method: "Re-read the url_status bullet against web/__init__.py (_googlebot_allowed, status) after the robots redirect fix and the matcher-limit notes; nothing else in the note was re-read."
+  details: "url_status now states its RobotFileParser and first-meta-tag limits; the five-redirect follow it already described is what the code now does."

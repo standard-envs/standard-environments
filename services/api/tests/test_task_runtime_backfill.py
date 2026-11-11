@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import hashlib
+import threading
 from pathlib import Path
 
 import pytest
 
 from ge_api.db.tables import Task
+from ge_api.services import task_runtime_backfill
 from ge_api.services.task_runtime import (
     RUNTIME_INDEX_REVISION,
     DeclaredLimits,
@@ -553,3 +555,31 @@ async def test_backfill_reads_the_case_key_as_the_indexer_does(session, users) -
     await session.flush()
     assert (await backfill_task_runtime(session, _storage(payloads))).updated == 1
     assert task.case_key == "ge-d02"
+
+
+async def test_the_case_key_is_parsed_off_the_event_loop(monkeypatch) -> None:
+    """Review (PR 1712): `_case_key` parses the whole task.toml, which dataset import
+    lets grow with its step list, so the backfill reads it in a worker thread."""
+    task_toml = b'[task]\nname = "aspi/workspace"\n[metadata]\ncase = "c1"\n'
+    manifest = encode_layer_manifest(
+        [
+            LayerEntry(
+                path="task.toml", digest=digest_bytes(task_toml), size=len(task_toml)
+            )
+        ]
+    )
+    archive = digest_bytes(manifest)
+    storage = _storage({archive: manifest, digest_bytes(task_toml): task_toml})
+    threads = []
+    parse = task_runtime_backfill._case_key
+
+    def recording(root):
+        """Record the thread the case key is read on, then read it."""
+        threads.append(threading.get_ident())
+        return parse(root)
+
+    monkeypatch.setattr(task_runtime_backfill, "_case_key", recording)
+    _, case = await facts_from_storage(storage, archive)
+
+    assert case == "c1"
+    assert threads and threads[0] != threading.get_ident()

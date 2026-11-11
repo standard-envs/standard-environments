@@ -387,7 +387,7 @@ async def import_credentials(
                 user_id=user_id,
                 provider=candidate.provider,
                 kind=candidate.kind,
-                label=candidate.label,
+                default_name=candidate.label,
                 secret=candidate.secret,
                 salt=salt,
                 expires_at=candidate.expires_at,

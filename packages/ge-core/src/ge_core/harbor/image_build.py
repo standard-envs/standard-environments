@@ -12,6 +12,7 @@ import signal
 import tempfile
 import time
 import weakref
+from collections.abc import Callable
 from pathlib import Path
 from uuid import uuid4
 
@@ -534,6 +535,30 @@ class TaskImageBuilder:
         self.created = False
         self.images.clear()
         shutil.rmtree(self.root)
+
+    def discard(self) -> None:
+        """Remove a builder that has built nothing yet, as `close` would."""
+        self.record(status="cleaned", errors=[])
+        shutil.rmtree(self.root, ignore_errors=True)
+
+
+async def make_task_image_builder[**P](
+    factory: Callable[P, TaskImageBuilder], /, *args: P.args, **kwargs: P.kwargs
+) -> TaskImageBuilder:
+    """Run *factory* in a worker thread, since source approval parses every recipe; a
+    builder made after its caller was cancelled is discarded, so no journal is left."""
+    making = asyncio.ensure_future(asyncio.to_thread(factory, *args, **kwargs))
+    try:
+        return await asyncio.shield(making)
+    except asyncio.CancelledError:
+        making.add_done_callback(_discard_unclaimed)
+        raise
+
+
+def _discard_unclaimed(making: asyncio.Future[TaskImageBuilder]) -> None:
+    """Discard the builder of a caller cancelled before it was handed over."""
+    if not making.cancelled() and making.exception() is None:
+        making.result().discard()
 
 
 async def cleanup_image_builds(state: Path) -> None:

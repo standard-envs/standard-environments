@@ -57,6 +57,7 @@ def test_the_agent_gets_read_tools_only():
         "locked_copies",
         "git_history",
         "iam_policy",
+        "url_status",
     }
 
 
@@ -222,3 +223,38 @@ def test_iam_policy_lists_the_roles_a_member_holds_on_the_live_project():
     everything = json.loads(tools["iam_policy"].invoke({"member": ""}))
     assert len(everything) == 36
     assert sum(1 for b in everything if b.get("condition")) == 4
+
+
+def test_url_status_keeps_each_answer_as_evidence(run_dir):
+    """Each URL checked lands in /evidence/url-checks.json, which settle reads to keep a no-change verdict."""
+    from alert_triage.web import WebClient
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        """A redirect for http, and an indexable home page for https."""
+        if request.url.scheme == "http":
+            return httpx.Response(301, headers={"location": "https://standardenvs.com/"})
+        page = '<link rel="canonical" href="https://standardenvs.com/">'
+        return httpx.Response(200, headers={"content-type": "text/html"}, text=page)
+
+    web = WebClient(
+        sites=("standardenvs.com",), transport=httpx.MockTransport(answer), resolve=lambda host: ["104.21.0.1"]
+    )
+    unused = httpx.MockTransport(lambda request: httpx.Response(404))
+    tools = {
+        t.name: t
+        for t in read_tools(
+            monitoring=MonitoringClient("p", token=lambda: "t", base_url="https://m.test", transport=unused),
+            logs=LoggingClient("p", token=lambda: "t", base_url="https://l.test", transport=unused),
+            iam=IamClient("p", token=lambda: "t", base_url="https://i.test", transport=unused),
+            osv=OSVClient(base_url="https://o.test", transport=unused),
+            repo_dir=ROOT,
+            run_dir=run_dir,
+            record_start=GE_RECORD_START,
+            web=web,
+        )
+    }
+    for url in ("http://standardenvs.com/", "https://standardenvs.com/"):
+        tools["url_status"].invoke({"url": url})
+    kept = json.loads((run_dir / "evidence/url-checks.json").read_text())
+    assert kept["http://standardenvs.com/"]["location"] == "https://standardenvs.com/"
+    assert kept["https://standardenvs.com/"]["canonical"] == "https://standardenvs.com/"

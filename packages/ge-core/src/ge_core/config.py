@@ -421,6 +421,11 @@ class MeterSettings(BaseModel):
     #: The gateway address agent containers dial when it differs from the
     #: control-plane URL (local Docker: `http://host.docker.internal:4000`).
     litellm_runtime_base_url: str | None = None
+    #: The address Settings shows beside an SE key; unset shows the runtime one.
+    litellm_public_base_url: str | None = None
+    #: Shared secret LiteLLM's hook sends to ask for a saved key on its first use
+    #: (`/internal/gateway/saved-keys`); unset refuses that route.
+    gateway_hook_token: str | None = None
     #: Per-lane override of the runtime address, keyed by runner environment
     #: (`{"gcpbatch": "https://gateway.example"}`); a VM cannot dial Docker's host.
     litellm_runtime_base_urls: dict[str, str] = Field(default_factory=dict)

@@ -16,6 +16,11 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
 10. Polling is forbidden in every layer, including timers, timed waits and hidden dependency behavior that repeatedly read unchanged state; a page, job, run or row waits for an event, and the only recurring state-recovery timer is one bounded batched reconcile per application deployment, shared across its jobs and rows.
 11. Failure-only backoff, lease and activity keepalives, one-shot deadlines and expiry, batching after an event, and resource sampling needed for safety are waits rather than polling when they do not repeatedly read unchanged application state; Zero's authorization timers remain only until a server-side invalidation hook passes revocation and expiry checks and durable demand plus shared recovery replaces lost lazy Analyze-board rebuild retries (`okf/architectures/live-events.md`).
 
+## UI
+
+1. Anything a person clicks looks like a button with visible button styling, never a text link or styled text; navigation keeps its `<a>` element (new tab, copy link) under that styling.
+2. Actions, status and notices each get their own color, so none of them blends into the text around it.
+
 ## Tests
 
 1. Before pushing, run only tests and checks for changed files and directly affected behavior; touching one API, worker or web file does not authorize its entire owning suite or the whole gate.
@@ -95,7 +100,7 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
 8. Validate every review finding against the code first: a valid one is fixed in the PR that raised it with a test that fails before the fix and passes after, an invalid one is answered with the evidence, gets that note at the flagged code so later reviews read it instead of raising it again, and is resolved; nothing is parked in an unapplied-findings list.
 9. GitHub Actions runs no tests: the recorded affected-surface verification is the test record, CI on `main` only marks the merge that `build-images.yml` follows, and every merge then runs `migrate-database.yml` and `deploy.yml` in turn.
 10. Run a check only where it has something to judge: a code review, gate or suite is skipped for a change it cannot assess (prompt, skill or brief text, docs, rules files like this one, a version bump), the push goes up with `--no-verify` when the hook would demand it, and the PR body names what was skipped and why.
-11. Push through the pre-push hook, which selects the tests itself from the complete PR diff (the changed tests, every test that names a changed path, and the tests `scripts/surface_map.py` finds aimed at the code that changed, remapped before every push), and its printed selection is the record; `--no-verify` is only for a held gate lock, a red test outside the change, or a change rule 10 exempts, named in the PR body.
+11. Push through the pre-push hook, which selects the tests itself from the complete PR diff (the changed tests, every test that names a changed path, and the tests `scripts/surface_map.py` finds aimed at the code that changed, remapped before every push), and its printed selection is the record; a red test, even one unrelated to the change, is fixed and the hook run again before the push, and `--no-verify` is only for a held gate lock or a change rule 10 exempts, named in the PR body.
 12. Review bots read the diff statically and are not always right about what runs, so check each finding against running behavior (its failing test, production data, or the page) before acting on it, and after any review round that changes what a page shows, walk that page again on worktree servers before calling the PR ready.
 
 ## After merge

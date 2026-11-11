@@ -1896,7 +1896,9 @@ with compatibility exports from the existing bundle and instruction modules.
 Docker groups close each view after retaining compact image facts and check the
 whole group's candidate budget before mapping any images.
 Compose validation runs in a worker thread; cancellation drains that worker before
-the admission view closes. A selected build dependency that needs an unresolved
+the admission view closes. Source approval, which parses every step recipe's Dockerfile,
+and the per-step task.toml checks also run in worker threads; the admission view is an
+in-memory tree, so a thread a cancelled admission leaves running reads nothing its exit removes. A selected build dependency that needs an unresolved
 Compose build argument is refused before image mapping or publication on both
 lanes, rather than dropping its base from inventory. Inventory never reads the
 controller's environment to resolve authored arguments; known Harbor context paths
@@ -1921,14 +1923,19 @@ or image writes rather than reporting a successful import. These checks do not
 claim host isolation for a privileged verifier; see the accepted scope in
 [the security threat model](security-threat-model.md).
 
-A task may opt its own agent environment into the boolean `privileged` key with
-`[metadata.ge] privileged_environment = true` (2026-11-09), for example for a
-Docker-in-Docker daemon. Import, admission, resource parsing and Docker startup read the
-flag from task.toml through `privileged_environment_unlocked` and open only that key, only
-in `environment/`; a non-boolean value is refused, and so is the opt-in whenever the agent
-environment has an allowlist or no-network baseline or phase, by the task's declared policy
-even where the host gives Harbor no egress firewall. Such an environment controls its VM,
-the grader on it included, so its results are only as trustworthy as its agent.
+A task may opt its own agent environment into the boolean `privileged` key, or into
+`runtime: sysbox-runc`, with `[metadata.ge] privileged_environment = true` (2026-11-09,
+Sysbox 2026-11-10), for example for a Docker-in-Docker daemon. Import, admission, resource
+parsing and Docker startup read the flag from task.toml through
+`privileged_environment_unlocked` and open only those two keys, only in `environment/`; a
+non-boolean `privileged`, or any `runtime` but the exact string `sysbox-runc`, is refused
+(`runtime` stays refused without the opt-in and in verifier services), and so is the opt-in
+whenever the agent environment has an allowlist or no-network baseline or phase, by the
+task's declared policy even where the host gives Harbor no egress firewall. A privileged
+service controls its VM, the grader on it included, so its results are only as trustworthy
+as its agent; a Sysbox service maps container root to an unprivileged host user and sees no host devices (measured once on the Batch image, not a proof of isolation), and needs a Sysbox host (on the GCP Batch lane a
+boot image baked with `scripts/bake_batch_boot_image.py --sysbox`, mapped to the dataset's
+org), and fails to start without one.
 
 ## Docker lane stages digest-pinned public images (2026-10-02)
 

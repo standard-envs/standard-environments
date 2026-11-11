@@ -65,6 +65,16 @@ dataset's env/grader images, and list it under `datasets` in the tfvars.
 feeds `GE_GCPBATCH__DATASET_BOOT_IMAGES`. The runner still pulls by digest; with the layers
 resident that is a manifest check. Rebake after every `scripts/push_task_image.py`.
 
+### Sysbox boot image
+
+A task whose compose sets `runtime: sysbox-runc` (Docker inside a task without
+`privileged`, `okf/schemas/task-toml.md`) needs a host with the Sysbox runtime, and a
+stock Batch VM has none. Add `--sysbox` ahead of the refs in `IMAGES`
+(`IMAGES="--family ge-batch-<dataset> --sysbox <runner@sha256:…> …"`, like `--family`) to
+install `fuse3` and Sysbox CE 0.7.1, pinned by sha256, before the images pull; then list
+that family under the dataset's org in `datasets`, as above. Without Sysbox on the host
+the environment fails to start.
+
 ## Machine type, spot, and placement fallback (inline instance policy)
 
 Batch jobs no longer use instance templates (a template silently pins the machine type).
@@ -75,8 +85,10 @@ The runtime builds an inline instance policy per job from:
 - `GE_GCPBATCH__MACHINE_TYPE` (default `e2-standard-4`), overridable per job via
   `sandbox.machine_type`.
 - `GE_GCPBATCH__PROVISIONING_MODEL=STANDARD|SPOT`, overridable per job via
-  `sandbox.provisioning_model`. Spot draws on the `PREEMPTIBLE_CPUS` regional quota (0 on a
-  fresh project — request it first); a preempted phase is re-run from scratch.
+  `sandbox.provisioning_model`. The code default is `STANDARD`; the hosted deployment sets
+  `SPOT` (`infra/main-vm/env.example`, 2026-11-10). Spot draws on the `PREEMPTIBLE_CPUS`
+  regional quota (0 on a fresh project — request it first; 5,000 per batch region here); a
+  preempted phase is re-run from scratch, up to twice.
 - `GE_GCPBATCH__FALLBACK_MACHINE_TYPE` with `GE_GCPBATCH__PLACEMENT_TIMEOUT_SECONDS`
   (default 600): a SCHEDULED phase whose Batch events report
   `RESOURCE_POOL_EXHAUSTED`, or that outlives the timeout, is cancelled and recreated once

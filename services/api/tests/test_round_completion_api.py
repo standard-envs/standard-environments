@@ -182,7 +182,7 @@ async def _own_api_key(client, session, user: str) -> str:
         json={
             "provider": "openai",
             "kind": "api_key",
-            "label": f"{user} key",
+            "label": f"{user.replace('-', '_')}_key",
             "secret": "sk-proj-" + "R0undC0mp" * 6,
         },
         headers=as_user(user),
@@ -514,7 +514,7 @@ async def test_completion_replays_the_source_on_a_route_the_caller_holds(
         client, session, fake_catalogs, count=3
     )
     own_key = await _own_api_key(client, session, OTHER)
-    sign_in = _oauth_credential(label="the contributor's sign-in")
+    sign_in = _oauth_credential(label="the_contributor_s_sign_in")
     session.add(sign_in)
     await session.flush()
     await _newest_source_on(
@@ -720,7 +720,7 @@ def _other_credential(**overrides: object) -> UserCredential:
         "user_id": OTHER,
         "provider": CredentialProvider.OPENAI,
         "kind": CredentialKind.API_KEY,
-        "label": f"other-{uuid4().hex[:6]}",
+        "label": f"other_{uuid4().hex[:6]}",
         "secret_ref": f"test:{uuid4().hex}",
         "fingerprint": uuid4().hex,
         "hint": "sk-",
@@ -835,7 +835,7 @@ async def test_completion_caps_a_subscription_round_at_the_launcher_default(
 ) -> None:
     """A subscription round's plan carries the launcher's pre-filled cap, so one
     click does not fire every missing task at a shared account's rate limit."""
-    subscription = _oauth_credential(label="codex subscription", default=True)
+    subscription = _oauth_credential(label="codex_subscription", default=True)
     session.add(subscription)
     await session.commit()
     await _listed_codex(
@@ -1200,7 +1200,7 @@ async def test_a_judge_route_the_caller_lacks_leaves_the_judge_open_to_change(
     subscription, so the plan was refused before the caller could pick another."""
     dataset_id, children, _ = await _round_source(client, session, fake_catalogs)
     await _own_api_key(client, session, OTHER)
-    source_judge = _oauth_credential(label="the contributor's judge")
+    source_judge = _oauth_credential(label="the_contributor_s_judge")
     session.add(source_judge)
     await session.flush()
     session.add_all(
@@ -1233,7 +1233,7 @@ async def test_completion_refuses_a_judge_credential_the_caller_does_not_own(
     """A chosen judge credential must be the caller's own live one."""
     dataset_id, _, _ = await _round_source(client, session, fake_catalogs)
     await _own_api_key(client, session, OTHER)
-    foreign = _oauth_credential(label="someone else's")
+    foreign = _oauth_credential(label="someone_else_s")
     session.add(foreign)
     await session.flush()
 

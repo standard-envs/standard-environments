@@ -92,6 +92,8 @@ make bake-batch-boot-image GE_BATCH_PROJECT=<project> GE_BATCH_ZONE=us-east1-b \
 
 Verify that the new image family `ge-batch-<dataset>` exists in GCP Compute Engine.
 
+A dataset whose tasks run Docker inside the task on the Sysbox runtime (`runtime: sysbox-runc` under `[metadata.ge] privileged_environment = true`, `okf/schemas/task-toml.md`) needs `--sysbox` in `IMAGES` too, ahead of the refs; the script then installs `fuse3` and Sysbox CE 0.7.1 before the images pull. Without it the environment fails to start on that family.
+
 ## Step 5: Update Terraform Infrastructure Configuration
 Add the dataset to the `datasets` variable in `infra/gcpbatch/<env>.auto.tfvars` (for example `poc.auto.tfvars`). The key is the task org and the value names the baked family:
 

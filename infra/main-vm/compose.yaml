@@ -27,6 +27,8 @@ x-control-plane: &control-plane
 # Each client opens Cloud SQL in-process with IAM login (#583); no proxy or socket.
 x-database: &database
   GE_API_CLOUD_SQL_INSTANCE: ${GE_CLOUD_SQL_INSTANCE:?set in deploy.env}
+  # This VM sits on the network the instance is attached to (network_app.tf).
+  GE_API_CLOUD_SQL_IP_TYPE: private
   # Set here, beside the tmpfs they name, so they cannot drift; wins over env_file.
   # TMPDIR too: the read-only root has no writable /tmp for a library's temp files.
   GE_DATA_DIR: /run/ge

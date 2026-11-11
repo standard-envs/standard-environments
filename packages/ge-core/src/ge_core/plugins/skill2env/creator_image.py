@@ -11,7 +11,7 @@ from pathlib import Path
 
 from harbor.models.task.config import PackageInfo, TaskConfig
 
-from ge_core.harbor.image_build import TaskImageBuilder
+from ge_core.harbor.image_build import TaskImageBuilder, make_task_image_builder
 from ge_core.harbor.image_sources import inspect_image_sources
 from ge_core.harbor.source_approval import pinned_image
 from ge_core.plugins.skill2env._upstream import generator
@@ -72,7 +72,8 @@ async def creator_image(
             for recipe in sources.recipes
         ),
     )
-    builder = TaskImageBuilder(
+    builder = await make_task_image_builder(
+        TaskImageBuilder,
         sources,
         "environment",
         work / "creator-image-build.jsonl",

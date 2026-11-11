@@ -112,6 +112,7 @@ from ge_core.models.review import (
     SubmissionTarget,
 )
 from ge_core.models.sampling import SamplingValues, validate_sampling
+from ge_core.models.saved_key_routes import SAVED_KEY_NAME_PATTERN
 from ge_core.models.self_hosted import EndpointAccess, EndpointStatus, ServerKind
 from ge_core.models.task import (
     GateCredentialPolicy,
@@ -2084,6 +2085,10 @@ class ApiKeyCreated(BaseModel):
 
     key: str
     api_key: ApiKeyRead
+    #: False when the gateway did not take the key: it works for the API, not models.
+    reaches_models: bool = False
+    #: Where a tool calls models with this key; null with no gateway deployed.
+    gateway_base_url: str | None = None
 
 
 class ShareCreate(BaseModel):
@@ -3427,10 +3432,14 @@ class UserCredentialCreate(BaseModel):
     #: provider are otherwise indistinguishable in a list.
     #:
     #: Optional. A caller who declines to name one gets the provider's own
-    #: display name (`register_credential`), not an empty string and not a
-    #: 422 -- and never whatever ad-hoc debug string a client happened to
+    #: display name in this format (`register_credential`), not an empty string
+    #: and not a 422 -- and never whatever ad-hoc debug string a client happened to
     #: send, which is how a production row ended up named after a test run.
-    label: str | None = Field(default=None, min_length=1, max_length=120)
+    #: Sign-ins follow the same rule by the approved plan (2026-11-09): one name space
+    #: per person, and both Settings forms check the pattern before they send.
+    label: str | None = Field(
+        default=None, min_length=1, max_length=120, pattern=SAVED_KEY_NAME_PATTERN
+    )
     #: The token, key, or `auth.json` blob. Refused under 8 characters -- see
     #: `ge_core.scrubber` for why that is an artifact-integrity rule rather
     #: than a password-strength one.
@@ -3504,6 +3513,9 @@ class UserCredentialRead(ORMModel):
     #: The launcher's pre-filled cap for a subscription judge (442), from the
     #: same (provider, kind) registry row as the roster's credential choices.
     default_max_concurrency: int | None = None
+    #: Variables that reach this saved key through the gateway with an SE key, the
+    #: key shown as a placeholder; None when the gateway cannot serve this row.
+    gateway_env: dict[str, str] | None = None
 
 
 class UsageWindowRead(BaseModel):
@@ -3543,7 +3555,10 @@ class UserCredentialUpdate(BaseModel):
 
     # Absent means keep; an explicit null is refused, so the contract omits it.
     label: (
-        Annotated[str, Field(min_length=1, max_length=120)] | SkipJsonSchema[None]
+        Annotated[
+            str, Field(min_length=1, max_length=120, pattern=SAVED_KEY_NAME_PATTERN)
+        ]
+        | SkipJsonSchema[None]
     ) = None
     secret: CredentialSecret | SkipJsonSchema[None] = None
 
@@ -5201,6 +5216,25 @@ class PluginRoleRead(PluginPickWrite):
     gateway: Literal["litellm"] | None = None
 
 
+class PluginSourceFieldRead(BaseModel):
+    """One field of a plugin's source as the Settings form shows it."""
+
+    name: str
+    label: str
+    kind: Literal["text", "list", "flag"] = "text"
+    required: bool = False
+    help: str = ""
+
+
+class PluginSourcesRead(BaseModel):
+    """A triggered plugin's editable sources: the section title, which field names a
+    source, and the fields; the list itself is read from its own route."""
+
+    title: str
+    key: str
+    fields: list[PluginSourceFieldRead]
+
+
 class PluginSettingsRead(PluginPickWrite):
     """One shipped plugin with its admin settings."""
 
@@ -5221,6 +5255,8 @@ class PluginSettingsRead(PluginPickWrite):
     updated_at: datetime | None = None
     #: Set when the saved pick is a gateway route, so the picker reopens on it.
     gateway: Literal["litellm"] | None = None
+    #: The plugin's `[sources]` table, when it declares one.
+    sources: PluginSourcesRead | None = None
 
 
 class AnalysisDetailRead(AnalysisRead):

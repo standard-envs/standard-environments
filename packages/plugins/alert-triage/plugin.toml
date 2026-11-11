@@ -1,7 +1,7 @@
 # An in-app plugin: the app reads this file (ge_core.run_plugins) and ships `src/graph`.
 name = "alert-triage"
 title = "Alert triage"
-version = "0.1.4"
+version = "0.1.5"
 description = "Triage an Aikido or Google Cloud alert email: decide whether it is real, fix it, and open a ready pull request to approve."
 # Started by an email (the [trigger] below), never by a click.
 targets = ["event"]
@@ -34,6 +34,60 @@ action = "src/intake:on_slack"
 [sign_in]
 start = "src/intake:sign_in_url"
 finish = "src/intake:finish_sign_in"
+
+# The senders whose mail starts runs, edited in Settings › Plugins and stored as plugin state
+# (`senders.toml` seeds it). Saving makes each sender's Gmail label and filter and renews the watch.
+[sources]
+title = "Mail sources"
+key = "address"
+read = "src/intake:read_sources"
+save = "src/intake:save_sources"
+suggest = "src/intake:suggest_sources"
+
+[[sources.fields]]
+name = "address"
+label = "Sender address"
+required = true
+help = "Only mail from exactly this address that passes Gmail's DMARC check starts a run."
+
+[[sources.fields]]
+name = "label"
+label = "Gmail label"
+required = true
+help = "Saving creates the label and a filter that puts this sender's mail under it."
+
+[[sources.fields]]
+name = "source"
+label = "Name"
+required = true
+help = "Lowercase with dashes, like search-console; it begins every issue key, so keep it once runs exist."
+
+[[sources.fields]]
+name = "issue_pattern"
+label = "Issue from the subject"
+help = "A pattern with one (group) for the part of the subject that names the problem; repeats share one run."
+
+[[sources.fields]]
+name = "ref_pattern"
+label = "Issue from a link"
+help = "A pattern with one (group) for an issue id in the email's links, used when there is no subject pattern."
+
+[[sources.fields]]
+name = "ignored_subjects"
+label = "Ignore subjects containing"
+kind = "list"
+help = "Mail whose subject contains one of these starts no run."
+
+[[sources.fields]]
+name = "sites"
+label = "Sites its mail is about"
+kind = "list"
+help = "Hosts triage may read for this source's alerts, such as standardenvs.com; none means no page is read."
+
+[[sources.fields]]
+name = "merged_is_handled"
+label = "A merged pull request ends the issue"
+kind = "flag"
 
 # Trusted code, outside every sandbox: `before` clones the target and holds the read tokens,
 # `after` applies the patch, pushes with the write token and opens the pull request.

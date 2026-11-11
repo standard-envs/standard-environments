@@ -18,7 +18,12 @@ export function ApiKeys() {
   // Every key expires: 90 days unless chosen, a year at most (ADR-0013).
   const [days, setDays] = useState("90");
   // Held apart from the mutation, so clearing an error while typing never hides a new key.
-  const [shownKey, setShownKey] = useState<{ key: string; prefix: string } | null>(null);
+  const [shownKey, setShownKey] = useState<{
+    key: string;
+    prefix: string;
+    reachesModels: boolean;
+    gatewayBaseUrl: string | null;
+  } | null>(null);
   const parsedDays = Number(days);
   const validDays = days.trim() !== "" && Number.isInteger(parsedDays) && parsedDays >= 1 && parsedDays <= 365;
   const [now, setNow] = useState(() => Date.now());
@@ -39,7 +44,9 @@ export function ApiKeys() {
       <p data-docs-target="settings-api-keys-cli" tabIndex={-1} className="max-w-3xl text-[13px] leading-relaxed text-muted">
         Keys for the <code>se</code> command line: <code>se auth --url {"<site>"}/api/ge</code>, then{" "}
         <code>se push</code>. A key acts as you. It can upload and run tasks but cannot make or revoke
-        keys; do that here.
+        keys; do that here. A key made here also calls models, from any machine, on each API key saved under
+        Credentials that shows lines for it: put the saved key&apos;s name in the URL. One made before this arrived
+        can&apos;t, so make a new key. Sign-ins can&apos;t be used this way.
       </p>
 
       {/* Keys exist for `se push`, which only an account that can write may use. */}
@@ -77,7 +84,12 @@ export function ApiKeys() {
               { label: label.trim(), expiresInDays: parsedDays },
               {
                 onSuccess: (created) => {
-                  setShownKey({ key: created.key, prefix: created.apiKey.prefix });
+                  setShownKey({
+                    key: created.key,
+                    prefix: created.apiKey.prefix,
+                    reachesModels: created.reachesModels,
+                    gatewayBaseUrl: created.gatewayBaseUrl,
+                  });
                   setLabel("");
                   setDays("90");
                 },
@@ -91,6 +103,14 @@ export function ApiKeys() {
           <div role="status" className="space-y-1 text-[12px]">
             <p>Copy this key now. It is not shown again.</p>
             <code className="block break-all rounded bg-elev p-2 font-mono text-[11.5px]">{shownKey.key}</code>
+            {shownKey.reachesModels && shownKey.gatewayBaseUrl ? (
+              <p>
+                This key also calls models from any machine on each API key you saved that shows lines for it under
+                Credentials; put this key where they say <code className="font-mono">&lt;your SE key&gt;</code>.
+              </p>
+            ) : shownKey.gatewayBaseUrl ? (
+              <p className="text-err">This key works for the command line but could not be set up to call models. Revoke it and create another.</p>
+            ) : null}
             <Button size="sm" onClick={() => setShownKey(null)}>I have copied it</Button>
           </div>
         ) : null}

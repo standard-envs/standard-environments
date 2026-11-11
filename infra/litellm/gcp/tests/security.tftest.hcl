@@ -262,3 +262,17 @@ run "config_updates_roll_the_gateway_revision" {
     error_message = "The gateway revision must pin its config, header filter and callbacks, mount the callback module, and put it on PYTHONPATH."
   }
 }
+
+run "only_the_runtime_proxy_scales_to_zero" {
+  command = plan
+
+  assert {
+    condition     = google_cloud_run_v2_service.runtime_proxy.template[0].scaling[0].min_instance_count == 0
+    error_message = "The runtime proxy stops when idle; the worker wakes it at launch."
+  }
+
+  assert {
+    condition     = google_cloud_run_v2_service.gateway.template[0].scaling[0].min_instance_count == 1
+    error_message = "LiteLLM starts in about 60 s, past the worker's 10 s control calls, so it stays warm."
+  }
+}

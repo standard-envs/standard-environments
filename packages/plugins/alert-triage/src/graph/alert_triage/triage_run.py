@@ -34,6 +34,7 @@ from .triage.graph import build_triage_agent, triage_input
 from .triage.policy import load_policy, route
 from .triage.proof import settle
 from .triage.tools import read_tools
+from .web import WebClient
 
 #: The folder the runner loads this graph from: policy, skills and target rows sit beside the library.
 AGENT_DIR = Path(__file__).resolve().parents[1]
@@ -83,6 +84,7 @@ class TriageRun:
             repo_dir=repo,
             run_dir=out,
             record_start=re.compile(target.log_record_start),
+            web=WebClient(sites=event.get("sites", [])),
         )
         grades: list[Any] = []
         async with github_tools(github_server(token=run["github"])) as hub:
