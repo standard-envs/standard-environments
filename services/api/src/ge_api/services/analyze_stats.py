@@ -267,9 +267,11 @@ def _selection(
     items: Sequence[BenchmarkLeaderboardRow],
     incomplete: Sequence[BenchmarkLeaderboardRow],
     windows: Mapping[UUID, tuple[int, int]] | None = None,
+    carried: Sequence[Mapping[str, Any]] = (),
 ) -> dict[str, Any]:
     """The configurations and trials leaderboard rows count, under short keys: a
-    complete row's included attempts, and every attempt of an incomplete one."""
+    complete row's included attempts, and every attempt of an incomplete one. *carried*
+    is what the rows a follow did not rebuild cover, as each stored it."""
     configs, trials, trial_runs, complete, meta = [], [], [], [], []
     row_ids: dict[str, str] = {}
     runs: set[UUID] = set()
@@ -279,6 +281,8 @@ def _selection(
     # window admits, as a Standard row's count on every one the page sampled.
     sampled: set[tuple[UUID, int | None]] = set()
     compares: dict[str, UUID | None] = {}
+    # Each row's own share of `sampled` and `runs`, stored for a later follow.
+    own: dict[str, tuple[set[tuple[UUID, int | None]], set[UUID]]] = {}
     rows = [(row, True) for row in items] + [(row, False) for row in incomplete]
     keys = config_keys([_row_id(row) for row, _ in rows])
     for row, finished in rows:
@@ -326,6 +330,7 @@ def _selection(
         if compared:
             complete.append(key)
         compares[key] = _row_group(row)
+        covers, pools = own.setdefault(key, (set(), set()))
         for evidence in row.evidence:
             # Two model groups may admit one configuration: each counts its errors.
             owners = digests.setdefault(
@@ -335,6 +340,7 @@ def _selection(
                 owners.append(key)
             tasks.add(evidence.task_id)
             sampled.add((evidence.task_id, evidence.task_version))
+            covers.add((evidence.task_id, evidence.task_version))
             # Review finding (PR 1174, values from runs a viewer cannot see) does not
             # hold: a skipped attempt adds no value, and every attempt that adds one is
             # in `runs`, which the read checks against the viewer's own run scope.
@@ -344,6 +350,12 @@ def _selection(
             trials.append(str(evidence.trial_id))
             trial_runs.append([str(evidence.group_id), str(evidence.job_id)])
             runs.add(evidence.group_id)
+            pools.add(evidence.group_id)
+    for other in carried:
+        for task, version in other.get("versions", ()):
+            tasks.add(UUID(task))
+            sampled.add((UUID(task), version))
+        runs.update(UUID(run) for run in other.get("runs", ()))
     return {
         "configs": configs,
         "trials": trials,
@@ -354,6 +366,16 @@ def _selection(
         "row_ids": row_ids,
         "digests": digests,
         "tasks": tasks,
+        "sampled": {
+            key: {
+                "versions": sorted(
+                    ([str(task), version] for task, version in covers),
+                    key=lambda pair: (pair[0], pair[1] is not None, pair[1] or 0),
+                ),
+                "runs": sorted(str(run) for run in pools),
+            }
+            for key, (covers, pools) in own.items()
+        },
         "versions": {
             key: _admitted(sampled, (windows or {}).get(group) if group else None)
             for key, group in compares.items()
@@ -543,6 +565,30 @@ def _compared(
     return compared_set(coverage, complete)
 
 
+async def _unrebuilt(
+    session: AsyncSession,
+    board: UUID | None,
+    rows: Sequence[BenchmarkLeaderboardRow],
+) -> list[Mapping[str, Any]]:
+    """What the stored rows a follow did not rebuild cover: every row of *board* but
+    those with samples in this build and those holding a followed digest."""
+    follow = FOLLOW.get()
+    if follow is None or board is None:
+        return []
+    rebuilt = {_row_id(row) for row in rows if row.evidence}
+    return [
+        sampled
+        for key, digests, sampled in await session.execute(
+            sa.select(
+                AnalyzeBoardConfig.config_key,
+                AnalyzeBoardConfig.digests,
+                AnalyzeBoardConfig.sampled,
+            ).where(AnalyzeBoardConfig.board_id == board)
+        )
+        if sampled and key not in rebuilt and not follow.held & set(digests)
+    ]
+
+
 async def _document(
     session: AsyncSession,
     source: BoardSource,
@@ -550,11 +596,14 @@ async def _document(
     incomplete: Sequence[BenchmarkLeaderboardRow],
     group: dict[str, Any],
     windows: Mapping[UUID, tuple[int, int]] | None = None,
+    board: UUID | None = None,
 ) -> tuple[list[UUID], list[UUID], dict[str, Any], BoardInputs]:
     """One board's counted trials and runs, and its document from the stored rows its
     leaderboard rows count and their configurations' errored attempts, with the stored
-    inputs that choice makes. A follow stops there: inputs only, no document."""
-    chosen = _selection(items, incomplete, windows)
+    inputs that choice makes. A follow stops there: inputs only, no document; *board*
+    is the stored board it reads the rows it did not rebuild from."""
+    carried = await _unrebuilt(session, board, (*items, *incomplete))
+    chosen = _selection(items, incomplete, windows, carried)
     samples = len(chosen["trials"])
     # The leaderboard samples only graded attempts; the outcome tables count failures.
     for key, trial, pool in await _failed_attempts(session, source, chosen):
@@ -850,6 +899,7 @@ async def _refresh_group(
                 "partition_id": partition,
                 "revision": current.revision,
             },
+            board=kept[partition].board_id if partition in kept else None,
         )
         # The leaderboard's own first partition, which a read naming none returns.
         document["group"]["default"] = current is pages[0]
@@ -1210,6 +1260,7 @@ async def _refresh_dataset_group(
             "default": True,
             "kind": group.kind,
         },
+        board=kept.board_id if kept else None,
     )
     # A group has one partition, so the kept row is the one to rewrite.
     row = kept or AnalyzeDatasetStats(dataset_id=dataset_id, group_id=group.group_id)
@@ -1292,6 +1343,7 @@ async def store_model_setup(
             "kind": "model",
         },
         windows,
+        kept.board_id if kept else None,
     )
     covered, named = _carried(trials, page.items)
     tasks = sorted({*await _trial_tasks(session, covered)} | set(compared))

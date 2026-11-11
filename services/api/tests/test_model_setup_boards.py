@@ -6,20 +6,23 @@ from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
-from test_analyze_board import THREE, _scored
+from test_analyze_board import THREE, _launch, _scored
 from test_analyze_board_public import _dataset, _round
 from test_custom_benchmark_rounds_api import FINISHED, OWNER, STRANGER, _trial
 from test_dataset_reads_api import _digest, _run, _score
 from test_leaderboard_model_lifetime import _setup
 
 from ge_api.db.tables import (
+    AnalyzeBoardTrial,
     AnalyzeDatasetModelStats,
+    AnalyzeGroupStats,
     AnalyzeModelStats,
     CanonicalDatasetTask,
     CustomBenchmarkTask,
     RunGroupTask,
     ScoreRefreshQueue,
     Task,
+    TrialOutcome,
     User,
 )
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
@@ -30,6 +33,7 @@ from ge_api.leaderboard_model_schemas import (
 from ge_api.services import analyze_parts
 from ge_api.services import leaderboard_model_groups as groups
 from ge_api.services.analyze_stats import (
+    follow_owner,
     mark_dataset_boards,
     read_dataset_stats,
     zero_readable_boards,
@@ -137,11 +141,9 @@ async def test_an_errored_attempt_counts_for_the_groups_whose_versions_ran(
     assert failed == {keys["v2"]}
 
 
-async def test_an_error_counts_on_an_admitted_version_another_group_sampled(
-    session, users
-):
-    """A group's error on a version its window admits counts once any group sampled
-    that version, as a Standard row's does; its own samples need not include it."""
+async def _error_on_a_version_only_the_other_group_sampled(session):
+    """model-a errors on version 2 of the first task, which only model-b sampled, and
+    both are saved as model groups whose windows admit it."""
     benchmark, tasks, run = await _scored(session)
     later = Task(
         org=tasks[0].org,
@@ -200,11 +202,99 @@ async def test_an_error_counts_on_an_admitted_version_another_group_sampled(
         ),
     )
     await drain_score_queue(session)
+    return benchmark, tasks, run, context
+
+
+async def test_an_error_counts_on_an_admitted_version_another_group_sampled(
+    session, users
+):
+    """A group's error on a version its window admits counts once any group sampled
+    that version, as a Standard row's does; its own samples need not include it."""
+    _, _, _, context = await _error_on_a_version_only_the_other_group_sampled(session)
     stored = await stored_setup(session, context.row)
     board = await analyze_parts.read_document(session, stored.board_id)
     keys = {c["name"]: c["key"] for c in board["configurations"]}
     failed = {r["config"] for r in board["outcomes"] if r["outcome_class"] == "failed"}
     assert failed == {keys["model-a"]}
+
+
+async def _attempts(session, board):
+    """The errored attempts a board stores, as (configuration key, trial)."""
+    return {
+        (row.config_key, row.trial_id)
+        for row in await session.scalars(
+            sa.select(AnalyzeBoardTrial)
+            .where(AnalyzeBoardTrial.board_id == board, AnalyzeBoardTrial.attempt)
+            .execution_options(populate_existing=True)
+        )
+    }
+
+
+async def _follow_one_more(session, benchmark, run, task, model):
+    """Score one more attempt of *model* on *task* and follow it, with no rebuild."""
+    _, trial = await _trial(
+        session,
+        run,
+        task,
+        model=model,
+        reward=0.5,
+        finished_at=FINISHED + timedelta(minutes=9),
+    )
+    await drain_score_queue(session, rebuild=False)
+    outcome = await session.scalar(
+        sa.select(TrialOutcome).where(TrialOutcome.trial_id == trial.trial_id)
+    )
+    await follow_owner(
+        worker_sessions(session),
+        "benchmark",
+        benchmark.benchmark_id,
+        [(outcome.task_org, outcome.task_name, [outcome.evaluation_config_digest])],
+    )
+
+
+async def test_a_follow_keeps_an_error_on_a_version_another_group_sampled(
+    session, users
+):
+    """A follow rebuilds one model group, yet its errors count on the versions every
+    group sampled; the groups it did not rebuild still say which those are."""
+    (
+        benchmark,
+        tasks,
+        run,
+        context,
+    ) = await _error_on_a_version_only_the_other_group_sampled(session)
+    board = (await stored_setup(session, context.row)).board_id
+    before = await _attempts(session, board)
+    assert before
+    await _follow_one_more(session, benchmark, run, tasks[1], "model-a")
+    assert await _attempts(session, board) == before
+
+
+async def test_a_follow_keeps_an_error_in_a_run_another_row_sampled(session, users):
+    """On a Standard board a row's errors count in the runs any row sampled: model-a
+    only errored in the second launch, which model-b's samples put on the board."""
+    benchmark, tasks, run = await _scored(session)
+    second = await _launch(session, benchmark, tasks, tasks)
+    after = FINISHED + timedelta(minutes=5)
+    for task in tasks:
+        await _trial(
+            session, second, task, model="model-b", reward=1.0, finished_at=after
+        )
+    _, agent = await _trial(
+        session, second, tasks[0], model="model-a", reward=None, finished_at=after
+    )
+    agent.harbor_payload = {**agent.harbor_payload, ATTEMPT_OUTCOME_KEY: "failed"}
+    await session.flush()
+    await drain_score_queue(session)
+    board = await session.scalar(
+        sa.select(AnalyzeGroupStats.board_id).where(
+            AnalyzeGroupStats.benchmark_id == benchmark.benchmark_id
+        )
+    )
+    before = await _attempts(session, board)
+    assert agent.trial_id in {trial for _, trial in before}
+    await _follow_one_more(session, benchmark, run, tasks[1], "model-a")
+    assert await _attempts(session, board) == before
 
 
 async def test_a_dataset_groups_errors_stay_inside_its_version_window(session, users):

@@ -784,7 +784,8 @@ count and no button.
 Beside its parts a board keeps what it counted, as rows keyed by its `board_id` (dropped
 with the board row by the trigger that drops its parts): `analyze_board_configs` (one row
 per configuration, or per model group as `group:<hex>`, with the evaluation-config digests
-it admits and its complete, compared, covered and task counts), `analyze_board_trials`
+it admits, its complete, compared, covered and task counts, and `sampled`: the task
+versions and runs its own samples cover), `analyze_board_trials`
 (each counted trial of a configuration with its task, run group and job, and whether it
 is an errored attempt the outcome tables add), and `analyze_board_cells` (a
 configuration's `n, mean, sd, lo, hi` per task and measure, before the grader-key rule,
@@ -834,7 +835,12 @@ the follow stores nothing more for that board. A configuration that lost every s
 It stores only configurations holding a narrowed digest (`Follow.held`), in the build or in
 their stored row: a model board lists every saved group, and a group the narrowing left
 without samples was not rebuilt, so storing it would delete its trials and cells. A saved
-group with no sample yet is therefore stored by the rebuild its save starts, not by a follow. The rows may
+group with no sample yet is therefore stored by the rebuild its save starts, not by a follow.
+A row's errored attempts count on the task versions and runs any row of the board sampled, so the
+narrowed build adds what the rows it did not rebuild cover, read from their stored `sampled`
+(`_unrebuilt`); without it a follow dropped every error that counted through another row's sample
+until the next rebuild. A row stored before 2026-11-10 has no `sampled` and adds nothing until a
+rebuild writes it. The rows may
 lag the scores, and a lost signal or failed pass is healed by the board's next rebuild; a
 new configuration is found by the same narrowed build, so nothing marks the board for it.
 

@@ -40,6 +40,8 @@ class ConfigInputs:
     compared: bool
     covered_tasks: int
     task_count: int
+    #: `{"versions": [[task, version]], "runs": [run]}`: what its samples cover.
+    sampled: dict[str, list[Any]] = field(default_factory=dict)
 
 
 def config_keys(ids: Sequence[str]) -> dict[str, str]:
@@ -80,6 +82,7 @@ def board_inputs(chosen: Mapping[str, Any], samples: int, runs: bool) -> BoardIn
             compared=bool(meta["compared"]),
             covered_tasks=int(meta["tasks"] or 0),
             task_count=int(meta["task_count"] or 0),
+            sampled=chosen["sampled"][meta["key"]],
         )
         for meta in chosen["meta"]
     ]
@@ -278,6 +281,7 @@ async def _store_config(
         "compared": config.compared,
         "covered_tasks": config.covered_tasks,
         "task_count": config.task_count,
+        "sampled": config.sampled,
     }
     stored = await session.get(AnalyzeBoardConfig, (board, config.key))
     if stored is not None and all(getattr(stored, k) == v for k, v in facts.items()):
