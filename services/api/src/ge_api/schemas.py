@@ -410,6 +410,11 @@ class TaskDetail(TaskRead):
     bundle_url: str | None = None
 
 
+def _unset_level() -> Any:
+    """An optional judge level that a dump leaves out when no level is named."""
+    return Field(default=None, exclude_if=lambda value: value is None)
+
+
 class NoJobEnvSelectors(BaseModel):
     """The default: no per-job selector overrides."""
 
@@ -441,7 +446,7 @@ class CodexModelJobEnvSelectors(BaseModel):
 
     REWARDKIT_JUDGE: Literal["codex"]
     REWARDKIT_MODEL: str
-    CODEX_MODEL_EFFORT: str | None = None
+    CODEX_MODEL_EFFORT: str | None = _unset_level()
 
     @field_validator("REWARDKIT_MODEL")
     @classmethod
@@ -469,7 +474,7 @@ class ClaudeModelJobEnvSelectors(BaseModel):
 
     REWARDKIT_JUDGE: Literal["claude-code"]
     REWARDKIT_MODEL: str
-    CLAUDE_CODE_MODEL_EFFORT: str | None = None
+    CLAUDE_CODE_MODEL_EFFORT: str | None = _unset_level()
 
     @field_validator("CLAUDE_CODE_MODEL_EFFORT")
     @classmethod
@@ -507,7 +512,7 @@ class AgyModelJobEnvSelectors(BaseModel):
 
     REWARDKIT_JUDGE: Literal["agy"]
     REWARDKIT_MODEL: str
-    AGY_MODEL_EFFORT: str | None = None
+    AGY_MODEL_EFFORT: str | None = _unset_level()
 
     @model_validator(mode="after")
     def _measured_pairing(self) -> AgyModelJobEnvSelectors:
@@ -536,7 +541,7 @@ class OpenRouterJudgeJobEnvSelectors(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     REWARDKIT_JUDGE: str
-    REWARDKIT_JUDGE_EFFORT: str | None = None
+    REWARDKIT_JUDGE_EFFORT: str | None = _unset_level()
 
     @field_validator("REWARDKIT_JUDGE_EFFORT")
     @classmethod

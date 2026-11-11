@@ -1257,15 +1257,15 @@ def test_secure_gate_sends_the_judges_effort_as_its_own_selector(
 def test_secure_gate_refuses_an_effort_for_a_judge_without_one(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """claude-code takes no effort, so --judge-effort is refused before Harbor."""
+    """A self-hosted judge's endpoint fixes its reasoning (every other judge takes a
+    level since 2026-11-10), so --judge-effort is refused before Harbor."""
     monkeypatch.setattr(_harbor, "require", lambda *_args: "/usr/bin/true")
     with pytest.raises(ValueError, match="takes no --judge-effort"):
         _harbor.secure_gate_run(
             task_dir=tmp_path,
             rung=GateRung.ORACLE,
             jobs_dir=tmp_path,
-            judge="claude-code",
-            model="sonnet",
+            judge="openai/sh-0123abcd-qwen",
             effort="low",
         )
 

@@ -3877,9 +3877,11 @@ async def test_a_legitimate_selector_still_passes_the_value_check(
     assert response.status_code == 202, response.text
     job = await session.get(JobSubmission, UUID(response.json()["job_id"]))
     assert job is not None
+    # A judge naming no level runs at medium (2026-11-10).
     assert {row.name: row.value for row in job.env} == {
         "REWARDKIT_JUDGE": "codex",
         "REWARDKIT_MODEL": "gpt-5.2",
+        "CODEX_MODEL_EFFORT": "medium",
     }
 
 
@@ -3941,6 +3943,23 @@ def test_the_request_schema_accepts_exactly_the_registry_pairs() -> None:
                         }
                     )
                     exercised.add(("CODEX_MODEL_EFFORT", effort))
+            if judge == "claude-code":
+                for effort in JOB_ENV_SELECTOR_VALUES["CLAUDE_CODE_MODEL_EFFORT"]:
+                    assert accepts(
+                        {
+                            "REWARDKIT_JUDGE": "claude-code",
+                            "REWARDKIT_MODEL": sample,
+                            "CLAUDE_CODE_MODEL_EFFORT": effort,
+                        }
+                    )
+                    exercised.add(("CLAUDE_CODE_MODEL_EFFORT", effort))
+                assert not accepts(
+                    {
+                        "REWARDKIT_JUDGE": "claude-code",
+                        "REWARDKIT_MODEL": sample,
+                        "REWARDKIT_JUDGE_EFFORT": "medium",
+                    }
+                )
             if judge == "agy":
                 # `sample` (claude-sonnet-4-6) takes no effort at all; every
                 # tiered slug's suffix pairs only with the effort it names.
@@ -3978,6 +3997,11 @@ def test_the_request_schema_accepts_exactly_the_registry_pairs() -> None:
             judge,
             foreign,
         )
+    # A routed judge names its model in its own route and carries the shared level.
+    routed = "openrouter/anthropic/claude-sonnet-4.6"
+    for effort in JOB_ENV_SELECTOR_VALUES["REWARDKIT_JUDGE_EFFORT"]:
+        assert accepts({"REWARDKIT_JUDGE": routed, "REWARDKIT_JUDGE_EFFORT": effort})
+        exercised.add(("REWARDKIT_JUDGE_EFFORT", effort))
 
     registry = {
         (name, value)
