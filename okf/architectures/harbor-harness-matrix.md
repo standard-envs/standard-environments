@@ -707,3 +707,12 @@ since 2026-10-28) a signed-in run reaches `cli-chat-proxy.grok.com` and
 the runner with "Source builds have no host coverage for grok-build". Launches pin a grok release like codex and claude-code: the picker lists the
 releases xAI's stable pointer has named since 2026-10-19 (harness-release-catalog.md).
 Not covered yet: an `XAI_API_KEY` credential kind, a grok judge, and a mid-run refresh hook.
+
+## The effort control reads the own-key route's listing (2026-11-11)
+
+The selector's launch option controls take the picked model's row from `pickedCatalogModel`
+(`web/src/lib/launch-options.ts`), the same lookup the launch gate uses. The order is the row the
+pick carried, then the own-key route's catalog for the target's credential (that key's live
+listing, merged by `rosterWithListings`), then the gateway page or native catalog, then the
+selector's own `liveModels`. An own-key OpenRouter model the cut-short gateway page lacks now
+shows its tiers when picked from the route dropdown, not only from the search box.

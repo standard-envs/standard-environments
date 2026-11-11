@@ -265,6 +265,68 @@ describe("AgentSelector", () => {
     ]);
   });
 
+  it("offers an own-key route model's tiers when the gateway page does not list it", () => {
+    // claude-code on 2026-11-11: the key's listing held the model; the cut-short page did not.
+    const providerModelId = "openrouter/deepseek/deepseek-v4.1-flash-1017";
+    const listed = {
+      ...model("deepseek/deepseek-v4.1-flash-1017"),
+      providerModelId,
+      harborModelName: providerModelId,
+      efforts: ["high", "low", "none"],
+      defaultEffort: "high",
+    };
+    const claude: AgentRosterEntry = {
+      ...openRouterAgent("claude-code", []),
+      credentialProvider: "anthropic",
+      credentialKinds: ["oauth_subscription"],
+      satisfyingCredentialId: undefined,
+      satisfyingCredentialSource: undefined,
+      launchOptions: [
+        {
+          name: "reasoning_effort",
+          kind: "enum",
+          choices: ["low", "medium", "high", "xhigh", "max"],
+          source: "cli_flag",
+          required: true,
+          gatewayProviders: ["openrouter"],
+        },
+      ],
+      gatewayModels: {
+        state: "gateway_proven",
+        choices: [],
+        freshness: "fresh",
+        models: [model("vendor/gw")],
+        providerTotal: 739,
+        truncated: true,
+      },
+      modelRoutes: [
+        {
+          fundingRoute: "byo_api_key",
+          provider: "openrouter",
+          credentialId: OTHER_CREDENTIAL_ID,
+          gateway: "litellm",
+          catalog: { state: "gateway_proven", choices: [providerModelId], freshness: "fresh", models: [listed] },
+        },
+      ],
+    };
+    renderSelector([claude], [
+      {
+        harness: "claude-code",
+        providerModelId,
+        gateway: "litellm",
+        credentialId: OTHER_CREDENTIAL_ID,
+        credentialSource: "byo_api_key",
+      },
+    ]);
+
+    const select = screen.getByRole("combobox", { name: "claude-code reasoning effort" });
+    expect(within(select).getAllByRole("option").map((option) => option.textContent)).toEqual([
+      "select reasoning effort",
+      "high",
+      "low",
+    ]);
+  });
+
   it("scopes the expired-catalog note to the active route when the same model id is priced under both (ticket 424)", async () => {
     const providerModelId = "cheaperinference/acme/model";
     const upstream = model(providerModelId);

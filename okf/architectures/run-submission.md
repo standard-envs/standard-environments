@@ -797,6 +797,17 @@ The launcher's effort control offers no "model default" and picks no tier for th
 user, since every catalog-bound effort option is `required`; an earlier run's tier-suffixed agy slug
 still admits through its base.
 
+The launcher's effort control and its launch gate read the picked model's row through one lookup
+(`pickedCatalogModel`, 2026-11-11). It takes the row the pick carried, then the own-key route's
+catalog for the target's credential, which holds that key's live listing. Only then does it fall
+back to the gateway page or the native catalog. Before, the gate read only the gateway page, and
+the roster sends that page cut short, so an own-key OpenRouter model past it was offered an effort
+and then refused it ("Launch options apply to the native route only."). With no row in hand on a
+gateway route, the gate accepts an option whose `gatewayProviders` holds the model id's prefix
+and leaves the tier to admission, which reads the provider the same way. It refuses every other gateway
+option by name ("claude-code cannot set reasoning effort on this route."). This holds on every
+lane: the gate runs before the lane is chosen.
+
 Every judge runs at a level (principal, 2026-11-10: "Every judge has a level"). Each judge
 row names the selector carrying it (`ModelProvider.judge_effort_env`): `CODEX_MODEL_EFFORT`,
 `AGY_MODEL_EFFORT` and `CLAUDE_CODE_MODEL_EFFORT` (passed as `claude --effort`) for the CLI
