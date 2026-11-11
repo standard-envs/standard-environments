@@ -746,10 +746,13 @@ class LocalHarborRunner:
             ).stream
             # Pinned Harbor rejects streaming imports before constructing Docker;
             # our adapter restores the canonical request after that factory check.
+            # Harbor 0.25 mounts a trial's logs on the host only when asked; the live
+            # transcript and an interrupted trial's logs are read from that mount.
             environment["kwargs"] = {
                 **(environment.get("kwargs") or {}),
                 "stream": False,
                 "requested_docker_stream": requested_stream,
+                "auto_mounting": True,
             }
         config["environment"] = environment
         if self._n_concurrent_trials is not None:

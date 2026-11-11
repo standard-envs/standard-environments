@@ -3276,6 +3276,7 @@ def test_a_docker_job_with_frozen_images_runs_the_pinned_environment(
         "frozen_images": frozen,
         "stream": False,
         "requested_docker_stream": False,
+        "auto_mounting": True,
     }
 
 
@@ -3301,6 +3302,7 @@ def test_a_docker_job_whose_images_are_all_digests_uses_guarded_environment(
         "frozen_images": alias,
         "stream": False,
         "requested_docker_stream": False,
+        "auto_mounting": True,
     }
 
 
