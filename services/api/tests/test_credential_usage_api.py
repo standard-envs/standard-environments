@@ -1140,3 +1140,59 @@ async def test_settings_offers_admin_keys_only_where_usage_reads_them(
     kinds = {row["provider"]: row["kinds"] for row in options.json()}
     assert "admin_key" in kinds["openai"]
     assert "admin_key" not in kinds["anthropic"]
+
+
+async def test_assignment_takes_the_name_lock_before_the_row(
+    isolated_engine,  # noqa: ANN001
+) -> None:
+    """Assigning takes the secret-registry lock before the key's row, as rename does,
+    so an edit that assigns and renames cannot deadlock against a rename of it."""
+    from uuid import uuid4
+
+    import sqlalchemy as sa
+    from sqlalchemy.exc import DBAPIError
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from ge_api.db.tables import User, UserCredential
+    from ge_api.services.credentials import assign_admin_key, lock_secret_registry
+    from ge_core.models.credential import CredentialKind, CredentialProvider
+    from ge_core.ports.identity import Role
+
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    owner = "dev-assign-order"
+    admin, key = (
+        UserCredential(
+            user_id=owner,
+            provider=CredentialProvider.OPENAI,
+            kind=kind,
+            label=f"{kind.value}_key",
+            secret_ref=f"test:{uuid4().hex}",
+            fingerprint=uuid4().hex,
+            hint="sk-",
+        )
+        for kind in (CredentialKind.ADMIN_KEY, CredentialKind.API_KEY)
+    )
+    async with factory() as seed, seed.begin():
+        seed.add(User(user_id=owner, role=Role.CONTRIBUTOR))
+        await seed.flush()
+        seed.add_all([admin, key])
+
+    async with factory() as holder, holder.begin():
+        await lock_secret_registry(holder)
+        async with factory() as editor:
+            await editor.execute(sa.text("SET LOCAL lock_timeout = '1s'"))
+            with pytest.raises(DBAPIError, match="lock timeout"):
+                await assign_admin_key(
+                    editor,
+                    credential_id=key.credential_id,
+                    user_id=owner,
+                    admin_credential_id=admin.credential_id,
+                )
+            # The timed-out assignment never reached the key's row.
+            async with factory() as probe, probe.begin():
+                await probe.execute(sa.text("SET LOCAL lock_timeout = '1s'"))
+                await probe.execute(
+                    sa.select(UserCredential.credential_id)
+                    .where(UserCredential.credential_id == key.credential_id)
+                    .with_for_update()
+                )

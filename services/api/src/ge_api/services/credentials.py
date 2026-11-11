@@ -1707,6 +1707,8 @@ async def assign_admin_key(
     admin_credential_id: UUID | None,
 ) -> UserCredential:
     """Point an API key at the admin key it reads spend through, or at none."""
+    # Lock the registry, then the row, as rename does, so no renaming edit deadlocks.
+    await lock_secret_registry(session)
     credential = await _read_credential_for_update(
         session, credential_id=credential_id, user_id=user_id
     )

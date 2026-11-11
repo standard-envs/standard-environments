@@ -2273,6 +2273,8 @@ export interface Vault {
    *  relay outage cannot read as "your credentials failed to load". */
   endpointsLoading: boolean;
   endpointsError: Error | null;
+  /** The last stored Check usage answers failed to load; the credentials still show. */
+  credentialUsageError: Error | null;
   resources: ResourceEnvelope;
   actions: ActionEnvelope;
 }
@@ -2373,12 +2375,11 @@ export function useVault(
         await api.updateCredential(credentialId, patch);
         await invalidatePrivateMetadata();
       },
-      // The answers replace the stored ones. The list refreshes so a rotated
-      // sign-in's health matches the token the click just stored.
+      // Re-read the list and the stored answers: the server drops an answer whose secret
+      // changed mid-check, and a rotated sign-in's health follows its new token.
       "credentials.checkUsage": async () => {
         const reported = await api.checkCredentialUsage();
-        queryClient.setQueryData(usageKey, reported);
-        await queryClient.invalidateQueries({ queryKey: credentialKey, exact: true });
+        await queryClient.invalidateQueries({ queryKey: credentialKey });
         return reported;
       },
       // The upstream key in a draft is write-only, so no useMutation here
@@ -2460,7 +2461,7 @@ export function useVault(
         return progress;
       },
     }),
-    [credentialKey, invalidatePrivateMetadata, queryClient, usageKey],
+    [credentialKey, invalidatePrivateMetadata, queryClient],
   );
 
   const resources: ResourceEnvelope = useMemo(
@@ -2486,6 +2487,7 @@ export function useVault(
     error: (credentials.error as Error | null) ?? null,
     endpointsLoading: endpoints.isPending && endpoints.fetchStatus !== "idle",
     endpointsError: (endpoints.error as Error | null) ?? null,
+    credentialUsageError: (credentialUsage.error as Error | null) ?? null,
     resources,
     actions,
   };

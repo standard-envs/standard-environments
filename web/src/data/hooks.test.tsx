@@ -1267,6 +1267,48 @@ describe("useVault", () => {
     await waitFor(() => expect(loads.mock.calls.length).toBeGreaterThan(before));
   });
 
+  it("shows the server's stored answers after a check, not the check's own reply", async () => {
+    vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
+    // A secret replaced while the check ran: the server hides the old key's answer.
+    const stored = vi.spyOn(api, "fetchStoredCredentialUsage").mockResolvedValue([]);
+    vi.spyOn(api, "checkCredentialUsage").mockResolvedValue([
+      {
+        credentialId: "d13b3791-bba3-4ba8-a328-ad21f0696510",
+        status: "ok" as const,
+        detail: "",
+        windows: [],
+        checkedAt: "2026-11-11T19:00:00Z",
+      },
+    ]);
+    const { Wrapper } = wrapper({ gcTime: Infinity });
+    const mounted = renderHook(
+      () => useVault("dev-contributor", { credentialUsage: true }),
+      { wrapper: Wrapper },
+    );
+    await waitFor(() => expect(stored).toHaveBeenCalledTimes(1));
+
+    await act(async () => {
+      await mounted.result.current.actions["credentials.checkUsage"]?.();
+    });
+
+    expect(stored).toHaveBeenCalledTimes(2);
+    expect(mounted.result.current.resources.credentialUsage).toEqual([]);
+  });
+
+  it("reports a failed stored-usage read apart from the credential list", async () => {
+    vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
+    vi.spyOn(api, "fetchStoredCredentialUsage").mockRejectedValue(new Error("503"));
+    const { Wrapper } = wrapper({ gcTime: Infinity });
+    const mounted = renderHook(
+      () => useVault("dev-contributor", { credentialUsage: true }),
+      { wrapper: Wrapper },
+    );
+
+    await waitFor(() => expect(mounted.result.current.credentialUsageError?.message).toBe("503"));
+    expect(mounted.result.current.error).toBeNull();
+    expect(mounted.result.current.resources.credentials).toEqual([]);
+  });
+
   it("never places registration secret variables in the TanStack mutation cache", async () => {
     vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
     vi.spyOn(api, "addCredential").mockResolvedValue({

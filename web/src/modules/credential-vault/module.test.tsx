@@ -91,7 +91,7 @@ const OPTIONS: readonly CredentialOption[] = [
   { provider: "openrouter", label: "OpenRouter", kinds: ["api_key"], delivery: "direct" },
 ];
 
-/** Holds stored usage as `useVault` does: a check's answer replaces it. */
+/** Stands in for `useVault`: after a check, the stored usage becomes the check's reply. */
 function VaultHarness({
   credentials,
   credentialOptions,

@@ -14,6 +14,7 @@ export function CredentialsSettingsSection() {
     error,
     endpointsLoading,
     endpointsError,
+    credentialUsageError,
   } = useVault(identity.userId, {
     credentialOptions: true,
     credentialUsage: true,
@@ -38,22 +39,30 @@ export function CredentialsSettingsSection() {
           loading credentials…
         </p>
       ) : (
-        <div className="surface-card overflow-hidden">
-          <ModuleHost
-            layout={settingsLayout}
-            slot="main"
-            resources={resources}
-            actions={actions}
-            capabilities={capabilities}
-            missingResourceFallback={(missing) =>
-              missing.includes("endpoints") && endpointsError ? (
-                <p className="m-3 rounded-[var(--radius)] border border-err bg-err-dim p-3 font-mono text-[12px] text-err">
-                  Failed to load self-hosted servers: {endpointsError.message}
-                </p>
-              ) : undefined
-            }
-          />
-        </div>
+        <>
+          {credentialUsageError ? (
+            <p className="mb-3 rounded-[var(--radius)] border border-err bg-err-dim p-3 font-mono text-[12px] text-err">
+              Saved usage answers failed to load ({credentialUsageError.message});
+              Check usage reads them again.
+            </p>
+          ) : null}
+          <div className="surface-card overflow-hidden">
+            <ModuleHost
+              layout={settingsLayout}
+              slot="main"
+              resources={resources}
+              actions={actions}
+              capabilities={capabilities}
+              missingResourceFallback={(missing) =>
+                missing.includes("endpoints") && endpointsError ? (
+                  <p className="m-3 rounded-[var(--radius)] border border-err bg-err-dim p-3 font-mono text-[12px] text-err">
+                    Failed to load self-hosted servers: {endpointsError.message}
+                  </p>
+                ) : undefined
+              }
+            />
+          </div>
+        </>
       )}
     </div>
   );
