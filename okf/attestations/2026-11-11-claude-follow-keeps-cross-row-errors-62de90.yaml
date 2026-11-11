@@ -1,13 +1,7 @@
 - note: "okf/architectures/analyze-board.md"
   by: "claude/follow-keeps-cross-row-errors"
-  at: "2026-11-11T02:39:14Z"
+  at: "2026-11-11T02:55:25Z"
   kind: reread
   status: pass
-  method: "Read the stored-rows paragraph and the follow paragraph against analyze_stats._selection, _unrebuilt, _document, _failed_attempts and analyze_cells._store_config; the rest of the note was not re-read."
-  details: "A follow adds the coverage of rows it did not rebuild; analyze_board_configs.sampled (2026-11-10)."
-- note: "okf/architectures/campaigns.md"
-  by: "claude/follow-keeps-cross-row-errors"
-  at: "2026-11-11T02:39:15Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: Named by the impact check through analyze-board.md; searched its body for follow, errored attempt, analyze_board_configs and sampled; body not read."
+  method: "Read the stored-rows paragraph and the follow paragraph against analyze_stats._selection, _unrebuilt, _document, _failed_attempts, _store_followed's rebuild mark and analyze_cells._store_config; the rest of the note was not re-read."
+  details: "A follow adds the coverage of rows it did not rebuild and marks the board when coverage is missing or moved (2026-11-10)."

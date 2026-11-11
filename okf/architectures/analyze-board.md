@@ -839,8 +839,10 @@ group with no sample yet is therefore stored by the rebuild its save starts, not
 A row's errored attempts count on the task versions and runs any row of the board sampled, so the
 narrowed build adds what the rows it did not rebuild cover, read from their stored `sampled`
 (`_unrebuilt`); without it a follow dropped every error that counted through another row's sample
-until the next rebuild. A row stored before 2026-11-10 has no `sampled` and adds nothing until a
-rebuild writes it. The rows may
+until the next rebuild. The other direction needs the full build: when a stored row has no
+`sampled` yet (stored before 2026-11-10), or the followed row's own coverage moved (its first
+complete round in a new run, or a new task version), rows the follow did not rebuild may gain or
+lose errors, so the follow marks the board (`data`) and asks for its rebuild. The rows may
 lag the scores, and a lost signal or failed pass is healed by the board's next rebuild; a
 new configuration is found by the same narrowed build, so nothing marks the board for it.
 

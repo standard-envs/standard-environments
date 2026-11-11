@@ -269,9 +269,8 @@ def _selection(
     windows: Mapping[UUID, tuple[int, int]] | None = None,
     carried: Sequence[Mapping[str, Any]] = (),
 ) -> dict[str, Any]:
-    """The configurations and trials leaderboard rows count, under short keys: a
-    complete row's included attempts, and every attempt of an incomplete one. *carried*
-    is what the rows a follow did not rebuild cover, as each stored it."""
+    """The trials leaderboard rows count, under short keys: a complete row's included
+    attempts and every attempt of an incomplete one; *carried* is `_unrebuilt`'s."""
     configs, trials, trial_runs, complete, meta = [], [], [], [], []
     row_ids: dict[str, str] = {}
     runs: set[UUID] = set()
@@ -598,10 +597,8 @@ async def _document(
     windows: Mapping[UUID, tuple[int, int]] | None = None,
     board: UUID | None = None,
 ) -> tuple[list[UUID], list[UUID], dict[str, Any], BoardInputs]:
-    """One board's counted trials and runs, and its document from the stored rows its
-    leaderboard rows count and their configurations' errored attempts, with the stored
-    inputs that choice makes. A follow stops there: inputs only, no document; *board*
-    is the stored board it reads the rows it did not rebuild from."""
+    """One board's counted trials and runs, its document and the stored inputs that
+    choice makes; a follow returns inputs only, reading unrebuilt rows from *board*."""
     carried = await _unrebuilt(session, board, (*items, *incomplete))
     chosen = _selection(items, incomplete, windows, carried)
     samples = len(chosen["trials"])
@@ -2045,14 +2042,20 @@ async def _store_followed(
             if not await _as_read(session, table, board, seen):
                 continue
             # Read under the board's lock, before the prune drops any of them.
-            stored = {
-                key: set(digests)
-                for key, digests in await session.execute(
+            rows = (
+                await session.execute(
                     sa.select(
-                        AnalyzeBoardConfig.config_key, AnalyzeBoardConfig.digests
+                        AnalyzeBoardConfig.config_key,
+                        AnalyzeBoardConfig.digests,
+                        AnalyzeBoardConfig.sampled,
                     ).where(AnalyzeBoardConfig.board_id == board)
                 )
-            }
+            ).all()
+            stored = {key: set(digests) for key, digests, _ in rows}
+            covered = {key: sampled for key, _, sampled in rows}
+            # Other rows' errors count on what a row covers and a follow rebuilds none
+            # of them: a row with no coverage stored, or one that moved, needs a build.
+            stale = any(sampled is None for sampled in covered.values())
             await prune_inputs(
                 session,
                 board,
@@ -2065,6 +2068,7 @@ async def _store_followed(
             # group) was not rebuilt; storing it would delete its trials and cells.
             if not follow.held & {*config.digests, *stored.get(config.key, ())}:
                 continue
+            stale = stale or config.sampled != covered.get(config.key)
             one = BoardInputs(
                 [config], [m for m in inputs.members if m[0] == config.key]
             )
@@ -2080,6 +2084,11 @@ async def _store_followed(
                     follow=follow,
                     prune=False,
                 )
+        if stale:
+            async with sessions() as session, session.begin():
+                await mark_boards(session, [board], DATA)
+            async with sessions() as session:
+                await start_marked(session, [board])
 
 
 async def _as_read(session: AsyncSession, table: Any, board: UUID, seen: Any) -> bool:

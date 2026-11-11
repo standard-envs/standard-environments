@@ -13,6 +13,7 @@ from test_dataset_reads_api import _digest, _run, _score
 from test_leaderboard_model_lifetime import _setup
 
 from ge_api.db.tables import (
+    AnalyzeBoardConfig,
     AnalyzeBoardTrial,
     AnalyzeDatasetModelStats,
     AnalyzeGroupStats,
@@ -230,8 +231,9 @@ async def _attempts(session, board):
     }
 
 
-async def _follow_one_more(session, benchmark, run, task, model):
-    """Score one more attempt of *model* on *task* and follow it, with no rebuild."""
+async def _follow_one_more(session, benchmark, run, task, model, board=None):
+    """Score one more attempt of *model* on *task* and follow it, with no rebuild;
+    returns whether the follow itself marked *board* again."""
     _, trial = await _trial(
         session,
         run,
@@ -244,12 +246,14 @@ async def _follow_one_more(session, benchmark, run, task, model):
     outcome = await session.scalar(
         sa.select(TrialOutcome).where(TrialOutcome.trial_id == trial.trial_id)
     )
+    marks = await analyze_parts.marks_of(session, [board] if board else [])
     await follow_owner(
         worker_sessions(session),
         "benchmark",
         benchmark.benchmark_id,
         [(outcome.task_org, outcome.task_name, [outcome.evaluation_config_digest])],
     )
+    return await analyze_parts.marks_of(session, [board] if board else []) != marks
 
 
 async def test_a_follow_keeps_an_error_on_a_version_another_group_sampled(
@@ -293,8 +297,41 @@ async def test_a_follow_keeps_an_error_in_a_run_another_row_sampled(session, use
     )
     before = await _attempts(session, board)
     assert agent.trial_id in {trial for _, trial in before}
-    await _follow_one_more(session, benchmark, run, tasks[1], "model-a")
+    # Nothing moved what a row covers, so the follow sends the board to no rebuild.
+    assert not await _follow_one_more(
+        session, benchmark, run, tasks[1], "model-a", board
+    )
     assert await _attempts(session, board) == before
+
+
+@pytest.mark.parametrize("case", ["no coverage stored", "coverage moved"])
+async def test_a_follow_sends_the_board_to_a_rebuild_when_coverage_is_unknown_or_moved(
+    session, users, case
+):
+    """Unrebuilt rows' errors depend on what every row covers: a row stored before
+    coverage was kept, or a followed row that sampled a new run, needs a full build."""
+    benchmark, tasks, run = await _scored(session)
+    await drain_score_queue(session)
+    board = await session.scalar(
+        sa.select(AnalyzeGroupStats.board_id).where(
+            AnalyzeGroupStats.benchmark_id == benchmark.benchmark_id
+        )
+    )
+    if case == "no coverage stored":
+        await session.execute(
+            sa.update(AnalyzeBoardConfig)
+            .where(AnalyzeBoardConfig.board_id == board)
+            .values(sampled=None)
+        )
+    else:
+        # The follow's trial completes model-a's round in a second launch, so that run
+        # joins what its row covers.
+        run = await _launch(session, benchmark, tasks, tasks)
+        for task in (tasks[0], tasks[2]):
+            await _trial(
+                session, run, task, model="model-a", reward=0.5, finished_at=FINISHED
+            )
+    assert await _follow_one_more(session, benchmark, run, tasks[1], "model-a", board)
 
 
 async def test_a_dataset_groups_errors_stay_inside_its_version_window(session, users):
