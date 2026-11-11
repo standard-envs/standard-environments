@@ -1737,6 +1737,7 @@ def test_a_grok_run_recorded_before_harbor_0_25_still_matches_its_channel() -> N
     was stored; a run holding it resolves, and one naming another endpoint does not."""
 
     def stored(endpoint: str):
+        """A self-hosted Grok run whose `grok_config` entry names this endpoint."""
         entry = {
             "base_url": endpoint,
             "api_backend": "chat_completions",
@@ -1769,6 +1770,7 @@ def test_a_run_named_before_harbor_0_25_keeps_its_model_identity(
     identity = evaluation_config_module._model_identity
 
     def named(requested: str, observed: str):
+        """A routed run's identity: stored under one name, reported as another."""
         agent = {"model_name": requested, "kwargs": kwargs}
         info = {"name": observed, "provider": "openai"}
         return identity(harness, {"agent": agent}, info, None, None, True)
