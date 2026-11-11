@@ -1,0 +1,112 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/provider-errors-retry"
+  at: "2026-11-11T03:41:15Z"
+  kind: reread
+  status: pass
+  method: "Read the Retry-policy registry section against retry_policy.py RETRY_POLICY_REGISTRY; searched the rest of the note for gateway_transport, transient_provider_5xx and registry and found no other row list. The rest of the note was not re-read."
+  details: "Retry-policy registry section gains the provider_unavailable row (agent stage, TRANSIENT_PROVIDER_5XX, automatic) and why rate limits stay out."
+- note: "okf/architectures/source-build-network.md"
+  by: "claude/provider-errors-retry"
+  at: "2026-11-11T03:41:16Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for retry, registry, gateway_transport and transient_provider_5xx; the only hit is an old attestation line in temporal-orchestration.md. Bodies not otherwise re-read."
+  details: "Attestation only: retry_policy.py gains one registry row (provider_unavailable); no claim here names registry rows."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/provider-errors-retry"
+  at: "2026-11-11T03:41:16Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for retry, registry, gateway_transport and transient_provider_5xx; the only hit is an old attestation line in temporal-orchestration.md. Bodies not otherwise re-read."
+  details: "Attestation only: retry_policy.py gains one registry row (provider_unavailable); no claim here names registry rows."
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "claude/provider-errors-retry"
+  at: "2026-11-11T03:41:17Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: git diff origin/main -- uv.lock: every changed line names harbor-patches. Searched each note for harbor, rewardkit and pin; none records the pinned revision. Bodies not otherwise re-read."
+  details: "Attestation only (Harbor pin 72b84efc, 2026-11-10): uv.lock moves only the harbor and harbor-rewardkit git revisions."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "claude/provider-errors-retry"
+  at: "2026-11-11T03:41:17Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: git diff origin/main -- uv.lock: every changed line names harbor-patches. Searched each note for harbor, rewardkit and pin; none records the pinned revision. Bodies not otherwise re-read."
+  details: "Attestation only (Harbor pin 72b84efc, 2026-11-10): uv.lock moves only the harbor and harbor-rewardkit git revisions."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "claude/provider-errors-retry"
+  at: "2026-11-11T03:41:17Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: git diff origin/main -- uv.lock: every changed line names harbor-patches. Searched each note for harbor, rewardkit and pin; none records the pinned revision. Bodies not otherwise re-read."
+  details: "Attestation only (Harbor pin 72b84efc, 2026-11-10): uv.lock moves only the harbor and harbor-rewardkit git revisions."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/provider-errors-retry"
+  at: "2026-11-11T03:41:17Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: git diff origin/main -- uv.lock: every changed line names harbor-patches. Searched each note for harbor, rewardkit and pin; none records the pinned revision. Bodies not otherwise re-read."
+  details: "Attestation only (Harbor pin 72b84efc, 2026-11-10): uv.lock moves only the harbor and harbor-rewardkit git revisions."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "claude/provider-errors-retry"
+  at: "2026-11-11T03:41:17Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: git diff origin/main -- uv.lock: every changed line names harbor-patches. Searched each note for harbor, rewardkit and pin; none records the pinned revision. Bodies not otherwise re-read."
+  details: "Attestation only (Harbor pin 72b84efc, 2026-11-10): uv.lock moves only the harbor and harbor-rewardkit git revisions."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/provider-errors-retry"
+  at: "2026-11-11T05:01:03Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Retry-policy registry section and its new kept-trial bullet against retry_policy.py (RetryPolicyRow.after_trial, the provider_unavailable row) and run_group_retries.py schedule_automatic_run_group_retries (_AFTER_TRIAL_FAILURES, the one-slot count, the refusal text). Searched the note for 'retained trial' and 'no retained trials'; no other passage states the guard. The rest of the note was not re-read."
+  details: "The automatic scheduler still refuses a source job that kept a trial, except a one-slot job whose registry row sets after_trial; only provider_unavailable does (principal, 2026-11-11)."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/provider-errors-retry"
+  at: "2026-11-11T05:01:04Z"
+  kind: reread
+  status: pass
+  method: "Re-read the failed-attempt (agent) row against attempt_outcome.py TRANSIENT_AGENT_EXCEPTIONS and retry_policy.py's provider_unavailable row. The rest of the note was not re-read."
+  details: "The agent row says a provider_unavailable one-slot run that kept its failed trial is still retried automatically (after_trial)."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/provider-errors-retry"
+  at: "2026-11-11T06:12:24Z"
+  kind: reread
+  status: pass
+  method: "Re-read the failed attempt (step) row against attempt_outcome.py classify_step_failures and retry_policy.py retries_automatically / ATTEMPT_PHASE_STAGE; checked service.py now imports the map. The rest of the note was not re-read."
+  details: "A multi-step attempt takes an automatic reason only when every failed step in its phase has one; the phase-to-stage map moved from the worker to retry_policy.py."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/provider-errors-retry"
+  at: "2026-11-11T06:13:27Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for retry, step, provider_unavailable, automatic, classify and failed attempt; its only link to run-outcome-classification.md is the reward contract (line 30, reward as a 0-1 mean), which this PR does not change. Body not otherwise re-read."
+  details: "Attestation only: run-outcome-classification.md's failed-attempt rows changed (provider_unavailable, multi-step automatic reasons); the reward contract this note cites is unchanged."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/provider-errors-retry"
+  at: "2026-11-11T06:36:48Z"
+  kind: reread
+  status: pass
+  method: "Re-read the failed attempt (step) row against classify_step_failures after the cross-phase change (manual list over every failed step, agent_environment_error fallback). The rest of the note was not re-read."
+  details: "The automatic-reason rule for multi-step attempts now spans both phases; a grader step without an automatic reason keeps the agent's reason at agent_environment_error."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/provider-errors-retry"
+  at: "2026-11-11T06:36:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: re-searched for retry, step, automatic and classify; its only link is the reward contract, unchanged."
+  details: "Attestation only: the failed-attempt (step) row changed again; the reward contract this note cites did not."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/provider-errors-retry"
+  at: "2026-11-11T06:45:47Z"
+  kind: reread
+  status: pass
+  method: "Read results.py's attempt_failure chain (classify_step_failures on the scrubbed trial for every lane, agent_record only on Batch) and corrected both notes' Docker scope. Only the Docker sentences were re-read."
+  details: "A single-step Docker run cannot reach provider_unavailable; a multi-step Docker run can, through its classified steps."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/provider-errors-retry"
+  at: "2026-11-11T06:45:47Z"
+  kind: reread
+  status: pass
+  method: "Read results.py's attempt_failure chain (classify_step_failures on the scrubbed trial for every lane, agent_record only on Batch) and corrected both notes' Docker scope. Only the Docker sentences were re-read."
+  details: "A single-step Docker run cannot reach provider_unavailable; a multi-step Docker run can, through its classified steps."

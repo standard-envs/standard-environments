@@ -67,6 +67,9 @@ const FAILURE_REASON_LABEL: Readonly<Record<string, string>> = {
   grader_exception: "The grader raised an error; its text is shown above.",
   grader_transport: "The grader could not complete because its connection failed.",
   prelaunch_cleanup: "Prior run cleanup could not be completed.",
+  provider_unavailable:
+    "The model provider failed or dropped the connection during the run.",
+  rate_limit: "The model provider rate-limited the run.",
   run_result_missing: "The run ended without a readable result.",
   runner_transport: "The run could not be started or monitored reliably.",
   task_secret_missing:

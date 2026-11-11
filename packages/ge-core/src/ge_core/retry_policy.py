@@ -302,6 +302,9 @@ class RetryPolicyRow:
     kind: SystemErrorKind
     stages: frozenset[str]
     automatic: bool
+    #: The automatic retry may still replace a one-slot run that kept its failed
+    #: trial: for a failure that clears by itself, not one a rerun would repeat.
+    after_trial: bool = False
 
 
 #: 182 scope item 1 -- the single retry-policy registry API and worker both
@@ -313,6 +316,13 @@ RETRY_POLICY_REGISTRY: dict[str, RetryPolicyRow] = {
     ),
     "gateway_transport": RetryPolicyRow(
         SystemErrorKind.TRANSIENT_PROVIDER_5XX, frozenset({"agent"}), automatic=True
+    ),
+    # A provider 5xx or dropped stream that ended the agent's run.
+    "provider_unavailable": RetryPolicyRow(
+        SystemErrorKind.TRANSIENT_PROVIDER_5XX,
+        frozenset({"agent"}),
+        automatic=True,
+        after_trial=True,
     ),
     "runner_transport": RetryPolicyRow(
         SystemErrorKind.SANDBOX_STARTUP_LOSS, frozenset({"agent"}), automatic=True
@@ -388,6 +398,16 @@ def retry_policy_row(
     if row is None or (failure_stage or "") not in row.stages:
         return None
     return row
+
+
+#: Attempt phases (166) in the job's failure-stage vocabulary.
+ATTEMPT_PHASE_STAGE = {"agent": "agent", "verifier": "grader"}
+
+
+def retries_automatically(code: str, phase: str) -> bool:
+    """Whether a failed attempt's code, in its phase, has an automatic registry row."""
+    row = retry_policy_row(code, ATTEMPT_PHASE_STAGE.get(phase, phase))
+    return row is not None and row.automatic
 
 
 def retryable_per_policy(

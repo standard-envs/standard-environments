@@ -291,6 +291,18 @@ check reads them. `test_the_level_selectors_are_the_pinned_rewardkits_own` in
 `JUDGE_EFFORT_ENV` and rows, so it fails at `3e692109` and whenever GE's selectors and the
 pinned rows disagree.
 
+## 2026-11-10 pin move for provider outages
+
+The pin moved from `c0d4f902` (above) to `72b84efc`, the head of `patched/v0.24.0` after
+harbor-patches PR 85 merged. Its tree is `c0d4f902`'s plus one patch. `provider-5xx-transient` adds two rows to `BaseInstalledAgent.ERROR_PATTERNS` for a
+status a CLI prints after "API Error". `500` maps to `ApiInternalServerError`, and `502`-`504` and
+`520`-`529` map to `ApiOverloadedError`. `501`, `505`-`511` and every 4xx stay `UnknownApiError`.
+Before this, xAI's HTTP 525 ended four Grok runs on 2026-11-09 as `UnknownApiError`, and no retry
+fired. GE maps the transient types to `provider_unavailable`
+([run outcome classification](run-outcome-classification.md)).
+`test_the_pin_reads_a_provider_outage_as_transient` in `packages/ge-core/tests/test_harbor_pin.py`
+fails if a later replay loses the rows.
+
 ## 2026-11-09 pin move for offline verifiers
 
 The pin moved from `60847aaa` to `a60b4927`, the head of `patched/v0.24.0` after harbor-patches PR

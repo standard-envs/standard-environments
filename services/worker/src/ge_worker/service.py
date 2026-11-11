@@ -281,6 +281,7 @@ from ge_core.ports.runner import (
 from ge_core.ports.secrets import EnumerableSecretStore, SecretNotFound
 from ge_core.ports.storage import ObjectStorage
 from ge_core.retry_policy import (
+    ATTEMPT_PHASE_STAGE,
     agent_failure_is_retryable,
     grading_failure_is_retryable,
     retryable_per_policy,
@@ -461,10 +462,6 @@ def _terminal_handle_from_row(job: JobSubmission, handle: RunHandle) -> RunHandl
             "retained_output_ref": job.retained_output_ref,
         }
     )
-
-
-#: Attempt phases (166) in the job's failure-stage vocabulary.
-_ATTEMPT_PHASE_STAGE = {"agent": "agent", "verifier": "grader"}
 
 
 def _trial_agent_execution_failed(trial: Trial) -> bool:
@@ -4481,7 +4478,7 @@ class JobService:
             update={
                 "status": RunStatus.FAILED,
                 "error": first.get("message") or first.get("code"),
-                "failure_stage": _ATTEMPT_PHASE_STAGE.get(
+                "failure_stage": ATTEMPT_PHASE_STAGE.get(
                     str(first.get("phase")), "agent"
                 ),
                 "failure_reason": str(first.get("code") or "attempt_failed"),
