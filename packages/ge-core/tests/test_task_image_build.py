@@ -1020,3 +1020,32 @@ async def test_overlay_gives_a_build_and_image_service_the_built_image_and_never
     assert app["image"] == "built/app:1"
     assert app["pull_policy"] == "never"
     assert "build" not in app
+
+
+@pytest.mark.asyncio
+async def test_failed_buildx_error_names_the_output_tail(tmp_path, monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+
+    builder = TaskImageBuilder(
+        inspect_image_sources(source_task(tmp_path / "task")),
+        "environment",
+        tmp_path / "events.jsonl",
+    )
+    output = "step 1 ok\n" + "filler line\n" * 500 + "ERROR: failed to solve: boom\n"
+
+    async def subprocess(*args, **kwargs):
+        stream = asyncio.StreamReader()
+        stream.feed_data(output.encode())
+        stream.feed_eof()
+
+        async def wait():
+            return 1
+
+        return SimpleNamespace(stdout=stream, wait=wait, returncode=1, pid=0)
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", subprocess)
+    with pytest.raises(TaskImageBuildError) as raised:
+        await builder.command("buildx", "build", "--progress", "plain")
+    assert "ERROR: failed to solve: boom" in str(raised.value)
+    assert len(str(raised.value)) < 4000

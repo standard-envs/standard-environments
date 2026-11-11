@@ -230,12 +230,14 @@ class TaskImageBuilder:
             raise
         finally:
             self.record(command=args[:3], output=output.decode(errors="replace"))
+        text = output.decode(errors="replace")
         if process.returncode:
+            tail = scrub(text)[-2000:]
             raise TaskImageBuildError(
                 f"{self.role}: docker {args[0]} failed (exit {process.returncode}); "
-                f"see {self.evidence.name}"
+                f"see {self.evidence.name}\n{tail}"
             )
-        return output.decode(errors="replace")
+        return text
 
     async def build(self, timeout: float) -> dict[str, str]:
         setup_complete = False
