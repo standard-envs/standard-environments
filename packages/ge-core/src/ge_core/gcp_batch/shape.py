@@ -12,6 +12,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from ge_core.harbor.image_sources import POLICY
+
 #: Longest a Batch task RUNs (cloud.google.com/batch/quotas, read 2026-10-29): 14 days,
 #: 7 for FLEX_START and for A3 with NO_RESERVATION.
 BATCH_MAX_RUN_SECONDS = 14 * 24 * 3600
@@ -134,13 +136,6 @@ def declared_task(task_toml: bytes | str | Mapping[str, Any]) -> DeclaredTask:
         verifier_sec = sum(
             number(table("verifier", root=st).get("timeout_sec"), 600.0) for st in steps
         )
-    verifier_build = sum(
-        number(e.get("build_timeout_sec"), 600.0) for e in step_envs
-    ) or (
-        number(verifier_envs[0].get("build_timeout_sec"), 600.0)
-        if verifier_envs[0]
-        else 0.0
-    )
 
     def size(e: Mapping[str, Any], key: str) -> int:
         """The *key* (`cpus`, `memory_mb`) environment *e* declares, else 0."""
@@ -181,15 +176,16 @@ def declared_task(task_toml: bytes | str | Mapping[str, Any]) -> DeclaredTask:
         return env if (found := separate(step)) is None else found
 
     builds_verifier = any(builds(st) for st in steps) if steps else builds(None)
-    if table("metadata", "ge").get("image_policy") == "on_demand":
-        # each separate pass builds from source under its own clock (the task's when it
-        # has no table) plus the task's, rebuilt first (`source_build_clock`), in turn
-        task_clock = number(env.get("build_timeout_sec"), 600.0)
-        sources = [e for st in steps or [None] if (e := separate(st)) is not None]
-        verifier_build = (
-            sum(number(e.get("build_timeout_sec"), 600.0) + task_clock for e in sources)
-            or verifier_build
-        )
+    on_demand = table("metadata", "ge").get("image_policy") == POLICY
+    # passes build in turn, each under its own clock (the task's when it has no table);
+    # on demand each may rebuild the task image first (`source_build_clock`)
+    rebuild = number(env.get("build_timeout_sec"), 600.0) if on_demand else 0.0
+    verifier_build = 0.0
+    each: list[Mapping[str, Any] | None] = [*steps] if steps else [None]
+    for st in each:
+        found = separate(st)
+        if found is not None and (builds(st) or (on_demand and found is env)):
+            verifier_build += number(found.get("build_timeout_sec"), 600.0) + rebuild
     passes = [graded_in(st) for st in steps] if steps else [graded_in(None)]
     # Harbor leaves an undeclared size unlimited, so a pass missing CPUs or memory
     # leaves the grader undeclared and its VM at the configured type.

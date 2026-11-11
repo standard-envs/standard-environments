@@ -408,6 +408,8 @@ async def test_a_regrade_only_submit_sizes_its_grader_like_a_fresh_run(
 
 #: ra-be80aadf (run-analysis evals): three helper steps and a master, each 6 h.
 RUN_ANALYSIS = b"""
+[metadata.ge]
+image_policy = "on_demand"
 [agent]
 timeout_sec = 21600.0
 [verifier]
@@ -450,18 +452,19 @@ def test_a_multi_step_task_counts_every_step_in_turn():
     assert task.verifier_sec == 3 * 600 + 3600
     assert run_seconds("agent", task, floor=FOUR_HOURS) > 4 * 21600
     assert (task.cpus, task.memory_mib, task.build_sec) == (4, 8192, 1200)
-    # prebuilt: the step verifier's own 1,200 s, no task image rebuilt
-    assert task.verifier_build_sec == 1200
+    # on demand (as the eval task is): the step verifier's 1,200 s plus the task image
+    assert task.verifier_build_sec == 1200 + 1200
 
 
 def test_graded_in_place_a_phase_counts_both_environment_builds():
-    """ra-be80aadf builds its 1,200 s task and 1,200 s step-verifier images in turn."""
+    """ra-be80aadf builds its 1,200 s task image, then its step verifier (1,200 s,
+    plus the task image again when its recipe builds FROM it)."""
     from ge_core.gcp_batch.shape import PHASE_OVERHEAD_SECONDS, phase_seconds
 
     task = declared_task(RUN_ANALYSIS)
     body = task.agent_sec + task.verifier_sec
     assert phase_seconds("agent", task, graded_in_place=True) == (
-        2400 + body + PHASE_OVERHEAD_SECONDS
+        1200 + 2400 + body + PHASE_OVERHEAD_SECONDS
     )
     assert (
         phase_seconds("agent", task) == 1200 + task.agent_sec + PHASE_OVERHEAD_SECONDS
@@ -1298,3 +1301,21 @@ def test_a_prebuilt_task_image_adds_no_rebuild_to_the_verifier():
         b"[verifier.environment]\nbuild_timeout_sec = 600.0\n"
     )
     assert task.verifier_build_sec == 600
+
+
+def test_only_separate_passes_that_build_count_on_demand():
+    """A verifier table naming its own image is pulled, and shared passes never
+    build, however their step tables read."""
+    pulled = declared_task(
+        ON_DEMAND + b"[environment]\nbuild_timeout_sec = 3600.0\n"
+        b'[verifier]\nenvironment_mode = "separate"\n'
+        b'[verifier.environment]\ndocker_image = "grader:1"\n'
+        b"build_timeout_sec = 900.0\n"
+    )
+    shared = declared_task(
+        ON_DEMAND + b"[environment]\nbuild_timeout_sec = 3600.0\n"
+        b'[verifier]\nenvironment_mode = "shared"\n'
+        b'[[steps]]\nname = "one"\n[steps.verifier]\nenvironment_mode = "shared"\n'
+        b"[steps.verifier.environment]\nbuild_timeout_sec = 600.0\n"
+    )
+    assert pulled.verifier_build_sec == 0 and shared.verifier_build_sec == 0
