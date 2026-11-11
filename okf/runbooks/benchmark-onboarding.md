@@ -121,6 +121,11 @@ from 64 lagged `npm install` (2026-10-30: 78,710 drops as `OUT_OF_RESOURCES` on 
 2,043 ports, which failed its builds with `ECONNRESET`). A plan that turns
 `enable_dynamic_port_allocation` off on `google_compute_router_nat.nat` is wrong.
 
+Since 2026-11-10 the deployment sets `GE_GCPBATCH__EXTERNAL_IP=true`, so a batch VM leaves through its
+own temporary public address and the NAT carries nothing; the NAT and its port settings stay for a
+deployment that leaves the setting off. A VM with an address draws one from the region's
+`IN_USE_ADDRESSES` quota, and a group held by it reads "quota-paced by IN_USE_ADDRESSES".
+
 ## Step 6: Execute End-to-End Trial and Verify Attestation
 Submit a verification trial and confirm output attestation:
 

@@ -89,6 +89,13 @@ The runtime builds an inline instance policy per job from:
   `SPOT` (`infra/main-vm/env.example`, 2026-11-10). Spot draws on the `PREEMPTIBLE_CPUS`
   regional quota (0 on a fresh project — request it first; 5,000 per batch region here); a
   preempted phase is re-run from scratch, up to twice.
+- `GE_GCPBATCH__EXTERNAL_IP=true|false` (code default `false`; the hosted deployment sets
+  `true`, 2026-11-10): each VM takes a temporary public address, so its traffic skips Cloud
+  NAT. NAT bills $0.045 for every GiB in either direction, and a Codex trial pulls 0.75 to
+  1.5 GiB of model responses (measured on 22 VMs, 2026-11-10); an address costs under a cent
+  an hour. Ingress stays denied by `ge-batch-deny-ingress`. Each VM draws one address from
+  the region's `IN_USE_ADDRESSES` quota (575 a region here), which placement reads like the
+  CPU, instance and disk rows. Unset, VMs have no public address and leave through NAT.
 - `GE_GCPBATCH__FALLBACK_MACHINE_TYPE` with `GE_GCPBATCH__PLACEMENT_TIMEOUT_SECONDS`
   (default 600): a SCHEDULED phase whose Batch events report
   `RESOURCE_POOL_EXHAUSTED`, or that outlives the timeout, is cancelled and recreated once
@@ -214,9 +221,10 @@ Addresses and names in the POC estate:
 | Image | `us-east1-docker.pkg.dev/<project>/ge/litellm-database@sha256:f26600d9…` (mirror of ghcr `litellm-database:v1.100.4`) |
 | Health | Private gateway `GET /health/liveliness`; public facade `GET /healthz`; unauthenticated management is denied |
 
-How a VM reaches it: `ge-batch-vpc` has deny-all ingress and allow-all egress
-through Cloud NAT (`ge-batch-nat`, one per region in `var.regions`), so the VM
-dials the public runtime facade over NAT. Each NAT allocates ports dynamically,
+How a VM reaches it: `ge-batch-vpc` has deny-all ingress and allow-all egress, so the VM
+dials the public runtime facade from its own public address when `GE_GCPBATCH__EXTERNAL_IP`
+is set, and otherwise through Cloud NAT (`ge-batch-nat`, one per region in `var.regions`).
+The NAT stays declared for the unset case and bills nothing while no VM uses it. Each NAT allocates ports dynamically,
 4,096 per VM doubling up to 65,536: the static 64-port default dropped agents' parallel
 `api.anthropic.com` connections (thousands a day on 2026-10-01), and doubling from 64 lagged
 `npm install` bursts (2026-10-30). A NAT address holds 64,512 ports, so each 15 running VMs in a

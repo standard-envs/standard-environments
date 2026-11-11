@@ -51,6 +51,17 @@ async def test_a_phase_job_names_the_events_topic_gcpbatch_jobs_use(admitted, to
     assert batch.requests[0].notification_topic == topic
 
 
+@pytest.mark.parametrize("external_ip", [False, True])
+async def test_a_phase_job_takes_a_public_address_when_the_estate_says_so(
+    admitted, external_ip
+):
+    """Skill2Env VMs follow the same `GE_GCPBATCH__EXTERNAL_IP` switch as the lane's."""
+    runner, batch, _, _, _, spec = admitted
+    runner.settings.gcpbatch.external_ip = external_ip
+    await runner.submit(spec)
+    assert batch.requests[0].external_ip is external_ip
+
+
 @pytest.mark.parametrize("qualified", [False, True])
 async def test_phase_network_names_are_normalized_without_rewriting_paths(
     admitted, qualified

@@ -119,7 +119,10 @@ Three stalls sit outside the formula, because they stop the queue instead of cap
 `R` adds, per region, the lowest of `N2_CPUS / 4`, free `SSD_TOTAL_GB / 50` and `INSTANCES`, for
 `n2-standard-4` on a 50 GB `pd-balanced` boot disk: us-east1 35 (2,000 GB of SSD quota, 210 in use),
 us-east4 750, us-central1 750, us-south1 240, us-east5 240, us-west1 375, us-west2 125, us-west3
-125, us-west4 375. The general `CPUS` row does not bind N2 machines.
+125, us-west4 375. The general `CPUS` row does not bind N2 machines. With
+`GE_GCPBATCH__EXTERNAL_IP` set (the deployment, since 2026-11-10) each VM also takes one address from
+the region's `IN_USE_ADDRESSES` row, 575 in every batch region on 2026-11-10, so no region places
+more than 575 VMs at once and the regions above 575 in that list are held to it.
 
 ## Load at 1,000 VMs
 

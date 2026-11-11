@@ -1,7 +1,8 @@
 # GCP Batch execution lane for ticket 121. Declares everything the runtime
 # consumes by name: network, service accounts, registry, staging bucket, and
-# the instance template Batch jobs are created from. VMs are private: no
-# external IP, deny-all ingress, egress through Cloud NAT only.
+# the instance template Batch jobs are created from. Ingress is denied to every
+# VM; egress leaves through Cloud NAT, or through the VM's own temporary public
+# address when the runtime sets GE_GCPBATCH__EXTERNAL_IP (NAT bills per GiB).
 
 locals {
   name   = "ge-batch"

@@ -506,6 +506,9 @@ class GcpBatchSettings(BaseModel):
     #: `STANDARD` or `SPOT` (spot needs PREEMPTIBLE_CPUS quota; a preempted
     #: phase is re-run from scratch).
     provisioning_model: str = "STANDARD"
+    #: Each VM takes a temporary public address, so its traffic skips Cloud NAT's
+    #: per-GiB fee; the VPC still denies all ingress. Draws on `IN_USE_ADDRESSES`.
+    external_ip: bool = False
     #: Tried when a phase sits SCHEDULED past `placement_timeout_seconds`
     #: (zone capacity exhausted); None disables the fallback.
     fallback_machine_type: str | None = None

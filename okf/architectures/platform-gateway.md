@@ -230,7 +230,7 @@ and gateway route without passing through submit.
   processes:          |  Cloud Run  ge-litellm-<env>-runtime |
   docker containers   |  public facade, no secrets,          |
   GCP Batch VMs       |  inference routes only               |
-  (Cloud NAT egress)  +------------------+-------------------+
+  (own address/NAT)   +------------------+-------------------+
   ------------------>                    | runtime SA holds run.invoker
                                          v
   API and worker      +-------------------------------+
