@@ -32,8 +32,10 @@ how it got here.
    workflow and reviewer paths, pushes `bot/<source>-<ref>` with a write token only it holds,
    opens a ready pull request, labels the email and updates Slack.
 
-Every run ends with one of three labels on the email: `triage/pr`, `triage/no-action` or
-`triage/needs-you`.
+Every run ends one of three ways, `triage/pr`, `triage/no-action` or `triage/needs-you`. The run
+record keeps it. The Slack message and a label on the email show it too, but the closing step
+only logs a Slack or Gmail failure and the run still finishes, so a missing label or Slack update
+is not proof that no run happened: check the run record.
 
 ## Where to see what it did
 

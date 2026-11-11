@@ -40,7 +40,7 @@ Alert triage reads an alert email (Aikido, Google Cloud, Search Console, or any 
 
 ![One alert from email to pull request, across the trust boundary](../diagrams/alert-triage.png)
 
-The drawing's source is [`alert-triage.excalidraw`](../diagrams/alert-triage.excalidraw). Open it at excalidraw.com to edit it. Since 2026-11-11 it shows admin-listed sources, the executor's accept, amend or reject, the `triage/needs-you` ending with its Slack buttons, and `bot/<source>-<ref>` branches. How to use and test the plugin, and its history, are in [its README](../../packages/plugins/alert-triage/README.md).
+The drawing's source is [`alert-triage.excalidraw`](../diagrams/alert-triage.excalidraw). Open it at excalidraw.com to edit it. It shows admin-listed sources, the executor's accept, amend or reject, the `triage/needs-you` ending with its Slack buttons, and `bot/<source>-<ref>` branches. How to use and test the plugin, and its history, are in [its README](../../packages/plugins/alert-triage/README.md).
 
 ## The parts
 
