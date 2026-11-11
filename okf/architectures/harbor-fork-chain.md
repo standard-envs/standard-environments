@@ -250,6 +250,17 @@ Real gateway trials found the three route breaks after `9aa40e3f` was released; 
 and GE's wider launch snapshot are in "Harbor 0.25 pin" in
 [harbor-harness-matrix.md](harbor-harness-matrix.md).
 
+## 2026-11-11 pin move for Harbor checks
+
+The pin moved from `526f8804` to `64be9814`, the head of `patched/v0.25.0` after
+harbor-patches#90. That PR is a fix to patch `analyze-absolute-result-path`. The patch had
+changed both output prompts to "Write your result to {result_filename} (that exact absolute
+path ...)", but only analyze passed an absolute path. `harbor check` still passed the bare
+`check-result.json`, so on 2 of 3 Harbor-checks runs the checker wrote `/check-result.json`,
+and Harbor, which collects only `/app/check-result.json`, returned no result. Check now passes
+`<workdir>/check-result.json`. Upstream's base did not move, and the pin changes no run's
+agents, images or grading.
+
 ## 2026-10-31 pin move for dependency folders
 
 The pin moved from `e8d60a56` to `4402459d`, the head of `patched/v0.24.0` after harbor-patches PR
