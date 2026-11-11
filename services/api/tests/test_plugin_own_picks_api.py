@@ -201,7 +201,7 @@ async def test_admins_only_runs_on_the_saved_pick_and_refuses_everyone_else(
     pick of their own from when the plugin was open."""
     await _set_up(client, launcher=None)
     await _picked(client)
-    shared = await _credential(client, secret=SECOND_OPENAI_KEY)
+    shared = await _credential(client, secret=SECOND_OPENAI_KEY, label="openai_second")
     await _save(client, shared, "admins")
     group_id = (await _custom_run_group(session, OWNER)).group_id
 
@@ -220,7 +220,7 @@ async def test_turning_an_everyone_plugin_off_keeps_the_shared_pick(
     pick Admins only runs on is still there when the plugin comes back."""
     shared = await _credential(client)
     assert (await _save(client, shared, "admins")).status_code == 200
-    own = await _credential(client, secret=SECOND_OPENAI_KEY)
+    own = await _credential(client, secret=SECOND_OPENAI_KEY, label="openai_second")
     assert (await _save(client, own, "everyone")).status_code == 200
 
     off = await _save(client, own, "off")
@@ -271,7 +271,9 @@ async def test_changing_your_pick_leaves_your_queued_run_alone(
     await _set_up(client, launcher=None)
     first = await _picked(client)
     row = await _queued(client, session)
-    second = await _credential(client, OWNER, secret=SECOND_OPENAI_KEY)
+    second = await _credential(
+        client, OWNER, secret=SECOND_OPENAI_KEY, label="openai_second"
+    )
     saved = await _own(client, OWNER, second)
     assert saved.status_code == 200, saved.text
     session.expire_all()
@@ -309,7 +311,7 @@ async def test_a_queued_run_stops_when_the_plugin_moves_to_admins_only(
     await _set_up(client, launcher=None)
     await _picked(client)
     row = await _queued(client, session)
-    shared = await _credential(client, secret=SECOND_OPENAI_KEY)
+    shared = await _credential(client, secret=SECOND_OPENAI_KEY, label="openai_second")
 
     await _save(client, shared, "admins")
     session.expire_all()
@@ -326,7 +328,7 @@ async def test_an_admin_saving_under_everyone_keeps_the_shared_pick(
     """On Everyone the card's pick is the saver's own: the Admins-only pick stays for a
     later flip back, and the card reopens on the saver's pick."""
     shared = await _set_up(client, "admins")
-    own = await _credential(client, secret=SECOND_OPENAI_KEY)
+    own = await _credential(client, secret=SECOND_OPENAI_KEY, label="openai_second")
 
     saved = await _save(client, own, "everyone")
     listed = await client.get("/settings/plugins", headers=as_user(ADMIN))
@@ -353,7 +355,7 @@ async def test_mine_lists_only_open_plugins_with_the_callers_own_picks(
     own = await _picked(client)
     picked = await client.get("/settings/plugins/mine", headers=as_user(OWNER))
     forbidden = await client.get("/settings/plugins", headers=as_user(OWNER))
-    shared = await _credential(client, secret=SECOND_OPENAI_KEY)
+    shared = await _credential(client, secret=SECOND_OPENAI_KEY, label="openai_second")
     await _save(client, shared, "admins")
     limited = await client.get("/settings/plugins/mine", headers=as_user(OWNER))
 
