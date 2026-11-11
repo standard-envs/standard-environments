@@ -198,6 +198,18 @@ def test_an_executor_that_left_no_verdict_on_the_plan_opens_nothing(world, seen)
     assert seen.host.opened == [] and "no verdict on the plan" in seen.slack[0]
 
 
+def test_a_verdict_file_that_does_not_parse_says_so(world, seen):
+    """A written but malformed verdict names the field at fault, so the next new shape is not read as absent."""
+    triage = good_triage(world, level="L3", signals=["major jump"])
+    bad = json.dumps({"verdict": "maybe", "reasons": "unsure"})
+    run_after(
+        world,
+        world.outcome(triage=triage, executor=world.report("executor", {**actor_files(world), "validation.json": bad})),
+    )
+    assert seen.labels == [("m-1", "triage/needs-you")]
+    assert "verdict did not parse" in seen.slack[0] and "verdict" in seen.slack[0]
+
+
 def test_a_label_failure_does_not_fail_a_run_that_opened_its_pull_request(world, seen, monkeypatch, caplog):
     """A label failure does not fail a run that opened its pull request."""
 
