@@ -45,6 +45,7 @@ covers:
   - "services/api/src/ge_api/db/tables/credentials.py"
   - "web/src/modules/credential-vault/manifest.ts"
   - "web/src/modules/credential-vault/module.tsx"
+  - "web/src/modules/credential-vault/balance-field.tsx"
   - "web/src/lib/credential-catalog.ts"
   - "web/src/lib/credential-patterns.mjs"
   - "web/src/app/(app)/settings/credentials-settings-section.tsx"

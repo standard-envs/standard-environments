@@ -12,3 +12,80 @@
   status: pass
   method: "Entered OpenAI balance: re-read the Check usage and Admin keys sections of both notes against usage.py (StatedBalance, _openai_spend_since, SPEND_SINCE_READERS, stated_balance_read, read_usage), services/credentials.py (set_stated_balance, _reject_balance_without_spend_read), schemas.py and the vault module; other sections not re-read."
   details: "An admin key carries an optional entered balance; Check usage estimates what is left from spend since the next day."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/stated-balance"
+  at: "2026-11-11T22:35:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for stated balance, entered balance, settings/credentials, credentials/usage, check usage, admin key, UserCredentialCreate/Update/Read, addCredential, updateCredential and user_credentials; the hits are the judge picker reading GET /settings/credentials (run-submission, harbor-harness-matrix), PATCH secret replacement for CheaperInference (harbor-harness-matrix) and the per-key model listing routes (agent-roster, harbor-harness-matrix), none of which an optional balance on an admin key changes. Not re-read otherwise."
+  details: "Attestation only: openapi.json, schemas.py, settings.py and client.ts gain the optional stated_balance and stated_balance_on fields on an admin key's create, PATCH and read; nothing these notes describe changed."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/stated-balance"
+  at: "2026-11-11T22:35:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for stated balance, entered balance, settings/credentials, credentials/usage, check usage, admin key, UserCredentialCreate/Update/Read, addCredential, updateCredential and user_credentials; the hits are the judge picker reading GET /settings/credentials (run-submission, harbor-harness-matrix), PATCH secret replacement for CheaperInference (harbor-harness-matrix) and the per-key model listing routes (agent-roster, harbor-harness-matrix), none of which an optional balance on an admin key changes. Not re-read otherwise."
+  details: "Attestation only: openapi.json, schemas.py, settings.py and client.ts gain the optional stated_balance and stated_balance_on fields on an admin key's create, PATCH and read; nothing these notes describe changed."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/stated-balance"
+  at: "2026-11-11T22:35:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for stated balance, entered balance, settings/credentials, credentials/usage, check usage, admin key, UserCredentialCreate/Update/Read, addCredential, updateCredential and user_credentials; the hits are the judge picker reading GET /settings/credentials (run-submission, harbor-harness-matrix), PATCH secret replacement for CheaperInference (harbor-harness-matrix) and the per-key model listing routes (agent-roster, harbor-harness-matrix), none of which an optional balance on an admin key changes. Not re-read otherwise."
+  details: "Attestation only: openapi.json, schemas.py, settings.py and client.ts gain the optional stated_balance and stated_balance_on fields on an admin key's create, PATCH and read; nothing these notes describe changed."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/stated-balance"
+  at: "2026-11-11T22:35:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for stated balance, entered balance, settings/credentials, credentials/usage, check usage, admin key, UserCredentialCreate/Update/Read, addCredential, updateCredential and user_credentials; the hits are the judge picker reading GET /settings/credentials (run-submission, harbor-harness-matrix), PATCH secret replacement for CheaperInference (harbor-harness-matrix) and the per-key model listing routes (agent-roster, harbor-harness-matrix), none of which an optional balance on an admin key changes. Not re-read otherwise."
+  details: "Attestation only: openapi.json, schemas.py, settings.py and client.ts gain the optional stated_balance and stated_balance_on fields on an admin key's create, PATCH and read; nothing these notes describe changed."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/stated-balance"
+  at: "2026-11-11T22:35:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for stated balance, entered balance, settings/credentials, credentials/usage, check usage, admin key, UserCredentialCreate/Update/Read, addCredential, updateCredential and user_credentials; the hits are the judge picker reading GET /settings/credentials (run-submission, harbor-harness-matrix), PATCH secret replacement for CheaperInference (harbor-harness-matrix) and the per-key model listing routes (agent-roster, harbor-harness-matrix), none of which an optional balance on an admin key changes. Not re-read otherwise."
+  details: "Attestation only: openapi.json, schemas.py, settings.py and client.ts gain the optional stated_balance and stated_balance_on fields on an admin key's create, PATCH and read; nothing these notes describe changed."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/stated-balance"
+  at: "2026-11-11T22:35:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for stated balance, entered balance, settings/credentials, credentials/usage, check usage, admin key, UserCredentialCreate/Update/Read, addCredential, updateCredential and user_credentials; the hits are the judge picker reading GET /settings/credentials (run-submission, harbor-harness-matrix), PATCH secret replacement for CheaperInference (harbor-harness-matrix) and the per-key model listing routes (agent-roster, harbor-harness-matrix), none of which an optional balance on an admin key changes. Not re-read otherwise."
+  details: "Attestation only: openapi.json, schemas.py, settings.py and client.ts gain the optional stated_balance and stated_balance_on fields on an admin key's create, PATCH and read; nothing these notes describe changed."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/stated-balance"
+  at: "2026-11-11T22:35:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for stated balance, entered balance, settings/credentials, credentials/usage, check usage, admin key, UserCredentialCreate/Update/Read, addCredential, updateCredential and user_credentials; the hits are the judge picker reading GET /settings/credentials (run-submission, harbor-harness-matrix), PATCH secret replacement for CheaperInference (harbor-harness-matrix) and the per-key model listing routes (agent-roster, harbor-harness-matrix), none of which an optional balance on an admin key changes. Not re-read otherwise."
+  details: "Attestation only: openapi.json, schemas.py, settings.py and client.ts gain the optional stated_balance and stated_balance_on fields on an admin key's create, PATCH and read; nothing these notes describe changed."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/stated-balance"
+  at: "2026-11-11T22:35:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for stated balance, entered balance, settings/credentials, credentials/usage, check usage, admin key, UserCredentialCreate/Update/Read, addCredential, updateCredential and user_credentials; the hits are the judge picker reading GET /settings/credentials (run-submission, harbor-harness-matrix), PATCH secret replacement for CheaperInference (harbor-harness-matrix) and the per-key model listing routes (agent-roster, harbor-harness-matrix), none of which an optional balance on an admin key changes. Not re-read otherwise."
+  details: "Attestation only: openapi.json, schemas.py, settings.py and client.ts gain the optional stated_balance and stated_balance_on fields on an admin key's create, PATCH and read; nothing these notes describe changed."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/stated-balance"
+  at: "2026-11-11T22:35:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for stated balance, entered balance, settings/credentials, credentials/usage, check usage, admin key, UserCredentialCreate/Update/Read, addCredential, updateCredential and user_credentials; the hits are the judge picker reading GET /settings/credentials (run-submission, harbor-harness-matrix), PATCH secret replacement for CheaperInference (harbor-harness-matrix) and the per-key model listing routes (agent-roster, harbor-harness-matrix), none of which an optional balance on an admin key changes. Not re-read otherwise."
+  details: "Attestation only: openapi.json, schemas.py, settings.py and client.ts gain the optional stated_balance and stated_balance_on fields on an admin key's create, PATCH and read; nothing these notes describe changed."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/stated-balance"
+  at: "2026-11-11T22:35:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for stated balance, entered balance, settings/credentials, credentials/usage, check usage, admin key, UserCredentialCreate/Update/Read, addCredential, updateCredential and user_credentials; the hits are the judge picker reading GET /settings/credentials (run-submission, harbor-harness-matrix), PATCH secret replacement for CheaperInference (harbor-harness-matrix) and the per-key model listing routes (agent-roster, harbor-harness-matrix), none of which an optional balance on an admin key changes. Not re-read otherwise."
+  details: "Attestation only: openapi.json, schemas.py, settings.py and client.ts gain the optional stated_balance and stated_balance_on fields on an admin key's create, PATCH and read; nothing these notes describe changed."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/stated-balance"
+  at: "2026-11-11T22:35:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for stated balance, entered balance, settings/credentials, credentials/usage, check usage, admin key, UserCredentialCreate/Update/Read, addCredential, updateCredential and user_credentials; the hits are the judge picker reading GET /settings/credentials (run-submission, harbor-harness-matrix), PATCH secret replacement for CheaperInference (harbor-harness-matrix) and the per-key model listing routes (agent-roster, harbor-harness-matrix), none of which an optional balance on an admin key changes. Not re-read otherwise."
+  details: "Attestation only: openapi.json, schemas.py, settings.py and client.ts gain the optional stated_balance and stated_balance_on fields on an admin key's create, PATCH and read; nothing these notes describe changed."
