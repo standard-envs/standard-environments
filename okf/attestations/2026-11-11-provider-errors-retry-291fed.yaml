@@ -75,3 +75,10 @@
   status: pass
   method: "Re-read the failed attempt (step) row against attempt_outcome.py classify_step_failures and retry_policy.py retries_automatically / ATTEMPT_PHASE_STAGE; checked service.py now imports the map. The rest of the note was not re-read."
   details: "A multi-step attempt takes an automatic reason only when every failed step in its phase has one; the phase-to-stage map moved from the worker to retry_policy.py."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/provider-errors-retry"
+  at: "2026-11-11T06:13:27Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for retry, step, provider_unavailable, automatic, classify and failed attempt; its only link to run-outcome-classification.md is the reward contract (line 30, reward as a 0-1 mean), which this PR does not change. Body not otherwise re-read."
+  details: "Attestation only: run-outcome-classification.md's failed-attempt rows changed (provider_unavailable, multi-step automatic reasons); the reward contract this note cites is unchanged."
