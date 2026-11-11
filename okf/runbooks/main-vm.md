@@ -418,6 +418,15 @@ the env secret: `main_vm.tf` puts the job's account, name and region in VM metad
 them into `deploy.env`, which compose hands to the worker (`GE_WORKER_PLUGIN_RUN_JOB` and
 `_REGION` too). An empty job or region keeps the worker's default.
 
+A plugin whose manifest says `lane = "gcpbatch"` (alert triage, 2026-11-11) runs as a GCP Batch job
+on the same image, which the worker reads from the Cloud Run job's template, so a release needs no
+new step. Its VM is `GE_WORKER_PLUGIN_RUN_BATCH_MACHINE_TYPE` (default `e2-standard-8`) with a
+`GE_WORKER_PLUGIN_RUN_BATCH_DISK_GB` boot disk (default 100), each role in its own `docker run`
+container. Batch publishes the job's end to `ge-plugin-batch-events`
+(`GE_WORKER_PLUGIN_BATCH_EVENTS_TOPIC`), and the worker pulls
+`GE_WORKER_PLUGIN_BATCH_EVENTS_SUBSCRIPTION` (`infra/control-plane/dev/plugin_batch.tf`; both values are
+in `infra/main-vm/env.example` and go in the env secret).
+
 It also carries `codex` and `agy` in `/usr/local/bin`, root-owned so they never
 self-update, each at its newest release when the image was built. `build_hosted_image.py`
 resolves those releases from npm and GitHub (`ge_core/baked_clis.py`, the harness

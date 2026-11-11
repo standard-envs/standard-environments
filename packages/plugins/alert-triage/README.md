@@ -2,8 +2,9 @@
 
 Alert triage turns an alert email into a decision and, when a fix is needed, into a ready pull
 request that a person approves. It reads mail from Aikido, Google Cloud Monitoring, Search
-Console, or any sender an admin adds. It checks whether the alert is real, fixes it in a
-sandbox that holds no write credential, and reports every run to Slack. It never merges.
+Console, or any sender an admin adds. It checks whether the alert is real, fixes it, opens the
+pull request and works its review rounds the way the principal's own Claude Code session does,
+signed in to GitHub as the principal, and reports every run to Slack. It never merges.
 
 The design reference is the OKF note [`okf/architectures/alert-triage.md`](../../../okf/architectures/alert-triage.md).
 It covers who holds which credential, what the trusted steps check, every way a run ends, and
@@ -25,12 +26,16 @@ how it got here.
    | Level | Who acts |
    | --- | --- |
    | L0: already fixed, closed, informational | nobody; the email is labelled no-action |
-   | L1–L2: one or several dependency bumps | the fixer, inside triage's own sandbox |
-   | L3–L5: code change, infrastructure, security concern | the executor (Claude Code, no tokens), which first accepts, amends or rejects the plan |
+   | L1–L2: one or several dependency bumps | the fixer, a DeepAgents agent inside triage's own sandbox |
+   | L3–L5: code change, infrastructure, security concern | the executor (Claude Code on Sonnet 5.5), which first accepts, amends or rejects the plan |
 
-4. **Closing step** (trusted code). It applies the patch to its own clone, refuses `.git/`,
-   workflow and reviewer paths, pushes `bot/<source>-<ref>` with a write token only it holds,
-   opens a ready pull request, labels the email and updates Slack.
+4. **Publish and review** (the actor, through `finish publish` and `finish report`). The actor
+   commits on `bot/<source>-<ref>`, runs the repository's first-push review, and pushes through
+   the target's pre-push gate. It opens a ready pull request, then works review rounds: each round
+   ends when both Codex reviews finish on the head; it fixes, pushes, replies and resolves. It
+   stops at ready, or says it needs you.
+5. **Closing step** (trusted code). It reads how the actor's rounds ended, labels the email and
+   updates Slack. It pushes nothing.
 
 Every run ends one of three ways, `triage/pr`, `triage/no-action` or `triage/needs-you`. The run
 record keeps it. The Slack message and a label on the email show it too, but the closing step
@@ -40,7 +45,8 @@ is not proof that no run happened: check the run record.
 ## Where to see what it did
 
 - **Slack `#alert-triage`.** One message per run, posted when it starts and edited when it ends:
-  "Pull request to approve", "No change" with the reason, or "Needs you" with the
+  "Pull request ready for your review: #N", "No change" with the reason, or "#N needs you:
+  <what it could not do>" (or "Needs you" when no pull request was opened) with the
   **Run again** and **Close as no action** buttons.
 - **The email.** Its label says how the run ended.
 - **Settings › Plugins › Alert triage › Recent runs.** Each run has "open the report" (the
@@ -63,6 +69,8 @@ is not proof that no run happened: check the run record.
 | Target repository | `target` in `src/config/settings.toml`, a row under `src/graph/targets/`; changing it takes a release |
 | Slack channel, run link, sign-in link | `src/config/settings.toml` |
 | Who may press the Slack buttons | `[slack] allowed_users` in `plugin.toml` |
+| The GitHub account the actors push and review as | Settings › Plugins › Alert triage › **Sign in to GitHub** (an OAuth token that never expires; press again to replace it) |
+| The gate each push runs, and what starts it | `pre_push_hook` and `gate_setup` in the target row |
 | Levels and who acts at each | `src/graph/policy/complexity.toml` |
 
 ## Testing it end to end
