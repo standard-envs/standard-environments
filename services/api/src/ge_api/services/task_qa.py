@@ -661,8 +661,8 @@ async def create_session(
     services: Services,
     catalogs: ModelCatalogService | None = None,
 ) -> TaskQaSession:
-    """Freeze the admin's plugin pick when starting a private conversation, with its
-    own-key gateway route when the credential is an API key, which has no other."""
+    """Freeze the admin's plugin pick for a new private conversation, queued so its
+    runtime launches now, not on the first message; API keys get a gateway route."""
     found = conversational_plugin(request.plugin)
     await validate_execution_capacity(
         db, request.context.model_dump(mode="json"), principal
@@ -701,6 +701,7 @@ async def create_session(
         model=pick.cli_model if pick else settings.picked_model or settings.model,
         effort=settings.agent_options.get("reasoning_effort"),
         credential_id=settings.credential_id,
+        status="queued",
     )
     await runtime_allowed(db, row, principal)
     db.add(row)

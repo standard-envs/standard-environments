@@ -1,0 +1,19 @@
+- note: "okf/architectures/task-qa.md"
+  by: "claude/conversation-prewarm"
+  at: "2026-11-11T14:58:31Z"
+  kind: reread
+  status: pass
+  method: "Read the Runtime and storage opening paragraph against create_session (services/api/src/ge_api/services/task_qa.py), TaskQaActivities.dispatch and launch (services/worker/src/ge_worker/task_qa.py), dispatch_wakes (services/api/src/ge_api/db/session.py) and the command loop in packages/ge-core/src/ge_core/plugin_session.py; the rest of the note was not re-read."
+  details: "A new conversation is stored queued, so its first generation launches at creation instead of at its first message; the runtime idles up to idle_seconds and exits if no message comes; opening an existing conversation starts nothing. Baseline latency recorded."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/conversation-prewarm"
+  at: "2026-11-11T14:58:32Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because task-qa.md changed. Searched both for launch, compute, runtime, cold, starts, idle, queued and New: benchmark-builder.md says where chats start (Build with agent) but not when the runtime launches; task-qa-comparisons.md covers comparison launches only. Neither needed an edit; neither was otherwise re-read."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/conversation-prewarm"
+  at: "2026-11-11T14:58:32Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because task-qa.md changed. Searched both for launch, compute, runtime, cold, starts, idle, queued and New: benchmark-builder.md says where chats start (Build with agent) but not when the runtime launches; task-qa-comparisons.md covers comparison launches only. Neither needed an edit; neither was otherwise re-read."
