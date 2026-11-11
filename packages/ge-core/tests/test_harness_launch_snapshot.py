@@ -49,6 +49,7 @@ def _environment(uploads: dict[str, str], logs: Path) -> AsyncMock:
     environment.default_user = "agent"
 
     async def run(*args: Any, **kwargs: Any) -> AsyncMock:
+        """Succeed at one command, answering the probes an agent parses."""
         command = str(kwargs.get("command") or (args[0] if args else ""))
         stdout = ""
         if "CODEX_RUNTIME_ID" in command:
@@ -58,6 +59,7 @@ def _environment(uploads: dict[str, str], logs: Path) -> AsyncMock:
         return AsyncMock(return_code=0, stdout=stdout, stderr="")
 
     async def upload(source_path: Any, target_path: Any, *_: Any, **__: Any) -> None:
+        """Keep the uploaded file's text under its path in the trial."""
         uploads[str(target_path)] = _scrub(Path(source_path).read_text(), logs)
 
     environment.exec.side_effect = run
