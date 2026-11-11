@@ -372,3 +372,15 @@ def test_each_lane_recreates_a_database_of_its_own(
         "ge_test_x_gw0",
         "ge_test_x_gw1",
     ]
+
+
+def test_a_clone_outlasts_the_servers_statement_timeout(
+    migrated_database: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The local `postgres` database caps statements at a minute; a FILE_COPY clone
+    waits on a checkpoint under parallel lanes (a 2026-11-11 gate lost one)."""
+    testing.migrated_template(migrated_database)
+    monkeypatch.setenv("PGOPTIONS", "-c statement_timeout=1")
+
+    with temporary_migrated_database(migrated_database, purpose="timeout") as url:
+        assert "_timeout_" in url

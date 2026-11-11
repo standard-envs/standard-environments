@@ -86,7 +86,7 @@ def _rest_commits(api_app, session, monkeypatch):
 async def test_rest_read_retries_failed_saved_preparation(
     client, api_app, session, users, monkeypatch, audience
 ):
-    """A failed worker stops; REST serves live scores and commits one owner retry."""
+    """A failed worker stops; REST answers Building and commits one owner retry."""
     context, _, url, params, expected = await _saved(session, audience)
     sessions, started = _rest_commits(api_app, session, monkeypatch)
     owner = (
@@ -110,7 +110,9 @@ async def test_rest_read_retries_failed_saved_preparation(
     monkeypatch.setattr(groups, "score_samples", scorer)
     live = await client.get(url, params=params, headers=as_user(OWNER))
     assert live.status_code == 200, live.text
-    assert live.json()["items"][0]["mean_score"] == pytest.approx(expected)
+    # A board still marked answers Building and reads no evidence (#1597).
+    assert live.json()["building"] is True
+    assert live.json()["items"] == []
     assert live.json()["computed_at"] is None
     assert started == [{owner}]
     await session.refresh(context.row)
