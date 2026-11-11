@@ -375,6 +375,9 @@ there is no mutable-tag fallback.
 The readiness sweep inspects each bundle once and retains discovered source builds
 even when its runtime index has not yet been populated. Build failures remain
 per-task errors.
+A verifier whose recipes rebuild the task's environment (a `tests/Dockerfile` built `FROM` the
+task image) repeats that build, so it runs under the larger of its own `build_timeout_sec` and the
+task environment's (`source_environment.source_build_clock`); the Batch grader budget counts the same clock.
 
 Principal decision (2026-10-14): configured Docker and GCP Batch submissions freeze
 approved task dependencies under `GE_RUNNER__SOURCE_IMAGE_MIRRORS`, retaining the
