@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import re
 import subprocess
 import sys
@@ -31,6 +32,7 @@ from ge_core.models.provider_upstreams import (
     SYSTEM_ONLY_POINTS,
     provider_upstream,
 )
+from ge_core.models.saved_key_routes import SAVED_KEY_NAME_PATTERN
 
 #: Unmarked call 2 at or above this share caches on its own.
 IMPLICIT_SHARE = 0.40
@@ -64,6 +66,10 @@ _KEYS = {
     name: PLATFORM_GATEWAY_PROVIDERS[name].api_key_env
     for name in ("openrouter", "cheaperinference")
 }
+#: Every provider with an upstream row can be probed; one with no platform key in
+#: .env is reached through a saved key, `/k/<name>`, with the SE key in `GE_SE_KEY`.
+_UPSTREAMS = tuple(provider.value for provider in PROVIDER_UPSTREAMS)
+SE_KEY_ENV = "GE_SE_KEY"
 _ADJ = (
     "amber",
     "brisk",
@@ -361,8 +367,10 @@ def run_probe(
     rates: Mapping[str, tuple[float, ...]] | None = None,
     vendors: Mapping[str, str] | None = None,
     transport: _Transport | None = None,
+    base: str | None = None,
 ) -> ProbeRun:
-    """Probe models into an empty directory and stop before the next call's bound."""
+    """Probe models into an empty directory and stop before the next call's bound.
+    *base* replaces the upstream's own origin, as a saved-key address does."""
     if repeat < MIN_HURTS_REPEATS:
         raise ValueError("repeat minimum is 2")
     if not math.isfinite(budget) or budget <= 0:
@@ -377,7 +385,8 @@ def run_probe(
     if via_litellm and not gateway_key:
         raise ValueError("via-litellm needs its own gateway key")
     send = transport or default_transport
-    base = _base(upstream)
+    routed = base is not None
+    base = base or _base(upstream)
     spent = 0.0
     last_cost = 0.0
     stopped = False
@@ -482,6 +491,7 @@ def run_probe(
         {
             "ran": ["probe"],
             "models": {upstream: list(models)},
+            **({"base": base} if routed else {}),
             "spent_usd": round(spent, 4),
             "stopped_at_cap": stopped,
         },
@@ -622,6 +632,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         print("pass exactly one of --models or --from-catalog", file=sys.stderr)
         return 2
     out = refuse_output_dir(Path(args.out))
+    if args.via_saved_key:
+        return _saved_key_main(args, out)
+    if args.upstream not in _KEYS:
+        print(
+            f"{args.upstream} has no platform key in .env: use --via-saved-key",
+            file=sys.stderr,
+        )
+        return 2
     key = env_value(_KEYS[args.upstream])
     writes: dict[str, str | None] | None = None
     rates: dict[str, tuple[float, float, float]] | None = None
@@ -668,10 +686,62 @@ def main(argv: Sequence[str] | None = None) -> int:
     return 0
 
 
+def saved_key_base(gateway: str, name: str) -> str:
+    """The OpenAI-shaped origin of the saved key *name* behind *gateway*."""
+    if re.fullmatch(SAVED_KEY_NAME_PATTERN, name) is None:
+        raise ValueError("a saved key name holds only a-z, 0-9 and _")
+    return f"{_gateway_base(gateway)}/k/{name}/v1"
+
+
+def _price_ceiling(text: str | None) -> tuple[float, float] | None:
+    """`IN,OUT` dollars per million tokens as per-token rates; None unless both are
+    amounts above zero."""
+    parts = (text or "").split(",")
+    if len(parts) != 2:
+        return None
+    rates = [_positive(part.strip()) for part in parts]
+    if rates[0] is None or rates[1] is None:
+        return None
+    return rates[0] / 1_000_000, rates[1] / 1_000_000
+
+
+def _saved_key_main(args: argparse.Namespace, out: Path) -> int:
+    """Probe one saved key through the gateway as an SE key's caller would: no
+    upstream key, no catalog, and a budget priced at the caller's ceiling."""
+    rate = _price_ceiling(args.price_ceiling)
+    if not args.models or args.via_litellm or args.pin_provider or rate is None:
+        print(
+            "--via-saved-key takes --models and --price-ceiling IN,OUT, and neither"
+            " --via-litellm nor --pin-provider",
+            file=sys.stderr,
+        )
+        return 2
+    key = os.environ.get(SE_KEY_ENV, "")
+    if not key:
+        print(f"{SE_KEY_ENV} is not set", file=sys.stderr)
+        return 2
+    gateway = args.gateway or env_value("GE_METER__LITELLM_PUBLIC_BASE_URL")
+    models = [item.strip() for item in args.models.split(",") if item.strip()]
+    result = run_probe(
+        upstream=args.upstream,
+        models=models,
+        key=key,
+        budget=args.budget,
+        gap_seconds=args.gap_seconds,
+        out=out,
+        repeat=args.repeat,
+        rates=dict.fromkeys(models, rate),
+        base=saved_key_base(gateway, args.via_saved_key),
+    )
+    print(report(result.records, pinned=False, pin_required=False))
+    print(f"spent=${result.spent:.4f} stopped_before_cap={result.stopped}")
+    return 0
+
+
 def _parser() -> argparse.ArgumentParser:
     """The probe command line. --out is required and has no default."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--upstream", required=True, choices=tuple(_KEYS))
+    parser.add_argument("--upstream", required=True, choices=_UPSTREAMS)
     parser.add_argument("--models", default=None)
     parser.add_argument(
         "--from-catalog", choices=("cache-price", "cheapest"), default=None
@@ -681,6 +751,9 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--gap-seconds", type=float, default=12.0)
     parser.add_argument("--out", required=True)
     parser.add_argument("--via-litellm", default=None)
+    parser.add_argument("--via-saved-key", default=None)
+    parser.add_argument("--gateway", default=None)
+    parser.add_argument("--price-ceiling", default=None)
     parser.add_argument("--repeat", type=int, default=2)
     return parser
 
@@ -1515,7 +1588,7 @@ def _record_upstream(records: Sequence[Mapping[str, Any]]) -> str:
     """Which upstream a record came from; a slashless id is CheaperInference."""
     for record in records:
         named = record.get("upstream")
-        if named in _KEYS:
+        if named in _UPSTREAMS:
             return str(named)
         part = str(record.get("part") or "")
         if part.startswith("ci"):

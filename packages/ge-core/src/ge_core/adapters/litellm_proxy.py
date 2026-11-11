@@ -427,7 +427,7 @@ class LiteLlmProxyClient:
         )
 
     async def set_named_credential(
-        self, name: str, values: Mapping[str, str], *, info: Mapping[str, str]
+        self, name: str, values: Mapping[str, str], *, info: Mapping[str, object]
     ) -> None:
         """Create or overwrite one named credential; a create that loses a race to
         another create is a 500 here, so it is overwritten instead."""

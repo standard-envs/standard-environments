@@ -9,6 +9,7 @@ import logging
 import sys
 import types
 from datetime import UTC, datetime
+from decimal import Decimal
 from pathlib import Path
 from uuid import uuid4
 
@@ -21,8 +22,10 @@ from litellm.proxy._types import UserAPIKeyAuth
 from litellm.types.utils import CredentialItem
 
 from ge_core.models.credential import CredentialProvider
+from ge_core.models.provider_upstreams import provider_upstream
 from ge_core.models.saved_key_routes import (
     REVOKED_CREDENTIAL_VALUE,
+    SAVED_KEY_CACHE_RULE,
     URL_REASONING_LEVELS,
     saved_key_credential_name,
     saved_key_route,
@@ -283,9 +286,25 @@ OWNER = "user_01JSAVEDKEYOWNER"
 SE_KEY_AUTH = UserAPIKeyAuth(
     metadata={"ge_user_id": OWNER, "ge_se_key": "ge-sk-0123456789ab"}
 )
-HELD = (
+#: A credential as `hold_saved_key` wrote it before the cache rule travelled with it.
+HELD_BEFORE_RULE = (
     {"api_key": "sk-ant-saved-0001", "api_base": "https://api.anthropic.com"},
     {"ge_entry": "ge-sk-anthropic"},
+)
+HELD = (
+    HELD_BEFORE_RULE[0],
+    {
+        "ge_entry": "ge-sk-anthropic",
+        "ge_cache_rule": {
+            "models": ["claude-*"],
+            "price_rows": "",
+            "points": [],
+            "default": [
+                {"location": "message", "role": "system"},
+                {"location": "message", "index": -1},
+            ],
+        },
+    },
 )
 
 
@@ -327,10 +346,16 @@ def _resolver(monkeypatch, gateway: _Gateway):
     return module.proxy_handler_instance
 
 
-async def _hook(monkeypatch, gateway: _Gateway, data: dict, auth=SE_KEY_AUTH) -> dict:
+async def _hook(
+    monkeypatch,
+    gateway: _Gateway,
+    data: dict,
+    auth=SE_KEY_AUTH,
+    call_type: str = "acompletion",
+) -> dict:
     """Run the pre-call hook once."""
     return await _resolver(monkeypatch, gateway).async_pre_call_hook(
-        auth, None, data, "acompletion"
+        auth, None, data, call_type
     )
 
 
@@ -505,6 +530,175 @@ async def test_the_hook_keeps_the_clients_own_fields_for_the_call_record(
         "thinking": {"type": "enabled", "budget_tokens": 1024},
         "output_config": {"effort": "low", "format": {"type": "json_schema"}},
     }
+
+
+#: (provider, model, cache-write price in the gateway's own row for it).
+_RULE_CASES = [
+    (CredentialProvider.ANTHROPIC, "claude-haiku-5-5", None),
+    (CredentialProvider.ANTHROPIC, "not-a-claude", None),
+    (CredentialProvider.OPENAI, "gpt-6-luna", None),
+    (CredentialProvider.DEEPSEEK, "deepseek-chat", None),
+    (CredentialProvider.CHEAPERINFERENCE, "claude-haiku-5.5", None),
+    (CredentialProvider.CHEAPERINFERENCE, "qwen3.7-flash", None),
+    (CredentialProvider.CHEAPERINFERENCE, "qwen3.6-plus", None),
+    (CredentialProvider.OPENROUTER, "anthropic/claude-haiku-5.5", None),
+    (CredentialProvider.OPENROUTER, "qwen/qwen3.7-flash", 3.75e-07),
+    (CredentialProvider.OPENROUTER, "qwen/qwen3.7-flash", None),
+    (CredentialProvider.OPENROUTER, "google/gemini-3.7-flash", 3.75e-07),
+    (CredentialProvider.OPENROUTER, "google/gemini-3.7-flash", None),
+    (CredentialProvider.OPENROUTER, "openai/gpt-6-luna", None),
+]
+
+
+def test_the_rule_cases_cover_every_saved_key_provider() -> None:
+    """A provider added to the registry fails here until it has a case below."""
+    from ge_core.models.saved_key_routes import saved_key_providers
+
+    assert {provider for provider, _, _ in _RULE_CASES} == saved_key_providers()
+
+
+@pytest.mark.parametrize(("provider", "model", "write_price"), _RULE_CASES)
+def test_the_hook_marks_a_model_as_the_one_cache_rule_does(
+    monkeypatch, provider: CredentialProvider, model: str, write_price: float | None
+) -> None:
+    """The hook has no ge-core, so its reading of the rule a credential carries is
+    pinned to `cache_control_points` for every saved-key provider."""
+    route = saved_key_route(uuid4(), provider)
+    upstream = provider_upstream(provider)
+    assert route is not None and upstream is not None
+    row = f"{route.litellm_provider}/{model}"
+    monkeypatch.delitem(litellm.model_cost, row, raising=False)
+    if write_price is not None:
+        monkeypatch.setitem(
+            litellm.model_cost, row, {"cache_creation_input_token_cost": write_price}
+        )
+    rule = json.loads(json.dumps(route.cache_rule))
+
+    assert _callbacks().cache_points(rule, model) == upstream.cache_control_points(
+        model,
+        cache_write_price=None if write_price is None else Decimal(str(write_price)),
+    )
+
+
+async def test_an_unmarked_call_gets_the_rules_markers(monkeypatch) -> None:
+    """A client that marks nothing is marked as a task on the same model is; LiteLLM
+    stands these points down when the request carries any marker of its own."""
+    name = saved_key_credential_name(OWNER, "anthro_4")
+
+    data = await _hook(
+        monkeypatch, _Gateway({name: HELD}), _call({"x-ge-saved-key": "anthro_4"})
+    )
+
+    assert data["cache_control_injection_points"] == [
+        {"location": "message", "role": "system"},
+        {"location": "message", "index": -1},
+    ]
+
+
+@pytest.mark.parametrize(
+    "call_type", ["acompletion", "anthropic_messages", "aresponses"]
+)
+async def test_every_prompt_route_gets_the_rules_markers(
+    monkeypatch, call_type: str
+) -> None:
+    """Chat, messages and responses calls are the ones LiteLLM marks from the points."""
+    name = saved_key_credential_name(OWNER, "anthro_4")
+    data = _call({"x-ge-saved-key": "anthro_4"})
+
+    served = await _hook(monkeypatch, _Gateway({name: HELD}), data, call_type=call_type)
+
+    assert served["cache_control_injection_points"]
+
+
+@pytest.mark.parametrize("call_type", ["aembedding", "atext_completion", "aimage_edit"])
+async def test_a_route_litellm_does_not_mark_is_sent_no_points(
+    monkeypatch, call_type: str
+) -> None:
+    """On an embeddings call the field reached the provider as an unknown request
+    field (wire check 2026-11-11), so only the routes LiteLLM marks carry it."""
+    name = saved_key_credential_name(OWNER, "anthro_4")
+    data = _call({"x-ge-saved-key": "anthro_4"})
+
+    served = await _hook(monkeypatch, _Gateway({name: HELD}), data, call_type=call_type)
+
+    assert served["model"] == "ge-sk-anthropic/claude-opus-5-5"
+    assert "cache_control_injection_points" not in served
+
+
+async def test_a_model_the_rule_leaves_alone_gets_no_markers(monkeypatch) -> None:
+    """The rule marks by model, so an id it does not name goes as the client sent it."""
+    name = saved_key_credential_name(OWNER, "anthro_4")
+    data = _call({"x-ge-saved-key": "anthro_4", "x-ge-model": "not-a-claude"})
+
+    served = await _hook(monkeypatch, _Gateway({name: HELD}), data)
+
+    assert "cache_control_injection_points" not in served
+
+
+async def test_a_clients_own_injection_points_stand(monkeypatch) -> None:
+    """A caller that names its own points keeps them, and the call record keeps them
+    as the client's while it drops the ones the hook adds."""
+    name = saved_key_credential_name(OWNER, "anthro_4")
+    own = [{"location": "message", "role": "system"}]
+    module = _callbacks()
+
+    sent = await _hook(
+        monkeypatch,
+        _Gateway({name: HELD}),
+        _call({"x-ge-saved-key": "anthro_4"}, cache_control_injection_points=own),
+    )
+    added = await _hook(
+        monkeypatch, _Gateway({name: HELD}), _call({"x-ge-saved-key": "anthro_4"})
+    )
+
+    assert sent["cache_control_injection_points"] == own
+    assert (
+        sent["proxy_server_request"][module.CLIENT_FIELDS][
+            "cache_control_injection_points"
+        ]
+        == own
+    )
+    assert "cache_control_injection_points" in module.REWRITTEN_FIELDS
+    assert (
+        "cache_control_injection_points"
+        not in (added["proxy_server_request"][module.CLIENT_FIELDS])
+    )
+
+
+async def test_a_key_held_before_the_rule_is_held_again_once(monkeypatch) -> None:
+    """A credential written before the rule travelled with it asks the API to write
+    it again, so stored keys repair themselves on their next call."""
+    name = saved_key_credential_name(OWNER, "anthro_4")
+    gateway = _Gateway({name: HELD_BEFORE_RULE})
+
+    data = await _hook(monkeypatch, gateway, _call({"x-ge-saved-key": "anthro_4"}))
+
+    assert gateway.asked == [(OWNER, "anthro_4")]
+    assert gateway.rows[name] == HELD
+    assert data["cache_control_injection_points"]
+
+
+async def test_a_key_held_before_the_rule_still_serves_when_the_api_is_down(
+    monkeypatch,
+) -> None:
+    """The repair never refuses a working key: an API that cannot answer leaves the
+    call served unmarked, as it was before."""
+    name = saved_key_credential_name(OWNER, "anthro_4")
+    gateway = _Gateway({name: HELD_BEFORE_RULE}, api=503)
+
+    data = await _hook(monkeypatch, gateway, _call({"x-ge-saved-key": "anthro_4"}))
+
+    assert data["api_key"] == "sk-ant-saved-0001"
+    assert "cache_control_injection_points" not in data
+
+
+def test_the_hook_reads_the_rule_where_ge_core_writes_it() -> None:
+    """The info key and the rule's fields are the hook's own copies, pinned here."""
+    route = saved_key_route(uuid4(), CredentialProvider.ANTHROPIC)
+    assert route is not None
+
+    assert _callbacks().CACHE_RULE == SAVED_KEY_CACHE_RULE
+    assert HELD[1][SAVED_KEY_CACHE_RULE] == route.cache_rule
 
 
 async def test_a_body_with_no_model_needs_one_in_the_address(monkeypatch) -> None:

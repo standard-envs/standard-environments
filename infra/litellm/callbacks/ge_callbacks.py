@@ -5,8 +5,10 @@ import hashlib
 import logging
 import os
 import re
+from fnmatch import fnmatchcase
 
 import httpx
+import litellm
 from fastapi import HTTPException
 from litellm.exceptions import AuthenticationError
 from litellm.integrations.custom_logger import CustomLogger
@@ -27,8 +29,16 @@ URL_REASONING_LEVELS = frozenset(
 )
 #: A call's own reasoning fields, replaced when its address names a level.
 _OWN_REASONING_FIELDS = ("reasoning", "thinking", "reasoning_effort")
+#: The per-call field telling LiteLLM where to add cache markers to an unmarked request.
+INJECTION_POINTS = "cache_control_injection_points"
 #: What the saved-key rewrite may change; the call record keeps the client's own values.
-REWRITTEN_FIELDS = ("model", *_OWN_REASONING_FIELDS, "output_config")
+REWRITTEN_FIELDS = ("model", *_OWN_REASONING_FIELDS, "output_config", INJECTION_POINTS)
+#: Call types whose request LiteLLM marks from injection points; on any other, the
+#: field reached the provider as sent (embeddings, wire check 2026-11-11).
+MARKED_CALL_TYPES = frozenset({"acompletion", "anthropic_messages", "aresponses"})
+#: The credential info field holding the upstream's cache marker rule, as ge-core
+#: writes it (`ProviderUpstream.cache_marker_rule`); pinned by a test.
+CACHE_RULE = "ge_cache_rule"
 #: Where on `proxy_server_request` they are kept; LiteLLM sends it to no provider.
 CLIENT_FIELDS = "ge_client_fields"
 
@@ -66,7 +76,7 @@ class ServingProviderStamp(CustomLogger):
             return data
         headers = (data.get("proxy_server_request") or {}).get("headers") or {}
         await _serve_from_saved_key(
-            data, str(metadata.get(SE_KEY_OWNER) or ""), headers
+            data, str(metadata.get(SE_KEY_OWNER) or ""), headers, call_type
         )
         return data
 
@@ -143,9 +153,30 @@ def _live(held: tuple[dict, dict] | None) -> bool:
     return bool(key) and key != REVOKED_CREDENTIAL_VALUE and bool(info.get("ge_entry"))
 
 
-async def _serve_from_saved_key(data: dict, owner: str, headers) -> None:
-    """Point this call at the owner's saved key, with the address's model and level;
-    an SE key call that names none, or one that is gone, is refused."""
+def cache_points(rule: object, model: str) -> list[dict] | None:
+    """The cache markers *rule* gives *model*, as ge-core's one marker rule does for a
+    task on the same model; None for a model it leaves unmarked."""
+    if not isinstance(rule, dict):
+        return None
+    marked = any(fnmatchcase(model, glob) for glob in rule.get("models") or ())
+    prefix = rule.get("price_rows")
+    if not marked and prefix:
+        # LiteLLM's cost map holds each synced catalog row's prices under its name.
+        row = litellm.model_cost.get(f"{prefix}{model}") or {}
+        marked = row.get("cache_creation_input_token_cost") is not None
+    if not marked:
+        return None
+    for glob, points in rule.get("points") or ():
+        if fnmatchcase(model, glob):
+            return [dict(point) for point in points]
+    return [dict(point) for point in rule.get("default") or ()]
+
+
+async def _serve_from_saved_key(
+    data: dict, owner: str, headers, call_type: str
+) -> None:
+    """Point this call at the owner's saved key, with the address's model, level and
+    cache markers; an SE key call that names none, or one that is gone, is refused."""
     name = headers.get("x-ge-saved-key") or ""
     if not owner or not SAVED_KEY_NAME.fullmatch(name):
         raise HTTPException(403, "an SE key call must name a saved key: /k/<name>/...")
@@ -162,6 +193,11 @@ async def _serve_from_saved_key(data: dict, owner: str, headers) -> None:
         if status != 204:
             raise HTTPException(503, f"saved key {name!r} is unreachable; try again")
         held = await read_saved_key(credential)
+    elif CACHE_RULE not in held[1]:
+        # Held before the rule travelled with the key: the API writes it again, and
+        # a key it cannot rewrite now is still served, unmarked as before.
+        if await ask_api_to_hold(owner, name) == 204:
+            held = await read_saved_key(credential) or held
     if held is None or not _live(held):
         raise HTTPException(403, f"saved key {name!r} is revoked")
     values, info = held
@@ -178,6 +214,10 @@ async def _serve_from_saved_key(data: dict, owner: str, headers) -> None:
     data["model"] = f"{entry}/{model}"
     data["api_key"] = key
     data["api_base"] = values.get("api_base")
+    if call_type in MARKED_CALL_TYPES and INJECTION_POINTS not in data:
+        points = cache_points(info.get(CACHE_RULE), model)
+        if points:
+            data[INJECTION_POINTS] = points
     level = headers.get("x-ge-reasoning")
     if level in URL_REASONING_LEVELS:
         for field in _OWN_REASONING_FIELDS:

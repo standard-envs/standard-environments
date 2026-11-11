@@ -16,6 +16,7 @@ from ge_core.models.saved_key_routes import (
     RECORD_SWITCH_FIELD,
     RECORD_SWITCH_OFF,
     REVOKED_CREDENTIAL_VALUE,
+    SAVED_KEY_CACHE_RULE,
     SavedKeyRoute,
     record_switch_credential_name,
     se_key_alias,
@@ -141,12 +142,15 @@ class LiteLlmRouteLifecycle:
     async def hold_saved_key(
         self, name: str, route: SavedKeyRoute, api_key: SecretStr
     ) -> None:
-        """Create or overwrite the credential *name* with this saved key, its base URL
-        and provider, which LiteLLM's hook reads on every call."""
+        """Create or overwrite the credential *name* with this saved key, its base URL,
+        provider and cache marker rule, which LiteLLM's hook reads on every call."""
         await self._proxy.set_named_credential(
             name,
             {"api_key": api_key.get_secret_value(), "api_base": route.api_base},
-            info={"ge_entry": route.entry},
+            info={
+                "ge_entry": route.entry,
+                SAVED_KEY_CACHE_RULE: dict(route.cache_rule),
+            },
         )
 
     async def retire_saved_key(self, name: str) -> None:

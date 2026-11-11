@@ -17,6 +17,7 @@ from ge_core.adapters.litellm_route_lifecycle import LiteLlmRouteLifecycle
 from ge_core.adapters.local_secrets import LocalFileSecretStore
 from ge_core.models.credential import CredentialProvider
 from ge_core.models.model_providers import own_key_gateway_providers
+from ge_core.models.platform_gateway_providers import PLATFORM_GATEWAY_PROVIDERS
 from ge_core.models.provider_upstreams import provider_upstream
 from ge_core.models.saved_key_routes import (
     RECORD_SWITCH_FIELD,
@@ -176,7 +177,37 @@ async def test_holding_stores_the_key_base_and_entry_on_the_credential(
         "api_key": "sk-ant-saved-key-0001",
         "api_base": "https://api.anthropic.com",
     }
-    assert seen[1][2]["credential_info"] == {"ge_entry": "ge-sk-anthropic"}
+    assert seen[1][2]["credential_info"] == {
+        "ge_entry": "ge-sk-anthropic",
+        "ge_cache_rule": {
+            "models": ["claude-*"],
+            "price_rows": "",
+            "points": [],
+            "default": [
+                {"location": "message", "role": "system"},
+                {"location": "message", "index": -1},
+            ],
+        },
+    }
+
+
+@pytest.mark.parametrize("provider", sorted(saved_key_providers(), key=str))
+def test_a_saved_key_carries_its_upstreams_cache_rule(
+    provider: CredentialProvider,
+) -> None:
+    """The rule a route carries is its upstream row's, so a new row needs no code,
+    and a write-priced upstream names the gateway rows that hold its prices."""
+    route = saved_key_route(uuid4(), provider)
+    upstream = provider_upstream(provider)
+    assert route is not None and upstream is not None
+
+    assert route.cache_rule == upstream.cache_marker_rule()
+    assert json.loads(json.dumps(route.cache_rule)) == route.cache_rule
+    if upstream.marks_on_write_price:
+        prefix = route.cache_rule["price_rows"]
+        assert prefix == f"{PLATFORM_GATEWAY_PROVIDERS[upstream.litellm_provider].id}/"
+    else:
+        assert route.cache_rule["price_rows"] == ""
 
 
 async def test_two_first_calls_at_once_both_end_with_the_key_held(

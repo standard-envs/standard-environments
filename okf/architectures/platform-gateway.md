@@ -812,6 +812,61 @@ only scheduled reconcile stays the CheaperInference job, because the pinned
 image entrypoint ignores `GE_PROVIDER_SYNC_ID`. The OpenRouter task timeout
 is one 1800-second pass; that bound is not a measured catalog time.
 
+An SE key's call is the fifth caller (2026-11-11). It is served by a keyless
+`ge-sk-<litellm provider>/*` catch-all, and one catch-all serves two upstreams
+(`ge-sk-openai` is OpenAI and CheaperInference), so the entry cannot hold the points.
+`ProviderUpstream.cache_marker_rule` returns the rule as JSON data: the marker globs,
+the per-family points, the default points, and `price_rows`, the prefix of the
+gateway's own rows when the upstream marks on a write price (`openrouter/`, else
+empty). `hold_saved_key` writes it into the credential's `info` as `ge_cache_rule`,
+beside `ge_entry`. The hook's `cache_points` reads it for the call's model and sets
+`cache_control_injection_points` on the call, unless the client named its own. It
+takes a write price from `litellm.model_cost["<price_rows><model>"]`, where LiteLLM
+registers each synced catalog row under its name. It passes no vendor, as an own-key
+login passes none, so CheaperInference's Claude ids are marked by `claude-*`. LiteLLM
+may also inherit a cache-write price from its bundled map for a row the catalog
+priced without one, which the catalog sync does not see.
+`test_the_hook_marks_a_model_as_the_one_cache_rule_does` pins the hook to
+`cache_control_points` for every saved-key provider. Before this, an SE-key call that
+sent no markers reached Claude unmarked and read nothing from the cache.
+
+A wire check on 2026-11-11 ran LiteLLM 1.100.4 with this hook against a local
+server that recorded each provider request, and counted the markers that arrived for
+an unmarked call. Main's hook sent 0 in every row.
+
+| Saved key's provider | Route | Model | Markers sent | Rule |
+| --- | --- | --- | --- | --- |
+| Anthropic | `/v1/messages` | `claude-haiku-5-5` | 2 | 2 |
+| Anthropic | `/v1/chat/completions` | `claude-haiku-5-5` | 2 | 2 |
+| OpenAI | `/v1/chat/completions`, `/v1/responses` | `gpt-6-luna` | 0 | none |
+| DeepSeek | `/v1/chat/completions` | `deepseek-chat` | 0 | none |
+| CheaperInference | `/v1/chat/completions` | `claude-haiku-5.5` | 2 | 2 |
+| CheaperInference | `/v1/chat/completions` | `qwen3.7-flash` | 2 | 2 |
+| CheaperInference | `/v1/chat/completions` | `qwen3.6-plus` | 0 | none |
+| OpenRouter | `/v1/chat/completions` | `anthropic/claude-haiku-5.5` | 2 | 2 |
+| OpenRouter | `/v1/chat/completions` | `google/gemini-3.7-flash`, write-priced | 1 | 1 |
+| OpenRouter | `/v1/chat/completions` | `google/gemini-3.6-flash`, no write price | 0 | none |
+| OpenRouter | `/v1/chat/completions` | `qwen/qwen3.7-flash`, write-priced | 0 | 2 |
+
+A client that marked its own system block reached the provider with its 1 marker and
+none added. A credential with no `ge_cache_rule`, with no API to hold it again, was
+served with 0.
+
+The hook sets the points only on chat, messages and responses calls
+(`MARKED_CALL_TYPES`). On an embeddings call LiteLLM sent the field to the provider as
+an unknown request field, so every other call type goes without it. On
+`/v1/responses` LiteLLM marked only the Anthropic route (1 marker, the system block);
+Claude through CheaperInference or OpenRouter arrived unmarked there. Text completions
+are not marked.
+
+The last row is LiteLLM, on every route: its OpenRouter request builder removes
+`cache_control` unless the model id contains `claude`, `gemini`, `minimax`, `glm` or
+`z-ai` (`CacheControlSupportedModels`, the same on LiteLLM's main branch that day).
+The same check called the synced row `openrouter/qwen/qwen3.7-flash` as a platform job
+does, with the points the catalog sync wrote, and 0 markers arrived there too. So a
+write-priced OpenRouter model outside those five names is unmarked through the
+gateway whatever the rule returns.
+
 A direct-lane job never reaches that proxy route. `LocalHarborRunner._credential_channels`
 asks `provider_upstream` for each admitted target's `cache_control_points`, passing that
 target's `input_cache_write_usd_per_token`. When any target needs markers, the agent
@@ -946,7 +1001,9 @@ and reads that one row from LiteLLM's own database on every call, so an edit or 
 next call on every instance (p50 1.01 ms on local Postgres, 2026-11-10). It sets the call's
 `api_key`, `api_base` and model `ge-sk-<litellm provider>/<model>`, served by a keyless catch-all in
 `infra/litellm/config.yaml` that drops what the provider's row refuses (a test pins each one to its
-row). A level from the URL is sent as one `reasoning_effort`, which LiteLLM's model map turns into each
+row). It also sets the cache markers the credential's `ge_cache_rule` gives that model (Prompt
+caching, above). A credential held before 2026-11-11 has no rule: the hook asks the API to hold
+it again, once per call until it is rewritten, and serves the call unmarked when the API cannot. A level from the URL is sent as one `reasoning_effort`, which LiteLLM's model map turns into each
 provider's own field, after the body's own thinking and effort fields are cleared; a model missing from
 LiteLLM's map loses the level (`drop_params`). A call that names no saved key, or one its owner does not
 have, is 403; a call naming no model is 400. A retired credential is blanked to `ge-revoked` and never
@@ -1011,7 +1068,8 @@ upstream byte. The body is the one the client sent, so a client's system prompt 
 LiteLLM logs the body as the pre-call hooks leave it, so before the saved-key hook rewrites the
 model and reasoning fields it keeps the client's own values on `proxy_server_request`
 (`CLIENT_FIELDS`), which no provider is sent; the record puts them back and keeps the address's
-`x-ge-model` and `x-ge-reasoning` as headers.
+`x-ge-model` and `x-ge-reasoning` as headers. Cache marker points the hook added are dropped the
+same way; points the client named itself stay.
 The body drops the fields LiteLLM or the hook added (`api_key`, `api_base`, `litellm_credential_name`,
 LiteLLM's own `metadata` with the request headers, and the `stream_options` LiteLLM injects), and the
 provider key's value is cut from the whole record before it is written.
