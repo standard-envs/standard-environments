@@ -2,7 +2,7 @@
 # Wake when both Codex review rows on a PR's summary card stop "Running" for the PR's
 # current head, or when Codex posts its usage-limit notice after the head commit.
 # Usage: codex_review_watch.sh <owner/repo> <pr-number> (shipped in the alert-triage skill's graph/scripts/)
-# polling-allowed: blocking codex_review_watch a babysitting session waits on GitHub, not the app (principal, 2026-11-11: "Polling is for the actual application not for a babysit")
+# polling-allowed: blocking <shell> a babysitting session waits on GitHub, not the app (principal, 2026-11-11: "Polling is for the actual application not for a babysit")
 set -u
 repo=$1
 pr=$2
