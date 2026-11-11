@@ -93,6 +93,13 @@ resource "google_secret_manager_secret_version" "call_records" {
   depends_on  = [google_secret_manager_secret_version.callbacks]
 }
 
+# The cache rules ge_callbacks.py reads at import, written by scripts/gateway_cache_rules.py.
+resource "google_secret_manager_secret_version" "cache_rules" {
+  secret      = google_secret_manager_secret.gateway["callbacks"].id
+  secret_data = file("${path.module}/../callbacks/ge_cache_rules.json")
+  depends_on  = [google_secret_manager_secret_version.call_records]
+}
+
 # Same secret as the yaml so both files mount in /config. A second volume would
 # change the order Cloud Run returns, which every plan then shows as a swap.
 resource "google_secret_manager_secret_version" "header_filter" {
@@ -248,6 +255,10 @@ resource "google_cloud_run_v2_service" "gateway" {
           version = google_secret_manager_secret_version.call_records.version
           path    = "ge_call_records.py"
         }
+        items {
+          version = google_secret_manager_secret_version.cache_rules.version
+          path    = "ge_cache_rules.json"
+        }
       }
     }
 
@@ -333,6 +344,7 @@ resource "google_cloud_run_v2_service" "gateway" {
     google_secret_manager_secret_version.config,
     google_secret_manager_secret_version.callbacks,
     google_secret_manager_secret_version.call_records,
+    google_secret_manager_secret_version.cache_rules,
     google_storage_bucket_iam_member.gateway_creates_call_records,
     google_secret_manager_secret_version.gateway_hook_token,
     google_secret_manager_secret_iam_member.gateway_reads,

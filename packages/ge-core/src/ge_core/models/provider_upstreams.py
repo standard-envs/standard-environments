@@ -20,6 +20,7 @@ __all__ = [
     "CACHE_CONTROL_INJECTION_POINTS",
     "PROMPT_CACHE_MODELS_ENV",
     "PROVIDER_UPSTREAMS",
+    "gateway_cache_rules",
     "ProviderUpstream",
     "provider_upstream",
 ]
@@ -113,6 +114,22 @@ class ProviderUpstream:
                 return [dict(point) for point in points]
         return [dict(point) for point in CACHE_CONTROL_INJECTION_POINTS]
 
+    def cache_marker_rule(self) -> dict[str, object]:
+        """This rule as JSON data for the gateway hook, which has no ge-core: it marks
+        as `cache_control_points` does with no vendor, with prices from `price_rows`."""
+        return {
+            "models": list(self.cache_marker_models),
+            # The gateway's own row for a model is `<litellm provider>/<model id>`.
+            "price_rows": (
+                f"{self.litellm_provider}/" if self.marks_on_write_price else ""
+            ),
+            "points": [
+                [glob, [dict(point) for point in points]]
+                for glob, points in self.cache_marker_points
+            ],
+            "default": [dict(point) for point in CACHE_CONTROL_INJECTION_POINTS],
+        }
+
     def openrouter_match(
         self, model_id: str, openrouter_ids: frozenset[str]
     ) -> str | None:
@@ -194,3 +211,12 @@ PROVIDER_UPSTREAMS: Mapping[CredentialProvider, ProviderUpstream] = MappingProxy
 def provider_upstream(provider: CredentialProvider) -> ProviderUpstream | None:
     """The upstream row for a vault provider, or ``None`` when the gateway has none."""
     return PROVIDER_UPSTREAMS.get(provider)
+
+
+def gateway_cache_rules() -> dict[str, dict[str, object]]:
+    """Every upstream's cache marker rule by its API origin, the `api_base` a saved
+    key's credential holds; `scripts/gateway_cache_rules.py` writes it for the hook."""
+    return {
+        upstream.api_base: upstream.cache_marker_rule()
+        for upstream in PROVIDER_UPSTREAMS.values()
+    }

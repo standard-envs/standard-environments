@@ -725,6 +725,13 @@ tool route cancels the call and any query it is running, and answers 499. Shell,
 tools are disabled by the pinned session command. Evidence text remains untrusted
 model input.
 
+`create_session` stores a new conversation as `queued`, so its first generation launches
+when the conversation is created, not at its first message. The runtime opens the CLI and
+waits up to `idle_seconds` (600) for a message. If none comes, it sends `idle` and exits,
+and a later message launches a new generation as before. A launch that fails before any
+message marks the new conversation failed with its error, and its first message requeues
+it (`submit_message`). Opening an existing conversation starts nothing.
+
 The image installs every pinned row with run instructions and a download into
 `/opt/ge/conversation-clis`:
 Codex 0.159.2 with its separately checksummed code-mode host, Claude Code 2.1.319,

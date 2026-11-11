@@ -11,17 +11,19 @@ import sys
 import threading
 from pathlib import Path
 from types import SimpleNamespace
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx
 import pytest
 
 from ge_core.adapters.litellm_proxy import LiteLlmProxyClient, VirtualKeyRequest
+from ge_core.models.credential import CredentialProvider
 from ge_core.models.saved_key_routes import (
     RECORD_SWITCH_FIELD,
     RECORD_SWITCH_OFF,
     SAVED_KEY_ENTRY_PREFIX,
     record_switch_credential_name,
+    saved_key_route,
 )
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -274,11 +276,13 @@ async def test_a_url_model_and_level_leave_the_clients_request_in_the_record(
 
     module = _module()
     hook = sys.modules["ge_callbacks"]
+    route = saved_key_route(uuid4(), CredentialProvider.ANTHROPIC)
+    assert route is not None
 
     async def held(name: str) -> tuple[dict, dict]:
         """The owner's saved key as LiteLLM's credentials table holds it."""
         values = {"api_key": PROVIDER_KEY, "api_base": "https://api.anthropic.com"}
-        return values, {"ge_entry": "ge-sk-anthropic"}
+        return values, {"ge_entry": route.entry}
 
     monkeypatch.setattr(hook, "read_saved_key", held)
     kwargs = _kwargs(
@@ -301,6 +305,8 @@ async def test_a_url_model_and_level_leave_the_clients_request_in_the_record(
 
     body = record["request"]["body"]
     assert data["reasoning_effort"] == "xhigh"
+    assert data["cache_control_injection_points"]
+    assert "cache_control_injection_points" not in body
     assert body["model"] == "claude-opus-5-5"
     assert body["thinking"] == thinking
     assert "reasoning_effort" not in body

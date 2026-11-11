@@ -1,0 +1,21 @@
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/docs-call-records-reading"
+  at: "2026-11-11T16:36:50Z"
+  kind: reread
+  status: pass
+  method: "Read the Call records section against infra/litellm/callbacks/ge_call_records.py (_upload sets content_encoding gzip), litellm_route_lifecycle.prepare and litellm_proxy.mint_virtual_key (plugin and task QA routes mint job-shaped keys with user_id), and GatewayCallRecord in ge_api/db/tables/gateway_routes.py. The 15-of-15 count is a read-only 2026-11-11 query of LiteLLM_SpendLogs and gateway_call_records since 05:40 UTC. The rest of the note was not re-read."
+  details: "Call records: new Reading records paragraph (index columns, gzip transcoding, first records at PR 1745's release, spend-log startTime is zoneless UTC, 15-of-15 check); owned-key paragraph names plugin and task QA routes and that a sign-in run has no record."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/docs-call-records-reading"
+  at: "2026-11-11T16:37:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because docs_seed/settings-api-keys.json changed. Searched the note for settings-api-keys, call record and API keys: no hits. The change edits one paragraph's prose; block ids, targets, source_refs and the seed format are unchanged. The note body was not re-read."
+  details: "No change: guide prose only."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/docs-call-records-reading"
+  at: "2026-11-11T16:43:05Z"
+  kind: reread
+  status: pass
+  method: "Re-read the owned-key paragraph against ge_core/ports/runner.py judge_gateway_runtime (the grader's own gateway key when its judge spends a saved API key). The rest of the note was not re-read."
+  details: "Greptile review: the sign-in sentence now covers calls made with a sign-in only, and says a judge in that run on a saved API key is still recorded."

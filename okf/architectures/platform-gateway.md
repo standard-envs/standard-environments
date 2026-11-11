@@ -812,6 +812,84 @@ only scheduled reconcile stays the CheaperInference job, because the pinned
 image entrypoint ignores `GE_PROVIDER_SYNC_ID`. The OpenRouter task timeout
 is one 1800-second pass; that bound is not a measured catalog time.
 
+An SE key's call is the fifth caller (2026-11-11). It is served by a keyless
+`ge-sk-<litellm provider>/*` catch-all, and one catch-all serves two upstreams
+(`ge-sk-openai` is OpenAI and CheaperInference), so the entry cannot hold the points.
+The hook (`ge_callbacks.py`) reads the rule from `ge_cache_rules.json` beside it into
+`CACHE_RULES`, one row per provider API origin, and finds a call's row by the
+`api_base` its saved key's credential holds. A row names the marker globs, the
+per-family points, the default points and `price_rows`, the prefix of the gateway's
+own rows when the upstream marks on a write price (`openrouter/`).
+`cache_points` reads the row for the call's model, and the hook sets
+`cache_control_injection_points` on the call unless the client named its own. It
+takes a write price from `litellm.model_cost["<price_rows><model>"]`, where LiteLLM
+registers each synced catalog row under its name. It passes no vendor, as an own-key
+login passes none; on 2026-11-11 the live CheaperInference catalog (577 rows) had no
+model marked only by its vendor. LiteLLM may also inherit a cache-write price from its
+bundled map for a row the catalog priced without one, which the catalog sync does not
+see.
+
+The hook runs in LiteLLM's image, which has no ge-core, so the rules reach it as a
+file. `scripts/gateway_cache_rules.py` writes `ge_cache_rules.json` from
+`gateway_cache_rules()`, which is every `ProviderUpstream` row's `cache_marker_rule()`
+by its `api_base`. Terraform mounts the file in `/callbacks` as a third version of the
+`callbacks` secret. After a row's cache marker fields change, run the script;
+`test_the_hooks_rules_file_is_generated_from_the_registry` fails until the file
+matches, and `test_the_gateway_mounts_every_file_beside_the_hook` fails for a file in
+`callbacks/` that Terraform does not mount. The hook's own matching is compared with
+`cache_control_points` for every row, every glob the row names and both price states
+(`test_the_hook_marks_every_upstream_as_the_one_cache_rule_does`). Nothing is stored
+per key: every held key, old or new, gets the rule from the call after the hook is
+deployed.
+
+A wire check on 2026-11-11 ran LiteLLM 1.100.4 with this hook against a local
+server that recorded each provider request, and counted the markers that arrived for
+an unmarked call. Each provider origin's rule was also given a local stand-in address
+for the check. Main's hook sent 0 in every row.
+
+| Saved key's provider | Route | Model | Markers sent | Rule |
+| --- | --- | --- | --- | --- |
+| Anthropic | `/v1/messages` | `claude-haiku-5-5` | 2 | 2 |
+| Anthropic | `/v1/chat/completions` | `claude-haiku-5-5` | 2 | 2 |
+| OpenAI | `/v1/chat/completions`, `/v1/responses` | `gpt-6-luna` | 0 | none |
+| DeepSeek | `/v1/chat/completions` | `deepseek-chat` | 0 | none |
+| CheaperInference | `/v1/chat/completions` | `claude-haiku-5.5` | 2 | 2 |
+| CheaperInference | `/v1/chat/completions` | `qwen3.7-flash` | 2 | 2 |
+| CheaperInference | `/v1/chat/completions` | `qwen3.6-plus` | 0 | none |
+| OpenRouter | `/v1/chat/completions` | `anthropic/claude-haiku-5.5` | 2 | 2 |
+| OpenRouter | `/v1/chat/completions` | `google/gemini-3.7-flash`, write-priced | 1 | 1 |
+| OpenRouter | `/v1/chat/completions` | `google/gemini-3.6-flash`, no write price | 0 | none |
+| OpenRouter | `/v1/chat/completions` | `qwen/qwen3.7-flash`, write-priced | 0 | 2 |
+
+A client that marked its own system block reached the provider with its 1 marker and
+none added.
+
+Real providers were probed the same day through a local LiteLLM with each hook, the
+platform's OpenRouter and CheaperInference keys held as saved keys
+(`.notes/plans/probes/2026-11-11-saved-key-cache/`). On OpenRouter
+`anthropic/claude-haiku-5.5` the second unmarked call read 0 of 7,842 prompt tokens
+from the cache with main's hook and 7,824 of 7,845 with this one. CheaperInference
+`claude-haiku-5.5` read 7,825 of 7,846 unmarked with either hook: it caches Claude
+without markers. Anthropic, OpenAI and DeepSeek were not probed with real keys,
+because `.env` holds no platform key for them.
+
+The hook sets the points only on chat, messages and responses calls
+(`MARKED_CALL_TYPES`). On an embeddings call LiteLLM sent the field to the provider as
+an unknown request field, so every other call type goes without it. On
+`/v1/responses` LiteLLM marked only the Anthropic route (1 marker, the system block);
+Claude through CheaperInference or OpenRouter arrived unmarked there. The platform's
+own row `openrouter/anthropic/claude-haiku-5.5`, called with the master key, got 2
+markers on chat and 0 on `/v1/responses`, so this is LiteLLM on every route kind. Text
+completions are not marked.
+
+The last row is LiteLLM, on every route: its OpenRouter request builder removes
+`cache_control` unless the model id contains `claude`, `gemini`, `minimax`, `glm` or
+`z-ai` (`CacheControlSupportedModels`, the same on LiteLLM's main branch that day).
+The same check called the synced row `openrouter/qwen/qwen3.7-flash` as a platform job
+does, with the points the catalog sync wrote, and 0 markers arrived there too. So a
+write-priced OpenRouter model outside those five names is unmarked through the
+gateway whatever the rule returns.
+
 A direct-lane job never reaches that proxy route. `LocalHarborRunner._credential_channels`
 asks `provider_upstream` for each admitted target's `cache_control_points`, passing that
 target's `input_cache_write_usd_per_token`. When any target needs markers, the agent
@@ -946,7 +1024,8 @@ and reads that one row from LiteLLM's own database on every call, so an edit or 
 next call on every instance (p50 1.01 ms on local Postgres, 2026-11-10). It sets the call's
 `api_key`, `api_base` and model `ge-sk-<litellm provider>/<model>`, served by a keyless catch-all in
 `infra/litellm/config.yaml` that drops what the provider's row refuses (a test pins each one to its
-row). A level from the URL is sent as one `reasoning_effort`, which LiteLLM's model map turns into each
+row). It also sets the cache markers that the hook's `CACHE_RULES` row for the credential's `api_base`
+gives that model (Prompt caching, above). A level from the URL is sent as one `reasoning_effort`, which LiteLLM's model map turns into each
 provider's own field, after the body's own thinking and effort fields are cleared; a model missing from
 LiteLLM's map loses the level (`drop_params`). A call that names no saved key, or one its owner does not
 have, is 403; a call naming no model is 400. A retired credential is blanked to `ge-revoked` and never
@@ -996,7 +1075,10 @@ across the API.
 Each gateway call a person owns is kept as one gzipped JSON object in the private bucket
 `<project>-gateway-calls`, unless they turned recording off. A call is owned when its LiteLLM key's
 metadata names a person: an SE key's `{ge_user_id, ge_se_key}`, or a job key's
-`{user_id, job_id[, trial_id]}` from `mint_virtual_key`. A call on any other key is not recorded.
+`{user_id, job_id[, trial_id]}` from `mint_virtual_key`, which plugin and task QA routes also use. A
+call on any other key is not recorded. A call made with a sign-in goes to its provider directly, so it has
+no record, though a judge in that run on a saved API key has its own gateway key
+(`judge_gateway_runtime`) and is recorded.
 
 **Callback** (`infra/litellm/callbacks/ge_call_records.py`, `ge_call_records.proxy_handler_instance` in
 `config.yaml`). It is a second version of the `callbacks` secret, mounted beside `ge_callbacks.py`.
@@ -1011,7 +1093,8 @@ upstream byte. The body is the one the client sent, so a client's system prompt 
 LiteLLM logs the body as the pre-call hooks leave it, so before the saved-key hook rewrites the
 model and reasoning fields it keeps the client's own values on `proxy_server_request`
 (`CLIENT_FIELDS`), which no provider is sent; the record puts them back and keeps the address's
-`x-ge-model` and `x-ge-reasoning` as headers.
+`x-ge-model` and `x-ge-reasoning` as headers. Cache marker points the hook added are dropped the
+same way; points the client named itself stay.
 The body drops the fields LiteLLM or the hook added (`api_key`, `api_base`, `litellm_credential_name`,
 LiteLLM's own `metadata` with the request headers, and the `stream_options` LiteLLM injects), and the
 provider key's value is cut from the whole record before it is written.
@@ -1050,6 +1133,15 @@ notification on `users/` (`JSON_API_V1`, which carries the object's metadata) pu
 notice's metadata and size alone, never reading the object, with `on conflict do nothing` on
 `object_name`, and acks after the commit. With the subscription unset, records stay in GCS
 unindexed. No page reads records yet, and nothing deletes them.
+
+**Reading records.** Find a person's calls in `gateway_call_records` by `user_id`, `key_kind`,
+`job_id`, `trial_id`, `saved_key`, `session`, `model`, `status` or `started_at` (it also holds token
+counts, `duration_ms` and `cost_usd`); `object_name` is the object to fetch. Objects are written with
+`Content-Encoding: gzip`, so `gcloud storage cat` and `cp` return plain JSON (GCS decompressive
+transcoding) and a downloaded copy is read as JSON, not with `gzip.open`. The first records come from
+PR 1745's release on 2026-11-11. An earlier call is only in LiteLLM's `LiteLLM_SpendLogs`, which keeps
+usage and no bodies and stores `startTime` as UTC with no zone. On 2026-11-11 each of the 15 calls the
+spend log held since the release had a record.
 
 **Front door.** It forwards `x-claude-code-session-id`, `x-claude-code-agent-id`,
 `x-claude-code-parent-agent-id`, `session-id`, `thread-id`, `traceparent` and `baggage`, so the
