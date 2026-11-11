@@ -51,6 +51,7 @@ import { rereadAfterDelete } from "@/data/delete-reread";
 import type { CorpusTask } from "@/data/dataset-client";
 import { customBenchmarkSource } from "@/data/run-groups-client";
 import { useIdentity } from "@/lib/identity";
+import { CUSTOM_BENCHMARK_VIEWS } from "@/lib/benchmark-views";
 import { type BenchmarkView as View, replaceUrl, useUrlParam, useUrlView } from "@/lib/url-view";
 import { ViewTab } from "@/components/view-tab";
 import { heldLaunch, type HeldLaunch } from "@/lib/held-launch";
@@ -66,8 +67,6 @@ import { BenchmarkRuns } from "../../../runs/benchmark-runs";
 import { useMountedRef } from "@/lib/use-mounted";
 
 
-/** Every view a private benchmark page offers; Prompts and Task QA show only when the reader has them. */
-const VIEWS: readonly View[] = ["tasks", "leaderboard", "runs", "analyze", "scores", "prompts", "qa"];
 
 /** The initial page size for private benchmark members. */
 const DEFAULT_MEMBER_PAGE_SIZE = 100;
@@ -118,7 +117,7 @@ function CustomBenchmarkDetailView({
   const queryClient = useQueryClient();
   const label = useTaxonomyLabels();
   const source = customBenchmarkSource(benchmarkId);
-  const [requestedView, selectView] = useUrlView(initialView, VIEWS);
+  const [requestedView, selectView] = useUrlView(initialView, CUSTOM_BENCHMARK_VIEWS);
   const groupId = useUrlParam("group", initialGroupId);
   const issue = useUrlParam("issue", issueId);
   const view = requestedView === "qa" && !capabilities.isAdmin ? "tasks" : requestedView;

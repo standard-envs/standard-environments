@@ -43,6 +43,8 @@ function parseDraft(value: unknown): LaunchDraft | null {
     (runLane === null || typeof runLane === "string") &&
     ["backend", "model", "effort", "credentialId"].every((field) => typeof judge[field] === "string");
   if (!shaped) return null;
+  // Review finding shown invalid (2026-11-11): the casts trust fields past the checked shape because only
+  // this launcher writes the slot, from its own typed state, so only a hand-edited entry could break them.
   // A stored freshness is not live, so validation falls back to the roster's own.
   const live = (targets as RunTargetSelection[]).map(
     (target) => Object.fromEntries(Object.entries(target).filter(([field]) => field !== "modelFreshness")) as RunTargetSelection,

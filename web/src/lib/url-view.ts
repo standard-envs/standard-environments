@@ -3,8 +3,9 @@
 import { useSearchParams } from "next/navigation";
 import { useState } from "react";
 
-/** A benchmark page's tab: its tasks, the runs over them, their scores, or its prompts. */
-export type BenchmarkView = "tasks" | "runs" | "scores" | "prompts" | "analyze" | "qa" | "leaderboard";
+import { type BenchmarkView, viewFrom } from "./benchmark-views";
+
+export type { BenchmarkView } from "./benchmark-views";
 
 /** Replace the URL now, keeping entry metadata but dropping Next's markers so it syncs its URL state. */
 export function replaceUrl(url: string) {
@@ -42,8 +43,7 @@ function useFollowed<T>(fromProps: T, fromUrl: T) {
 /** The page's tab, mirrored in `?view=`; a view arriving from the URL or the props switches it in place.
  * A switch only rewrites the URL, since a router navigation reloads the page when the server answers from another build. */
 export function useUrlView(initialView: BenchmarkView, views: readonly BenchmarkView[]) {
-  const raw = useSearchParams().get("view");
-  const fromUrl = views.find((view) => view === raw) ?? "tasks";
+  const fromUrl = viewFrom(useSearchParams().get("view"), views);
   const [view, setView] = useFollowed(initialView, fromUrl);
 
   /** Switches tabs and mirrors the choice in the URL, before the view mounts and reads it. */

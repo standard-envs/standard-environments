@@ -892,7 +892,8 @@ in many. The public benchmark page has no such column, since its rows are the or
   reads no members until Task QA opens, and a same-page `?view=runs&group=` link switches to Runs in
   place (`useUrlView`), remounting only `BenchmarkRuns`, which is keyed by group.
   Since 2026-11-11 each view tab on this page and the catalog benchmark page is a link to its
-  `?view=` (`components/view-tab.tsx`). A plain click switches in place and only rewrites the URL,
+  `?view=` (`components/view-tab.tsx`). Each page's views are listed once, in `lib/benchmark-views.ts`,
+  which the server route and the client both read. A plain click switches in place and only rewrites the URL,
   with no router navigation, since Next reloads the page when the server answers from another build.
   A middle, modified or right click opens the view in a new browser tab. When a Zero reconnect or a
   withdrawn stored row moves Leaderboard's or Analyze's access boundary, the page shows "Checking

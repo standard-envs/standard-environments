@@ -58,3 +58,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named because run-outcome-classification.md changed (one sentence on the Tasks-view launcher). Searched the survey for launcher, tab, reload and launch-draft: no matches about the web launcher. The survey was not read otherwise."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/fix-benchmark-tab-state"
+  at: "2026-11-11T17:43:25Z"
+  kind: reread
+  status: pass
+  method: "Read the view-tab sentence against lib/benchmark-views.ts, both page.tsx routes (viewFrom) and useUrlView; benchmark-views.test.tsx fails before the module existed. The rest of the note was not re-read."
+  details: "Each benchmark page's views are listed once in lib/benchmark-views.ts, read by the server route and the client."

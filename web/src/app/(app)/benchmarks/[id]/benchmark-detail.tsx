@@ -34,6 +34,7 @@ import {
 } from "@/data/hooks";
 import { datasetSource } from "@/data/run-groups-client";
 import { useIdentity } from "@/lib/identity";
+import { CATALOG_BENCHMARK_VIEWS } from "@/lib/benchmark-views";
 import { type BenchmarkView as View, useUrlParam, useUrlView } from "@/lib/url-view";
 import { ViewTab } from "@/components/view-tab";
 import { heldLaunch, type HeldLaunch } from "@/lib/held-launch";
@@ -77,8 +78,6 @@ async function allBenchmarkTasks(
   }
 }
 
-/** The views a publication's page offers. */
-const VIEWS: readonly View[] = ["tasks", "runs", "analyze"];
 
 /** One benchmark with server-filtered tasks and taxonomy, plus retained runs.
  * Initial query state arrives through the server component. */
@@ -122,7 +121,7 @@ function BenchmarkDetailForDataset({
   initialGroupId?: string;
 }) {
   const { identity, capabilities } = useIdentity();
-  const [view, selectView] = useUrlView(initialView, VIEWS);
+  const [view, selectView] = useUrlView(initialView, CATALOG_BENCHMARK_VIEWS);
   const groupId = useUrlParam("group", initialGroupId);
   const tasksVisible = view === "tasks";
   const [forking, setForking] = useState<{
