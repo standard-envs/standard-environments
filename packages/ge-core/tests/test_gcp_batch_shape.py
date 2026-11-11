@@ -1251,7 +1251,7 @@ def test_a_verifier_built_from_the_task_image_counts_the_task_build_clock():
 
     task = declared_task(
         b"[environment]\nbuild_timeout_sec = 3600.0\n"
-        b"[verifier]\nenvironment_mode = \"separate\"\ntimeout_sec = 600.0\n"
+        b'[verifier]\nenvironment_mode = "separate"\ntimeout_sec = 600.0\n'
         b"[verifier.environment]\nbuild_timeout_sec = 900.0\n"
         b"[agent]\ntimeout_sec = 1800.0\n"
     )
