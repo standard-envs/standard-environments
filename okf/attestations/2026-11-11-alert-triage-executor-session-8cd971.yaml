@@ -117,3 +117,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named for outputs.tf and plugin_batch.tf (cutover) and cloud_run_jobs.py and its test (metering), which gained a read-only CloudRunJobs.image(). Searched both for plugin_batch, ge-plugin-batch, image( and output: the cutover note's two output matches are the proxy's and verifier's, and the metering note names cloud_run_jobs only as a source. Not otherwise re-read."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/alert-triage-executor-session"
+  at: "2026-11-11T22:38:57Z"
+  kind: reread
+  status: pass
+  method: "Read the static-links paragraph against surface_map.dotted_names and include_roots and test_surface_map's include-folder test (red then green); the rest of the runbook was not re-read."
+  details: "A module under a plugin manifest's [skill] include folder is also named from that folder."

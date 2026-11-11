@@ -207,6 +207,10 @@ is included in the selected execution. Python tooling includes named, child-Pyth
 and map readers; the CLI suite is its fallback when no test links to it.
 Nested script packages use their full import names rather than generic basenames;
 non-src `scripts` initializers keep the canonical package name.
+A module under a folder a plugin manifest's `[skill] include` names (alert-triage's
+`src/graph`, run-analysis's `src/scripts`) is also named from that folder, as the plugin's
+tests and runner import it (`alert_triage.execute.pr_body`); before 2026-11-11 no import of
+alert-triage's graph package linked to a test (`surface_map.include_roots`).
 Literal child Python filenames select same-named scripts without resolving a dynamic
 working directory. Literal pytest plugin declarations and `-p` arguments select script
 and package module readers, including tests launching a declaring helper, even when
