@@ -302,6 +302,11 @@ three gateway mappings in the tables above no longer hold at pin `9aa40e3f`:
 | nemo-agent | Harbor model `openai/openai/<alias>`, kwargs `llm_type` | `openai/<alias>`, kwargs `llm_type` | the same |
 | grok-build | kwargs `grok_config` | kwargs `model_api_format=openai_chat_completions` | Harbor keeps a `grok_config` overlay as the user's own entry and no longer completes it; Grok's OpenAI default is the Responses API, and the gateway serves Chat Completions |
 
+Three more mappings broke at `9aa40e3f` and the fork restores them at `526f8804`
+(harbor-patches#88), so the tables above hold for them unchanged: claude-code and kimi-code
+receive the gateway model whole where 0.25 dropped its first segment, and goose's
+`OPENAI_BASE_URL` reaches it as `OPENAI_HOST` without the `/v1`.
+
 goose and openclaw newly accept OpenRouter models in Harbor's source. Ten rows read their key
 through the model connection (`key_resolution` `model_connection`) where the tables say
 `harbor_env`; both deliver the run's scoped key.

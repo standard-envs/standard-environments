@@ -208,19 +208,6 @@ verifier retains its own network policy. These changes do not change the Harbor
 pin, wheel manifests or installed-commit proof rules.
 
 
-## 2026-11-11 pin move for the oracle after a skipped step
-
-The pin moved from `9aa40e3f` to `44da4a2e` (harbor-patches#89), one commit under the existing
-patch `step-setup-no-agent-work`. Harbor's oracle agent counts steps itself and moved its counter
-only inside `run()`, so after a step whose `setup.sh` exited 78 it ran the skipped step's
-`solve.sh` for the next step that had work. The trial now calls `agent.step_skipped()` in place of
-`run()` for such a step; `BaseAgent` gives it an empty body and the oracle counts the step. No
-other agent keeps a step counter, so real runs are unchanged. It was found by the oracle gate of the
-[Open Code Review eval](open-code-review-eval.md), which scored 0.0 until the fix.
-
-The pin names that commit, not the branch head: harbor-patches#88 (gateway routes for Claude Code,
-Kimi Code and goose) merged onto `patched/v0.25.0` minutes later and is adopted by its own change.
-
 ## 2026-11-11 pin move to Harbor 0.25
 
 The pin moved from `72b84efc`, the last head of `patched/v0.24.0`, to `9aa40e3f`, the head of
@@ -241,6 +228,27 @@ as `gemini/x`, and the agy adapter takes the last segment of a name with no prov
 What GE changed to follow the pin is in "Harbor 0.25 pin" in
 [harbor-harness-matrix.md](harbor-harness-matrix.md). The three pin lines and the lock moved
 with `mise run harbor:pin`; `HARBOR_PINNED_VERSION` is `0.25.0`.
+
+## 2026-11-11 pin move for gateway routes
+
+The pin moved from `9aa40e3f` to `526f8804`, the head of `patched/v0.25.0` after
+harbor-patches#89 and harbor-patches#88.
+
+- #89, patch `step-setup-no-agent-work`: the oracle agent keeps its own step counter, and a
+  step whose agent was skipped now advances it, so the oracle no longer runs the skipped
+  step's solution for the next step.
+- #88, patches `claude-code-gateway-model` and `kimi-code-gateway-model`: Harbor 0.25 reads
+  the first segment of every model name as a provider and drops it. When the run supplies its
+  own endpoint, both adapters now send the model name whole, as through 0.24, because a
+  gateway key allows one exact alias. OpenRouter's own endpoint still gets Claude Code the
+  slug without `openrouter/`.
+- #88, patch `goose-openai-host`: Harbor 0.25 copies an OpenAI base URL into goose's
+  `OPENAI_HOST`, and goose appends `v1/chat/completions`. The host now drops the `/v1` the
+  base URL ends in.
+
+Real gateway trials found the three route breaks after `9aa40e3f` was released; the results
+and GE's wider launch snapshot are in "Harbor 0.25 pin" in
+[harbor-harness-matrix.md](harbor-harness-matrix.md).
 
 ## 2026-10-31 pin move for dependency folders
 

@@ -176,7 +176,7 @@ Harbor and the task enforce these, so they hold on every lane.
 
 ## What is proven
 
-Run on beast on 2026-11-11 with Harbor at the pin (`44da4a2e`), in Docker, the judge being `claude-code` on `claude-haiku-5-5` through the SE gateway:
+Run on beast on 2026-11-11 with Harbor at `44da4a2e` (harbor-patches#89, the oracle fix these gates found, inside the repository's pin since #1766), in Docker, the judge being `claude-code` on `claude-haiku-5-5` through the SE gateway:
 
 | Task | Do-nothing agent | Oracle | Agents the oracle run started |
 |---|---|---|---|

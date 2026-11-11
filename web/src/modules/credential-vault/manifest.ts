@@ -46,7 +46,7 @@ export const credentialVaultManifest = defineModule({
     "The per-user credential vault: OAuth tokens and API keys stored once and delivered through the selected provider route. Metadata only — no stored secret is ever readable back.",
   version: "1.0.0",
   configSchema: credentialVaultConfigSchema,
-  requires: ["credentials", "credentialOptions"],
+  requires: ["credentials", "credentialOptions", "credentialUsage"],
   writes: [
     "credentials.add",
     "credentials.revoke",

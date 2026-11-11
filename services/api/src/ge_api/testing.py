@@ -123,8 +123,7 @@ def ensure_database(url: str) -> None:
     target = sa.engine.make_url(url)
     if not target.database:
         return
-    admin = target.set(database="postgres").set(drivername="postgresql+psycopg")
-    engine = sa.create_engine(admin, isolation_level="AUTOCOMMIT")
+    engine = _admin_engine(target)
     try:
         with engine.connect() as connection:
             exists = connection.execute(
@@ -167,8 +166,7 @@ def recreate_worker_database(url: str, worker: str) -> None:
     ):
         raise ValueError("refusing to recreate a non-worker test database")
 
-    admin = target.set(database="postgres").set(drivername="postgresql+psycopg")
-    engine = sa.create_engine(admin, isolation_level="AUTOCOMMIT")
+    engine = _admin_engine(target)
     try:
         with engine.connect() as connection:
             connection.execute(
@@ -242,8 +240,7 @@ def _rebuild(url: sa.URL) -> None:
     name = url.database
     if not name or re.fullmatch(r"ge_test[a-z0-9_]*", name) is None:
         raise ValueError("only a ge_test database is ever rebuilt")
-    admin = url.set(database="postgres", drivername="postgresql+psycopg")
-    engine = sa.create_engine(admin, isolation_level="AUTOCOMMIT")
+    engine = _admin_engine(url)
     try:
         with engine.connect() as connection:
             others = connection.scalar(
@@ -274,6 +271,16 @@ def _migrations_digest() -> str:
         digest.update(path.relative_to(root).as_posix().encode() + b"\0")
         digest.update(path.read_bytes() + b"\0")
     return digest.hexdigest()[:12]
+
+
+def _admin_engine(url: sa.URL) -> sa.Engine:
+    """An AUTOCOMMIT `postgres` engine for test-database DDL, with no statement
+    timeout: a FILE_COPY clone waits on a checkpoint that parallel lanes stretch."""
+    return sa.create_engine(
+        url.set(database="postgres", drivername="postgresql+psycopg"),
+        isolation_level="AUTOCOMMIT",
+        connect_args={"options": "-c statement_timeout=0"},
+    )
 
 
 def _terminate(connection: sa.Connection, database_name: str) -> None:
@@ -319,8 +326,7 @@ def migrated_template(base_url: str) -> str:
     name = f"{stem}_tpl_{_migrations_digest()}"
     if _TEMPLATES.get(base_url) == name:
         return name
-    admin = base.set(database="postgres", drivername="postgresql+psycopg")
-    admin_engine = sa.create_engine(admin, isolation_level="AUTOCOMMIT")
+    admin_engine = _admin_engine(base)
     try:
         with admin_engine.connect() as connection:
             owned = set(
@@ -366,8 +372,7 @@ def temporary_migrated_database(base_url: str, *, purpose: str) -> Iterator[str]
     suffix = f"_{purpose.replace('-', '_')}_{uuid4().hex[:12]}"
     database_name = f"{base.database[: 63 - len(suffix)]}{suffix}"
     temporary = base.set(database=database_name)
-    admin = base.set(database="postgres", drivername="postgresql+psycopg")
-    admin_engine = sa.create_engine(admin, isolation_level="AUTOCOMMIT")
+    admin_engine = _admin_engine(base)
     created = False
     try:
         with admin_engine.connect() as connection:

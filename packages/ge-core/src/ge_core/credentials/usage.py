@@ -8,7 +8,7 @@ import tempfile
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
-from decimal import Decimal, InvalidOperation
+from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal, InvalidOperation
 from enum import StrEnum
 from types import MappingProxyType
 from typing import cast
@@ -36,7 +36,16 @@ _GROK_CLI_AUTH = "xai-grok-cli"
 #: The client version grok 1.0.77 puts on that same billing request.
 _GROK_CLIENT_VERSION = "1.0.77"
 _OPENROUTER_KEY_PATH = "/key"
+#: Account credits; an inference key reads it (probed 2026-11-11).
+_OPENROUTER_CREDITS_PATH = "/credits"
 _DEEPSEEK_BALANCE_PATH = "/user/balance"
+#: Admin-key routes. `/v1/dashboard/billing/credit_grants` needs a browser session.
+_OPENAI_COSTS_PATH = "/organization/costs"
+_OPENAI_PROJECTS_PATH = "/organization/projects"
+OPENAI_NO_BALANCE = "OpenAI reports no balance to API keys."
+#: Daily cost buckets; a calendar month has at most this many.
+_DAYS_IN_LONGEST_MONTH = 31
+_CENT = Decimal("0.01")
 
 _SDK_WINDOW_LABELS = MappingProxyType(
     {
@@ -93,6 +102,14 @@ class UsageBalance:
 
 
 @dataclass(frozen=True, slots=True)
+class KeySpend:
+    """One org key's spend by its last four; None when two keys share them."""
+
+    tail: str
+    spent: UsageBalance | None
+
+
+@dataclass(frozen=True, slots=True)
 class UsageRead:
     """One provider's answer. No field here is a secret or a request header."""
 
@@ -102,6 +119,8 @@ class UsageRead:
     balance: UsageBalance | None = None
     spent: UsageBalance | None = None
     http_status: int | None = None
+    #: An admin key's per-key spend, for the API keys assigned to it.
+    key_spend: tuple[KeySpend, ...] = ()
 
 
 def _unsupported(detail: str) -> UsageRead:
@@ -119,12 +138,11 @@ UNSUPPORTED_USAGE: Mapping[tuple[CredentialProvider, CredentialKind], str] = (
     MappingProxyType(
         {
             (CredentialProvider.ANTHROPIC, CredentialKind.API_KEY): (
-                "A standard API key has no remaining-credit read. "
-                "Console balance needs an admin key."
+                "Anthropic reports no balance to API keys."
             ),
             (CredentialProvider.OPENAI, CredentialKind.API_KEY): (
-                "A standard API key has no remaining-credit read. "
-                "Organization usage needs an admin key."
+                f"{OPENAI_NO_BALANCE} "
+                "Assign an admin key in Edit to see this key's spend."
             ),
             (CredentialProvider.XAI, CredentialKind.API_KEY): (
                 "Prepaid balance needs an xAI management key and a team id, "
@@ -250,18 +268,21 @@ def _currency(value: object, *, default: str | None = "USD") -> str | None:
     return code
 
 
-def _money_balance(value: object, currency: object, label: str) -> UsageBalance | None:
+def _money_balance(
+    value: object, currency: object, label: str, rounding: str = ROUND_DOWN
+) -> UsageBalance | None:
     """One money chip, dropped when the amount or the currency is not usable."""
     amount = _plain_amount(value)
     code = _currency(currency)
     if amount is None or code is None:
         return None
-    return UsageBalance(_money(amount), code, label)
+    return UsageBalance(_money(amount, rounding), code, label)
 
 
-def _money(amount: Decimal) -> str:
-    """A decimal string with no exponent and no trailing zeros."""
-    text = format(amount, "f")
+def _money(amount: Decimal, rounding: str = ROUND_DOWN) -> str:
+    """To the cent, no exponent or trailing zeros; an amount left rounds down so it
+    never overstates, and a spend passes `ROUND_HALF_UP`."""
+    text = format(amount.quantize(_CENT, rounding=rounding), "f")
     if "." in text:
         text = text.rstrip("0").rstrip(".")
     return text or "0"
@@ -354,7 +375,7 @@ def parse_openrouter_key(body: object) -> UsageRead:
     if not isinstance(body, Mapping) or not isinstance(body.get("data"), Mapping):
         return _unavailable("unexpected usage response")
     data = body["data"]
-    spent = _money_balance(data.get("usage"), "USD", "spent")
+    spent = _money_balance(data.get("usage"), "USD", "spent", ROUND_HALF_UP)
     detail, remaining = "", None
     if isinstance(data.get("effective_budget"), Mapping):
         detail, remaining = _effective_budget(data["effective_budget"])
@@ -396,6 +417,135 @@ def _effective_budget(budget: object) -> tuple[str, UsageBalance | None]:
     return "", UsageBalance(_money(shown), "USD", "budget left")
 
 
+def parse_openrouter_credits(body: object) -> UsageRead:
+    """Account credits bought minus used: the balance every key on it draws from."""
+    if not isinstance(body, Mapping) or not isinstance(body.get("data"), Mapping):
+        return _unavailable("unexpected usage response")
+    bought = _finite_amount(body["data"].get("total_credits"))
+    used = _finite_amount(body["data"].get("total_usage"))
+    if bought is None or used is None:
+        return _unavailable("unexpected usage response")
+    left = max(bought - used, Decimal(0)).quantize(_CENT, rounding=ROUND_DOWN)
+    return UsageRead(
+        UsageStatus.OK, "", balance=UsageBalance(_money(left), "USD", "credits left")
+    )
+
+
+def _finite_amount(value: object) -> Decimal | None:
+    """A finite non-negative number at full precision, or None when it is not one."""
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        return None
+    try:
+        amount = Decimal(str(value))
+    except InvalidOperation:
+        return None
+    return amount if amount.is_finite() and amount >= 0 else None
+
+
+def _key_cap_note(cap: UsageBalance | None) -> str:
+    """A sentence naming the OpenRouter key's own cap, or the budget that blocks it
+    first, shown with the account credits."""
+    if cap is None:
+        return ""
+    what = "This key's budget" if cap.label == "budget left" else "This key's cap"
+    if cap.amount == "0":
+        return f"{what} was hit."
+    return f"{what} has {cap.amount} {cap.currency} left."
+
+
+def parse_openai_costs(body: object) -> dict[str | None, Decimal] | None:
+    """USD spend per `api_key_id` over the buckets; keyless spend is under None."""
+    if not isinstance(body, Mapping) or not isinstance(body.get("data"), list):
+        return None
+    # Review: no second page is followed. A month is at most 31 daily buckets against
+    # `limit=31`, and the live 11-day read was 11 buckets with `has_more` false.
+    if body.get("has_more") is True:
+        return None
+    totals: dict[str | None, Decimal] = {}
+    for bucket in body["data"]:
+        results = bucket.get("results") if isinstance(bucket, Mapping) else None
+        if not isinstance(results, list):
+            return None
+        for result in results:
+            amount = result.get("amount") if isinstance(result, Mapping) else None
+            if not isinstance(amount, Mapping):
+                return None
+            value = _finite_amount(amount.get("value"))
+            currency = amount.get("currency")
+            if value is None or not isinstance(currency, str):
+                return None
+            if currency.lower() != "usd":
+                return None
+            key = result.get("api_key_id")
+            name = key if isinstance(key, str) and key else None
+            totals[name] = totals.get(name, Decimal(0)) + value
+    return totals
+
+
+def _key_tail(item: Mapping[str, object]) -> tuple[str, str] | None:
+    """A project key's id and the last four characters of its `redacted_value`."""
+    key_id, redacted = item.get("id"), item.get("redacted_value")
+    if not isinstance(key_id, str) or not isinstance(redacted, str):
+        return None
+    tail = redacted[-4:]
+    return (key_id, tail) if len(tail) == 4 and "*" not in tail else None
+
+
+def _month_spend(amount: Decimal) -> UsageBalance:
+    """Spend since the first of this month (UTC), to the cent."""
+    cents = amount.quantize(_CENT, rounding=ROUND_HALF_UP)
+    return UsageBalance(_money(cents), "USD", "spent this month")
+
+
+def openai_admin_read(
+    totals: Mapping[str | None, Decimal], tails: Mapping[str, str]
+) -> UsageRead:
+    """The org's month spend, and each key's own spend found by its last four."""
+    by_tail: dict[str, list[str]] = {}
+    for key_id, tail in tails.items():
+        by_tail.setdefault(tail, []).append(key_id)
+    key_spend = tuple(
+        KeySpend(
+            tail,
+            _month_spend(totals.get(ids[0], Decimal(0))) if len(ids) == 1 else None,
+        )
+        for tail, ids in sorted(by_tail.items())
+    )
+    return UsageRead(
+        UsageStatus.OK,
+        "OpenAI reports spend, not a balance.",
+        spent=_month_spend(sum(totals.values(), Decimal(0))),
+        key_spend=key_spend,
+    )
+
+
+def assigned_key_read(
+    tail: str | None, admin_label: str, admin: UsageRead | None
+) -> UsageRead:
+    """An API key's spend read through its assigned admin key; None means revoked."""
+    if admin is None:
+        return _unsupported(f"Its admin key {admin_label} was revoked.")
+    if admin.status is not UsageStatus.OK:
+        return _unavailable(f"Admin key {admin_label}: {admin.detail}")
+    found = [item for item in admin.key_spend if tail and item.tail == tail]
+    if not found:
+        # Review: archived projects are not listed (none to probe their `api_keys` with,
+        # 2026-11-11), so this names what was searched rather than the whole org.
+        return _unsupported(
+            f"This key is not in an active project under admin key {admin_label}."
+        )
+    if found[0].spent is None:
+        return _unsupported(
+            f"Two keys under admin key {admin_label} end in {tail}, "
+            "so their spend cannot be told apart."
+        )
+    return UsageRead(
+        UsageStatus.OK,
+        f"Via admin key {admin_label}. The provider reports spend, not a balance.",
+        spent=found[0].spent,
+    )
+
+
 def parse_cheaperinference_balance(body: object) -> UsageRead:
     """Wallet money that can still fund a call. `available_usd` is that number."""
     if not isinstance(body, Mapping):
@@ -412,7 +562,9 @@ def parse_cheaperinference_spend(body: object) -> UsageRead:
     """Settled spend. With no dates the API returns the preceding 30 days."""
     if not isinstance(body, Mapping):
         return _unavailable("unexpected usage response")
-    spent = _money_balance(body.get("spend_usd"), body.get("currency"), "spent 30d")
+    spent = _money_balance(
+        body.get("spend_usd"), body.get("currency"), "spent 30d", ROUND_HALF_UP
+    )
     if spent is None:
         return _unavailable("unexpected usage response")
     return UsageRead(UsageStatus.OK, "", spent=spent)
@@ -794,13 +946,26 @@ async def _get_json(
     url: str,
     headers: dict[str, str],
     parse: UsageParser,
+    params: Mapping[str, str | int] | None = None,
 ) -> UsageRead:
     """GET one allowance document, capped, and do not log its body."""
+    body = await _fetch_json(http, url, headers, params)
+    return body if isinstance(body, UsageRead) else parse(body)
+
+
+async def _fetch_json(
+    http: httpx.AsyncClient,
+    url: str,
+    headers: dict[str, str],
+    params: Mapping[str, str | int] | None = None,
+) -> object:
+    """One decoded JSON body, or the `UsageRead` that says why there is none."""
     try:
         async with asyncio.timeout(PROBE_TIMEOUT_SECONDS):
             async with http.stream(
                 "GET",
                 url,
+                params=params,
                 headers={**headers, "Accept-Encoding": "identity"},
                 timeout=PROBE_TIMEOUT_SECONDS,
             ) as response:
@@ -824,10 +989,9 @@ async def _get_json(
     if not 200 <= status < 300:
         return _unavailable(f"The provider answered {status}.")
     try:
-        body = json.loads(raw)
+        return json.loads(raw)
     except ValueError:
         return _unavailable("unexpected usage response")
-    return parse(body)
 
 
 class _AnthropicSdkRejected(Exception):
@@ -962,7 +1126,11 @@ async def _anthropic_sdk_events(token: str) -> list[Mapping[str, object]]:
         except Exception as exc:
             if _sdk_auth_failure(exc):
                 raise _AnthropicSdkRejected from None
-            raise _AnthropicSdkUnavailable from None
+            # A plan whose limit was hit sends a `rejected` event, then ends with a 429.
+            # Review: that event is the provider saying the window is spent, so the read
+            # stands whatever error ends the turn after it.
+            if not any(event.get("status") == "rejected" for event in events):
+                raise _AnthropicSdkUnavailable from None
         finally:
             await turn.aclose()
     if refused and not events:
@@ -1107,17 +1275,122 @@ async def _xai_oauth(secret: str, http: httpx.AsyncClient) -> UsageRead:
     return await _get_json(http, GROK_BILLING_URL, headers, parse_grok_billing)
 
 
+async def _openrouter(secret: str, http: httpx.AsyncClient) -> UsageRead:
+    """Account credits left and this key's spend; `/key` alone if `/credits` fails."""
+    headers = {"Authorization": f"Bearer {_token(secret)}"}
+    key_read, credits_read = await asyncio.gather(
+        _get_json(
+            http,
+            _upstream(CredentialProvider.OPENROUTER, _OPENROUTER_KEY_PATH),
+            headers,
+            parse_openrouter_key,
+        ),
+        _get_json(
+            http,
+            _upstream(CredentialProvider.OPENROUTER, _OPENROUTER_CREDITS_PATH),
+            headers,
+            parse_openrouter_credits,
+        ),
+    )
+    if credits_read.balance is None:
+        return key_read
+    if key_read.status is not UsageStatus.OK:
+        return credits_read
+    return UsageRead(
+        UsageStatus.OK,
+        _key_cap_note(key_read.balance),
+        balance=credits_read.balance,
+        spent=key_read.spent,
+    )
+
+
+#: OpenAI's admin lists return at most this many items a page.
+_OPENAI_PAGE = 100
+
+
+async def _openai_pages(
+    http: httpx.AsyncClient, url: str, headers: dict[str, str]
+) -> list[Mapping[str, object]] | UsageRead:
+    """Every item of an OpenAI admin list, following `last_id` while `has_more`."""
+    items: list[Mapping[str, object]] = []
+    after: str | None = None
+    while True:
+        params: dict[str, str | int] = {"limit": _OPENAI_PAGE}
+        if after is not None:
+            params["after"] = after
+        body = await _fetch_json(http, url, headers, params)
+        if isinstance(body, UsageRead):
+            return body
+        if not isinstance(body, Mapping) or not isinstance(body.get("data"), list):
+            return _unavailable("unexpected usage response")
+        items.extend(item for item in body["data"] if isinstance(item, Mapping))
+        if body.get("has_more") is not True:
+            return items
+        last = body.get("last_id")
+        if not isinstance(last, str) or not last or last == after:
+            return _unavailable("unexpected usage response")
+        after = last
+
+
+async def _openai_key_tails(
+    http: httpx.AsyncClient, headers: dict[str, str]
+) -> dict[str, str] | UsageRead:
+    """Each project key's id and last four characters, across the org's projects."""
+    projects_url = _upstream(CredentialProvider.OPENAI, _OPENAI_PROJECTS_PATH)
+    projects = await _openai_pages(http, projects_url, headers)
+    if isinstance(projects, UsageRead):
+        return projects
+    tails: dict[str, str] = {}
+    # Review: projects are read one after another on purpose. The org had one project
+    # on 2026-11-11 and no click has been measured slow; widen this with a measurement.
+    for project in projects:
+        project_id = project.get("id")
+        if not isinstance(project_id, str) or not project_id:
+            return _unavailable("unexpected usage response")
+        keys = await _openai_pages(
+            http, f"{projects_url}/{project_id}/api_keys", headers
+        )
+        if isinstance(keys, UsageRead):
+            return keys
+        tails.update(pair for key in keys if (pair := _key_tail(key)) is not None)
+    return tails
+
+
+async def _openai_admin(secret: str, http: httpx.AsyncClient) -> UsageRead:
+    """Month spend for the org and for each project key, read with its admin key."""
+    headers = {"Authorization": f"Bearer {_token(secret)}"}
+    start = datetime.now(UTC).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    body = await _fetch_json(
+        http,
+        _upstream(CredentialProvider.OPENAI, _OPENAI_COSTS_PATH),
+        headers,
+        {
+            "start_time": int(start.timestamp()),
+            "limit": _DAYS_IN_LONGEST_MONTH,
+            "group_by": "api_key_id",
+        },
+    )
+    if isinstance(body, UsageRead):
+        return body
+    totals = parse_openai_costs(body)
+    if totals is None:
+        return _unavailable("unexpected usage response")
+    tails = await _openai_key_tails(http, headers)
+    if isinstance(tails, UsageRead):
+        return tails
+    return openai_admin_read(totals, tails)
+
+
 def _readers() -> dict[tuple[CredentialProvider, CredentialKind], UsageReader]:
     """The shipped readers. The next provider is a row, not a branch at the call."""
     return {
+        (CredentialProvider.OPENAI, CredentialKind.ADMIN_KEY): _openai_admin,
         (CredentialProvider.ANTHROPIC, CredentialKind.OAUTH_SUBSCRIPTION): (
             _anthropic_oauth
         ),
         (CredentialProvider.OPENAI, CredentialKind.OAUTH_SUBSCRIPTION): _openai_oauth,
         (CredentialProvider.XAI, CredentialKind.OAUTH_SUBSCRIPTION): _xai_oauth,
-        (CredentialProvider.OPENROUTER, CredentialKind.API_KEY): _bearer(
-            CredentialProvider.OPENROUTER, _OPENROUTER_KEY_PATH, parse_openrouter_key
-        ),
+        (CredentialProvider.OPENROUTER, CredentialKind.API_KEY): _openrouter,
         (CredentialProvider.DEEPSEEK, CredentialKind.API_KEY): _bearer(
             CredentialProvider.DEEPSEEK, _DEEPSEEK_BALANCE_PATH, parse_deepseek_balance
         ),
@@ -1129,6 +1402,11 @@ def _readers() -> dict[tuple[CredentialProvider, CredentialKind], UsageReader]:
 
 USAGE_READERS: Mapping[tuple[CredentialProvider, CredentialKind], UsageReader] = (
     MappingProxyType(_readers())
+)
+
+#: Providers with an admin-key usage reader; Settings offers admin keys only for these.
+ADMIN_KEY_PROVIDERS: frozenset[CredentialProvider] = frozenset(
+    provider for provider, kind in USAGE_READERS if kind is CredentialKind.ADMIN_KEY
 )
 
 

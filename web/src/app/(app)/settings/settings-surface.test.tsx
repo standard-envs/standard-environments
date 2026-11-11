@@ -76,6 +76,7 @@ describe("SettingsSurface", () => {
     expect(screen.queryByRole("link", { name: "Dataset imports" })).toBeNull();
     expect(mocks.useVault).toHaveBeenCalledWith("dev-contributor", {
       credentialOptions: true,
+      credentialUsage: true,
       agentRoster: true,
     });
   });

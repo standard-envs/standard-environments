@@ -700,7 +700,8 @@ An own-key row is an API-key `ModelProvider` with no harness and an upstream row
   native route. A direct port on that route still gets prompt-cache markers from the same
   rule, through `GE_PROMPT_CACHE_MODELS` (Prompt caching, below). Every other gateway-proven
   harness offers a route per saved upstream key; its choices are gateway selection ids, so an
-  OpenRouter key's route offers bare ids.
+  OpenRouter key's route offers bare ids. A launch may name one by its Harbor name instead
+  (`openrouter/<id>`, as the launcher does with a live listing); `ModelTarget` keeps the bare id.
 - **Listings.** An OpenRouter key's route lists that key's own account
   (`account_catalog`), since OpenRouter's public catalog ignores a key. The Anthropic,
   OpenAI, CheaperInference and OpenAI-compatible adapters take their endpoint from the
