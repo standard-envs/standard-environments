@@ -21,10 +21,8 @@ from ge_core.harbor.image_sources import ImageSources, inspect_image_sources
 def source_build_clock(
     root: Path, role: str, sources: ImageSources, own_sec: float
 ) -> float:
-    """The clock a role's source build runs under. A verifier recipe built FROM the
-    task's own image rebuilds the task's environment recipes first, on a builder that
-    holds none of the agent phase's images, so its clock is at least the task
-    environment's. Harbor bounds a separate verifier's start by that same clock."""
+    """A role's build clock: a verifier recipe FROM the task image rebuilds it first, so it
+    gets at least the task's clock, which Harbor already bounds a separate verifier by."""
     if role == "environment" or not any(
         recipe.role == "environment" for recipe in sources.ordered(role)
     ):
@@ -101,11 +99,14 @@ class SourceDockerEnvironment(GuardedDockerEnvironment):
             registry_token_path=self._source_registry_token_path,
         )
         try:
-            images = await builder.build(
-                source_build_clock(
-                    root, role, sources, self.task_env_config.build_timeout_sec
-                )
+            clock = await asyncio.to_thread(
+                source_build_clock,
+                root,
+                role,
+                sources,
+                self.task_env_config.build_timeout_sec,
             )
+            images = await builder.build(clock)
             overlay = builder.root / "compose-images.yaml"
             overlay.write_text(
                 "services:\n"

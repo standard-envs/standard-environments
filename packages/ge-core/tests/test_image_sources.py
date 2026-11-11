@@ -888,30 +888,32 @@ def test_the_lenient_and_strict_collectors_name_the_same_bases(tmp_path):
     assert {"lib:9", "tools:3", "alpine:3.22"} <= lenient
 
 
+def with_build_clock(root: Path, seconds: float) -> Path:
+    """The source task with an environment build clock of *seconds*."""
+    toml = root / "task.toml"
+    old = '[environment]\ndocker_image = "task-base:1"\n'
+    assert old in toml.read_text(), "source_task's [environment] text moved"
+    toml.write_text(toml.read_text().replace(old, f"{old}build_timeout_sec = {seconds}\n"))
+    return root
+
+
 def test_a_verifier_rebuilding_the_task_image_gets_the_task_build_clock(tmp_path):
-    """skillsbench latex-formula-extraction: its 1,200 s environment rebuilt under the
-    verifier's 600 s default and timed out. A verifier built FROM the task image starts
-    on a builder with none of the agent phase's images, so it gets at least the task's
-    clock, the bound Harbor already puts on a separate verifier's start."""
+    """skillsbench latex-formula-extraction's 1,200 s environment timed out rebuilding
+    under the verifier's 600 s; a verifier FROM the task image now gets the task's clock."""
     from ge_core.harbor.source_environment import source_build_clock
 
-    root = source_task(tmp_path)
-    text = (root / "task.toml").read_text().replace(
-        '[environment]\ndocker_image = "task-base:1"\n',
-        '[environment]\ndocker_image = "task-base:1"\nbuild_timeout_sec = 1200.0\n',
-    )
-    (root / "task.toml").write_text(text)
+    root = with_build_clock(source_task(tmp_path), 1200.0)
     sources = inspect_image_sources(root)
     assert source_build_clock(root, "tests", sources, 600.0) == 1200.0
-    # a longer verifier clock of its own stands, and the task build keeps its own
     assert source_build_clock(root, "tests", sources, 1800.0) == 1800.0
     assert source_build_clock(root, "environment", sources, 1200.0) == 1200.0
 
 
 def test_a_verifier_on_its_own_base_keeps_its_own_clock(tmp_path):
+    """A verifier that does not build FROM the task image rebuilds nothing of it."""
     from ge_core.harbor.source_environment import source_build_clock
 
-    root = source_task(tmp_path)
+    root = with_build_clock(source_task(tmp_path), 1200.0)
     (root / "tests/Dockerfile").write_text("FROM alpine:3.22\nRUN echo tests\n")
     sources = inspect_image_sources(root)
     assert "environment/main" not in [r.key for r in sources.ordered("tests")]

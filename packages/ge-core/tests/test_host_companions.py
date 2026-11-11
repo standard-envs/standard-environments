@@ -171,9 +171,8 @@ def test_a_platform_host_brings_its_companions() -> None:
 
 
 def test_playwright_cdn_carries_the_chrome_for_testing_bucket():
-    """`playwright install chromium` downloads from cdn.playwright.dev, which answers
-    with a 307 to storage.googleapis.com; skillsbench latex-formula-extraction's build
-    was refused there."""
+    """cdn.playwright.dev answers a chromium download with a 307 to storage.googleapis.com,
+    where skillsbench latex-formula-extraction's build was refused."""
     assert with_companions(["cdn.playwright.dev"]) == (
         "cdn.playwright.dev",
         "storage.googleapis.com",

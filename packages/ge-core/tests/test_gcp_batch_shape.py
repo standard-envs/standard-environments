@@ -1241,3 +1241,21 @@ async def test_a_peak_at_or_above_the_declaration_keeps_it(tmp_path, monkeypatch
     assert typed.grader_machine_type is None
     assert typed.grader_limits is None
     assert _limit_env(h.batch.requests[1]) == {}
+
+
+def test_a_verifier_built_from_the_task_image_counts_the_task_build_clock():
+    """Graded in place, a 3,600 s environment and the verifier rebuilding it under the same
+    clock (`source_build_clock`) both fit the phase, not 3,600 s plus the verifier's 900 s."""
+    from ge_core.gcp_batch.shape import PHASE_OVERHEAD_SECONDS, phase_seconds
+
+    task = declared_task(
+        b"[environment]\nbuild_timeout_sec = 3600.0\n"
+        b"[verifier]\nenvironment_mode = \"separate\"\ntimeout_sec = 600.0\n"
+        b"[verifier.environment]\nbuild_timeout_sec = 900.0\n"
+        b"[agent]\ntimeout_sec = 1800.0\n"
+    )
+    assert task.builds_verifier and task.verifier_build_sec == 3600.0
+    assert phase_seconds("agent", task, graded_in_place=True) == (
+        7200 + 1800 + 600 + PHASE_OVERHEAD_SECONDS
+    )
+    assert phase_seconds("verifier", task) == 3600 + 600 + PHASE_OVERHEAD_SECONDS

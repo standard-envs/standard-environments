@@ -5,24 +5,16 @@ from unittest.mock import AsyncMock
 from harbor.environments.docker.docker import DockerEnvironment
 from harbor.models.task.config import EnvironmentConfig
 from harbor.models.trial.paths import TrialPaths
-from test_image_sources import source_task
+from test_image_sources import source_task, with_build_clock
 
 from ge_core.harbor.image_build import TaskImageBuilder
 from ge_core.harbor.source_environment import SourceDockerEnvironment
 
 
 async def test_the_verifier_start_builds_under_the_task_build_clock(tmp_path, monkeypatch):
-    """featurebench 1.0.2: a 3,600 s environment (a 36.8 GB upstream image) and a 900 s
-    verifier that builds FROM it; the verifier's builder rebuilt the environment under
-    900 s. It now runs under the task's 3,600 s, the bound Harbor puts on the start."""
-    root = source_task(tmp_path / "task")
-    toml = root / "task.toml"
-    toml.write_text(
-        toml.read_text().replace(
-            '[environment]\ndocker_image = "task-base:1"\n',
-            '[environment]\ndocker_image = "task-base:1"\nbuild_timeout_sec = 3600.0\n',
-        )
-    )
+    """featurebench: a 3,600 s environment (36.8 GB) under a 900 s verifier FROM it; the
+    verifier's start now builds under 3,600 s."""
+    root = with_build_clock(source_task(tmp_path / "task"), 3600.0)
     monkeypatch.setattr(DockerEnvironment, "start", AsyncMock())
     build = AsyncMock(return_value={"main": "built:tests"})
     monkeypatch.setattr(TaskImageBuilder, "build", build)

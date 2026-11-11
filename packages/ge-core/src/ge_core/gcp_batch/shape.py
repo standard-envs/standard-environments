@@ -180,6 +180,11 @@ def declared_task(task_toml: bytes | str | Mapping[str, Any]) -> DeclaredTask:
         """The environment one verify pass runs in: its separate one, else the task."""
         return env if (found := separate(step)) is None else found
 
+    builds_verifier = any(builds(st) for st in steps) if steps else builds(None)
+    if builds_verifier:
+        # A verifier built FROM the task image rebuilds it first, under the larger clock
+        # (`source_build_clock`), so graded in place both builds can run that long.
+        verifier_build = max(verifier_build, number(env.get("build_timeout_sec"), 600.0))
     passes = [graded_in(st) for st in steps] if steps else [graded_in(None)]
     # Harbor leaves an undeclared size unlimited, so a pass missing CPUs or memory
     # leaves the grader undeclared and its VM at the configured type.
@@ -190,7 +195,7 @@ def declared_task(task_toml: bytes | str | Mapping[str, Any]) -> DeclaredTask:
         task_memory_mib=size(env, "memory_mb"),
         grader_cpus=0 if unsized else max(size(e, "cpus") for e in passes),
         grader_memory_mib=0 if unsized else max(size(e, "memory_mb") for e in passes),
-        builds_verifier=any(builds(st) for st in steps) if steps else builds(None),
+        builds_verifier=builds_verifier,
         cpus=largest("cpus"),
         memory_mib=largest("memory_mb"),
         storage_mib=largest("storage_mb"),
