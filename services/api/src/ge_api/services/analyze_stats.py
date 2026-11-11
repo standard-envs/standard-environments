@@ -1999,7 +1999,21 @@ async def _store_followed(
                 whole=False,
                 follow=follow,
             )
+        async with sessions() as session:
+            stored = {
+                key: set(digests)
+                for key, digests in await session.execute(
+                    sa.select(
+                        AnalyzeBoardConfig.config_key, AnalyzeBoardConfig.digests
+                    ).where(AnalyzeBoardConfig.board_id == board)
+                )
+            }
+        kept = follow.narrowing or follow.digests
         for config in inputs.configs:
+            # A row the narrowing left without samples (a model board lists every saved
+            # group) says nothing about it; storing it would delete its trials, cells.
+            if not kept & {*config.digests, *stored.get(config.key, ())}:
+                continue
             one = BoardInputs(
                 [config], [m for m in inputs.members if m[0] == config.key]
             )

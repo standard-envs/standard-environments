@@ -435,10 +435,15 @@ async def test_a_model_board_stores_one_row_per_group_and_follows_a_trial(
         .values(mean=SENTINEL)
         .where(AnalyzeBoardCell.board_id == board)
     )
+    held = {key: (c.covered_tasks, c.complete) for key, c in configs.items()}
     trial = await _first(session, tasks, run, "model-a", tasks[0], 0.5, 90)
     await _follow_kind(session, "benchmark", benchmark.benchmark_id, trial)
-    configs, members, after = await _stored(session, board)
-    assert all(len(v) == 3 for v in members.values())
+    configs, followed, after = await _stored(session, board)
+    # Production 2026-11-10: a follow of one group stored the others with no trials,
+    # deleting their rows and cells, which the next full build inserted again.
+    assert set(followed) == set(members) and set(after) >= set(cells)
+    assert all(followed[key] >= members[key] for key in members)
+    assert {key: (c.covered_tasks, c.complete) for key, c in configs.items()} == held
     mine = f"group:{ids['model-a'].hex}"
     own_task = f"{tasks[0].org}/{tasks[0].name}"
     # Its own group's cells on the followed task are recalculated; none else is.
