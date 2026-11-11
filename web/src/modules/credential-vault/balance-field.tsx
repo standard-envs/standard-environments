@@ -7,7 +7,10 @@ import type { CredentialStatedBalance } from "@/contracts";
  *  server counts spend in OpenAI's UTC days from the next day, an approved estimate that
  *  can count an evening's hours twice or miss a morning's; the row names the window. */
 export function today(): string {
-  return new Date().toLocaleDateString("en-CA");
+  const now = new Date();
+  const month = String(now.getMonth() + 1).padStart(2, "0");
+  const day = String(now.getDate()).padStart(2, "0");
+  return `${now.getFullYear()}-${month}-${day}`;
 }
 
 /** A day as the row prints it, e.g. "Nov 11"; parsed as a calendar day, not UTC midnight. */

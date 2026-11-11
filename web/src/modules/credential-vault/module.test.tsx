@@ -14,6 +14,7 @@ import * as fixtures from "@/data/fixtures";
 import { providerOptionsFromRoster } from "@/lib/credential-catalog";
 
 import type { ActionMap, ModuleCapabilities } from "../types";
+import { today } from "./balance-field";
 import CredentialVault from "./module";
 import { credentialVaultConfigSchema } from "./manifest";
 import type { CredentialVaultConfig } from "./manifest";
@@ -1743,9 +1744,30 @@ describe("admin keys", () => {
     expect(add).toHaveBeenCalledWith(
       expect.objectContaining({
         kind: "admin_key",
-        statedBalance: { amount: "12.5", on: new Date().toLocaleDateString("en-CA") },
+        statedBalance: { amount: "12.5", on: today() },
       }),
     );
+  });
+
+  it("drops an entered balance when the provider changes", async () => {
+    const user = userEvent.setup();
+    renderVault([], {}, {}, [
+      ...ADMIN_OPTIONS,
+      {
+        provider: "anthropic",
+        label: "Anthropic",
+        kinds: ["api_key", "admin_key"],
+        delivery: "native",
+      },
+    ]);
+    await user.click(screen.getByRole("button", { name: "+ Add credential" }));
+
+    await user.selectOptions(screen.getByRole("combobox", { name: "kind" }), "Admin key");
+    await user.type(screen.getByLabelText("entered balance"), "50");
+    await user.selectOptions(screen.getByLabelText("provider"), "anthropic");
+    await user.selectOptions(screen.getByRole("combobox", { name: "kind" }), "Admin key");
+
+    expect(screen.getByLabelText("entered balance")).toHaveValue("");
   });
 
   it("offers Admin key as a kind only where the server lists it", async () => {

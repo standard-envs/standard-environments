@@ -838,6 +838,7 @@ function AddCredentialForm({
     setChosenKind(null);
     setSecret("");
     setSourceFile(null);
+    setBalance({ amount: "", on: today() });
     setError(null);
   }
 
