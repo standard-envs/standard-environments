@@ -116,7 +116,7 @@ export function harborChecksKey(devUserId: string, subject: HarborChecksSubject)
   return ["harbor-checks", devUserId, subject.kind, subject.id, subject.kind === "draft" ? subject.revisionId : null] as const;
 }
 
-/** The page reads a recorded run changes: the task's gate rows, or the draft's Submit gate. */
+/** The page's reads that a recorded run changes: the task's gate rows, or the draft's Submit gate. */
 function viewKeys(devUserId: string, subject: HarborChecksSubject) {
   return subject.kind === "task"
     ? [queryKeys.task(subject.id), queryKeys.previewWorkspace(subject.id, devUserId)]

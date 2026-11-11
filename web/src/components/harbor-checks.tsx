@@ -70,13 +70,13 @@ export function HarborChecks({
           Harbor checks unavailable: {card.error.message}
         </span>
       ) : null}
-      {/* On document.body: the header's backdrop blur makes it the box a fixed overlay is clipped to. */}
+      {/* On document.body: the header's backdrop blur makes it the containing block of a fixed child, which clips the card. */}
       {open && data?.run ? createPortal(<ReportCard run={data.run} onClose={() => setOpen(false)} />, document.body) : null}
     </div>
   );
 }
 
-/** The numbered lines, each with its result and what it read; fixed, so no header clips it. */
+/** The numbered lines, each with its result and what it read, as a fixed overlay. */
 function ReportCard({ run, onClose }: { run: Run; onClose: () => void }) {
   useEffect(() => {
     const close = (event: KeyboardEvent) => event.key === "Escape" && onClose();

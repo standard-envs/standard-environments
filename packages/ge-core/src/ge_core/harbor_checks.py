@@ -19,7 +19,7 @@ from ge_core.models.task import RUNG_TARGETS, GateRung
 
 #: GE's key in a gate job's Harbor config; the supervisor pops it before Harbor reads.
 CHECKS_CONFIG_KEY = "ge_harbor_checks"
-#: The tail's report, a file beside the Harbor job's `result.json` (ingest reads dirs).
+#: The tail's report, beside the Harbor job's `result.json`; ingest reads only folders.
 REPORT_FILE = "harbor-checks.json"
 #: Where analyze and check write their own Harbor jobs, under the supervisor's cwd.
 CHECKS_JOBS_DIR = "harbor-checks"
@@ -41,7 +41,7 @@ def checks_config(agent: str, model: str) -> dict[str, str]:
 
 
 def _ran(body: Callable[[], dict[str, Any]]) -> dict[str, Any]:
-    """Run one step; an exception is that step's error, never the next step's stop."""
+    """Run one step; an exception becomes its error and later steps still run."""
     try:
         return {"status": "ran", **body()}
     except Exception as exc:  # noqa: BLE001 -- every step runs and reports its own failure
