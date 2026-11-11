@@ -1,0 +1,19 @@
+- note: "okf/architectures/task-qa.md"
+  by: "claude/chat-borders"
+  at: "2026-11-11T14:31:32Z"
+  kind: reread
+  status: pass
+  method: "Read the Conversation and evidence paragraph on the conversation's look against conversation.module.css (.turn, .userMessage, .assistantMessage, .agentRole, .composer) and timeline.tsx TurnView; the rest of the note was not re-read."
+  details: "The conversation's messages are now bordered bubbles (person right on a sky tint, agent left in a neutral bubble under the plugin name in the model color) and the composer is a 1px-bordered box; the old prompt-line and indent description is gone."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/chat-borders"
+  at: "2026-11-11T14:31:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because task-qa.md changed. Searched both notes for bubble, prompt line, indent, terminal window, composer and left bar: no text describes the conversation's look, so neither needed an edit. Neither note was otherwise re-read."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/chat-borders"
+  at: "2026-11-11T14:31:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because task-qa.md changed. Searched both notes for bubble, prompt line, indent, terminal window, composer and left bar: no text describes the conversation's look, so neither needed an edit. Neither note was otherwise re-read."

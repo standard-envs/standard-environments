@@ -7,6 +7,8 @@
   font-size: 13px;
   line-height: 1.65;
   font-variant-ligatures: none;
+  /* The agent's bubble and the composer share this neutral fill. */
+  --bubble: color-mix(in oklch, var(--elev) 55%, var(--screen));
 }
 
 .terminal ::selection { background: color-mix(in oklch, var(--accent) 35%, transparent); }
@@ -196,10 +198,32 @@
 .exportMenu a:hover, .exportMenu a:focus-visible { background: var(--elev2); outline: none; }
 .transcript { overscroll-behavior-y: contain; scrollbar-color: var(--border) var(--screen); }
 
-/* A turn is a prompt line, then its answer indented to the same column. */
-.userMessage { position: relative; padding-left: 2ch; font-weight: 600; }
-.userMessage::before { content: ">" / ""; position: absolute; left: 0; color: var(--accent); }
-.assistantMessage { padding-left: 2ch; }
+/* A turn is the person's sky bubble on the right, then the agent's neutral bubble on the left. */
+.turn { display: flex; flex-direction: column; gap: 14px; }
+.userMessage {
+  position: relative;
+  align-self: flex-end;
+  max-width: 85%;
+  padding: 9px 14px 9px calc(14px + 2ch);
+  border: 1px solid color-mix(in oklch, var(--accent) 50%, transparent);
+  border-radius: 14px 14px 4px 14px;
+  background: color-mix(in oklch, var(--accent) 22%, var(--screen));
+  font-weight: 600;
+}
+/* Review (pre-push), shown not a defect: the sky `>` measures 6.6:1 on this fill in dark
+   and 4.4:1 in light, above the 3:1 a decorative mark needs (2026-11-11). */
+.userMessage::before { content: ">" / ""; position: absolute; top: 9px; left: 14px; color: var(--accent); }
+/* Review (pre-push), shown not a defect: a 300-character URL wraps inside both bubbles,
+   because MarkdownText's `break-words` sets overflow-wrap (measured 2026-11-11). */
+.assistantMessage {
+  align-self: flex-start;
+  max-width: 100%;
+  padding: 10px 16px 14px;
+  border: 1px solid var(--border-soft);
+  border-radius: 14px 14px 14px 4px;
+  background: var(--bubble);
+}
+.agentRole { color: var(--model); font-weight: 600; }
 
 .assistantMessage[aria-busy="true"] :global(.prose) > :last-child::after {
   content: "";
@@ -238,13 +262,19 @@
 .turnActions :global(.button-secondary):hover { color: var(--text); }
 .turnActions :global(.button-secondary)[aria-pressed="true"] { color: var(--accent); }
 
-.composer { padding: 10px 12px 8px; border-left: 2px solid var(--accent); background: var(--elev); }
-.composer:focus-within { outline: 1px solid var(--accent); outline-offset: -1px; }
+.composer {
+  padding: 10px 12px 8px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bubble);
+}
+/* The sky border plus the outline make the 2px Signal Sky focus ring DESIGN.md sets for focus. */
+.composer:focus-within { border-color: var(--accent); outline: 1px solid var(--accent); }
 .composerInput { color: var(--text); font: inherit; }
 .composer :global(.button-primary), .composer :global(.button-secondary) {
   min-height: 26px;
   padding: 2px 10px;
-  border-radius: 3px;
+  border-radius: 6px;
   box-shadow: none;
   font: inherit;
   font-size: 12px;
