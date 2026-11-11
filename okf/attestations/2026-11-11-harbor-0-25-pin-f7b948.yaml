@@ -1,0 +1,105 @@
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "claude/harbor-0-25-pin"
+  at: "2026-11-11T17:19:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because uv.lock changed. Read the lock diff against origin/main: only harbor (0.24.0 to 0.25.0) and harbor-rewardkit (0.2.1 to 0.2.4) moved, both to fork commit 9aa40e3f; no third-party package changed version. cli/tests/test_aikido_dependency_floors.py passes (61). The notes were not re-read."
+  details: "Harbor 0.25 pin (2026-11-11): the lock moves the two fork packages only."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "claude/harbor-0-25-pin"
+  at: "2026-11-11T17:19:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because uv.lock changed. Read the lock diff against origin/main: only harbor (0.24.0 to 0.25.0) and harbor-rewardkit (0.2.1 to 0.2.4) moved, both to fork commit 9aa40e3f; no third-party package changed version. cli/tests/test_aikido_dependency_floors.py passes (61). The notes were not re-read."
+  details: "Harbor 0.25 pin (2026-11-11): the lock moves the two fork packages only."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "claude/harbor-0-25-pin"
+  at: "2026-11-11T17:19:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because uv.lock changed. Read the lock diff against origin/main: only harbor (0.24.0 to 0.25.0) and harbor-rewardkit (0.2.1 to 0.2.4) moved, both to fork commit 9aa40e3f; no third-party package changed version. cli/tests/test_aikido_dependency_floors.py passes (61). The notes were not re-read."
+  details: "Harbor 0.25 pin (2026-11-11): the lock moves the two fork packages only."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/harbor-0-25-pin"
+  at: "2026-11-11T17:19:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because uv.lock changed. Read the lock diff against origin/main: only harbor (0.24.0 to 0.25.0) and harbor-rewardkit (0.2.1 to 0.2.4) moved, both to fork commit 9aa40e3f; no third-party package changed version. cli/tests/test_aikido_dependency_floors.py passes (61). The notes were not re-read."
+  details: "Harbor 0.25 pin (2026-11-11): the lock moves the two fork packages only."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "claude/harbor-0-25-pin"
+  at: "2026-11-11T17:19:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because uv.lock changed. Read the lock diff against origin/main: only harbor (0.24.0 to 0.25.0) and harbor-rewardkit (0.2.1 to 0.2.4) moved, both to fork commit 9aa40e3f; no third-party package changed version. cli/tests/test_aikido_dependency_floors.py passes (61). The notes were not re-read."
+  details: "Harbor 0.25 pin (2026-11-11): the lock moves the two fork packages only."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/harbor-0-25-pin"
+  at: "2026-11-11T17:19:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because pinned_clis.toml changed: its harbor row's version moved 0.24.0 to 0.25.0 and nothing else. Searched the note for pinned_clis, 0.24 and a Harbor version; it names the file as a source and states no version. Not re-read otherwise."
+  details: "Harbor 0.25 pin (2026-11-11): pinned_clis.toml's harbor version row."
+- note: "okf/architectures/harness-library.md"
+  by: "claude/harbor-0-25-pin"
+  at: "2026-11-11T17:19:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because harness_sources.py gained one row, fabric: None (an upstream agent new in Harbor 0.25 with no source repository recorded). Searched the note for harness_sources, fabric, strands and source repo; it lists the file as a source and names no per-agent row. Not re-read otherwise."
+  details: "Harbor 0.25 pin (2026-11-11): fabric has no recorded source."
+- note: "okf/agents/README.md"
+  by: "claude/harbor-0-25-pin"
+  at: "2026-11-11T17:19:48Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because benchmark_agents/apex_swe_model.py, artifacts.py and exec_env.py moved their Harbor imports from the deleted harbor.agents.model_connection to agent_auth_resolution and litellm_config, and test_harbor_import_weight.py is new. Searched both notes for model_connection, PROVIDERS, api_key_envs, exec mask, model_exec_mask, scoped_model_kwargs, litellm, gemini and google: the README's one hit (line 81) is about an alias never read as Anthropic or Gemini, which still holds; the qualification note's hits are about the LiteLLM gateway, not these imports. Neither note was re-read otherwise."
+  details: "Harbor 0.25 pin (2026-11-11): import names only; what the benchmark agents send and mask is unchanged, held by test_model_exec_mask.py."
+- note: "okf/agents/qualification-2026-09-10.md"
+  by: "claude/harbor-0-25-pin"
+  at: "2026-11-11T17:19:48Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because benchmark_agents/apex_swe_model.py, artifacts.py and exec_env.py moved their Harbor imports from the deleted harbor.agents.model_connection to agent_auth_resolution and litellm_config, and test_harbor_import_weight.py is new. Searched both notes for model_connection, PROVIDERS, api_key_envs, exec mask, model_exec_mask, scoped_model_kwargs, litellm, gemini and google: the README's one hit (line 81) is about an alias never read as Anthropic or Gemini, which still holds; the qualification note's hits are about the LiteLLM gateway, not these imports. Neither note was re-read otherwise."
+  details: "Harbor 0.25 pin (2026-11-11): import names only; what the benchmark agents send and mask is unchanged, held by test_model_exec_mask.py."
+- note: "okf/architectures/live-events.md"
+  by: "claude/harbor-0-25-pin"
+  at: "2026-11-11T17:20:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because local_runner.py and two of its tests changed: _render_config adds auto_mounting: true to the kwargs of every Docker environment it names, so Harbor 0.25 keeps mounting a trial's logs live as 0.24 did; the tests follow resolve_trial_network_plan's new verifier argument and codex's new uid probe and config upload. Searched the three notes for auto_mount, bind mount, mounted, requested_docker_stream, _render_config, environment kwargs, resolve_trial_network_plan, setup hosts and codex-home: no passage describes the log mount or those test fakes (live-events' local_runner passage, step 9, is about receipts and cancellation). None was re-read otherwise."
+  details: "Harbor 0.25 pin (2026-11-11): the runner asks for the live log mount Harbor used to make by default; behaviour on a run is unchanged."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/harbor-0-25-pin"
+  at: "2026-11-11T17:20:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because local_runner.py and two of its tests changed: _render_config adds auto_mounting: true to the kwargs of every Docker environment it names, so Harbor 0.25 keeps mounting a trial's logs live as 0.24 did; the tests follow resolve_trial_network_plan's new verifier argument and codex's new uid probe and config upload. Searched the three notes for auto_mount, bind mount, mounted, requested_docker_stream, _render_config, environment kwargs, resolve_trial_network_plan, setup hosts and codex-home: no passage describes the log mount or those test fakes (live-events' local_runner passage, step 9, is about receipts and cancellation). None was re-read otherwise."
+  details: "Harbor 0.25 pin (2026-11-11): the runner asks for the live log mount Harbor used to make by default; behaviour on a run is unchanged."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/harbor-0-25-pin"
+  at: "2026-11-11T17:20:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because local_runner.py and two of its tests changed: _render_config adds auto_mounting: true to the kwargs of every Docker environment it names, so Harbor 0.25 keeps mounting a trial's logs live as 0.24 did; the tests follow resolve_trial_network_plan's new verifier argument and codex's new uid probe and config upload. Searched the three notes for auto_mount, bind mount, mounted, requested_docker_stream, _render_config, environment kwargs, resolve_trial_network_plan, setup hosts and codex-home: no passage describes the log mount or those test fakes (live-events' local_runner passage, step 9, is about receipts and cancellation). None was re-read otherwise."
+  details: "Harbor 0.25 pin (2026-11-11): the runner asks for the live log mount Harbor used to make by default; behaviour on a run is unchanged."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/harbor-0-25-pin"
+  at: "2026-11-11T17:20:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because compose_networks.py and local_runner.py changed. compose_networks passes Harbor 0.25's resolve_trial_network_plan a default VerifierConfig, gives its task-path stand-in a task_dir, and accepts the path check's new exclude argument without applying .harborignore exclusions; local_runner adds auto_mounting: true. Searched both notes for compose_networks, resolve_trial_network_plan, network plan, harborignore, task_dir, auto_mount and log mounts: two-vm-gcp-batch lines 464 and 539 (host paths outside the task directory refused; egress_controlled_phases derived from Harbor's network plan) were read against the new code and still hold; the threat model names the file as a source only. The refusal rules themselves did not change (test_compose_network_guard and the image-build suites pass on the pin except the Docker-daemon tests that also fail on main on this machine). Not re-read otherwise."
+  details: "Harbor 0.25 pin (2026-11-11): argument plumbing for the new network-plan signature; the .harborignore non-exemption is stated in schemas/task-toml.md."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/harbor-0-25-pin"
+  at: "2026-11-11T17:20:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because compose_networks.py and local_runner.py changed. compose_networks passes Harbor 0.25's resolve_trial_network_plan a default VerifierConfig, gives its task-path stand-in a task_dir, and accepts the path check's new exclude argument without applying .harborignore exclusions; local_runner adds auto_mounting: true. Searched both notes for compose_networks, resolve_trial_network_plan, network plan, harborignore, task_dir, auto_mount and log mounts: two-vm-gcp-batch lines 464 and 539 (host paths outside the task directory refused; egress_controlled_phases derived from Harbor's network plan) were read against the new code and still hold; the threat model names the file as a source only. The refusal rules themselves did not change (test_compose_network_guard and the image-build suites pass on the pin except the Docker-daemon tests that also fail on main on this machine). Not re-read otherwise."
+  details: "Harbor 0.25 pin (2026-11-11): argument plumbing for the new network-plan signature; the .harborignore non-exemption is stated in schemas/task-toml.md."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/harbor-0-25-pin"
+  at: "2026-11-11T17:20:22Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-outcome-classification.md, which it cites for the reward contract, gained one paragraph on three fields Harbor 0.25 records that leave a run's identity unchanged. Searched the survey for comparab, unresolved, evaluation_config and identity: no hit; its one link is to the reward contract, which this change does not touch. Not re-read."
+  details: "Harbor 0.25 pin (2026-11-11): comparability paragraph only."

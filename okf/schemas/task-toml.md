@@ -163,6 +163,11 @@ environment start apply the same rule (`privileged_environment_unlocked` in
 over its VM, the grader on that VM included, so its scores are only as trustworthy as its
 agent; see TM-27 in `okf/architectures/security-threat-model.md`.
 
+Harbor 0.25 lets a task list paths in a `.harborignore` that its own checksum and lint skip.
+The platform's path check on a task tree (`compose_networks`, at import, admission and start)
+does not apply those exclusions: a stored tree has no host path to match them on, so a path
+the task ignores is still checked.
+
 ### Sysbox form (preferred)
 
 ```yaml

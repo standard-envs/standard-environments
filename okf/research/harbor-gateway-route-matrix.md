@@ -290,3 +290,21 @@ plugin runs"). Which API keys the gateway admits for it is the any-key rule of t
 triage plan's layer 1, not this row's; the proxy, not the harness, translates between the
 Anthropic protocol and a key's own provider. No retained trial proves the route yet; the
 table's langgraph rows are re-derived at the pin move, not edited here.
+
+## 2026-11-11: route mappings at the Harbor 0.25 pin
+
+Harbor 0.25 parses model names with LiteLLM in place of each adapter's own prefix split, and
+three gateway mappings in the tables above no longer hold at pin `9aa40e3f`:
+
+| Harness | Mapping before | Mapping at 0.25 | Why |
+|---|---|---|---|
+| aider | Harbor model `openai/openai/<alias>` | `openai/<alias>` | the adapter no longer drops a segment |
+| nemo-agent | Harbor model `openai/openai/<alias>`, kwargs `llm_type` | `openai/<alias>`, kwargs `llm_type` | the same |
+| grok-build | kwargs `grok_config` | kwargs `model_api_format=openai_chat_completions` | Harbor keeps a `grok_config` overlay as the user's own entry and no longer completes it; Grok's OpenAI default is the Responses API, and the gateway speaks chat |
+
+goose and openclaw newly accept OpenRouter models in Harbor's source. Ten rows read their key
+through the model connection (`key_resolution` `model_connection`) where the tables say
+`harbor_env`; both deliver the run's scoped key.
+
+None of these is proven by a smoke run at this pin. `test_harness_launch_snapshot.py` records
+what each installed agent starts its CLI with for these mappings, with no container.

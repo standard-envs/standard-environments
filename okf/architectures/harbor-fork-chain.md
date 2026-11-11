@@ -208,6 +208,27 @@ verifier retains its own network policy. These changes do not change the Harbor
 pin, wheel manifests or installed-commit proof rules.
 
 
+## 2026-11-11 pin move to Harbor 0.25
+
+The pin moved from `72b84efc`, the last head of `patched/v0.24.0`, to `9aa40e3f`, the head of
+`patched/v0.25.0`: upstream Harbor 0.25.0 and RewardKit 0.2.4 with the fork's patches replayed onto
+them (harbor-patches#86, 83 patches in, none dropped) and patch `model-name-aliases`
+(harbor-patches#87). `patched/v0.25.0` is now the fork's default branch.
+
+Upstream deleted `harbor.agents.model_connection`, which the fork's `scoped-model-credentials`
+patch had edited. The patch's rules now live in upstream's `harbor.llms.litellm_config` and
+`harbor.agents.agent_auth_resolution`: a trial's scoped key, AWS identity or Vertex identity is
+never completed from the Harbor process's own environment, and a partial or blank one is refused.
+
+`model-name-aliases` restores two readings 0.25 lost. Upstream now parses model names with
+LiteLLM and leaves a name whole when LiteLLM cannot place its prefix. The fork reads `google/x`
+as `gemini/x`, and the agy adapter takes the last segment of a name with no provider, so
+`antigravity/<id>` reaches `agy --model` as `<id>`.
+
+What GE changed to follow the pin is in "Harbor 0.25 pin" in
+[harbor-harness-matrix.md](harbor-harness-matrix.md). The three pin lines and the lock moved
+with `mise run harbor:pin`; `HARBOR_PINNED_VERSION` is `0.25.0`.
+
 ## 2026-10-31 pin move for dependency folders
 
 The pin moved from `e8d60a56` to `4402459d`, the head of `patched/v0.24.0` after harbor-patches PR

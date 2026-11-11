@@ -276,10 +276,6 @@ grader timeouts and sizes, at most 3 suggestions per page, `ra_plan`'s byte and 
   stale marker would also let a group report from an earlier analysis through.
 - **Regrades write 0.0 for the earlier steps' checks**, as above, and still need the agent's
   4-CPU container to replay them.
-- **The grader's Reward Kit wheel is stale.** `evals/generator/rubric/vendor/` still holds the
-  wheel added in PR #950. Five of its modules differ from the platform's pin and four are missing,
-  though `bundle.toml` says it is built from that pin. The scoring module (`reward.py`) is identical, and
-  the test compares only the version string.
 - **`ra_judge_metrics.py` is benchmark-specific**: it reads one benchmark family's `recall` and
   `findings` rewards for every run.
 - **Editable prompts that disagree with the code**: `SKILL.md` step 9 lists fewer files than
