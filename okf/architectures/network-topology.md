@@ -62,9 +62,11 @@ SSH and RDP from anywhere. No machine is attached to it.
 | Zero VM `ge-dev-zero` | Private, plus a public address for outbound | Port 4848 from machines tagged `ge-dev-main`; SSH from IAP. The tunnel sends only `/sync/*` on to it | Cloud SQL |
 | Cloud SQL `ge-dev-pg` | Private `10.124.0.3`; a public address is also on | The app dials the private address with IAM login. The public address has no authorized network, so it answers only connections made through Google's connector with a valid identity; it stays on for developer laptops | Nothing |
 | Batch VMs | A temporary public address each | Nothing: `ge-batch-deny-ingress` denies all inbound | Anything: `ge-batch-allow-egress`. In practice the gateway's runtime facade, model providers, package and image hosts, GCS and Artifact Registry |
-| Gateway runtime facade `ge-litellm-poc-runtime` | Public Cloud Run URL | Any caller, but only inference routes, and each call needs that job's own key | Model providers |
-| Gateway control service `ge-litellm-poc` | Public Cloud Run URL | Only calls signed by our service account (Cloud Run IAM) | Its key store, `ge-litellm-poc-pg`, a separate small Cloud SQL instance with a public address and no authorized network |
+| Gateway runtime facade `ge-litellm-poc-runtime` | Public Cloud Run URL | Any caller, but only inference routes, and each call needs that job's own key | The gateway service below, to which it forwards those routes. It holds no database access and calls no provider itself |
+| Gateway service `ge-litellm-poc` | Public Cloud Run URL | Only calls signed by our service account (Cloud Run IAM): the facade, the API and the worker | Model providers, and its key store `ge-litellm-poc-pg`, a separate small Cloud SQL instance with a public address and no authorized network |
 | Cloud Run jobs (`ge-plugin-run`, `ge-billing`, the gateway syncs) | None | Nothing: they are started, run and exit | Cloud SQL, GCS, the gateway |
+
+A model call from a batch VM therefore goes VM, facade, gateway service, provider; a failed call is traced in that order.
 
 The control plane never connects to a batch VM. It launches and watches a job through
 Google's Batch API, and the VM ships each phase's files to GCS

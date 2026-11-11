@@ -411,10 +411,10 @@ footer { font-size: 13px; color: var(--muted); border-top: 1px solid var(--line)
           <tr><td>Main VM</td><td>Private, plus one reserved public address for outbound calls</td><td>Nothing. Browsers arrive down a Cloudflare tunnel the VM opened; SSH only through Google's identity proxy</td><td>Cloud SQL, Temporal, Zero, Google's APIs, the gateway</td></tr>
           <tr><td>Temporal VM</td><td>Private, in its own network peered with the main one</td><td>Nothing. Port 7233 from the main network only, with a client certificate</td><td>Cloud SQL</td></tr>
           <tr><td>Zero VM</td><td>Private</td><td>Nothing. Port 4848 from the main VM only</td><td>Cloud SQL</td></tr>
-          <tr><td>Cloud SQL</td><td>Private address inside the main network</td><td>Nothing: a public address is still switched on, with no network authorized on it</td><td>Nothing</td></tr>
+          <tr><td>Cloud SQL</td><td>Private address inside the main network, plus a public address kept for developer laptops</td><td>Only connections made through Google's connector with a valid identity; no network is authorized by address</td><td>Nothing</td></tr>
           <tr><td>Trial VMs</td><td>A temporary public address each, for the life of one trial phase</td><td>Nothing: every inbound packet is denied</td><td>Anything: the gateway, model providers, package and image hosts, the content store</td></tr>
-          <tr><td>Model gateway, runtime side</td><td>Public</td><td>Inference calls that carry that job's own key</td><td>Model providers</td></tr>
-          <tr><td>Model gateway, control side</td><td>Public URL</td><td>Only calls signed by our service account</td><td>Its own key store</td></tr>
+          <tr><td>Model gateway, public facade</td><td>Public</td><td>Inference calls that carry that job's own key</td><td>The gateway service, to which it forwards them</td></tr>
+          <tr><td>Model gateway, service</td><td>Public URL</td><td>Only calls signed by our service account: the facade, the API, the worker</td><td>Model providers and its own key store</td></tr>
           <tr><td>Plugin and billing jobs</td><td>None</td><td>Nothing: they are started, run and exit</td><td>Cloud SQL, the content store, the gateway</td></tr>
         </tbody>
       </table>
