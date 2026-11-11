@@ -622,6 +622,29 @@
       "releases.astral.sh"
     ]
   },
+  "fabric": {
+    "inference": [],
+    "setup": [
+      "deb.debian.org",
+      "debian.map.fastlydns.net",
+      "security.debian.org",
+      "archive.ubuntu.com",
+      "security.ubuntu.com",
+      "ports.ubuntu.com",
+      "dl-cdn.alpinelinux.org",
+      "raw.githubusercontent.com",
+      "github.com",
+      "codeload.github.com",
+      "release-assets.githubusercontent.com",
+      "objects.githubusercontent.com",
+      "nodejs.org",
+      "registry.npmjs.org",
+      "pypi.org",
+      "files.pythonhosted.org",
+      "astral.sh",
+      "releases.astral.sh"
+    ]
+  },
   "fx": {
     "inference": [],
     "setup": [

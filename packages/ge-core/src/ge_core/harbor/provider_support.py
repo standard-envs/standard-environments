@@ -11,6 +11,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from enum import StrEnum
 from pathlib import Path
+from types import MappingProxyType
 from typing import cast
 
 from ge_core.harbor.compaction import CompactionSetting
@@ -56,7 +57,7 @@ __all__ = [
 HARBOR_MODEL_NAME_SEPARATOR = "/"
 
 #: Harbor's canonical OpenRouter key name.  The re-derivation test pins this
-#: against ``harbor.agents.model_connection.PROVIDERS`` so a rename fails loudly
+#: against ``harbor.agents.agent_auth_resolution.PROVIDERS`` so a rename fails loudly
 #: rather than turning a reason string into a lie.
 OPENROUTER_API_KEY_ENV = "OPENROUTER_API_KEY"
 
@@ -154,6 +155,9 @@ class HarnessProviderSupport:
     #: How the platform gateway reaches this harness; None means the wire
     #: protocol's default channel.
     gateway_channel: GatewayChannel | None = None
+    #: Channels earlier pins launched this harness under; a stored run that carries
+    #: one's model prefix and fixed kwargs is read under it.
+    earlier_gateway_channels: tuple[GatewayChannel, ...] = ()
     #: How this agent is told to compact at a run's context window; None sends
     #: nothing. Its own values, never part of the job's shared channel.
     compaction: CompactionSetting | None = None
@@ -171,6 +175,13 @@ def gateway_channel_for(harness: str) -> GatewayChannel:
     if row.gateway_protocol is GatewayProtocol.UNPROVEN:
         raise ValueError(f"{harness} has no source-proven gateway route")
     return row.gateway_channel or gateway_protocol_definition(row.gateway_protocol)
+
+
+def recorded_gateway_channels(harness: str) -> tuple[GatewayChannel, ...]:
+    """Every channel a stored run of this harness may carry: earlier pins' first,
+    today's last. Fails closed like `gateway_channel_for`."""
+    current = gateway_channel_for(harness)
+    return (*PINNED_HARNESS_PROVIDER_SUPPORT[harness].earlier_gateway_channels, current)
 
 
 def compaction_setting_for(harness: str) -> CompactionSetting | None:
@@ -208,7 +219,36 @@ def harness_accepts_provider(harness: str, provider: str) -> bool:
     if row.model_name_separator != HARBOR_MODEL_NAME_SEPARATOR:
         # The gate exists but no `provider/model` route name reaches it.
         return False
-    return provider in row.accepted_providers
+    return not harbor_provider_names(provider).isdisjoint(row.accepted_providers)
+
+
+#: Pinned Harbor's `provider_aliases()`, kept here so the roster needs no Harbor to read
+#: a provider name; a pin move that changes the map fails the registry tests.
+PINNED_PROVIDER_ALIASES: Mapping[str, str] = MappingProxyType(
+    {
+        "ai21_chat": "ai21",
+        "anthropic_text": "anthropic",
+        "bedrock": "amazon-bedrock",
+        "cohere_chat": "cohere",
+        "github_copilot": "github-copilot",
+        "google": "gemini",
+        "litellm_proxy": "openai",
+        "llamaapi": "llama",
+        "openai_responses": "openai-responses",
+        "together_ai": "together",
+        "vercel": "vercel_ai_gateway",
+    }
+)
+
+
+def harbor_provider_names(provider: str) -> frozenset[str]:
+    """Every name pinned Harbor reads as ``provider``: its own and each alias, so
+    our `google` and Harbor 0.25's `gemini` are one provider."""
+    aliases = PINNED_PROVIDER_ALIASES
+    canonical = aliases.get(provider, provider)
+    return frozenset(
+        {canonical, *(alias for alias, name in aliases.items() if name == canonical)}
+    )
 
 
 def harness_is_credentialless(harness: str) -> bool:
@@ -487,13 +527,14 @@ def _derive_key_resolution(row: HarnessProviderSupport, source: str) -> KeyResol
         if (
             isinstance(node, ast.Call)
             and isinstance(node.func, ast.Name)
-            and node.func.id == "resolve_litellm_kwargs"
+            and node.func.id == "litellm_client_kwargs"
             and any(
-                isinstance(arg, ast.Attribute)
-                and isinstance(arg.value, ast.Name)
-                and arg.value.id == "self"
-                and arg.attr == "_resolve_env"
-                for arg in node.args
+                keyword.arg == "explicit_env"
+                and isinstance(keyword.value, ast.Attribute)
+                and isinstance(keyword.value.value, ast.Name)
+                and keyword.value.value.id == "self"
+                and keyword.value.attr == "_extra_env"
+                for keyword in node.keywords
             )
         ):
             found.add(KeyResolution.MODEL_CONNECTION)
@@ -555,24 +596,24 @@ def _derive_gateway_blocker(row: HarnessProviderSupport, source: str) -> str | N
 
 
 def _openai_connection_supports_gateway_runtime() -> bool:
-    from harbor.agents.model_connection import PROVIDERS
+    from harbor.agents.agent_auth_resolution import PROVIDERS
 
     provider = PROVIDERS.get("openai")
     return bool(
         provider
-        and "OPENAI_API_KEY" in provider.api_key_envs
-        and "OPENAI_BASE_URL" in provider.base_url_envs
+        and "OPENAI_API_KEY" in provider.api_key_candidate_names
+        and "OPENAI_BASE_URL" in provider.base_url_candidate_names
     )
 
 
 def _anthropic_connection_supports_gateway_runtime() -> bool:
-    from harbor.agents.model_connection import PROVIDERS
+    from harbor.agents.agent_auth_resolution import PROVIDERS
 
     provider = PROVIDERS.get("anthropic")
     return bool(
         provider
-        and "ANTHROPIC_API_KEY" in provider.api_key_envs
-        and "ANTHROPIC_BASE_URL" in provider.base_url_envs
+        and "ANTHROPIC_API_KEY" in provider.api_key_candidate_names
+        and "ANTHROPIC_BASE_URL" in provider.base_url_candidate_names
     )
 
 
@@ -726,6 +767,7 @@ def _row(
     gateway_evidence: tuple[str, ...] = (),
     gateway_blocker: str | None = None,
     gateway_channel: GatewayChannel | None = None,
+    earlier_gateway_channels: tuple[GatewayChannel, ...] = (),
     compaction: CompactionSetting | None = None,
 ) -> HarnessProviderSupport:
     return HarnessProviderSupport(
@@ -746,6 +788,7 @@ def _row(
         gateway_evidence=gateway_evidence,
         gateway_blocker=gateway_blocker,
         gateway_channel=gateway_channel,
+        earlier_gateway_channels=earlier_gateway_channels,
         compaction=compaction,
     )
 
@@ -819,13 +862,11 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             "Scoped model connection reaches the host-side model client.",
             branch=frozenset({"openai"}),
             evidence=(
-                "MODEL_CONNECTION = ModelConnectionSpec()",
-                "connection_kwargs = resolve_litellm_kwargs(",
-                "self._resolve_env,",
-                'configured_base_url = llm_kwargs.pop("api_base", None)',
-                "if llm_kwargs.get(name) is None:",
-                "llm_kwargs[name] = value",
-                "api_base = configured_base_url",
+                "MODEL_CONNECTION = ModelConnectionSpec(",
+                "llm_kwargs, api_base = litellm_client_kwargs(",
+                "self.model_connection,",
+                "explicit_env=self._extra_env,",
+                "api_base=self.options.api_base,",
             ),
             key_symbol="Terminus2.__init__",
             key_resolution=KeyResolution.MODEL_CONNECTION,
@@ -833,13 +874,11 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             routing_mechanism=HarnessRoutingMechanism.RESOLVED_MODEL_CONNECTION,
             gateway_protocol=GatewayProtocol.OPENAI_COMPATIBLE,
             gateway_evidence=(
-                "MODEL_CONNECTION = ModelConnectionSpec()",
-                "connection_kwargs = resolve_litellm_kwargs(",
-                "self._resolve_env,",
-                'configured_base_url = llm_kwargs.pop("api_base", None)',
-                "if llm_kwargs.get(name) is None:",
-                "llm_kwargs[name] = value",
-                "api_base = configured_base_url",
+                "MODEL_CONNECTION = ModelConnectionSpec(",
+                "llm_kwargs, api_base = litellm_client_kwargs(",
+                "self.model_connection,",
+                "explicit_env=self._extra_env,",
+                "api_base=self.options.api_base,",
             ),
             # Harbor's own argument: the free tokens below which it summarizes,
             # counted against the 1,000,000 Harbor assumes for a model it does not know.
@@ -865,9 +904,9 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             routing_mechanism=HarnessRoutingMechanism.EXTERNAL_CLI,
             gateway_protocol=GatewayProtocol.ANTHROPIC_COMPATIBLE,
             gateway_evidence=(
-                'base_url_envs=("ANTHROPIC_BASE_URL",)',
+                'base_url_candidate_names=["ANTHROPIC_BASE_URL"],',
                 '"ANTHROPIC_BASE_URL": (None if use_bedrock else '
-                "access.configured_base_url)",
+                "access.execution_base_url),",
                 'if "ANTHROPIC_BASE_URL" in env and "ANTHROPIC_MODEL" in env:',
             ),
             # Its compaction variable only: it compacts 33,000 below it (20,000 held
@@ -887,18 +926,18 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             "Scoped BYOK delivers the gateway endpoint, key, and full model ID.",
             branch=frozenset({"openai"}),
             evidence=(
-                'byok = self._get_env("COPILOT_PROVIDER_BASE_URL")',
+                'env = {"COPILOT_PROVIDER_BASE_URL": byok}',
                 '"COPILOT_PROVIDER_API_KEY",',
-                "if (value := self._get_env(name)) is not None:",
+                "if (value := resolve_env(name)) is not None:",
                 'self.model_name.split("/", 1)[-1]',
             ),
             key_symbol="run",
-            key_resolution=KeyResolution.HARBOR_ENV,
+            key_resolution=KeyResolution.MODEL_CONNECTION,
             routing_class=HarnessRoutingClass.ADAPTER_ROUTING,
             routing_mechanism=HarnessRoutingMechanism.AGENT_ENV,
             gateway_protocol=GatewayProtocol.OPENAI_COMPATIBLE,
             gateway_evidence=(
-                'env["COPILOT_PROVIDER_BASE_URL"] = byok',
+                'base_url_destination_names={"default": "COPILOT_PROVIDER_BASE_URL"},',
                 '"COPILOT_PROVIDER_API_KEY",',
                 'self.model_name.split("/", 1)[-1]',
                 'model_flag = f"--model={shlex.quote(model)}"',
@@ -922,26 +961,36 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
         _row(
             "aider",
             "harbor.agents.installed.aider",
-            GateKind.RUN_REJECTS_OUTSIDE_SET,
+            GateKind.EXPLICIT_ENDPOINT_HANDOFF,
             frozenset({"anthropic", "openai"}),
-            "run() raises for any provider outside the inline set.",
-            evidence=('raise ValueError(f"Unsupported provider: {provider}")',),
+            (
+                "Aider hands the whole name to LiteLLM; the connection names OpenAI "
+                "chat and Anthropic messages, with a key and endpoint for each."
+            ),
+            branch=frozenset({"anthropic", "openai"}),
+            evidence=('params["api_key"] = access.api_key',),
             key_symbol="run",
             key_resolution=KeyResolution.MODEL_CONNECTION,
             routing_class=HarnessRoutingClass.SHARED_ROUTING,
             routing_mechanism=HarnessRoutingMechanism.RESOLVED_MODEL_CONNECTION,
             gateway_protocol=GatewayProtocol.OPENAI_COMPATIBLE,
             gateway_evidence=(
-                'provider not in {"anthropic", "openai"}',
-                '"AIDER_API_KEY": f"{provider}={api_key}"',
-                'f"{restore_flag}{extra_flags}--model={model} "',
-                'provider, model = self.model_name.split("/", 1)',
+                'params["api_base"] = access.execution_base_url',
+                'ModelApiFormat.OPENAI_CHAT_COMPLETIONS: "OPENAI_BASE_URL",',
+                'f"{restore_flag}{extra_flags}--model={shlex.quote(model)} "',
+                "model = litellm_model_name(",
             ),
-            # Aider strips one provider segment and routes bare `openrouter/`
-            # names to OpenRouter itself, so the model keeps `openai/` twice.
+            # Aider passes the whole name to LiteLLM, which routes `openai/<alias>`
+            # to the endpoint as an OpenAI model named by the alias.
             gateway_channel=_openai_channel(
-                harbor_model_prefix="openai/openai",
                 extra_env={"OPENAI_API_BASE": "{base_url}"},
+            ),
+            # Harbor 0.24's aider dropped one segment, so its runs keep `openai/` twice.
+            earlier_gateway_channels=(
+                _openai_channel(
+                    harbor_model_prefix="openai/openai",
+                    extra_env={"OPENAI_API_BASE": "{base_url}"},
+                ),
             ),
             # aider's own variable; it counts chat history only, so the whole prompt
             # is that plus its system prompt, repo map and files when it summarizes.
@@ -969,15 +1018,15 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
                 "routes, preserving model suffixes such as :free."
             ),
             gate_symbol="PROVIDER_API_KEY_ENVS",
-            evidence=("provider, model = self.model_name.split(separator, 1)",),
+            evidence=("provider, model = self._parse_model_name(self.model_name)",),
             separator="/",
             key_symbol="_resolve_api_key",
-            key_resolution=KeyResolution.HARBOR_ENV,
+            key_resolution=KeyResolution.MODEL_CONNECTION,
             routing_class=HarnessRoutingClass.ADAPTER_ROUTING,
             routing_mechanism=HarnessRoutingMechanism.AGENT_ENV,
             gateway_evidence=(
-                "provider, model = self.model_name.split(separator, 1)",
-                'env["CLINE_BASE_URL"] = access.configured_base_url',
+                "provider, model = self._parse_model_name(self.model_name)",
+                'env["CLINE_BASE_URL"] = base_url',
                 '--baseurl "$CLINE_BASE_URL"',
             ),
             gateway_protocol=GatewayProtocol.OPENAI_COMPATIBLE,
@@ -994,7 +1043,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             ),
             evidence=(
                 "MODEL_CONNECTION = ModelConnectionSpec(",
-                'model = self.model_name.split("/", 1)[-1]',
+                "model = self._resolved_model_name()",
             ),
             key_symbol="run",
             key_resolution=KeyResolution.MODEL_CONNECTION,
@@ -1008,7 +1057,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
                 '_GATEWAY_PROVIDER = "harbor_gateway"',
                 'config["model_provider"] = _GATEWAY_PROVIDER',
                 '"base_url": openai_base_url,',
-                'model = self.model_name.split("/", 1)[-1]',
+                "model = self._resolved_model_name()",
             ),
             # Codex's own compaction key, written to config.toml by Harbor; Codex caps
             # it at 90% of the 272,000 it assumes for a model it does not know.
@@ -1024,7 +1073,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             frozenset(),
             _UNDETERMINED_NOTE,
             gateway_evidence=(
-                'model = self.model_name.split("/")[-1]',
+                "model = self._parse_model_name(self.model_name)[1]",
                 'cenv.get("SNOWFLAKE_HOST")',
             ),
             gateway_blocker=(
@@ -1050,7 +1099,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             "gemini-cli",
             "harbor.agents.installed.gemini_cli",
             GateKind.CONNECTION_DEFAULT_PROVIDER,
-            frozenset({"google"}),
+            frozenset({"gemini"}),
             (
                 "MODEL_CONNECTION pins the provider, so the model-name prefix "
                 "never selects one."
@@ -1061,8 +1110,8 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             routing_class=HarnessRoutingClass.SHARED_ROUTING,
             routing_mechanism=HarnessRoutingMechanism.RESOLVED_MODEL_CONNECTION,
             gateway_evidence=(
-                'base_url_envs=("GOOGLE_GEMINI_BASE_URL",)',
-                'model = self.model_name.split("/")[-1]',
+                'base_url_candidate_names=["GOOGLE_GEMINI_BASE_URL"],',
+                "model = self._short_model_name()",
             ),
             gateway_blocker=(
                 "gemini-cli speaks Gemini generateContent through "
@@ -1076,21 +1125,21 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             GateKind.UNDETERMINED,
             frozenset(),
             (
-                "`run()` demands a `provider/model` name and discards the prefix, "
+                "`run()` passes agy the model id and names no provider, "
                 "so no provider-selectable route is inferred. Harbor v0.22 does "
-                "support headless Gemini API-key and ADC auth, but the helper "
-                "indirection leaves that credential path unproven here."
+                "support headless Gemini API-key and ADC auth through its model "
+                "connection, and GE runs it from a sign-in."
             ),
             evidence=(
-                'raise ValueError("Model name must be in the format '
-                'provider/model_name")',
+                'raise ValueError("Model name is required")',
                 "def _resolve_api_key",
             ),
             key_symbol="_resolve_api_key",
+            key_resolution=KeyResolution.MODEL_CONNECTION,
             routing_class=HarnessRoutingClass.SUBSCRIPTION_CLI,
             routing_mechanism=HarnessRoutingMechanism.EXTERNAL_CLI,
             gateway_evidence=(
-                'model = self.model_name.split("/")[-1]',
+                "provider, model = self._parse_model_name(self.model_name)",
                 "def _resolve_auth_token_path",
             ),
             gateway_blocker=(
@@ -1102,7 +1151,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             "antigravity-sdk",
             "harbor.agents.installed.antigravity_sdk",
             GateKind.CONNECTION_DEFAULT_PROVIDER,
-            frozenset({"google"}),
+            frozenset({"gemini"}),
             "Native Google API-key connection declared by Harbor.",
             evidence=("MODEL_CONNECTION = ModelConnectionSpec(",),
             key_symbol="run",
@@ -1111,7 +1160,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             routing_mechanism=HarnessRoutingMechanism.RESOLVED_MODEL_CONNECTION,
             gateway_evidence=(
                 "gemini_api_key = self.model_connection.api_key",
-                'model_key = self.model_name.split("/")[-1]',
+                "model_key = self._parse_model_name(self.model_name)[1]",
             ),
             gateway_blocker=(
                 "antigravity-sdk requires GEMINI_API_KEY and keeps only the final "
@@ -1136,9 +1185,12 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
         _row(
             "goose",
             "harbor.agents.installed.goose",
-            GateKind.RUN_REJECTS_OUTSIDE_SET,
-            frozenset({"anthropic", "databricks", "google", "openai", "tetrate"}),
-            "run() raises for any provider outside the inline set.",
+            GateKind.CLASS_PROVIDER_SET,
+            frozenset(
+                {"anthropic", "databricks", "google", "openai", "openrouter", "tetrate"}
+            ),
+            "run() raises for any provider outside the module's provider set.",
+            gate_symbol="_GOOSE_PROVIDERS",
             evidence=('raise ValueError(f"Unsupported provider: {provider}")',),
             key_symbol="run",
             key_resolution=KeyResolution.MODEL_CONNECTION,
@@ -1148,7 +1200,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             gateway_evidence=(
                 '"GOOSE_MODEL": model',
                 '"GOOSE_PROVIDER": provider',
-                "MODEL_CONNECTION = ModelConnectionSpec(passthrough=True)",
+                "MODEL_CONNECTION = ModelConnectionSpec(",
             ),
             # goose's own compaction variable: a share of the 128,000 it assumes for a
             # model it does not know; a share of 1 or more turns its compaction off.
@@ -1161,37 +1213,48 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
         _row(
             "grok-build",
             "harbor.agents.installed.grok_build",
-            GateKind.PROVIDER_MAPPING_KEYS,
+            GateKind.EXPLICIT_ENDPOINT_HANDOFF,
             frozenset({"anthropic", "openai", "openrouter"}),
             (
-                "A known non-xAI prefix configures that provider's base_url and "
-                "env key; anything else is treated as a native xAI slug and is "
-                "not measured here."
+                "A non-xAI prefix with a known endpoint gets a generated model "
+                "entry carrying its base_url, key variable and API backend; a "
+                "native xAI slug is not measured here."
             ),
-            gate_symbol="_PROVIDERS",
-            evidence=("if provider in self._PROVIDERS and rest:",),
+            branch=frozenset({"anthropic", "openai", "openrouter"}),
+            evidence=(
+                "if not access.candidate_base_url and provider not in PROVIDERS:",
+                '"base_url": access.candidate_base_url,',
+            ),
             key_symbol="run",
-            key_resolution=KeyResolution.HARBOR_ENV,
+            key_resolution=KeyResolution.MODEL_CONNECTION,
             routing_class=HarnessRoutingClass.ADAPTER_ROUTING,
             routing_mechanism=HarnessRoutingMechanism.AGENT_ENV,
             gateway_protocol=GatewayProtocol.OPENAI_COMPATIBLE,
             gateway_evidence=(
-                "if provider in self._PROVIDERS and rest:",
-                "self._deep_merge(config, self.options.grok_config or {})",
-                '"env_key": "OPENAI_API_KEY",',
+                '"base_url": access.candidate_base_url,',
+                '"env_key": self._connection_key_name(),',
+                '"api_backend": self._connection_backend(),',
             ),
+            # Grok's OpenAI default is the Responses API; the gateway serves chat
+            # completions.
             gateway_channel=_openai_channel(
-                agent_kwargs={
-                    "grok_config": {
-                        "model": {
-                            "{gateway_model}": {
-                                "base_url": "{base_url}",
-                                "api_backend": "chat_completions",
-                                "env_key": "OPENAI_API_KEY",
+                agent_kwargs={"model_api_format": "openai_chat_completions"}
+            ),
+            # Harbor 0.24 completed this partial `grok_config` entry itself.
+            earlier_gateway_channels=(
+                _openai_channel(
+                    agent_kwargs={
+                        "grok_config": {
+                            "model": {
+                                "{gateway_model}": {
+                                    "base_url": "{base_url}",
+                                    "api_backend": "chat_completions",
+                                    "env_key": "OPENAI_API_KEY",
+                                }
                             }
                         }
                     }
-                }
+                ),
             ),
             # Its own compaction variable: a whole percent of the 200,000 it assumes,
             # so the trigger is up to 2,000 tokens before 90%.
@@ -1224,16 +1287,16 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             gate_symbol="_NATIVE_PROVIDERS",
             branch=frozenset({"openrouter"}),
             evidence=(
-                'env["OPENROUTER_API_KEY"] = openrouter_key',
-                "if provider in _NATIVE_PROVIDERS:",
+                'key_names = native[1] if native else ["OPENROUTER_API_KEY"]',
+                'provider in _NATIVE_PROVIDERS or provider == "openrouter"',
             ),
             key_symbol="run",
-            key_resolution=KeyResolution.HARBOR_ENV,
+            key_resolution=KeyResolution.MODEL_CONNECTION,
             routing_class=HarnessRoutingClass.ADAPTER_ROUTING,
             routing_mechanism=HarnessRoutingMechanism.AGENT_ENV,
             gateway_evidence=(
-                'openrouter_key = self._get_env("OPENROUTER_API_KEY")',
-                'base_url = self._get_env("OPENAI_BASE_URL")',
+                'and access.base_url_source_name == "OPENAI_BASE_URL"',
+                'hermes_provider_flag = "harbor-endpoint"',
             ),
             gateway_protocol=GatewayProtocol.OPENAI_COMPATIBLE,
             # Its own token cap in config.yaml; the ratio beside it is raised so the
@@ -1261,9 +1324,9 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
                 "canonical provider identities."
             ),
             gate_symbol="_PROVIDER_KEY_ENV",
-            evidence=("junie_provider = _PROVIDER_ALIASES.get(provider)",),
+            evidence=("native_provider = _PROVIDER_ALIASES.get(provider.lower())",),
             key_symbol="_build_auth_env",
-            key_resolution=KeyResolution.HARBOR_ENV,
+            key_resolution=KeyResolution.MODEL_CONNECTION,
             routing_class=HarnessRoutingClass.ADAPTER_ROUTING,
             routing_mechanism=HarnessRoutingMechanism.AGENT_ENV,
             gateway_evidence=(
@@ -1289,7 +1352,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             evidence=(
                 "--agent-env=KIMI_MODEL_BASE_URL",
                 "--agent-env=KIMI_MODEL_API_KEY",
-                'env["KIMI_MODEL_NAME"] = self.model_name',
+                'env["KIMI_MODEL_NAME"] = model',
             ),
             key_resolution=KeyResolution.SCOPED_ENV,
             routing_class=HarnessRoutingClass.ADAPTER_ROUTING,
@@ -1297,7 +1360,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             gateway_protocol=GatewayProtocol.OPENAI_COMPATIBLE,
             gateway_evidence=(
                 "--agent-env=KIMI_MODEL_BASE_URL",
-                'env["KIMI_MODEL_NAME"] = self.model_name',
+                'env["KIMI_MODEL_NAME"] = model',
             ),
             gateway_channel=_openrouter_named_channel(
                 api_key_env="KIMI_MODEL_API_KEY",
@@ -1348,13 +1411,13 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
                 "f\"Unsupported provider '{provider}' for kimi-cli. \"",
             ),
             key_symbol="_resolve_api_key",
-            key_resolution=KeyResolution.HARBOR_ENV,
+            key_resolution=KeyResolution.MODEL_CONNECTION,
             routing_class=HarnessRoutingClass.ADAPTER_ROUTING,
             routing_mechanism=HarnessRoutingMechanism.AGENT_ENV,
             gateway_evidence=(
-                "val = self._get_env(key)",
-                "self.options.base_url or access.configured_base_url "
-                'or pcfg["base_url"]',
+                "self._extra_env[name]",
+                "base_url = self.model_connection.candidate_base_url or "
+                'pcfg["base_url"]',
                 '"type": "openai_legacy"',
             ),
             gateway_protocol=GatewayProtocol.OPENAI_COMPATIBLE,
@@ -1402,15 +1465,15 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             ),
             gate_symbol="_DIRECT_PROVIDERS",
             branch=frozenset({"openrouter"}),
-            evidence=('if sep and provider == "openrouter":',),
+            evidence=('access.provider == "openrouter"',),
             key_symbol="run",
-            key_resolution=KeyResolution.HARBOR_ENV,
+            key_resolution=KeyResolution.MODEL_CONNECTION,
             routing_class=HarnessRoutingClass.ADAPTER_ROUTING,
             routing_mechanism=HarnessRoutingMechanism.AGENT_ENV,
             gateway_protocol=GatewayProtocol.OPENAI_COMPATIBLE,
             gateway_evidence=(
-                'if sep and provider == "openrouter":',
-                "self.openrouter_base_url,",
+                'access.provider == "openrouter"',
+                '"openrouter_base_url",',
             ),
             # DeerFlow strips the openrouter/ segment before calling its
             # OpenAI-compatible client, so the gateway model carries it twice.
@@ -1437,8 +1500,8 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             frozenset({"openai"}),
             "The resolved connection supplies the model, key, and OpenAI base URL.",
             evidence=(
-                'base_url_envs=("OPENAI_BASE_URL", "OPENAI_API_BASE")',
-                'f"mini-swe-agent --yolo --model={self.model_name}',
+                'base_url_candidate_names=["OPENAI_BASE_URL", "OPENAI_API_BASE"],',
+                'f"mini-swe-agent --yolo --model={shlex.quote(model_name)}',
             ),
             key_symbol="run",
             key_resolution=KeyResolution.MODEL_CONNECTION,
@@ -1446,8 +1509,8 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             routing_mechanism=HarnessRoutingMechanism.RESOLVED_MODEL_CONNECTION,
             gateway_protocol=GatewayProtocol.OPENAI_COMPATIBLE,
             gateway_evidence=(
-                'base_url_envs=("OPENAI_BASE_URL", "OPENAI_API_BASE")',
-                'f"mini-swe-agent --yolo --model={self.model_name}',
+                'base_url_candidate_names=["OPENAI_BASE_URL", "OPENAI_API_BASE"],',
+                'f"mini-swe-agent --yolo --model={shlex.quote(model_name)}',
             ),
         ),
         _row(
@@ -1457,13 +1520,13 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             frozenset({"openai"}),
             (
                 "llm_type=litellm hands LITELLM_API_KEY, LITELLM_BASE_URL, and the "
-                "model after Harbor's leading provider segment to the toolkit."
+                "whole model name to the toolkit."
             ),
             branch=frozenset({"openai"}),
             evidence=(
                 'api_key_env="LITELLM_API_KEY",',
                 'base_url_env="LITELLM_BASE_URL",',
-                'parts = self.model_name.split("/", 1)',
+                'explicit = native_options.get("llm_type")',
             ),
             key_symbol="_resolve_env_value",
             key_resolution=KeyResolution.HARBOR_ENV,
@@ -1477,10 +1540,18 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             gateway_channel=_openai_channel(
                 api_key_env="LITELLM_API_KEY",
                 base_url_env="LITELLM_BASE_URL",
-                # Harbor removes one prefix; NAT's LiteLLM needs the remaining
-                # openai/ prefix to preserve the gateway's exact model name.
-                harbor_model_prefix="openai/openai",
+                # NAT's LiteLLM reads `openai/<alias>` as the alias on an OpenAI
+                # endpoint, which is the gateway's exact model name.
                 agent_kwargs={"llm_type": "litellm"},
+            ),
+            # Harbor 0.24 removed one prefix, so its runs keep `openai/` twice.
+            earlier_gateway_channels=(
+                _openai_channel(
+                    api_key_env="LITELLM_API_KEY",
+                    base_url_env="LITELLM_BASE_URL",
+                    harbor_model_prefix="openai/openai",
+                    agent_kwargs={"llm_type": "litellm"},
+                ),
             ),
         ),
         _row(
@@ -1490,8 +1561,8 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             frozenset({"openai"}),
             "The resolved connection supplies an OpenAI model, key, and API base.",
             evidence=(
-                "MODEL_CONNECTION = ModelConnectionSpec(passthrough=True)",
-                "cmd_parts.append(f\"--agent.model.api_base={env['OPENAI_BASE_URL']}\")",
+                "MODEL_CONNECTION = ModelConnectionSpec(",
+                'cmd_parts.append(shlex.quote(f"--agent.model.api_base={base_url}"))',
             ),
             key_symbol="run",
             key_resolution=KeyResolution.MODEL_CONNECTION,
@@ -1499,7 +1570,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             routing_mechanism=HarnessRoutingMechanism.RESOLVED_MODEL_CONNECTION,
             gateway_protocol=GatewayProtocol.OPENAI_COMPATIBLE,
             gateway_evidence=(
-                "cmd_parts.append(f\"--agent.model.api_base={env['OPENAI_BASE_URL']}\")",
+                'cmd_parts.append(shlex.quote(f"--agent.model.api_base={base_url}"))',
             ),
             # The platform gateway meters these models. SWE-agent's bundled
             # price catalog does not know provider-qualified gateway aliases.
@@ -1510,13 +1581,16 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
         _row(
             "opencode",
             "harbor.agents.installed.opencode",
-            GateKind.EXPLICIT_OPENAI_HANDOFF,
+            GateKind.EXPLICIT_ENDPOINT_HANDOFF,
             frozenset({"anthropic", "google", "openai"}),
             "The generated provider config carries the resolved base URL for each.",
+            branch=frozenset({"anthropic", "google", "openai"}),
             evidence=(
-                'provider in {"anthropic", "google", "openai"}',
-                'provider_config.setdefault("options", {})["baseURL"] = base_url',
-                'f"opencode --model={self._opencode_model}',
+                'provider = {"bedrock": "amazon-bedrock", "gemini": "google"}.get(',
+                'generated.setdefault("options", {})["baseURL"] = '
+                "connection.execution_base_url",
+                'f"opencode --model={shlex.quote(self._opencode_model)} run '
+                '--format=json "',
             ),
             key_symbol="run",
             key_resolution=KeyResolution.MODEL_CONNECTION,
@@ -1524,9 +1598,10 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             routing_mechanism=HarnessRoutingMechanism.RESOLVED_MODEL_CONNECTION,
             gateway_protocol=GatewayProtocol.OPENAI_COMPATIBLE,
             gateway_evidence=(
-                'provider in {"anthropic", "google", "openai"}',
-                'provider_config.setdefault("options", {})["baseURL"] = base_url',
-                'provider_config["npm"] = "@ai-sdk/openai-compatible"',
+                'generated.setdefault("options", {})["baseURL"] = '
+                "connection.execution_base_url",
+                '"npm": "@ai-sdk/openai-compatible",',
+                '_CHAT_PROVIDER = "openai-chat"',
             ),
         ),
         _row(
@@ -1536,9 +1611,10 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             frozenset({"openai"}),
             "The generated OpenAI SDK supports Responses and a custom base URL.",
             evidence=(
-                'provider_config.setdefault("options", {})["baseURL"] = base_url',
-                'provider_config.setdefault("npm", "@ai-sdk/openai-compatible")',
-                'f"mimo --model={self.model_name}',
+                "providers = build_opencode_provider_config(",
+                "base_url=self._execution_base_url,",
+                'f"mimo --model={shlex.quote(self._execution_model_name())} run '
+                '--format=json "',
             ),
             key_symbol="run",
             key_resolution=KeyResolution.MODEL_CONNECTION,
@@ -1546,8 +1622,8 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             routing_mechanism=HarnessRoutingMechanism.RESOLVED_MODEL_CONNECTION,
             gateway_protocol=GatewayProtocol.OPENAI_COMPATIBLE,
             gateway_evidence=(
-                'provider_config.setdefault("options", {})["baseURL"] = base_url',
-                'provider_config.setdefault("npm", "@ai-sdk/openai-compatible")',
+                "providers = build_opencode_provider_config(",
+                "base_url=self._execution_base_url,",
             ),
             # Its own compaction variable: a share of the 1,000,000 it assumes for
             # a model it does not know.
@@ -1567,7 +1643,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
                 "model, and key environment."
             ),
             evidence=(
-                'f" --base-url {shlex.quote(access.base_url)}"',
+                'f" --base-url {shlex.quote(access.candidate_base_url)}"',
                 'f" --model {shlex.quote(model_id)}"',
                 'f" --api-key-env {shlex.quote(api_key_env)} < /dev/null"',
             ),
@@ -1577,7 +1653,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             routing_mechanism=HarnessRoutingMechanism.RESOLVED_MODEL_CONNECTION,
             gateway_protocol=GatewayProtocol.OPENAI_COMPATIBLE,
             gateway_evidence=(
-                'f" --base-url {shlex.quote(access.base_url)}"',
+                'f" --base-url {shlex.quote(access.candidate_base_url)}"',
                 'f" --model {shlex.quote(model_id)}"',
             ),
         ),
@@ -1585,19 +1661,20 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             "openclaw",
             "harbor.agents.installed.openclaw",
             GateKind.CLASS_PROVIDER_SET,
-            frozenset({"anthropic", "nvidia", "openai"}),
+            frozenset({"anthropic", "nvidia", "openai", "openrouter"}),
             ("_validate_provider() raises for anything outside the class set."),
             gate_symbol="_SUPPORTED_PROVIDERS",
             evidence=("if provider not in cls._SUPPORTED_PROVIDERS:",),
             key_symbol="run",
-            key_resolution=KeyResolution.HARBOR_ENV,
+            key_resolution=KeyResolution.MODEL_CONNECTION,
             routing_class=HarnessRoutingClass.ADAPTER_ROUTING,
             routing_mechanism=HarnessRoutingMechanism.AGENT_ENV,
             gateway_protocol=GatewayProtocol.OPENAI_COMPATIBLE,
             gateway_evidence=(
-                'prov["baseUrl"] = base',
-                'f"--model {shlex.quote(self.model_name)} "',
-                'thinking: Annotated[str | None, Cli("--thinking")]',
+                'prov["baseUrl"] = access.execution_base_url',
+                'f"--model {shlex.quote(model_id if opaque_model else '
+                "f'{provider}/{model_id}')} \"",
+                'reasoning_effort: Annotated[str | None, Cli("--thinking")] = Field(',
             ),
             # OpenClaw defaults --thinking high, which it refuses for a model
             # it does not know; the gateway route runs with thinking off.
@@ -1635,17 +1712,17 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             ),
             branch=frozenset({"openai"}),
             evidence=(
-                'llm_api_key = self._get_env("LLM_API_KEY")',
-                'llm_base_url = self._get_env("LLM_BASE_URL")',
+                'env["LLM_API_KEY"] = llm_api_key',
+                'env["LLM_BASE_URL"] = llm_base_url',
                 'env["LLM_MODEL"] = self.model_name',
             ),
             key_symbol="run",
-            key_resolution=KeyResolution.HARBOR_ENV,
+            key_resolution=KeyResolution.MODEL_CONNECTION,
             routing_class=HarnessRoutingClass.ADAPTER_ROUTING,
             routing_mechanism=HarnessRoutingMechanism.AGENT_ENV,
             gateway_protocol=GatewayProtocol.OPENAI_COMPATIBLE,
             gateway_evidence=(
-                'llm_base_url = self._get_env("LLM_BASE_URL")',
+                'env["LLM_BASE_URL"] = llm_base_url',
                 'env["LLM_MODEL"] = self.model_name',
             ),
             gateway_channel=_openai_channel(
@@ -1668,9 +1745,9 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
                 "the model_api kwarg; the resolved key and model id pass verbatim."
             ),
             evidence=(
-                "MODEL_CONNECTION = ModelConnectionSpec(passthrough=True)",
-                "endpoint = access.configured_base_url",
-                'model_args = f"--provider {provider} --model {model_id} "',
+                "MODEL_CONNECTION = ModelConnectionSpec(",
+                "endpoint = access.execution_base_url",
+                'model_args = f"{provider_arg}--model {shlex.quote(model_id)} "',
             ),
             key_symbol="run",
             key_resolution=KeyResolution.MODEL_CONNECTION,
@@ -1678,7 +1755,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             routing_mechanism=HarnessRoutingMechanism.RESOLVED_MODEL_CONNECTION,
             gateway_protocol=GatewayProtocol.OPENAI_COMPATIBLE,
             gateway_evidence=(
-                "endpoint = access.configured_base_url",
+                "endpoint = access.execution_base_url",
                 '"Pi custom endpoints require the model_api agent argument"',
                 "provider = _CUSTOM_PROVIDER",
             ),
@@ -1735,7 +1812,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             frozenset(),
             _UNDETERMINED_NOTE,
             gateway_evidence=(
-                'return self.model_name.split("/")[-1]',
+                "return self._parse_model_name(self.model_name)[1]",
                 'api_server_url = self._get_env("DEVIN_API_SERVER_URL")',
             ),
             gateway_blocker=(
@@ -1762,7 +1839,10 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             ),
             "run() raises for any provider absent from _PROVIDER_MAP.",
             gate_symbol="_PROVIDER_MAP",
-            evidence=("if not trae_provider or access.provider != trae_provider:",),
+            evidence=(
+                "and access.provider != provider_aliases().get(trae_provider, "
+                "trae_provider)",
+            ),
             key_symbol="run",
             key_resolution=KeyResolution.MODEL_CONNECTION,
             routing_class=HarnessRoutingClass.SHARED_ROUTING,
@@ -1770,7 +1850,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             gateway_protocol=GatewayProtocol.OPENAI_COMPATIBLE,
             gateway_evidence=(
                 '**({"base_url": base_url} if base_url else {})',
-                "access.configured_base_url,",
+                "access.execution_base_url,",
             ),
         ),
         _row(
@@ -1781,13 +1861,11 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             "Scoped model connection reaches the host-side model client.",
             branch=frozenset({"openai"}),
             evidence=(
-                "MODEL_CONNECTION = ModelConnectionSpec()",
-                "connection_kwargs = resolve_litellm_kwargs(",
-                "self._resolve_env,",
-                'configured_base_url = llm_kwargs.pop("api_base", None)',
-                "if llm_kwargs.get(name) is None:",
-                "llm_kwargs[name] = value",
-                "api_base = configured_base_url",
+                "MODEL_CONNECTION = ModelConnectionSpec(",
+                "llm_kwargs, api_base = litellm_client_kwargs(",
+                "self.model_connection,",
+                "explicit_env=self._extra_env,",
+                "api_base=self.options.api_base,",
             ),
             key_symbol="Computer1.__init__",
             key_resolution=KeyResolution.MODEL_CONNECTION,
@@ -1795,13 +1873,11 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             routing_mechanism=HarnessRoutingMechanism.RESOLVED_MODEL_CONNECTION,
             gateway_protocol=GatewayProtocol.OPENAI_COMPATIBLE,
             gateway_evidence=(
-                "MODEL_CONNECTION = ModelConnectionSpec()",
-                "connection_kwargs = resolve_litellm_kwargs(",
-                "self._resolve_env,",
-                'configured_base_url = llm_kwargs.pop("api_base", None)',
-                "if llm_kwargs.get(name) is None:",
-                "llm_kwargs[name] = value",
-                "api_base = configured_base_url",
+                "MODEL_CONNECTION = ModelConnectionSpec(",
+                "llm_kwargs, api_base = litellm_client_kwargs(",
+                "self.model_connection,",
+                "explicit_env=self._extra_env,",
+                "api_base=self.options.api_base,",
             ),
         ),
         _row(
@@ -1817,10 +1893,23 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             ),
         ),
         _row(
+            "fabric",
+            "harbor.agents.installed.fabric",
+            GateKind.UNDETERMINED,
+            frozenset(),
+            _UNDETERMINED_NOTE,
+            gateway_evidence=("from nemo_fabric import FabricConfig",),
+            gateway_blocker=(
+                "New in 0.25. fabric runs a task-supplied NeMo Fabric harness whose "
+                "own config names the model endpoint, and needs Harbor's fabric "
+                "extra, which this platform does not install."
+            ),
+        ),
+        _row(
             "code-puppy",
             "harbor.agents.installed.code_puppy",
             GateKind.PROVIDER_MAPPING_KEYS,
-            frozenset({"anthropic", "openai", "openai-responses", "google"}),
+            frozenset({"anthropic", "openai", "openai-responses", "gemini"}),
             (
                 "New in 0.24. Providers in _NATIVE_PROVIDERS use Code Puppy's own "
                 "model types; any other provider needs a custom endpoint base URL, "
@@ -1832,9 +1921,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             key_resolution=KeyResolution.MODEL_CONNECTION,
             routing_class=HarnessRoutingClass.SHARED_ROUTING,
             routing_mechanism=HarnessRoutingMechanism.RESOLVED_MODEL_CONNECTION,
-            gateway_evidence=(
-                "endpoint = self.options.base_url or connection.configured_base_url",
-            ),
+            gateway_evidence=("endpoint = connection.execution_base_url",),
             gateway_blocker=(
                 "code-puppy reaches a custom endpoint through its own base_url "
                 "option; no retained smoke run proves the platform gateway yet."
@@ -1854,7 +1941,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             key_resolution=KeyResolution.MODEL_CONNECTION,
             routing_class=HarnessRoutingClass.SHARED_ROUTING,
             routing_mechanism=HarnessRoutingMechanism.RESOLVED_MODEL_CONNECTION,
-            gateway_evidence=('prefix = "vercel_ai_gateway/"',),
+            gateway_evidence=('default_provider="vercel_ai_gateway",',),
             gateway_blocker=(
                 "fx-dev pins provider vercel_ai_gateway, whose pinned Harbor "
                 "access declares no base-URL variable."
@@ -1874,7 +1961,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             key_resolution=KeyResolution.MODEL_CONNECTION,
             routing_class=HarnessRoutingClass.SHARED_ROUTING,
             routing_mechanism=HarnessRoutingMechanism.RESOLVED_MODEL_CONNECTION,
-            gateway_evidence=('base_url_envs=("MUSE_CODE_BASE_URL",)',),
+            gateway_evidence=('base_url_candidate_names=["MUSE_CODE_BASE_URL"],',),
             gateway_blocker=(
                 "muse-code speaks Meta's API through MUSE_CODE_BASE_URL; no "
                 "retained smoke run proves the platform gateway yet."
@@ -1886,9 +1973,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             GateKind.UNDETERMINED,
             frozenset(),
             _UNDETERMINED_NOTE,
-            gateway_evidence=(
-                "MODEL_CONNECTION = ModelConnectionSpec(passthrough=True)",
-            ),
+            gateway_evidence=("MODEL_CONNECTION = ModelConnectionSpec(",),
             gateway_blocker=(
                 "strands runs a task-supplied Strands factory, which chooses its "
                 "own model provider and endpoint."
@@ -1911,7 +1996,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             key_resolution=KeyResolution.MODEL_CONNECTION,
             routing_class=HarnessRoutingClass.SHARED_ROUTING,
             routing_mechanism=HarnessRoutingMechanism.RESOLVED_MODEL_CONNECTION,
-            gateway_evidence=('prefix = "vercel_ai_gateway/"',),
+            gateway_evidence=('default_provider="vercel_ai_gateway",',),
             gateway_blocker=(
                 "fx pins provider vercel_ai_gateway, whose pinned Harbor access "
                 "declares no base-URL variable."
@@ -1925,10 +2010,11 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             "Scoped model connection reaches the host-side model client.",
             branch=frozenset({"openai"}),
             evidence=(
-                "MODEL_CONNECTION = ModelConnectionSpec()",
-                "kwargs = resolve_litellm_kwargs(",
-                "self._resolve_env,",
-                "return dspy.LM(model_name, max_tokens=max_tokens, **kwargs)",
+                "MODEL_CONNECTION = ModelConnectionSpec(",
+                "kwargs, api_base = litellm_client_kwargs(",
+                "self._resolve_model_connection(model_name),",
+                "explicit_env=self._extra_env,",
+                "return dspy.LM(",
             ),
             key_symbol="DspyRlmAgent._build_lm",
             key_resolution=KeyResolution.MODEL_CONNECTION,
@@ -1936,10 +2022,11 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             routing_mechanism=HarnessRoutingMechanism.RESOLVED_MODEL_CONNECTION,
             gateway_protocol=GatewayProtocol.OPENAI_COMPATIBLE,
             gateway_evidence=(
-                "MODEL_CONNECTION = ModelConnectionSpec()",
-                "kwargs = resolve_litellm_kwargs(",
-                "self._resolve_env,",
-                "return dspy.LM(model_name, max_tokens=max_tokens, **kwargs)",
+                "MODEL_CONNECTION = ModelConnectionSpec(",
+                "kwargs, api_base = litellm_client_kwargs(",
+                "self._resolve_model_connection(model_name),",
+                "explicit_env=self._extra_env,",
+                "return dspy.LM(",
             ),
         ),
         _row(
@@ -1955,17 +2042,17 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             evidence=(
                 'provider["api_style"] = "openai"',
                 '"OPENAI_BASE_URL"',
-                'return self.model_name.split("/", 1)[-1]',
+                "return self._parse_model_name(self.model_name)[1]",
             ),
             key_symbol="run",
-            key_resolution=KeyResolution.HARBOR_ENV,
+            key_resolution=KeyResolution.MODEL_CONNECTION,
             routing_class=HarnessRoutingClass.ADAPTER_ROUTING,
             routing_mechanism=HarnessRoutingMechanism.AGENT_ENV,
             gateway_protocol=GatewayProtocol.OPENAI_COMPATIBLE,
             gateway_evidence=(
                 'provider["api_style"] = "openai"',
                 '"OPENAI_BASE_URL"',
-                'return self.model_name.split("/", 1)[-1]',
+                "return self._parse_model_name(self.model_name)[1]",
             ),
             gateway_channel=_openai_channel(extra_env={"VIBE_BACKEND": "generic"}),
             # Vibe's own compaction variable, a token count; its 200,000 is only

@@ -21,6 +21,7 @@ from ge_core.harbor.provider_support import (
     HARBOR_MODEL_NAME_SEPARATOR,
     PINNED_HARNESS_PROVIDER_SUPPORT,
     GateKind,
+    harbor_provider_names,
     harness_accepts_provider,
     harness_key_path_is_reachable,
 )
@@ -53,10 +54,9 @@ _OAUTH_AGENTS: dict[str, CredentialProvider] = {
 #:
 #: Discovery derives the provider from `MODEL_CONNECTION.default_provider`,
 #: which is the right default and covers every agent that declares one.
-#: `antigravity-cli` declares none at all -- its `run()` demands a
-#: `provider/model` name and then discards the prefix, because `agy`
-#: authenticates to exactly one place through an OAuth token file. Reading
-#: nothing there would leave the harness permanently unselectable, so the fact
+#: `antigravity-cli` is the exception -- Harbor 0.25 declares `gemini` for it,
+#: but `agy` authenticates to exactly one place through an OAuth token file.
+#: Reading Harbor's default would offer it a Google API key it cannot use, so the fact
 #: Harbor states imperatively is stated here declaratively, and
 #: `_ANNOTATED_KINDS` keeps it from being offered under a credential kind the
 #: CLI has no path for.
@@ -148,10 +148,14 @@ def _pinned_fallback_definitions() -> tuple[NativeAgentDefinition, ...]:
 
 
 def _provider(value: object) -> CredentialProvider | None:
-    try:
-        return CredentialProvider(str(value))
-    except ValueError:
-        return None
+    """Our provider for a name Harbor uses, under any of Harbor's aliases for it."""
+    name = str(value)
+    for candidate in (name, *sorted(harbor_provider_names(name) - {name})):
+        try:
+            return CredentialProvider(candidate)
+        except ValueError:
+            continue
+    return None
 
 
 def load_native_agent_definitions() -> tuple[NativeAgentDefinition, ...]:
@@ -200,9 +204,13 @@ def _load_native_agent_definitions() -> tuple[NativeAgentDefinition, ...]:
             continue
 
         connection = getattr(agent_class, "MODEL_CONNECTION", None)
-        provider = _provider(
+        # An annotation is our own statement and outranks Harbor's default: 0.25
+        # declares `gemini` for agy, which signs in as its own provider here. A review
+        # asked to scope this to agy; all 58 definitions were compared across the 0.24
+        # and 0.25 pins, and no other agent's provider moves.
+        provider = _annotated_provider(value) or _provider(
             getattr(connection, "default_provider", None)
-        ) or _annotated_provider(value)
+        )
         kinds = _credential_kinds(value, provider)
 
         definitions.append(
@@ -302,7 +310,7 @@ def resolves_openrouter_model(
     if definition.model_connection is None or definition.error is not None:
         return False
     try:
-        from harbor.agents.model_connection import resolve_model_connection
+        from harbor.agents.agent_auth_resolution import resolve_model_connection
 
         def resolve_env(*names: str) -> tuple[str, str] | None:
             if "OPENROUTER_API_KEY" in names:

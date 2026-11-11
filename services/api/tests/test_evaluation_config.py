@@ -1714,8 +1714,8 @@ def test_a_compaction_variable_harbor_redacts_still_resolves() -> None:
 
 
 def test_a_self_hosted_agent_with_fixed_channel_kwargs_resolves() -> None:
-    """grok-build's channel fixes a `grok_config` kwarg filled with the gateway model;
-    a run stored under the model's own name still matches it, compaction included."""
+    """grok-build's channel fixes an agent kwarg; a run stored with it under the
+    model's own name still matches the channel, compaction included."""
     from ge_core.harbor.provider_support import gateway_channel_for
 
     fixed = gateway_channel_for("grok-build").agent_kwargs_for(
@@ -1730,6 +1730,59 @@ def test_a_self_hosted_agent_with_fixed_channel_kwargs_resolves() -> None:
 
     assert stored is not None
     assert stored[0]["model_parameters"] == _COMPACTED
+
+
+def test_a_grok_run_recorded_before_harbor_0_25_still_matches_its_channel() -> None:
+    """Harbor 0.24 took the gateway as a `grok_config` entry, written out here as it
+    was stored; a run holding it resolves, and one naming another endpoint does not."""
+
+    def stored(endpoint: str):
+        """A self-hosted Grok run whose `grok_config` entry names this endpoint."""
+        entry = {
+            "base_url": endpoint,
+            "api_backend": "chat_completions",
+            "env_key": "OPENAI_API_KEY",
+        }
+        return _openai_channel_run(
+            "grok-build",
+            "1.0.46",
+            {
+                "kwargs": {"grok_config": {"model": {_QWEN: entry}}},
+                "env": {"GROK_AUTO_COMPACT_THRESHOLD_PERCENT": "57"},
+            },
+            _COMPACTED,
+        )
+
+    assert stored("https://gateway.example/v1") is not None
+    assert stored("https://other.example/v1") is None
+
+
+@pytest.mark.parametrize(
+    ("harness", "kwargs"),
+    [("aider", {}), ("nemo-agent", {"llm_type": "litellm"})],
+)
+def test_a_run_named_before_harbor_0_25_keeps_its_model_identity(
+    harness: str, kwargs: dict
+) -> None:
+    """Harbor 0.24 dropped one segment for these two, so their gateway runs carry
+    `openai/` twice, as three production aider trials do."""
+    model = "openrouter/anthropic/claude-haiku-5.5"
+    identity = evaluation_config_module._model_identity
+
+    def named(requested: str, observed: str):
+        """A routed run's identity: stored under one name, reported as another."""
+        agent = {"model_name": requested, "kwargs": kwargs}
+        info = {"name": observed, "provider": "openai"}
+        return identity(harness, {"agent": agent}, info, None, None, True)
+
+    assert named(f"openai/openai/{model}", f"openai/{model}") == (
+        "openrouter",
+        "anthropic/claude-haiku-5.5",
+    )
+    assert named(f"openai/{model}", model) == (
+        "openrouter",
+        "anthropic/claude-haiku-5.5",
+    )
 
 
 def test_a_self_hosted_runs_frozen_reasoning_is_its_recorded_effort() -> None:

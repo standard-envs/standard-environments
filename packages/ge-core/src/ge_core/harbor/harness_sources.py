@@ -4,6 +4,7 @@
 ORIGINAL_REPOSITORIES: dict[str, str | None] = {
     "pi": "earendil-works/pi",
     "eve": "vercel/eve",
+    "fabric": None,
     "opencode": "anomalyco/opencode",
     "kimi-code": "MoonshotAI/kimi-code",
     "kimi-cli": "MoonshotAI/kimi-cli",

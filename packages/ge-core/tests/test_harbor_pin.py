@@ -689,9 +689,9 @@ allowed_hosts = ["*.anthropic.com"]
         ),
         AgentConfig(),
         EnvironmentConfig(),
+        job.verifier,
         None,
         verifier_mode=VerifierEnvironmentMode.SEPARATE,
-        trial_verifier_cfg=job.verifier,
     )
 
     assert plan.verifier_phase.allowed_hosts == ["*.anthropic.com", "gw.test"]

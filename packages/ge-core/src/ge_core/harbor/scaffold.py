@@ -4,7 +4,7 @@ The CLI and API both consume this byte model.  Keeping one renderer matters:
 the first API revision must be the same bundle a contributor gets from
 ``se task init``, including modes, canary, task identity, and RewardKit layout.
 
-This is a deliberately small supported subset of Harbor 0.24.0's single-step
+This is a deliberately small supported subset of Harbor 0.25.0's single-step
 template.  It omits Harbor's default pytest stub because ge tasks use RewardKit
 as their sole verifier entry point; shipping both makes the authoring contract
 ambiguous.  A Harbor pin bump does not block it; its TaskConfig tests are the check.
@@ -31,6 +31,8 @@ HARBOR_SCHEMA_VERSION = "1.4"
 DEFAULT_AGENT_IMAGE = "ge-minimal:0.1.0"
 # Published with its environment_images row before this moved: verifier tags are pushed
 # by hand from beast (build_verifier_image.py, push_task_image.py), never by CI.
+# The Harbor 0.25 pin keeps this tag: Harbor uploads the pinned RewardKit into every
+# verifier, first on PYTHONPATH, and 0.2.4 adds no dependency the image lacks.
 DEFAULT_VERIFIER_IMAGE = "ge-verifier:0.4.6"
 
 _IDENTITY = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]*/[a-zA-Z0-9][a-zA-Z0-9._-]*$")
