@@ -245,6 +245,39 @@ async def test_a_score_of_another_setup_or_place_leaves_the_task_open(
     assert tiles[3].state == "finished"
 
 
+async def test_a_score_run_with_other_continuation_finishes_the_task(
+    client, session, users, fake_catalogs
+) -> None:
+    """Continue-until-budget is not part of the match: a campaign locked with it off
+    takes a score run with it on, and one locked on takes a score run with it off."""
+    benchmark_id, run, tasks = await _community(client, session, fake_catalogs)
+    started = await _start(client, benchmark_id, run)
+    source = {"custom_benchmark_id": benchmark_id}
+    [job] = await _outside(client, session, source, run, [tasks[2]], key="continued")
+    continued = await _land(session, job, reward=0.5)
+    continued_id = continued.trial_id
+    options = continued.evaluation_config.get("agent_options") or {}
+    await _recorded(
+        session, continued, agent_options={**options, "continue_until_budget": True}
+    )
+
+    await reconcile_campaigns(session)
+
+    tiles = await _cells(session, started["campaign_id"])
+    assert (tiles[2].state, tiles[2].trial_id) == ("finished", continued_id)
+
+    campaign = await _fresh_campaign(session, started)
+    campaign.setup = {**campaign.setup, "continue_until_budget": True}
+    await session.commit()
+    [job] = await _outside(client, session, source, run, [tasks[3]], key="stopped")
+    stopped_id = (await _land(session, job, reward=1.0)).trial_id
+
+    await reconcile_campaigns(session)
+
+    tiles = await _cells(session, started["campaign_id"])
+    assert (tiles[3].state, tiles[3].trial_id) == ("finished", stopped_id)
+
+
 async def test_a_run_that_ended_with_no_score_leaves_the_task_open(
     client, session, users, fake_catalogs
 ) -> None:

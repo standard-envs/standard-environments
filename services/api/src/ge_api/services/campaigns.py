@@ -820,11 +820,7 @@ async def _carry(
         graded_by,
     ) in outcomes:
         task_id = trial_tasks[trial_id]
-        # A campaign runs no overlay, so a trial recording one is another setup; a
-        # stored setup keeps each option as text, so both sides compare as text.
-        fits = same_options(
-            harness, _as_text(options), "", _as_text(recorded or {})
-        ) and same_judge(judge, graded_by)
+        fits = _fits(harness, options, recorded) and same_judge(judge, graded_by)
         if task_id not in listed or task_id in tiles or not fits:
             continue
         ordinal, name = listed[task_id]
@@ -872,6 +868,19 @@ async def _carry(
         )
         filled += int(written.rowcount)  # type: ignore[attr-defined]
     return filled
+
+
+def _fits(
+    harness: str, options: Mapping[str, Any], recorded: Mapping[str, Any] | None
+) -> bool:
+    """Whether a trial's `recorded` options are this setup's `options`, as text;
+    continue-until-budget is not compared, so a score run either way fills the task."""
+    # A campaign runs no overlay, so a trial recording one is another setup.
+    mine, theirs = (
+        _as_text({k: v for k, v in each.items() if k != TASK_CONTINUATION_KEY})
+        for each in (options, recorded or {})
+    )
+    return same_options(harness, mine, "", theirs)
 
 
 def _as_text(options: Mapping[str, Any]) -> dict[str, str]:
@@ -1066,9 +1075,7 @@ async def adopt_scored(
             and task_id not in picked
             and is_round_model(f"{campaign.provider}/{campaign.model}", model_name)
             and same_judge(judge, graded_by)
-            and same_options(
-                campaign.harness, _as_text(options), "", _as_text(recorded or {})
-            )
+            and _fits(campaign.harness, options, recorded)
         ):
             picked[task_id] = trial_id
     filled: set[UUID] = set()

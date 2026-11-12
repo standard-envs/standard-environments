@@ -1,0 +1,14 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/campaign-continuation-counts"
+  at: "2026-11-12T11:42:34Z"
+  kind: reread
+  status: pass
+  method: "Read the rule A score run outside the campaign finishes its task against _fits, _carry and adopt_scored in campaigns.py after the change. The rest of the note was not re-read in this pass."
+  details: "Continue-until-budget is no longer compared when a score fills a campaign task; _fits is the one matcher for the carry and the outside-score read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/campaign-continuation-counts"
+  at: "2026-11-12T11:43:48Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for campaign and docs_seed; it names the campaigns guide only among the seeded slugs and describes the import, not guide prose. Body not re-read."
+  details: "Attestation only: one sentence added to the campaigns guide's Scored elsewhere row."
