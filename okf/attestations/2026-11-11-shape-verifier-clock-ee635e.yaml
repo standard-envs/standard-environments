@@ -1,0 +1,12 @@
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/shape-verifier-clock"
+  at: "2026-11-11T23:37:40Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because task-qa.md changed (one sentence on task_layout's IMAGE_POLICY_ON_DEMAND). Searched both notes for task_layout, image_policy and on_demand: no mentions. Not re-read in full."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/shape-verifier-clock"
+  at: "2026-11-11T23:37:40Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because task-qa.md changed (one sentence on task_layout's IMAGE_POLICY_ON_DEMAND). Searched both notes for task_layout, image_policy and on_demand: no mentions. Not re-read in full."

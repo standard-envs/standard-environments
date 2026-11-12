@@ -1,0 +1,13 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/analyze-gone-cells-delete"
+  at: "2026-11-12T16:01:02Z"
+  kind: reread
+  status: pass
+  method: "Read the stored-inputs paragraph (lines 780-806) against services/api/src/ge_api/services/analyze_cells.py (_HELD_CELLS, _GONE_CELLS, write_cells, store_inputs) and the timing logs from the local production copy. Not re-read: the rest of the note, which this change does not touch."
+  details: "The stored-cells paragraph now says write_cells reads the stored (task, key) pairs, deletes only the gone ones by key and sends no delete when none is gone, with the measured cost of the list join it replaced."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/analyze-gone-cells-delete"
+  at: "2026-11-12T16:01:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because okf/architectures/analyze-board.md's stored-cells paragraph changed (how write_cells deletes gone cells, 2026-11-12). Searched campaigns.md for analyze-board, stored cell, analyze_board_cells, write_cells, gone and rebuild pass: only its frontmatter resource line names the note, and nothing in it describes stored cells or the rebuild. Not re-read otherwise."

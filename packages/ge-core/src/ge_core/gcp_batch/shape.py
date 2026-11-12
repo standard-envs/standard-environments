@@ -12,6 +12,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from ge_core.task_layout import IMAGE_POLICY_ON_DEMAND
+
 #: Longest a Batch task RUNs (cloud.google.com/batch/quotas, read 2026-10-29): 14 days,
 #: 7 for FLEX_START and for A3 with NO_RESERVATION.
 BATCH_MAX_RUN_SECONDS = 14 * 24 * 3600
@@ -134,13 +136,6 @@ def declared_task(task_toml: bytes | str | Mapping[str, Any]) -> DeclaredTask:
         verifier_sec = sum(
             number(table("verifier", root=st).get("timeout_sec"), 600.0) for st in steps
         )
-    verifier_build = sum(
-        number(e.get("build_timeout_sec"), 600.0) for e in step_envs
-    ) or (
-        number(verifier_envs[0].get("build_timeout_sec"), 600.0)
-        if verifier_envs[0]
-        else 0.0
-    )
 
     def size(e: Mapping[str, Any], key: str) -> int:
         """The *key* (`cpus`, `memory_mb`) environment *e* declares, else 0."""
@@ -180,12 +175,24 @@ def declared_task(task_toml: bytes | str | Mapping[str, Any]) -> DeclaredTask:
         """The environment one verify pass runs in: its separate one, else the task."""
         return env if (found := separate(step)) is None else found
 
-    builds_verifier = any(builds(st) for st in steps) if steps else builds(None)
-    if builds_verifier:
-        # each verifier build may rebuild the task image first, on top of its own
-        # clock (`source_build_clock`), and steps build in turn
-        rebuilds = sum(builds(st) for st in steps) if steps else 1
-        verifier_build += rebuilds * number(env.get("build_timeout_sec"), 600.0)
+    on_demand = table("metadata", "ge").get("image_policy") == IMAGE_POLICY_ON_DEMAND
+    # on demand every separate pass builds (docker_image aliases tests/Dockerfile)
+    each: list[Mapping[str, Any] | None] = [*steps] if steps else [None]
+    built = [
+        found
+        for st in each
+        if (found := separate(st)) is not None and (builds(st) or on_demand)
+    ]
+    builds_verifier = bool(built)
+    # passes build in turn under their own clocks (the task's without a table), each
+    # on demand after the task image
+    # Review note (#1767): each on-demand pass adds the task clock, though only a
+    # verifier FROM the task image rebuilds it; both callers read only task.toml, which
+    # cannot show that. An extra clock lengthens a ceiling; a missing one killed builds.
+    rebuild = number(env.get("build_timeout_sec"), 600.0) if on_demand else 0.0
+    verifier_build = sum(
+        number(e.get("build_timeout_sec"), 600.0) + rebuild for e in built
+    )
     passes = [graded_in(st) for st in steps] if steps else [graded_in(None)]
     # Harbor leaves an undeclared size unlimited, so a pass missing CPUs or memory
     # leaves the grader undeclared and its VM at the configured type.
