@@ -1,5 +1,8 @@
 export type TaskOption = { id: string; title: string };
 
+/** The chat plugin a conversation belongs to when it names none. */
+export const TASK_QA_PLUGIN = "task-qa";
+
 /** A conversational plugin other than Task QA, and what its start page says. */
 export type QaPlugin = { name: string; title: string; heading: string; intro: string; placeholder: string };
 

@@ -278,14 +278,14 @@ it("reveals a renamed guide's target after its alias resolves", /** Preserve fol
   await waitFor(/** Wait for the canonical page binding to reveal its control. */ () => expect(state.showInApp).toHaveBeenCalledWith("settings"));
 });
 
-it("does not offer an admin-only Task QA target to other readers", /** Avoid revealing a control the reader cannot access. */ async () => {
+it("does not offer an admin-only target to other readers", /** Avoid revealing a control the reader cannot access. */ async () => {
   state.admin = false; state.follow = true;
-  const restricted = { ...summary, targets: [{ key: "task-qa", block_id: null }] };
+  const restricted = { ...summary, targets: [{ key: "settings-failed-runs", block_id: null }] };
   state.pages.mockResolvedValue({ items: [restricted], total: 1 });
   state.page.mockResolvedValue({ ...restricted, blocks: [] });
   mount();
   await screen.findByRole("heading", { name: "Guide" });
-  expect(screen.queryByRole("button", { name: "Show Task QA conversation in app" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Show Settings: Failed runs in app" })).not.toBeInTheDocument();
   fireEvent.click(await screen.findByRole("link", { name: "Guide" }));
   expect(state.showInApp).not.toHaveBeenCalled();
 });

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import AsyncIterator, Coroutine
+from collections.abc import Coroutine
 from typing import Annotated, Any
 from uuid import UUID
 
@@ -16,7 +16,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.db.session import get_sessionmaker
 from ge_api.db.tables.task_qa import TaskQaProposal, TaskQaSession, TaskQaTurn
 from ge_api.deps import (
-    Admin,
     ApiConfig,
     CoreServices,
     CurrentUser,
@@ -34,7 +33,9 @@ from ge_api.refinement_schemas import (
     RefinementExperiment,
 )
 from ge_api.routers.task_qa_sessions import (
+    ChatUser,
     QaRoute,
+    TaskQaUser,
     proposals_router,
 )
 from ge_api.routers.task_qa_sessions import (
@@ -49,6 +50,7 @@ from ge_api.services.task_qa import (
     ACTIVE_TURNS,
     accept_runtime_event,
     append_event,
+    artifact_download,
     authorize_context,
     broker_session,
     owned_session,
@@ -87,7 +89,7 @@ router = APIRouter(prefix="/task-qa", tags=["task-qa"], route_class=QaRoute)
 )
 async def benchmark_evidence_choices(
     benchmark_id: UUID,
-    principal: Admin,
+    principal: TaskQaUser,
     db: DbSession,
 ) -> dict[str, Any]:
     """Read saved comparison choices and retained failures without launching work."""
@@ -100,7 +102,7 @@ async def benchmark_evidence_choices(
 async def preview_analyze_context(
     benchmark_id: UUID,
     body: QaAnalyzeSelection,
-    principal: Admin,
+    principal: TaskQaUser,
     db: DbSession,
 ) -> dict[str, Any]:
     """Preview exact Analyze evidence without changing a chat or running compute."""
@@ -118,7 +120,7 @@ async def preview_analyze_context(
 async def start_from_issue(
     benchmark_id: UUID,
     issue_id: UUID,
-    principal: Admin,
+    principal: TaskQaUser,
     db: DbSession,
 ) -> dict[str, Any]:
     """The evidence and objective a refinement of this issue starts from."""
@@ -470,7 +472,10 @@ router.include_router(proposals_router)
 
 @router.get("/sessions/{session_id}/task-runs")
 async def task_runs(
-    session_id: UUID, principal: Admin, db: DbSession, offset: int = Query(0, ge=0)
+    session_id: UUID,
+    principal: CurrentUser,
+    db: DbSession,
+    offset: int = Query(0, ge=0),
 ) -> dict[str, Any]:
     """Page through completed runs of the explicitly selected My Tasks."""
     from ge_api.db.tables import JobSubmission
@@ -518,28 +523,7 @@ async def artifact(
     row = await session_for(db, principal, session_id)
     if index < 0 or index >= len(row.artifacts):
         raise HTTPException(404, "Conversation artifact not found")
-    item = row.artifacts[index]
-    reader = storage.open_reader(item["digest"], expected_size=item["size_bytes"])
-
-    async def chunks() -> AsyncIterator[bytes]:
-        """Stream retained bytes with bounded memory and close on disconnect."""
-        try:
-            while chunk := await asyncio.to_thread(reader.read, 65536):
-                yield chunk
-        finally:
-            reader.close()
-
-    suffix = "json" if item["format"] == "atif" else "jsonl"
-    return StreamingResponse(
-        chunks(),
-        media_type="application/json" if suffix == "json" else "application/x-ndjson",
-        headers={
-            "Content-Disposition": (
-                f'attachment; filename="task-qa-{session_id}-{index}.{suffix}"'
-            ),
-            "Cache-Control": "private, no-store",
-        },
-    )
+    return artifact_download(storage, session_id, index, row.artifacts[index])
 
 
 @router.get("/sessions/{session_id}/turns/{turn_id}/sources/{source_id}")
@@ -691,7 +675,7 @@ async def refinements(
 async def prepare_refinement(
     session_id: UUID,
     body: RefinementCreate,
-    principal: Admin,
+    principal: ChatUser,
     db: DbSession,
     storage: Storage,
     github: OptionalGithub,
@@ -718,7 +702,7 @@ async def prepare_refinement(
 async def launch_refinement(
     session_id: UUID,
     refinement_id: UUID,
-    principal: Admin,
+    principal: ChatUser,
     db: DbSession,
     services: CoreServices,
     config: ApiConfig,
@@ -767,7 +751,7 @@ async def refinement_experiment(
     session_id: UUID,
     refinement_id: UUID,
     body: RefinementExperiment,
-    principal: Admin,
+    principal: ChatUser,
     db: DbSession,
     storage: Storage,
 ) -> dict[str, Any]:
@@ -793,7 +777,7 @@ async def refinement_decision(
     session_id: UUID,
     refinement_id: UUID,
     body: RefinementDecision,
-    principal: Admin,
+    principal: ChatUser,
     db: DbSession,
     storage: Storage,
     github: OptionalGithub,

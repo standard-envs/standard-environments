@@ -19,6 +19,9 @@ import {
   fetchPluginRunFile,
   fetchPluginRunFiles,
   fetchOwnPluginPicks,
+  fetchPluginConversationArchive,
+  fetchPluginConversationFile,
+  fetchPluginConversations,
   fetchPluginRuns,
   fetchPluginSettings,
   pickFromRequest,
@@ -26,6 +29,8 @@ import {
   saveOwnPluginPick,
   savePluginSettings,
   selectionOf,
+  type PluginConversation,
+  type PluginConversationFile,
   type PluginLaunch,
   type PluginPick,
   type PluginRole,
@@ -175,18 +180,13 @@ function PluginBadge({ plugin, large = false }: { plugin: PluginSettings; large?
  *  and credential are saved for its runs (not whether that CLI can run now). */
 function PluginChips({ plugin, admin }: { plugin: PluginSettings; admin: boolean }) {
   const setUp = isSetUp(plugin);
-  const launch = shownLaunch(plugin);
+  const launch = plugin.launch;
   return (
     <>
       {admin ? <Chip tone={launch === "off" ? "neutral" : "accent"}>{LAUNCH_LABEL[launch]}</Chip> : null}
       <Chip tone={setUp ? "ok" : "warn"}>{setUp ? "Set up" : "Needs setup"}</Chip>
     </>
   );
-}
-
-/** The launch a plugin shows: a conversational plugin is never open to everyone. */
-function shownLaunch(plugin: PluginSettings): PluginLaunch {
-  return plugin.conversational && plugin.launch === "everyone" ? "admins" : plugin.launch;
 }
 
 /** A titled block of a plugin's page. */
@@ -302,7 +302,7 @@ function pickLegend(launch: PluginLaunch, role: string | null): string {
 function PluginForm({ plugin, admin }: { plugin: PluginSettings; admin: boolean }) {
   const { identity } = useIdentity();
   const queryClient = useQueryClient();
-  const [launch, setLaunch] = useState<PluginLaunch>(shownLaunch(plugin));
+  const [launch, setLaunch] = useState<PluginLaunch>(plugin.launch);
   const roles: readonly PluginRole[] = plugin.roles ?? [];
   const [reports, setReports] = useState<Readonly<Record<string, RoleReport>>>({});
   const report = useCallback(
@@ -345,7 +345,7 @@ function PluginForm({ plugin, admin }: { plugin: PluginSettings; admin: boolean 
               <label className="grid max-w-[340px] gap-1 text-[12px] text-muted">
                 Who can launch it
                 <select className="input" value={launch} onChange={(event) => setLaunch(event.target.value as PluginLaunch)}>
-                  {(Object.keys(LAUNCH_LABEL) as PluginLaunch[]).filter((value) => !plugin.conversational || value !== "everyone").map((value) => (
+                  {(Object.keys(LAUNCH_LABEL) as PluginLaunch[]).map((value) => (
                     <option key={value} value={value}>
                       {LAUNCH_LABEL[value]}
                     </option>
@@ -378,7 +378,7 @@ function PluginForm({ plugin, admin }: { plugin: PluginSettings; admin: boolean 
             ) : null}
           </div>
         </form>
-        {admin ? <PluginRuns plugin={plugin.plugin} /> : null}
+        {admin ? <PluginRuns plugin={plugin.plugin} conversational={Boolean(plugin.conversational)} /> : null}
       </div>
       {admin && plugin.signIns?.length ? <PluginSignIns plugin={plugin.plugin} signIns={plugin.signIns} /> : null}
       {admin && plugin.sources ? <PluginSourcesSection plugin={plugin.plugin} spec={plugin.sources} /> : null}
@@ -405,22 +405,87 @@ function PluginSignIns({ plugin, signIns }: { plugin: string; signIns: readonly 
   );
 }
 
-/** A plugin's recent runs, each opening to the files it kept: its result and every
- *  trace, downloadable one by one or together. */
-function PluginRuns({ plugin }: { plugin: string }) {
-  const runs = useQuery({
-    queryKey: [...PLUGINS_KEY, plugin, "runs"],
-    queryFn: ({ signal }) => fetchPluginRuns(plugin, signal),
+/** One file a row kept: what to show for it and, when it needs one, a note beside it. */
+interface KeptFile {
+  readonly key: string;
+  readonly label: string;
+  readonly note?: string;
+}
+
+/** One row of a plugin's recent work, a run or a conversation: its line, where its
+ *  files come from, and how one of them (or all, for null) is downloaded. */
+interface KeptRow {
+  readonly id: string;
+  readonly createdAt: string;
+  readonly what: string;
+  readonly detail: string;
+  readonly status: string;
+  readonly reportHref?: string;
+  readonly empty: string;
+  readonly files: (signal: AbortSignal) => Promise<readonly KeptFile[]>;
+  readonly download: (key: string | null) => Promise<{ readonly filename: string; readonly blob: Blob }>;
+}
+
+/** A one-shot run as a row: its files are listed from its folder when it opens. */
+function runRow(run: PluginRun): KeptRow {
+  return {
+    id: run.analysisId,
+    createdAt: run.createdAt,
+    what: run.targetKind.replace("_", " "),
+    detail: displayModelName(run.model) ?? run.producer,
+    status: run.status,
+    reportHref: `/benchmarks/analyses/${run.analysisId}`,
+    empty: "Nothing kept yet; files appear when the run ends.",
+    files: async (signal) => (await fetchPluginRunFiles(run.analysisId, signal)).map((path) => ({ key: path, label: path })),
+    download: (key) => (key === null ? fetchPluginRunArchive(run.analysisId) : fetchPluginRunFile(run.analysisId, key)),
+  };
+}
+
+/** What a kept trace says about its ATIF: the ATIF itself, or why a native log has none. */
+function atifNote(file: PluginConversationFile): string | undefined {
+  if (file.format === "atif") return "ATIF";
+  if (file.atifStatus === "failed") return "ATIF conversion failed";
+  if (file.atifStatus === "unavailable") return "no ATIF for this file";
+  return undefined;
+}
+
+/** A conversation as a row: its traces came with it, so opening it reads nothing more. */
+function conversationRow(row: PluginConversation): KeptRow {
+  return {
+    id: row.sessionId,
+    createdAt: row.createdAt,
+    what: row.ownerId,
+    detail: displayModelName(row.model) ?? row.agent,
+    status: row.status,
+    empty: "Nothing kept yet; traces appear after the first answer.",
+    files: async () => row.files.map((file) => ({ key: String(file.index), label: file.path, note: atifNote(file) })),
+    download: (key) => {
+      const file = row.files.find((item) => String(item.index) === key);
+      return file ? fetchPluginConversationFile(row.sessionId, file) : fetchPluginConversationArchive(row.sessionId);
+    },
+  };
+}
+
+/** A plugin's recent work, each row opening to the files it kept, downloadable one by
+ *  one or together: a one-shot plugin's runs, or a chat plugin's conversations. */
+function PluginRuns({ plugin, conversational }: { plugin: string; conversational: boolean }) {
+  const noun = conversational ? "conversations" : "runs";
+  const rows = useQuery({
+    queryKey: [...PLUGINS_KEY, plugin, noun],
+    queryFn: async ({ signal }) =>
+      conversational
+        ? (await fetchPluginConversations(plugin, signal)).map(conversationRow)
+        : (await fetchPluginRuns(plugin, signal)).map(runRow),
   });
   return (
-    <Panel title="Recent runs">
-      {runs.isError ? <p role="alert" className="text-[12px] text-err">Could not read the runs.</p> : null}
-      {runs.data?.length === 0 ? <p className="text-[12px] text-muted">No runs yet.</p> : null}
-      {runs.data?.length ? (
-        <FourRowScroll label={`Recent plugin runs for ${plugin}`} rowSelector="li[data-plugin-run-row]" rowHeight={collapsedPluginRunHeight}>
+    <Panel title={`Recent ${noun}`}>
+      {rows.isError ? <p role="alert" className="text-[12px] text-err">Could not read the {noun}.</p> : null}
+      {rows.data?.length === 0 ? <p className="text-[12px] text-muted">No {noun} yet.</p> : null}
+      {rows.data?.length ? (
+        <FourRowScroll label={`Recent plugin ${noun} for ${plugin}`} rowSelector="li[data-plugin-run-row]" rowHeight={collapsedPluginRunHeight}>
           <ul className="min-w-0 flex flex-col gap-1">
-            {runs.data.map((run) => (
-              <RunFiles key={run.analysisId} run={run} />
+            {rows.data.map((row) => (
+              <RunFiles key={row.id} row={row} />
             ))}
           </ul>
         </FourRowScroll>
@@ -429,41 +494,42 @@ function PluginRuns({ plugin }: { plugin: string }) {
   );
 }
 
-/** One run's line; opening it lists the run's kept files, each downloadable, and all
- *  of them as one `.zip`. */
-function RunFiles({ run }: { run: PluginRun }) {
+/** One row's line; opening it lists the files it kept, each downloadable, and all of
+ *  them as one `.zip`. */
+function RunFiles({ row }: { row: KeptRow }) {
   const [open, setOpen] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
   const files = useQuery({
-    queryKey: [...PLUGINS_KEY, "run-files", run.analysisId],
-    queryFn: ({ signal }) => fetchPluginRunFiles(run.analysisId, signal),
+    queryKey: [...PLUGINS_KEY, "run-files", row.id],
+    queryFn: ({ signal }) => row.files(signal),
     enabled: open,
   });
-  /** Save one kept file, or the whole run as a `.zip` when *path* is null. */
-  const download = async (path: string | null) => {
+  /** Save one kept file, or everything as a `.zip` when *key* is null. */
+  const download = async (key: string | null) => {
     setFailed(null);
     try {
-      const { filename, blob } =
-        path === null ? await fetchPluginRunArchive(run.analysisId) : await fetchPluginRunFile(run.analysisId, path);
+      const { filename, blob } = await row.download(key);
       saveBlob(filename, blob);
     } catch (error) {
       setFailed(error instanceof Error ? error.message : "Download failed.");
     }
   };
   return (
-    <li data-plugin-run-row data-analysis-id={run.analysisId} className="min-w-0 rounded border border-border px-2 py-1.5 text-[12px]">
+    <li data-plugin-run-row data-analysis-id={row.id} className="min-w-0 rounded border border-border px-2 py-1.5 text-[12px]">
       <button type="button" data-run-summary className="min-w-0 flex w-full flex-wrap items-baseline gap-2 text-left" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <span className="font-mono text-[11px] text-faint">{formatViewerDate(run.createdAt)}</span>
-        <span>{run.targetKind.replace("_", " ")}</span>
-        <span className="min-w-0 break-all font-mono text-[11px] text-muted">{displayModelName(run.model) ?? run.producer}</span>
-        <span className={cn("ml-auto font-mono text-[11px]", RUN_STATUS_TONE[run.status] ?? "text-muted")}>{run.status}</span>
+        <span className="font-mono text-[11px] text-faint">{formatViewerDate(row.createdAt)}</span>
+        <span>{row.what}</span>
+        <span className="min-w-0 break-all font-mono text-[11px] text-muted">{row.detail}</span>
+        <span className={cn("ml-auto font-mono text-[11px]", RUN_STATUS_TONE[row.status] ?? "text-muted")}>{row.status}</span>
       </button>
       {open ? (
         <div className="mt-1.5 space-y-1">
           <div className="flex flex-wrap gap-3">
-            <a className="font-mono text-[11px] text-accent hover:underline" href={`/benchmarks/analyses/${run.analysisId}`}>
-              open the report
-            </a>
+            {row.reportHref ? (
+              <a className="font-mono text-[11px] text-accent hover:underline" href={row.reportHref}>
+                open the report
+              </a>
+            ) : null}
             {files.data?.length ? (
               <button type="button" className="font-mono text-[11px] text-accent hover:underline" onClick={() => void download(null)}>
                 download all (.zip)
@@ -472,15 +538,14 @@ function RunFiles({ run }: { run: PluginRun }) {
           </div>
           {files.isPending ? <p className="font-mono text-[11px] text-faint">Reading files…</p> : null}
           {files.isError ? <p role="alert" className="text-err">Could not list the files.</p> : null}
-          {files.data?.length === 0 ? (
-            <p className="font-mono text-[11px] text-faint">Nothing kept yet; files appear when the run ends.</p>
-          ) : null}
+          {files.data?.length === 0 ? <p className="font-mono text-[11px] text-faint">{row.empty}</p> : null}
           <ul className="space-y-0.5">
-            {files.data?.map((path) => (
-              <li key={path}>
-                <button type="button" className="break-all text-left font-mono text-[11px] text-accent hover:underline" onClick={() => void download(path)}>
-                  {path}
+            {files.data?.map((file) => (
+              <li key={file.key} className="flex flex-wrap items-baseline gap-2">
+                <button type="button" className="break-all text-left font-mono text-[11px] text-accent hover:underline" onClick={() => void download(file.key)}>
+                  {file.label}
                 </button>
+                {file.note ? <span className="font-mono text-[11px] text-faint">{file.note}</span> : null}
               </li>
             ))}
           </ul>

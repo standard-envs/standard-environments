@@ -26,11 +26,12 @@ import logging
 import time
 import zipfile
 from collections import OrderedDict, deque
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from datetime import date
 from decimal import Decimal
+from functools import partial
 from pathlib import PurePosixPath
-from typing import Annotated
+from typing import IO, Annotated
 from urllib.parse import quote
 from uuid import UUID
 from weakref import WeakValueDictionary
@@ -51,6 +52,7 @@ from ge_api.db.tables import (
     UserPluginPick,
 )
 from ge_api.db.tables.identity import ApiKey
+from ge_api.db.tables.task_qa import TaskQaSession
 from ge_api.deps import (
     Admin,
     Contributor,
@@ -60,6 +62,7 @@ from ge_api.deps import (
     DurableKeys,
     ModelCatalogs,
     SessionUser,
+    Storage,
 )
 from ge_api.plugin_run_files import PluginRunFiles, RunFiles
 from ge_api.profile_schemas import ProfileRead, ProfileWrite
@@ -75,6 +78,8 @@ from ge_api.schemas import (
     CredentialOptionRead,
     CredentialUsageRead,
     GatewayCallsSetting,
+    PluginConversationFile,
+    PluginConversationRead,
     PluginOwnPickWrite,
     PluginPickWrite,
     PluginRoleRead,
@@ -140,6 +145,7 @@ from ge_api.services.plugin_runs import (
 )
 from ge_api.services.profile import read_profile, save_profile
 from ge_api.services.se_key_access import grant_se_key
+from ge_api.services.task_qa import artifact_download, conversational_plugin
 from ge_api.services.user_cli_models import request_relisting
 from ge_core.adapters.factory import Services
 from ge_core.credentials.usage import ADMIN_KEY_PROVIDERS, StatedBalance
@@ -1332,7 +1338,6 @@ async def list_own_plugin_picks(
         (item, row)
         for item, row in await plugin_settings(session)
         if plugin_launch(item, row) == PluginLaunch.EVERYONE
-        and not item.manifest.conversational
     ]
     return await _plugin_cards(session, principal, found)
 
@@ -1515,22 +1520,22 @@ class _Drain(io.RawIOBase):
         return out
 
 
-def zipped_run_files(
-    files: RunFiles, folder: str, paths: list[str], root: str
+def _zipped(
+    members: Iterable[tuple[str, Callable[[], IO[bytes]]]], root: str
 ) -> Iterator[bytes]:
-    """A `.zip` of *paths* under *folder*, each under *root*/, yielded as it is written;
-    each file is copied 1 MiB at a time, never read whole."""
+    """A `.zip` of *members* (a path and what opens it), each under *root*/, yielded as
+    it is written; each file is copied 1 MiB at a time, never read whole."""
     sink = _Drain()
     with zipfile.ZipFile(sink, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-        for path in paths:
+        for path, opened in members:
             if not _inside_folder(path):
                 continue  # a name that could leave the folder when unzipped
             try:
-                handle = files.open_read(folder + path)
+                handle = opened()
             except NamedObjectMissing:
                 continue  # removed since the listing: the rest still downloads
             with (
-                handle,
+                contextlib.closing(handle),
                 archive.open(f"{root}/{path}", "w", force_zip64=True) as member,
             ):
                 while chunk := handle.read(1024 * 1024):
@@ -1541,6 +1546,15 @@ def zipped_run_files(
                 yield out
     if out := sink.take():
         yield out
+
+
+def zipped_run_files(
+    files: RunFiles, folder: str, paths: list[str], root: str
+) -> Iterator[bytes]:
+    """A `.zip` of *paths* under *folder*, each under *root*/, streamed by `_zipped`."""
+    return _zipped(
+        ((path, partial(files.open_read, folder + path)) for path in paths), root
+    )
 
 
 @router.get(
@@ -1569,6 +1583,119 @@ async def download_plugin_run_archive(
         iterate_in_threadpool(
             zipped_run_files(files, folder, paths, f"plugin-run-{analysis_id}")
         ),
+        media_type="application/zip",
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{filename}"},
+    )
+
+
+def _conversation_files(row: TaskQaSession) -> list[PluginConversationFile]:
+    """The traces *row*'s last checkpoint kept, in the order it kept them."""
+    return [
+        PluginConversationFile(
+            index=index,
+            path=item["path"],
+            format=item["format"],
+            atif_status=item.get("atif_status"),
+            size_bytes=item["size_bytes"],
+        )
+        for index, item in enumerate(row.artifacts)
+    ]
+
+
+@router.get(
+    "/plugins/{name}/conversations",
+    response_model=list[PluginConversationRead],
+    summary="A chat plugin's recent conversations and the traces each kept",
+)
+async def list_plugin_conversations(
+    principal: Admin,
+    session: DbSession,
+    name: str,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+) -> list[PluginConversationRead]:
+    """Admins only: every user's conversations with *name*, newest first, each with
+    its masked native logs and their ATIF conversions; never its messages."""
+    conversational_plugin(name)
+    rows = await session.scalars(
+        sa.select(TaskQaSession)
+        .where(TaskQaSession.plugin == name)
+        .order_by(TaskQaSession.created_at.desc(), TaskQaSession.session_id.desc())
+        .limit(limit)
+    )
+    return [
+        PluginConversationRead(
+            session_id=row.session_id,
+            owner_id=row.owner_id,
+            status=row.status,
+            agent=row.agent,
+            model=row.model,
+            error=row.error,
+            created_at=row.created_at,
+            files=_conversation_files(row),
+        )
+        for row in rows
+    ]
+
+
+async def _conversation(session: AsyncSession, session_id: UUID) -> TaskQaSession:
+    """The conversation *session_id* names; 404 for a missing one."""
+    row = await session.get(TaskQaSession, session_id)
+    if row is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "no such conversation")
+    return row
+
+
+@router.get(
+    "/plugins/conversations/{session_id}/files/{index}",
+    summary="Download one trace a conversation kept",
+    response_class=StreamingResponse,
+)
+async def download_plugin_conversation_file(
+    principal: Admin,
+    session: DbSession,
+    storage: Storage,
+    session_id: UUID,
+    index: int,
+) -> StreamingResponse:
+    """Admins only: the masked native log or ATIF file, streamed, never read whole."""
+    row = await _conversation(session, session_id)
+    if index < 0 or index >= len(row.artifacts):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "no such file")
+    item = row.artifacts[index]
+    # Authorized: release the pooled connection before opening a long download.
+    await session.commit()
+    await session.close()
+    return artifact_download(storage, session_id, index, item)
+
+
+@router.get(
+    "/plugins/conversations/{session_id}/archive",
+    summary="Download every trace a conversation kept, as one .zip",
+    response_class=StreamingResponse,
+)
+async def download_plugin_conversation_archive(
+    principal: Admin, session: DbSession, storage: Storage, session_id: UUID
+) -> StreamingResponse:
+    """Admins only: the kept traces zipped as they stream; 404 until one is kept."""
+    row = await _conversation(session, session_id)
+    items = list(row.artifacts)
+    # Authorized: release the pooled connection before opening a long download.
+    await session.commit()
+    await session.close()
+    if not items:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "nothing kept yet")
+    members = (
+        (
+            item["path"],
+            partial(
+                storage.open_reader, item["digest"], expected_size=item["size_bytes"]
+            ),
+        )
+        for item in items
+    )
+    filename = quote(f"conversation-{session_id}.zip")
+    return StreamingResponse(
+        iterate_in_threadpool(_zipped(members, f"conversation-{session_id}")),
         media_type="application/zip",
         headers={"Content-Disposition": f"attachment; filename*=UTF-8''{filename}"},
     )

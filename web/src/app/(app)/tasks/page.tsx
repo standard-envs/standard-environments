@@ -39,6 +39,8 @@ import { useDraftList, useInfiniteOwnTaskRows, useOwnTaskRows } from "@/data/hoo
 import { orgKeys, useOrgs } from "@/data/orgs-hooks";
 import { usePersonNames } from "@/data/person-names-hooks";
 import { linkRepoBenchmark, startRepoImport, type RepoImport } from "@/data/repo-sources-client";
+import { BUILDER } from "@/components/task-qa/builder";
+import { useChatAccess } from "@/data/chat-access";
 import { useIdentity } from "@/lib/identity";
 import { formatRelative } from "@/lib/utils";
 import type { ModuleCapabilities } from "@/modules/types";
@@ -83,6 +85,8 @@ function IdentityTasksPage({
   capabilities: ModuleCapabilities;
 }) {
   const router = useRouter();
+  // The builder's launch switch decides who is offered it, not the viewer's role.
+  const builder = useChatAccess(BUILDER.name);
   const [forkOffset, setForkOffset] = useState(0);
   /* My Tasks: the corpus lives under /benchmarks — this page is the caller's
      own authored work (their id, contributed provenance), drafts included. */
@@ -364,7 +368,7 @@ function IdentityTasksPage({
                 Create custom benchmark
               </button>
             ) : null}
-            {capabilities.canWrite && capabilities.isAdmin ? (
+            {capabilities.canWrite && builder.shown ? (
               <Link data-docs-target="tasks-build-agent" className="button-secondary" href="/tasks/build">Build with agent</Link>
             ) : null}
           </>

@@ -8,10 +8,12 @@ import * as qa from "@/data/task-qa-client";
 import BuildBenchmarkPage from "./page";
 
 const capabilities = vi.hoisted(() => ({ isAdmin: true, canWrite: true }));
+const access = vi.hoisted(() => ({ known: true, shown: true, needsPick: false }));
 
 vi.mock("@/lib/identity", () => ({
   useIdentity: () => ({ identity: { userId: "admin" }, capabilities }),
 }));
+vi.mock("@/data/chat-access", () => ({ useChatAccess: () => access }));
 vi.mock("@/data/custom-benchmark-leaderboard", /** The real module with only the summary read mocked, so the schemas other modules import stay defined. */ async (importOriginal) => ({
   ...await importOriginal<typeof import("@/data/custom-benchmark-leaderboard")>(),
   fetchLeaderboardGroupsSummary: vi.fn(),
@@ -73,6 +75,7 @@ beforeEach(() => {
   localStorage.clear();
   capabilities.isAdmin = true;
   capabilities.canWrite = true;
+  Object.assign(access, { known: true, shown: true, needsPick: false });
   vi.mocked(qa.qaRequest).mockReset();
   vi.mocked(qa.qaRequest).mockImplementation(async (path, method) => {
     if (path === "/sessions" && method === "POST") return row;
@@ -82,15 +85,41 @@ beforeEach(() => {
 });
 
 describe("the builder page", () => {
-  it.each([
-    ["a non-admin", { isAdmin: false, canWrite: true }],
-    ["an account that cannot write", { isAdmin: true, canWrite: false }],
-  ])("is closed to %s", async (_label, held) => {
-    Object.assign(capabilities, held);
+  it("is closed to an account that cannot create benchmarks", async () => {
+    capabilities.canWrite = false;
 
     mount();
 
-    expect(screen.getByRole("alert")).toHaveTextContent("for admins for now");
+    expect(screen.getByRole("alert")).toHaveTextContent("needs an account that can create benchmarks");
+    expect(qa.qaRequest).not.toHaveBeenCalled();
+  });
+
+  it("is closed to a caller the builder's launch switch keeps out", async () => {
+    Object.assign(capabilities, { isAdmin: false });
+    Object.assign(access, { shown: false });
+
+    mount();
+
+    expect(screen.getByRole("alert")).toHaveTextContent("not open to your account");
+    expect(qa.qaRequest).not.toHaveBeenCalled();
+  });
+
+  it("opens for a contributor once the builder is set to Everyone", async () => {
+    Object.assign(capabilities, { isAdmin: false });
+
+    mount();
+
+    await waitFor(() => expect(calls("/sessions?").length).toBeGreaterThan(0));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("sends a caller with no pick of their own to the builder's settings", async () => {
+    Object.assign(capabilities, { isAdmin: false });
+    Object.assign(access, { needsPick: true });
+
+    mount();
+
+    expect(await screen.findByRole("link", { name: "Set up" })).toHaveAttribute("href", "/settings?section=plugins&plugin=benchmark-builder");
     expect(qa.qaRequest).not.toHaveBeenCalled();
   });
 

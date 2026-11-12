@@ -10,7 +10,15 @@ from typing import Annotated, Any
 from uuid import UUID
 
 import sqlalchemy as sa
-from fastapi import APIRouter, Header, HTTPException, Query, Request, Response
+from fastapi import (
+    APIRouter,
+    Depends,
+    Header,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+)
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import PlainTextResponse, StreamingResponse
 from fastapi.routing import APIRoute
@@ -26,7 +34,6 @@ from ge_api.db.tables.task_qa import (
     TaskQaTurn,
 )
 from ge_api.deps import (
-    Admin,
     CoreServices,
     CurrentUser,
     DbSession,
@@ -40,6 +47,7 @@ from ge_api.services.task_qa import (
     ACTIVE_TURNS,
     append_event,
     authorize_context,
+    chat_allowed,
     conversational_plugin,
     create_session,
     existing_message,
@@ -59,6 +67,7 @@ from ge_api.services.worker_wakes import wait_for_change
 from ge_api.task_qa_schemas import QaContextUpdate, QaCreate, QaFeedback, QaMessage
 from ge_api.workspace_errors import WORKSPACE_FAILURES, workspace_error
 from ge_core.conversation_tools import DEFAULT_PLUGIN
+from ge_core.ports.identity import Principal
 
 
 class QaRoute(APIRoute):
@@ -80,6 +89,36 @@ class QaRoute(APIRoute):
 
 router = APIRouter(route_class=QaRoute)
 proposals_router = APIRouter(route_class=QaRoute)
+
+
+async def _chat_user(
+    session_id: UUID, principal: CurrentUser, db: DbSession
+) -> Principal:
+    """The caller, refused when their own conversation's plugin switch keeps them out;
+    a conversation that is not theirs is left to the route's own not-found."""
+    # Columns only: a later locked read of the row must load it fresh.
+    found = (
+        await db.execute(
+            sa.select(TaskQaSession.owner_id, TaskQaSession.plugin).where(
+                TaskQaSession.session_id == session_id
+            )
+        )
+    ).one_or_none()
+    if found is not None and found.owner_id == principal.user_id:
+        await chat_allowed(db, found.plugin, principal)
+    return principal
+
+
+async def _task_qa_user(principal: CurrentUser, db: DbSession) -> Principal:
+    """The caller, refused when Task QA's launch switch keeps them out."""
+    await chat_allowed(db, DEFAULT_PLUGIN, principal)
+    return principal
+
+
+#: A chat's owner acting on it while its plugin's launch switch still lets them in.
+ChatUser = Annotated[Principal, Depends(_chat_user)]
+#: A caller Task QA's launch switch lets in, for its routes that name no conversation.
+TaskQaUser = Annotated[Principal, Depends(_task_qa_user)]
 
 
 def _session(row: TaskQaSession) -> dict[str, Any]:
@@ -209,7 +248,7 @@ async def list_sessions(
 @router.post("/sessions", status_code=201)
 async def start_session(
     body: QaCreate,
-    principal: Admin,
+    principal: CurrentUser,
     db: DbSession,
     github: OptionalGithub,
     storage: Storage,
@@ -342,7 +381,7 @@ async def read_session(
 async def update_context(
     session_id: UUID,
     body: QaContextUpdate,
-    principal: Admin,
+    principal: ChatUser,
     db: DbSession,
     github: OptionalGithub,
     storage: Storage,
@@ -407,7 +446,7 @@ async def update_context(
 async def send_message(
     session_id: UUID,
     body: QaMessage,
-    principal: Admin,
+    principal: ChatUser,
     db: DbSession,
     github: OptionalGithub,
     storage: Storage,
@@ -454,7 +493,7 @@ async def send_message(
 
 @router.post("/sessions/{session_id}/interrupt")
 async def interrupt(
-    session_id: UUID, principal: Admin, db: DbSession
+    session_id: UUID, principal: CurrentUser, db: DbSession
 ) -> dict[str, Any]:
     """Stop only this conversation's active turn; evaluations have separate controls."""
     # The short read lock keeps the restored answers and SSE cursor consistent.
@@ -609,7 +648,7 @@ async def export(
 @proposals_router.get("/sessions/{session_id}/prompts")
 async def prompts(
     session_id: UUID,
-    principal: Admin,
+    principal: ChatUser,
     db: DbSession,
     storage: Storage,
     github: OptionalGithub,
@@ -653,7 +692,7 @@ async def prompts(
 async def approve(
     session_id: UUID,
     proposal_id: UUID,
-    principal: Admin,
+    principal: ChatUser,
     db: DbSession,
     storage: Storage,
     github: OptionalGithub,
@@ -702,7 +741,7 @@ async def approve(
 async def experiment(
     session_id: UUID,
     proposal_id: UUID,
-    principal: Admin,
+    principal: ChatUser,
     db: DbSession,
     services: CoreServices,
     github: OptionalGithub,

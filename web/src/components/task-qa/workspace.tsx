@@ -77,7 +77,7 @@ export function TaskQaWorkspace({
   issueId,
   onIssueLeft,
 }: TaskQaProps) {
-  const { capabilities, identity } = useIdentity();
+  const { identity } = useIdentity();
   const title = plugin?.title ?? "Task QA";
   // Each plugin keeps its own history and last conversation, apart from Task QA's.
   const scope = workspaceScope({ benchmarkId, plugin });
@@ -133,7 +133,7 @@ export function TaskQaWorkspace({
   const historyKey = ["task-qa-history", identity.userId, scope];
   const history = useInfiniteQuery({
     queryKey: historyKey,
-    enabled: open && capabilities.isAdmin,
+    enabled: open,
     initialPageParam: 0,
     queryFn: ({ signal, pageParam }) => {
       const params = new URLSearchParams();
@@ -245,7 +245,6 @@ export function TaskQaWorkspace({
     }
   }
 
-  if (!capabilities.isAdmin) return null;
   return (
     <>
       {!inline ? (

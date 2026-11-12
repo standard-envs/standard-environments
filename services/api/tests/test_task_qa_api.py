@@ -753,22 +753,6 @@ async def test_runtime_refuses_deleted_historical_evidence(
     assert response.status_code == 404, response.text
 
 
-async def test_task_qa_settings_refuse_everyone(client, qa):
-    """The private demo cannot expose its admin credential to all site users."""
-    settings = await client.get("/settings/plugins", headers=as_user(ADMIN))
-    plugin = next(item for item in settings.json() if item["plugin"] == "task-qa")
-    response = await client.put(
-        "/settings/plugins/task-qa",
-        headers=as_user(ADMIN),
-        json={
-            "launch": "everyone",
-            **CODEX_PICK,
-            "credential_id": plugin["credential_id"],
-        },
-    )
-    assert response.status_code == 422, response.text
-
-
 async def test_manual_private_benchmark_uses_task_drafts_without_github(
     client, session, qa
 ):

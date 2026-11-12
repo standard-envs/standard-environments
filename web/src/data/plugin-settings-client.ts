@@ -333,3 +333,93 @@ export async function fetchPluginRunArchive(
   if (!response.ok) throw new Error(`Download failed (${response.status}).`);
   return { filename: `plugin-run-${analysisId}.zip`, blob: await response.blob() };
 }
+
+/** One trace a conversation kept: its masked native log, or the ATIF made from it. */
+export interface PluginConversationFile {
+  readonly index: number;
+  readonly path: string;
+  readonly format: string;
+  /** On a native log: whether its ATIF was converted, failed, or is unavailable. */
+  readonly atifStatus: string | null;
+  readonly sizeBytes: number;
+}
+
+/** One conversation of a chat plugin, as the admin's list of recent ones shows it. */
+export interface PluginConversation {
+  readonly sessionId: string;
+  readonly ownerId: string;
+  readonly status: string;
+  readonly agent: string;
+  readonly model: string;
+  readonly error: string | null;
+  readonly createdAt: string;
+  readonly files: readonly PluginConversationFile[];
+}
+
+const pluginConversationWireSchema = z.object({
+  session_id: z.string(),
+  owner_id: z.string(),
+  status: z.string(),
+  agent: z.string(),
+  model: z.string(),
+  error: z.string().nullable(),
+  created_at: z.string(),
+  files: z.array(z.object({
+    index: z.number(),
+    path: z.string(),
+    format: z.string(),
+    atif_status: z.string().nullable(),
+    size_bytes: z.number(),
+  })),
+});
+
+/** The API path of one conversation's kept traces. */
+function conversationPath(sessionId: string): string {
+  return `${API_BASE_URL}/settings/plugins/conversations/${encodeURIComponent(sessionId)}`;
+}
+
+/** A chat plugin's recent conversations, every user's, newest first; admins only. */
+export async function fetchPluginConversations(plugin: string, signal?: AbortSignal): Promise<PluginConversation[]> {
+  const response = await fetch(`${API_BASE_URL}/settings/plugins/${encodeURIComponent(plugin)}/conversations`, {
+    cache: "no-store",
+    signal,
+  });
+  return z
+    .array(pluginConversationWireSchema)
+    .parse(await parsed(response))
+    .map((row) => ({
+      sessionId: row.session_id,
+      ownerId: row.owner_id,
+      status: row.status,
+      agent: row.agent,
+      model: row.model,
+      error: row.error,
+      createdAt: row.created_at,
+      files: row.files.map((file) => ({
+        index: file.index,
+        path: file.path,
+        format: file.format,
+        atifStatus: file.atif_status,
+        sizeBytes: file.size_bytes,
+      })),
+    }));
+}
+
+/** One kept trace's bytes and the name to save it under; fetched like a run's file. */
+export async function fetchPluginConversationFile(
+  sessionId: string,
+  file: PluginConversationFile,
+): Promise<{ readonly filename: string; readonly blob: Blob }> {
+  const response = await fetch(`${conversationPath(sessionId)}/files/${file.index}`, { cache: "no-store" });
+  if (!response.ok) throw new Error(`Download failed (${response.status}).`);
+  return { filename: `${sessionId}-${file.path.split("/").pop() ?? "trace"}`, blob: await response.blob() };
+}
+
+/** Every trace the conversation kept, as one `.zip` named for it. */
+export async function fetchPluginConversationArchive(
+  sessionId: string,
+): Promise<{ readonly filename: string; readonly blob: Blob }> {
+  const response = await fetch(`${conversationPath(sessionId)}/archive`, { cache: "no-store" });
+  if (!response.ok) throw new Error(`Download failed (${response.status}).`);
+  return { filename: `conversation-${sessionId}.zip`, blob: await response.blob() };
+}

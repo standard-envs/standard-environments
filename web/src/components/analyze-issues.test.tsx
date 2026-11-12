@@ -14,6 +14,7 @@ import { AnalyzeIssues } from "./analyze-issues";
 const zero = vi.hoisted(() => ({ rows: undefined as unknown, asked: [] as string[][] }));
 const navigation = vi.hoisted(() => ({ replace: vi.fn(), isAdmin: true }));
 vi.mock("@/lib/identity", () => ({ useIdentity: () => ({ identity: { userId: "me" }, capabilities: { isAdmin: navigation.isAdmin } }) }));
+vi.mock("@/data/chat-access", () => ({ useChatAccess: () => ({ known: true, shown: navigation.isAdmin, needsPick: false }) }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: navigation.replace }) }));
 vi.mock("@/lib/zero-reads", () => ({
   useZeroImprovementIssues: (ids: string[]) => { zero.asked.push(ids); return zero.rows; },

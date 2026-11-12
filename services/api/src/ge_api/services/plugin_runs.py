@@ -164,6 +164,16 @@ def plugin_launch(found: Plugin, row: PluginSettings | None) -> PluginLaunch:
     return PluginLaunch.EVERYONE
 
 
+def switch_refusal(launch: PluginLaunch, principal: Principal) -> str | None:
+    """Why the *launch* switch alone refuses *principal*, whatever is picked; None when
+    it lets them in. A chat already running answers to this and its frozen pick."""
+    if launch == PluginLaunch.OFF:
+        return "off"
+    if launch == PluginLaunch.ADMINS and not principal.is_admin:
+        return "admins_only"
+    return None
+
+
 def _refusal(
     launch: PluginLaunch,
     picks: Mapping[str, PluginPick],
@@ -171,10 +181,9 @@ def _refusal(
 ) -> str | None:
     """Why *principal* may not launch under the *launch* switch and the plugin's role
     *picks*; None when they may."""
-    if launch == PluginLaunch.OFF:
-        return "off"
-    if launch == PluginLaunch.ADMINS and not principal.is_admin:
-        return "admins_only"
+    switched = switch_refusal(launch, principal)
+    if switched is not None:
+        return switched
     if not all(
         pick.agent and pick.model and pick.credential_id for pick in picks.values()
     ):
@@ -638,10 +647,6 @@ async def save_settings(
     """An admin's settings for *name*, on credentials of their own. On Everyone, or
     leaving it for Off or with no pick, the pick is theirs and the shared one stays."""
     found = load(name)
-    if found.manifest.conversational and launch == PluginLaunch.EVERYONE:
-        raise PluginRunRefused(
-            "Conversational plugins are admin-only in this release", code="admins_only"
-        )
     given = await _checked_picks(session, principal, found, pick, roles)
     row = await session.get(PluginSettings, name, with_for_update=True)
     # An Everyone card shows the saver's own pick: Off saves that pick as theirs, and

@@ -1,0 +1,249 @@
+"""A chat plugin answers to its launch switch: on Everyone each user chats on their own
+pick, on Admins only the card's pick serves admins, and Off serves nobody."""
+
+from __future__ import annotations
+
+from uuid import UUID, uuid4
+
+import pytest
+import sqlalchemy as sa
+from test_analyses_api import OWNER
+from test_plugin_runs_api import ADMIN, CODEX_PICK, _credential
+from test_task_qa_api import chat as chat  # noqa: F401 -- fixture
+from test_task_qa_api import qa as qa  # noqa: F401 -- fixture
+from test_task_qa_api import runtime
+
+from ge_api.db.tables import PluginSettings, Task, TaskShare
+from ge_api.db.tables.task_qa import TaskQaSession
+from ge_api.testing import as_user
+from ge_core.models.task import TaskVisibility
+
+CHAT = "chat-demo"
+
+
+async def _launch(client, session, plugin: str, launch: str) -> None:  # noqa: ANN001
+    """An admin switches *plugin* to *launch*, keeping its shared pick."""
+    row = await session.get(PluginSettings, plugin)
+    saved = await client.put(
+        f"/settings/plugins/{plugin}",
+        json={
+            "launch": launch,
+            **CODEX_PICK,
+            "credential_id": str(row.credential_id),
+        },
+        headers=as_user(ADMIN),
+    )
+    assert saved.status_code == 200, saved.text
+
+
+async def _own_pick(client, user: str, plugin: str) -> str:  # noqa: ANN001
+    """*user* saves a pick of their own for *plugin* on their own key; the key's id."""
+    credential_id = await _credential(client, user)
+    saved = await client.put(
+        f"/settings/plugins/mine/{plugin}",
+        json={**CODEX_PICK, "credential_id": credential_id},
+        headers=as_user(user),
+    )
+    assert saved.status_code == 200, saved.text
+    return credential_id
+
+
+async def _start(client, user: str, plugin: str = CHAT, **body):  # noqa: ANN001, ANN003, ANN202
+    """POST a new conversation with *plugin* as *user*."""
+    return await client.post(
+        "/task-qa/sessions", json={"plugin": plugin, **body}, headers=as_user(user)
+    )
+
+
+@pytest.mark.parametrize("plugin", ["task-qa", CHAT])
+async def test_a_chat_plugin_opens_to_everyone_and_lists_for_each_user(
+    client, session, chat, plugin
+) -> None:
+    """The switch takes Everyone for a chat plugin, and each user then lists it."""
+    await _launch(client, session, plugin, "everyone")
+
+    mine = await client.get("/settings/plugins/mine", headers=as_user(OWNER))
+
+    assert mine.status_code == 200, mine.text
+    listed = {item["plugin"]: item for item in mine.json()}
+    assert listed[plugin]["launch"] == "everyone"
+    assert listed[plugin]["conversational"] is True
+    assert listed[plugin]["credential_id"] is None
+
+
+@pytest.mark.parametrize("plugin", ["task-qa", CHAT])
+async def test_on_everyone_a_chat_runs_on_the_starters_own_pick(
+    client, session, chat, plugin
+) -> None:
+    """The conversation freezes the starter's credential, never the card's."""
+    await _launch(client, session, plugin, "everyone")
+    shared = (await session.get(PluginSettings, plugin)).credential_id
+    own = await _own_pick(client, OWNER, plugin)
+
+    started = await _start(client, OWNER, plugin)
+
+    assert started.status_code == 201, started.text
+    row = await session.get(TaskQaSession, UUID(started.json()["session_id"]))
+    assert (row.owner_id, str(row.credential_id)) == (OWNER, own)
+    assert row.credential_id != shared
+    assert (row.agent, row.effort) == ("codex", "high")
+
+
+async def test_on_everyone_nobody_falls_back_to_the_cards_pick(
+    client, session, chat
+) -> None:
+    """With no pick of their own a starter is sent to Settings, not onto the card's."""
+    await _launch(client, session, CHAT, "everyone")
+
+    refused = await _start(client, OWNER)
+
+    assert refused.status_code == 409, refused.text
+    assert "Settings → Plugins" in refused.json()["detail"]
+
+
+@pytest.mark.parametrize("launch", ["admins", "off"])
+async def test_a_switch_short_of_everyone_refuses_other_users(
+    client, session, chat, launch
+) -> None:
+    """Admins only and Off both refuse a contributor before anything is stored."""
+    await _launch(client, session, CHAT, launch)
+
+    refused = await _start(client, OWNER)
+
+    assert refused.status_code == 403, refused.text
+    assert "Chat demo is disabled or restricted to admins" in refused.json()["detail"]
+
+
+async def test_narrowing_the_switch_stops_a_users_running_chat(
+    client, session, chat
+) -> None:
+    """Everyone to Admins only refuses the user's next message and their runtime."""
+    await _launch(client, session, CHAT, "everyone")
+    await _own_pick(client, OWNER, CHAT)
+    started = (await _start(client, OWNER)).json()
+    await _launch(client, session, CHAT, "admins")
+
+    sent = await client.post(
+        f"/task-qa/sessions/{started['session_id']}/messages",
+        json={
+            "request_id": str(uuid4()),
+            "message": "Still there?",
+            "context_revision": started["context_revision"],
+        },
+        headers=as_user(OWNER),
+    )
+    path, headers = await runtime(session, started)
+    claimed = await client.post(path + "/next", headers=headers)
+
+    assert sent.status_code == 403, sent.text
+    assert claimed.status_code == 403, claimed.text
+
+
+async def test_a_users_chat_survives_the_card_losing_its_credential(
+    client, session, chat
+) -> None:
+    """On Everyone the card's pick is not in use, so clearing it stops no chat."""
+    await _launch(client, session, CHAT, "everyone")
+    await _own_pick(client, OWNER, CHAT)
+    started = (await _start(client, OWNER)).json()
+    card = await session.get(PluginSettings, CHAT)
+    card.credential_id = None
+    await session.commit()
+
+    path, headers = await runtime(session, started)
+    claimed = await client.post(path + "/next", headers=headers)
+
+    assert claimed.status_code == 200, claimed.text
+
+
+async def test_a_users_task_qa_reads_only_what_they_may_read(
+    client, session, qa
+) -> None:
+    """Another user's private task is not found, as on every page that lists tasks,
+    and neither is their conversation."""
+    task_id = UUID(qa[1]["task_ids"][0])
+    await session.execute(
+        sa.update(Task)
+        .where(Task.task_id == task_id)
+        .values(visibility=TaskVisibility.PRIVATE)
+    )
+    await session.commit()
+    await _launch(client, session, "task-qa", "everyone")
+    await _own_pick(client, OWNER, "task-qa")
+
+    refused = await _start(client, OWNER, "task-qa", context=qa[1])
+    allowed = await _start(client, OWNER, "task-qa")
+    other = await client.get(
+        f"/task-qa/sessions/{qa[0]['session_id']}", headers=as_user(OWNER)
+    )
+
+    assert refused.status_code == 404, refused.text
+    assert refused.json()["detail"] == "A selected task is unavailable"
+    assert allowed.status_code == 201, allowed.text
+    assert other.status_code == 404, other.text
+
+
+async def test_unsharing_a_task_stops_the_chat_that_read_it(
+    client, session, qa
+) -> None:
+    """A user's chat over a task shared with them is refused at its next claim once the
+    share is gone, since an admin's blanket task access no longer stands behind it."""
+    task_id = UUID(qa[1]["task_ids"][0])
+    await session.execute(
+        sa.update(Task)
+        .where(Task.task_id == task_id)
+        .values(visibility=TaskVisibility.SHARED)
+    )
+    session.add(TaskShare(task_id=task_id, user_id=OWNER, granted_by=ADMIN))
+    await session.commit()
+    await _launch(client, session, "task-qa", "everyone")
+    await _own_pick(client, OWNER, "task-qa")
+    context = {**qa[1], "editable_paths": []}
+    started = await _start(client, OWNER, "task-qa", context=context)
+    assert started.status_code == 201, started.text
+    row = started.json()
+    sent = await client.post(
+        f"/task-qa/sessions/{row['session_id']}/messages",
+        json={
+            "request_id": str(uuid4()),
+            "message": "Why did this fail?",
+            "context_revision": row["context_revision"],
+        },
+        headers=as_user(OWNER),
+    )
+    assert sent.status_code == 200, sent.text
+    path, headers = await runtime(session, row)
+    assert (await client.post(path + "/next", headers=headers)).status_code == 200
+
+    await session.execute(sa.delete(TaskShare).where(TaskShare.task_id == task_id))
+    await session.commit()
+    refused = await client.post(path + "/next", headers=headers)
+
+    assert refused.status_code == 404, refused.text
+
+
+async def test_a_users_builder_chat_reaches_its_tools(client, session, chat) -> None:
+    """A contributor's runtime is served the plugin's operations like an admin's."""
+    await _launch(client, session, CHAT, "everyone")
+    await _own_pick(client, OWNER, CHAT)
+    started = (await _start(client, OWNER)).json()
+    sent = await client.post(
+        f"/task-qa/sessions/{started['session_id']}/messages",
+        json={
+            "request_id": str(uuid4()),
+            "message": "What can I measure?",
+            "context_revision": started["context_revision"],
+        },
+        headers=as_user(OWNER),
+    )
+    assert sent.status_code == 200, sent.text
+    path, headers = await runtime(session, started)
+    turn = (await client.post(path + "/next", headers=headers)).json()
+
+    answered = await client.post(
+        path + "/tools",
+        json={"turn_id": turn["turn_id"], "name": "taxonomy", "arguments": {}},
+        headers=headers,
+    )
+
+    assert answered.status_code == 200, answered.text

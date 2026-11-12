@@ -26,8 +26,10 @@ The `benchmark-builder` plugin is a conversational plugin (`okf/architectures/ta
 `evidence = false`. It interviews a user, picks tasks from the public catalog, shows a list, and on
 the user's reply builds a private custom benchmark of forks. It stops at a runnable benchmark: its
 tool set has no launch, publish, share or delete. Chats start from Build with agent on Evaluations
-(`/tasks/build`), and only an admin who can write sees it, like Task QA. The harness, model and
-credential come from Settings → Plugins.
+(`/tasks/build`), shown to an account that can create benchmarks and that the plugin's launch
+switch lets in, like Task QA (`okf/architectures/task-qa.md`, Who may chat). The harness, model
+and credential come from Settings → Plugins: the starter's own pick on Everyone, the card's on
+Admins only.
 
 ## Operations
 
@@ -164,6 +166,11 @@ tab.
 - The list shows first, even when the first message is a complete brief.
 - A build writes the last shown list exactly; any change needs a new list and another confirmation.
 - The agent picks public catalog tasks only, for admins too.
+- An admin sets who may use the builder in Settings → Plugins: Everyone, Admins only (what it is
+  until an admin saves it) or Off. On Everyone each user's chats run on their own saved pick, and
+  with none saved the page shows Set up. Every harness on every lane, since none of it reads the lane.
+- Admins see every user's builder chats under Recent conversations on that page and can download
+  the native log and ATIF trace each kept. Nobody but its owner reads a chat's messages.
 - A task failing admission is never picked. A task naming a required key is picked only after the user
   accepts that, which the skill asks and no server check enforces.
 - Builder chats keep their own history apart from Task QA, keyed by plugin in the session list and the

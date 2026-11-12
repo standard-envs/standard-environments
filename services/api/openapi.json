@@ -19479,6 +19479,106 @@
         "title": "PersonRoleUpdate",
         "type": "object"
       },
+      "PluginConversationFile": {
+        "description": "One trace a conversation kept: its masked native log or the ATIF made from it.",
+        "properties": {
+          "atif_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Atif Status"
+          },
+          "format": {
+            "title": "Format",
+            "type": "string"
+          },
+          "index": {
+            "title": "Index",
+            "type": "integer"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "index",
+          "path",
+          "format",
+          "size_bytes"
+        ],
+        "title": "PluginConversationFile",
+        "type": "object"
+      },
+      "PluginConversationRead": {
+        "description": "One conversation of a chat plugin, for the admin's list of its recent ones.",
+        "properties": {
+          "agent": {
+            "title": "Agent",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/PluginConversationFile"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "owner_id": {
+            "title": "Owner Id",
+            "type": "string"
+          },
+          "session_id": {
+            "format": "uuid",
+            "title": "Session Id",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_id",
+          "owner_id",
+          "status",
+          "agent",
+          "model",
+          "created_at",
+          "files"
+        ],
+        "title": "PluginConversationRead",
+        "type": "object"
+      },
       "PluginLaunch": {
         "description": "Who may launch a plugin from the app (`plugin_settings.launch`).",
         "enum": [
@@ -53586,6 +53686,89 @@
         ]
       }
     },
+    "/settings/plugins/conversations/{session_id}/archive": {
+      "get": {
+        "description": "Admins only: the kept traces zipped as they stream; 404 until one is kept.",
+        "operationId": "downloadPluginConversationArchive",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Session Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Download every trace a conversation kept, as one .zip",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/settings/plugins/conversations/{session_id}/files/{index}": {
+      "get": {
+        "description": "Admins only: the masked native log or ATIF file, streamed, never read whole.",
+        "operationId": "downloadPluginConversationFile",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "index",
+            "required": true,
+            "schema": {
+              "title": "Index",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Download one trace a conversation kept",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
     "/settings/plugins/mine": {
       "get": {
         "description": "Any user: the plugins they run on their own credential, and what they picked.",
@@ -53844,6 +54027,65 @@
           }
         },
         "summary": "Set who may launch a plugin and how its runs are made",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/settings/plugins/{name}/conversations": {
+      "get": {
+        "description": "Admins only: every user's conversations with *name*, newest first, each with\nits masked native logs and their ATIF conversions; never its messages.",
+        "operationId": "listPluginConversations",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PluginConversationRead"
+                  },
+                  "title": "Response Listpluginconversations",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "A chat plugin's recent conversations and the traces each kept",
         "tags": [
           "settings"
         ]

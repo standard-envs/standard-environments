@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import json
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
 from fastapi import HTTPException
+from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.analysis_targets import AnalysisStatus, PluginLaunch
@@ -35,9 +38,12 @@ from ge_api.services.jobs import JobSubmissionRefused
 from ge_api.services.plugin_runs import (
     PluginRunRefused,
     freeze_gateway_route,
+    launch_picks,
     load,
     parties_active,
     picked_model,
+    plugin_launch,
+    switch_refusal,
 )
 from ge_api.services.run_group_membership import (
     credited_membership,
@@ -67,7 +73,8 @@ from ge_core.conversation_tools import OPERATIONS, Operation
 from ge_core.models.credential import RUNNABLE_HEALTH
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
-from ge_core.run_plugins import Plugin
+from ge_core.ports.storage import ObjectStorage
+from ge_core.run_plugins import DEFAULT_ROLE, Plugin
 from ge_core.scrubber import scrub, scrub_structure
 
 ACTIVE_TURNS = ("queued", "running")
@@ -551,24 +558,36 @@ def session_operation(row: TaskQaSession, name: str) -> Operation:
     return OPERATIONS[name]
 
 
+async def chat_allowed(
+    db: AsyncSession, name: str, principal: Principal
+) -> tuple[PluginSettings | None, PluginLaunch]:
+    """Plugin *name*'s saved settings and launch switch, refused when the switch keeps
+    *principal* out: Off, or Admins only for anyone else."""
+    found = conversational_plugin(name)
+    settings = await db.get(PluginSettings, name)
+    launch = plugin_launch(found, settings)
+    if switch_refusal(launch, principal) is not None:
+        raise HTTPException(
+            403, f"{found.manifest.title} is disabled or restricted to admins"
+        )
+    return settings, launch
+
+
 async def runtime_allowed(
     db: AsyncSession, row: TaskQaSession, principal: Principal
 ) -> None:
     """Revocation stops queued and resumed work without changing its frozen model."""
-    settings = await db.get(PluginSettings, row.plugin)
+    settings, launch = await chat_allowed(db, row.plugin, principal)
     credential = (
         await db.get(UserCredential, row.credential_id) if row.credential_id else None
     )
-    if (
-        not principal.is_admin
-        or settings is None
-        or settings.launch == PluginLaunch.OFF
-    ):
-        title = conversational_plugin(row.plugin).manifest.title
-        raise HTTPException(403, f"{title} is disabled or restricted to admins")
+    # On Everyone the session runs on its starter's pick, so the card's is not in use.
+    cleared = launch != PluginLaunch.EVERYONE and (
+        settings is None or settings.credential_id is None
+    )
     if (
         credential is None
-        or settings.credential_id is None
+        or cleared
         or credential_health(credential) not in RUNNABLE_HEALTH
     ):
         title = conversational_plugin(row.plugin).manifest.title
@@ -577,6 +596,34 @@ async def runtime_allowed(
         raise HTTPException(
             403, "The conversation owner or credential owner is inactive"
         )
+
+
+def artifact_download(
+    storage: ObjectStorage, session_id: UUID, index: int, item: dict[str, Any]
+) -> StreamingResponse:
+    """One retained trace of a conversation as an attachment, streamed from the CAS
+    64 KiB at a time and closed when the caller leaves."""
+    reader = storage.open_reader(item["digest"], expected_size=item["size_bytes"])
+
+    async def chunks() -> AsyncIterator[bytes]:
+        """Stream retained bytes with bounded memory and close on disconnect."""
+        try:
+            while chunk := await asyncio.to_thread(reader.read, 65536):
+                yield chunk
+        finally:
+            reader.close()
+
+    suffix = "json" if item["format"] == "atif" else "jsonl"
+    return StreamingResponse(
+        chunks(),
+        media_type="application/json" if suffix == "json" else "application/x-ndjson",
+        headers={
+            "Content-Disposition": (
+                f'attachment; filename="task-qa-{session_id}-{index}.{suffix}"'
+            ),
+            "Cache-Control": "private, no-store",
+        },
+    )
 
 
 async def owned_session(
@@ -661,18 +708,20 @@ async def create_session(
     services: Services,
     catalogs: ModelCatalogService | None = None,
 ) -> TaskQaSession:
-    """Freeze the admin's plugin pick for a new private conversation, queued so its
-    runtime launches now, not on the first message; API keys get a gateway route."""
+    """Freeze the pick a launch by *principal* runs on (their own on Everyone, the
+    card's otherwise) for a new private conversation, queued so its runtime launches
+    now, not on the first message; API keys get a gateway route."""
     found = conversational_plugin(request.plugin)
     await validate_execution_capacity(
         db, request.context.model_dump(mode="json"), principal
     )
-    settings = await db.get(PluginSettings, found.name)
+    settings, launch = await chat_allowed(db, found.name, principal)
+    own = launch == PluginLaunch.EVERYONE
+    saved = (await launch_picks(db, found, settings, principal))[DEFAULT_ROLE]
     if (
-        settings is None
-        or not settings.model
-        or not settings.credential_id
-        or settings.agent not in conversation_clis()
+        not saved.model
+        or not saved.credential_id
+        or saved.agent not in conversation_clis()
     ):
         raise HTTPException(
             409,
@@ -683,9 +732,9 @@ async def create_session(
         db, principal, request.benchmark_id, request.context.model_dump(mode="json")
     )
     await validate_execution_capacity(db, context, principal)
-    credential = await db.get(UserCredential, settings.credential_id)
+    credential = await db.get(UserCredential, saved.credential_id)
     pick = (
-        picked_model(settings.model, settings.picked_model, credential)
+        picked_model(saved.model, saved.picked_model, credential)
         if credential is not None
         else None
     )
@@ -697,10 +746,10 @@ async def create_session(
         context=context,
         plugin_version=found.version,
         skill_text=found.skill_entry.read_text(),
-        agent=settings.agent,
-        model=pick.cli_model if pick else settings.picked_model or settings.model,
-        effort=settings.agent_options.get("reasoning_effort"),
-        credential_id=settings.credential_id,
+        agent=saved.agent,
+        model=pick.cli_model if pick else saved.picked_model or saved.model,
+        effort=saved.agent_options.get("reasoning_effort"),
+        credential_id=saved.credential_id,
         # Review (pre-push), by design: every create launches, and an unused one idles
         # out after idle_seconds; a failed launch shows on the new conversation and its
         # first message requeues it (submit_message). The approved plan accepts both.
@@ -724,7 +773,11 @@ async def create_session(
             raise HTTPException(409, str(exc)) from exc
         except JobSubmissionRefused as exc:
             raise HTTPException(
-                409, "The plugin's credential is not usable; an admin must replace it"
+                409,
+                "Your credential for this plugin is not usable; replace it in "
+                "Settings → Plugins"
+                if own
+                else "The plugin's credential is not usable; an admin must replace it",
             ) from exc
         if route is not None:
             db.add(route)

@@ -8,6 +8,8 @@ import { Button } from "@/components/ui/button";
 import type { AnalysisStatus } from "@/data/analyses-client";
 import { dismissIssue, issuesQuery, type ImprovementIssue, type IssueState } from "@/data/improvement-issues";
 import type { BenchmarkSource } from "@/data/run-groups-client";
+import { TASK_QA_PLUGIN } from "@/components/task-qa/types";
+import { useChatAccess } from "@/data/chat-access";
 import { useIdentity } from "@/lib/identity";
 import { replaceUrl } from "@/lib/url-view";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
@@ -106,8 +108,9 @@ export type IssuesReport = { readonly analysisId?: string; readonly status?: Ana
 /** What analyses found on *source*'s benchmark across runs, known to each new analysis.
  *  *reports* (each analysis id and status) moves when one is filed, so its issues appear without a reload. */
 export function AnalyzeIssues({ source, reports }: { source: BenchmarkSource; reports: readonly IssuesReport[] }) {
-  const { identity, capabilities } = useIdentity();
-  const refinable = capabilities.isAdmin && source.kind === "custom";
+  const { identity } = useIdentity();
+  // Task QA's launch switch decides who is offered a refinement, not the reader's role.
+  const refinable = useChatAccess(TASK_QA_PLUGIN).shown && source.kind === "custom";
   const issuesOptions = issuesQuery(identity.userId, source, reports.map((report) => `${report.analysisId}:${report.status}`).join());
   const listed = useQuery(issuesOptions);
   // A report's findings are recorded after it reads ready, and that write notifies its `analysis:` subject.

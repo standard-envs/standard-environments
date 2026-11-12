@@ -22,6 +22,10 @@ vi.mock("@/lib/identity", () => ({
     capabilities: { isAdmin: true },
   }),
 }));
+// The launch switch lets the caller in; its own tests cover the other answers.
+vi.mock("@/data/chat-access", () => ({
+  useChatAccess: () => ({ known: true, shown: true, needsPick: false }),
+}));
 vi.mock("@/app/(app)/runs/benchmark-run-launcher", () => ({
   BenchmarkRunLauncher: () => null,
 }));
