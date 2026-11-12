@@ -170,11 +170,15 @@ async def test_run_steps_get_their_own_port_and_hosts(tmp_path):
     assert "env.HTTPS_PROXY=http://172.18.0.2:3128" in options
     assert options[options.index("--buildkitd-flags") + 1] == "--oci-worker-net=bridge"
     assert "HTTPS_PROXY=http://172.18.0.2:3129" in network.build_args()
-    # a creator container on the daemon's port gets the JVM's form of the same proxy
-    assert network.container_environment()["JAVA_TOOL_OPTIONS"] == (
+    # a creator container on the daemon's port gets proxy-blind tools' forms of it
+    environment = network.container_environment()
+    assert environment["JAVA_TOOL_OPTIONS"] == (
         "-Dhttp.proxyHost=172.18.0.2 -Dhttp.proxyPort=3128 "
         "-Dhttps.proxyHost=172.18.0.2 -Dhttps.proxyPort=3128"
     )
+    assert environment["NODE_USE_ENV_PROXY"] == "1"
+    assert environment["YARN_HTTPS_PROXY"] == "http://172.18.0.2:3128"
+    assert environment["YARN_HTTP_PROXY"] == "http://172.18.0.2:3128"
 
 
 @pytest.mark.asyncio

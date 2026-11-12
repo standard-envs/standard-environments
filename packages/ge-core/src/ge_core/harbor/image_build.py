@@ -51,10 +51,6 @@ from ge_core.harbor.source_network import (
 from ge_core.models.sandbox_images import CENTRAL_REGISTRY_PLATFORM
 from ge_core.scrubber import scrub
 
-#: The variable every JVM reads its options from; Maven, Gradle and sbt take the build
-#: proxy from it, since the JVM ignores HTTP(S)_PROXY.
-JVM_PROXY_ARG = "JAVA_TOOL_OPTIONS"
-
 _LOG = logging.getLogger(__name__)
 
 BUILDKIT_IMAGE = (
@@ -404,19 +400,24 @@ class TaskImageBuilder:
         _LOG.warning(emulation_notice(recipe.key, platform, host))
         return platform
 
-    def jvm_proxied(self, recipe: ImageRecipe) -> tuple[Path, list[str]]:
-        """The recipe to build and its JVM proxy argument: a copy declaring
-        `JAVA_TOOL_OPTIONS` in each stage, unless it is offline or sets that itself."""
-        options = None if self.offline_runs else self.network.jvm_proxy_options()
-        text = recipe.dockerfile.read_text(encoding="utf-8") if options else ""
-        if not options or (copy := with_stage_arg(text, JVM_PROXY_ARG)) is None:
+    def tool_proxied(self, recipe: ImageRecipe) -> tuple[Path, list[str]]:
+        """The recipe and its proxy arguments for tools ignoring HTTP(S)_PROXY: a copy
+        declaring each in every stage, except offline or for one the recipe sets."""
+        variables = {} if self.offline_runs else self.network.tool_proxy_variables()
+        text = recipe.dockerfile.read_text(encoding="utf-8") if variables else ""
+        args: list[str] = []
+        for name, value in variables.items():
+            if (copy := with_stage_arg(text, name)) is not None:
+                text = copy
+                args += ["--build-arg", f"{name}={value}"]
+        if not args:
             return recipe.dockerfile, []
         path = self.root / f"{recipe.key.replace('/', '-')}.Dockerfile"
-        path.write_text(copy, encoding="utf-8")
+        path.write_text(text, encoding="utf-8")
         ignore = recipe.dockerfile.with_name(f"{recipe.dockerfile.name}.dockerignore")
         if ignore.is_file():
             shutil.copyfile(ignore, path.with_name(f"{path.name}.dockerignore"))
-        return path, ["--build-arg", f"{JVM_PROXY_ARG}={options}"]
+        return path, args
 
     async def build_recipe(self, recipe: ImageRecipe, timeout: float) -> None:
         tag = f"{self.name}:{recipe.key.replace('/', '-')}"
@@ -424,7 +425,7 @@ class TaskImageBuilder:
         self.images[recipe.key] = tag
         self.save()
         started = time.monotonic()
-        dockerfile, jvm_args = self.jvm_proxied(recipe)
+        dockerfile, proxy_args = self.tool_proxied(recipe)
         self.record(recipe=recipe.key, status="building", image=tag)
         args = [
             "buildx",
@@ -488,7 +489,7 @@ class TaskImageBuilder:
         if self.offline_runs:
             args.extend(["--network", "none"])
         else:
-            args.extend([*self.network.build_args(), *jvm_args])
+            args.extend([*self.network.build_args(), *proxy_args])
         args.append(str(recipe.context))
         try:
             await self.command(*args, timeout=timeout)

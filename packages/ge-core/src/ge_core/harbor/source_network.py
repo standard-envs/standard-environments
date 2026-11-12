@@ -356,12 +356,22 @@ class BuildNetwork:
             for key, value in (("Host", url.hostname), ("Port", url.port))
         )
 
+    def tool_proxy_variables(self, proxy: str | None = None) -> dict[str, str]:
+        """The proxy for tools that ignore HTTP(S)_PROXY, naming *proxy* (the RUN steps'
+        by default): the JVM's options, Node's fetch switch, Yarn 2+'s own variables."""
+        url = proxy or self.run_proxy_url or self.proxy_url or ""
+        if (options := self.jvm_proxy_options(url)) is None:
+            return {}
+        return {
+            "JAVA_TOOL_OPTIONS": options,
+            "NODE_USE_ENV_PROXY": "1",
+            "YARN_HTTP_PROXY": url,
+            "YARN_HTTPS_PROXY": url,
+        }
+
     def container_environment(self) -> dict[str, str]:
-        """Variables for a container behind the daemon's proxy, the JVM's included."""
-        environment = self.proxy_environment()
-        if options := self.jvm_proxy_options(self.proxy_url):
-            environment["JAVA_TOOL_OPTIONS"] = options
-        return environment
+        """Variables for a container behind the daemon's proxy, for every tool."""
+        return self.proxy_environment() | self.tool_proxy_variables(self.proxy_url)
 
     def build_args(self) -> list[str]:
         """RUN steps' proxy variables, naming their own port when they have one."""

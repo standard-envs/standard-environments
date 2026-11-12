@@ -819,14 +819,25 @@ async def test_offline_runs_keep_approved_registry_fetches_separate(
                 for value in call
             )
             assert "--allow" not in call
-            assert not any(v.startswith("JAVA_TOOL_OPTIONS=") for v in call)
+            assert not any(v.split("=", 1)[0] in TOOL_PROXY_NAMES for v in call)
     finally:
         await builder.close()
 
 
-async def test_run_steps_get_the_build_proxy_as_jvm_options(tmp_path, monkeypatch):
-    """swe-gen-java on SE: Maven ignores HTTP(S)_PROXY, so each stage declares
-    JAVA_TOOL_OPTIONS and the build passes the RUN proxy in it."""
+#: Proxy variables of tools that ignore HTTP(S)_PROXY (Maven, corepack, Yarn 2+).
+TOOL_PROXY_NAMES = (
+    "JAVA_TOOL_OPTIONS",
+    "NODE_USE_ENV_PROXY",
+    "YARN_HTTP_PROXY",
+    "YARN_HTTPS_PROXY",
+)
+
+
+async def test_run_steps_get_the_build_proxy_for_tools_that_ignore_it(
+    tmp_path, monkeypatch
+):
+    """swe-gen-java and swe-gen-js on SE: Maven, corepack and Yarn 2+ ignore
+    HTTP(S)_PROXY, so each stage declares their variables and the build passes them."""
     root = source_task(tmp_path / "task")
     packaged = {p: p.read_bytes() for p in root.glob("*/Dockerfile")}
     sources = inspect_image_sources(root)
@@ -851,14 +862,19 @@ async def test_run_steps_get_the_build_proxy_as_jvm_options(tmp_path, monkeypatc
         await builder.build(10)
         builds = [call for call in calls if call[:2] == ("buildx", "build")]
         assert len(builds) == 2
-        proxy = builder.network.run_proxy_url.removeprefix("http://")
-        host, port = proxy.split(":")
+        url = builder.network.run_proxy_url
+        host, port = url.removeprefix("http://").split(":")
         for call, recipe in zip(builds, recipes, strict=True):
             assert (
                 f"JAVA_TOOL_OPTIONS=-Dhttp.proxyHost={host} -Dhttp.proxyPort={port} "
                 f"-Dhttps.proxyHost={host} -Dhttps.proxyPort={port}"
             ) in call
-            assert recipe.count("ARG JAVA_TOOL_OPTIONS\n") == recipe.count("FROM ")
+            assert "NODE_USE_ENV_PROXY=1" in call
+            assert (
+                f"YARN_HTTP_PROXY={url}" in call and f"YARN_HTTPS_PROXY={url}" in call
+            )
+            for name in TOOL_PROXY_NAMES:
+                assert recipe.count(f"ARG {name}\n") == recipe.count("FROM ")
         # the task's own recipes (and so their digests) are untouched
         assert {p: p.read_bytes() for p in packaged} == packaged
     finally:
@@ -1064,12 +1080,15 @@ async def test_overlay_gives_a_build_and_image_service_the_built_image_and_never
     assert "build" not in app
 
 
-async def test_a_recipe_setting_jvm_options_builds_as_written(tmp_path, monkeypatch):
-    """Its own JAVA_TOOL_OPTIONS wins: the original file, no build argument over it;
-    a copied recipe keeps its `<Dockerfile>.dockerignore` beside it."""
+@pytest.mark.parametrize("own", [("JAVA_TOOL_OPTIONS",), TOOL_PROXY_NAMES])
+async def test_a_recipe_setting_a_tool_proxy_variable_keeps_its_own(
+    tmp_path, monkeypatch, own
+):
+    """Its own variable wins: no build argument or ARG over it; setting all of them
+    builds the original file, and a copy keeps `<Dockerfile>.dockerignore`."""
     root = source_task(tmp_path / "task")
     tests = root / "tests" / "Dockerfile"
-    tests.write_text(tests.read_text() + "ENV JAVA_TOOL_OPTIONS=-Xmx1g\n")
+    tests.write_text(tests.read_text() + "".join(f"ENV {n}=own\n" for n in own))
     (root / "environment" / "Dockerfile.dockerignore").write_text("secret\n")
     builder = TaskImageBuilder(
         inspect_image_sources(root), "tests", tmp_path / "e.jsonl"
@@ -1097,11 +1116,12 @@ async def test_a_recipe_setting_jvm_options_builds_as_written(tmp_path, monkeypa
         await builder.build(10)
         builds = [call for call in calls if call[:2] == ("buildx", "build")]
         files = {Path(call[call.index("--file") + 1]) for call in builds}
-        assert tests in files and len(files) == 2
-        own = next(
-            call for call in builds if tests == Path(call[call.index("--file") + 1])
+        assert len(files) == 2 and (tests in files) == (own == TOOL_PROXY_NAMES)
+        built = next(
+            call for call in builds if "tests" in call[call.index("--file") + 1]
         )
-        assert not any(v.startswith("JAVA_TOOL_OPTIONS=") for v in own)
+        passed = {v.split("=", 1)[0] for v in built} & set(TOOL_PROXY_NAMES)
+        assert passed == set(TOOL_PROXY_NAMES) - set(own)
         assert ("ignore", True) in calls
     finally:
         await builder.close()
