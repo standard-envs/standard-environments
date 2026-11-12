@@ -385,7 +385,9 @@ function PickSelector({
     return reopened ? [reopened] : null;
   });
   const [listings, setListings] = useState<ReadonlyMap<string, CredentialModelListing>>(new Map());
-  const pick = useTargetPick(identity.userId, chosen, listings, vault.resources.credentials);
+  // Every pick on this page is a plugin's (Harbor checks' too), so it reads the roster
+  // a plugin run is judged by.
+  const pick = useTargetPick(identity.userId, chosen, listings, vault.resources.credentials, true);
   const request = configuredRunRequest({
     roster: pick.roster,
     selectedTargets: pick.selectedTargets,
@@ -429,6 +431,7 @@ function PickSelector({
           credentials={vault.resources.credentials}
           endpoints={vault.resources.endpoints}
           maxTargets={1}
+          ownRoutesOnly
           onCredentialListingsChange={setListings}
           onLoadAgentModels={pick.agents.loadAgentModels}
           onRelist={pick.agents.relist}
@@ -504,15 +507,20 @@ function PluginForm({ plugin, admin }: { plugin: PluginSettings; admin: boolean 
           {admin ? (
             <Panel title="Access">
               <label className="grid max-w-[340px] gap-1 text-[12px] text-muted">
-                Who can launch it
+                {plugin.external ? "Who its runner may ask as" : "Who can launch it"}
                 <select className="input" value={launch} onChange={(event) => setLaunch(event.target.value as PluginLaunch)}>
-                  {(Object.keys(LAUNCH_LABEL) as PluginLaunch[]).map((value) => (
+                  {(plugin.launchLevels ?? (Object.keys(LAUNCH_LABEL) as PluginLaunch[])).map((value) => (
                     <option key={value} value={value}>
                       {LAUNCH_LABEL[value]}
                     </option>
                   ))}
                 </select>
               </label>
+              {plugin.external ? (
+                <p className="mt-2 max-w-[520px] text-[12px] text-muted">
+                  This plugin runs outside the app. Its runner asks for the pick below with the SE key of the admin who saved it, and Off stops it.
+                </p>
+              ) : null}
             </Panel>
           ) : null}
           <Panel title="How it runs">
@@ -530,7 +538,11 @@ function PluginForm({ plugin, admin }: { plugin: PluginSettings; admin: boolean 
               {save.isPending ? "Saving…" : "Save"}
             </Button>
             {!setUp ? (
-              <span className="font-mono text-[11px] text-warn">Launches wait until a CLI, model and credential are picked.</span>
+              <span className="font-mono text-[11px] text-warn">
+                {plugin.external
+                  ? "Its runner is refused until a CLI, model and credential are picked."
+                  : "Launches wait until a CLI, model and credential are picked."}
+              </span>
             ) : null}
             {save.isSuccess ? <span role="status" className="font-mono text-[11px] text-faint">Saved.</span> : null}
             {save.error ? <span role="alert" className="font-mono text-[11px] text-err">{save.error.message}</span> : null}
@@ -539,7 +551,8 @@ function PluginForm({ plugin, admin }: { plugin: PluginSettings; admin: boolean 
             ) : null}
           </div>
         </form>
-        {admin ? <PluginRuns plugin={plugin.plugin} conversational={Boolean(plugin.conversational)} /> : null}
+        {/* An external plugin's runs happen outside the app, so it has none to list. */}
+        {admin && !plugin.external ? <PluginRuns plugin={plugin.plugin} conversational={Boolean(plugin.conversational)} /> : null}
       </div>
       {admin && plugin.signIns?.length ? <PluginSignIns plugin={plugin.plugin} signIns={plugin.signIns} /> : null}
       {admin && plugin.sources ? <PluginSourcesSection plugin={plugin.plugin} spec={plugin.sources} /> : null}

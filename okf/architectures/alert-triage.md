@@ -173,8 +173,9 @@ The plugin runs on the GCP Batch lane (`lane = "gcpbatch"`, `run-analysis-plugin
 
 ## Known gaps
 
-- Not yet seen on a live run: whether the fixer's container can make GE's first-push review receipt (`claude -p "/review high"` needs the `claude` binary and a credential in triage's environment), and how `claude --print` handles a Codex wait longer than one Bash call (`BASH_DEFAULT_TIMEOUT_MS`, 10 minutes); the session reruns the watcher.
+- Not yet seen on a live run (none has used this path since PR 1773 released on 2026-11-11): an actor pushing through the gate, working its Codex rounds and reporting `ready`; the fixer recording its reviewer subagent's receipt (`record_review`) for GE's first-push hook; and how `claude --print` handles a Codex wait longer than one Bash call (`BASH_DEFAULT_TIMEOUT_MS`, 10 minutes), where the session reruns the watcher.
+- Each role's process is stopped after `agent_timeout_sec` (one hour, `plugin_exec.py`), and the fixer runs inside triage's hour. A stopped role's `outcome.json` is not read, so the run ends `triage/needs-you` without its pull request link; Run again continues the pushed branch. Whether the gate and the review rounds fit the hour is not measured yet.
 - The deep-alert-triage bot ran a review command on each fix; it is dropped here (the target rows lost `review_command`, `review_output` and `dependency_repos`), and the pull request goes to its normal review instead.
 - `before` clones the whole repository, with history. A large target costs job disk.
 - The Slack channel id, run link template, reader account name and sign-in link are settings, not constants; a new channel is a settings edit.
-- The Settings › Plugins picker shows "loading langgraph models…" for the triage role and never finishes. No model-provider row names `langgraph`, so the read never settles. A run started by an email does not use the picker and is not affected.
+- Until 2026-11-12 the Settings › Plugins card could not pick `langgraph`: it read the trial roster, where langgraph is unavailable, so the triage row listed no key or model and the `reviewer` row could not be picked at all. The card now reads the roster a plugin's pick is judged by (`GET /agents?plugin_picks=true`, `run-analysis-plugin.md`, "Roles") and lists the admin's API keys and each key's models. A run started by an email never used the picker.

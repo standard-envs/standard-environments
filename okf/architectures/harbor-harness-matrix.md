@@ -832,3 +832,17 @@ The selector's launch option controls take the picked model's row from `pickedCa
 [run submission](run-submission.md) under Launch options. The selector's own `liveModels` comes
 after it. An own-key OpenRouter model the cut-short gateway page lacks now shows its tiers when
 picked from the route dropdown, not only from the search box.
+
+## A row with an own-key route lists its models (2026-11-12)
+
+Settings › Plugins reads the roster with `plugin_picks` ([agent roster](../schemas/agent-roster.md)),
+where `langgraph` is available with no catalog, no native credential path and no platform route:
+only `byo_api_key` routes. The selector showed the model search for a row with a platform catalog
+or a `gateway_proven` catalog, and only the search lists an own-key route's models, so that row
+rendered its route list and an empty Model area. The search now shows for any row with an own-key
+route (`hasOwnKeyRoute`), and lists the picked route's models. The rule is not the plugin page's
+alone: an account with no platform funding gets no `gatewayModels`, so its rows with an own key
+had the same empty Model area in every picker, with or without a native sign-in beside the key
+(`agent-selector.test.tsx`: "lists an own-key route's models on a row with no catalog of its own"
+and "... on a row that also has a native credential"). A row that already had a platform catalog
+is unchanged.

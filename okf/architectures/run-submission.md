@@ -3476,7 +3476,10 @@ ships the folder at `/app/packages/plugins`. A second plugin is a second folder.
 run is not a job: no Harbor, task, trial, verifier, lane or `job_submissions` row.
 
 Settings → Plugins is where a CLI, model and credential are picked, and the launch switch says
-whose pick a run spends (2026-11-08, `plugin_runs.launch_picks`). On Everyone each person saves
+whose pick a run spends (2026-11-08, `plugin_runs.launch_picks`). Its pickers pass
+`pluginPicks` to `useTargetPick`, so they read `GET /agents?plugin_picks=true` under their own
+query keys and offer what a plugin run admits; the run form reads the trial roster as before
+(2026-11-12, `okf/schemas/agent-roster.md`). On Everyone each person saves
 their own, in `user_plugin_picks`, from their own credentials, and a launch runs on the launcher's;
 someone with no pick cannot launch (`not_picked`), and every Analyze control links them to the
 plugin's own settings page in place of the button. On Admins only, admins and devs launch on the
@@ -3485,7 +3488,9 @@ section opens on one tile per plugin (Set up or Needs setup, plus its launch lev
 tile opens that plugin's page at `/settings?section=plugins&plugin=<name>`, and every link that
 knows its plugin (`pluginSettingsHref`) opens that page directly. Non-admins see only plugins on Everyone, with
 no launch switch and no recent runs (`GET /settings/plugins/mine`). A conversational plugin answers to the
-same switch and picks since 2026-11-12 ([Task QA](task-qa.md), Who may chat). Only CLIs whose pinned
+same switch and picks since 2026-11-12 ([Task QA](task-qa.md), Who may chat). An external plugin's
+page (2026-11-12, the two pull-request reviewers) offers Admins only and Off, lists no recent runs and
+says it runs outside the app ([External plugins](run-analysis-plugin.md)). Only CLIs whose pinned
 row carries run instructions (`pinned_clis.toml` `[cli.run]`: Codex, AGY, Claude Code and,
 since 2026-10-27, Grok Build) are offered to a one-shot plugin; Task QA offers only the rows
 with a conversation adapter, so not Grok Build. Each runs on

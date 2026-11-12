@@ -300,7 +300,7 @@ async def target_options(
             "paths": [f"{found.skill.name}/{path}" for path in found.skill.editable],
         }
         for found in installed
-        if found.skill.editable
+        if found.manifest.skill is not None and found.skill.editable
     ]
 
 
@@ -484,7 +484,12 @@ async def create_refinement(
             found = plugin(request.plugin, root)
         except PluginManifestError as exc:
             raise HTTPException(422, str(exc)) from exc
-        allowed = {f"{found.skill.name}/{path}" for path in found.skill.editable}
+        # An external plugin ships no skill, so it has no editable files either.
+        allowed = (
+            {f"{found.skill.name}/{path}" for path in found.skill.editable}
+            if found.manifest.skill is not None
+            else set()
+        )
         if not allowed:
             raise HTTPException(
                 422, "This plugin does not declare editable skill files"
