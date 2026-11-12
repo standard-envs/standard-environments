@@ -197,3 +197,10 @@
   status: pass
   method: "Read the changed sentences against the restored web files (tasks/[id]/workbench.tsx GatePanel and task.runGate, verifier-panel manifest writes task.runGate, fork-comparison manifest writes draft.runGate, compare/surface.tsx with HarborChecks beside ModuleHost) and routers/harbor_checks.py _lane. The rest of both notes was not re-read."
   details: "Harbor checks is an addition: the gate strip, the verifier panel's Run gate, the fork comparison's gate run and the CLI sweeps still start the nop -> oracle ladder; the gate routes' 409 sentence says Harbor checks, beside them, picks an allowed lane."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/harbor-checks"
+  at: "2026-11-12T02:00:50Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentences against gate_read.read_task_validity_gate and _harbor_checks_rungs, authoring-client.ts recordedRungCheck and checkRung (rungs first, projection fallback) and DraftValidityGateRead (no rungs field); test_the_task_reads_gate_rungs_name_the_run_while_queued_and_once_recorded failed before and passes after; on the worktree page the strip read nop/oracle/check pass after the API restart. The rest of the note was not re-read."
+  details: "The task strip's rungs come from the newer of the latest ladder run and the latest Harbor checks run; a draft's gate has no rungs and reads the projection."
