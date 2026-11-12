@@ -17,7 +17,15 @@ export function SetupBand({ every = 22 }: { every?: number }) {
   return (
     <div className="absolute left-1/2 top-[30%] w-[760px]" style={{ transform: "translateX(-50%) scale(1.45)", transformOrigin: "50% 0%" }}>
       <div className="rounded-lg border border-border bg-panel p-4">
-        <CampaignSetupFields campaign={{ benchmark: raw.campaign.benchmark, benchmarkOrg: raw.campaign.benchmark_org, ...setup }} />
+        <CampaignSetupFields
+          campaign={{
+            benchmark: raw.campaign.benchmark,
+            benchmarkOrg: raw.campaign.benchmark_org,
+            datasetId: raw.campaign.dataset_id,
+            customBenchmarkId: raw.campaign.custom_benchmark_id,
+            ...setup,
+          }}
+        />
       </div>
     </div>
   );
