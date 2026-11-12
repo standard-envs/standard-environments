@@ -218,8 +218,9 @@ harbor-patches#91 and harbor-patches#93. Upstream's base did not move.
   task's declared artifacts restored into that directory. A task that collects its reward on a
   sidecar and passes it in as an artifact lost it and ended `RewardFileNotFoundError`:
   textarena, erpnext-tasks and gitlab-tasks scored nop 0 and oracle 1 on 0.24 and were NOT
-  SCORED on 0.25. Lint's `artifact-log-overlap` also lists apex-swe, dolphinbench, hera-bench
-  and thinkingbox-bench, which carry other files under `/logs/verifier` and were never at risk.
+  SCORED on 0.25. Lint's `artifact-log-overlap` also lists apex-swe (the same shape, not run),
+  dolphinbench (not run), and hera-bench and thinkingbox-bench, which grade a record from
+  `/logs/verifier` and scored on 0.25 without the patch.
   The built-in verifier now keeps a reward path that a sidecar entry restored, and removes every
   other reward file as before. A custom verifier is not handed the argument.
 - What "restored by a sidecar" rests on. The trial labels each restored path with the service
@@ -253,11 +254,15 @@ What changes for GE:
 
 - A task whose sidecar restores the reward into `/logs/verifier` scores on 0.25 again. At
   `6eec8148` textarena (`guessthenumber-v0`) and erpnext-tasks
-  (`create-user-email-first-last-seed0`) scored nop 0 and oracle 1 on beast, and gitlab-tasks
-  (`add-followed-users-to-new-repo-seed0`) did on the two fork commits before it.
+  (`create-user-email-first-last-seed0`, run with `auto_mounting`, which its compose file
+  needs and GE's local runner sets) scored nop 0 and oracle 1 on beast. gitlab-tasks
+  (`add-followed-users-to-new-repo-seed0`) did at `ca95da1f` and `645573e6`, the fork heads
+  of #91 and #93.
 - Regrading a trial collected before this pin loses a sidecar's restored reward, because its
-  manifest rows carry no `provenance`. That is fail-closed and matches upstream 0.25. A trial
-  collected at this pin or later regrades with its reward.
+  manifest rows carry no `provenance`. That is fail-closed and matches upstream 0.25, and the
+  previous pin lost it too. On beast, `harbor trial regrade` of a textarena trial collected at
+  `6eec8148` kept its 1.0, and one collected on 0.24 (first scored 1.0) ended
+  `RewardFileNotFoundError` at `6eec8148` and at `526f8804`.
 - A task that asks `manifest.json` or a path under it as an artifact destination no longer
   loads. A manifest row now has a `provenance` key; `human_review_artifacts` and
   `trial_artifacts` read rows by name and ignore the key

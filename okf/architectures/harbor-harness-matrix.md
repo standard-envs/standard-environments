@@ -388,6 +388,9 @@ build does not constitute a cloud rollout.
 
 ## Harbor 0.25 pin (2026-11-11)
 
+This section is dated by the first 0.25 pin; each later move is dated in
+[harbor-fork-chain.md](harbor-fork-chain.md).
+
 GE pins Harbor 0.25.0 and RewardKit 0.2.4 at fork commit `6eec8148` (fork branch
 `patched/v0.25.0`: the 83 patches of `patched/v0.24.0` replayed onto upstream v0.25.0, plus
 `model-name-aliases` (harbor-patches#87), the oracle's count of skipped steps

@@ -258,7 +258,10 @@ async def test_saved_native_result_and_current_harbor_collection_writer(
     tmp_path, multistep, shipped
 ):
     """Saved native order and Harbor-written manifests drive local and CLI CAS reads."""
-    from harbor.models.trial.artifact_manifest import ArtifactManifestEntry
+    from harbor.models.trial.artifact_manifest import (
+        PROVENANCE_VERSION,
+        ArtifactManifestEntry,
+    )
     from harbor.models.trial.config import ArtifactConfig
     from harbor.trial.artifact_handler import ArtifactHandler, artifact_host_path
 
@@ -307,7 +310,8 @@ async def test_saved_native_result_and_current_harbor_collection_writer(
         )
         # Harbor stamps every row it writes with a provenance version; readers take it.
         written = json.loads((artifact_dir / "manifest.json").read_text())
-        assert written and all(row.get("provenance") == 1 for row in written)
+        assert written
+        assert all(row.get("provenance") == PROVENANCE_VERSION for row in written)
     shutil.copyfile(native_result, trial / "result.json")
     source = ResolvedTrialArtifacts(uuid4(), trial, trial.parent, "oracle")
     if shipped:
