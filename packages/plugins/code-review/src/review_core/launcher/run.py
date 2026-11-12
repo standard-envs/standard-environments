@@ -503,21 +503,25 @@ def run_review(
         if meta is None:
             integrity.append("run metadata unavailable: no rollout found")
         else:
-            asked = (("model", meta.model, model), ("effort", meta.effort, effort),
-                     ("cli_version", meta.cli_version, cli_version))  # fmt: skip
+            asked = [a for a in (("model", meta.model, model), ("effort", meta.effort, effort),
+                                 ("cli_version", meta.cli_version, cli_version))
+                     if a[0] not in entry.unrecorded]  # fmt: skip
             integrity += [
                 f"{name} mismatch: rollout reports {seen!r}, requested {wanted!r}"
                 for name, seen, wanted in asked
                 if wanted is not None and seen != wanted
             ]
-            if meta.model is None or meta.effort is None or meta.cli_version is None:
+            if any(seen is None for _, seen, _ in asked):
                 integrity.append("run metadata incomplete in rollout")
     timed_out = stopped == "timeout"
+    # What the row's CLI never records is shown as asked for, so no reader takes it as seen.
+    unseen = {"effort": f"{effort} (asked for)", "cli_version": "not recorded"}
+    unseen = {name: text for name, text in unseen.items() if name in entry.unrecorded}
     observed = {
         "runner": entry.name,
         "model": (meta and meta.model) or "unknown",
-        "effort": (meta and meta.effort) or "unknown",
-        "cli_version": (meta and meta.cli_version) or "unknown",
+        "effort": (meta and (meta.effort or unseen.get("effort"))) or "unknown",
+        "cli_version": (meta and (meta.cli_version or unseen.get("cli_version"))) or "unknown",
         "sandbox_mode": entry.permissions.sandbox,
     }
     reasons = [*integrity, *notes, *([f"timed out after {timeout_sec}s"] if timed_out else [])]

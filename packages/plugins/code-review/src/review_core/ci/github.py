@@ -37,6 +37,7 @@ from review_core.contracts.models import (
     Finding,
     load_run_envelope,
 )
+from review_core.launcher.runners import load_registry
 
 API = "https://api.github.com"
 TITLE = "Custom Code Review"  # the heading of the review and the summary; --title changes it
@@ -243,9 +244,12 @@ def _permalink(repo: str, head: str, finding: Finding, base: str | None = None) 
 
 
 def _footer(run) -> str:
-    """Runner, model, effort and Codex version in small text."""
+    """Runner, model, effort and the CLI's name and version in small text."""
     env = run.envelope
-    return f"<sub>{env.runner} · {env.model} · effort {env.effort} · Codex {env.cli_version}</sub>"
+    row = load_registry().get(env.runner)
+    # A row that names no CLI (an eval's, a test's) is known by the command it starts.
+    cli = (row and (row.cli or Path(row.argv[0]).name)) or "CLI"
+    return f"<sub>{env.runner} · {env.model} · effort {env.effort} · {cli} {env.cli_version}</sub>"
 
 
 _MARKER = re.compile(r"<!-- code-review:v1 (\{.*?\}) -->")

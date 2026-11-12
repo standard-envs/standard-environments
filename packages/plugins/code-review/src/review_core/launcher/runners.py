@@ -16,9 +16,11 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from review_core.launcher.rollout import (
+    AgyActivity,
     ClaudeActivity,
     RolloutActivity,
     RunMeta,
+    parse_agy_stream,
     parse_claude_session,
     parse_codex_rollout,
 )
@@ -27,11 +29,14 @@ REGISTRY_PATH = Path(__file__).with_name("runners.toml")
 METADATA_PARSERS: dict[str, Callable[[list[dict], dict[str, str]], RunMeta | None]] = {
     "codex_rollout": parse_codex_rollout,
     "claude_session": parse_claude_session,
+    "agy_stream": parse_agy_stream,
 }
 # How to tell that a run of this kind is still doing something, keyed like the parsers.
-ACTIVITY_READERS: dict[str, Callable[[dict[str, str]], RolloutActivity | ClaudeActivity]] = {
+Activity = RolloutActivity | ClaudeActivity | AgyActivity
+ACTIVITY_READERS: dict[str, Callable[[dict[str, str]], Activity]] = {
     "codex_rollout": RolloutActivity,
     "claude_session": ClaudeActivity,
+    "agy_stream": AgyActivity,
 }
 
 
@@ -82,9 +87,14 @@ class RunnerEntry:
     install: str = ""
     # Files written into each agent's home before it starts, by path under that home.
     files: Mapping[str, str] | None = None
+    # What the CLI's own record cannot show (agy prints no effort or version); a review reports
+    # those as asked for, never as seen. The model is always read from the record.
+    unrecorded: tuple[str, ...] = ()
+    # The CLI's name as a person reads it, for the review's footer.
+    cli: str = ""
 
     @property
-    def activity(self) -> Callable[[dict[str, str]], RolloutActivity | ClaudeActivity]:
+    def activity(self) -> Callable[[dict[str, str]], Activity]:
         """Builds this entry's activity reader for one run's environment."""
         return ACTIVITY_READERS[self.metadata]
 
@@ -116,6 +126,8 @@ def _entry(name: str, raw: dict) -> RunnerEntry:
         raise RegistryError(f"runner {name!r}: credential must be sign_in or api_key")
     if raw.get("team", "one") not in ("one", "separate"):
         raise RegistryError(f"runner {name!r}: team must be one or separate")
+    if not set(raw.get("unrecorded") or ()) <= {"effort", "cli_version"}:
+        raise RegistryError(f"runner {name!r}: unrecorded may name effort and cli_version only")
     secrets = raw.get("secrets") or {}
     if not isinstance(secrets, dict) or not all(isinstance(v, str) and v for v in secrets.values()):
         raise RegistryError(f"runner {name!r}: [secrets] maps a variable to the name of its source")
@@ -137,6 +149,8 @@ def _entry(name: str, raw: dict) -> RunnerEntry:
         team=raw.get("team", "one"),
         install=raw.get("install", ""),
         files=dict(raw.get("files") or {}),
+        unrecorded=tuple(raw.get("unrecorded") or ()),
+        cli=raw.get("cli", ""),
     )
 
 

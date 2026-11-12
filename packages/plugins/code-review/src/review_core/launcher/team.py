@@ -140,15 +140,25 @@ def _write_plain(path: Path, text: str) -> bool:
     return True
 
 
-def _problems(run_meta: RunMeta | None, model: str, effort: str, cli_version: str | None) -> list:
-    """Why a member's record does not match what was asked for; empty when it does."""
+def _problems(
+    run_meta: RunMeta | None,
+    model: str,
+    effort: str,
+    cli_version: str | None,
+    unrecorded: Sequence[str] = (),
+) -> list:
+    """Why a member's record does not match what was asked for; empty when it does.
+
+    `unrecorded` names what the row's CLI never writes down, which is not held against a run.
+    """
     if run_meta is None:
         return ["no session record found"]
-    wanted = (("model", run_meta.model, model), ("effort", run_meta.effort, effort),
-              ("cli_version", run_meta.cli_version, cli_version))  # fmt: skip
+    wanted = [w for w in (("model", run_meta.model, model), ("effort", run_meta.effort, effort),
+                          ("cli_version", run_meta.cli_version, cli_version))
+              if w[0] not in unrecorded]  # fmt: skip
     found = [f"{n} mismatch: record shows {seen!r}, asked for {want!r}"
              for n, seen, want in wanted if want is not None and seen != want]  # fmt: skip
-    if None in (run_meta.model, run_meta.effort, run_meta.cli_version):
+    if any(seen is None for _, seen, _ in wanted):
         found.append("session record incomplete")
     return found
 
@@ -216,7 +226,7 @@ def run_team(
         )
         seconds = round(time.monotonic() - began, 1)
         meta = entry.parser(events, env)
-        problems = tuple(_problems(meta, wanted, effort, cli_version))
+        problems = tuple(_problems(meta, wanted, effort, cli_version, entry.unrecorded))
         tell("agent.finished", name, exit_code=code, seconds=seconds, stopped=stopped)
         return AgentRun(name, wanted, effort, code, stopped, seconds, meta, problems)
 

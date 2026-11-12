@@ -245,3 +245,58 @@ def parse_claude_session(events: list[dict], env: dict[str, str]) -> RunMeta | N
         subagents=(),
         usage=_claude_usage(result),
     )
+
+
+def _agy_init(events: list[dict]) -> dict | None:
+    """The `init` event agy prints first; its `init` field names the model."""
+    return next((e for e in list(events) if e.get("event") == "init"), None)
+
+
+class AgyActivity:
+    """When one Antigravity run last wrote under its own home's conversation folders."""
+
+    def __init__(self, env: dict[str, str]) -> None:
+        """Remember the run's environment, which names its HOME."""
+        self.env = env
+
+    def latest(self, events: list[dict]) -> float | None:
+        """Newest modification time under the home's `brain` folder, or None before any."""
+        times = []
+        # Each reviewer has a home of its own, so every conversation in it is this run's.
+        for path in (Path(self.env["HOME"]) / ".gemini" / "antigravity-cli" / "brain").rglob("*"):
+            try:
+                times.append(path.stat().st_mtime)
+            except OSError:
+                continue
+        return max(times, default=None)
+
+
+def _agy_usage(result: dict) -> dict | None:
+    """The result event's token counts in the fields a Codex run reports; None without them."""
+    spent = result.get("usage")
+    if not isinstance(spent, dict):
+        return None
+    names = ("input_tokens", "cache_read_tokens", "output_tokens", "thinking_tokens",
+             "total_tokens")  # fmt: skip
+    main = dict(zip(TOKEN_FIELDS, (int(spent.get(n) or 0) for n in names), strict=True))
+    return {"sessions": {"main": main}, "total": dict(main), "allowance": None}
+
+
+def parse_agy_stream(events: list[dict], env: dict[str, str]) -> RunMeta | None:
+    """Read an Antigravity run's model, permission mode and tokens from its printed stream.
+
+    agy 1.4.2 prints neither its effort nor its version (probed 2026-11-12), so both stay None.
+    """
+    init = _agy_init(events)
+    if init is None:
+        return None
+    said = init.get("init") or {}
+    results = (e.get("result") for e in reversed(list(events)) if e.get("event") == "result")
+    return RunMeta(
+        model=said.get("model"),
+        effort=None,
+        cli_version=None,
+        sandbox=said.get("permission_mode"),
+        subagents=(),
+        usage=_agy_usage(next(results, None) or {}),
+    )
