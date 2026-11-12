@@ -629,10 +629,12 @@ it("saves a person's own Harbor checks pick from the Plugins page", async () => 
     </QueryClientProvider>,
   );
 
-  const tile = await screen.findByRole("button", { name: /Harbor checks/ });
+  const tile = await screen.findByRole("link", { name: /Harbor checks/ });
   expect(await within(tile).findByText("Set up")).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Save" })).not.toBeInTheDocument();
-  await user.click(tile);
+  // The tile is a link (new tab, copy link); following it is the router's job.
+  expect(tile).toHaveAttribute("href", "/settings?section=plugins&plugin=harbor-checks");
+  act(() => nav.go(tile.getAttribute("href") ?? ""));
   expect(nav.search().get("plugin")).toBe("harbor-checks");
   const form = await screen.findByRole("form", { name: "Harbor checks settings" });
   const route = await within(form).findByRole("combobox", { name: "antigravity-cli route" });
@@ -667,7 +669,7 @@ it("reads a Harbor checks pick with no model as needing setup", async () => {
     </QueryClientProvider>,
   );
 
-  const tile = await screen.findByRole("button", { name: /Harbor checks/ });
+  const tile = await screen.findByRole("link", { name: /Harbor checks/ });
   expect(await within(tile).findByText("Needs setup")).toBeInTheDocument();
 });
 
@@ -686,11 +688,11 @@ it("reads the Harbor checks pick again when the signed-in person changes", async
     </QueryClientProvider>,
   );
 
-  const tile = await screen.findByRole("button", { name: /Harbor checks/ });
+  const tile = await screen.findByRole("link", { name: /Harbor checks/ });
   expect(await within(tile).findByText("Needs setup")).toBeInTheDocument();
   act(() => identityStore.setIdentity(identityStore.PRESETS.admin));
 
-  expect(await within(screen.getByRole("button", { name: /Harbor checks/ })).findByText("Set up")).toBeInTheDocument();
+  expect(await within(screen.getByRole("link", { name: /Harbor checks/ })).findByText("Set up")).toBeInTheDocument();
 });
 
 it("shows a non-admin's tile without who may launch it", async () => {

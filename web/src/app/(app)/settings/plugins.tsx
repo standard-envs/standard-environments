@@ -164,7 +164,7 @@ export function Plugins() {
           ))}
         </ul>
       ) : null}
-      <HarborChecksTile onOpen={() => router.push(pluginSettingsHref(HARBOR_CHECKS.plugin))} />
+      <HarborChecksTile />
     </div>
   );
 }
@@ -178,18 +178,17 @@ const HARBOR_CHECKS = {
     "OpenRouter included. With nothing picked, the Harbor checks button refuses.",
 } as const;
 
-/** The tile that opens the Harbor checks pick, marked by whether the viewer saved one. */
-function HarborChecksTile({ onOpen }: { onOpen: () => void }) {
+/** The tile linking to the Harbor checks pick, marked by whether the viewer saved one. */
+function HarborChecksTile() {
   const { identity } = useIdentity();
   const saved = useQuery({ queryKey: harborChecksPickKey(identity.userId), queryFn: ({ signal }) => fetchHarborChecksPick(signal) });
   const setUp = saved.data ? isSet(saved.data) : false;
   return (
     <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
       <li className="min-w-0">
-        <button
-          type="button"
+        <Link
+          href={pluginSettingsHref(HARBOR_CHECKS.plugin)}
           className="surface-card flex h-full w-full flex-col gap-3 p-4 text-left transition-colors hover:border-accent hover:bg-elev"
-          onClick={onOpen}
         >
           <span className="flex min-w-0 items-start gap-3">
             <PluginBadge plugin={HARBOR_CHECKS} />
@@ -199,7 +198,7 @@ function HarborChecksTile({ onOpen }: { onOpen: () => void }) {
           <span className="mt-auto flex flex-wrap gap-1.5">
             {saved.data ? <Chip tone={setUp ? "ok" : "warn"}>{setUp ? "Set up" : "Needs setup"}</Chip> : null}
           </span>
-        </button>
+        </Link>
       </li>
     </ul>
   );
