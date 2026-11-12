@@ -780,3 +780,29 @@ def test_finishing_a_sign_in_stores_the_token_beside_the_client_that_issued_it(t
     )
     finish(_context(), "code-1")
     assert added == [("alert-triage-gmail-refresh-token", "1//new"), ("alert-triage-gmail-oauth-client", web)]
+
+
+def test_a_pull_requests_head_branch_is_read_from_github(ingest, monkeypatch) -> None:
+    """`head` reads GitHub's `head.ref` (the shape `GET /pulls/{n}` returns); a failed read is None."""
+
+    class App:
+        """Stands in for the GitHub App client."""
+
+        def __init__(self, credentials: str, *, transport: Any = None) -> None:
+            """Take the same arguments as the real client."""
+
+        def token(self, repo: str, permissions: Any) -> str:
+            """Return a fixed token."""
+            return "tok"
+
+        def close(self) -> None:
+            """Nothing to give back."""
+
+    states = ingest.__globals__["PullStates"]
+    monkeypatch.setitem(states.__call__.__globals__, "GithubApp", App)
+    secrets = type("Secrets", (), {"read": lambda self, name: "{}"})()
+    body = {"state": "open", "merged": False, "head": {"ref": "bot/aikido-52083655", "sha": "a" * 40}}
+    found = states(secrets, httpx.MockTransport(lambda request: httpx.Response(200, json=body)))
+    gone = states(secrets, httpx.MockTransport(lambda request: httpx.Response(404, json={})))
+    assert found.head(RECORDED_PR) == "bot/aikido-52083655"
+    assert gone.head(RECORDED_PR) is None

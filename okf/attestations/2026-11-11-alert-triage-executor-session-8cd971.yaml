@@ -166,3 +166,10 @@
   status: pass
   method: "Re-read the gcpbatch lane sentence against plugin_exec._docker and _stop after review round 2; did not re-read the rest of the note."
   details: "Docker roles are named and a timeout or cancel docker-kills the container."
+- note: "okf/architectures/alert-triage.md"
+  by: "claude/alert-triage-executor-session"
+  at: "2026-11-12T00:29:53Z"
+  kind: reread
+  status: pass
+  method: "Re-read the after-step bullet against step/closing.after, ending.end and intake/record.PullStates.head after the Codex security finding; did not re-read the rest of the note."
+  details: "after checks a reported pull request's head branch is this run's before recording it."

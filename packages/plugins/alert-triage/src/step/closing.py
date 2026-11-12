@@ -10,9 +10,10 @@ from ge_core.plugin_step import StepContext, StepOutcome
 from ..graph.alert_triage.alert import Alert, alert_for
 from ..graph.alert_triage.layout import EVENT, ROLE_TRIAGE, TRIAGE
 from ..graph.alert_triage.redact import redact
-from ..graph.alert_triage.targets import load_target
+from ..graph.alert_triage.targets import branch_name, load_target
 from ..graph.alert_triage.triage.gate import section
 from ..intake.gmail.mailbox import gmail_client
+from ..intake.record import PullStates
 from ..intake.secret_store import SecretStore
 from .ending import end, pr_number, read_text
 from .labels import NEEDS_YOU, NO_ACTION, OPENED, Published, replaced_by
@@ -50,6 +51,12 @@ def label_email(ctx: StepContext, message_id: str, label: str) -> None:
         gmail.label(message_id, label, remove=replaced_by(label))
 
 
+def pr_head(ctx: StepContext, url: str) -> str | None:
+    """The head branch of the pull request at `url`, read with the GitHub App; None when GitHub cannot say."""
+    with SecretStore(ctx.project, token=ctx.token) as secrets:
+        return PullStates(secrets).head(url)
+
+
 def after(ctx: StepContext, outcome: StepOutcome) -> dict[str, str | bool | None]:
     """Settle the run from what the roles reported, tell Slack and label the email, and return
     what the log keeps. A crash still labels and tells Slack, then fails the run so it shows."""
@@ -59,7 +66,8 @@ def after(ctx: StepContext, outcome: StepOutcome) -> dict[str, str | bool | None
     alert = alert_for(event)
     crash: Exception | None = None
     try:
-        done = end(outcome, target)
+        branch = branch_name(target, str(event["source"]), alert.ref)
+        done = end(outcome, target, branch, lambda url: pr_head(ctx, url))
     except Exception as error:
         done, crash = Published(NEEDS_YOU, f"the step failed: {type(error).__name__}"), error
     triage = outcome.roles.get(ROLE_TRIAGE)

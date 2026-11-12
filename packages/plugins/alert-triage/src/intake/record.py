@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import re
 from datetime import datetime, timedelta
+from typing import Any, cast
 
 import httpx
 
@@ -34,9 +35,21 @@ class PullStates:
 
     def __call__(self, url: str) -> str:
         """Return `open`, `merged` or `closed`; `unknown` when GitHub cannot say, and the issue then waits."""
+        body = self._pull(url)
+        if body is None:
+            return "unknown"
+        return "merged" if body.get("merged") else str(body["state"])
+
+    def head(self, url: str) -> str | None:
+        """The pull request's head branch; None when GitHub cannot say."""
+        body = self._pull(url)
+        return str(body["head"]["ref"]) if body is not None else None
+
+    def _pull(self, url: str) -> dict[str, Any] | None:
+        """GitHub's record of the pull request at `url`, read with the App; None when it cannot be read."""
         found = PULL_URL.search(url)
         if found is None:
-            return "unknown"
+            return None
         repo, number = found.groups()
         try:
             if repo not in self._tokens:
@@ -53,9 +66,8 @@ class PullStates:
             reply.raise_for_status()
         except Exception as error:  # the fix must not depend on this lookup
             logger.warning("pull request lookup failed: %s", type(error).__name__)
-            return "unknown"
-        body = reply.json()
-        return "merged" if body.get("merged") else str(body["state"])
+            return None
+        return cast(dict[str, Any], reply.json())
 
 
 def no_run_reason(record: IssueRecord | None, sender: Sender, pull_state: PullStates, now: datetime) -> str | None:

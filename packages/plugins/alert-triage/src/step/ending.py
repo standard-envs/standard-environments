@@ -4,6 +4,7 @@ The actor publishes and reviews its own pull request; this reads how that went."
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 
 from pydantic import BaseModel, ValidationError
 
@@ -65,8 +66,11 @@ def unfinished(role: RoleOutcome | None, actor: str) -> str | None:
     return f"the {actor} did not finish: {reason}"
 
 
-def end(outcome: StepOutcome, target: Target) -> Published:
-    """Find how the run ends, in the order that stops soonest."""
+def end(
+    outcome: StepOutcome, target: Target, branch: str = "", head_of: Callable[[str], str | None] = lambda url: None
+) -> Published:
+    """Find how the run ends, in the order that stops soonest; *head_of* reads a reported pull request's head
+    branch, and one GitHub says is not *branch* was not this run's."""
     triage = outcome.roles.get(ROLE_TRIAGE)
     if triage is None or not triage.ran or triage.report is None:
         return Published(NEEDS_YOU, f"triage did not finish: {redact(outcome.error or 'it wrote no report')}")
@@ -104,10 +108,13 @@ def end(outcome: StepOutcome, target: Target) -> Published:
     note = redact(result.note)
     if result.state == "no_change":
         return done(NO_ACTION, f"the {chosen.actor} changed nothing" + (f": {note}" if note else ""), handled=False)
-    # Reviewed 2026-11-11: the outcome is the actor's own report by design, as `report` is. Checking the
-    # pull request on GitHub could not prove its review rounds ran, and the principal reads the linked PR
-    # before merging; only a URL of the target repository counts.
+    # Reviewed 2026-11-11: the rounds and `ready` are the actor's own report by design (GitHub cannot prove the
+    # rounds ran, and the principal reads the PR before merging); which pull request it was is checked below.
     url = result.pr_url if pr_number(target, result.pr_url) else None
+    # The report is the actor's, and alert text reached it: a pull request it did not open must not stand
+    # for this alert, or later alerts would wait on it. A lookup that fails is no evidence either way.
+    if url is not None and branch and (head := head_of(url)) is not None and head != branch:
+        return done(NEEDS_YOU, f"the {chosen.actor} reported {url}, which is not this run's branch {branch}")
     if result.state == "ready" and url is not None:
         return done(OPENED, f"ready after {result.rounds} review rounds", url)
     if result.state == "ready":

@@ -18,6 +18,11 @@ class Seen:
         self.labels: list[tuple[str, str]] = []
         self.slack: list[str] = []
         self.asked: list[bool] = []
+        self.heads: dict[str, str | None] = {}
+
+
+#: The bot branch `branch_name` gives the staged alert on the smoke target.
+BRANCH = "bot/aikido-52083655"
 
 
 @pytest.fixture
@@ -36,6 +41,8 @@ def seen(world: World, monkeypatch) -> Seen:
     monkeypatch.setattr(
         closing, "conclude", lambda ctx, settings, text, ask=False: (state.slack.append(text), state.asked.append(ask))
     )
+    # GitHub reads each reported pull request's head branch; by default it is this run's.
+    monkeypatch.setattr(closing, "pr_head", lambda ctx, url: state.heads.get(url, BRANCH))
     return state
 
 
@@ -52,7 +59,7 @@ def good_triage(world: World, **overrides: Any):
 
 def actor_files(world: World, **outcome: Any) -> dict[str, str | bytes]:
     """What an actor that published and worked its pull request to ready leaves, as `finish` writes it."""
-    body = {"state": "ready", "branch": "bot/aikido-52083655", "pr_url": url(world), "rounds": 2, "note": ""}
+    body = {"state": "ready", "branch": BRANCH, "pr_url": url(world), "rounds": 2, "note": ""}
     return {"outcome.json": json.dumps({**body, **outcome})}
 
 
@@ -358,3 +365,19 @@ def test_the_closing_step_applies_no_patch_an_actor_wrote() -> None:
     repo = Path(__file__).resolve().parents[4]
     gone = ["packages/plugins/alert-triage/src/step/patch.py", "packages/plugins/alert-triage/src/step/pr_body.py"]
     assert not any((repo / path).exists() for path in gone)
+
+
+def test_a_ready_pull_request_on_another_branch_is_not_reported_or_recorded(world, seen):
+    """An actor that reports a target pull request this run did not open (its head is not the run's
+    bot branch) needs you, and no URL is kept for later alerts to wait on (Codex security, PR 1773)."""
+    seen.heads[url(world)] = "someone-elses-branch"
+    reported = run_after(world, world.outcome(triage=fixer(world)))
+    assert seen.labels == [("m-1", "triage/needs-you")] and "not this run's branch" in seen.slack[0]
+    assert reported["pr_url"] is None
+
+
+def test_a_pull_request_github_cannot_read_back_still_counts_as_ready(world, seen):
+    """A failed lookup is no evidence against the actor: its ready pull request is reported as before."""
+    seen.heads[url(world)] = None
+    reported = run_after(world, world.outcome(triage=fixer(world)))
+    assert seen.labels == [("m-1", "triage/pr")] and reported["pr_url"] == url(world)
