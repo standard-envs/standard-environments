@@ -26,6 +26,7 @@ from ge_api.db.tables import (
 )
 from ge_api.services.analyze_stats import mark_dataset_boards
 from ge_api.services.campaign_cells import (
+    CARRIED_GRADE_COLUMNS,
     CELL_COLUMNS,
     LIVE_STATUSES,
     NOT_COMPARABLE,
@@ -36,10 +37,10 @@ from ge_api.services.campaign_cells import (
     recompute_cells,
     recount_campaigns,
 )
-from ge_api.services.campaigns import contributor_ref
+from ge_api.services.campaigns import adopt_scored, contributor_ref
 from ge_api.services.dataset_groups import publish_campaign_group
 from ge_api.services.dataset_leaderboard import contributor_label
-from ge_api.services.visibility import carried_tile, signed_in_trial_clause
+from ge_api.services.visibility import carried_tile, carried_trial_clause
 from ge_core.ports.runner import RunStatus
 
 logger = logging.getLogger(__name__)
@@ -112,8 +113,8 @@ async def _free_abandoned(session: AsyncSession, now: datetime) -> set[UUID]:
 
 
 async def _refollow_carried(session: AsyncSession, now: datetime) -> set[UUID]:
-    """Follow each carried tile whose trial stops counting or reading for everyone, as
-    the regrade event would: a purge or a visibility change never reaches that event."""
+    """Follow each carried tile whose trial stops counting or may no longer hold a
+    tile, as a regrade event would: a purge or a visibility change never reaches it."""
     held, graded = aliased(TrialOutcome), aliased(TrialOutcome)
     counted = sa.exists().where(
         TrialOutcome.trial_id == CampaignTask.trial_id,
@@ -133,8 +134,9 @@ async def _refollow_carried(session: AsyncSession, now: datetime) -> set[UUID]:
                 graded.finished_at.label("graded_at"),
                 graded.evaluation_config_digest.label("graded_digest"),
                 held.evaluation_config_digest.label("held_digest"),
-                signed_in_trial_clause().label("graded_readable"),
+                *CARRIED_GRADE_COLUMNS,
             )
+            .join(Campaign, Campaign.campaign_id == CampaignTask.campaign_id)
             .outerjoin(held, held.trial_id == CampaignTask.trial_id)
             .outerjoin(
                 graded,
@@ -147,7 +149,7 @@ async def _refollow_carried(session: AsyncSession, now: datetime) -> set[UUID]:
             .where(
                 carried_tile(),
                 CampaignTask.trial_id.is_not(None),
-                ~sa.and_(counted, signed_in_trial_clause()),
+                ~sa.and_(counted, carried_trial_clause(Campaign.custom_benchmark_id)),
             )
             .with_for_update(of=CampaignTask, skip_locked=True)
         )
@@ -331,6 +333,7 @@ async def reconcile_campaigns(session: AsyncSession) -> int:
         | await _free_abandoned(session, now)
         | await _refollow_carried(session, now)
         | await _readopt_returned(session, now)
+        | await adopt_scored(session)
     )
     await session.execute(
         sa.delete(Campaign).where(

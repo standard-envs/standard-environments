@@ -1,0 +1,63 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/campaign-outside-scores"
+  at: "2026-11-12T05:56:11Z"
+  kind: reread
+  status: pass
+  method: "Read the opening paragraph, the rules Converting a round, Locked at start, A named judge, A scored run always finishes its task and Running jobs, the campaigns/campaign_tasks storage paragraph, the campaign-reconcile paragraph, and the Board paragraphs on the launcher and on Convert to Campaign, against campaigns.py (adopt_scored, _carry, _differences, start_campaign, join_campaign), campaign_cells.py (follow_carried, recount_campaigns), campaign_reconcile.py, visibility.py (carried_trial_clause), jobs.py (campaign_regrade_refusal), evaluation_config.py (judge_identity, same_judge), round_completion.py and run-setup.tsx. The other rules and sections were not re-read."
+  details: "New rule: an open task finishes on a counted score its setup ran outside the campaign (adopt_scored), one-attempt campaigns only. The judge and its level are locked at start; a join, duplicate start or counted regrade under another is refused. A Community carried tile on a replaced task version stays finished (carried_trial_clause). A filling campaign can complete without firing. Measured read times added."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/campaign-outside-scores"
+  at: "2026-11-12T05:56:12Z"
+  kind: reread
+  status: pass
+  method: "Read the retry_grading_job paragraph under Campaign contributions against campaign_regrade_refusal in jobs.py and JudgeControls in run-setup.tsx; searched the note for 'own judge', 'judge picker' and JudgeControls and found no other statement of who picks a campaign's judge. The rest of the note was not re-read."
+  details: "A counted regrade of a campaign trial must keep the campaign's judge and level; the join form shows the judge fixed."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/campaign-outside-scores"
+  at: "2026-11-12T05:56:13Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on recorded judge effort (provider_default) and the Complete this round confirm sentence against judge_identity, _judge_key and same_judge in evaluation_config.py and plan_round_completion and _source_job in round_completion.py. The rest of the note was not re-read."
+  details: "The trial record's judge is built by judge_identity (same three keys as before); campaigns compare judges through it and read a missing level as today's default. Keeping the round's judge now plans from the round's most-used judge."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/campaign-outside-scores"
+  at: "2026-11-12T05:56:15Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence on the completion confirm's judge against plan_round_completion in round_completion.py; searched the note for round's judge (two hits, both in that paragraph). The rest of the note was not re-read."
+  details: "With several judges in a round, keeping the round's judge plans from the one that graded most of it."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/campaign-outside-scores"
+  at: "2026-11-12T05:56:17Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for campaign, round_completion, carried and judge. It names campaign_job (unchanged here) and Start A Campaign, and says nothing of which judge a completion plan keeps. Body not re-read."
+  details: "Attestation only: round_completion.py passes one judge instead of all to _source_job when the round's judge is kept."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/campaign-outside-scores"
+  at: "2026-11-12T05:56:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for campaign, visibility.py and jobs.py; both files appear only in its source list and in earlier attestations, and the note describes no campaign rule. Body not re-read."
+  details: "Attestation only: jobs.py's campaign regrade lock also compares the judge, and visibility.py gains carried_trial_clause for campaign tiles."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/campaign-outside-scores"
+  at: "2026-11-12T05:56:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for campaign, judge picker, JudgeControls and benchmark-run-launcher; the launcher appears only in the covers list. Body not re-read."
+  details: "Attestation only: the launcher passes judgeLocked to JudgeControls on a campaign join."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/campaign-outside-scores"
+  at: "2026-11-12T05:56:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for campaign and docs_seed; it names the campaigns guide only in the list of seeded slugs and describes the import, not guide prose. Body not re-read."
+  details: "Attestation only: the campaigns guide's step 3, Locked setup row and a new Scored elsewhere row changed."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/campaign-outside-scores"
+  at: "2026-11-12T05:56:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the survey for provider_default, judge effort, round's judge, judge_identity and campaign; none appears. Body not re-read."
+  details: "Attestation only: run-outcome-classification.md gains two sentences on how campaigns compare judges and which judge a kept round judge plans from; reward scoring is untouched."

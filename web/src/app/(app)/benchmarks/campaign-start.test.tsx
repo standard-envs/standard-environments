@@ -150,10 +150,10 @@ describe("CampaignStart", () => {
     expect(launch.mock.calls[0]?.[0]).toMatchObject({ runImmediately: true });
   });
 
-  it("tells each pledger the key and judge are their own", () => {
+  it("tells each pledger the key is their own and the judge is the campaign's", () => {
     renderStart();
 
-    expect(screen.getByText(/your own API key or sign-in and your own judge/)).toBeInTheDocument();
+    expect(screen.getByText(/your own API key or sign-in\. The judge and its reasoning level are set when the campaign starts/)).toBeInTheDocument();
   });
 
   it("lands a duplicate on the open campaign, carrying what differs", async () => {

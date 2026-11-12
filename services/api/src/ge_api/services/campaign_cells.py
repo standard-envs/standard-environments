@@ -29,8 +29,9 @@ from ge_api.db.tables import (
     Trial,
     TrialOutcome,
 )
+from ge_api.services.evaluation_config import same_judge
 from ge_api.services.run_group_retries import awaiting_automatic_retry
-from ge_api.services.visibility import carried_tile, signed_in_trial_clause
+from ge_api.services.visibility import carried_tile, carried_trial_clause
 from ge_core.ports.runner import RunStatus
 
 logger = logging.getLogger(__name__)
@@ -43,6 +44,14 @@ PINNED_STATUSES = ("starting", *LIVE_STATUSES)
 #: On an open tile, why its task came back; on a finished one, the mark that its score
 #: is not on the leaderboard yet, which holds the campaign's publish.
 NOT_COMPARABLE = "not_comparable"
+
+#: Whether a carried tile may rest on the graded `Trial`, and the judges to compare,
+#: for `follow_carried`; the query joins `Campaign` and that trial.
+CARRIED_GRADE_COLUMNS = (
+    carried_trial_clause(Campaign.custom_benchmark_id).label("graded_readable"),
+    Trial.evaluation_config["judge"].label("graded_judge"),
+    Campaign.setup["judge"].label("locked_judge"),
+)
 
 #: A cell's fields, read with the attempts its group owes, for one recompute.
 CELL_COLUMNS = (
@@ -386,8 +395,9 @@ async def follow_jobs(session: AsyncSession, job_ids: Collection[UUID]) -> set[U
                 graded.finished_at.label("graded_at"),
                 graded.evaluation_config_digest.label("graded_digest"),
                 held.evaluation_config_digest.label("held_digest"),
-                signed_in_trial_clause().label("graded_readable"),
+                *CARRIED_GRADE_COLUMNS,
             )
+            .join(Campaign, Campaign.campaign_id == CampaignTask.campaign_id)
             .join(
                 touched,
                 sa.and_(
@@ -425,14 +435,15 @@ async def follow_carried(
     reopen it when that grade no longer counts in the round it was carried from."""
     reopened = []
     for row in rows:
-        # A grade in another round (another lane) would split the campaign's publish,
-        # and one not every signed-in user may read would open its transcript to them.
+        # A grade in another round (another lane) or by another judge would split the
+        # campaign's result, and one outside the tile rule may not rest on a tile.
         counts = (
             row.graded_trial is not None
             and row.graded_eligible
             and row.graded_reward is not None
             and row.graded_digest == row.held_digest
             and row.graded_readable
+            and same_judge(row.locked_judge or {}, row.graded_judge)
         )
         await session.execute(
             sa.update(CampaignTask)
@@ -524,11 +535,15 @@ async def recount_campaigns(
     # Review finding shown invalid: a complete campaign stays complete when a regrade
     # reopens a cell. The approved plan keeps it that way, and publishing only adds the
     # model to a group that reads live trials, so the lost score still shows there.
-    done = sa.and_(Campaign.status == "open", tally.c.finished >= Campaign.task_total)
+    # A filling campaign whose last task finished on a score from outside it completes
+    # here too, with no pledge left to fire.
+    done = sa.and_(
+        Campaign.status.in_(LIVE_STATUSES), tally.c.finished >= Campaign.task_total
+    )
     # A claim counts while its bound job is live: not yet launched, given back or
     # failed, its cell can still reopen before the worker moves it.
     held = tally.c.finished + tally.c.running + tally.c.live
-    fire = sa.and_(Campaign.status == "filling", held >= Campaign.task_total)
+    fire = sa.and_(Campaign.status == "filling", held >= Campaign.task_total, ~done)
     # The old API can write an open row with no fired_at between Migrate and Deploy.
     unstamped = sa.and_(Campaign.status == "open", Campaign.fired_at.is_(None))
     now = datetime.now(UTC)

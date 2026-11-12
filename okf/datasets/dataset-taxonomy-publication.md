@@ -638,7 +638,8 @@ those tasks leave the run-group requests, and the confirm posts each to
 `POST /trials/{trial_id}/retry-grading` with the same judge; the launched line counts
 the re-runs and accepted regrades, not the plan's task count, and a task whose regrade
 is already queued or running is left out of both lists (2026-10-10). The confirm shows the
-model locked, each task as a re-run or a regrade, and the round's judge or the
+model locked, each task as a re-run or a regrade, and the round's judge (with several,
+the one that graded most of the round, since 2026-11-12) or the
 launcher's judge picker; a judge change re-plans inside the open confirm. A refusal only
 the round's judge route causes (the caller holds no credential of its provider and kind)
 answers 409 with `{"reason", "judge_replaceable": true}` instead of a string, and the

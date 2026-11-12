@@ -4,7 +4,7 @@ with a server-set `campaign_id`, so every launch rule comes along unchanged."""
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, get_args
@@ -26,6 +26,7 @@ from ge_api.db.tables import (
     Dataset,
     JobSubmission,
     RunGroup,
+    RunGroupAttemptExecution,
     RunGroupJob,
     Task,
     Trial,
@@ -46,6 +47,7 @@ from ge_api.schemas import (
     RunGroupSubmitRequest,
     RunGroupSubsetSelection,
 )
+from ge_api.services.benchmark_access import private_group, unapproved_group
 from ge_api.services.campaign_cells import (
     LIVE_STATUSES,
     PINNED_STATUSES,
@@ -57,9 +59,13 @@ from ge_api.services.campaign_cells import (
 from ge_api.services.credentials import read_credential
 from ge_api.services.dataset_leaderboard import contributor_label
 from ge_api.services.evaluation_config import (
+    PROVIDER_DEFAULT,
     campaign_judge_refusal,
+    is_round_model,
     launch_options,
     reasoning_effort_kwarg,
+    same_judge,
+    same_judge_selectors,
     same_options,
 )
 from ge_api.services.harness_releases import freeze_launch_versions
@@ -74,9 +80,11 @@ from ge_api.services.run_groups import (
 from ge_api.services.task_access import public_benchmark
 from ge_api.services.visibility import (
     campaign_readable,
+    carried_trial_clause,
     public_task_clause,
-    signed_in_trial_clause,
+    public_task_trial_clause,
 )
+from ge_core.harbor.continuation import TASK_CONTINUATION_KEY
 from ge_core.harbor.launch_options import provider_row_for_harness
 from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.models.model_shapes import (
@@ -94,8 +102,9 @@ _CARRY_BATCH = 2_000
 #: Starts one run group for a campaign; the router binds the launch's dependencies.
 Launch = Callable[[RunGroupSubmitRequest, UUID], Awaitable[RunGroupRead]]
 
-#: Setup fields each pledge picks; the stored value is only the join form's default.
-_PLEDGE_OWN = frozenset({"judge"})
+#: What a setup locks that a trial is compared by: its options as the trial records
+#: them, its judge selectors, and its attempts per task.
+_Locked = tuple[Mapping[str, Any], Mapping[str, str], int]
 
 #: Every judge selector a launch can carry, read from the accepted selector shapes.
 _JUDGE_SELECTORS = frozenset(
@@ -261,12 +270,16 @@ def _picked_setup(run: RunGroupLaunchRequest) -> dict[str, Any]:
 
 
 def _differences(locked: Mapping[str, Any], other: Mapping[str, Any]) -> list[str]:
-    """The locked fields in `other` whose values differ from `locked`."""
-    return sorted(
-        name
-        for name in other
-        if name not in _PLEDGE_OWN and locked.get(name) != other[name]
-    )
+    """The locked fields in `other` whose values differ from `locked`; a judge is
+    compared as trials record it, its model and reasoning level included."""
+
+    def same(name: str) -> bool:
+        """Whether `other` keeps the locked value of this field."""
+        if name == "judge":
+            return same_judge_selectors(locked.get(name) or {}, other[name])
+        return bool(locked.get(name) == other[name])
+
+    return sorted(name for name in other if not same(name))
 
 
 async def _refuse_unsupported(
@@ -740,18 +753,20 @@ async def _pinned(session: AsyncSession, join: _Join, benchmark_id: UUID) -> _Jo
 
 async def _carry(
     session: AsyncSession,
-    join: _Join,
-    covered: Sequence[tuple[UUID, UUID, UUID | None]],
+    campaign_id: UUID,
+    source: CampaignSource,
+    covered: Sequence[tuple[UUID, UUID]],
     harness: str,
     version: str,
     options: Mapping[str, Any],
-) -> None:
-    """Write each scored task as a finished tile on a trial of this campaign's setup,
-    credited to its submitter; a pinned open tile is filled, a task it lacks skipped."""
-    trial_tasks = {trial_id: task_id for task_id, trial_id, _ in covered}
+    judge: Mapping[str, str],
+) -> int:
+    """Write each scored task as a finished tile on a trial of this campaign's setup
+    and `judge`, credited to its submitter; fills open tiles only and counts them."""
+    trial_tasks = {trial_id: task_id for task_id, trial_id in covered}
     if not trial_tasks:
-        return
-    members = join.source.members(join.campaign_id)
+        return 0
+    members = source.members(campaign_id)
     listed = {
         task_id: (ordinal, name)
         for task_id, ordinal, name in await session.execute(
@@ -770,6 +785,7 @@ async def _carry(
             TrialOutcome.contributor_user_id,
             User.display_name,
             config["agent_options"],
+            config["judge"],
         )
         # Review finding shown invalid: a finished tile needs a contributor (the tile
         # CHECK), production has no eligible trial without one (2026-11-06), and a task
@@ -779,8 +795,9 @@ async def _carry(
         .where(
             TrialOutcome.trial_id == sa.any_(uuid_array(trial_tasks)),
             TrialOutcome.score_reward.is_not(None),
-            # A campaign opens each tile's job to every signed-in user (`campaign_job`).
-            signed_in_trial_clause(),
+            # `campaign_job` opens a tile's run only while every signed-in user may
+            # read it, so a score on a replaced version shows with its run closed.
+            carried_trial_clause(source.custom_benchmark_id),
             # A pooled row admits several releases and options; a campaign runs one.
             config["harness"].astext == harness,
             config["harness_version"].astext == version,
@@ -788,21 +805,33 @@ async def _carry(
         .order_by(TrialOutcome.finished_at, TrialOutcome.trial_id)
     )
     tiles: dict[UUID, dict[str, Any]] = {}
-    for trial_id, job_id, reward, finished_at, user_id, credit, recorded in outcomes:
+    for (
+        trial_id,
+        job_id,
+        reward,
+        finished_at,
+        user_id,
+        credit,
+        recorded,
+        graded_by,
+    ) in outcomes:
         task_id = trial_tasks[trial_id]
-        # A campaign runs no overlay, so a trial recording one is another setup.
-        fits = same_options(harness, options, "", recorded or {})
+        # A campaign runs no overlay, so a trial recording one is another setup; a
+        # stored setup keeps each option as text, so both sides compare as text.
+        fits = same_options(
+            harness, _as_text(options), "", _as_text(recorded or {})
+        ) and same_judge(judge, graded_by)
         if task_id not in listed or task_id in tiles or not fits:
             continue
         ordinal, name = listed[task_id]
         tiles[task_id] = {
-            "campaign_id": join.campaign_id,
+            "campaign_id": campaign_id,
             "task_id": task_id,
             "ordinal": ordinal,
             "task_name": name,
             "state": "finished",
             "contributor_user_id": user_id,
-            "contributor_ref": contributor_ref(join.campaign_id, user_id),
+            "contributor_ref": contributor_ref(campaign_id, user_id),
             "contributor_label": contributor_label(credit, attributed=True),
             "trial_id": trial_id,
             "job_id": job_id,
@@ -810,9 +839,10 @@ async def _carry(
             "finished_at": finished_at,
         }
     rows = list(tiles.values())
+    filled = 0
     for start in range(0, len(rows), _CARRY_BATCH):
         statement = insert(CampaignTask).values(rows[start : start + _CARRY_BATCH])
-        await session.execute(
+        written = await session.execute(
             statement.on_conflict_do_update(
                 index_elements=[CampaignTask.campaign_id, CampaignTask.task_id],
                 set_={
@@ -831,6 +861,158 @@ async def _carry(
                 where=CampaignTask.state == "open",
             )
         )
+        filled += int(written.rowcount)  # type: ignore[attr-defined]
+    return filled
+
+
+def _as_text(options: Mapping[str, Any]) -> dict[str, str]:
+    """Option values as text, the form a stored setup keeps them in."""
+    return {name: str(value) for name, value in options.items()}
+
+
+def _locked_options(setup: Mapping[str, Any]) -> dict[str, Any]:
+    """A stored setup's options as a trial records them: reasoning level and
+    continuation included."""
+    options = dict(setup["options"])
+    if setup["reasoning_effort"] is not None:
+        options[reasoning_effort_kwarg(setup["harness"])] = setup["reasoning_effort"]
+    if setup["continue_until_budget"] is True:
+        options[TASK_CONTINUATION_KEY] = True
+    return options
+
+
+async def adopt_scored(
+    session: AsyncSession,
+    campaign_ids: Collection[UUID] | None = None,
+    *,
+    starting: _Locked | None = None,
+) -> set[UUID]:
+    """Finish each open task of these campaigns (every live one when None) on a counted
+    score of its setup that ran in its benchmark; `starting` is a start's own setup."""
+    scope = (
+        Campaign.status.in_(LIVE_STATUSES)
+        if campaign_ids is None
+        else sa.and_(
+            Campaign.campaign_id == sa.any_(uuid_array(campaign_ids)),
+            Campaign.status.in_(PINNED_STATUSES),
+        )
+    )
+    held = aliased(CampaignTask, name="held_tile")
+    # A dataset campaign has a row only for a task someone holds; a custom one pins all.
+    open_tasks = sa.union_all(
+        sa.select(Campaign.campaign_id, CampaignTask.task_id)
+        .join(CampaignTask, CampaignTask.campaign_id == Campaign.campaign_id)
+        .where(scope, CampaignTask.state == "open"),
+        sa.select(Campaign.campaign_id, CanonicalDatasetTask.task_id)
+        .join(
+            CanonicalDatasetTask, CanonicalDatasetTask.dataset_id == Campaign.dataset_id
+        )
+        .where(
+            scope,
+            ~sa.exists().where(
+                held.campaign_id == Campaign.campaign_id,
+                held.task_id == CanonicalDatasetTask.task_id,
+            ),
+        ),
+    ).subquery("open_tasks")
+    config = Trial.evaluation_config
+    # Aliased, since the public-pool rule below reads `Task` as the trial's own task.
+    tile = aliased(Task, name="tile_task")
+    # "Ran in the benchmark": a run group every reader of a custom benchmark sees, as a
+    # convert carries, or the dataset's public pool.
+    shared = sa.exists().where(
+        RunGroupAttemptExecution.job_id
+        == sa.func.coalesce(TrialOutcome.root_agent_job_id, TrialOutcome.job_id),
+        RunGroup.group_id == RunGroupAttemptExecution.group_id,
+        RunGroup.custom_benchmark_id == Campaign.custom_benchmark_id,
+        ~private_group(),
+        ~unapproved_group(),
+    )
+    rows = (
+        await session.execute(
+            sa.select(
+                Campaign,
+                open_tasks.c.task_id,
+                TrialOutcome.trial_id,
+                config["model_name"].astext,
+                config["agent_options"],
+                config["judge"],
+            )
+            .join(open_tasks, open_tasks.c.campaign_id == Campaign.campaign_id)
+            .join(tile, tile.task_id == open_tasks.c.task_id)
+            # Whatever version it ran, up to the tile's: the leaderboard counts those.
+            .join(
+                TrialOutcome,
+                sa.and_(
+                    TrialOutcome.task_org == tile.org,
+                    TrialOutcome.task_name == tile.name,
+                    TrialOutcome.task_version <= tile.version,
+                    TrialOutcome.authoritative,
+                    TrialOutcome.eligible,
+                    TrialOutcome.score_reward.is_not(None),
+                    # A finished tile names who ran it (the tile CHECK).
+                    TrialOutcome.contributor_user_id.is_not(None),
+                ),
+            )
+            .join(Trial, Trial.trial_id == TrialOutcome.trial_id)
+            .where(
+                # The rule `_carry` writes by, so the first score kept can be written.
+                carried_trial_clause(Campaign.custom_benchmark_id),
+                config["harness"].astext == Campaign.harness,
+                config["harness_version"].astext == Campaign.harness_version,
+                config["model_provider"].astext == Campaign.provider,
+                config["reasoning_effort"].astext
+                == sa.func.coalesce(Campaign.reasoning_effort, PROVIDER_DEFAULT),
+                sa.case(
+                    (Campaign.custom_benchmark_id.is_not(None), shared),
+                    else_=public_task_trial_clause(),
+                ),
+            )
+            # A fix's own score comes before an earlier version's, then the earliest.
+            .order_by(
+                Campaign.campaign_id,
+                open_tasks.c.task_id,
+                TrialOutcome.task_version.desc(),
+                TrialOutcome.finished_at,
+                TrialOutcome.trial_id,
+            )
+        )
+    ).all()
+    found: dict[UUID, tuple[Campaign, dict[UUID, UUID]]] = {}
+    for campaign, task_id, trial_id, model_name, recorded, graded_by in rows:
+        options, judge, attempts = starting or _locked(campaign.setup)
+        _, picked = found.setdefault(campaign.campaign_id, (campaign, {}))
+        if (
+            # A tile of several attempts is their mean, which one outside run is not.
+            attempts == 1
+            and task_id not in picked
+            and is_round_model(f"{campaign.provider}/{campaign.model}", model_name)
+            and same_judge(judge, graded_by)
+            and same_options(
+                campaign.harness, _as_text(options), "", _as_text(recorded or {})
+            )
+        ):
+            picked[task_id] = trial_id
+    filled: set[UUID] = set()
+    for campaign, picked in found.values():
+        options, judge, _ = starting or _locked(campaign.setup)
+        if picked and await _carry(
+            session,
+            campaign.campaign_id,
+            CampaignSource.of(campaign),
+            list(picked.items()),
+            campaign.harness,
+            campaign.harness_version,
+            options,
+            judge,
+        ):
+            filled.add(campaign.campaign_id)
+    return filled
+
+
+def _locked(setup: Mapping[str, Any]) -> _Locked:
+    """The options, judge and attempts per task a stored setup locks."""
+    return _locked_options(setup), setup["judge"], setup["n_attempts"]
 
 
 async def start_campaign(
@@ -918,15 +1100,28 @@ async def start_campaign(
         # waits and then ends this campaign, or commits first and the launch fails.
         if source.custom_benchmark_id is not None:
             join = await _pinned(session, join, source.custom_benchmark_id)
+        picked_options = launch_options(launched)
+        if effort is not None:
+            picked_options.setdefault(reasoning_effort_kwarg(harness), effort)
+        picked_judge = body.run.env.as_mapping()
         if converting is not None:
             await _carry(
                 session,
-                join,
-                converting.covered,
+                campaign_id,
+                source,
+                [(task_id, trial_id) for task_id, trial_id, _ in converting.covered],
                 harness,
                 version,
-                launch_options(launched),
+                picked_options,
+                picked_judge,
             )
+        # Whatever this setup already scored in the benchmark starts finished, so the
+        # claim below takes only tasks nobody has run.
+        await adopt_scored(
+            session,
+            {campaign_id},
+            starting=(picked_options, picked_judge, body.run.n_attempts),
+        )
         result, setup = await _claim_launch_bind(session, join, principal, launch, None)
         now = datetime.now(UTC)
         await session.execute(
@@ -1011,6 +1206,10 @@ async def join_campaign(
     picked = body.run.harness_versions.get(harness, join.version)
     if picked != join.version:
         raise CampaignRefused(f"this campaign is locked to {harness} {join.version}")
+    # A task scored outside the campaign since the last sweep is not claimed again.
+    if await adopt_scored(session, {campaign_id}):
+        await recount_campaigns(session, {campaign_id})
+        await session.commit()
     result, _ = await _claim_launch_bind(
         session, join, principal, launch, campaign.setup
     )

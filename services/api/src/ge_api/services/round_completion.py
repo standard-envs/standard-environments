@@ -74,6 +74,7 @@ from ge_api.services.dataset_leaderboard import (
 from ge_api.services.effective_effort import logged_levels, observed_efforts
 from ge_api.services.evaluation_config import (
     PROVIDER_DEFAULT,
+    is_round_model,
     launch_options,
     reasoning_effort_kwarg,
     same_options,
@@ -289,7 +290,7 @@ class RoundGap:
             admitted
             and (effort or PROVIDER_DEFAULT) == configuration.reasoning_effort
             and provider == configuration.model_provider
-            and _is_round_model(f"{provider}/{model}", configuration.model_name)
+            and is_round_model(f"{provider}/{model}", configuration.model_name)
         )
 
     def tasks(self) -> frozenset[UUID]:
@@ -392,8 +393,9 @@ async def complete_gap(
         return RoundCompletion(
             progress, [], planned_regrades, [version], version, campaign_id=held_by
         )
-    # Keeping the round's judge replays a run graded by one it shows; another overrides.
-    shown = progress.configuration.judges if judge is None else None
+    # Keeping the round's judge replays a run graded by the one most of it was graded by
+    # (judges come most-used first), so a convert carries the most; another overrides.
+    shown = progress.configuration.judges[:1] if judge is None else None
     job, document, digest = await _source_job(
         session,
         principal,
@@ -1357,13 +1359,6 @@ async def _source_job(
     )
 
 
-def _is_round_model(model: str | None, model_name: str) -> bool:
-    """Whether a launch model id such as `openai/gpt-6.1-sol` names the round's."""
-    return model is not None and (
-        model == model_name or model.endswith(f"/{model_name}")
-    )
-
-
 async def _replayed_launch(
     session: AsyncSession,
     principal: Principal,
@@ -1398,7 +1393,7 @@ async def _replayed_launch(
             # under two providers (2026-11-03), so ambiguity only refuses, and agy runs
             # before 2026-10-05 named the vendor (`google/`), which an exact pair drops.
             if target.harness_name == harness
-            and _is_round_model(target.provider_model_id, configuration.model_name)
+            and is_round_model(target.provider_model_id, configuration.model_name)
         ]
         if route is not None
         else _gateway_targets(job, harness, configuration.model_name)
@@ -1407,7 +1402,7 @@ async def _replayed_launch(
         (name, model)
         for name, model in snapshot.targets
         if name == harness
-        and (model is None or _is_round_model(model, configuration.model_name))
+        and (model is None or is_round_model(model, configuration.model_name))
     ]
     if len(targets if targets is not None else pairs) != 1:
         raise RoundCompletionRefused(
@@ -1498,7 +1493,7 @@ def _gateway_targets(
     if gateway_route is None:
         return None
     served = (gateway_route.model, gateway_route.upstream_model)
-    if not any(_is_round_model(model, model_name) for model in served):
+    if not any(is_round_model(model, model_name) for model in served):
         return []
     return [
         ModelTargetRequest(
