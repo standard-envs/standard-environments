@@ -504,6 +504,9 @@ async def _lands_in_row(
         .tuples()
         .all()
     )
+    # Review finding (2026-11-12), open with the owner: this reads one task.toml per
+    # missing task, about 15 ms each measured from a laptop, so a gap near 1,800 tasks
+    # nears the route's 30 s. Production's largest codex source held 1,000 tasks then.
     try:
         facts = await read_task_continuations(storage, bundles.values())
     except ValueError as exc:
