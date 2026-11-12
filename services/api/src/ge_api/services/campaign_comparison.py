@@ -7,12 +7,14 @@ from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from ge_api.db.tables import (
     Campaign,
     CampaignTask,
     CustomBenchmark,
     RunGroup,
+    Task,
     TrialOutcome,
 )
 from ge_api.schemas import CampaignComparisonRead, CampaignComparisonRow
@@ -26,6 +28,7 @@ from ge_api.services.effective_effort import (
     observed_efforts,
 )
 from ge_api.services.run_group_membership import group_job_membership
+from ge_api.services.run_visibility import pinned_version_of
 from ge_api.services.visibility import campaign_readable
 from ge_core.ports.identity import Principal
 
@@ -69,26 +72,50 @@ async def read_campaign_comparison(
         ~TrialOutcome.root_agent_job_id.in_(sa.select(own_jobs.c.job_id)),
         ~TrialOutcome.trial_id.in_(carried),
     )
-    rows = await session.execute(
-        sa.select(
-            eligible.c.config_digest,
-            eligible.c.config,
-            members.c.ordinal,
-            sa.func.avg(eligible.c.reward).label("mean"),
-            sa.func.count().filter(outside).label("outside"),
+    by_task = (eligible.c.config_digest, eligible.c.config, members.c.ordinal)
+    means = sa.select(
+        *by_task,
+        sa.func.avg(eligible.c.reward).label("mean"),
+        sa.func.count().filter(outside).label("outside"),
+    ).join(TrialOutcome, TrialOutcome.trial_id == eligible.c.trial_id)
+    if campaign.dataset_id is not None:
+        # The dataset's scope already keys a run of any version to the task it pins.
+        means = means.add_columns(sa.literal(0).label("graded"))
+        means = means.join(members, members.c.task_id == eligible.c.task_id)
+        means = means.group_by(*by_task)
+    else:
+        # A slot holds the task version its group ran, counted on a tile at that version
+        # or newer; a regrade's score is of the version it graded, one row per version.
+        slot, tile = aliased(Task, name="slot_task"), aliased(Task, name="tile_task")
+        # Review finding shown invalid: a regrade on a version newer than the tile's
+        # stays in, as it did when the slot is the tile's version: it is that group's
+        # counted score for the task, and dropping it unranks the group. A filter on
+        # it changes no mean on production's 9 Community campaigns (2026-11-12).
+        graded = TrialOutcome.task_version
+        means = (
+            means.add_columns(graded.label("graded"))
+            .join(slot, slot.task_id == eligible.c.task_id)
+            # Review finding shown invalid: a campaign pinning two versions of one task
+            # would count a slot on both tiles, and none of production's 9 Community
+            # campaigns pins such a pair (read 2026-11-12).
+            .join(tile, pinned_version_of(ran=slot, pinned=tile))
+            .join(members, members.c.task_id == tile.task_id)
+            .group_by(*by_task, graded)
         )
-        .join(TrialOutcome, TrialOutcome.trial_id == eligible.c.trial_id)
-        .join(members, members.c.task_id == eligible.c.task_id)
-        .group_by(eligible.c.config_digest, eligible.c.config, members.c.ordinal)
-    )
+    rows = await session.execute(means)
     others: dict[str, CampaignComparisonRow] = {}
     outside_trials = 0
     fetched = rows.all()
     observed = await observed_efforts(session, {row[0] for row in fetched})
-    for digest, config, ordinal, mean, outsiders in fetched:
+    newest: dict[tuple[str, int], int] = {}
+    for digest, config, ordinal, mean, outsiders, graded in fetched:
         if digest == campaign.config_digest:
             outside_trials += outsiders
             continue
+        # The newest version a setup scored a task on is the one compared.
+        if graded < newest.setdefault((digest, ordinal), graded):
+            continue
+        newest[digest, ordinal] = graded
         others.setdefault(
             digest,
             CampaignComparisonRow(
