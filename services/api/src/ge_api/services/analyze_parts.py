@@ -379,8 +379,12 @@ async def clear_mark(session: AsyncSession, board_id: UUID, seen: str) -> bool:
         AnalyzeBoardPart.part == MARK,
         AnalyzeBoardPart.digest == seen,
     )
-    changes = sa.func.coalesce(AnalyzeBoardPart.content["changes"], sa.text("'[]'"))
-    # They may have landed while the build ran: the next pass recalculates only them.
+    changes = sa.func.coalesce(
+        AnalyzeBoardPart.content["changes"], sa.text("'[]'::jsonb")
+    )
+    # Review (tell scores before the build from those during it; bound the list) does
+    # not hold: the list lives only as long as the stronger mark, and one already built
+    # costs a light pass (about 1 s on the 2026-11-10 copy) beside a whole build.
     left = await session.execute(
         sa.update(AnalyzeBoardPart)
         .where(

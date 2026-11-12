@@ -183,6 +183,11 @@ async def test_a_data_mark_during_a_whole_build_still_asks_for_another(session, 
     digest, why = await _mark(session, board)
     assert (why, digest != seen) == ("data", True)
     assert await analyze_parts.scored_changes(session, [board]) == {}
+    # A job scored during that second build is what its clear leaves, and no more.
+    later = [("org", "b", ["d2"])]
+    await analyze_parts.mark_boards(session, [board], analyze_parts.SCORE, later)
+    assert not await analyze_parts.clear_mark(session, board, digest)
+    assert await analyze_parts.scored_changes(session, [board]) == {board: later}
 
 
 async def test_a_definition_mark_is_never_weakened_to_a_data_mark(session, users):

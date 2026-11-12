@@ -180,8 +180,8 @@ the commit (see "Marks and the rebuild"). The writers:
   a board that fails keeps its mark (and the other boards clear theirs), so the next read
   or permission pass asks again. A mark clears only if its digest is the one the rebuild
   saw, so a `data` or `definition` mark set during the rebuild survives and runs one more
-  pass; scores gathered under it stay as a `score` mark (the mark's own section, below). A pass reads marks
-  before definitions, so a mark it saw has its group in the list it builds.
+  pass; scores gathered under it stay as a `score` mark (the mark's own section, below). A
+  pass reads marks before definitions, so a mark it saw has its group in the list it builds.
 
 `rebuild_benchmark` builds each marked group with `_refresh_group`, which reads the group's
 leaderboard as the benchmark owner and selects the trials it counts (`_selection`). Under
