@@ -245,7 +245,9 @@ harbor-patches#95 and harbor-patches#96. Upstream's base did not move, and
 - In `packages/ge-core/tests/test_harbor_pin_artifacts.py`, `test_the_pin_skips_a_swapped_mounted_entry_and_fails_on_a_host_fault`
   (the entry or its parent swapped for a link, and a full disk), `test_the_pin_refuses_an_entry_written_inside_the_agents_mount` (a destination and a sidecar source
   under the mount), `test_the_pin_refuses_an_entry_written_inside_a_second_writable_bind_mount` (a
-  destination under a second mount the environment lists) and
+  destination under a second mount the environment lists),
+  `test_the_pin_sends_a_verifier_no_mounted_entry_where_the_host_cannot_walk` (the walk flag
+  forced off, so it runs on every platform) and
   `test_the_pin_hands_a_mounted_verifier_dir_back_before_the_reward_is_read` run
   the installed upload, collection and verifier. Two more run the inherited `writable_host_mount_paths`
   and `prepare_path_for_host` on a real `SourceDockerEnvironment` with the Docker calls stubbed

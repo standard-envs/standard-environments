@@ -110,3 +110,10 @@
   status: pass
   method: "Re-read the tests bullet of the 2026-11-12 section against packages/ge-core/tests/test_harbor_pin_artifacts.py (22 cases): the new case gives the mocked environment a second writable mount besides /logs/artifacts, declares a destination under it, and asserts the entry is recorded failed, never downloaded, left as the agent wrote it and not uploaded; it fails under a mutation that hardcodes /logs/artifacts in place of writable_host_mount_paths() and on 6eec8148. The rest of the note was not re-read."
   details: "The tests bullet also names the case for a second writable bind mount."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/harbor-pin-3ed8058c"
+  at: "2026-11-12T22:30:38Z"
+  kind: reread
+  status: pass
+  method: "Re-read the tests bullet of the 2026-11-12 section against packages/ge-core/tests/test_harbor_pin_artifacts.py (23 cases): the new case forces tar_transfer.SUPPORTS_NOFOLLOW_WALK off, collects a file under the mount (row stays ok) and asserts nothing is uploaded and the unsafe-read warning is logged; it fails under a mutation that reads the flag as on (the agent's bytes reach the upload) and on 6eec8148. The rest of the note was not re-read."
+  details: "The tests bullet also names the case that holds the no-follow-walk fallback on every platform."

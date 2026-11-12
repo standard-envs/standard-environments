@@ -310,6 +310,49 @@ async def test_the_pin_skips_a_swapped_mounted_entry_and_fails_on_a_host_fault(
     assert "host secret" not in str(uploads)
 
 
+async def test_the_pin_sends_a_verifier_no_mounted_entry_where_the_host_cannot_walk(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Without the no-follow walk (Windows) a mounted entry stays recorded `ok` but none
+    of it is uploaded, on every platform; else the grader reads what the agent left."""
+    from harbor.environments import tar_transfer
+    from harbor.models.trial.paths import EnvironmentPaths
+    from harbor.trial.artifact_handler import ArtifactHandler
+
+    monkeypatch.setattr(tar_transfer, "SUPPORTS_NOFOLLOW_WALK", False)
+    artifacts_dir = tmp_path / "artifacts"
+    mount = artifacts_dir / "logs" / "artifacts"
+    mount.mkdir(parents=True)
+    (mount / "report.json").write_text("agent bytes")
+    environment = _mounted_environment(mount)
+    handler = ArtifactHandler(
+        artifacts=["/logs/artifacts/report.json"], logger=logging.getLogger(__name__)
+    )
+
+    manifest = await handler.download_artifacts(
+        environment,
+        artifacts_dir,
+        source_artifacts_dir=EnvironmentPaths().artifacts_dir,
+    )
+    target, uploads = _recording_target()
+    with caplog.at_level(logging.WARNING):
+        await handler.upload_artifacts(
+            target,
+            artifacts_dir,
+            source_artifacts_dir=EnvironmentPaths().artifacts_dir,
+            target_artifacts_dir=EnvironmentPaths().artifacts_dir,
+            source_env=environment,
+        )
+
+    assert {e.source: e.status for e in manifest.entries}[
+        "/logs/artifacts/report.json"
+    ] == "ok"
+    assert uploads == {}
+    assert "cannot be read safely" in caplog.text
+
+
 @pytest.mark.parametrize(
     ("artifacts", "planted", "declared"),
     [
