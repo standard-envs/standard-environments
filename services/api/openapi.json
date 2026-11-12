@@ -54534,7 +54534,7 @@
     },
     "/settings/plugins/{name}/conversations": {
       "get": {
-        "description": "Admins only: every user's conversations with *name*, newest first, each with\nits masked native logs and their ATIF conversions; never its messages.",
+        "description": "Admins only: every user's conversations with *name*, newest first, each with\nthe masked native logs and ATIF files it kept; the row itself carries no message.",
         "operationId": "listPluginConversations",
         "parameters": [
           {
