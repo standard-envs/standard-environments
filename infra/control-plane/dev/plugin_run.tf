@@ -58,11 +58,12 @@ resource "google_cloud_run_v2_job" "plugin_run" {
         image = "us-docker.pkg.dev/cloudrun/container/job@sha256:294def81003bcc370b203d203d9d436210b9618c974b87a54003b9b3c61c41e0"
         resources {
           limits = {
-            # A web build in a fixer's sandbox died at 8 GiB on 2026-11-09 (analysis c3f9ef74).
+            # Back to 2 and 8 GiB on 2026-11-12: the fixer whose web build died at 8 GiB (2026-11-09) is
+            # on Batch since 2026-11-11, and no other hour's p99 passed 5.6 GiB (2026-10-29 to 11-12).
             # Review (Greptile): Terraform ignores this on the existing job, which gcloud set to
             # these limits; a release changes only its image, so they stay. A new job starts here.
-            cpu    = "4"
-            memory = "16Gi"
+            cpu    = "2"
+            memory = "8Gi"
           }
         }
       }
