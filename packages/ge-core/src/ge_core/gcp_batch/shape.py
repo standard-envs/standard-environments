@@ -186,6 +186,9 @@ def declared_task(task_toml: bytes | str | Mapping[str, Any]) -> DeclaredTask:
     builds_verifier = bool(built)
     # passes build in turn under their own clocks (the task's without a table), each
     # on demand after the task image
+    # Review note (#1767): each on-demand pass adds the task clock, though only a
+    # verifier FROM the task image rebuilds it; both callers read only task.toml, which
+    # cannot show that. An extra clock lengthens a ceiling; a missing one killed builds.
     rebuild = number(env.get("build_timeout_sec"), 600.0) if on_demand else 0.0
     verifier_build = sum(
         number(e.get("build_timeout_sec"), 600.0) + rebuild for e in built
