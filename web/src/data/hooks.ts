@@ -826,9 +826,8 @@ async function readCardRow(
   }
 }
 
-/** The picker's roster: verdicts for options, and each picked card's full row at its
- *  release for the card and launch gate, read on every pick and re-read as listings land.
- *  `pluginPicks` reads the roster a plugin's pick is judged by (Settings › Plugins). */
+/** The picker's roster: verdicts for options and each picked card's full row at its release,
+ *  re-read as listings land; `pluginPicks` reads the roster a plugin's pick is judged by. */
 export function usePickerRoster(devUserId: string, picks: readonly CardPick[], pluginPicks = false) {
   const live = useLiveEvents();
   const list = useAgentRoster(devUserId, pluginPicks);

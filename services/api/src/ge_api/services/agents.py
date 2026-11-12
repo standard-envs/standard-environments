@@ -495,9 +495,8 @@ async def list_agent_roster(
     harness_version: str | None = None,
     plugin_picks: bool = False,
 ) -> list[AgentRosterRead]:
-    """`only` resolves one agent, its stored lists read at `harness_version`;
-    `include_models=False` resolves each verdict, fetching only the OpenRouter list;
-    `plugin_picks` also offers what a plugin run admits (`own_key_gateway_pair`)."""
+    """`only` is one agent at `harness_version`; `include_models=False` is verdicts on
+    the OpenRouter list alone; `plugin_picks` adds what a plugin run admits."""
     harness_registry = harness_registry or HarnessRegistryView.unavailable(
         "retained harness registry not supplied"
     )
@@ -714,36 +713,28 @@ async def list_agent_roster(
         )
         gateway_models: AgentModelCatalogRead | None = None
         model_routes: list[AgentModelRouteRead] = []
-        if (
+        gateway_routes = (
             definition.error is None
             and platform_gateway_available
             and gateway_model is not None
-        ):
-            # Live OpenRouter discovery and operator-funded DB registrations
-            # share the same proven LiteLLM transport; only the owner sees them.
-            if platform_funded_routes:
-                gateway_models = _platform_gateway_catalog(
-                    platform_openrouter_catalog, platform_gateway_models
-                ) or AgentModelCatalogRead(
-                    state=ModelCatalogState.GATEWAY_PROVEN,
-                    choices=[gateway_selection_id(gateway_model)],
+        )
+        # Live OpenRouter discovery and operator-funded DB registrations
+        # share the same proven LiteLLM transport; only the owner sees them.
+        if gateway_routes and platform_funded_routes:
+            assert gateway_model is not None
+            gateway_models = _platform_gateway_catalog(
+                platform_openrouter_catalog, platform_gateway_models
+            ) or AgentModelCatalogRead(
+                state=ModelCatalogState.GATEWAY_PROVEN,
+                choices=[gateway_selection_id(gateway_model)],
+            )
+            model_routes.append(
+                AgentModelRouteRead(
+                    funding_route="platform",
+                    gateway="litellm",
+                    catalog=gateway_models,
                 )
-                model_routes.append(
-                    AgentModelRouteRead(
-                        funding_route="platform",
-                        gateway="litellm",
-                        catalog=gateway_models,
-                    )
-                )
-            for cheaper_credential, cheaper in byok_catalogs:
-                if (
-                    cheaper.freshness is not CatalogFreshness.FRESH
-                    or not cheaper.models
-                ):
-                    continue
-                if cheaper_credential.provider is native_key_provider(definition):
-                    continue  # this harness takes that provider's key natively
-                model_routes.append(_own_key_route(cheaper_credential, cheaper))
+            )
         # A plugin runs a pinned CLI on any API key the gateway can call, whatever a
         # trial of that harness takes; its launch needs the gateway too.
         plugin_keys = (
@@ -754,14 +745,12 @@ async def list_agent_roster(
             and platform_gateway_available
             else []
         )
-        routed = {route.credential_id for route in model_routes}
         for cheaper_credential, cheaper in byok_catalogs:
-            if (
-                cheaper_credential in plugin_keys
-                and cheaper_credential.credential_id not in routed
-                and cheaper.freshness is CatalogFreshness.FRESH
-                and cheaper.models
-            ):
+            if cheaper.freshness is not CatalogFreshness.FRESH or not cheaper.models:
+                continue
+            if cheaper_credential.provider is native_key_provider(definition):
+                continue  # this harness takes that provider's key natively
+            if gateway_routes or cheaper_credential in plugin_keys:
                 model_routes.append(_own_key_route(cheaper_credential, cheaper))
         if definition.error is not None:
             reason = f"Pinned Harbor cannot load this agent ({definition.error})."
@@ -904,6 +893,10 @@ async def list_agent_roster(
             state = AgentAvailability.AVAILABLE
             reason = None
 
+        # Reviewed 2026-11-12: the verdict follows the keys, not their model lists. A
+        # key whose list is not fresh adds no route under either rule, the deferred
+        # read loads no list, and a save or launch is admitted by the key pair alone
+        # (`own_key_gateway_pair`), so requiring a route would refuse a pick they take.
         if plugin_keys and state is AgentAvailability.UNAVAILABLE:
             state = AgentAvailability.AVAILABLE
             reason = None

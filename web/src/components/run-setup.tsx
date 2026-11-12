@@ -577,9 +577,8 @@ export function useDelistedTargetConfirmation(
   return confirmedDelisted;
 }
 
-/** The picker's roster, its one resolved target and why that pick cannot run, as the
- *  run form reads them; the plugin settings page reads the same with `pluginPicks`,
- *  the roster judged as a plugin run is. */
+/** The picker's roster, its one resolved target and why that pick cannot run, as the run
+ *  form reads them; the plugin settings page passes `pluginPicks` for a plugin run's roster. */
 export function useTargetPick(
   devUserId: string,
   chosenTargets: readonly RunTargetSelection[] | null,

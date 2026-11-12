@@ -1163,9 +1163,8 @@ async function fetchAgentRosterRows(
   return { rows: wire.items, sharedModels };
 }
 
-/** The picker's list: every agent's verdict, with no model data. A row this
- *  bundle cannot read is returned as unreadable instead of failing the list.
- *  `pluginPicks` asks for each harness judged as a plugin run is, not a trial. */
+/** The picker's verdict list, no model data; a row this bundle cannot read comes back
+ *  as unreadable. `pluginPicks` judges each harness as a plugin run is, not a trial. */
 export async function fetchAgentVerdicts(
   signal?: AbortSignal,
   pluginPicks = false,

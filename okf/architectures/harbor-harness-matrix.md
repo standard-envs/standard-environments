@@ -839,5 +839,8 @@ only `byo_api_key` routes. The selector showed the model search for a row with a
 or a `gateway_proven` catalog, so that row rendered its route list and an empty Model area. It now
 also shows it for a row with own-key routes, no native route, no `gatewayModels` and an empty
 catalog (`ownKeyRoutesOnly`), and the search lists the picked route's models as it does for any
-own-key route. No trial row has that shape: a trial's own-key routes come with a retained gateway
-proof, and without platform funding such a row is unavailable.
+own-key route. The rule is not the plugin page's alone. A trial row has the same shape when an
+account with no platform funding and no native credential holds an own key for a harness with a
+gateway proof beside its native path: that row listed its routes and no models too, and now lists
+them (`agent-selector.test.tsx`, "lists an own-key route's models on a row with no catalog of its
+own").

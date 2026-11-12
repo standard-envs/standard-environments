@@ -35394,7 +35394,7 @@
     },
     "/agents": {
       "get": {
-        "description": "`defer_models` lists every verdict with no model lists (the picker's first\nread); `agent` resolves one agent in full, its lists read at `version`;\n`plugin_picks` judges each harness as a plugin run does, for Settings \u203a Plugins.",
+        "description": "`defer_models` lists verdicts with no model lists; `agent` resolves one agent in\nfull at `version`; `plugin_picks` judges each harness as a plugin run does.",
         "operationId": "listAgents",
         "parameters": [
           {

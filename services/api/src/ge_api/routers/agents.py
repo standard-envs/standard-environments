@@ -73,9 +73,8 @@ async def list_agents(
     version: Annotated[str | None, Query(max_length=100)] = None,
     plugin_picks: Annotated[bool, Query()] = False,
 ) -> AgentRosterPage:
-    """`defer_models` lists every verdict with no model lists (the picker's first
-    read); `agent` resolves one agent in full, its lists read at `version`;
-    `plugin_picks` judges each harness as a plugin run does, for Settings › Plugins."""
+    """`defer_models` lists verdicts with no model lists; `agent` resolves one agent in
+    full at `version`; `plugin_picks` judges each harness as a plugin run does."""
     limit = min(limit, settings.max_page_size)
     if agent is not None and agent not in {d.name for d in native_agent_definitions()}:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"no native agent {agent!r}")

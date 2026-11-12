@@ -1478,8 +1478,8 @@ export function AgentSelector({
                   : undefined;
           // 193: a gateway-only row searches the same platform OpenRouter
           // catalog a BYO credential does; no credential path is required.
-          // A plugin harness with no catalog of its own (langgraph) lists only what the
-          // caller's API keys reach through the gateway: its own-key routes are its models.
+          // In any picker, a row with no native route and no platform catalog has only its
+          // own-key routes' models to list (a plugin's langgraph, a key-only trial account).
           const ownKeyRoutesOnly =
             byokRoutes.length > 0 &&
             !offersNativeRoute &&
