@@ -1447,8 +1447,9 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
                 "_FORWARDED_ENV_VARS = (",
             ),
             gateway_blocker=(
-                "langgraph runs a task-supplied LangGraph project and forwards no "
-                "base URL; there is no generic gateway route."
+                "langgraph runs the agent's own LangGraph project (its "
+                "project_path), which a trial launch does not supply; there is no "
+                "generic gateway route."
             ),
         ),
         _row(

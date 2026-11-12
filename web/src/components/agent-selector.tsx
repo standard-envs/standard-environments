@@ -1478,10 +1478,18 @@ export function AgentSelector({
                   : undefined;
           // 193: a gateway-only row searches the same platform OpenRouter
           // catalog a BYO credential does; no credential path is required.
+          // A plugin harness with no catalog of its own (langgraph) lists only what the
+          // caller's API keys reach through the gateway: its own-key routes are its models.
+          const ownKeyRoutesOnly =
+            byokRoutes.length > 0 &&
+            !offersNativeRoute &&
+            !agent.gatewayModels &&
+            agent.modelCatalog.choices.length === 0;
           const searchesOpenRouter =
             agent.credentialProvider === "openrouter" ||
             agent.modelCatalog.state === "gateway_proven" ||
-            Boolean(agent.gatewayModels);
+            Boolean(agent.gatewayModels) ||
+            ownKeyRoutesOnly;
           // Embedded staleness must never disable the live picker itself
           // (CodeRabbit major, PR 236) -- a fresh search can still resolve it.
           const liveSearchAvailable = searchesOpenRouter && Boolean(devUserId);
@@ -1775,6 +1783,7 @@ export function AgentSelector({
                   agent.modelCatalog.choices.length > 0 ||
                   Boolean(gatewayChoices?.length) ||
                   gatewayModel ||
+                  ownKeyRoutesOnly ||
                   agent.selfHostedModels) ? (
                   <>
                     <OpenRouterModelCombobox

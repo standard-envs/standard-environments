@@ -71,9 +71,11 @@ async def list_agents(
     agent: Annotated[str | None, Query(max_length=200)] = None,
     defer_models: Annotated[bool, Query()] = False,
     version: Annotated[str | None, Query(max_length=100)] = None,
+    plugin_picks: Annotated[bool, Query()] = False,
 ) -> AgentRosterPage:
     """`defer_models` lists every verdict with no model lists (the picker's first
-    read); `agent` resolves one agent in full, its lists read at `version`."""
+    read); `agent` resolves one agent in full, its lists read at `version`;
+    `plugin_picks` judges each harness as a plugin run does, for Settings › Plugins."""
     limit = min(limit, settings.max_page_size)
     if agent is not None and agent not in {d.name for d in native_agent_definitions()}:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"no native agent {agent!r}")
@@ -144,6 +146,7 @@ async def list_agents(
             only=agent,
             include_models=not defer_models,
             harness_version=version,
+            plugin_picks=plugin_picks,
         )
     except ListingVersionRefused as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from exc

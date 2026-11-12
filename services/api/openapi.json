@@ -35394,7 +35394,7 @@
     },
     "/agents": {
       "get": {
-        "description": "`defer_models` lists every verdict with no model lists (the picker's first\nread); `agent` resolves one agent in full, its lists read at `version`.",
+        "description": "`defer_models` lists every verdict with no model lists (the picker's first\nread); `agent` resolves one agent in full, its lists read at `version`;\n`plugin_picks` judges each harness as a plugin run does, for Settings \u203a Plugins.",
         "operationId": "listAgents",
         "parameters": [
           {
@@ -35471,6 +35471,16 @@
                 }
               ],
               "title": "Version"
+            }
+          },
+          {
+            "in": "query",
+            "name": "plugin_picks",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Plugin Picks",
+              "type": "boolean"
             }
           }
         ],

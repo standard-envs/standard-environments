@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import builtins
+import contextlib
 import dataclasses
 import json
 from datetime import UTC, datetime, timedelta
@@ -719,6 +720,114 @@ async def test_an_anthropic_key_adds_an_own_key_route_except_where_it_is_native(
         r for r in items["goose"]["model_routes"] if r["funding_route"] == "byo_api_key"
     )
     assert "anthropic/claude-haiku-5-5" in goose["catalog"]["choices"]
+
+
+@contextlib.asynccontextmanager
+async def _own_key_gateway(api_app, monkeypatch: pytest.MonkeyPatch):
+    """The gateway set up for own keys, listing Anthropic from its recorded reply."""
+    from ge_api.deps import get_model_catalogs
+    from ge_core.adapters.model_catalogs import ModelCatalogService
+    from ge_core.adapters.provider_http_catalogs import AnthropicModelsCatalog
+    from ge_core.models.model_providers import MODEL_PROVIDERS
+
+    async def accept(*args, **kwargs):
+        """Accept any key without a live check."""
+        return None
+
+    monkeypatch.setattr("ge_api.routers.settings.validate_credential_material", accept)
+    body = (
+        Path(__file__).resolve().parents[3]
+        / "packages/ge-core/tests/fixtures/anthropic-models-2026-10-22.json"
+    ).read_bytes()
+    source = AnthropicModelsCatalog(
+        MODEL_PROVIDERS["anthropic"],
+        api_app.state.services.secrets,
+        transport=httpx.AsyncClient(
+            transport=httpx.MockTransport(lambda r: httpx.Response(200, content=body))
+        ),
+    )
+    before = api_app.state.services
+    api_app.state.services = dataclasses.replace(
+        before,
+        settings=before.settings.model_copy(
+            update={"cheaperinference_byok_enabled": True}
+        ),
+        gateway_route_lifecycle=object(),
+    )
+    api_app.dependency_overrides[get_model_catalogs] = lambda: ModelCatalogService(
+        {"anthropic": source}, MODEL_PROVIDERS
+    )
+    try:
+        yield
+    finally:
+        api_app.dependency_overrides.pop(get_model_catalogs)
+        api_app.state.services = before
+
+
+async def test_plugin_picks_offer_a_graph_harness_on_a_key_the_gateway_can_call(
+    client: httpx.AsyncClient,
+    api_app,
+    monkeypatch: pytest.MonkeyPatch,
+    users: dict[str, str],
+) -> None:
+    """The Alert triage card (2026-11-12): langgraph has no trial route, yet a plugin
+    runs it on an Anthropic key, so the plugin picker offers it; a launch does not."""
+    headers = as_user(users["contributor"])
+    async with _own_key_gateway(api_app, monkeypatch):
+        credential_id = await _register(
+            client,
+            users,
+            provider="anthropic",
+            kind="api_key",
+            label="my_anthropic",
+            secret="sk-ant-api03-private-A9x_Kd3Qw8Ex2mQw8Ex2m",
+        )
+        picked = await client.get(
+            "/agents?agent=langgraph&plugin_picks=true", headers=headers
+        )
+        verdict = await client.get(
+            "/agents?defer_models=true&plugin_picks=true", headers=headers
+        )
+        launch = await client.get("/agents?agent=langgraph", headers=headers)
+
+    assert picked.status_code == 200, picked.text
+    (row,) = picked.json()["items"]
+    assert (row["state"], row.get("reason")) == ("available", None)
+    (route,) = row["model_routes"]
+    assert (route["funding_route"], route["provider"], route["credential_id"]) == (
+        "byo_api_key",
+        "anthropic",
+        credential_id,
+    )
+    assert "anthropic/claude-haiku-5-5" in route["catalog"]["choices"]
+    deferred = {item["name"]: item for item in verdict.json()["items"]}
+    assert deferred["langgraph"]["state"] == "available"
+    (trial,) = launch.json()["items"]
+    assert trial["state"] == "unavailable"
+    assert trial["model_routes"] == []
+
+
+async def test_plugin_picks_ask_for_a_key_when_none_can_run_the_harness(
+    client: httpx.AsyncClient,
+    api_app,
+    monkeypatch: pytest.MonkeyPatch,
+    users: dict[str, str],
+) -> None:
+    """With no API key the gateway can call, the picker says what to add, not that
+    Harbor refuses OpenRouter, which is the trial launcher's reason."""
+    async with _own_key_gateway(api_app, monkeypatch):
+        response = await client.get(
+            "/agents?agent=langgraph&plugin_picks=true",
+            headers=as_user(users["contributor"]),
+        )
+
+    assert response.status_code == 200, response.text
+    (row,) = response.json()["items"]
+    assert row["state"] == "unavailable"
+    assert row["reason"] == (
+        "langgraph runs plugins on an API key the gateway can call; "
+        "add one in Settings › Credentials."
+    )
 
 
 async def test_agents_keep_platform_and_cheaperinference_byok_routes_distinct(
@@ -2159,6 +2268,8 @@ def test_agents_openapi_contract_is_a_page() -> None:
         "defer_models",
         # Plan U7: the picked CLI version that one agent's stored lists read at.
         "version",
+        # Settings › Plugins: each harness judged as a plugin run is, not a trial.
+        "plugin_picks",
     }
 
 

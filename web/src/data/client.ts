@@ -1164,9 +1164,14 @@ async function fetchAgentRosterRows(
 }
 
 /** The picker's list: every agent's verdict, with no model data. A row this
- *  bundle cannot read is returned as unreadable instead of failing the list. */
-export async function fetchAgentVerdicts(signal?: AbortSignal): Promise<AgentVerdictList> {
+ *  bundle cannot read is returned as unreadable instead of failing the list.
+ *  `pluginPicks` asks for each harness judged as a plugin run is, not a trial. */
+export async function fetchAgentVerdicts(
+  signal?: AbortSignal,
+  pluginPicks = false,
+): Promise<AgentVerdictList> {
   const query = new URLSearchParams({ compact_models: "true", defer_models: "true" });
+  if (pluginPicks) query.set("plugin_picks", "true");
   const { rows } = await fetchAgentRosterRows(query, signal);
   const verdicts: AgentVerdict[] = [];
   const unreadable: UnreadableAgent[] = [];
@@ -1189,9 +1194,11 @@ export async function fetchAgentModels(
   name: string,
   signal?: AbortSignal,
   version?: string,
+  pluginPicks = false,
 ): Promise<AgentRosterEntry> {
   const query = new URLSearchParams({ compact_models: "true", agent: name });
   if (version) query.set("version", version);
+  if (pluginPicks) query.set("plugin_picks", "true");
   const { rows, sharedModels } = await fetchAgentRosterRows(query, signal);
   const [row] = rows;
   if (rows.length !== 1 || rosterRowName(row) !== name) {

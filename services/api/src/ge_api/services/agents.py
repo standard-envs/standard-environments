@@ -43,6 +43,7 @@ from ge_api.services.model_catalogs import (
     surface_catalogs,
     user_listed_catalog,
 )
+from ge_api.services.plugin_runs import own_key_gateway_pair, plugin_gateway_channel
 from ge_api.settings import CredentialModelCatalog
 from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.harbor.harness_registry import HarnessRegistryRow, HarnessRegistryView
@@ -437,6 +438,45 @@ def _compaction_facts(harness: str) -> dict[str, Any]:
     }
 
 
+def _own_key_route(
+    credential: UserCredential, catalog: ModelCatalog
+) -> AgentModelRouteRead:
+    """The gateway route one of the caller's API keys funds, with that key's models."""
+    return AgentModelRouteRead(
+        funding_route="byo_api_key",
+        provider=credential.provider,
+        credential_id=credential.credential_id,
+        credential_label=credential.label,
+        gateway="litellm",
+        catalog=_own_key_choices(
+            _live_catalog(
+                catalog,
+                list(catalog.models),
+                state=ModelCatalogState.GATEWAY_PROVEN,
+                # This account catalog repeats for every proven harness in the
+                # legacy list envelope. Choices preserve selection without
+                # multiplying full price/capability objects across every row.
+                include_models=False,
+            )
+        ),
+    )
+
+
+def _plugin_keys(
+    name: str, credentials: Sequence[UserCredential], native: CredentialProvider | None
+) -> list[UserCredential]:
+    """The caller's runnable API keys a plugin run of harness *name* admits through the
+    gateway; a key *name* takes natively is offered by its own credential path."""
+    return [
+        credential
+        for credential in credentials
+        if credential.kind is CredentialKind.API_KEY
+        and credential.provider is not native
+        and credential_health(credential) in RUNNABLE_HEALTH
+        and all(own_key_gateway_pair(name, credential.provider))
+    ]
+
+
 async def list_agent_roster(
     session: AsyncSession,
     *,
@@ -453,9 +493,11 @@ async def list_agent_roster(
     only: str | None = None,
     include_models: bool = True,
     harness_version: str | None = None,
+    plugin_picks: bool = False,
 ) -> list[AgentRosterRead]:
     """`only` resolves one agent, its stored lists read at `harness_version`;
-    `include_models=False` resolves each verdict, fetching only the OpenRouter list."""
+    `include_models=False` resolves each verdict, fetching only the OpenRouter list;
+    `plugin_picks` also offers what a plugin run admits (`own_key_gateway_pair`)."""
     harness_registry = harness_registry or HarnessRegistryView.unavailable(
         "retained harness registry not supplied"
     )
@@ -701,27 +743,26 @@ async def list_agent_roster(
                     continue
                 if cheaper_credential.provider is native_key_provider(definition):
                     continue  # this harness takes that provider's key natively
-                model_routes.append(
-                    AgentModelRouteRead(
-                        funding_route="byo_api_key",
-                        provider=cheaper_credential.provider,
-                        credential_id=cheaper_credential.credential_id,
-                        credential_label=cheaper_credential.label,
-                        gateway="litellm",
-                        catalog=_own_key_choices(
-                            _live_catalog(
-                                cheaper,
-                                list(cheaper.models),
-                                state=ModelCatalogState.GATEWAY_PROVEN,
-                                # This account catalog repeats for every proven
-                                # harness in the legacy list envelope. Choices
-                                # preserve selection without multiplying full
-                                # price/capability objects across every row.
-                                include_models=False,
-                            )
-                        ),
-                    )
-                )
+                model_routes.append(_own_key_route(cheaper_credential, cheaper))
+        # A plugin runs a pinned CLI on any API key the gateway can call, whatever a
+        # trial of that harness takes; its launch needs the gateway too.
+        plugin_keys = (
+            _plugin_keys(definition.name, credentials, native_key_provider(definition))
+            if plugin_picks
+            and definition.error is None
+            and cheaperinference_byok_enabled
+            and platform_gateway_available
+            else []
+        )
+        routed = {route.credential_id for route in model_routes}
+        for cheaper_credential, cheaper in byok_catalogs:
+            if (
+                cheaper_credential in plugin_keys
+                and cheaper_credential.credential_id not in routed
+                and cheaper.freshness is CatalogFreshness.FRESH
+                and cheaper.models
+            ):
+                model_routes.append(_own_key_route(cheaper_credential, cheaper))
         if definition.error is not None:
             reason = f"Pinned Harbor cannot load this agent ({definition.error})."
         elif gateway_proven:
@@ -862,6 +903,23 @@ async def list_agent_roster(
         ):
             state = AgentAvailability.AVAILABLE
             reason = None
+
+        if plugin_keys and state is AgentAvailability.UNAVAILABLE:
+            state = AgentAvailability.AVAILABLE
+            reason = None
+        elif (
+            plugin_picks
+            and state is AgentAvailability.UNAVAILABLE
+            and definition.error is None
+            and not native_credential_path
+            and cheaperinference_byok_enabled
+            and platform_gateway_available
+            and plugin_gateway_channel(definition.name) is not None
+        ):
+            reason = (
+                f"{definition.name} runs plugins on an API key the gateway can call; "
+                "add one in Settings › Credentials."
+            )
 
         self_hosted_models: AgentModelCatalogRead | None = None
         if (
