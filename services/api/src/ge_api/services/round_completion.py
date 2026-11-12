@@ -500,7 +500,9 @@ async def _lands_in_row(
                     Task.task_id == sa.any_(uuid_array(tasks))
                 )
             )
-        ).tuples()
+        )
+        .tuples()
+        .all()
     )
     facts = await read_task_continuations(storage, bundles.values())
     return [
