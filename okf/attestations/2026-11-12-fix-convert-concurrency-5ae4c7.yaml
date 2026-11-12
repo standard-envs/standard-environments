@@ -1,0 +1,21 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/convert-concurrency"
+  at: "2026-11-12T00:55:03Z"
+  kind: reread
+  status: pass
+  method: "Read the Convert to Campaign paragraph of the Board section against ConvertRound, planCap and capRefusalFor in web/src/components/round-completion.tsx and OWN_LAUNCH_FIELDS in test_campaigns_api.py; the rest of the note was not re-read."
+  details: "Convert to Campaign gains the 'at a time' field, opened on the plan's cap; an edited cap posts as the run's max_concurrency."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/convert-concurrency"
+  at: "2026-11-12T00:55:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched both notes for 'at a time', max_concurrency, 'posts the plan' and Convert to Campaign; each names Convert only as sitting beside Complete this round and starting on the same plan, and neither lists its fields. Bodies not re-read."
+  details: "Attestation only: the Convert form in round-completion.tsx gains a concurrency field; neither note describes that form's fields."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/convert-concurrency"
+  at: "2026-11-12T00:55:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched both notes for 'at a time', max_concurrency, 'posts the plan' and Convert to Campaign; each names Convert only as sitting beside Complete this round and starting on the same plan, and neither lists its fields. Bodies not re-read."
+  details: "Attestation only: the Convert form in round-completion.tsx gains a concurrency field; neither note describes that form's fields."
