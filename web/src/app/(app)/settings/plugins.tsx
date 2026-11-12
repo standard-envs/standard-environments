@@ -376,6 +376,7 @@ function PickSelector({
           credentials={vault.resources.credentials}
           endpoints={vault.resources.endpoints}
           maxTargets={1}
+          ownRoutesOnly
           onCredentialListingsChange={setListings}
           onLoadAgentModels={pick.agents.loadAgentModels}
           onRelist={pick.agents.relist}

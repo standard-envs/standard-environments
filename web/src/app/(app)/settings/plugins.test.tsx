@@ -543,6 +543,43 @@ it("picks a graph harness on an API key the gateway can call", async () => {
 });
 
 /** An admin opens a run under recent runs and saves one of its kept files. */
+/** A plugin runs on the viewer's own sign-in or API key, so a harness whose gateway smoke
+ *  is proven (codex's routing on 2026-11-12) still offers no platform-key route to pick. */
+it("offers a plugin pick no platform-key route", async () => {
+  const user = userEvent.setup();
+  const codex: AgentRosterEntry = {
+    ...LANGGRAPH_ROSTER,
+    name: "codex",
+    routing: {
+      classification: "subscription-cli",
+      routingMechanism: "external_cli",
+      acceptedProviders: ["openai"],
+      modelNameSeparator: "/",
+      credentialChannel: "model_connection",
+      sourceSha256: "codex-fixture",
+      gatewaySmokeProven: true,
+      gatewaySmokeModel: "openrouter/inclusionai/ling-3.0-flash-fin:free",
+      evidenceFreshness: "fresh",
+    },
+  };
+  const unpicked: pluginsApi.PluginSettings = { ...UNSET, clis: ["codex"] };
+  vi.spyOn(pluginsApi, "fetchPluginSettings").mockResolvedValue([unpicked]);
+  vi.spyOn(api, "fetchCredentials").mockResolvedValue([ANTHROPIC_KEY]);
+  vi.spyOn(api, "fetchCredentialModels").mockResolvedValue(ANTHROPIC_LISTING);
+  stubAgentRoster({ items: [codex] });
+  nav.go(`/settings?section=plugins&plugin=${UNSET.plugin}`);
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <Plugins />
+    </QueryClientProvider>,
+  );
+
+  await user.selectOptions(await screen.findByRole("combobox", { name: "Harness" }), "codex");
+  const route = await screen.findByRole("combobox", { name: "codex route" });
+  expect(within(route).getByRole("option", { name: /anthropic_api_key_main/ })).toBeInTheDocument();
+  expect(within(route).queryByRole("option", { name: /platform key/ })).not.toBeInTheDocument();
+});
+
 it("lists a plugin's recent runs and downloads a kept trace", async () => {
   const user = userEvent.setup();
   const analysisId = "7718d80d-9351-4edb-b264-0d892d36518c";

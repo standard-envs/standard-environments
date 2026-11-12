@@ -500,6 +500,10 @@ async def list_agent_roster(
     harness_registry = harness_registry or HarnessRegistryView.unavailable(
         "retained harness registry not supplied"
     )
+    if plugin_picks:
+        # A plugin runs on the caller's own sign-in or API key: a platform-funded or
+        # self-hosted route has no credential, and a pick without one is never saved.
+        platform_funded_routes, self_hosted_catalog = False, None
     credentials = await list_credentials(session, user_id=user_id)
     catalog_by_credential_path = {
         (catalog.provider, catalog.kind): catalog for catalog in model_catalogs

@@ -160,7 +160,10 @@ the full row adds one `byo_api_key` route per such key whose catalog is fresh. B
 `cheaperinference_byok_enabled` and a gateway, as a plugin launch does. A key the harness takes
 natively is left to its credential path. With the flag those are the row's only own-key routes:
 a trial's gateway proof adds none, so a harness a plugin runs on a sign-in only (`grok-build`,
-no gateway channel) lists no key route a save would refuse. A harness with a gateway channel, no native credential path and no such key stays
+no gateway channel) lists no key route a save would refuse. The flag also drops the
+platform-funded route and catalog and the self-hosted catalog, whatever the caller's funding: a
+plugin pick with no credential of the caller's own is never saved (`routeRefusal` on the page,
+`check_pick_credential` on the API). A harness with a gateway channel, no native credential path and no such key stays
 `unavailable` with the reason "<name> runs plugins on an API key the gateway can call; add one
 in Settings › Credentials." The deferred read loads no catalog, so it gives that verdict from the
 credentials alone. The full row needs one such key whose catalog is fresh: with none, it stays

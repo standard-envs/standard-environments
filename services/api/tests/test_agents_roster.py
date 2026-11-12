@@ -929,18 +929,19 @@ async def test_plugin_picks_offer_no_key_route_a_plugin_save_refuses(
     finally:
         api_app.dependency_overrides.pop(get_harness_registry)
 
-    def key_routes(response: httpx.Response) -> list[str]:
-        """The credentials of the row's own-key routes."""
+    def routes(response: httpx.Response) -> list[tuple[str, str | None]]:
+        """Each of the row's routes as its funding and its credential."""
         assert response.status_code == 200, response.text
         (row,) = response.json()["items"]
         return [
-            route["credential_id"]
+            (route["funding_route"], route.get("credential_id"))
             for route in row["model_routes"]
-            if route["funding_route"] == "byo_api_key"
         ]
 
-    assert key_routes(trial) == [credential_id]
-    assert key_routes(picked) == []
+    assert routes(trial) == [("platform", None), ("byo_api_key", credential_id)]
+    # Nor the platform-funded route (in-repo review): a plugin pick needs a credential.
+    assert routes(picked) == []
+    assert picked.json()["items"][0].get("gateway_models") is None
 
 
 async def test_agents_keep_platform_and_cheaperinference_byok_routes_distinct(
