@@ -19,7 +19,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import AnalyzeBoardCell, AnalyzeBoardConfig, AnalyzeBoardTrial
 from ge_api.services import analyze_queries as q
-from ge_api.services.board_follow import Follow
 from ge_api.services.metric_registry import GRADER_PREFIXES, STORED_METRICS
 from ge_api.services.reward_policy import PREFERRED_REWARD_DIMENSION
 from ge_core.harbor.reward_errors import JUDGE_KINDS
@@ -41,9 +40,6 @@ class ConfigInputs:
     covered_tasks: int
     task_count: int
     #: What its samples cover: (task, version) pairs as parallel lists, and runs.
-    sampled_tasks: list[UUID] = field(default_factory=list)
-    sampled_versions: list[int | None] = field(default_factory=list)
-    sampled_runs: list[UUID] = field(default_factory=list)
 
 
 def config_keys(ids: Sequence[str]) -> dict[str, str]:
@@ -87,7 +83,6 @@ def board_inputs(chosen: Mapping[str, Any], samples: int, runs: bool) -> BoardIn
             compared=bool(meta["compared"]),
             covered_tasks=int(meta["tasks"] or 0),
             task_count=int(meta["task_count"] or 0),
-            **chosen["sampled"][meta["key"]],
         )
         for meta in chosen["meta"]
     ]
@@ -267,19 +262,16 @@ async def prune_inputs(
     session: AsyncSession,
     board: UUID,
     named: Collection[str],
-    *,
-    whole: bool,
-    follow: Follow | None = None,
 ) -> None:
-    """Drop a board's stored configurations a build no longer names: all of them on a
-    *whole* build, else those holding a followed digest (they lost every sample)."""
+    """Drop a board's stored configurations a whole build no longer names."""
     gone = {
-        row.config_key
-        for row in await session.scalars(
-            sa.select(AnalyzeBoardConfig).where(AnalyzeBoardConfig.board_id == board)
+        key
+        for key in await session.scalars(
+            sa.select(AnalyzeBoardConfig.config_key).where(
+                AnalyzeBoardConfig.board_id == board
+            )
         )
-        if row.config_key not in named
-        and (whole or (follow is not None and follow.digests & set(row.digests)))
+        if key not in named
     }
     if gone:
         for model in (AnalyzeBoardCell, AnalyzeBoardTrial, AnalyzeBoardConfig):
@@ -300,9 +292,6 @@ async def _store_config(
         "compared": config.compared,
         "covered_tasks": config.covered_tasks,
         "task_count": config.task_count,
-        "sampled_tasks": config.sampled_tasks,
-        "sampled_versions": config.sampled_versions,
-        "sampled_runs": config.sampled_runs,
     }
     stored = await session.get(AnalyzeBoardConfig, (board, config.key))
     if stored is not None and all(getattr(stored, k) == v for k, v in facts.items()):
@@ -325,14 +314,12 @@ async def store_inputs(
     *,
     whole: bool,
     tasks: Collection[str] | None = None,
-    follow: Follow | None = None,
-    prune: bool = True,
     only: Collection[str] | None = None,
 ) -> dict[str, set[str] | None]:
     """Replace the stored rows of the configurations *inputs* names, recalculate their
     cells. *whole* is a full build: the board's other configurations go and every cell
-    is recalculated. Otherwise only the cells on *tasks* (of the configurations in
-    *only*, when given) and on the tasks whose counted trials changed are. Returns each
+    is recalculated. Otherwise only the cells on *tasks* of the configurations in
+    *only*, and on the tasks whose counted trials changed, are. Returns each
     configuration's recalculated tasks, None for all of them."""
     held = set(
         await session.scalars(
@@ -341,23 +328,20 @@ async def store_inputs(
             )
         )
     )
-    if prune:
-        await prune_inputs(
-            session, board, {c.key for c in inputs.configs}, whole=whole, follow=follow
-        )
+    if whole:
+        await prune_inputs(session, board, {c.key for c in inputs.configs})
     recalculated: dict[str, set[str] | None] = {}
     for config in inputs.configs:
         members = [m for m in inputs.members if m[0] == config.key]
         changed = await _store_members(session, board, config.key, members)
         await _store_config(session, board, config)
-        named = only is None or config.key in only
         scope = (
             None
-            if whole or config.key not in held or tasks is None
-            else (set(tasks) if named else set()) | changed
+            if whole or config.key not in held
+            else (set(tasks or ()) if config.key in (only or ()) else set()) | changed
         )
         recalculated[config.key] = scope
         # A configuration no change touched has no cell to recalculate.
-        if scope is None or scope or only is None:
+        if scope is None or scope:
             await write_cells(session, board, config.key, scope)
     return recalculated

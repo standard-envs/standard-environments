@@ -765,7 +765,7 @@ async def skip_unscored(session: AsyncSession, queued: Sequence[Any]) -> list[An
     """*queued* without the rows of families with nothing to score, dequeued unprojected
     and their boards marked once; a later trial queues its own row in its own commit."""
     # Imported here because the board reads leaderboards, whose modules import this one.
-    from ge_api.services.analyze_rebuild import request_follows, request_rebuilds
+    from ge_api.services.analyze_rebuild import request_rebuilds
     from ge_api.services.analyze_stats import mark_family_boards
 
     try:
@@ -779,7 +779,6 @@ async def skip_unscored(session: AsyncSession, queued: Sequence[Any]) -> list[An
             )
             if owners := await mark_family_boards(session, skipped):
                 request_rebuilds(session, owners)
-                request_follows(session, owners, {family: set() for family in skipped})
     except Exception as exc:
         # A failed skip undoes only itself; every row goes on to the projection.
         logger.warning("score skip failed type=%s error=%s", type(exc).__name__, exc)
@@ -835,7 +834,7 @@ async def drain(session: AsyncSession, queued: Sequence[Any]) -> int:
     rebuild after commit and move campaign cells; returns the failures."""
     # Imported here because the board reads leaderboards, whose modules import this one.
     from ge_api.services.analyze_parts import SCORE
-    from ge_api.services.analyze_rebuild import request_follows, request_rebuilds
+    from ge_api.services.analyze_rebuild import request_rebuilds
     from ge_api.services.analyze_stats import mark_family_boards
     from ge_api.services.campaign_cells import follow_queued_jobs
     from ge_api.services.comparison_verdicts import follow_comparisons
@@ -904,12 +903,6 @@ async def drain(session: AsyncSession, queued: Sequence[Any]) -> int:
                     # needs a measured reason.
                     if asked := {*owners, *watched}:
                         request_rebuilds(session, asked, run_finished=bool(closed))
-                    # A scored trial only signals: the stored cells follow after the
-                    # commit, off the scoring transaction, and may lag it.
-                    # Review finding (#1458, bound the fan-out) does not hold: one
-                    # signal per owner this commit already marked, merged per pass;
-                    # no family is in two built benchmarks (production, 2026-11-04).
-                    request_follows(session, owners, digests)
                     await _dequeue(session, ids)
                 error = None
                 projected |= {row.job_id for row in rows if row.job_id is not None}

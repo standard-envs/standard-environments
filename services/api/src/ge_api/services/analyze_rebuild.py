@@ -15,12 +15,7 @@ from ge_api.db.background import run_beside
 REBUILD_KEY = "ge_analyze_rebuilds"
 RUN_FINISHED_KEY = "ge_analyze_rebuilds_run_finished"
 Owner = tuple[str, UUID]
-#: One burst's changes for an owner: (task org, task name, evaluation-config digests).
-Changes = list[tuple[str, str, list[str]]]
 _starter: Callable[[str, UUID, bool], Awaitable[None]] | None = None
-#: Where a session keeps the changes its commit signals to each owner's follow.
-FOLLOW_KEY = "ge_analyze_follows"
-_follow_starter: Callable[[str, UUID, Changes], Awaitable[None]] | None = None
 
 
 def set_rebuild_starter(
@@ -29,39 +24,6 @@ def set_rebuild_starter(
     """The process's start of an owner's rebuild workflow; None turns it off."""
     global _starter
     _starter = starter
-
-
-def set_follow_starter(
-    starter: Callable[[str, UUID, Changes], Awaitable[None]] | None,
-) -> None:
-    """The process's signal of an owner's follow workflow; None turns it off."""
-    global _follow_starter
-    _follow_starter = starter
-
-
-def request_follows(
-    session: AsyncSession,
-    owners: Iterable[Owner],
-    digests: dict[tuple[str, str], set[str]],
-) -> None:
-    """Signal these owners, once this session's outermost commit succeeds, that scored
-    trials with these digests changed in these families."""
-    changes = [(org, name, sorted(found)) for (org, name), found in digests.items()]
-    held = session.sync_session.info.setdefault(FOLLOW_KEY, {})
-    for owner in owners:
-        held.setdefault(owner, []).extend(changes)
-
-
-def start_follows(follows: dict[Owner, Changes]) -> None:
-    """Signal each owner's follow workflow in the background; a failed signal is logged,
-    never raised, and the board's stored inputs lag until the next change or rebuild."""
-    if _follow_starter is None:
-        return
-    for (kind, owner_id), changes in sorted(follows.items()):
-        run_beside(
-            partial(_follow_starter, kind, owner_id, changes),
-            f"analyze follow signal kind={kind} owner={owner_id}",
-        )
 
 
 def request_rebuilds(
@@ -110,15 +72,3 @@ async def rebuild_all_marked(sessions: async_sessionmaker[AsyncSession]) -> int:
     for kind, owner_id in sorted(owners):
         await rebuild_owner(sessions, kind, owner_id)
     return len(owners)
-
-
-async def follow_owner_changes(
-    sessions: async_sessionmaker[AsyncSession],
-    kind: str,
-    owner_id: UUID,
-    changes: Changes,
-) -> None:
-    """Recalculate the stored inputs of an owner's boards for one burst of changes."""
-    from ge_api.services.analyze_stats import follow_owner
-
-    await follow_owner(sessions, kind, owner_id, changes)

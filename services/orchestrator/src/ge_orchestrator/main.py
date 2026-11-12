@@ -8,7 +8,7 @@ import signal
 
 from temporalio.worker import Worker
 
-from ge_api.services.analyze_rebuild import set_follow_starter, set_rebuild_starter
+from ge_api.services.analyze_rebuild import set_rebuild_starter
 from ge_api.services.score_drain import set_score_drain_starter
 from ge_api.services.temporal_control import TemporalDatasetWorkflowClient
 from ge_api.temporal_client import WORKFLOW_RUNNER, connect_temporal
@@ -60,7 +60,6 @@ async def run() -> None:
     # and job worker, its commit asks for those workflows instead of doing their work.
     starters = TemporalDatasetWorkflowClient(configured.job_temporal, client=client)
     set_rebuild_starter(starters.start_analyze_rebuild)
-    set_follow_starter(starters.start_analyze_follow)
     set_score_drain_starter(starters.start_score_drain)
     logger.info(
         "dataset worker starting namespace=%s queue=%s",
@@ -72,7 +71,6 @@ async def run() -> None:
             await stop.wait()
     finally:
         set_rebuild_starter(None)
-        set_follow_starter(None)
         set_score_drain_starter(None)
 
 
