@@ -55,8 +55,12 @@ _PUBLISH_FAILED = "the leaderboard group could not be saved"
 async def _repair_cells(session: AsyncSession) -> set[UUID]:
     """Recompute each live cell whose job finished, and each marked one whose trial now
     counts, in one read across all campaigns; a queued score or a locked row is left."""
+    # A regrade is another trial of the held one's family, so the grade that counts
+    # is found by the family's root.
+    held = sa.orm.aliased(TrialOutcome)
     counted = sa.exists().where(
-        TrialOutcome.trial_id == CampaignTask.trial_id,
+        held.trial_id == CampaignTask.trial_id,
+        TrialOutcome.root_trial_id == held.root_trial_id,
         TrialOutcome.authoritative,
         TrialOutcome.eligible,
     )

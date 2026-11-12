@@ -16,6 +16,7 @@ from test_campaign_cells import (
     _evaluated,
     _finish,
     _fresh_campaign,
+    _grading,
     _land,
     _plain_job,
     _trial,
@@ -711,3 +712,35 @@ async def test_a_mark_the_drain_missed_clearing_is_cleared_by_the_sweep(
 
     [first, _] = await _cells(session, started["campaign_id"])
     assert (first.state, first.reward, first.last_failure) == ("finished", 0.5, None)
+
+
+async def test_a_mark_a_missed_regrade_would_clear_is_cleared_by_the_sweep(
+    client, session, users, fake_catalogs, monkeypatch
+) -> None:
+    """A regrade is another trial of the held one's family; when its campaign step
+    fails, the sweep still finds the family's counted grade and moves the tile to it."""
+    started, jobs = await _campaign(client, session, fake_catalogs)
+    original = await _land(session, jobs[0], reward=0.5, configured=False)
+    regrade = await _grading(session, jobs[0], original)
+
+    async def broken(*_args, **_kwargs):
+        """Fail the cell step inside the commit."""
+        raise RuntimeError("campaign step failed")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(campaign_cells, "recompute_cells", broken)
+        made = await _land(session, regrade, reward=0.75)
+    [missed, _] = await _cells(session, started["campaign_id"])
+    assert (missed.trial_id, missed.last_failure) == (
+        original.trial_id,
+        "not_comparable",
+    )
+
+    await reconcile_campaigns(session)
+
+    [first, _] = await _cells(session, started["campaign_id"])
+    assert (first.trial_id, first.reward, first.last_failure) == (
+        made.trial_id,
+        0.75,
+        None,
+    )
