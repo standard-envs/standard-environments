@@ -571,6 +571,16 @@ def _count_draft_reads(monkeypatch, authoring) -> list[UUID]:
     return calls
 
 
+async def test_a_persons_own_settings_stay_out_of_shared_caches(client, users) -> None:
+    """Settings reads answer with the caller's own data, so they are private; before,
+    only `/settings/endpoints` was, so a shared cache could serve it to others."""
+    headers = as_user(users["contributor"])
+    for path in ("/settings/harbor-checks", "/settings/plugins/mine"):
+        response = await client.get(path, headers=headers)
+        assert response.status_code == 200, (path, response.text)
+        assert response.headers["cache-control"] == "private, no-store", path
+
+
 async def test_a_submitted_revision_offers_no_press(client, session, users) -> None:
     """A sealed revision reads `can_run: false`, as its press is refused. Before, the
     card offered a live button whose every press answered 409."""

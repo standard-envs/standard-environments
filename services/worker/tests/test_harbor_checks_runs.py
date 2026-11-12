@@ -38,6 +38,7 @@ from ge_api.services.gate import (
     GATE_KIND,
     _GateSubject,
     enqueue_gate_run_idempotent,
+    record_gate_result,
 )
 from ge_api.services.gate_read import read_task_validity_gate
 from ge_api.services.harbor_checks import (
@@ -585,6 +586,64 @@ async def test_a_drafts_run_records_its_check_line_and_seals_the_revision(
     assert gate.passed and gate.evidence_history_id is not None
     card = await harbor_checks_card(session, draft_revision_id=revision_id)
     assert card.state == "passed"
+
+
+async def test_a_drafts_new_ladder_drops_the_harbor_runs_check_job(
+    session, users, bundle_storage, worker_settings, tmp_path
+) -> None:
+    """A ladder started after a Harbor pass re-judges the check, so the projection stops
+    naming the Harbor run; before, its id stayed beside the cleared verdict."""
+    draft = await create_or_resume_new_draft(
+        session, bundle_storage, CONTRIBUTOR, org="runtime", name="ladder-after-checks"
+    )
+    await _claude_credential(session)
+    revision_id = draft.current_revision_id
+    await seed_draft_gate_projection(
+        session, bundle_storage, CONTRIBUTOR, draft.draft_id, revision_id
+    )
+    subject = await locked_draft_subject(
+        session, CONTRIBUTOR, draft.draft_id, revision_id
+    )
+    runner = ChecksRunner(tmp_path / "out", subject.digest)
+    service = make_service(session, runner, worker_settings, storage=bundle_storage)
+    await enqueue_harbor_checks(
+        session,
+        subject,
+        submitted_by=CONTRIBUTOR.user_id,
+        meter=service._services.meter,
+        environment="docker",
+        pick=await own_checker_pick(session, CONTRIBUTOR.user_id),
+        estimated_usd=0.75,
+    )
+    for _ in range(3):
+        await drive(service)
+        if await store.pending_count(session, kinds=[GATE_KIND]) == 0:
+            break
+    gate = await session.get(DraftRevisionGateResult, revision_id)
+    await session.refresh(gate)
+    assert gate.harbor_checks_job_id is not None
+    # A ladder's nop rung on the same revision, as a Run gate press records it.
+    nop = JobSubmission(
+        kind=GATE_KIND, harbor_job_config={}, status=RunStatus.FAILED, env=[]
+    )
+    session.add(nop)
+    await session.flush()
+    session.add(
+        ValidityGateRun(
+            job_id=nop.job_id,
+            draft_revision_id=revision_id,
+            digest=subject.digest,
+            rung=GateRung.NOP,
+        )
+    )
+    await session.flush()
+
+    await record_gate_result(session, nop.job_id, run_status=RunStatus.FAILED)
+
+    await session.refresh(gate)
+    assert gate.quality_check_passed is False
+    assert gate.quality_check_job_id is None
+    assert gate.harbor_checks_job_id is None
 
 
 async def test_a_drafts_harbor_pass_drops_the_ladders_earlier_check_job(

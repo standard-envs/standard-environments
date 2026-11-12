@@ -104,7 +104,8 @@ export function Plugins() {
             <p className="max-w-3xl text-[12.5px] text-muted">{HARBOR_CHECKS.description}</p>
           </div>
         </header>
-        <HarborChecksPickForm />
+        {/* Keyed by person: a cached pick swaps in place, and the form's choice must not carry over. */}
+        <HarborChecksPickForm key={identity.userId} />
       </div>
     );
   }

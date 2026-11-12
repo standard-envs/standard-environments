@@ -168,6 +168,21 @@ def test_each_line_fails_on_its_own_rule() -> None:
     }
 
 
+def test_a_rung_failed_by_an_exception_says_so() -> None:
+    """A rung at its target reward that raised fails, and its line names the exception;
+    before, the line read a bare 1.00 marked failed, with no reason."""
+    items = _by_step(
+        line_items(
+            _report(),
+            nop=RungScore(reward=0.0, exceptions=2),
+            oracle=RungScore(reward=1.0, exceptions=1),
+        )
+    )
+
+    assert items["nop"] == (False, "0.00, 2 exceptions")
+    assert items["oracle"] == (False, "1.00, 1 exception")
+
+
 def test_a_step_that_could_not_run_fails_its_line_with_the_reason() -> None:
     """A step that could not run fails its line with the reason."""
     report = _report(check={"status": "error", "error": "RuntimeError: no docker"})

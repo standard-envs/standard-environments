@@ -3083,8 +3083,10 @@ def _effort_option(
 ) -> LaunchOption | None:
     """The launch option naming `agent`'s level on this route; None when its CLI
     cannot be told one there, which leaves nothing to choose."""
-    # Only a class the roster loaded is asked: a failed Harbor factory is then
-    # retried at the roster's bounded rate, not on every submission.
+    # Only a class the roster loaded is asked, so a failed Harbor factory is retried at
+    # the roster's bounded rate. Review finding shown invalid: a failed factory import
+    # returned None here before this bound too, and no custom agent declares a level, so
+    # skipping fallback rows changes no refusal (PR 1779).
     loaded = next(
         (row for row in native_agent_definitions() if row.name == agent), None
     )

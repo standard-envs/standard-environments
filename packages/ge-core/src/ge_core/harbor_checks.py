@@ -205,6 +205,8 @@ def _rung_line(rung: GateRung, score: RungScore | None) -> tuple[bool | None, st
     # Two places unless they would round a miss onto the target: then every digit.
     if score.reward != RUNG_TARGETS[rung] and float(shown) == RUNG_TARGETS[rung]:
         shown = repr(score.reward)
+    if score.exceptions:
+        shown += f", {score.exceptions} exception{'s' if score.exceptions > 1 else ''}"
     return passed, shown
 
 

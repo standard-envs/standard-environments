@@ -543,8 +543,9 @@ def _apply_private_cache_boundary(request: Request, response: Response) -> Respo
         # one of them.
         or path == "/datasets"
         or path.startswith("/datasets/")
-        # One user's servers and certified judges (ticket 144).
-        or path.startswith("/settings/endpoints")
+        # Every settings read is the caller's own: servers and certified judges (ticket
+        # 144), credentials, keys, profile and plugin picks, so a prefix, not a list.
+        or path.startswith("/settings/")
         or path == "/judges/models"
     )
     if (

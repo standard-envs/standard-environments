@@ -159,6 +159,8 @@ export function DraftWorkbench({
         <b className="font-mono text-[12.5px] font-medium">{draft.name}</b>
         <StateChip state={draft.state} />
         <Chip title={draft.digest}>{draft.digest.slice(0, 13)}…</Chip>
+        {/* Review finding shown invalid: a press runs the saved revision its card is keyed
+            to, as "Run authored revision" does; only Save version waits on staged edits. */}
         <HarborChecks
           devUserId={identity.userId}
           subject={{ kind: "draft", id: draft.draftId, revisionId: draft.revisionId }}

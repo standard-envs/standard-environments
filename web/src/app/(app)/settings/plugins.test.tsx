@@ -607,6 +607,40 @@ it("shows the tiles when the URL names a plugin the viewer cannot see", async ()
   expect(screen.queryByRole("button", { name: "Save" })).not.toBeInTheDocument();
 });
 
+it("shows the new person's Harbor checks pick after the signed-in person changes", async () => {
+  identityStore.setIdentity(identityStore.PRESETS.contributor);
+  vi.spyOn(pluginsApi, "fetchOwnPluginPicks").mockResolvedValue([]);
+  const pick = (credentialId: string) => ({
+    ...NO_CHECKER,
+    agent: "antigravity-cli",
+    model: AGY_MODEL.harborModelName,
+    credentialId,
+    agentOptions: { reasoning_effort: "medium" },
+    pickedModel: AGY_MODEL.providerModelId,
+  });
+  vi.spyOn(pluginsApi, "fetchHarborChecksPick").mockImplementation(async () =>
+    pick(identityStore.getSnapshot().role === "admin" ? AGY_SECOND_CREDENTIAL_ID : CREDENTIAL_ID),
+  );
+  vi.spyOn(api, "fetchCredentials").mockResolvedValue([AGY_CREDENTIAL, AGY_SECOND_CREDENTIAL]);
+  stubAgentRoster({ items: [AGY_ROSTER] });
+  nav.go("/settings?section=plugins&plugin=harbor-checks");
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <Plugins />
+    </QueryClientProvider>,
+  );
+  const form = await screen.findByRole("form", { name: "Harbor checks settings" });
+  expect(await within(form).findByRole("combobox", { name: "antigravity-cli route" })).toHaveValue(CREDENTIAL_ID);
+
+  act(() => identityStore.setIdentity(identityStore.PRESETS.admin));
+
+  const route = () => within(screen.getByRole("form", { name: "Harbor checks settings" })).getByRole("combobox", { name: "antigravity-cli route" });
+  await waitFor(() => expect(route()).toHaveValue(AGY_SECOND_CREDENTIAL_ID));
+  // Back to a person whose pick is cached: the data swaps in place, with no load between.
+  act(() => identityStore.setIdentity(identityStore.PRESETS.contributor));
+  await waitFor(() => expect(route()).toHaveValue(CREDENTIAL_ID));
+});
+
 it("saves a person's own Harbor checks pick from the Plugins page", async () => {
   const user = userEvent.setup();
   identityStore.setIdentity(identityStore.PRESETS.contributor);
