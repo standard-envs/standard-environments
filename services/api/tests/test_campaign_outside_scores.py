@@ -246,29 +246,36 @@ async def test_a_score_of_another_setup_or_place_leaves_the_task_open(
 
 
 @pytest.mark.parametrize(
-    ("named", "state"), [(None, "finished"), (False, "open")], ids=["none", "off"]
+    ("named", "continued"),
+    [(True, False), (None, True), (False, True)],
+    ids=["on", "none", "off"],
 )
-async def test_a_score_whose_task_continued_fits_a_setup_that_names_no_continuation(
-    client, session, users, fake_catalogs, named, state
+async def test_a_score_run_with_other_continuation_finishes_the_task(
+    client, session, users, fake_catalogs, named, continued
 ) -> None:
-    """A launch naming no continuation records it only on a task that continued, so a
-    campaign naming none takes that score; one forcing it off keeps the task open."""
+    """Continue-until-budget is not part of the match: a campaign forcing it on takes a
+    score that did not continue; one naming none or forcing it off takes one that did.
+    """
     benchmark_id, run, tasks = await _community(client, session, fake_catalogs)
-    forced = run if named is None else {**run, "continue_until_budget": named}
-    started = await _start(client, benchmark_id, forced)
-    [job] = await _outside(
-        client, session, {"custom_benchmark_id": benchmark_id}, run, [tasks[2]]
-    )
+    mine = run if named is None else {**run, "continue_until_budget": named}
+    started = await _start(client, benchmark_id, mine)
+    campaign = await _fresh_campaign(session, started)
+    assert campaign.setup["continue_until_budget"] is named
+    source = {"custom_benchmark_id": benchmark_id}
+    [job] = await _outside(client, session, source, run, [tasks[2]])
     trial = await _land(session, job, reward=0.5)
-    options = {
-        **trial.evaluation_config["agent_options"],
-        "continue_until_budget": True,
-    }
-    await _recorded(session, trial, agent_options=options)
+    scored, options = trial.trial_id, trial.evaluation_config["agent_options"]
+    assert "continue_until_budget" not in options
+    if continued:
+        # The landing fixture records no continuation, so write it as a trial does.
+        await _recorded(
+            session, trial, agent_options={**options, "continue_until_budget": True}
+        )
 
     await reconcile_campaigns(session)
 
-    assert (await _cells(session, started["campaign_id"]))[2].state == state
+    tile = (await _cells(session, started["campaign_id"]))[2]
+    assert (tile.state, tile.trial_id) == ("finished", scored)
 
 
 async def test_a_run_that_ended_with_no_score_leaves_the_task_open(

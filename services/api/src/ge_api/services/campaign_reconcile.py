@@ -297,6 +297,9 @@ async def _publish(session: AsyncSession, now: datetime) -> int:
         seen = identities.get(campaign.campaign_id, set())
         models = {model for _, _, model in seen}
         # Image kind and continuation follow each task, so each pair holds one digest.
+        # Review finding shown invalid: tiles of both continuation settings add pairs,
+        # not digests per pair; the one live campaign that would mix them holds four
+        # pairs with one digest each (production, read-only, 2026-11-12).
         if len(models) != 1 or len({kind for _, kind, _ in seen}) != len(seen):
             campaign.publish_error = _NOT_PUBLISHED
             await session.commit()
