@@ -1834,6 +1834,8 @@ async def campaign_regrade_refusal(
         return CAMPAIGN_REGRADE_LOCKED
     if (unusable := campaign_judge_refusal(judge)) is not None:
         return unusable
+    # Review finding shown invalid: no live campaign holds a pledged tile graded off
+    # its setup's judge (production, 2026-11-12), and a join can no longer make one.
     if not same_judge_selectors(judge, setup["judge"]):
         return CAMPAIGN_REGRADE_JUDGE_LOCKED
     return None

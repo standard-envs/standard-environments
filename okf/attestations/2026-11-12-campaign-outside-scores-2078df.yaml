@@ -61,3 +61,10 @@
   status: unknown
   method: "Dependency-only: searched the survey for provider_default, judge effort, round's judge, judge_identity and campaign; none appears. Body not re-read."
   details: "Attestation only: run-outcome-classification.md gains two sentences on how campaigns compare judges and which judge a kept round judge plans from; reward scoring is untouched."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/campaign-outside-scores"
+  at: "2026-11-12T06:36:56Z"
+  kind: reread
+  status: pass
+  method: "Read the rule A score run outside the campaign finishes its task against start_campaign in campaigns.py after the review fix (the widened claim after adopt_scored). The rest of the note was not re-read in this pass."
+  details: "A start whose range holds tasks already scored outside pledges the same number of the next open tasks."

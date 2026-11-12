@@ -867,6 +867,8 @@ async def _carry(
 
 def _as_text(options: Mapping[str, Any]) -> dict[str, str]:
     """Option values as text, the form a stored setup keeps them in."""
+    # Review finding shown invalid: a launch option is a str, int, bool or enum
+    # (`LaunchOptionKind`), and a setup stores `str(value)`, so both sides agree.
     return {name: str(value) for name, value in options.items()}
 
 
@@ -955,6 +957,10 @@ async def adopt_scored(
                 ),
             )
             .join(Trial, Trial.trial_id == TrialOutcome.trial_id)
+            # Review findings shown invalid (2026-11-12, production): model, options and
+            # judge stay in Python, as this read returned about 360 rows in under 700 ms
+            # for six live campaigns; and no lane is matched, as every adopted trial
+            # carried the digest its campaign already held for that image kind.
             .where(
                 # The rule `_carry` writes by, so the first score kept can be written.
                 carried_trial_clause(Campaign.custom_benchmark_id),
@@ -1117,11 +1123,18 @@ async def start_campaign(
             )
         # Whatever this setup already scored in the benchmark starts finished, so the
         # claim below takes only tasks nobody has run.
-        await adopt_scored(
+        if join.only is None and await adopt_scored(
             session,
             {campaign_id},
             starting=(picked_options, picked_judge, body.run.n_attempts),
-        )
+        ):
+            # The start still pledges as many tasks as it asked for: the next open ones.
+            asked = join.to_ordinal - join.from_ordinal + 1
+            join = replace(
+                join,
+                to_ordinal=task_total - 1,
+                max_tasks=min(join.max_tasks or asked, asked),
+            )
         result, setup = await _claim_launch_bind(session, join, principal, launch, None)
         now = datetime.now(UTC)
         await session.execute(

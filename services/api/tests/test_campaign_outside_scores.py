@@ -338,10 +338,33 @@ async def test_a_start_begins_with_the_tasks_its_setup_already_scored(
 
     started = await _start(client, benchmark_id, run)
 
-    assert started["claimed"] == 1
+    assert started["claimed"] == 2
     tiles = await _cells(session, started["campaign_id"])
     assert (tiles[0].state, tiles[0].trial_id) == ("finished", scored)
-    assert tiles[1].state == "claimed"
+    assert [tile.state for tile in tiles[1:4]] == ["claimed", "claimed", "open"]
+
+
+async def test_a_start_whose_range_is_already_scored_pledges_the_next_open_tasks(
+    client, session, users, fake_catalogs
+) -> None:
+    """A start asks for a number of tasks; when its own range is already scored it
+    pledges that many of the next open ones, so the form's first range still starts."""
+    benchmark_id, run, tasks = await _community(client, session, fake_catalogs)
+    source = {"custom_benchmark_id": benchmark_id}
+    for job in await _outside(client, session, source, run, tasks[:2]):
+        await _land(session, job, reward=0.5)
+
+    started = await _start(client, benchmark_id, run)
+
+    assert started["claimed"] == 2
+    tiles = await _cells(session, started["campaign_id"])
+    assert [tile.state for tile in tiles[:5]] == [
+        "finished",
+        "finished",
+        "claimed",
+        "claimed",
+        "open",
+    ]
 
 
 async def test_a_start_on_a_setup_that_scored_every_task_is_refused(

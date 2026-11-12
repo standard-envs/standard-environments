@@ -437,6 +437,9 @@ async def follow_carried(
     for row in rows:
         # A grade in another round (another lane) or by another judge would split the
         # campaign's result, and one outside the tile rule may not rest on a tile.
+        # Review finding shown invalid: a tile carried under another judge before
+        # 2026-11-12 reopens only when it is regraded off the campaign's judge, which
+        # the lock means; a carry commits with its setup, so no row here lacks one.
         counts = (
             row.graded_trial is not None
             and row.graded_eligible
@@ -535,10 +538,10 @@ async def recount_campaigns(
     # Review finding shown invalid: a complete campaign stays complete when a regrade
     # reopens a cell. The approved plan keeps it that way, and publishing only adds the
     # model to a group that reads live trials, so the lost score still shows there.
-    # A filling campaign whose last task finished on a score from outside it completes
-    # here too, with no pledge left to fire.
     done = sa.and_(
-        Campaign.status.in_(LIVE_STATUSES), tally.c.finished >= Campaign.task_total
+        # Filling too: its last task can finish on a score run outside the campaign.
+        Campaign.status.in_(LIVE_STATUSES),
+        tally.c.finished >= Campaign.task_total,
     )
     # A claim counts while its bound job is live: not yet launched, given back or
     # failed, its cell can still reopen before the worker moves it.

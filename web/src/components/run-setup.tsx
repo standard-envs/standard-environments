@@ -950,6 +950,8 @@ export function JudgeControls({
         judge
         <select
           className="input"
+          // Review finding shown invalid: `/judges/models` sends a row for every judge
+          // provider, so a campaign's locked judge always has its option here.
           disabled={judgeLocked || judgeCatalogLoading || Boolean(judgeCatalogError)}
           value={judgeBackend}
           onChange={(event) => onPickJudgeBackend(event.target.value)}
