@@ -186,6 +186,11 @@ def test_a_plugin_without_roles_has_the_one_implicit_role(tmp_path: Path) -> Non
             '[[roles]]\nname = "a"\nserves = "b"\n[[roles]]\nname = "b"\n',
             "it never starts",
         ),
+        (
+            '[[roles]]\nname = "a"\n[[roles]]\nname = "b"\nserves = "a"\n'
+            '[[roles]]\nname = "c"\nserves = "b"\n',
+            "serves a role that never starts",
+        ),
     ],
     ids=[
         "duplicate",
@@ -195,6 +200,7 @@ def test_a_plugin_without_roles_has_the_one_implicit_role(tmp_path: Path) -> Non
         "serves-unknown",
         "serves-itself",
         "first-serves",
+        "serves-a-serving-role",
     ],  # fmt: skip
 )
 def test_a_role_the_loader_cannot_use_is_refused_at_load(

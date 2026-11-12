@@ -4,6 +4,7 @@ Its token never expires, and the executor and fixer push, comment and resolve wi
 from __future__ import annotations
 
 import json
+import re
 from urllib.parse import urlencode
 
 import httpx
@@ -58,7 +59,8 @@ def exchange(http: httpx.Client, client: dict[str, str], code: str) -> str:
     body = response.json()
     if "access_token" not in body:
         raise ValueError(f"GitHub refused the code: {body.get('error', 'no token')}")
-    if "workflow" in str(body.get("scope", "")).split(","):
+    # GitHub lists scopes comma-separated; spaces are split too, so no spelling lets `workflow` through.
+    if "workflow" in re.split(r"[,\s]+", str(body.get("scope", ""))):
         raise ValueError("the token may edit workflows; sign in with `repo` only")
     return str(body["access_token"])
 

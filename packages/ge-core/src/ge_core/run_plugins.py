@@ -448,6 +448,8 @@ class PluginManifest(_Strict):
                 raise ValueError(f"role {role.name!r} serves no other role here")
             if role is self.roles[0] or role.prompt_file is not None:
                 raise ValueError(f"role {role.name!r} serves a role: it never starts")
+            if next(r for r in self.roles if r.name == role.serves).serves is not None:
+                raise ValueError(f"role {role.name!r} serves a role that never starts")
         return self
 
     @model_validator(mode="after")

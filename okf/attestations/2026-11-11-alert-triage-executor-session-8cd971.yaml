@@ -243,3 +243,10 @@
   status: pass
   method: "Re-read the image and gate paragraphs against images/plugin-run/Dockerfile, both targets/*.toml and finish.publish's gate_setup loop; did not re-read the rest of the note."
   details: "Round 8: mise in the plugin image, mise trust in gate setup, failed republish keeps the PR link."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "claude/alert-triage-executor-session"
+  at: "2026-11-12T03:18:37Z"
+  kind: reread
+  status: pass
+  method: "Re-read the serves paragraph against RoleSpec and declared_roles in run_plugins.py; did not re-read the rest of the note."
+  details: "Round 9: a role may not serve a serving role."

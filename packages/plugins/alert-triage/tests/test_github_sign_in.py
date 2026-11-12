@@ -43,6 +43,7 @@ def test_a_refused_code_or_a_workflow_grant_stores_nothing() -> None:
     """GitHub reports a bad code with 200 and an `error`; a workflow grant is refused."""
     with pytest.raises(ValueError, match="bad_verification_code"):
         github.exchange(_http({"error": "bad_verification_code"}), CLIENT, "c")
-    workflow = {"access_token": "gho_x", "scope": "repo,workflow", "token_type": "bearer"}
-    with pytest.raises(ValueError, match="workflows"):
-        github.exchange(_http(workflow), CLIENT, "c")
+    for scope in ("repo,workflow", "repo, workflow", "repo workflow"):
+        workflow = {"access_token": "gho_x", "scope": scope, "token_type": "bearer"}
+        with pytest.raises(ValueError, match="workflows"):
+            github.exchange(_http(workflow), CLIENT, "c")
