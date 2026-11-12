@@ -1,0 +1,56 @@
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/harbor-pin-3ed8058c"
+  at: "2026-11-12T18:43:38Z"
+  kind: reread
+  status: pass
+  method: "Re-read the new 2026-11-12 section (pin 6eec8148 -> 3ed8058c) against git log 6eec8148..3ed8058c in harbor-patches (nine commits: 26687e56 for #95 and the eight of #96), git show 26687e56 (verifier.py, base.py, docker.py, apple_container.py: prepare_path_for_host) and the fork's artifact_handler.py, tar_transfer.py and base.py at 3ed8058c (writable_host_mount_paths, mount_placement, copy_via_tar_nofollow, PathChangedError, the Windows skip). Read GuardedDockerEnvironment, PinnedDockerEnvironment and SourceDockerEnvironment: none overrides prepare_logs_for_host, prepare_path_for_host or the mount lists. Read local_runner.py:756 and worker-loop.md's sentence that the runner sets auto_mounting on every Docker environment it names. Ran packages/ge-core/tests/test_harbor_pin_artifacts.py on 3ed8058c (14 passed) and on 6eec8148 and 26687e56 (the two new cases fail on the first, the #96 case alone on the second). Read the status files of the three gates in scratch/harbor-fork-fix/gates-3ed8058c (nop 0.0, oracle 1.0 each). The bundle-scan figures come from the 2026-11-12 scan output and were not re-run. The two 'open at that pin; closed by #96' edits to the 6eec8148 section were read against harbor-patches#94 and #96. The rest of the note was not re-read."
+  details: "New 2026-11-12 section for the pin move to 3ed8058c (harbor-patches#95 verifier-dir hand-back, #96 mounted-read race), what changes for GE, and the gate scores; the 6eec8148 section's two mentions of #94 as open now say it closed at 3ed8058c."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/harbor-pin-3ed8058c"
+  at: "2026-11-12T18:43:39Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Harbor 0.25 pin section's first two paragraphs and its closing wheel sentence against packages/ge-core/pyproject.toml and uv.lock (pin 3ed8058c), harbor-patches git log 6eec8148..3ed8058c, and git diff --quiet 6eec8148 3ed8058c -- packages/rewardkit (identical, so the vendored RewardKit wheel did not move). The rest of the note was not re-read."
+  details: "Pin line moves to 3ed8058c and lists harbor-patches#95 and #96; the earlier-pins list gains 6eec8148; the wheel sentence says packages/rewardkit is identical at 3ed8058c."
+- note: "okf/runbooks/harbor-update.md"
+  by: "claude/harbor-pin-3ed8058c"
+  at: "2026-11-12T18:43:40Z"
+  kind: reread
+  status: pass
+  method: "Re-read 'Moving this repo's pin' (the paragraph on the Harbor readers and the table under it) against HARBOR_READERS in scripts/run_touched_tests.py (seven files, unchanged) and the two cases test_harbor_pin_artifacts.py gained (the swap and host-fault read, the verifier-dir hand-back). Ran the six ge-core readers (340 passed) and services/api/tests/test_agents_roster.py (84 passed) on 3ed8058c. The 326-test and 84-test timings of 2026-11-11 were not re-measured, and the rest of the note was not re-read."
+  details: "The table row for test_harbor_pin_artifacts.py names the two new things it holds; the timing sentence no longer counts the file's tests."
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "claude/harbor-pin-3ed8058c"
+  at: "2026-11-12T18:43:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because uv.lock changed. Read the lock diff against origin/main: ten lines, all the rev of harbor and harbor-rewardkit moving from fork commit 6eec8148 to 3ed8058c; no third-party package changed version. The notes were not re-read."
+  details: "Harbor fork pin move (2026-11-12) for the mounted-read race and the verifier hand-back: the lock moves the two fork packages only."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "claude/harbor-pin-3ed8058c"
+  at: "2026-11-12T18:43:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because uv.lock changed. Read the lock diff against origin/main: ten lines, all the rev of harbor and harbor-rewardkit moving from fork commit 6eec8148 to 3ed8058c; no third-party package changed version. The notes were not re-read."
+  details: "Harbor fork pin move (2026-11-12) for the mounted-read race and the verifier hand-back: the lock moves the two fork packages only."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "claude/harbor-pin-3ed8058c"
+  at: "2026-11-12T18:43:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because uv.lock changed. Read the lock diff against origin/main: ten lines, all the rev of harbor and harbor-rewardkit moving from fork commit 6eec8148 to 3ed8058c; no third-party package changed version. The notes were not re-read."
+  details: "Harbor fork pin move (2026-11-12) for the mounted-read race and the verifier hand-back: the lock moves the two fork packages only."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/harbor-pin-3ed8058c"
+  at: "2026-11-12T18:43:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because uv.lock changed. Read the lock diff against origin/main: ten lines, all the rev of harbor and harbor-rewardkit moving from fork commit 6eec8148 to 3ed8058c; no third-party package changed version. The notes were not re-read."
+  details: "Harbor fork pin move (2026-11-12) for the mounted-read race and the verifier hand-back: the lock moves the two fork packages only."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "claude/harbor-pin-3ed8058c"
+  at: "2026-11-12T18:43:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because uv.lock changed. Read the lock diff against origin/main: ten lines, all the rev of harbor and harbor-rewardkit moving from fork commit 6eec8148 to 3ed8058c; no third-party package changed version. The notes were not re-read."
+  details: "Harbor fork pin move (2026-11-12) for the mounted-read race and the verifier hand-back: the lock moves the two fork packages only."

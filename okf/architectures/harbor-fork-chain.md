@@ -208,6 +208,61 @@ verifier retains its own network policy. These changes do not change the Harbor
 pin, wheel manifests or installed-commit proof rules.
 
 
+## 2026-11-12 pin move for the mounted-read race and the verifier hand-back
+
+The pin moved from `6eec8148` to `3ed8058c`, the head of `patched/v0.25.0` after
+harbor-patches#95 and harbor-patches#96. Upstream's base did not move, and
+`packages/rewardkit` is identical at both commits.
+
+- #95: Terminal-Bench 4.1's `test.sh` runs `install -d -m 700 -o root -g root /logs/verifier`.
+  With `auto_mounting` on a non-root Linux host the verifier's reward read then raised
+  `PermissionError`, because ownership was only restored at `stop()`. The verifier now calls
+  `BaseEnvironment.prepare_path_for_host("/logs/verifier")` for a mounted verifier dir after the
+  test script and before it reads the reward. The method defaults to `prepare_logs_for_host`, so
+  an environment that overrides only that keeps working; Docker and Apple Container chown just
+  the given path. `GuardedDockerEnvironment` and its two subclasses override neither hook, and
+  inherit `writable_host_mount_paths` (below) too.
+- #96, patch `artifact-mount-toctou` (harbor-patches#94): #93's containment check runs before
+  the access, and with `auto_mounting` the main service is still running while Harbor collects
+  and between the steps of a multi-step trial, so a process the agent left behind could swap a
+  component of the mounted `/logs/artifacts` for a link between the check and a host-side write
+  or read.
+  - Writes: `BaseEnvironment.writable_host_mount_paths()` lists the writable bind-mount sources.
+    Collection writes nothing under one of them, or at a path that holds one. The exception is
+    the mount's own copy of a main-service entry's source, which is recorded from the host with
+    nothing copied (`exclude` is recorded, not applied). Any other entry there, a `destination`
+    under `logs/artifacts` or a sidecar `source` under `/logs/artifacts`, is recorded `failed`.
+  - Reads: the upload to a separate verifier reads such a mounted entry through
+    `copy_via_tar_nofollow`, which opens every component below the artifacts dir with
+    `O_NOFOLLOW`, each relative to the one before it. A component swapped for a link, or removed,
+    raises `PathChangedError` and the entry is skipped with a warning. Any other `OSError` (a
+    full disk, an I/O error, too many open files) fails the trial, which is retried, instead of
+    the verifier grading without its input. An entry collection refused is skipped at the upload
+    too, so what the agent left at its host path never reaches the verifier as the declared
+    source.
+  - A host without the no-follow walk (Windows) sends a separate verifier no mounted entry, at any
+    step. GE's hosts run Linux.
+- `test_the_pin_skips_a_swapped_mounted_entry_and_fails_on_a_host_fault` and
+  `test_the_pin_hands_a_mounted_verifier_dir_back_before_the_reward_is_read` in
+  `packages/ge-core/tests/test_harbor_pin_artifacts.py` run the installed upload and verifier, so a
+  later replay that loses #96 or #95 fails at the pin move. Both fail on `6eec8148`; the first
+  also fails on `26687e56`, the head after #95.
+
+What changes for GE:
+
+- A task whose declared artifacts lie outside `/logs/artifacts` and its convention entry is
+  unchanged. A scan on 2026-11-12 of the first task of each of 330 local bundles (321 declare
+  artifacts, 637 entries) found no entry the refusal would hit. `biabench`, `deep-swe-1-1`,
+  `swe-residual` and `testprism` declare a source under the mount, which is recorded from the host
+  as before.
+- A task whose `destination` falls under `logs/artifacts`, or whose sidecar `source` is under
+  `/logs/artifacts`, still loads, but that entry ends `failed` and reaches no verifier. This holds
+  wherever Harbor runs with `auto_mounting`, which GE's local runner sets on every Docker
+  environment it names.
+- At `3ed8058c` textarena (`guessthenumber-v0`), gitlab-tasks (`add-followed-users-to-new-repo-seed0`)
+  and erpnext-tasks (`create-user-email-first-last-seed0`) each scored nop 0 and oracle 1 on beast,
+  run with `auto_mounting` and nop and oracle as separate jobs.
+
 ## 2026-11-12 pin move for restored rewards and artifact paths
 
 The pin moved from `27daba73` to `6eec8148`, the head of `patched/v0.25.0` after
@@ -244,7 +299,7 @@ harbor-patches#91 and harbor-patches#93. Upstream's base did not move.
   `contained_host_path` now resolves the path first, collection records a refused entry
   `failed`, the verifier upload skips it with a warning, and regrade reports a coverage problem
   or a `RegradeError`. The check runs before the access, so a process left running in the main
-  service can still swap a path component afterwards (harbor-patches#94, open).
+  service can still swap a path component afterwards (harbor-patches#94, open at that pin; closed by #96 at `3ed8058c`).
 - The collection manifest has one name. `ARTIFACT_MANIFEST_FILENAME` lives in
   `harbor.models.task.artifact_paths` and the handler's private `_MANIFEST_FILENAME` is gone.
   `ArtifactHandler._write_manifest` takes the earlier rows as its second argument and stamps
@@ -253,7 +308,7 @@ harbor-patches#91 and harbor-patches#93. Upstream's base did not move.
   and reads it before any copy. With `auto_mounting` the main service sees only the bind mounts
   of `artifacts/logs/artifacts` and `verifier/`, so its code cannot write the manifest or a
   `provenance` key through them. The routes to it that the fork knows of are a link the agent
-  plants (refused by `contained_host_path`) and the swap race of harbor-patches#94 (open).
+  plants (refused by `contained_host_path`) and the swap race of harbor-patches#94 (open at that pin; closed by #96 at `3ed8058c`).
 - `packages/ge-core/tests/test_harbor_pin_artifacts.py` runs the installed Harbor on the four
   rules GE's trust in a collected reward rests on, so a later replay that loses one fails at the
   pin move: a sidecar's restored reward is kept and a main-service overlap is not, a row counts
