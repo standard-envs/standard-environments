@@ -1,0 +1,12 @@
+# The card in Settings, Plugins for Open Code Review. The app never runs it: it keeps
+# the pick and answers a runner's order (`POST /settings/plugins/open-code-review/order`).
+name = "open-code-review"
+title = "Open Code Review"
+version = "0.1.0"
+description = "Alibaba's Open Code Review on every pull request here, beside the code review team. This card keeps the CLI, model and credential its runner asks for."
+external = true
+
+# The CLIs the card offers.
+[[roles]]
+name = "reviewer"
+harnesses = ["codex", "claude-code", "antigravity-cli"]

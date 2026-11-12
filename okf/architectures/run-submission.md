@@ -3485,7 +3485,9 @@ section opens on one tile per plugin (Set up or Needs setup, plus its launch lev
 tile opens that plugin's page at `/settings?section=plugins&plugin=<name>`, and every link that
 knows its plugin (`pluginSettingsHref`) opens that page directly. Non-admins see only plugins on Everyone, with
 no launch switch and no recent runs (`GET /settings/plugins/mine`). A conversational plugin answers to the
-same switch and picks since 2026-11-12 ([Task QA](task-qa.md), Who may chat). Only CLIs whose pinned
+same switch and picks since 2026-11-12 ([Task QA](task-qa.md), Who may chat). An external plugin's
+page (2026-11-12, the two pull-request reviewers) offers Admins only and Off, lists no recent runs and
+says it runs outside the app ([External plugins](run-analysis-plugin.md)). Only CLIs whose pinned
 row carries run instructions (`pinned_clis.toml` `[cli.run]`: Codex, AGY, Claude Code and,
 since 2026-10-27, Grok Build) are offered to a one-shot plugin; Task QA offers only the rows
 with a conversation adapter, so not Grok Build. Each runs on

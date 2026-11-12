@@ -80,6 +80,8 @@ from ge_api.schemas import (
     GatewayCallsSetting,
     PluginConversationFile,
     PluginConversationRead,
+    PluginOrderRead,
+    PluginOrderRequest,
     PluginOwnPickWrite,
     PluginPickWrite,
     PluginRoleRead,
@@ -133,6 +135,8 @@ from ge_api.services.model_catalogs import credential_models_catalog
 from ge_api.services.plugin_runs import (
     PluginPick,
     PluginRunRefused,
+    external_order,
+    launch_levels,
     load,
     own_plugin_picks,
     picks_through_gateway,
@@ -1241,6 +1245,8 @@ def _plugin_read(
         ],
         plugin=found.name,
         conversational=found.manifest.conversational,
+        external=found.manifest.external,
+        launch_levels=list(launch_levels(found)),
         title=found.manifest.title,
         version=found.version,
         description=found.manifest.description,
@@ -1790,3 +1796,63 @@ async def put_plugin_settings(
             roles={role: _plugin_pick(write) for role, write in body.roles.items()},
         )
     return (await _plugin_cards(session, principal, [(load(name), row)]))[0]
+
+
+#: Under uvicorn's INFO logger: the API's own root is at WARNING and would drop the line
+#: that says who took which card's credential to which pull request.
+_order_log = logging.getLogger("uvicorn.error.ge_api.plugin_order")
+
+#: A refused order's status: no such plugin, or a card whose credential is not the
+#: caller's; every other refusal is a state an admin changes in Settings (409).
+_ORDER_STATUS = {
+    "unknown_plugin": status.HTTP_404_NOT_FOUND,
+    "not_yours": status.HTTP_403_FORBIDDEN,
+}
+
+
+@router.post(
+    "/plugins/{name}/order",
+    response_model=PluginOrderRead,
+    summary="Hand an external plugin's saved pick to its runner",
+)
+async def post_plugin_order(
+    principal: Admin,
+    session: DbSession,
+    services: CoreServices,
+    name: str,
+    body: PluginOrderRequest,
+) -> PluginOrderRead:
+    """Admins only, by session or SE key: the card's CLI, model and effort, and its
+    credential as that CLI reads it; refused unless the credential is the caller's."""
+    try:
+        order = await external_order(
+            session,
+            services.secrets,
+            principal,
+            name,
+            gateway_base_url=_gateway_base_url(services),
+        )
+    except PluginRunRefused as exc:
+        raise HTTPException(
+            status_code=_ORDER_STATUS.get(exc.code, status.HTTP_409_CONFLICT),
+            detail={"code": exc.code, "message": str(exc)},
+        ) from exc
+    _order_log.info(
+        "plugin order: %s on %s for %s (%r #%r)",
+        name,
+        order.harness,
+        principal.user_id,
+        body.repository,
+        body.pull_request,
+    )
+    return PluginOrderRead(
+        harness=order.harness,
+        model=order.model,
+        effort=order.effort,
+        credential="api_key"
+        if order.credential is CredentialKind.API_KEY
+        else "sign_in",
+        env=dict(order.env),
+        files=dict(order.files),
+        key_env=order.key_env,
+    )

@@ -1,0 +1,54 @@
+- note: "okf/architectures/task-qa.md"
+  by: "claude/review-plugin-cards"
+  at: "2026-11-12T16:14:08Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because routers/settings.py, services/skill_refinement.py, plugins.tsx and plugin-settings-client.ts changed (external plugin kind: launch_levels and external on the card, the order route, the installed-plugins list skipping a plugin with no skill). Searched for plugin_launch, launch_levels, external plugin, the order route, 'no admin has saved' and editable: the Who may chat sentence (a chat plugin never saved is Admins only) still holds, since plugin_launch only adds external plugins to that default, and no sentence lists the installed plugins' editable files. Not re-read otherwise."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/review-plugin-cards"
+  at: "2026-11-12T16:14:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because routers/settings.py gained POST /settings/plugins/{name}/order, which an admin's SE key may call. Searched for order, settings/plugins and what a key can do: the ADR lists the key-management decisions (session only, expiry, roles, rate) and names no route a key may or may not call; the new route takes no browser session and mints no key, so decision 1 still holds. Not re-read otherwise."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/review-plugin-cards"
+  at: "2026-11-12T16:14:10Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because routers/settings.py changed (plugin card fields and the external order route). Searched for external, settings/plugins and Admins only: no hits in the note's text; the harness registry routes it describes are untouched. Not re-read otherwise."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/review-plugin-cards"
+  at: "2026-11-12T16:14:11Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because docs_seed/settings-plugins.json gained the section 'Plugins that run outside the app' (one heading, one paragraph, six list items) and a source_ref. Searched for settings-plugins and per-guide block lists: the note describes seed mechanics, not any guide's content. Not re-read otherwise."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/review-plugin-cards"
+  at: "2026-11-12T16:14:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because security-threat-model.md gained row TM-36 (an external plugin's order). Searched for TM-36, TM-30 and external plugin: the note's External hits are about skill intake, and it cites no row this change touches. Not re-read otherwise."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/review-plugin-cards"
+  at: "2026-11-12T16:14:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md's Settings, Plugins paragraph gained one sentence (an external plugin's page offers Admins only and Off and lists no recent runs). Searched each note for external plugin, settings/plugins, launch_levels and Admins only: no hits about plugin settings (temporal-orchestration and worker-loop use 'external' for runner handles and orchestration). Not re-read otherwise."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/review-plugin-cards"
+  at: "2026-11-12T16:14:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md's Settings, Plugins paragraph gained one sentence (an external plugin's page offers Admins only and Off and lists no recent runs). Searched each note for external plugin, settings/plugins, launch_levels and Admins only: no hits about plugin settings (temporal-orchestration and worker-loop use 'external' for runner handles and orchestration). Not re-read otherwise."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/review-plugin-cards"
+  at: "2026-11-12T16:14:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md's Settings, Plugins paragraph gained one sentence (an external plugin's page offers Admins only and Off and lists no recent runs). Searched each note for external plugin, settings/plugins, launch_levels and Admins only: no hits about plugin settings (temporal-orchestration and worker-loop use 'external' for runner handles and orchestration). Not re-read otherwise."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/review-plugin-cards"
+  at: "2026-11-12T16:14:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md's Settings, Plugins paragraph gained one sentence (an external plugin's page offers Admins only and Off and lists no recent runs). Searched each note for external plugin, settings/plugins, launch_levels and Admins only: no hits about plugin settings (temporal-orchestration and worker-loop use 'external' for runner handles and orchestration). Not re-read otherwise."

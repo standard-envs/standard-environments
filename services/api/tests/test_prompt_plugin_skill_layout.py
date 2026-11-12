@@ -123,7 +123,12 @@ def test_an_edit_maps_back_and_to_every_mirror() -> None:
 
 @pytest.mark.parametrize(
     "plugin",
-    sorted(p.name for p in load_plugins(PLUGINS) if (p.folder / "se.toml").is_file()),
+    sorted(
+        p.name
+        for p in load_plugins(PLUGINS)
+        # An external plugin ships no skill, so its prompts are plain skills.
+        if p.manifest.skill is not None and (p.folder / "se.toml").is_file()
+    ),
 )
 def test_every_plugin_skill_has_one_layout(plugin: str, tmp_path: Path) -> None:
     """For each plugin declaring prompts, a tree listing and a disk listing agree."""

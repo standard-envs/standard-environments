@@ -300,7 +300,7 @@ async def target_options(
             "paths": [f"{found.skill.name}/{path}" for path in found.skill.editable],
         }
         for found in installed
-        if found.skill.editable
+        if found.manifest.skill is not None and found.skill.editable
     ]
 
 

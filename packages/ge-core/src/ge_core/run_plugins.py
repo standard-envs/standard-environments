@@ -400,8 +400,27 @@ class ResourcesSpec(_Strict):
     memory_mb: int = Field(default=0, ge=0)
 
 
+#: What only a run inside the app reads, so an external plugin's manifest names none.
+_RUN_ONLY = (
+    "conversational",
+    "targets",
+    "agent_timeout_sec",
+    "resources",
+    "skill",
+    "inputs",
+    "report",
+    "findings",
+    "instruction",
+    "trigger",
+    "slack",
+    "sign_ins",
+    "sources",
+    "step",
+)
+
+
 class PluginManifest(_Strict):
-    """One `plugin.toml`; a conversational plugin carries no run contract."""
+    """One `plugin.toml`; a conversational or external plugin has no run contract."""
 
     name: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,62}$")
     title: str = Field(min_length=1)
@@ -409,14 +428,19 @@ class PluginManifest(_Strict):
     description: str = Field(min_length=1)
     conversational: bool = False
     conversation: ConversationSpec = ConversationSpec()
+    #: The app holds this plugin's pick and hands it to a runner outside the app (a
+    #: workflow asks for it); nothing here launches it.
+    external: bool = False
     targets: tuple[TargetKind, ...] = ()
-    agent_timeout_sec: int = Field(gt=0)
+    #: Each role's time limit; an external plugin's runner sets its own, so it has none.
+    agent_timeout_sec: int = Field(default=0, ge=0)
     #: Where a run's job runs: the Cloud Run job, or a whole Batch VM (`gcpbatch`) for a
     #: role that needs Docker, a database or hours (`adapters/batch_plugin_jobs.py`).
     lane: Literal["cloud-run", "gcpbatch"] = "cloud-run"
     #: The Batch VM's need; none runs on the lane's own type and boot disk.
     resources: ResourcesSpec | None = None
-    skill: SkillSpec
+    #: The skill the app installs for a run; an external plugin's runner holds its own.
+    skill: SkillSpec | None = None
     inputs: InputSpec | None = None
     report: ReportSpec | None = None
     findings: FindingsSpec | None = None
@@ -429,6 +453,25 @@ class PluginManifest(_Strict):
     sign_ins: tuple[SignInSpec, ...] = ()
     sources: SourcesSpec | None = None
     step: StepSpec | None = None
+
+    @model_validator(mode="after")
+    def external_contract(self) -> PluginManifest:
+        """A plugin the app runs needs a skill and a time limit; an external one
+        declares its one pick and nothing a run inside the app would read."""
+        if not self.external:
+            if self.skill is None:
+                raise ValueError("a plugin the app runs needs [skill]")
+            if self.agent_timeout_sec <= 0:
+                raise ValueError("agent_timeout_sec must be greater than 0")
+            return self
+        declared = [name for name in _RUN_ONLY if getattr(self, name)]
+        if declared:
+            raise ValueError(
+                f"an external plugin runs outside the app, so it has no {declared[0]}"
+            )
+        if len(self.roles) != 1:
+            raise ValueError("an external plugin has one role: its runner's pick")
+        return self
 
     @model_validator(mode="after")
     def declared_roles(self) -> PluginManifest:
@@ -484,7 +527,7 @@ class PluginManifest(_Strict):
     def run_contract(self) -> PluginManifest:
         """A one-shot plugin needs what a run reads and writes."""
         complete = self.targets and self.inputs and self.report and self.instruction
-        if not self.conversational and not complete:
+        if not (self.conversational or self.external) and not complete:
             raise ValueError(
                 "a one-shot plugin needs targets, inputs, report and instruction"
             )
@@ -538,7 +581,8 @@ class Plugin:
 
     manifest: PluginManifest
     folder: Path
-    skill_entry: Path
+    #: The skill's entry file; None for an external plugin, which ships no skill.
+    skill_file: Path | None
     skill_folders: tuple[Path, ...]
     omit_suffixes: tuple[str, ...]
     template: str
@@ -565,8 +609,17 @@ class Plugin:
 
     @property
     def skill(self) -> SkillSpec:
-        """The skill folder spec."""
+        """The skill folder spec; only a plugin the app runs has one."""
+        if self.manifest.skill is None:
+            raise PluginManifestError(f"{self.name}: no skill")
         return self.manifest.skill
+
+    @property
+    def skill_entry(self) -> Path:
+        """The skill's entry file; only a plugin the app runs has one."""
+        if self.skill_file is None:
+            raise PluginManifestError(f"{self.name}: no skill")
+        return self.skill_file
 
     @property
     def inputs(self) -> InputSpec:
@@ -638,6 +691,8 @@ def _load(folder: Path) -> Plugin:
         raise PluginManifestError(f"{name}: {exc}") from exc
     if manifest.name != name:
         raise PluginManifestError(f"{name}: manifest names {manifest.name!r}")
+    if manifest.skill is None:
+        return Plugin(manifest, folder, None, (), (), "")
     entry = _inside(folder, manifest.skill.entry, name)
     if not entry.is_file():
         raise PluginManifestError(
@@ -817,8 +872,9 @@ def copy_skill(found: Plugin, dest: Path) -> None:
 
 
 def published_skill_files(found: Plugin) -> tuple[str, ...]:
-    """The paths *found*'s skill folder holds once published (`skill_layout`)."""
-    return tuple(_disk_layout(found))
+    """The paths *found*'s skill folder holds once published (`skill_layout`); none
+    for an external plugin, which ships no skill."""
+    return tuple(_disk_layout(found)) if found.manifest.skill is not None else ()
 
 
 async def publish_skill(

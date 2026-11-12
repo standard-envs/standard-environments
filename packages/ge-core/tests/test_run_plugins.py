@@ -17,6 +17,7 @@ from ge_core.run_plugins import (
     load_plugins,
     plugin,
     plugins_root,
+    published_skill_files,
     role_route_id,
 )
 
@@ -482,6 +483,8 @@ def test_every_plugin_skill_has_one_layout(tmp_path: Path) -> None:
     from ge_core.run_plugins import copy_skill, load_plugins, skill_layout
 
     for found in load_plugins(REPO_PLUGINS):
+        if found.manifest.external:
+            continue  # an external plugin ships no skill
         laid = tmp_path / found.name
         copy_skill(found, laid)
         on_disk = {
@@ -534,3 +537,91 @@ def test_resources_on_the_cloud_run_lane_are_refused_at_load(tmp_path: Path) -> 
 
     with pytest.raises(PluginManifestError, match='(?s)sized.*lane = "gcpbatch"'):
         load_plugins(tmp_path)
+
+
+_EXTERNAL_ROLE = '[[roles]]\nname = "reviewer"\nharnesses = ["codex", "claude-code"]\n'
+
+
+def _write_external_plugin(
+    root: Path, name: str, extra: str = "", roles: str = _EXTERNAL_ROLE
+) -> Path:
+    """An external plugin: a manifest with its card text and one role, and no skill."""
+    folder = root / name
+    folder.mkdir(parents=True)
+    (folder / "plugin.toml").write_text(
+        f'name = "{name}"\ntitle = "T"\nversion = "1.0.0"\ndescription = "d"\n'
+        f"external = true\n{extra}{roles}"
+    )
+    return folder
+
+
+def test_an_external_plugin_needs_only_its_card_and_one_role(tmp_path: Path) -> None:
+    """The app only holds its pick, so it loads with no skill, targets or time limit."""
+    _write_external_plugin(tmp_path, "outside")
+
+    found = plugin("outside", tmp_path)
+
+    assert found.manifest.external and found.role_names == ("reviewer",)
+    assert found.manifest.skill is None and found.skill_file is None
+    assert published_skill_files(found) == ()
+    with pytest.raises(PluginManifestError, match="no skill"):
+        _ = found.skill_entry
+
+
+@pytest.mark.parametrize(
+    ("extra", "named"),
+    [
+        ('targets = ["jobs"]\n', "targets"),
+        ("agent_timeout_sec = 60\n", "agent_timeout_sec"),
+        ("conversational = true\n", "conversational"),
+        ('[step]\nbefore = "src:before"\n', "step"),
+        ('[skill]\nname = "go"\nentry = "SKILL.md"\n', "skill"),
+    ],
+)
+def test_an_external_plugin_names_nothing_a_run_reads(
+    tmp_path: Path, extra: str, named: str
+) -> None:
+    """Its run happens outside the app, so what only an in-app run reads is refused."""
+    roles = _EXTERNAL_ROLE if extra.startswith("[") else ""
+    tail = "" if extra.startswith("[") else _EXTERNAL_ROLE
+    _write_external_plugin(tmp_path, "outside", extra=roles + extra, roles=tail)
+
+    with pytest.raises(PluginManifestError, match=f"it has no {named}"):
+        load_plugins(tmp_path)
+
+
+@pytest.mark.parametrize("roles", ["", _EXTERNAL_ROLE + '[[roles]]\nname = "second"\n'])
+def test_an_external_plugin_has_exactly_one_role(tmp_path: Path, roles: str) -> None:
+    """The runner asks for one pick, so the manifest declares one role."""
+    _write_external_plugin(tmp_path, "outside", roles=roles)
+
+    with pytest.raises(PluginManifestError, match="one role"):
+        load_plugins(tmp_path)
+
+
+def test_a_plugin_the_app_runs_still_needs_a_skill_and_a_time_limit(
+    tmp_path: Path,
+) -> None:
+    """Making both optional for an external plugin leaves them required for the rest."""
+    folder = _write_plugin(tmp_path, "inside")
+    manifest = folder / "plugin.toml"
+    text = manifest.read_text()
+
+    manifest.write_text(text.replace("agent_timeout_sec = 60\n", ""))
+    with pytest.raises(PluginManifestError, match="agent_timeout_sec"):
+        load_plugins(tmp_path)
+    manifest.write_text(
+        text.split("[skill]")[0] + "[inputs]" + text.split("[inputs]")[1]
+    )
+    with pytest.raises(PluginManifestError, match=r"needs \[skill\]"):
+        load_plugins(tmp_path)
+
+
+@pytest.mark.parametrize("name", ["code-review", "open-code-review"])
+def test_the_shipped_review_cards_are_external(name: str) -> None:
+    """Both pull-request reviews run on GitHub Actions; the app ships their card."""
+    found = plugin(name, REPO_PLUGINS)
+
+    assert found.manifest.external
+    (role,) = found.manifest.roles
+    assert role.harnesses == ("codex", "claude-code", "antigravity-cli")
