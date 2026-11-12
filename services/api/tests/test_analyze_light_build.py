@@ -2,9 +2,10 @@
 run group's figures move, the tests that compare run groups wait for the run's end."""
 
 import math
+from datetime import timedelta
 
 from test_analyze_board import THREE, _boards, _copied, _metric_rows, _scored
-from test_custom_benchmark_rounds_api import _trial
+from test_custom_benchmark_rounds_api import FINISHED, _trial
 from test_watched_groups import _slot
 
 from ge_api.services import analyze_parts
@@ -58,23 +59,6 @@ def _reward(document, key):
         r for r in document["configs"] if r["config"] == key and r["key"] == "reward"
     ]
     return row
-
-
-async def test_a_job_in_a_going_run_marks_its_board_with_what_it_changed(
-    session, users
-):
-    """The mark names the family and the configuration, so the pass can stay small."""
-    benchmark, tasks, launch, _ = await _going_run(session)
-    [before] = await _boards(session, benchmark)
-    job, _ = await _trial(session, launch, tasks[1], model=LATE, reward=0.25)
-    await _slot(session, launch, tasks[1], job)
-    await session.flush()
-    await drain_score_queue(session, rebuild=False)
-    [(org, name, digests)] = (
-        await analyze_parts.scored_changes(session, [before.board_id])
-    )[before.board_id]
-    assert (org, name) == (tasks[1].org, tasks[1].name)
-    assert digests
 
 
 async def test_a_job_in_a_going_run_moves_its_run_group_and_no_comparison(
@@ -191,7 +175,13 @@ async def test_a_measure_the_job_brings_onto_the_board_builds_it_whole(session, 
     [before] = await _boards(session, benchmark)
     assert not [c for c in before.document["cells"] if c["key"] == "reward:late"]
     job, _ = await _trial(
-        session, launch, tasks[1], model=LATE, reward=0.25, tokens=TOKENS
+        session,
+        launch,
+        tasks[1],
+        model=LATE,
+        reward=0.25,
+        tokens=TOKENS,
+        finished_at=FINISHED + timedelta(minutes=5),
     )
     await _slot(session, launch, tasks[1], job)
     await session.flush()

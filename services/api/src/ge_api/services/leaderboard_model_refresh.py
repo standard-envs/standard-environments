@@ -1,8 +1,8 @@
 """Mark model setups on their owner's rebuild events; store their pages and boards."""
 
 import logging
-from collections.abc import Iterable, Sequence
-from typing import cast
+from collections.abc import Collection, Iterable, Mapping, Sequence
+from typing import Any, cast
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -95,25 +95,48 @@ async def mark_setups(
     await mark_boards(session, await setup_boards(session, kind, ids), why, changes)
 
 
+def setup_families(definition: Mapping[str, Any]) -> set[tuple[str, str]] | None:
+    """The task families a model setup saved; None when it reads its tasks as they are
+    now: it follows its members, or a saved task has no family (an older save)."""
+    if definition.get("follows_members"):
+        return None
+    families = definition.get("task_families", {})
+    held: set[tuple[str, str]] = set()
+    for task_id in definition.get("task_ids", []):
+        family = families.get(str(task_id))
+        if family is None:
+            return None
+        held.add((family[0], family[1]))
+    return held
+
+
 async def mark_model_group_settings(
     session: AsyncSession,
     kind: str,
     owner_id: UUID,
     why: str = DATA,
     changes: Sequence[tuple[str, str, Iterable[str]]] = (),
+    families: Collection[tuple[str, str]] | None = None,
 ) -> bool:
-    """Mark every setup of an owner, personal ones too, for its rebuild (by definition
-    when what they compare changed); True when one was marked."""
+    """Mark an owner's setups, personal ones too, for its rebuild (by definition when
+    what they compare changed); with *families*, only those that saved one of them or
+    read their tasks as they are now. True when one was marked."""
     setup = SETUP_KINDS.get(kind)
     # A board kind with no settings owner column holds no model setups.
     if setup is None:
         return False
     column = setup.settings_column
-    ids = list(
-        await session.scalars(
-            sa.select(LeaderboardModelSettings.id).where(column == owner_id)
+    ids = [
+        setup
+        for setup, definition in await session.execute(
+            sa.select(
+                LeaderboardModelSettings.id, LeaderboardModelSettings.definition
+            ).where(column == owner_id)
         )
-    )
+        if families is None
+        or (held := setup_families(definition)) is None
+        or held & set(families)
+    ]
     if ids:
         await mark_setups(session, kind, ids, why, changes)
     return bool(ids)

@@ -68,6 +68,7 @@ from ge_api.services.analyze_parts import (
     DATA,
     DEFINITION,
     MARK,
+    SCORE,
     SCORED,
     built_boards,
     clear_mark,
@@ -118,6 +119,7 @@ from ge_api.services.leaderboard_model_refresh import (
     mark_setups,
     marked_model_group_owners,
     rebuild_model_group_settings,
+    setup_families,
 )
 from ge_api.services.leaderboard_scoring import (
     BenchmarkRevisionNotFound,
@@ -767,7 +769,9 @@ async def _light_document(
         ),
         chosen["complete"],
     )
-    if rest.get("compared") != {"configs": compared, "tasks": len(shared)}:
+    # The run groups compared, in any order: their rank moves as a run fills in.
+    was = rest.get("compared") or {}
+    if set(was.get("configs", ())) != set(compared) or was.get("tasks") != len(shared):
         return None
     document = {**rest, **head}
     binds = {
@@ -2448,21 +2452,6 @@ async def follow_dataset(
     await _store_followed(sessions, follow)
 
 
-def _setup_families(definition: Mapping[str, Any]) -> set[Family] | None:
-    """The task families a model setup saved; None when it reads its tasks as they are
-    now: it follows its members, or a saved task has no family (an older save)."""
-    if definition.get("follows_members"):
-        return None
-    families = definition.get("task_families", {})
-    held: set[Family] = set()
-    for task_id in definition.get("task_ids", []):
-        family = families.get(str(task_id))
-        if family is None:
-            return None
-        held.add((family[0], family[1]))
-    return held
-
-
 async def _follow_model_setups(
     sessions: async_sessionmaker[AsyncSession],
     kind: str,
@@ -2481,7 +2470,7 @@ async def _follow_model_setups(
                     LeaderboardModelSettings.id, LeaderboardModelSettings.definition
                 ).where(column == owner_id)
             )
-            if (held := _setup_families(definition)) is None or held & follow.families
+            if (held := setup_families(definition)) is None or held & follow.families
         ]
 
     async def refresh(setup: UUID, session: AsyncSession) -> None:
@@ -2739,8 +2728,14 @@ async def mark_family_boards(
     for kind in BOARD_OWNERS:
         for owner_id in await kind.holdings(session, changed, None):
             boards = await kind.affected(session, owner_id, changed)
+            # A score mark reaches only the setups that saved a changed family.
             models = await mark_model_group_settings(
-                session, kind.kind, owner_id, why, changes
+                session,
+                kind.kind,
+                owner_id,
+                why,
+                changes,
+                changed if why == SCORE else None,
             )
             if boards:
                 await mark_boards(session, boards, why, changes)

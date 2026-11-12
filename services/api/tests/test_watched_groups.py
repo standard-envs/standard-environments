@@ -132,14 +132,19 @@ async def _row(session, group: str | UUID) -> WatchedGroup | None:  # noqa: ANN0
     )
 
 
-async def _slot(session, group, task, job) -> None:  # noqa: ANN001
-    """Give *job* its logical slot in the run, as `finalize_run_group` records it."""
-    if await session.get(RunGroupTarget, (group.group_id, 0)) is None:
+async def _slot(session, group, task, job, target=0) -> None:  # noqa: ANN001
+    """Give *job* its logical slot in the run, as `finalize_run_group` records it; a
+    second model of the run sits on its own *target*."""
+    if await session.get(RunGroupTarget, (group.group_id, target)) is None:
         session.add(
             RunGroupTarget(
-                group_id=group.group_id, ordinal=0, harness="codex", model_name="m"
+                group_id=group.group_id,
+                ordinal=target,
+                harness="codex",
+                model_name=f"m{target}" if target else "m",
             )
         )
+    if await session.get(RunGroupSampleOrdinal, (group.group_id, 0)) is None:
         session.add(
             RunGroupSampleOrdinal(
                 group_id=group.group_id, sample_ordinal=0, n_attempts=group.n_attempts
@@ -150,7 +155,7 @@ async def _slot(session, group, task, job) -> None:  # noqa: ANN001
         slot_id=uuid4(),
         group_id=group.group_id,
         task_id=task.task_id,
-        target_ordinal=0,
+        target_ordinal=target,
         sample_ordinal=0,
     )
     session.add(slot)
