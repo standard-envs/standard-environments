@@ -24,8 +24,10 @@ from ge_api.db.tables import (
 )
 from ge_api.services.bundles import ingest_bundle
 from ge_api.services.identity import DatabasePrincipalRepository
+from ge_api.services.jobs import publish_org
 from ge_api.services.live_changes import readable_subjects
 from ge_api.testing import allow_only_lanes, as_user, write_bundle
+from ge_core.gcp_batch.manifest import GRADED_IN_PLACE
 from ge_core.harbor_checks import CHECKS_CONFIG_KEY
 from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.models.review import ReviewState
@@ -102,10 +104,11 @@ async def _finish(session, job_id: UUID, *, passed: bool) -> None:
 
 
 async def test_the_author_presses_once_and_the_run_lands_on_the_allowed_lane(
-    client, session, users, bundle_storage, tmp_path, api_app
+    client, session, users, bundle_storage, tmp_path, api_app, monkeypatch
 ) -> None:
     """The author presses once and the run lands on the allowed lane."""
     allow_only_lanes(api_app, "gcpbatch")
+    _admit_on(monkeypatch, [], {"project_id": "p", "region": "r"})
     task = await _task(session, bundle_storage, tmp_path, users)
     await _claude(session, users["contributor"])
     path = f"/tasks/{task.task_id}/harbor-checks"
@@ -131,6 +134,124 @@ async def test_the_author_presses_once_and_the_run_lands_on_the_allowed_lane(
     assert job.environment == "gcpbatch"
     assert CHECKS_CONFIG_KEY in job.harbor_job_config
     assert (await session.get(ValidityGateRun, job.job_id)).rung is None
+
+
+def _admit_on(
+    monkeypatch,
+    admitted: list[tuple[str, str | None, object]],
+    kwargs: dict[str, object],
+) -> None:
+    """The press's lane admission, recording each lane, gateway and subject."""
+
+    async def admit(selection, *, task, gateway=None, **_kwargs):
+        """Admit *selection* as `resolve_sandbox` would, with fixed kwargs."""
+        admitted.append((selection.provider, gateway, task))
+        return selection.provider, dict(kwargs)
+
+    monkeypatch.setattr(
+        "ge_api.routers.harbor_checks.resolve_sandbox", admit, raising=False
+    )
+
+
+async def test_the_press_freezes_the_lanes_admission_as_a_fresh_run_does(
+    client, session, users, bundle_storage, tmp_path, api_app, monkeypatch
+) -> None:
+    """The job carries the lane's estate and shape, graded in place; before, a Batch
+    press froze neither and the worker refused it for lacking project_id and region."""
+    allow_only_lanes(api_app, "gcpbatch")
+    task = await _task(session, bundle_storage, tmp_path, users)
+    await _claude(session, users["contributor"])
+    admitted: list[tuple[str, str | None, object]] = []
+    _admit_on(
+        monkeypatch,
+        admitted,
+        {"project_id": "p", "region": "r", "machine_type": "e2-standard-4"},
+    )
+
+    response = await client.post(
+        f"/tasks/{task.task_id}/harbor-checks", headers=as_user(users["contributor"])
+    )
+
+    assert response.status_code == 202, response.text
+    job = await session.get(JobSubmission, UUID(response.json()["run"]["job_id"]))
+    assert [(lane, gateway) for lane, gateway, _ in admitted] == [("gcpbatch", None)]
+    assert admitted[0][2].task_id == task.task_id
+    assert job.environment_kwargs == {
+        "project_id": "p",
+        "region": "r",
+        "machine_type": "e2-standard-4",
+        GRADED_IN_PLACE: True,
+    }
+    assert job.wait_reason is None
+
+
+async def test_a_press_on_an_unpublished_image_waits_on_its_publish(
+    client, session, users, bundle_storage, tmp_path, api_app, monkeypatch
+) -> None:
+    """An admin's press on a task whose image is not yet published holds on that
+    publish, as a fresh run does, instead of launching a job the VM cannot pull."""
+    from ge_api.services.sandbox import ImagePublishPending
+
+    allow_only_lanes(api_app, "gcpbatch")
+    task = await _task(session, bundle_storage, tmp_path, users)
+    await _claude(session, users["admin"])
+
+    async def pending(selection, **_kwargs):
+        """The publish this press started is still running."""
+        raise ImagePublishPending(
+            dataset="acme",
+            workflow_id="images-acme",
+            run_id=None,
+            environment_kwargs={"project_id": "p", "region": "r"},
+        )
+
+    monkeypatch.setattr(
+        "ge_api.routers.harbor_checks.resolve_sandbox", pending, raising=False
+    )
+
+    response = await client.post(
+        f"/tasks/{task.task_id}/harbor-checks", headers=as_user(users["admin"])
+    )
+
+    assert response.status_code == 202, response.text
+    job = await session.get(JobSubmission, UUID(response.json()["run"]["job_id"]))
+    assert job.wait_reason == "image_publish"
+    assert job.last_error == "waiting for image publish images-acme"
+    assert job.sandbox_project_id == "p" and job.sandbox_region == "r"
+    # The worker publishes this org's images; before, a gate job named no org and
+    # the hold failed with "image publish wait has no dataset to publish".
+    assert await publish_org(session, job) == task.org
+
+
+async def test_a_lane_that_refuses_the_task_queues_nothing(
+    client, session, users, bundle_storage, tmp_path, api_app, monkeypatch
+) -> None:
+    """The lane's admission refusal is the press's 409; before, the press queued a job
+    the worker failed with no reason on the card."""
+    from ge_api.services.jobs import JobSubmissionRefused
+
+    allow_only_lanes(api_app, "gcpbatch")
+    task = await _task(session, bundle_storage, tmp_path, users)
+    await _claude(session, users["contributor"])
+
+    async def refuse(selection, **_kwargs):
+        """The lane cannot run this task."""
+        raise JobSubmissionRefused("task bundle has no task.toml")
+
+    monkeypatch.setattr(
+        "ge_api.routers.harbor_checks.resolve_sandbox", refuse, raising=False
+    )
+
+    response = await client.post(
+        f"/tasks/{task.task_id}/harbor-checks", headers=as_user(users["contributor"])
+    )
+
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"] == "task bundle has no task.toml"
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(HarborCheckRun))
+        == 0
+    )
 
 
 async def test_a_reader_sees_the_card_but_only_the_author_may_press(
@@ -212,7 +333,7 @@ async def test_the_saved_pick_names_the_checkers_cli_model_and_key(
 
 
 async def test_an_other_providers_key_runs_the_checker_through_the_gateway(
-    client, api_app, session, users, bundle_storage, tmp_path
+    client, api_app, session, users, bundle_storage, tmp_path, monkeypatch
 ) -> None:
     """Another provider's key freezes the job's own BYO route, so the checker holds a
     virtual key and is the gateway entry. Before, only a Claude sign-in could run it."""
@@ -233,12 +354,16 @@ async def test_an_other_providers_key_runs_the_checker_through_the_gateway(
         picked_model="deepseek/deepseek-flash",
     )
     allow_only_lanes(api_app, "docker")
+    admitted: list[tuple[str, str | None, object]] = []
+    _admit_on(monkeypatch, admitted, {})
 
     response = await client.post(
         f"/tasks/{task.task_id}/harbor-checks", headers=as_user(key.user_id)
     )
 
     assert response.status_code == 202, response.text
+    # The lane checks the gateway reaches it, as a gateway run's admission does.
+    assert [(lane, gateway) for lane, gateway, _ in admitted] == [("docker", "litellm")]
     job = await session.get(JobSubmission, UUID(response.json()["run"]["job_id"]))
     route = await session.get(JobGatewayRoute, job.job_id)
     assert route.funding_route == "byo_api_key"
@@ -402,6 +527,34 @@ async def test_a_draft_runs_against_the_revision_its_presser_saw(
     assert str(run.draft_revision_id) == revision and run.task_id is None
     assert card.json()["state"] == "running"
     assert hidden.status_code == 404
+
+
+async def test_a_draft_press_admits_the_revision_its_presser_saw(
+    client, session, users, api_app, monkeypatch
+) -> None:
+    """The lane admits the locked revision's own bundle, as a draft run does; before,
+    no draft press reached the lane's admission at all."""
+    draft = await _create_draft(client, users, name="harbor-checks-admitted")
+    await _claude(session, users["contributor"])
+    allow_only_lanes(api_app, "gcpbatch")
+    admitted: list[tuple[str, str | None, object]] = []
+    _admit_on(monkeypatch, admitted, {"project_id": "p", "region": "r"})
+    revision = draft["current"]["revision_id"]
+
+    response = await client.post(
+        f"/drafts/{draft['draft_id']}/harbor-checks",
+        headers=as_user(users["contributor"]),
+        json={"expected_revision_id": revision},
+    )
+
+    assert response.status_code == 202, response.text
+    [(lane, gateway, stored)] = admitted
+    assert (lane, gateway) == ("gcpbatch", None)
+    assert str(stored.draft_revision_id) == revision and stored.task_id is None
+    assert stored.digest == draft["current"]["harbor_digest"]
+    job = await session.get(JobSubmission, UUID(response.json()["run"]["job_id"]))
+    assert job.sandbox_project_id == "p" and job.sandbox_region == "r"
+    assert await publish_org(session, job) == stored.org
 
 
 def _migration():

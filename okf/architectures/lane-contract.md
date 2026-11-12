@@ -87,7 +87,9 @@ If a runtime handoff shares that wake, the phase still observes the new group un
 Existing receipt and process-identity authority is unchanged; adopted processes
 and other provider lanes have separate completion paths.
 
-A Harbor checks job (2026-11-11) needs nothing more from a lane. Its config carries a
+A Harbor checks job (2026-11-11) needs nothing more from a lane than a run does: the press admits it
+on the lane through the same `resolve_sandbox` a fresh run uses (2026-11-12), so a Batch job carries
+its project, region and image mappings. Its config carries a
 `ge_harbor_checks` key that the supervisor removes before Harbor reads it; after Harbor exits,
 the supervisor runs the analyze, check and lint steps on the same machine with the agent's
 credential from the channel on stdin and the pick's agent kwargs, plus the channel's own kwargs

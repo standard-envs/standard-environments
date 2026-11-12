@@ -1,0 +1,36 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/harbor-checks-docs"
+  at: "2026-11-12T11:46:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because services/api/src/ge_api/docs_seed/workbench.json changed (new Harbor checks heading and per-step check tables). Searched the note for workbench, Harbor checks and per-guide block lists: it describes seed mechanics (paths, media, Update from repo), not any guide's content. Not re-read otherwise."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/harbor-checks-docs"
+  at: "2026-11-12T11:46:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because CLAUDE.md gained an In-app docs rule. Searched both notes for in-app guide, docs_seed and the new rule: neither restates CLAUDE.md's rule list or the docs rule, and no agent or review step changed. Not re-read otherwise."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/harbor-checks-docs"
+  at: "2026-11-12T11:46:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because CLAUDE.md gained an In-app docs rule. Searched both notes for in-app guide, docs_seed and the new rule: neither restates CLAUDE.md's rule list or the docs rule, and no agent or review step changed. Not re-read otherwise."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/harbor-checks-docs"
+  at: "2026-11-12T11:46:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because lane-contract.md's Harbor checks paragraph now says the press admits through resolve_sandbox. Searched the note for Harbor checks, sandbox admission and lane kwargs: none appear; metering is unchanged. Not re-read otherwise."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/harbor-checks-docs"
+  at: "2026-11-12T11:46:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because services/api/src/ge_api/services/jobs.py moved the docker source_build_images config into source_build_environment(), with identical output, used by submit_task_job and Harbor checks. Searched both notes for source_build_images, sandbox_columns and the job config environment: run-submission's sandbox_columns sentence still holds; skill2env-authoring names neither. Not re-read otherwise."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/harbor-checks-docs"
+  at: "2026-11-12T11:46:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because services/api/src/ge_api/services/jobs.py moved the docker source_build_images config into source_build_environment(), with identical output, used by submit_task_job and Harbor checks. Searched both notes for source_build_images, sandbox_columns and the job config environment: run-submission's sandbox_columns sentence still holds; skill2env-authoring names neither. Not re-read otherwise."

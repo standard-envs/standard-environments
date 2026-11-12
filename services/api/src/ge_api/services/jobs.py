@@ -68,6 +68,7 @@ from ge_api.db.tables import (
     TaskDraft,
     Trial,
     UserCredential,
+    ValidityGateRun,
 )
 from ge_api.db.tables.gateway_routes import DEFAULT_EFFORT_MAX
 from ge_api.schemas import JudgeSelectorsRead
@@ -354,10 +355,22 @@ def _agent_entries(
 
 
 async def publish_org(session: AsyncSession, job: JobSubmission) -> str | None:
-    """The org whose images a held job waits on: its task's, or its draft's."""
+    """The org whose images a held job waits on: its task's, or its draft's; a gate
+    job (Harbor checks) names its task version or draft revision on its gate run."""
     if job.task_id is not None:
         return await session.scalar(
             sa.select(Task.org).where(Task.task_id == job.task_id)
+        )
+    gate = await session.get(ValidityGateRun, job.job_id)
+    if gate is not None and gate.task_id is not None:
+        return await session.scalar(
+            sa.select(Task.org).where(Task.task_id == gate.task_id)
+        )
+    if gate is not None and gate.draft_revision_id is not None:
+        return await session.scalar(
+            sa.select(TaskDraft.org)
+            .join(DraftRevision, DraftRevision.draft_id == TaskDraft.draft_id)
+            .where(DraftRevision.revision_id == gate.draft_revision_id)
         )
     return await session.scalar(
         sa.select(TaskDraft.org)
@@ -3638,6 +3651,17 @@ def task_job_config(
     return config
 
 
+def source_build_environment(
+    environment: str, environment_kwargs: dict[str, Any] | None
+) -> dict[str, Any] | None:
+    """The config `environment` that carries a docker job's source-built images, which
+    `JobSubmission.environment_kwargs` reads back; None on every other lane."""
+    source_images = (environment_kwargs or {}).get("source_build_images")
+    if environment == "docker" and source_images is not None:
+        return {"type": "docker", "kwargs": {"source_build_images": source_images}}
+    return None
+
+
 def sandbox_columns(environment_kwargs: dict[str, Any] | None) -> dict[str, Any]:
     """The `job_submissions.sandbox_*` columns for one admitted sandbox shape, which
     `JobSubmission.environment_kwargs` turns back into the lane's kwargs."""
@@ -4290,12 +4314,10 @@ async def submit_task_job(
         ),
         skill_overlay=skill_overlay,
     )
-    source_images = (environment_kwargs or {}).get("source_build_images")
-    if environment == "docker" and source_images is not None:
-        config["environment"] = {
-            "type": "docker",
-            "kwargs": {"source_build_images": source_images},
-        }
+    if (
+        source := source_build_environment(environment, environment_kwargs)
+    ) is not None:
+        config["environment"] = source
     if active is not None:
         incompatible = _incompatible_active_fields(
             active,

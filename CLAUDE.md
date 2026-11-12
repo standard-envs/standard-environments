@@ -21,6 +21,10 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
 1. Anything a person clicks looks like a button with visible button styling, never a text link or styled text; navigation keeps its `<a>` element (new tab, copy link) under that styling.
 2. Actions, status and notices each get their own color, so none of them blends into the text around it.
 
+## In-app docs
+
+1. Every user-facing feature or enhancement adds or updates its section in the in-app guides (`services/api/src/ge_api/docs_seed/`) in the same PR, saying what it does and how to use it, and listing every check, rule or option it applies.
+
 ## Tests
 
 1. Before pushing, run only tests and checks for changed files and directly affected behavior; touching one API, worker or web file does not authorize its entire owning suite or the whole gate.
