@@ -91,7 +91,9 @@ A Harbor checks job (2026-11-11) needs nothing more from a lane. Its config carr
 `ge_harbor_checks` key that the supervisor removes before Harbor reads it; after Harbor exits,
 the supervisor runs the analyze, check and lint steps on the same machine with the agent's
 credential from the channel on stdin, then writes the exit code. The run reads as running until
-then, so the shipped tree holds `harbor-checks.json`. A tail that cannot start is logged and the
+then, so the shipped tree holds `harbor-checks.json`. The steps run in a session of their own,
+and under a durable runtime record (the docker lane's) the supervisor first hands that record to
+them, so the worker sees their spend as live and a cancel during analyze or check reaches them. A tail that cannot start is logged and the
 exit code is still written, so the run ends and its analyze, check and lint lines read as not run. Any lane whose runner starts the common
 supervisor gets this, gcpbatch's VM and the docker lane's worker host alike.
 

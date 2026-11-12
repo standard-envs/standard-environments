@@ -2701,7 +2701,7 @@ deletion remove the rows; the files stay the source.
 
 A Harbor checks run (2026-11-11) writes `harbor-checks.json` beside the job-level `result.json`, so
 it is part of the job's tree on every lane: shipped in the phase tree on gcpbatch, kept in the job's
-output folder on the docker lane. The worker reads it once, scrubbed, into `harbor_check_runs.report`.
+output folder on the docker lane. The worker reads it once into `harbor_check_runs.report`, scrubbed with the job's own scrubber (its credentials' exact values, then token shapes).
 `harbor analyze` also writes an `analysis.json` into each nop and oracle trial folder. The analyze and
 check steps' own Harbor jobs run under `harbor-checks/` in the job's work folder, outside the output
 folder, and are not kept.

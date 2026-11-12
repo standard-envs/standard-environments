@@ -42,8 +42,10 @@ from ge_core.credential_channel import (
 )
 from ge_core.harbor_checks import CHECKS_CONFIG_KEY, CHECKS_JOBS_DIR, REPORT_FILE
 from ge_core.harbor_runtime import (
+    abandon_launch_intent,
     claim_launch_intent,
     write_child_exit_proof,
+    write_launch_intent,
     write_recovery_handle,
 )
 from ge_core.ports.runner import RunHandle, RunStatus
@@ -115,11 +117,14 @@ def _inject_channels(
 
 
 def _launch_checks_tail(
-    config: dict[str, Any], checks: Any, agent_env: RoleCredentialChannel, log: Path
+    config: dict[str, Any],
+    checks: Any,
+    agent_env: RoleCredentialChannel,
+    log: Path,
+    runtime: tuple[Path, str] | None,
 ) -> subprocess.Popen[bytes] | None:
-    """Start analyze, check and lint on Harbor's finished job, in this process group.
-
-    Cancellation signals this group, so the tail stops with the job it belongs to."""
+    """Start analyze, check and lint on Harbor's finished job in a session of its own,
+    named by the runtime record when there is one, so the worker sees and cancels it."""
     from ge_core.pinned_clis import UPDATE_OFF
 
     tasks = config.get("tasks") or []
@@ -134,30 +139,54 @@ def _launch_checks_tail(
         return None
     trials = Path(str(config["jobs_dir"])) / str(config["job_name"])
     env = {**agent_env.env, **UPDATE_OFF.get(checks["agent"], {})}
+    command = [
+        sys.executable,
+        "-m",
+        "ge_core.harbor_checks",
+        "--task",
+        str(Path(str(tasks[0]["path"])).resolve()),
+        "--trials",
+        str(trials.resolve()),
+        "--jobs-dir",
+        str(Path(CHECKS_JOBS_DIR).resolve()),
+        "--report",
+        str((trials / REPORT_FILE).resolve()),
+        "--agent",
+        checks["agent"],
+        "--model",
+        checks["model"],
+    ]
+    if runtime is not None:
+        # Harbor's record now names an exited group; the tail spends, so it takes over.
+        state, run_id = runtime
+        write_launch_intent(state, run_id)
+        command = [
+            sys.executable,
+            "-m",
+            "ge_core.harbor_runtime",
+            "--runtime-state",
+            str(state),
+            "--run-id",
+            run_id,
+            "--harbor-bin",
+            sys.executable,
+            "--",
+            *command[1:],
+        ]
     with log.open("ab") as stream:
-        tail = subprocess.Popen(
-            [
-                sys.executable,
-                "-m",
-                "ge_core.harbor_checks",
-                "--task",
-                str(Path(str(tasks[0]["path"])).resolve()),
-                "--trials",
-                str(trials.resolve()),
-                "--jobs-dir",
-                str(Path(CHECKS_JOBS_DIR).resolve()),
-                "--report",
-                str((trials / REPORT_FILE).resolve()),
-                "--agent",
-                checks["agent"],
-                "--model",
-                checks["model"],
-            ],
-            stdin=subprocess.PIPE,
-            stdout=stream,
-            stderr=subprocess.STDOUT,
-            umask=_harbor_umask(),
-        )
+        try:
+            tail = subprocess.Popen(
+                command,
+                stdin=subprocess.PIPE,
+                stdout=stream,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+                umask=_harbor_umask(),
+            )
+        except OSError:
+            if runtime is not None:
+                abandon_launch_intent(*runtime)
+            raise
     assert tail.stdin is not None
     try:
         with tail.stdin:
@@ -311,8 +340,7 @@ def main() -> int:
         if process is not None:
             _signal_process_group(process, signum)
         if tail is not None:
-            with contextlib.suppress(ProcessLookupError):
-                tail.send_signal(signum)
+            _signal_process_group(tail, signum)
 
     for forwarded in _FORWARDED_SIGNALS:
         signal.signal(forwarded, forward_signal)
@@ -467,7 +495,13 @@ def main() -> int:
         and launch_failure_type is None
     ):
         try:
-            tail = _launch_checks_tail(config, checks, agent_env, args.log)
+            tail = _launch_checks_tail(
+                config,
+                checks,
+                agent_env,
+                args.log,
+                None if args.ephemeral else (args.runtime_state, args.runtime_id),
+            )
         except OSError as exc:
             tail = None
             with args.log.open("ab") as log:
@@ -481,6 +515,7 @@ def main() -> int:
             tail.wait()
             if received_signal is not None:
                 # Cancelled during the tail: Harbor's exit no longer describes the job.
+                _terminate_process_group(tail)
                 code = 128 + received_signal
 
     if launch_failure_type is not None:

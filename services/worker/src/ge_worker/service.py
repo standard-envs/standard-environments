@@ -3651,7 +3651,8 @@ class JobService:
         *,
         status: RunStatus,
     ) -> None:
-        """Retain direct analysis cancellations before acknowledging terminal work."""
+        """Retain direct analysis and Harbor checks cancellations before acknowledging
+        terminal work."""
         # Paths that fail a job without this ack: `close_terminal_attempts` closes them.
         await close_job_attempts(
             session,
@@ -3666,6 +3667,10 @@ class JobService:
                 job.job_id,
                 run_status=status,
                 run_error=job.last_error,
+            )
+        if job.kind == GATE_KIND and status is RunStatus.CANCELLED:
+            await record_harbor_checks(
+                session, job.job_id, run_status=status, output_dir=None
             )
         await store.ack(session, job, status=status)
         await self._release_gateway_route(job)
@@ -4283,6 +4288,7 @@ class JobService:
                     job.job_id,
                     run_status=current.status,
                     output_dir=output_dir,
+                    scrub=scrub,
                 )
             except Exception as exc:  # noqa: BLE001 -- retry terminal bookkeeping
                 if not is_schema_programming_error(exc):

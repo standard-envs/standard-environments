@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -15,6 +16,7 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
+    DraftQualityCheckRun,
     DraftRevision,
     DraftRevisionGateResult,
     HarborCheckRun,
@@ -60,7 +62,7 @@ from ge_core.models.task import GateRung
 from ge_core.ports.identity import Principal
 from ge_core.ports.meter import CostMeter, enforce_ceiling
 from ge_core.ports.runner import RunStatus
-from ge_core.scrubber import scrub
+from ge_core.scrubber import scrub as shape_scrub
 from ge_core.task_tree import ManifestPath
 
 HarborChecksState = Literal["none", "running", "failed_lines", "passed"]
@@ -112,6 +114,30 @@ async def _latest(
     return None if row is None else (row[0], row[1], row[2])
 
 
+async def _ladder_active(
+    session: AsyncSession, task_id: UUID | None, draft_revision_id: UUID | None
+) -> bool:
+    """Whether a ladder rung or its check job is still going for the subject; it writes
+    the same gate projection, as `enqueue_gate_run` refuses the other way round."""
+    rungs = sa.select(ValidityGateRun.job_id).where(
+        _subject_filter(task_id, draft_revision_id), ValidityGateRun.rung.is_not(None)
+    )
+    checks = sa.select(DraftQualityCheckRun.job_id).where(
+        DraftQualityCheckRun.task_id.is_not_distinct_from(task_id),
+        DraftQualityCheckRun.revision_id.is_not_distinct_from(draft_revision_id),
+    )
+    return (
+        await session.scalar(
+            sa.select(JobSubmission.job_id)
+            .where(
+                JobSubmission.job_id.in_(rungs.union(checks)),
+                JobSubmission.status.in_(_ACTIVE),
+            )
+            .limit(1)
+        )
+    ) is not None
+
+
 async def enqueue_harbor_checks(
     session: AsyncSession,
     subject: _GateSubject,
@@ -133,6 +159,11 @@ async def enqueue_harbor_checks(
             return GateEnqueueResult(job=job, created=False)
         if run.passed:
             raise HarborChecksRefused("every line already passed for this version")
+    if await _ladder_active(session, subject.task_id, subject.draft_revision_id):
+        raise HarborChecksRefused(
+            "a nop → oracle gate run is going for this version; "
+            "run Harbor checks when it ends"
+        )
     if not subject.archive_digest:
         raise HarborChecksRefused("this version has no stored bundle to check")
 
@@ -306,8 +337,11 @@ async def harbor_checks_card(
     )
 
 
-def _read_report(output_dir: str | ManifestPath) -> dict[str, Any] | None:
-    """The tail's report beside the job's `result.json`; None when it wrote none."""
+def _read_report(
+    output_dir: str | ManifestPath, scrub: Callable[[str], str]
+) -> dict[str, Any] | None:
+    """The tail's report beside the job's `result.json`, scrubbed of the job's own
+    secrets; None when it wrote none."""
     # Decoding cannot fail (review finding): only the tail writes this file, as ASCII
     # JSON (`json.dumps` escapes the rest) staged and renamed into place, never partial.
     root = output_dir if isinstance(output_dir, ManifestPath) else Path(output_dir)
@@ -327,6 +361,7 @@ async def record_harbor_checks(
     *,
     run_status: RunStatus,
     output_dir: str | ManifestPath | None,
+    scrub: Callable[[str], str] = shape_scrub,
 ) -> HarborCheckRun | None:
     """Keep the finished run's card and write its check line where submission reads
     it; runs after `record_gate_result` wrote nop and oracle."""
@@ -337,7 +372,7 @@ async def record_harbor_checks(
     if gate_run is None:
         raise GateRunRefused(f"Harbor checks run {job_id} has no gate run")
     report = (
-        await asyncio.to_thread(_read_report, output_dir)
+        await asyncio.to_thread(_read_report, output_dir, scrub)
         if output_dir is not None and run_status is not RunStatus.CANCELLED
         else None
     )

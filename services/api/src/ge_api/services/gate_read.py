@@ -69,9 +69,10 @@ def _harbor_checks_rungs(
         )
         for rung in (GateRung.NOP, GateRung.ORACLE)
     ]
+    # A cancelled run writes no check verdict, so the projection's is an earlier run's.
     check: GateRungStatus = (
         _active_status(job)
-        if checks.recorded_at is None
+        if checks.recorded_at is None or job.status is RunStatus.CANCELLED
         else "pass"
         if gate.quality_check_passed
         else "fail"

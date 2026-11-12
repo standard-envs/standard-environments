@@ -88,12 +88,12 @@ function serve(reads: readonly unknown[], pressed?: unknown) {
   return fetch;
 }
 
-function renderChecks(canWrite = true) {
+function renderChecks() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
   installFakeEventSource();
   render(
     <LiveQueryProvider client={client}>
-      <HarborChecks devUserId="dev-contributor" subject={{ kind: "task", id: TASK_ID }} canWrite={canWrite} />
+      <HarborChecks devUserId="dev-contributor" subject={{ kind: "task", id: TASK_ID }} />
     </LiveQueryProvider>,
   );
   return client;
@@ -123,6 +123,27 @@ describe("HarborChecks", () => {
     const button = screen.getByRole("button", { name: "Harbor checks" });
     expect(button).toBeDisabled();
     expect(button).toHaveAttribute("title", "Only the author or an admin may run Harbor checks");
+  });
+
+  it("lets whoever the server allows press, with no task write rights of their own", async () => {
+    // Before: the button also needed `canWrite`, so a lab user on a benchmark reference was refused.
+    serve([card("failed_lines", true, LINT_FAILED, "2026-11-11T10:20:00Z")]);
+    renderChecks();
+
+    await waitFor(() => expect(screen.getByRole("button", { name: "Harbor checks" })).toBeEnabled());
+  });
+
+  it("takes focus into the card and gives it back to its opener on close", async () => {
+    // Before: focus stayed on the obscured Report card button behind the modal.
+    serve([card("failed_lines", true, LINT_FAILED, "2026-11-11T10:20:00Z")]);
+    renderChecks();
+
+    const opener = await screen.findByRole("button", { name: /Report card/ });
+    await userEvent.click(opener);
+    const dialog = screen.getByRole("dialog", { name: "Harbor checks report card" });
+    expect(dialog).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    expect(opener).toHaveFocus();
   });
 
   it("opens numbered lines with what each step read, and closes on Escape", async () => {

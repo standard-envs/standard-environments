@@ -130,6 +130,8 @@ export function useHarborChecks(devUserId: string, subject: HarborChecksSubject)
   useLiveSubjects([liveSubject.harborChecks(subject.id)], queryKey);
   const card = useQuery({ queryKey, queryFn: ({ signal }) => fetchHarborChecks(subject, signal) });
   // The first read only notes what was there; a run recorded after it refreshes the page.
+  // Review finding shown invalid: one subject runs one job at a time, each for minutes,
+  // so two recordings never share this microsecond `recorded_at`.
   const recordedAt = card.data ? card.data.run?.recordedAt ?? null : undefined;
   const seen = useRef<string | null | undefined>(undefined);
   const views = JSON.stringify(viewKeys(devUserId, subject));

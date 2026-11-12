@@ -162,7 +162,6 @@ export function DraftWorkbench({
         <HarborChecks
           devUserId={identity.userId}
           subject={{ kind: "draft", id: draft.draftId, revisionId: draft.revisionId }}
-          canWrite={capabilities.canWrite}
         />
         <div className="flex-1" />
         {draft.parentTaskId && draft.forkedFromDigest ? (

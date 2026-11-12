@@ -361,7 +361,6 @@ export function Workbench({
         <HarborChecks
           devUserId={identity.userId}
           subject={{ kind: "task", id: task.id }}
-          canWrite={capabilities.canWrite}
         />
         <div className="flex-1" />
         {/* Run configuration lives in the Set-up-a-run panel (principal,

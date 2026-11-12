@@ -31,10 +31,8 @@ vi.mock("@/data/hooks", () => ({
 }));
 
 vi.mock("@/components/harbor-checks", () => ({
-  HarborChecks: ({ subject, canWrite }: { subject: HarborChecksSubject; canWrite: boolean }) => (
-    <p data-testid="harbor-checks">
-      {JSON.stringify(subject)} {String(canWrite)}
-    </p>
+  HarborChecks: ({ subject }: { subject: HarborChecksSubject }) => (
+    <p data-testid="harbor-checks">{JSON.stringify(subject)}</p>
   ),
 }));
 
@@ -67,7 +65,7 @@ describe("ForkComparisonSurface", () => {
     render(<ForkComparisonSurface draftId="draft-1" />);
 
     expect(screen.getByTestId("harbor-checks")).toHaveTextContent(
-      '{"kind":"draft","id":"draft-1","revisionId":"revision-1"} true',
+      '{"kind":"draft","id":"draft-1","revisionId":"revision-1"}',
     );
     expect(screen.getByRole("button", { name: "Exercise wired gate" })).toBeInTheDocument();
   });

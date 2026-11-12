@@ -33,7 +33,6 @@ export function ForkComparisonSurface({ draftId }: { draftId: string }) {
           <HarborChecks
             devUserId={identity.userId}
             subject={{ kind: "draft", id: draftId, revisionId }}
-            canWrite={capabilities.canWrite}
           />
         </div>
       ) : null}

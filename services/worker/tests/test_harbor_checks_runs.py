@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -33,7 +34,11 @@ from ge_api.services.authoring import (
 )
 from ge_api.services.bundles import ingest_bundle
 from ge_api.services.credentials import CredentialUnusable
-from ge_api.services.gate import GATE_KIND, _GateSubject
+from ge_api.services.gate import (
+    GATE_KIND,
+    _GateSubject,
+    enqueue_gate_run_idempotent,
+)
 from ge_api.services.gate_read import read_task_validity_gate
 from ge_api.services.harbor_checks import (
     HarborChecksRefused,
@@ -41,6 +46,7 @@ from ge_api.services.harbor_checks import (
     harbor_checks_card,
     locked_draft_subject,
 )
+from ge_api.services.jobs import request_job_cancellation
 from ge_api.services.submission_eligibility import resolve_frozen_gate_evidence
 from ge_api.testing import write_bundle
 from ge_core.harbor_checks import CHECKS_CONFIG_KEY, REPORT_FILE
@@ -394,6 +400,97 @@ async def test_a_cancelled_rerun_leaves_the_last_check_verdict_standing(
     )
     assert gate.quality_check_passed is True
     assert gate.outcome is GateOutcome.PASSING
+
+
+async def test_a_run_cancelled_before_launch_writes_its_card_row(
+    session, checked_task, bundle_storage, worker_settings, tmp_path
+) -> None:
+    """Open pages follow `harbor_check_runs`, so a cancel before launch must write the
+    row too; before, it acked the job and left the card's row running."""
+    runner = ChecksRunner(tmp_path / "out", checked_task.digest)
+    service = make_service(session, runner, worker_settings, storage=bundle_storage)
+    job = await _press(session, checked_task, service)
+    await request_job_cancellation(session, job)
+    for _ in range(3):
+        await drive(service)
+        if await store.pending_count(session, kinds=[GATE_KIND]) == 0:
+            break
+
+    run = await session.get(HarborCheckRun, job.job_id)
+    await session.refresh(run)
+    assert (await session.get(JobSubmission, job.job_id)).status is RunStatus.CANCELLED
+    assert run.recorded_at is not None and run.passed is False
+
+
+async def test_a_cancelled_reruns_check_rung_reads_void_not_the_last_verdict(
+    session, checked_task, bundle_storage, worker_settings, tmp_path
+) -> None:
+    """A cancelled run answered no check, as its nop and oracle read void; before, its
+    check rung showed the earlier run's pass under the cancelled job's id."""
+    runner = ChecksRunner(
+        tmp_path / "out", checked_task.digest, report=_report(findings=2)
+    )
+    first = await _run(session, checked_task, runner, worker_settings, bundle_storage)
+    # Presses commit apart in production; one test transaction gives both one `now()`.
+    for table in (ValidityGateRun, HarborCheckRun):
+        stamp = table.requested_at if table is ValidityGateRun else table.created_at
+        await session.execute(
+            sa.update(table)
+            .where(table.job_id == first.job_id)
+            .values({stamp: stamp - sa.text("interval '1 minute'")})
+        )
+    runner.status_value = RunStatus.CANCELLED
+    second = await _run(session, checked_task, runner, worker_settings, bundle_storage)
+    job_id, task_id = second.job_id, checked_task.task_id
+    session.expire_all()
+
+    read = await read_task_validity_gate(session, task_id)
+
+    assert read is not None and read.rungs is not None
+    assert {(r.rung, r.status, r.job_id) for r in read.rungs} == {
+        (rung, "void", job_id) for rung in ("nop", "oracle", "check")
+    }
+
+
+async def test_a_press_while_a_ladder_run_is_going_is_refused(
+    session, checked_task, bundle_storage, worker_settings, tmp_path
+) -> None:
+    """Both runs write one gate projection, so the ladder's own one-run rule holds
+    both ways; before, the press queued beside the live nop rung."""
+    service = make_service(
+        session,
+        ChecksRunner(tmp_path / "out", checked_task.digest),
+        worker_settings,
+        storage=bundle_storage,
+    )
+    await enqueue_gate_run_idempotent(
+        session,
+        checked_task,
+        meter=service._services.meter,
+        submitted_by=CONTRIBUTOR.user_id,
+    )
+
+    with pytest.raises(HarborChecksRefused, match="nop"):
+        await _press(session, checked_task, service)
+
+
+async def test_the_report_is_scrubbed_of_the_jobs_own_opaque_credential(
+    session, checked_task, bundle_storage, worker_settings, tmp_path, monkeypatch
+) -> None:
+    """A checked task can make the checker echo the presser's credential, and its author
+    reads the card; before, only shape scrubbing ran, so an opaque value was kept."""
+    opaque = "q7Rv2LmX9pTz4WcN8bKd3HsY6fJa1GeU"
+    monkeypatch.setattr(sys.modules[__name__], "CHECKS_SECRET", opaque)
+    report = _report()
+    report["steps"]["check"]["checks"]["verifiable"]["explanation"] = f"saw {opaque}"
+    runner = ChecksRunner(tmp_path / "out", checked_task.digest, report=report)
+
+    job = await _run(session, checked_task, runner, worker_settings, bundle_storage)
+
+    run = await session.get(HarborCheckRun, job.job_id)
+    await session.refresh(run)
+    assert run.recorded_at is not None
+    assert opaque not in json.dumps(run.report)
 
 
 async def test_a_rerun_whose_check_fails_seals_nothing_on_the_last_runs_pass(

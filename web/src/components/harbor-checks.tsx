@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -12,42 +12,32 @@ import {
   type HarborChecksLine,
   type HarborChecksSubject,
 } from "@/data/harbor-checks";
+import { trapTab, useRestoreFocus } from "@/lib/modal-focus";
 import { displayModelName } from "@/lib/self-hosted";
 
 type Run = NonNullable<HarborChecksCard["run"]>;
 type Criterion = { readonly name: string; readonly outcome: string; readonly explanation: string | null };
 
 /** The Harbor checks button and its report card, for a task version or a draft revision. */
-export function HarborChecks({
-  devUserId,
-  subject,
-  canWrite,
-}: {
-  devUserId: string;
-  subject: HarborChecksSubject;
-  canWrite: boolean;
-}) {
+export function HarborChecks({ devUserId, subject }: { devUserId: string; subject: HarborChecksSubject }) {
   const { card, run } = useHarborChecks(devUserId, subject);
   const [open, setOpen] = useState(false);
   const data = card.data;
   const running = data?.state === "running" || run.isPending;
   const failed = data?.run?.lines.filter((line) => line.passed === false).length ?? 0;
-  const title = !data
-    ? "Loading Harbor checks"
-    : data.state === "passed"
-      ? "Every line passed for this version"
-      : running
-        ? "Harbor checks are running"
-        : !data.canRun || !canWrite
-          ? "Only the author or an admin may run Harbor checks"
-          : `Runs no-op, oracle, analyze, check and lint in order (about $${data.estimatedUsd.toFixed(2)})`;
+  let title: string;
+  if (!data) title = "Loading Harbor checks";
+  else if (data.state === "passed") title = "Every line passed for this version";
+  else if (running) title = "Harbor checks are running";
+  else if (!data.canRun) title = "Only the author or an admin may run Harbor checks";
+  else title = `Runs no-op, oracle, analyze, check and lint in order (about $${data.estimatedUsd.toFixed(2)})`;
 
   return (
     <div className="relative flex items-center gap-1.5" data-harbor-checks={data?.state ?? "loading"}>
       <Button
         variant="primary"
         size="sm"
-        disabled={!data || !data.canRun || !canWrite || running}
+        disabled={!data || !data.canRun || running}
         title={title}
         onClick={() => run.mutate()}
       >
@@ -78,6 +68,12 @@ export function HarborChecks({
 
 /** The numbered lines, each with its result and what it read, as a fixed overlay. */
 function ReportCard({ run, onClose }: { run: Run; onClose: () => void }) {
+  const cardRef = useRef<HTMLElement>(null);
+  // Declared before the focus effect, so it records the opener, not the card.
+  useRestoreFocus();
+  useEffect(() => {
+    cardRef.current?.focus();
+  }, []);
   useEffect(() => {
     const close = (event: KeyboardEvent) => event.key === "Escape" && onClose();
     window.addEventListener("keydown", close);
@@ -86,11 +82,14 @@ function ReportCard({ run, onClose }: { run: Run; onClose: () => void }) {
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/40 p-6" onClick={onClose}>
       <section
+        ref={cardRef}
         role="dialog"
         aria-modal="true"
         aria-label="Harbor checks report card"
-        className="max-h-[80vh] w-[min(680px,calc(100vw-32px))] overflow-auto rounded border border-border bg-panel p-3 text-[12px] text-text shadow-xl"
+        tabIndex={-1}
+        className="max-h-[80vh] w-[min(680px,calc(100vw-32px))] overflow-auto rounded border border-border bg-panel p-3 text-[12px] text-text shadow-xl outline-none"
         onClick={(event) => event.stopPropagation()}
+        onKeyDown={(event) => trapTab(event, cardRef.current)}
       >
         <header className="mb-2 flex items-center justify-between gap-3">
           <strong>Harbor checks report card</strong>

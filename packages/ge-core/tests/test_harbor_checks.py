@@ -8,6 +8,7 @@ import subprocess
 import sys
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 import pytest
 import yaml
@@ -22,6 +23,7 @@ from ge_core.harbor_checks import (
     all_passed,
     line_items,
 )
+from ge_core.ports.runner import RuntimeState
 
 FIXTURE_TASK = (
     Path(__file__).resolve().parents[3]
@@ -228,10 +230,37 @@ def test_a_failing_step_never_stops_the_steps_after_it(
     assert steps["lint"]["status"] == "ran"
 
 
+def _durable_args(tmp_path: Path) -> list[str]:
+    """The local runner's durable arguments, with the launch nonce published first."""
+    from ge_core.harbor_runtime import write_launch_intent
+
+    run_id = str(uuid4())
+    write_launch_intent(tmp_path / "runtime.json", run_id)
+    (tmp_path / "plugin-state").mkdir()
+    return [
+        "--runtime-state",
+        str(tmp_path / "runtime.json"),
+        "--runtime-id",
+        run_id,
+        "--job-id",
+        str(uuid4()),
+        "--recovery-handle",
+        str(tmp_path / "recovery.json"),
+        "--output-dir",
+        str(tmp_path / "out"),
+        "--plugin",
+        "fake:Plugin",
+        "--plugin-state",
+        str(tmp_path / "plugin-state"),
+    ]
+
+
 def _run_supervisor(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tail: Any
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tail: Any, *, durable: bool = False
 ) -> tuple[int, Path]:
-    """Run the supervisor on a fake Harbor; *tail* stands in for the tail's Popen."""
+    """Run the supervisor on a fake Harbor; *tail* stands in for the tail's Popen.
+
+    *durable* runs it as the local runner does, under a runtime record."""
     from ge_core.harbor_process import main
 
     monkeypatch.chdir(tmp_path)
@@ -285,7 +314,7 @@ pathlib.Path("jobs/j1").mkdir(parents=True)
             str(channel),
             "--runtime-config",
             str(tmp_path / ".runtime-job.yaml"),
-            "--ephemeral",
+            *(_durable_args(tmp_path) if durable else ["--ephemeral"]),
             "--log",
             str(tmp_path / "harbor.log"),
             "--exit-code",
@@ -323,6 +352,28 @@ def test_supervisor_hides_the_checks_key_from_harbor_then_runs_the_tail(
     assert "tok" not in " ".join(command)
     sent = json.loads(Path(stdin_file).read_text())
     assert sent["CLAUDE_CODE_OAUTH_TOKEN"] == "tok"
+
+
+def test_the_running_tail_is_the_runtime_record_the_worker_reads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The worker cancels only spend this record proves live; before, it still named
+    Harbor's exited group, so a cancel during analyze or check was deferred."""
+    seen = tmp_path / "seen"
+    probe = (
+        "import pathlib; from ge_core.harbor_runtime import runtime_state; "
+        f"pathlib.Path({str(seen)!r}).write_text("
+        f"runtime_state(pathlib.Path({str(tmp_path / 'runtime.json')!r})).value)"
+    )
+
+    def tail(command: list[str], real_popen: Any, **kwargs: Any) -> Any:
+        target = command.index("ge_core.harbor_checks") - 1
+        return real_popen([*command[:target], "-c", probe], **kwargs)
+
+    code, _ = _run_supervisor(tmp_path, monkeypatch, tail, durable=True)
+
+    assert code == 0
+    assert seen.read_text() == RuntimeState.ACTIVE.value
 
 
 def _tail_that_cannot_fork(command: list[str], real_popen: Any, **kwargs: Any) -> Any:
