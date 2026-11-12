@@ -240,15 +240,15 @@ def _recording_target() -> tuple[AsyncMock, dict[str, object]]:
     return target, uploads
 
 
-@pytest.mark.parametrize("fault", [False, True], ids=["swap", "host-fault"])
+@pytest.mark.parametrize("case", ["leaf", "parent", "fault"])
 async def test_the_pin_skips_a_swapped_mounted_entry_and_fails_on_a_host_fault(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
-    fault: bool,
+    case: str,
 ) -> None:
-    """A swapped link skips a mounted entry and a full disk fails the upload, and the
-    walk must have opened the entry, so an unrelated skip cannot pass; else fail."""
+    """A link swapped for the entry or its parent skips it, and a full disk fails the
+    upload; the walk must have opened the swapped name, so an unrelated skip fails."""
     from harbor.environments import tar_transfer
     from harbor.models.trial.paths import EnvironmentPaths
     from harbor.trial.artifact_handler import ArtifactHandler
@@ -258,27 +258,37 @@ async def test_the_pin_skips_a_swapped_mounted_entry_and_fails_on_a_host_fault(
     assert tar_transfer.SUPPORTS_NOFOLLOW_WALK
     artifacts_dir = tmp_path / "artifacts"
     mount = artifacts_dir / "logs" / "artifacts"
-    mount.mkdir(parents=True)
-    (mount / "report.json").write_text("agent bytes")
-    secret = tmp_path / "secret.json"
-    secret.write_text("host secret")
+    entry = "sub/report.json" if case == "parent" else "report.json"
+    (mount / entry).parent.mkdir(parents=True)
+    (mount / entry).write_text("agent bytes")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "report.json").write_text("host secret")
+    # The name swapped for a link, and what it points at. The mount itself is declared
+    # last so the entry's own walk meets the swap first.
+    swapped, link_to = (
+        (mount / "sub", outside)
+        if case == "parent"
+        else (mount / "report.json", outside / "report.json")
+    )
     real_open = tar_transfer._open_at
     opened: list[str] = []
 
     def open_at(dir_fd: int, name: str, flags: int) -> int:
-        """Record each open, then swap the entry for a link or fail it with ENOSPC."""
+        """Record each open, then swap the name for a link or fail it with ENOSPC."""
         opened.append(name)
-        if name == "report.json" and fault:
+        if name == swapped.name and case == "fault":
             raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
-        if name == "report.json" and not (mount / name).is_symlink():
-            (mount / name).unlink()
-            (mount / name).symlink_to(secret)
+        if name == swapped.name and not swapped.is_symlink():
+            swapped.rename(swapped.with_name("moved"))
+            swapped.symlink_to(link_to)
         return real_open(dir_fd, name, flags)
 
     monkeypatch.setattr(tar_transfer, "_open_at", open_at)
     target, uploads = _recording_target()
     handler = ArtifactHandler(
-        artifacts=["/logs/artifacts/report.json"], logger=logging.getLogger(__name__)
+        artifacts=[f"/logs/artifacts/{entry}", "/logs/artifacts"],
+        logger=logging.getLogger(__name__),
     )
     upload = handler.upload_artifacts(
         target,
@@ -289,14 +299,14 @@ async def test_the_pin_skips_a_swapped_mounted_entry_and_fails_on_a_host_fault(
     )
 
     with caplog.at_level(logging.WARNING):
-        if fault:
+        if case == "fault":
             with pytest.raises(OSError) as raised:
                 await upload
             assert raised.value.errno == errno.ENOSPC
         else:
             await upload
             assert "changed while it was being read" in caplog.text
-    assert "report.json" in opened
+    assert swapped.name in opened
     assert "host secret" not in str(uploads)
 
 
@@ -365,7 +375,8 @@ async def test_the_pin_refuses_an_entry_written_inside_the_agents_mount(
         target_artifacts_dir=EnvironmentPaths().artifacts_dir,
         source_env=environment,
     )
-    assert declared not in uploads
+    # Uploads are keyed by the entry's source path; only the mount's own copy may go.
+    assert [key for key in uploads if key != "/logs/artifacts"] == []
 
 
 async def test_the_pin_hands_a_mounted_verifier_dir_back_before_the_reward_is_read(

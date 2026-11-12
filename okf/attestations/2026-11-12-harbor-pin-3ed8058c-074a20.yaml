@@ -96,3 +96,10 @@
   status: pass
   method: "Re-read the tests bullet of the 2026-11-12 pin-move section against packages/ge-core/tests/test_harbor_pin_artifacts.py (20 cases): the swap and host-fault case, the placement-refusal case (destination and sidecar source under the mount), the hand-back case, and the two cases that run writable_host_mount_paths and prepare_path_for_host on a real SourceDockerEnvironment with _is_rootless_docker and service_exec stubbed. Ran the file on 3ed8058c (20 passed) and on 6eec8148 (the eight cases the bullet names fail), and under mutations of mount_placement and of the two hooks. The chown inside a container was not run. The rest of the note was not re-read."
   details: "The tests bullet names every case the pin now holds for #95 and #96 and says what is stubbed."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/harbor-pin-3ed8058c"
+  at: "2026-11-12T21:52:20Z"
+  kind: reread
+  status: pass
+  method: "Re-read the tests bullet of the 2026-11-12 section against packages/ge-core/tests/test_harbor_pin_artifacts.py (21 cases): the swap test now has a leaf, a parent and a host-fault case, with the mount declared after the entry so the entry's own walk meets the swap; the placement-refusal case now asserts no upload other than the mount's own copy. Ran the file on 3ed8058c (21 passed) and on 6eec8148 (the cases the bullet names fail), and under mutations that open the entry's parents, or its leaf, without O_NOFOLLOW, and that let the upload send a refused entry. The rest of the note was not re-read."
+  details: "The tests bullet says the swap case covers a swapped parent as well as the entry."
