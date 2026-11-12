@@ -301,7 +301,6 @@ async def enqueue_harbor_checks(
     route, channel, gateway_model = None, None, None
     through_gateway = picks_through_gateway(agent, credential)
     try:
-        environment_kwargs, hold = await admit("litellm" if through_gateway else None)
         if through_gateway:
             if gateway_lifecycle is None or registry is None or catalogs is None:
                 raise HarborChecksRefused("the model gateway is unavailable")
@@ -337,6 +336,8 @@ async def enqueue_harbor_checks(
                 raise CredentialUnusable(f"your {agent} credential is not usable")
             bindings[CredentialRole.AGENT] = checker.credential_id
         kwargs = await _checker_kwargs(catalogs, agent, pick, gateway_model)
+        # Refuse a pick before the lane's admission can start an image publish.
+        environment_kwargs, hold = await admit("litellm" if through_gateway else None)
     except JobSubmissionRefused as exc:
         raise HarborChecksRefused(str(exc)) from exc
     if judge_credential_id is not None:

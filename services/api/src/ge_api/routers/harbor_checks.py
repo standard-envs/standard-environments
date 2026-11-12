@@ -54,7 +54,7 @@ from ge_api.services.harbor_checks import (
     own_checker_pick,
     save_checker_pick,
 )
-from ge_api.services.jobs import DraftRunSubject
+from ge_api.services.jobs import DraftRunSubject, image_publish_hold
 from ge_api.services.plugin_runs import (
     PluginPick,
     PluginRunRefused,
@@ -166,6 +166,10 @@ async def _enqueue(
     async def admit(gateway: str | None) -> tuple[dict[str, Any], dict[str, Any]]:
         """Admit the subject on *lane* as a fresh run is (estate, machine shape, image
         mappings), held on the image publish an unpublished image starts."""
+        # Review finding shown invalid: `lane` is never `gke`. No deployment sets it
+        # (the main VM allows only gcpbatch, local runs docker) and it is no execution
+        # lane (`lane_providers`), so a fresh run cannot pick it either; this selection
+        # validates as a fresh run's request body does.
         try:
             _, kwargs = await resolve_sandbox(
                 SandboxSelection(provider=lane),
@@ -178,10 +182,7 @@ async def _enqueue(
                 gateway=gateway,
             )
         except ImagePublishPending as exc:
-            return exc.environment_kwargs, {
-                "wait_reason": "image_publish",
-                "last_error": f"waiting for image publish {exc.workflow_id}",
-            }
+            return exc.environment_kwargs, image_publish_hold(exc.workflow_id)
         return kwargs, {}
 
     try:

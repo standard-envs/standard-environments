@@ -387,7 +387,7 @@ async def test_an_other_providers_key_runs_the_checker_through_the_gateway(
 
 
 async def test_a_gateway_pick_takes_launch_options_only_where_its_route_does(
-    client, api_app, session, users, bundle_storage, tmp_path
+    client, api_app, session, users, bundle_storage, tmp_path, monkeypatch
 ) -> None:
     """Options on a gateway pick are admitted against the key's provider, as a run's
     are, so a DeepSeek route refuses them; before, the channel prefix was asked."""
@@ -405,6 +405,8 @@ async def test_a_gateway_pick_takes_launch_options_only_where_its_route_does(
         agent_options={"max_turns": 5},
     )
     allow_only_lanes(api_app, "docker")
+    admitted: list[tuple[str, str | None, object]] = []
+    _admit_on(monkeypatch, admitted, {})
 
     response = await client.post(
         f"/tasks/{task.task_id}/harbor-checks", headers=as_user(key.user_id)
@@ -412,6 +414,8 @@ async def test_a_gateway_pick_takes_launch_options_only_where_its_route_does(
 
     assert response.status_code == 409, response.text
     assert "does not accept launch options" in response.json()["detail"]
+    # A refused pick never reaches the lane, whose admission may start an image publish.
+    assert admitted == []
     count = await session.scalar(sa.select(sa.func.count()).select_from(HarborCheckRun))
     assert count == 0
 

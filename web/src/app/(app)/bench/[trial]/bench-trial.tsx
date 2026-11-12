@@ -71,7 +71,7 @@ export function BenchTrial({ trialId }: { trialId: string }) {
 
   return (
     <div className="grid h-full grid-cols-1 grid-rows-[auto_1fr] min-h-0 min-w-0 overflow-clip">
-      <header className="workspace-header flex h-[45px] shrink-0 items-center gap-2.5 overflow-x-auto px-3.5">
+      <header className="workspace-header flex min-h-[45px] shrink-0 flex-wrap items-center gap-x-2.5 gap-y-1.5 px-3.5 py-1.5">
         <Link href="/bench" className="shrink-0 text-[13px] text-muted hover:text-text">
           bench
         </Link>

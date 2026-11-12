@@ -34,3 +34,15 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named because services/api/src/ge_api/services/jobs.py moved the docker source_build_images config into source_build_environment(), with identical output, used by submit_task_job and Harbor checks. Searched both notes for source_build_images, sandbox_columns and the job config environment: run-submission's sandbox_columns sentence still holds; skill2env-authoring names neither. Not re-read otherwise."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/harbor-checks-docs"
+  at: "2026-11-12T12:17:40Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because routers/trials.py's regrade admission now builds its image-publish hold with jobs.image_publish_hold, the same two columns as before. Searched both notes for admit_version, image_publish, waiting for image publish and regrade: neither describes the regrade's hold columns, and no ask table or live subject changed. Not re-read otherwise."
+- note: "okf/architectures/live-events.md"
+  by: "claude/harbor-checks-docs"
+  at: "2026-11-12T12:17:40Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because routers/trials.py's regrade admission now builds its image-publish hold with jobs.image_publish_hold, the same two columns as before. Searched both notes for admit_version, image_publish, waiting for image publish and regrade: neither describes the regrade's hold columns, and no ask table or live subject changed. Not re-read otherwise."

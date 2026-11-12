@@ -357,29 +357,37 @@ def _agent_entries(
 async def publish_org(session: AsyncSession, job: JobSubmission) -> str | None:
     """The org whose images a held job waits on: its task's, or its draft's; a gate
     job (Harbor checks) names its task version or draft revision on its gate run."""
-    if job.task_id is not None:
-        return await session.scalar(
-            sa.select(Task.org).where(Task.task_id == job.task_id)
-        )
-    gate = await session.get(ValidityGateRun, job.job_id)
-    if gate is not None and gate.task_id is not None:
-        return await session.scalar(
-            sa.select(Task.org).where(Task.task_id == gate.task_id)
-        )
-    if gate is not None and gate.draft_revision_id is not None:
-        return await session.scalar(
-            sa.select(TaskDraft.org)
-            .join(DraftRevision, DraftRevision.draft_id == TaskDraft.draft_id)
-            .where(DraftRevision.revision_id == gate.draft_revision_id)
-        )
-    return await session.scalar(
-        sa.select(TaskDraft.org)
-        .join(DraftRevision, DraftRevision.draft_id == TaskDraft.draft_id)
-        .join(
-            DraftRevisionRun, DraftRevisionRun.revision_id == DraftRevision.revision_id
-        )
-        .where(DraftRevisionRun.job_id == job.job_id)
+    task_id = job.task_id
+    draft_org = sa.select(TaskDraft.org).join(
+        DraftRevision, DraftRevision.draft_id == TaskDraft.draft_id
     )
+    if task_id is None:
+        org = await session.scalar(
+            draft_org.join(
+                DraftRevisionRun,
+                DraftRevisionRun.revision_id == DraftRevision.revision_id,
+            ).where(DraftRevisionRun.job_id == job.job_id)
+        )
+        gate = None if org else await session.get(ValidityGateRun, job.job_id)
+        if gate is None:
+            return org
+        if gate.draft_revision_id is not None:
+            return await session.scalar(
+                draft_org.where(DraftRevision.revision_id == gate.draft_revision_id)
+            )
+        task_id = gate.task_id
+    return await session.scalar(sa.select(Task.org).where(Task.task_id == task_id))
+
+
+def image_publish_hold(workflow_id: str | None) -> dict[str, Any]:
+    """The columns that hold a job on the image publish *workflow_id*; the worker
+    starts or joins it and maps the task's images before launch."""
+    return {
+        "wait_reason": "image_publish",
+        "last_error": (
+            f"waiting for image publish {workflow_id}" if workflow_id else None
+        ),
+    }
 
 
 async def replacement_images(
@@ -439,12 +447,7 @@ async def publish_hold(session: AsyncSession, source: JobSubmission) -> dict[str
     from ge_api.services.temporal_control import images_workflow_id
 
     org = await publish_org(session, source)
-    return {
-        "wait_reason": "image_publish",
-        "last_error": (
-            f"waiting for image publish {images_workflow_id(org)}" if org else None
-        ),
-    }
+    return image_publish_hold(images_workflow_id(org) if org else None)
 
 
 def replacement_hold(
