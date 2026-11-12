@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import json
+import os
 import shutil
 import sys
 from collections.abc import Awaitable, Callable
@@ -2857,3 +2858,29 @@ def test_the_sandbox_is_docker_only_when_the_batch_lane_names_an_image(
     assert sandbox_launcher() == SANDBOX
     monkeypatch.setenv(SANDBOX_IMAGE_ENV, "img@sha256:" + "d" * 64)
     assert sandbox_launcher() == DockerSandbox("img@sha256:" + "d" * 64)
+
+
+async def test_stopping_a_docker_role_kills_its_container_not_only_the_client(
+    tmp_path, monkeypatch
+):
+    """SIGKILL to `docker run` leaves its container running under dockerd, so a stopped
+    role also `docker kill`s its named container (PR 1773 review)."""
+    from ge_core.plugin_exec import DockerSandbox, _stop, sandboxed
+
+    calls = tmp_path / "docker-calls"
+    fake = tmp_path / "bin" / "docker"
+    fake.parent.mkdir()
+    fake.write_text(
+        f'#!/bin/sh\necho "$@" >> {calls}\n[ "$1" = run ] && exec sleep 60\n'
+    )
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{fake.parent}:{os.environ['PATH']}")
+    launch = sandboxed(
+        ["claude", "-p", "x"], home=tmp_path, env={}, launcher=DockerSandbox("img")
+    )
+    name = launch[launch.index("--name") + 1]
+    process = await asyncio.create_subprocess_exec(*launch)
+    await asyncio.sleep(0.2)
+    await _stop(process, launch)
+    assert process.returncode is not None
+    assert f"kill {name}" in calls.read_text().splitlines()

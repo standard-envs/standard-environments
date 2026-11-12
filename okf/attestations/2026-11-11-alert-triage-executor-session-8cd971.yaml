@@ -159,3 +159,10 @@
   status: pass
   method: "Re-read the Batch-lane plugin paragraphs against plugin_run_jobs, BatchPluginJobs.machine_type, ResourcesSpec and shape.sized_for; did not re-read the rest of either note."
   details: "A Batch plugin starts on the trial lane's machine type and boot disk; [resources] sizes it up; the plugin-only VM row is gone."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "claude/alert-triage-executor-session"
+  at: "2026-11-12T00:13:42Z"
+  kind: reread
+  status: pass
+  method: "Re-read the gcpbatch lane sentence against plugin_exec._docker and _stop after review round 2; did not re-read the rest of the note."
+  details: "Docker roles are named and a timeout or cancel docker-kills the container."

@@ -39,6 +39,8 @@ ARG GH_SHA256=4c806978ffce1cec70853302a56d70ac6da4f19bae7adca4e1a8ab00633dd91d
 COPY --from=node /opt/node /usr/local
 # The verifier image's uv pin: the gate runs its suites through `uv run`.
 COPY --from=ghcr.io/astral-sh/uv:0.13.5@sha256:32a7bb39b496babbd997b0a39a4d66c126bdaf5661b302bf6f06abda8deca6ff /uv /usr/local/bin/uv
+# Reviewed 2026-11-11 (PR 1773): apt installs stay unpinned, as in every image here; the base
+# is pinned by digest, and Dependencies rule 1's `==` is for the Python and npm lockfiles.
 RUN set -eux; \
     apt-get update; \
     apt-get install --no-install-recommends -y make postgresql postgresql-contrib; \

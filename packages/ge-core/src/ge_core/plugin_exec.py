@@ -17,6 +17,7 @@ import stat
 import sys
 import tempfile
 import time
+import uuid
 from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field, replace
@@ -1102,10 +1103,11 @@ async def final_check(
     if found.report.prepare_check:
         preparation = [part.format(**fields) for part in found.report.prepare_check]
         with (logs / "prepare.txt").open("wb") as output:
+            launch = sandboxed(
+                preparation, home=home, env=env, launcher=launcher, egress=False
+            )
             process = await asyncio.create_subprocess_exec(
-                *sandboxed(
-                    preparation, home=home, env=env, launcher=launcher, egress=False
-                ),
+                *launch,
                 stdout=output,
                 stderr=asyncio.subprocess.STDOUT,
             )
@@ -1114,12 +1116,10 @@ async def final_check(
                     process.wait(), max(0, deadline - asyncio.get_running_loop().time())
                 )
             except asyncio.CancelledError:
-                process.kill()
-                await process.wait()
+                await _stop(process, launch)
                 raise
             except TimeoutError:
-                process.kill()
-                await process.wait()
+                await _stop(process, launch)
                 return "the plugin's trusted preparation did not finish"
         if code != 0:
             return "the plugin's trusted preparation refused the report"
@@ -1129,8 +1129,9 @@ async def final_check(
         env = {**env, found.report.input_integrity.environment_variable: input_digest}
     said = logs / "check.txt"
     with said.open("wb") as output:
+        launch = sandboxed(argv, home=home, env=env, launcher=launcher, egress=False)
         process = await asyncio.create_subprocess_exec(
-            *sandboxed(argv, home=home, env=env, launcher=launcher, egress=False),
+            *launch,
             stdout=output,
             stderr=asyncio.subprocess.STDOUT,
         )
@@ -1139,12 +1140,10 @@ async def final_check(
                 process.wait(), max(0, deadline - asyncio.get_running_loop().time())
             )
         except asyncio.CancelledError:
-            process.kill()
-            await process.wait()
+            await _stop(process, launch)
             raise
         except TimeoutError:
-            process.kill()
-            await process.wait()
+            await _stop(process, launch)
             return "the plugin's final check did not finish"
     if code == 0:
         return None
@@ -1193,6 +1192,8 @@ def _docker(
         "run",
         "--rm",
         "--init",
+        "--name",
+        f"ge-role-{uuid.uuid4().hex[:12]}",
         "--network",
         "bridge" if egress else "none",
         "--mount",
@@ -1205,6 +1206,20 @@ def _docker(
     for key, value in env.items():
         flags += ["--env", f"{key}={value}"]
     return [*flags, image, *argv[1:]]
+
+
+async def _stop(process: asyncio.subprocess.Process, launch: list[str]) -> None:
+    """Kill *process* and wait for it; a `docker run` client's container is killed too,
+    since dockerd keeps it running when only the client dies."""
+    process.kill()
+    await process.wait()
+    if launch[:2] == ["docker", "run"] and "--name" in launch:
+        name = launch[launch.index("--name") + 1]
+        killer = await asyncio.create_subprocess_exec(
+            "docker", "kill", name, stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.DEVNULL,
+        )  # fmt: skip
+        await killer.wait()
 
 
 def _converter(
@@ -1642,8 +1657,7 @@ async def _run_role(
             # Review (PR 827), edge case: an agent outliving this kill writes only
             # what it could before; rotated_signin judges the file, no report is
             # read on this path, and the container exits once the result is out.
-            process.kill()
-            await process.wait()
+            await _stop(process, launch)
             exit_code, timed_out = -1, True
     listing = listing_row(route.cli)
     rotated = (
