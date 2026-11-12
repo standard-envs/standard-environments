@@ -15,6 +15,7 @@ from ge_api.db.tables import (
     CampaignTask,
     CanonicalDatasetTask,
     CustomBenchmark,
+    CustomBenchmarkTask,
     DraftRevisionRun,
     JobSubmission,
     RunGroup,
@@ -227,6 +228,23 @@ def signed_in_trial_clause() -> sa.ColumnElement[bool]:
     return _trial_on(
         sa.or_(public_task_clause(), returned_fork(), public_member(Task.task_id))
     )
+
+
+def carried_trial_clause(benchmark_id: Any) -> sa.ColumnElement[bool]:
+    """A Trial a campaign tile may rest on: one every signed-in user may read, or an
+    earlier version of a task the campaign's Community benchmark still holds."""
+    # The Community leaderboard keeps counting a shared group's run of the version it
+    # launched after a fix replaces that version, so the tile keeps its score too.
+    newer = aliased(Task, name="held_version")
+    superseded = sa.exists().where(
+        CustomBenchmarkTask.benchmark_id == benchmark_id,
+        newer.task_id == CustomBenchmarkTask.task_id,
+        newer.digest == CustomBenchmarkTask.task_digest,
+        newer.org == Task.org,
+        newer.name == Task.name,
+        newer.version > Task.version,
+    )
+    return sa.or_(signed_in_trial_clause(), _trial_on(superseded))
 
 
 def _trial_on(task_clause: sa.ColumnElement[bool]) -> sa.ColumnElement[bool]:
