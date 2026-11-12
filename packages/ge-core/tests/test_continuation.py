@@ -10,7 +10,6 @@ from ge_core.adapters.local_runner import LocalHarborRunner, UnsafeModelRoute
 from ge_core.gcp_batch.shape import DeclaredTask
 from ge_core.harbor.continuation import (
     CONTINUATION_SUPPORT,
-    LONG_HORIZON_AGENT_TIMEOUT_SEC,
     TaskContinuation,
     admit_continuation_kwargs,
     continuation_kwargs,
@@ -35,17 +34,16 @@ def _toml(
     return raw
 
 
-def test_long_horizon_tasks_default_on_and_short_ones_off() -> None:
-    """An agent budget of 8 h or more (or unbounded) continues by default."""
-    assert task_continuation(_toml(72000.0)).default is True
-    assert task_continuation(_toml(LONG_HORIZON_AGENT_TIMEOUT_SEC)).default is True
-    assert task_continuation(_toml(float("inf"))).default is True
-    assert task_continuation(_toml(3600.0)).default is False
+def test_only_a_task_that_says_so_continues() -> None:
+    """A long or unbounded agent budget alone never continues: the task sets the key."""
+    assert task_continuation(_toml(72000.0)).default is False
+    assert task_continuation(_toml(float("inf"))).default is False
     assert task_continuation(_toml(None)).default is False
+    assert task_continuation(_toml(72000.0, declared=True)).default is True
 
 
-def test_an_explicit_task_choice_wins_over_the_long_horizon_rule() -> None:
-    """`[metadata.ge] continue_until_budget` overrides the timeout rule either way."""
+def test_a_tasks_own_choice_is_read_at_any_budget() -> None:
+    """`[metadata.ge] continue_until_budget` decides, whatever the agent budget is."""
     assert task_continuation(_toml(72000.0, declared=False)).default is False
     assert task_continuation(_toml(600.0, declared=True)).default is True
     with pytest.raises(ValueError, match="must be true or false"):
@@ -54,7 +52,7 @@ def test_an_explicit_task_choice_wins_over_the_long_horizon_rule() -> None:
 
 def test_codex_reads_the_sandbox_timer_when_the_task_injects_one() -> None:
     """A task setting TASK_BUDGET_SECS lets codex ask `sandbox-timer` for time left."""
-    facts = task_continuation(_toml(72000.0, timer=True))
+    facts = task_continuation(_toml(72000.0, declared=True, timer=True))
 
     assert facts == TaskContinuation(
         default=True,

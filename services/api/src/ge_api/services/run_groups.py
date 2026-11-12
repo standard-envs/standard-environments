@@ -367,8 +367,6 @@ def _canonical_run_intent(body: RunGroupSubmitRequest) -> dict[str, Any]:
         run.pop("skill_overlay_id", None)  # the image's own skills keep older digests
     if not body.run.task_drafts:
         run.pop("task_drafts", None)  # committed versions keep older digests
-    if body.run.continue_until_budget is None:
-        run.pop("continue_until_budget", None)  # the task default keeps older digests
     if not body.run.keeps_default_effort:
         run.pop(
             "keeps_default_effort", None

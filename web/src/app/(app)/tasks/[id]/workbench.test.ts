@@ -289,59 +289,6 @@ describe("platform gateway launch", () => {
     });
   });
 
-  it.each([true, false, undefined])(
-    "adds a continuation pick of %s to the launch request only when made",
-    (pick) => {
-      const model = "inclusionai/ling-3.0-flash-fin:free";
-      const credentialId = "d13b3791-bba3-4ba8-a328-ad21f0696510";
-      const start = vi.fn().mockResolvedValue({});
-      const claude: AgentRosterEntry = {
-        name: "claude-code",
-        state: "available",
-        credentialProvider: "anthropic",
-        credentialKinds: ["oauth_subscription", "api_key"],
-        satisfyingCredentialId: credentialId,
-        satisfyingCredentialSource: "byo_oauth",
-        routing: {
-          classification: "subscription-cli",
-          routingMechanism: "external_cli",
-          acceptedProviders: ["anthropic"],
-          modelNameSeparator: "/",
-          credentialChannel: "model_connection",
-          sourceSha256: "proof",
-          gatewaySmokeProven: true,
-          gatewaySmokeModel: `openrouter/${model}`,
-          evidenceFreshness: "fresh",
-        },
-        modelCatalog: { state: "credential_derived", choices: [model] },
-      };
-
-      startConfiguredRun({
-        roster: [claude],
-        selectedTargets: [
-          {
-            harness: "claude-code",
-            providerModelId: model,
-            credentialId,
-            credentialSource: "byo_oauth",
-          },
-        ],
-        judgeSources: [],
-        judgeBackend: "",
-        judgeModel: "",
-        judgeEffort: "",
-        judgeCredentialId: "",
-        sandboxProvider: "docker",
-        continueUntilBudget: pick,
-        start,
-      });
-
-      const request = start.mock.calls[0]![0];
-      expect("continueUntilBudget" in request).toBe(pick !== undefined);
-      expect(request.continueUntilBudget).toBe(pick);
-    },
-  );
-
   it("keeps Claude OAuth optional when its gateway route is selected", () => {
     const model = "inclusionai/ling-3.0-flash-fin:free";
     const credentialId = "d13b3791-bba3-4ba8-a328-ad21f0696510";

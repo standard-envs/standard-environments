@@ -11645,17 +11645,6 @@
             "title": "Config",
             "type": "object"
           },
-          "continue_until_budget": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Continue Until Budget"
-          },
           "criteria": {
             "$ref": "#/components/schemas/TaskCriteriaRead"
           },
@@ -15835,17 +15824,6 @@
             },
             "title": "Compaction",
             "type": "object"
-          },
-          "continue_until_budget": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Continue Until Budget"
           },
           "credential_id": {
             "anyOf": [
@@ -25545,17 +25523,6 @@
             "title": "Compaction",
             "type": "object"
           },
-          "continue_until_budget": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Continue Until Budget"
-          },
           "credential_id": {
             "anyOf": [
               {
@@ -25769,17 +25736,6 @@
             },
             "title": "Compaction",
             "type": "object"
-          },
-          "continue_until_budget": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Continue Until Budget"
           },
           "credential_id": {
             "anyOf": [
@@ -30994,17 +30950,6 @@
               }
             ],
             "title": "Config"
-          },
-          "continue_until_budget": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Continue Until Budget"
           },
           "criteria": {
             "$ref": "#/components/schemas/TaskCriteriaRead"

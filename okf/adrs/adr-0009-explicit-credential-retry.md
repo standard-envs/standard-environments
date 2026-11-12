@@ -225,7 +225,9 @@ Remote replacement jobs now check runner-image preparation before admission, in 
 ## Continue until budget (2026-10-02)
 
 An unset `continue_until_budget` is dropped from the run intent digest like an
-unset `max_concurrency`, so the pre-change digest emulations pop it too. Retries
+unset `max_concurrency`, so the pre-change digest emulations pop it too. (Since
+2026-11-12 no launch carries the field, so the digest never holds the key and
+nothing pops it.) Retries
 copy the child job's config and keep its continuation record; credential identity
 is unchanged.
 

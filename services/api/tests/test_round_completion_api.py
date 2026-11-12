@@ -394,15 +394,63 @@ async def test_a_round_with_a_level_is_not_planned_as_a_default(
     assert run["agent_options"]["reasoning_effort"] == "high"
 
 
-@pytest.mark.parametrize("continued", [True, False], ids=("continued", "plain"))
-async def test_an_exact_round_replays_the_continuation_its_digest_ran(
-    client, session, users, fake_catalogs, continued: bool
+LONG_HORIZON = (
+    "\n[agent]\ntimeout_sec = 72000.0\n"
+    '\n[environment.env]\nTASK_BUDGET_SECS = "72000"\n'
+    "\n[metadata.ge]\ncontinue_until_budget = true\n"
+)
+
+
+async def _long_horizon(session, bundle_storage, tmp_path, task_id: UUID) -> None:
+    """Give the task a stored bundle whose task.toml allows its agent 20 hours, so
+    codex continues on it by the task's own default."""
+    await _declares(session, bundle_storage, tmp_path, task_id, LONG_HORIZON)
+
+
+async def _declares(
+    session, bundle_storage, tmp_path, task_id: UUID, declared: str
 ) -> None:
-    """One stored digest holds one continuation, so its completion forces that value
-    on every missing task and the new trials land in the same round."""
+    """Give the task a stored bundle whose task.toml ends with `declared`."""
+    bundle = write_bundle(tmp_path / "declared")
+    toml = bundle / "task.toml"
+    toml.write_text(toml.read_text() + declared)
+    contributor = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
+    stored = (await ingest_bundle(session, bundle_storage, contributor, bundle)).task
+    task = await session.get(Task, task_id)
+    task.archive_digest = stored.archive_digest
+
+
+@pytest.mark.parametrize(
+    ("row_continued", "task_continues", "planned"),
+    [
+        (False, False, True),
+        (False, True, False),
+        (True, True, True),
+        (True, False, False),
+    ],
+    ids=(
+        "plain-row-short-task",
+        "plain-row-long-task",
+        "continued-row-long-task",
+        "continued-row-short-task",
+    ),
+)
+async def test_an_exact_rounds_plan_offers_only_tasks_whose_own_setting_lands_in_it(
+    client,
+    session,
+    users,
+    fake_catalogs,
+    bundle_storage,
+    tmp_path,
+    row_continued: bool,
+    task_continues: bool,
+    planned: bool,
+) -> None:
+    """A plan names no continuation and leaves out a task whose own task.toml setting
+    fills another row: it would run, land there, and be offered here again."""
     dataset_id, children, _ = await _round_source(client, session, fake_catalogs)
     await _own_api_key(client, session, OTHER)
-    if continued:
+    if row_continued:
         scored_job = children[0].job_id
         trial = await session.scalar(sa.select(Trial).where(Trial.job_id == scored_job))
         trial.evaluation_config = {
@@ -412,13 +460,39 @@ async def test_an_exact_round_replays_the_continuation_its_digest_ran(
                 "continue_until_budget": True,
             },
         }
-        await session.commit()
+    if task_continues:
+        await _long_horizon(session, bundle_storage, tmp_path, children[1].task_id)
+    await session.commit()
 
     preview = await client.get(_completion_url(dataset_id), headers=as_user(OTHER))
 
-    assert preview.status_code == 200, preview.text
-    run = preview.json()["requests"][0]["run"]
-    assert run["continue_until_budget"] is continued
+    if planned:
+        assert preview.status_code == 200, preview.text
+        [request] = preview.json()["requests"]
+        assert request["selection"]["task_ids"] == [str(children[1].task_id)]
+        assert "continue_until_budget" not in request["run"]
+    else:
+        assert preview.status_code == 409, preview.text
+        holds = "do" if row_continued else "do not"
+        assert f"this row holds the tasks that {holds}" in preview.json()["detail"]
+
+
+async def test_an_exact_rounds_plan_refuses_a_task_setting_that_is_not_true_or_false(
+    client, session, users, fake_catalogs, bundle_storage, tmp_path
+) -> None:
+    """A missing task whose `[metadata.ge] continue_until_budget` is no boolean refuses
+    the plan with that reason, as it refuses a launch."""
+    dataset_id, children, _ = await _round_source(client, session, fake_catalogs)
+    await _own_api_key(client, session, OTHER)
+    declared = '\n[metadata.ge]\ncontinue_until_budget = "yes"\n'
+    missing = children[1].task_id
+    await _declares(session, bundle_storage, tmp_path, missing, declared)
+    await session.commit()
+
+    preview = await client.get(_completion_url(dataset_id), headers=as_user(OTHER))
+
+    assert preview.status_code == 409, preview.text
+    assert "continue_until_budget must be true or false" in preview.json()["detail"]
 
 
 async def _own_sign_in(session, user: str, *, label: str) -> str:

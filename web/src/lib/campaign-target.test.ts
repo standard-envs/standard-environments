@@ -16,7 +16,6 @@ const setup: CampaignSetup = {
   nAttempts: 2,
   judge: {},
   lane: "gcpbatch",
-  continueUntilBudget: null,
 };
 
 /** A roster row listing *ids* on its native route, with its launch options declared. */

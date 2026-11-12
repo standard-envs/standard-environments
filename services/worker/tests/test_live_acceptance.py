@@ -15,6 +15,7 @@ import pytest
 from harbor_fixtures import job_result, trial_result
 
 from ge_api.services.bundles import ingest_bundle
+from ge_api.services.worker_wakes import LIVE_CHANNEL, worker_wakes
 from ge_api.testing import SuiteSession, as_user, write_bundle
 from ge_core.adapters import local_runner as local_runner_module
 from ge_core.adapters.factory import build_services
@@ -279,6 +280,9 @@ async def test_http_job_runs_local_harbor_and_publishes_live_then_terminal_atif(
             terminal = await worker.poll(session, job)
         assert terminal.status is RunStatus.SUCCEEDED
         assert provider_probes == process_only_sessions
+        # A committed job notice also wakes the stream in production; this suite's one
+        # open transaction sends none, and the folder watch alone can miss the removal.
+        worker_wakes.receive(None, 0, LIVE_CHANNEL, f"job:{job_id}")
         # The open stream now closes from the database on the shared session
         # (`_shipped_closing_events`); let it finish before this test uses it.
         streamed = await asyncio.wait_for(stream_request, timeout=5)

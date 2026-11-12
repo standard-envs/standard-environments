@@ -246,21 +246,23 @@ async def test_a_score_of_another_setup_or_place_leaves_the_task_open(
 
 
 @pytest.mark.parametrize(
-    ("named", "continued"),
+    ("stored", "continued"),
     [(True, False), (None, True), (False, True)],
-    ids=["on", "none", "off"],
+    ids=["retired-on", "none", "retired-off"],
 )
 async def test_a_score_run_with_other_continuation_finishes_the_task(
-    client, session, users, fake_catalogs, named, continued
+    client, session, users, fake_catalogs, stored, continued
 ) -> None:
-    """Continue-until-budget is not part of the match: a campaign forcing it on takes a
-    score that did not continue; one naming none or forcing it off takes one that did.
-    """
+    """Continuation is each task's own setting, so a score fits whether or not its
+    task continued, and a campaign stored with the retired lock ignores that lock."""
     benchmark_id, run, tasks = await _community(client, session, fake_catalogs)
-    mine = run if named is None else {**run, "continue_until_budget": named}
-    started = await _start(client, benchmark_id, mine)
+    started = await _start(client, benchmark_id, run)
     campaign = await _fresh_campaign(session, started)
-    assert campaign.setup["continue_until_budget"] is named
+    assert "continue_until_budget" not in campaign.setup
+    if stored is not None:
+        # No start can name it now; rows written before 2026-11-12 still carry it.
+        campaign.setup = {**campaign.setup, "continue_until_budget": stored}
+        await session.flush()
     source = {"custom_benchmark_id": benchmark_id}
     [job] = await _outside(client, session, source, run, [tasks[2]])
     trial = await _land(session, job, reward=0.5)

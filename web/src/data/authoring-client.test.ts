@@ -178,8 +178,6 @@ it("loads a task with a read-only penalty whose taxonomy is awaiting backfill", 
   expect(workspace.task.canEdit).toBe(false);
   // No gate row: the gate section waits for a first check instead of inventing one.
   expect(workspace.task.gateEvidence).toBeNull();
-  // A server that predates the continuation default leaves the toggle unknown.
-  expect(workspace.task.continueUntilBudget).toBeNull();
 });
 
 it("carries the gate's rung rewards and canary for the task page's gate section", async () => {
@@ -360,14 +358,12 @@ it("carries the task's continuation default to the launch toggle", async () => {
         can_edit: true,
         can_save_private: true,
         can_run: false,
-        continue_until_budget: true,
       }),
     ),
   );
 
   const workspace = await loadTaskPreviewWorkspace(TASK_ID);
 
-  expect(workspace.task.continueUntilBudget).toBe(true);
   expect(workspace.task.canSavePrivate).toBe(true);
   expect(workspace.task.canRun).toBe(false);
 });
@@ -660,7 +656,6 @@ it("projects only an exact draft subject without fake task metadata", async () =
     "baseImageId",
     "baseTaskId",
     "config",
-    "continueUntilBudget",
     "contributorId",
     "criteria",
     "diagnostics",

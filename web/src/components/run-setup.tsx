@@ -645,8 +645,6 @@ export function useRunSetupController(
   const [sandboxProvider, setSandboxProvider] =
     useState<SandboxProvider>("docker");
   const [sandboxDiskGb, setSandboxDiskGb] = useState<number | undefined>();
-  // Undefined until the user flips the toggle: the server then takes the task default.
-  const [continueUntilBudget, setContinueUntilBudget] = useState<boolean>();
   const judge = useJudgeSetup(devUserId);
   const {
     judgeSources,
@@ -720,12 +718,10 @@ export function useRunSetupController(
       judgeCatalogRefusal,
       sandboxProvider,
       sandboxDiskGb,
-      continueUntilBudget,
       start: run.start,
     });
     void request?.catch(() => undefined);
   }, [
-    continueUntilBudget,
     judgeBackend,
     judgeCatalogRefusal,
     judgeCredentialId,
@@ -761,8 +757,6 @@ export function useRunSetupController(
     setSandboxProvider,
     sandboxDiskGb,
     setSandboxDiskGb,
-    continueUntilBudget,
-    setContinueUntilBudget,
     setTarget,
     setCredentialListings,
     start,
@@ -1173,8 +1167,6 @@ export function EmptyRun({
   onPickSandbox,
   sandboxDiskGb,
   onPickSandboxDiskGb,
-  continueUntilBudget,
-  onPickContinueUntilBudget,
   lanes,
   lanesLoading,
   lanesError,
@@ -1224,9 +1216,6 @@ export function EmptyRun({
   /** GCP Batch boot disk (GB); the input shows only with a handler (415). */
   sandboxDiskGb?: number;
   onPickSandboxDiskGb?: (gb: number | undefined) => void;
-  /** Keep the agent working until its time budget; shows only with a handler. */
-  continueUntilBudget?: boolean;
-  onPickContinueUntilBudget?: (on: boolean) => void;
   /** The server's lane registry; the select offers exactly these. */
   lanes: readonly ExecutionLaneOption[];
   /** True while the readiness query is still in flight -- `lanes` reads
@@ -1400,16 +1389,6 @@ export function EmptyRun({
                     onPickSandboxDiskGb(Number.isNaN(next) ? undefined : next);
                   }}
                 />
-              </label>
-            ) : null}
-            {onPickContinueUntilBudget ? (
-              <label className="flex items-center gap-2 font-mono text-[10.5px] text-faint">
-                <input
-                  type="checkbox"
-                  checked={continueUntilBudget ?? false}
-                  onChange={(event) => onPickContinueUntilBudget(event.target.checked)}
-                />
-                Keep agent working until time budget
               </label>
             ) : null}
           </fieldset>

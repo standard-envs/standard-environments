@@ -444,7 +444,7 @@ one head conflict on that line instead of both merging (2026-11-07, Q3); the cod
 
 ## Inline launch presentation
 
-The benchmark launcher and single-task setup group controls into Agent, Grading, and Execution. Every applicable control stays visible inline, including rounds, concurrency, continuation, retries, and execution lane where supported; grouping adds no wizard steps or hidden advanced settings. Submission payloads, defaults, readiness checks, and lane authorization are unchanged.
+The benchmark launcher and single-task setup group controls into Agent, Grading, and Execution. Every applicable control stays visible inline, including rounds, concurrency, retries, and execution lane where supported; grouping adds no wizard steps or hidden advanced settings. Submission payloads, defaults, readiness checks, and lane authorization are unchanged.
 
 The shared judge picker re-reads a pending account model list when the main VM stores a
 listing (a `listings:` live event, `okf/architectures/live-events.md`) for up to 120
@@ -2267,7 +2267,7 @@ runs once however many of its versions were asked for, then pages them per asked
 
 `retry_grading_job` refuses a counted regrade whose effective lane leaves the lock of a campaign that can still publish, or whose judge is self-hosted, names no model, or is not the campaign's own judge at its reasoning level (`campaign_regrade_refusal`, "a campaign keeps its judge and reasoning level until it publishes"); from 2026-11-06 to 2026-11-12 any named judge could regrade. A campaign's join form shows that judge, its model and its level and does not let them change (`judgeLocked` on `JudgeControls`), while the judge credential stays the joiner's pick ([campaigns](campaigns.md)). It finds the campaign through the cell that the agent job's run group still holds, because a finished regrade moves the cell's job and a returned task rests on no trial. An `additional` grading replaces nothing and stays open, and an ended campaign holds no lock.
 
-An admin, or the starter while it fills or while nobody else has joined, may end a campaign: waiting tasks stop through group cancel and running ones finish as public trials. A claim whose launch never bound is freed by the `campaign-reconcile` sweep after 15 minutes, on an ended campaign too. `GET /campaigns/{id}/comparison` runs the same live community read as the leaderboard, so it queues behind `leaderboard_admission` too. The sweep leaves a finished job's task claimed while `score_refresh_queue` still holds that job, so a score still owed is never read as unscored. A failed row retries on that family's next change or the score worker's next start, and the task stays claimed until then. Publishing allows one digest per pair of `environment.source_build` and `continue_until_budget`, because both follow the task, through its image policy and its timeout: `terminal-bench-4` 1.1.0 mixes image kinds, so one setup lands under two digests there, and its campaign board lists the other kind as a second row. A launch's own `continue_until_budget` override is locked with the rest of the setup, so that allowance never admits a choice.
+An admin, or the starter while it fills or while nobody else has joined, may end a campaign: waiting tasks stop through group cancel and running ones finish as public trials. A claim whose launch never bound is freed by the `campaign-reconcile` sweep after 15 minutes, on an ended campaign too. `GET /campaigns/{id}/comparison` runs the same live community read as the leaderboard, so it queues behind `leaderboard_admission` too. The sweep leaves a finished job's task claimed while `score_refresh_queue` still holds that job, so a score still owed is never read as unscored. A failed row retries on that family's next change or the score worker's next start, and the task stays claimed until then. Publishing allows one digest per pair of `environment.source_build` and `continue_until_budget`, because both follow the task, through its image policy and its timeout: `terminal-bench-4` 1.1.0 mixes image kinds, so one setup lands under two digests there, and its campaign board lists the other kind as a second row. No launch can name continuation (2026-11-12), so that allowance never admits a choice.
 
 ## Custom benchmark runs
 
@@ -3198,12 +3198,21 @@ Owners can populate the selected benchmark through [exact owned-version append](
 
 ## Continue until budget (2026-10-02)
 
-A launch may carry `continue_until_budget` (true, false or absent) on `POST /jobs`
-and on a run group's `run`. Absent takes the task's default from its task.toml:
-`[metadata.ge] continue_until_budget` when the task sets it, otherwise on for a
-long-horizon task (`[agent].timeout_sec` at least 8 h, the same
-`LONG_HORIZON_AGENT_TIMEOUT_SEC` dataset admission uses) and off for the rest. A
+Whether an agent keeps working until its time budget is the task's own setting, read
+from its task.toml and nothing else: on when `[metadata.ge] continue_until_budget` is
+`true`, off when it is `false` or absent (`task_continuation` in
+`ge_core/harbor/continuation.py`), on every lane. An agent budget turns nothing on
+(2026-11-12): before then an absent key continued a task allowing 8 h or more, so a
+task that relied on that now runs one turn until its task.toml states the key. A
 declared value that is not a boolean refuses the launch.
+
+No launch sets it (2026-11-12). `POST /jobs` and a run group's `run` have no
+`continue_until_budget` field, so a body that sends one is refused with a 422 naming
+it, on every lane. From 2026-10-02 until then a launch could force it on or off for
+every task; on 2026-11-10 a server-built round completion did that to 146 tasks of
+one production round, each of which then ran until its timeout. A stored launch
+that carries the old field still reruns and retries: `_current_launch`
+(`run_group_reruns.py`) drops it with the other retired fields.
 
 The submit reads task.toml with `read_bundle_files` (a run group reads its tasks 16
 at a time; a missing or legacy bundle has no default), and `plan_continuation` gives
@@ -3217,15 +3226,23 @@ single-turn job has no record. The raw `continue_*` launch options stay hidden: 
 runner admits the codex kwargs only in the registry's exact shape and only when the
 record names the harness.
 
-An unset choice is popped from a run group's intent digest, so groups hashed before
-this field replay unchanged. `execution_snapshot` drops continuation kwargs before
-comparing children, so a task-default group whose tasks continue differently (timer,
-budget or single-turn) still resolves to one execution plan. Round completion sets the choice explicitly from the
-round's `agent_options.continue_until_budget` label, so a single-turn round is never
-completed with continuation. The task and draft workbenches show a "Keep agent
-working until time budget" checkbox whose default is the workspace read's
-`continue_until_budget`; the request carries the field only after the user flips it.
-The benchmark launcher offers Task default, On for every task, or Off.
+A run group's intent digest has no continuation key, as a group that left it unset
+always hashed. `execution_snapshot` drops continuation kwargs before comparing
+children, so a group whose tasks continue differently (timer, budget or single-turn)
+still resolves to one execution plan. A round completion and a campaign name no
+continuation either, so each missing task keeps its own setting, and a trial's
+`agent_options.continue_until_budget` label records what its task did. That label is
+part of a trial's configuration digest, so one setup's long tasks and short tasks sit
+in two exact rows. An exact row's completion plan therefore offers only the missing
+tasks whose own setting lands in that row (`_lands_in_row` in `round_completion.py`,
+which reads each task.toml as the launch does, for a CLI with a `CONTINUATION_SUPPORT`
+row); a task that would fill the other row is left out, since it would run, land
+there, and be offered here again. When none is left the plan answers 409: "none of
+this round's missing tasks can land in this row …". This holds on every lane, for a
+Library round and a Community Standard row; a group row merges both and is not
+filtered. The task and
+draft workbenches and the benchmark launcher offer no control for it, and the task
+and draft workspace reads no longer return `continue_until_budget`.
 
 Toolchain refusal diagnostics state the mismatch and required compatible image. Readiness and the durable preparation hold supply recovery status; a terminal refusal does not promise another automatic attempt. Recipe hashing activates with this repair path, preserving compatible images during the preceding foundation rollout.
 

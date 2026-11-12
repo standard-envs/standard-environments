@@ -344,8 +344,6 @@ class TaskWorkspaceRead(BaseModel):
     can_edit: bool
     can_save_private: bool = False
     can_run: bool = False
-    #: The launch toggle's default from task.toml; None when that file is invalid.
-    continue_until_budget: bool | None = None
 
 
 class DraftCriterionUpdate(BaseModel):
@@ -499,8 +497,6 @@ class DraftWorkspaceRead(BaseModel):
     tree: AuthoringTreeRead
     diagnostics: list[AuthoringDiagnosticRead] = Field(default_factory=list)
     schema_digest: str
-    #: The launch toggle's default from task.toml; None when that file is invalid.
-    continue_until_budget: bool | None = None
 
 
 class ForkDraftLineageRead(BaseModel):

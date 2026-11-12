@@ -305,8 +305,6 @@ function DraftRunControls({
     setSandboxProvider,
     sandboxDiskGb,
     setSandboxDiskGb,
-    continueUntilBudget,
-    setContinueUntilBudget,
     judgeBackend,
     pickJudgeBackend,
     judgeModel,
@@ -489,8 +487,6 @@ function DraftRunControls({
         onPickSandbox={setSandboxProvider}
         sandboxDiskGb={sandboxDiskGb}
         onPickSandboxDiskGb={setSandboxDiskGb}
-        continueUntilBudget={continueUntilBudget ?? workspace.continueUntilBudget ?? false}
-        onPickContinueUntilBudget={setContinueUntilBudget}
         // A draft subject is never ReviewState.ACCEPTED, so a lane that
         // refuses drafts (229d, derived from the registry) is not offered.
         lanes={(executionLanes.data?.lanes ?? []).filter(

@@ -279,19 +279,28 @@ async def test_run_again_refuses_a_stored_launch_the_form_no_longer_takes(
     assert "no longer fits the launch form" in refused.json()["detail"]
 
 
-@pytest.mark.parametrize("stored_limit", [None, 25.0])
-async def test_run_again_takes_a_launch_stored_with_the_retired_spend_limit(
-    client, session, users, stored_limit
+@pytest.mark.parametrize(
+    ("field", "stored_value"),
+    [
+        ("max_spend_per_run_usd", None),
+        ("max_spend_per_run_usd", 25.0),
+        # 41 production launches stored a forced continuation (2026-11-12).
+        ("continue_until_budget", True),
+        ("continue_until_budget", False),
+    ],
+)
+async def test_run_again_takes_a_launch_stored_with_a_retired_field(
+    client, session, users, field, stored_value
 ) -> None:
-    """Every launch from 2026-10-06 stored `max_spend_per_run_usd` (null unless set);
-    the form dropped it, so Run again reads such a launch without it."""
+    """Every launch from 2026-10-06 stored `max_spend_per_run_usd` (null unless set),
+    and some a forced continuation; the form dropped both, so Run again reads past."""
     benchmark_id, _ = await _custom_benchmark(session, count=1)
     first = await _launch(client, benchmark_id, {"mode": "all"}, "rerun-spend-limit")
     stored = await session.get(RunGroup, UUID(first["group_id"]))
     assert stored is not None and stored.launch_request is not None
     stored.launch_request = {
         **stored.launch_request,
-        "run": {**stored.launch_request["run"], "max_spend_per_run_usd": stored_limit},
+        "run": {**stored.launch_request["run"], field: stored_value},
     }
     await session.commit()
     await _finish(session, first)

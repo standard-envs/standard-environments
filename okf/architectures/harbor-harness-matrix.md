@@ -593,7 +593,7 @@ same fork line as `104d81c8`. It adds the codex "continue until budget" loop
 The four new codex `continue_*` options are declared but denied by the `continue_`
 prefix in `LAUNCH_OPTION_POLICY`, so none is user-facing. Since 2026-10-02 GE sets
 two of them itself through codex's `CONTINUATION_SUPPORT` row
-(`ge_core.harbor.continuation`) when a launch continues until budget; see
+(`ge_core.harbor.continuation`) when a task continues until budget; see
 run-submission.md.
 
 A pin bump no longer needs hand edits or re-smokes (principal ruling: the pin will

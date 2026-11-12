@@ -5,7 +5,6 @@ export interface LaunchDraft {
   readonly targets: readonly RunTargetSelection[];
   readonly rounds: number;
   readonly maxConcurrency: string | null;
-  readonly continuation: "" | "on" | "off";
   readonly useActiveSkill: boolean;
   readonly skillOverlay: { readonly overlayId: string; readonly compare: boolean };
   readonly automaticRetries: number;
@@ -32,12 +31,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 // and rounds and retries come only from this launcher's own 1-8 and 0-8 selects, its sole writer.
 function parseDraft(value: unknown): LaunchDraft | null {
   if (!isRecord(value) || !isRecord(value.skillOverlay) || !isRecord(value.judge)) return null;
-  const { targets, rounds, maxConcurrency, continuation, useActiveSkill, skillOverlay, automaticRetries, runLane, judge } = value;
+  const { targets, rounds, maxConcurrency, useActiveSkill, skillOverlay, automaticRetries, runLane, judge } = value;
   const shaped =
     Array.isArray(targets) && targets.every((target) => isRecord(target) && typeof target.harness === "string") &&
     Number.isSafeInteger(rounds) && Number.isSafeInteger(automaticRetries) &&
     (maxConcurrency === null || typeof maxConcurrency === "string") &&
-    (continuation === "" || continuation === "on" || continuation === "off") &&
     typeof useActiveSkill === "boolean" &&
     typeof skillOverlay.overlayId === "string" && typeof skillOverlay.compare === "boolean" &&
     (runLane === null || typeof runLane === "string") &&

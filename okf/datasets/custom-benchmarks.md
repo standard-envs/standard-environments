@@ -899,7 +899,7 @@ in many. The public benchmark page has no such column, since its rows are the or
   withdrawn stored row moves Leaderboard's or Analyze's access boundary, the page shows "Checking
   access…" and keeps Tasks, Prompts and Task QA mounted but hidden until the benchmark re-read
   answers; the actions, fields, notes and repository panel wait too, and a refused re-read removes them. The benchmark launcher keeps its picks (targets, rounds,
-  cap, continuation, skills, retries, lane and judge) in session storage per user, benchmark and
+  cap, skills, retries, lane and judge) in session storage per user, benchmark and
   launcher (`lib/launch-draft.ts`), so a reload in the same browser tab reopens the form as left; a
   campaign join keeps the setup it joins and stores nothing.
   Member rows offer the same 50, 100, 200 and 500 per-page choices as public benchmarks,
@@ -1197,15 +1197,19 @@ benchmark's run groups ran, since only those count on its leaderboard), and answ
 leaderboard slot (`routers/round_completion_http.py`). It leaves out a task the caller's own
 completion is still running when that completion fills this row (`_launches_round_model`).
 For an exact row its stored launch names the round's CLI, `provider/model`, CLI version and
-options (continuation included), and its job's skill overlay digest is the row's. A pooled
+options, and its job's skill overlay digest is the row's (continuation is each task's own, so it is not compared). A pooled
 row merges every option but reasoning effort, so there the launch needs the round's
 `provider/model` and effort on a CLI and version the group admits, and a comparison group's
 model list for that version must include the model (a launch naming no effort holds); a
 pooled row also holds a family whose other member a running completion is on when that
-member is inside the group's task-version range, since the row counts only those. Another model's row, or an exact row at another CLI version or with
-continuation on or off, still plans those tasks; this holds for public dataset rounds too. A pooled
-row's plan names no continuation, so each missing task keeps its own setting; an exact row's plan forces the
-continuation its digest ran (`_replayed_launch`, 2026-11-12). The plan launches over this
+member is inside the group's task-version range, since the row counts only those. Another model's row, or an exact row at another CLI version,
+still plans those tasks; this holds for public dataset rounds too. No plan names
+continuation, on any row kind, so each missing task keeps its own setting
+(`_replayed_launch`, 2026-11-12). An exact row's plan leaves out a missing task whose
+own continue-until-budget setting differs from the row's, because its trial would land
+in the setup's other row and the task would be offered here again; with none left the
+plan is refused with that reason (`_lands_in_row`), on every lane. A group row merges
+both kinds and plans every missing task. The plan launches over this
 benchmark (`custom_benchmark_id`) or the dataset, for each missing task's current member: the
 scored task itself, else its family's newest member, preferring one the group's task-version
 range admits when a benchmark holds several versions of one family. That lookup reads only

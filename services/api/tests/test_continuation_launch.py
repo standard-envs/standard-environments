@@ -14,7 +14,6 @@ from ge_api.services.continuation import (
     ContinuationPlan,
     plan_continuation,
     read_task_continuation,
-    workspace_continuation_default,
 )
 from ge_api.services.evaluation_config import evaluation_config
 from ge_api.services.jobs import task_job_config
@@ -29,10 +28,12 @@ from ge_core.models.market import CredentialSource
 from ge_core.ports.identity import Principal, Role
 
 CONTRIBUTOR = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
-#: FrontierSWE's generated shape: a 20 h agent budget and an injected timer.
+#: FrontierSWE's generated shape: a 20 h agent budget, an injected timer, and its
+#: own `continue_until_budget = true` (production's 34 proximal-evals tasks state it).
 LONG_HORIZON = (
     "\n[agent]\ntimeout_sec = 72000.0\n"
     '\n[environment.env]\nTASK_BUDGET_SECS = "72000"\n'
+    "\n[metadata.ge]\ncontinue_until_budget = true\n"
 )
 TIMER_KWARGS = {
     "continue_min_remaining_sec": 600,
@@ -48,29 +49,32 @@ def _bundle(root: Path, extra_toml: str) -> Path:
     return bundle
 
 
-def test_the_plan_takes_the_task_default_unless_the_launch_chooses() -> None:
-    """None takes the task default; an explicit pick wins in both directions."""
+def test_the_plan_takes_the_task_default() -> None:
+    """The task's own default decides; a launch has no say."""
     long_task = TaskContinuation(
         default=True, agent_timeout_sec=72000.0, has_timer=True
     )
     short_task = TaskContinuation(default=False, agent_timeout_sec=600.0)
 
-    assert plan_continuation(long_task, None, ["codex"]).kwargs == {
-        "codex": TIMER_KWARGS
-    }
-    assert plan_continuation(long_task, False, ["codex"]) == ContinuationPlan(False)
-    assert plan_continuation(short_task, None, ["codex"]) == ContinuationPlan(False)
-    assert plan_continuation(short_task, True, ["codex"]).kwargs == {
-        "codex": {"continue_min_remaining_sec": 600, "continue_budget_sec": 600}
-    }
-    assert plan_continuation(None, None, ["codex"]) == ContinuationPlan(False)
+    assert plan_continuation(long_task, ["codex"]).kwargs == {"codex": TIMER_KWARGS}
+    assert plan_continuation(short_task, ["codex"]) == ContinuationPlan(False)
+    assert plan_continuation(None, ["codex"]) == ContinuationPlan(False)
+
+
+def test_no_launch_body_has_a_field_for_a_task_setting() -> None:
+    """Continuation is read from task.toml (`[metadata.ge]`), so neither launch body
+    may carry a field of that name: a launch could then override the task again."""
+    from ge_api.schemas import JobSubmitRequest, RunGroupLaunchRequest
+    from ge_core.harbor.continuation import TASK_CONTINUATION_KEY
+
+    for body in (JobSubmitRequest, RunGroupLaunchRequest):
+        assert TASK_CONTINUATION_KEY not in body.model_fields
 
 
 def test_an_unsupported_agent_launches_single_turn_and_is_recorded() -> None:
     """Codex gets kwargs, claude-code none, and the record names both outcomes."""
     plan = plan_continuation(
         TaskContinuation(default=True, agent_timeout_sec=72000.0, has_timer=True),
-        None,
         ["claude-code", "codex"],
     )
     subject = SimpleNamespace(archive_digest="sha256:" + "a" * 64)
@@ -133,21 +137,6 @@ def test_the_run_read_projects_the_record_and_ignores_a_malformed_one() -> None:
     )
 
 
-def test_the_workspace_default_follows_task_toml() -> None:
-    """The launch toggle default follows task.toml, and None marks an invalid file."""
-    assert workspace_continuation_default("[agent]\ntimeout_sec = 72000.0\n") is True
-    assert workspace_continuation_default("[agent]\ntimeout_sec = 600.0\n") is False
-    declared_off = (
-        "[agent]\ntimeout_sec = 72000.0\n[metadata.ge]\ncontinue_until_budget = false\n"
-    )
-    assert workspace_continuation_default(declared_off) is False
-    assert (
-        workspace_continuation_default("[metadata.ge]\ncontinue_until_budget = 1\n")
-        is None
-    )
-    assert workspace_continuation_default("not = [toml") is None
-
-
 def _codex_trial(kwargs: dict) -> dict:
     """A retained codex trial payload carrying *kwargs* as Harbor recorded them."""
     return {
@@ -185,8 +174,9 @@ def test_a_continuation_run_is_its_own_labelled_configuration() -> None:
     assert forged is None
 
 
-async def test_a_round_replays_its_continuation_choice(session) -> None:
-    """The round's identity decides; stored kwargs are re-derived per task."""
+async def test_a_round_replay_names_no_continuation(session) -> None:
+    """Each task decides, so a replay names none on a continued or a plain round, and
+    the source job's stored continuation kwargs are dropped."""
     from ge_api.services.round_completion import _replayed_launch
 
     job = SimpleNamespace(
@@ -232,9 +222,9 @@ async def test_a_round_replays_its_continuation_choice(session) -> None:
     )
     single = await _replayed_launch(session, None, job, progress({}).configuration)  # type: ignore[arg-type]
 
-    assert continued.continue_until_budget is True
-    assert continued.agent_options == {"reasoning_effort": "medium"}
-    assert single.continue_until_budget is False
+    for replay in (continued, single):
+        assert "continue_until_budget" not in replay.model_dump()
+        assert replay.agent_options == {"reasoning_effort": "medium"}
 
 
 @pytest.fixture
@@ -275,7 +265,24 @@ async def test_a_stored_task_toml_gives_the_launch_its_facts(
     )
 
 
-async def test_a_long_horizon_codex_launch_continues_unless_turned_off(
+async def test_a_long_budget_without_the_tasks_flag_launches_one_turn(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """An 8 h agent budget that states nothing no longer continues on codex, as 1,090
+    production tasks did until 2026-11-12."""
+    silent = await ingest_bundle(
+        session,
+        bundle_storage,
+        CONTRIBUTOR,
+        _bundle(tmp_path / "silent", "\n[agent]\ntimeout_sec = 28800.0\n"),
+    )
+    facts = await read_task_continuation(bundle_storage, silent.task.archive_digest)
+
+    assert facts.default is False
+    assert plan_continuation(facts, ["codex"]).kwargs == {}
+
+
+async def test_a_long_horizon_codex_launch_continues_and_no_launch_field_changes_it(
     client, api_app, session, long_task, tmp_path
 ) -> None:
     """A 20 h codex launch continues unless turned off; raw kwargs stay hidden."""
@@ -326,7 +333,11 @@ async def test_a_long_horizon_codex_launch_continues_unless_turned_off(
         return config
 
     by_default = await launch()
-    turned_off = await launch(continue_until_budget=False)
+    forced = await client.post(
+        "/jobs",
+        json={**body, "continue_until_budget": False},
+        headers=as_user("dev-contributor"),
+    )
 
     assert by_default["agents"][0]["kwargs"] == {
         **TIMER_KWARGS,
@@ -337,8 +348,9 @@ async def test_a_long_horizon_codex_launch_continues_unless_turned_off(
         "applied": ["codex"],
         "unsupported": [],
     }
-    assert turned_off["agents"][0]["kwargs"] == {"reasoning_effort": "high"}
-    assert "continuation" not in turned_off
+    # A launch cannot turn it off (or on): the field is gone, so the body is refused.
+    assert forced.status_code == 422, forced.text
+    assert "continue_until_budget" in forced.text
     hidden = await client.post(
         "/jobs",
         json={

@@ -352,7 +352,7 @@ function wireCampaign(setup: Record<string, unknown> | null) {
 }
 
 describe("campaign reads", () => {
-  it("keeps the continuation a campaign locked, so a join can send it back", async () => {
+  it("reads a campaign stored with the retired continuation lock and drops it", async () => {
     const setup = {
       harness: "codex",
       harness_version: "0.156.1",
@@ -369,7 +369,8 @@ describe("campaign reads", () => {
 
     const campaign = await fetchCampaign(CAMPAIGN);
 
-    expect(campaign.setup?.continueUntilBudget).toBe(false);
+    expect(campaign.setup).not.toHaveProperty("continueUntilBudget");
+    expect(campaign.setup?.lane).toBe("gcpbatch");
   });
 
   it("carries times as numbers, as the replica sends them", async () => {

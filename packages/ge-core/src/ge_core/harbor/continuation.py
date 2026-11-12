@@ -1,4 +1,4 @@
-"""Continue-until-budget: a task's `[metadata.ge]` choice or long-horizon default,
+"""Continue-until-budget: a task's own `[metadata.ge]` choice, off unless it says so,
 and one row per agent whose pinned Harbor kwargs can honour it (2026-10-02)."""
 
 from __future__ import annotations
@@ -15,7 +15,6 @@ from ge_core.harbor.launch_options import LAUNCH_OPTION_POLICY, LaunchOptionRefu
 
 __all__ = [
     "CONTINUATION_SUPPORT",
-    "LONG_HORIZON_AGENT_TIMEOUT_SEC",
     "TASK_CONTINUATION_KEY",
     "ContinuationSupport",
     "TaskContinuation",
@@ -25,9 +24,7 @@ __all__ = [
     "task_continuation",
 ]
 
-#: A task allowing an agent at least this long ([agent].timeout_sec) is long-horizon.
-LONG_HORIZON_AGENT_TIMEOUT_SEC = 8 * 60 * 60.0
-#: The `[metadata.ge]` key a task sets to opt in or out; absent means the default.
+#: The `[metadata.ge]` key a task sets to continue; absent, the task runs one turn.
 TASK_CONTINUATION_KEY = "continue_until_budget"
 #: The variable a task's `sandbox-timer` reads its wall-clock budget from.
 _TIMER_ENV = "TASK_BUDGET_SECS"
@@ -60,10 +57,10 @@ def task_continuation(raw: Mapping[str, Any]) -> TaskContinuation:
     timeout = _table(raw, "agent").get("timeout_sec")
     if isinstance(timeout, bool) or not isinstance(timeout, int | float):
         timeout = None
-    # An `inf` timeout counts as long-horizon, as dataset admission rules (#571).
-    long_horizon = timeout is not None and timeout >= LONG_HORIZON_AGENT_TIMEOUT_SEC
+    # No agent budget turns it on (2026-11-12): 1,090 production tasks continued on
+    # codex only because they allowed 8 h, which their task.toml never asked for.
     return TaskContinuation(
-        default=long_horizon if declared is None else declared,
+        default=declared is True,
         agent_timeout_sec=float(timeout) if timeout is not None else None,
         has_timer=_TIMER_ENV in _table(raw, "environment", "env"),
         clocks=declared_task(raw),

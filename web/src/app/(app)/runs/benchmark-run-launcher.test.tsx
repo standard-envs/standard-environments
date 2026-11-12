@@ -2606,11 +2606,7 @@ describe("BenchmarkRunLauncher", () => {
     expect(submit.mock.calls[0]?.[0].run).not.toHaveProperty("maxSpendPerRunUsd");
   });
 
-  it.each([
-    ["", undefined],
-    ["on", true],
-    ["off", false],
-  ] as const)("sends continuation pick %j as %j", async (pick, sent) => {
+  it("offers no continue-until-budget control and sends none: each task decides", async () => {
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
       items: [task(1)],
       total: 1,
@@ -2625,17 +2621,14 @@ describe("BenchmarkRunLauncher", () => {
     await renderLauncher();
     await screen.findByRole("option", { name: /aider/ });
     await user.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "aider");
-    const toggle = screen.getByRole("combobox", {
-      name: "Keep agent working until time budget",
-    });
-    expect(toggle).toHaveValue("");
 
-    if (pick) await user.selectOptions(toggle, pick);
+    expect(
+      screen.queryByRole("combobox", { name: "Keep agent working until time budget" }),
+    ).toBeNull();
     await user.click(screen.getByRole("button", { name: "Launch run group" }));
 
     await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
-    expect(submit.mock.calls[0]?.[0].run.continueUntilBudget).toBe(sent);
-    expect("continueUntilBudget" in submit.mock.calls[0]![0].run).toBe(sent !== undefined);
+    expect(submit.mock.calls[0]![0].run).not.toHaveProperty("continueUntilBudget");
   });
 
   it("pre-fills the cap from the judge credential's own registry default, with no roster listing it (442)", async () => {

@@ -3753,7 +3753,6 @@ async def submit_task_job(
     picked_harnesses: Collection[str] | None = None,
     may_spend_platform: bool = True,
     task_continuation: TaskContinuation | None = None,
-    continue_until_budget: bool | None = None,
     compaction: Mapping[str, bool] | None = None,
     skill_overlay: Mapping[str, Any] | None = None,
 ) -> JobSubmission:
@@ -3761,7 +3760,7 @@ async def submit_task_job(
 
     `image_publish_workflow_id` holds the job on the publish submit started
     (422); `sandbox_preflight_pending` on the worker's registry probe (427).
-    `continue_until_budget` overrides `task_continuation`'s default when set.
+    `task_continuation` alone decides continue-until-budget; no launch sets it.
     `keeps_default_effort` replays a round recorded at the CLI's default: no level.
     """
     normalized_targets = tuple(targets or ())
@@ -4312,7 +4311,6 @@ async def submit_task_job(
         release_digests=digests,
         continuation=plan_continuation(
             task_continuation,
-            continue_until_budget,
             [target.harness for target in normalized_targets] or launched_agents,
         ),
         skill_overlay=skill_overlay,

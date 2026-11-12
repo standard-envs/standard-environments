@@ -574,29 +574,16 @@ describe("DraftWorkbench", () => {
     ).not.toBeInTheDocument();
   });
 
-  it.each([true, false])(
-    "starts the continuation toggle at the draft's task.toml default (%s)",
-    async (onByDefault) => {
-      vi.stubGlobal(
-        "fetch",
-        vi.fn(async () => {
-          const body = await workspaceResponse().json();
-          return new Response(
-            JSON.stringify({ ...body, continue_until_budget: onByDefault }),
-            { status: 200, headers: { "content-type": "application/json" } },
-          );
-        }),
-      );
+  it("offers no continue-until-budget control: the draft's task.toml decides", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => workspaceResponse()));
 
-      render(<DraftWorkbench draftId={DRAFT_ID} />, { wrapper: wrapper() });
+    render(<DraftWorkbench draftId={DRAFT_ID} />, { wrapper: wrapper() });
 
-      const toggle = await screen.findByRole("checkbox", {
-        name: "Keep agent working until time budget",
-      });
-      if (onByDefault) expect(toggle).toBeChecked();
-      else expect(toggle).not.toBeChecked();
-    },
-  );
+    await screen.findAllByRole("button", { name: /run/i });
+    expect(
+      screen.queryByRole("checkbox", { name: "Keep agent working until time budget" }),
+    ).toBeNull();
+  });
 
   it("treats a cloned draft as authored and blocks submission until its exact revision runs", async () => {
     vi.stubGlobal(

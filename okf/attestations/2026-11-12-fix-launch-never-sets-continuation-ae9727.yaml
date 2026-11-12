@@ -1,0 +1,168 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/fix-launch-never-sets-continuation"
+  at: "2026-11-12T11:28:07Z"
+  kind: reread
+  status: pass
+  method: "Read the rewritten 'Continue until budget' section and the launcher-controls sentence against JobSubmitRequest and RunGroupLaunchRequest in schemas.py, plan_continuation in continuation.py, _canonical_run_intent in run_groups.py, _RETIRED_LAUNCH_FIELDS and _current_launch in run_group_reruns.py, _replayed_launch in round_completion.py and the launch forms (run-setup.tsx, benchmark-run-launcher.tsx); the rest of the note was not re-read."
+  details: "No launch sets continue-until-budget: both launch bodies lose the field (422 for a body that sends it), a stored launch drops it on rerun, and the forms offer no control."
+- note: "okf/schemas/task-toml.md"
+  by: "claude/fix-launch-never-sets-continuation"
+  at: "2026-11-12T11:28:08Z"
+  kind: reread
+  status: pass
+  method: "Read the [metadata.ge] continue_until_budget section against task_continuation in ge_core/harbor/continuation.py and plan_continuation in continuation.py; the rest of the note was not re-read."
+  details: "task.toml is the only place continue-until-budget is set; the sentence that a user can flip it per launch is removed."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/fix-launch-never-sets-continuation"
+  at: "2026-11-12T11:28:09Z"
+  kind: reread
+  status: pass
+  method: "Read the edited sentences in Converting a round, Locked at start and the outside-score bullet against _fits, _locked_options, resolved_setup, _picked_setup, _differences and start_campaign in campaigns.py, and _replayed_launch, _launches_round_model and same_options; the rest of the note was not re-read."
+  details: "No plan names continuation on any row kind, no campaign locks it, and neither the carry nor a hold compares it; the refusal text loses the word continuation."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/fix-launch-never-sets-continuation"
+  at: "2026-11-12T11:28:10Z"
+  kind: reread
+  status: pass
+  method: "Read the launch-draft sentence against LaunchDraft in web/src/lib/launch-draft.ts and the round-completion passage against _replayed_launch and _launches_round_model in round_completion.py; the rest of the note was not re-read."
+  details: "The saved launch draft holds no continuation pick; an exact row's plan no longer forces its digest's continuation and a running launch holds either exact row."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/fix-launch-never-sets-continuation"
+  at: "2026-11-12T11:28:11Z"
+  kind: reread
+  status: pass
+  method: "Read the one edited sentence on codex's continue_* options against CONTINUATION_SUPPORT in ge_core/harbor/continuation.py and plan_continuation; the rest of the note was not re-read."
+  details: "GE sets the codex continuation kwargs when a task continues until budget, not when a launch does."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/fix-launch-never-sets-continuation"
+  at: "2026-11-12T11:28:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: read the opening section (stored fields and read-time validation) and searched the body for continue_until_budget, verifier_modes, config and document; it names no continuation field. task_display.py stops writing the continue_until_budget key and its reader takes instruction, task_toml and criteria by name, so no projector version moves. Rest of the body not re-read."
+  details: "Attestation only: the prepared task document no longer carries continue_until_budget; a stored document that still has the key reads the same."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/fix-launch-never-sets-continuation"
+  at: "2026-11-12T11:28:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body for run-setup, time budget and continu; its one hit lists run-setup among the starter guide slugs, unchanged. The guide's own text changed (one table row removed, one paragraph rewritten), not how guides are seeded or bound. Body not re-read."
+  details: "Attestation only: the run-setup starter guide says each task decides continue-until-budget."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/fix-launch-never-sets-continuation"
+  at: "2026-11-12T12:24:59Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentences in 'Continue until budget' (exact-row plan filter) against _lands_in_row and complete_gap in round_completion.py and read_task_continuations and plan_continuation in continuation.py, and the corrected campaign-publishing sentence against _locked_options and resolved_setup in campaigns.py; the rest of the note was not re-read."
+  details: "An exact row's completion plan offers only the missing tasks whose own continuation lands in that row and answers 409 when none is left; the sentence that a launch's continuation override is locked is replaced."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/fix-launch-never-sets-continuation"
+  at: "2026-11-12T12:25:01Z"
+  kind: reread
+  status: pass
+  method: "Read the round-completion passage's added sentences against _lands_in_row and complete_gap in round_completion.py; the rest of the note was not re-read."
+  details: "An exact row's plan leaves out a missing task whose own continue-until-budget setting differs from the row's; a group row plans every missing task."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/fix-launch-never-sets-continuation"
+  at: "2026-11-12T12:25:02Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentence in Converting a round against complete_gap and _lands_in_row in round_completion.py and start_campaign in campaigns.py; the rest of the note was not re-read."
+  details: "A convert whose exact round's plan has no task left that lands in its row is refused at the plan."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/fix-launch-never-sets-continuation"
+  at: "2026-11-12T12:25:03Z"
+  kind: reread
+  status: pass
+  method: "Read the 'Continue until budget' paragraph against _canonical_run_intent in run_groups.py and RunGroupLaunchRequest in schemas.py; the rest of the ADR was not re-read."
+  details: "Dated note: since 2026-11-12 no launch carries continue_until_budget, so the run intent digest never holds the key."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/fix-launch-never-sets-continuation"
+  at: "2026-11-12T13:42:24Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentences in the 'Complete this round' passage against complete_gap, _lands_in_row and _replayed_launch in services/api/src/ge_api/services/round_completion.py, and searched the note for continue_until_budget, continuation, same_options, launch_options, run setup, run panel, time budget, complete this round and round completion; the rest of the note was not re-read."
+  details: "Since 2026-11-12 a Library round's plan names no continue-until-budget and, for a CLI that can continue (codex), leaves out a missing task whose own setting would land in the setup's other round, refusing when none is left."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix-launch-never-sets-continuation"
+  at: "2026-11-12T13:42:25Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for evaluation_config.py, the task workbench and hooks.ts. Searched the note for continue_until_budget, continuation, same_options, launch_options, run setup, run panel, time budget, complete this round and round completion; read 'Continuation runs' and the completed-runs sentence against evaluation_config.py: they describe how a trial's recorded kwargs project and show, which this branch does not change, and no sentence says a launch chooses continuation. The rest was not read."
+  details: "The branch removes the launch field and the forms' control, and same_options no longer compares continuation; no sentence in this note changes."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/fix-launch-never-sets-continuation"
+  at: "2026-11-12T13:42:26Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for the task workbench, client.ts and hooks.ts. Searched the note for continue_until_budget, continuation, same_options, launch_options, run setup, run panel, time budget, complete this round and round completion; the hits are a Dockerfile line-continuation sentence and the source list. Not read otherwise."
+  details: "The branch removes the continue-until-budget control and its client field; nothing this note states changes."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/fix-launch-never-sets-continuation"
+  at: "2026-11-12T13:42:28Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for the task workbench. Searched the note for continue_until_budget, continuation, same_options, launch_options, run setup, run panel, time budget, complete this round and round completion; the two hits are about loading further pages of a list. Not read otherwise."
+  details: "The branch removes the run panel's continue-until-budget checkbox; nothing this note states changes."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/fix-launch-never-sets-continuation"
+  at: "2026-11-12T13:42:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for client.ts. Searched the note for continue_until_budget, continuation, same_options, launch_options, run setup, run panel, time budget, complete this round and round completion; the one hit says round completion decides a self-hosted route from its roster entry, which this branch does not change. Not read otherwise."
+  details: "The branch removes the continue-until-budget field from the launch clients; nothing this note states changes."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/fix-launch-never-sets-continuation"
+  at: "2026-11-12T13:42:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for client.ts. Searched the note for continue_until_budget, continuation, same_options, launch_options, run setup, run panel, time budget, complete this round and round completion; no hits. Not read otherwise."
+  details: "The branch removes the continue-until-budget field from the launch clients; nothing this note states changes."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-launch-never-sets-continuation"
+  at: "2026-11-12T13:42:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because custom-benchmarks.md, which it depends on, gained the exact-row plan sentences. Searched the note for continue_until_budget, continuation, same_options, launch_options, run setup, run panel, time budget, complete this round and round completion; no hits. Not read otherwise."
+  details: "custom-benchmarks.md now says an exact row's completion plan leaves out a missing task whose own continuation differs from the row's; nothing this note states changes."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/fix-launch-never-sets-continuation"
+  at: "2026-11-12T13:42:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because custom-benchmarks.md, which it depends on, gained the exact-row plan sentences. Searched the note for continue_until_budget, continuation, same_options, launch_options, run setup, run panel, time budget, complete this round and round completion; no hits. Not read otherwise."
+  details: "custom-benchmarks.md now says an exact row's completion plan leaves out a missing task whose own continuation differs from the row's; nothing this note states changes."
+- note: "okf/schemas/task-toml.md"
+  by: "claude/fix-launch-never-sets-continuation"
+  at: "2026-11-12T15:32:59Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'Continue until budget' section against task_continuation in packages/ge-core/src/ge_core/harbor/continuation.py (default is declared is True) and the production count script output of 2026-11-12; the rest of the note was not re-read."
+  details: "An absent key no longer continues a task allowing 8 h or more; states the 1,090 and 35 production counts."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/fix-launch-never-sets-continuation"
+  at: "2026-11-12T15:33:00Z"
+  kind: reread
+  status: pass
+  method: "Re-read the first paragraph of 'Continue until budget' against task_continuation and plan_continuation; the rest of the note was not re-read."
+  details: "Continuation is on only when task.toml states true; an agent budget turns nothing on since 2026-11-12."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/fix-launch-never-sets-continuation"
+  at: "2026-11-12T15:33:02Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'Converting a round' sentence on what a trial records against task_continuation; the rest of the note was not re-read."
+  details: "A trial records continuation only for its task's own task.toml setting; the long-horizon default is gone."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/fix-launch-never-sets-continuation"
+  at: "2026-11-12T15:33:03Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'Long-horizon threshold' section against LONG_HORIZON_AGENT_TIMEOUT_SEC and _is_long_horizon in services/api/src/ge_api/services/dataset_admission.py, and searched packages and services for other readers of the constant (none); the rest of the note was not re-read."
+  details: "The constant moved from ge_core.harbor.continuation to dataset_admission.py; a launch no longer reads it."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/fix-launch-never-sets-continuation"
+  at: "2026-11-12T15:33:03Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because dataset-loading-pipeline.md changed. Searched the note for continuation, long-horizon, LONG_HORIZON and timeout_sec thresholds: no claim about continue-until-budget or the admission threshold. The note was not read."
+  details: "No claim here moves."
