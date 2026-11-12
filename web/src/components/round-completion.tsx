@@ -126,6 +126,13 @@ function fieldNumber(text: string): number | null {
   return text.trim() === "" ? null : Number(text);
 }
 
+/** Why a typed cap cannot be a run's limit; blank means every task at once. */
+function capRefusalFor(limit: number | null): string | null {
+  return limit !== null && (!Number.isSafeInteger(limit) || limit < 1)
+    ? "Enter a positive whole number, or leave it blank to run every task at once."
+    : null;
+}
+
 /** A server-built request with the run fields the confirm changed. */
 function withRunFields(
   request: Record<string, unknown>,
@@ -311,10 +318,7 @@ function CompleteRoundAction({
     const versions = plan?.harnessVersions ?? [];
     const agentChoices = plan?.agentCredentials ?? [];
     const limit = fieldNumber(cap);
-    const capRefusal =
-      limit !== null && (!Number.isSafeInteger(limit) || limit < 1)
-        ? "Enter a positive whole number, or leave it blank to run every task at once."
-        : null;
+    const capRefusal = capRefusalFor(limit);
     const regraded = new Set(plan?.regrades.map((regrade) => regrade.taskId));
     return (
       <section
@@ -567,12 +571,17 @@ function ConvertRound({
   const most = Math.min(missing, CAMPAIGN_LAUNCH_TASKS);
   const [count, setCount] = useState<string | null>(null);
   const [runNow, setRunNow] = useState(false);
+  // Untouched, the field follows the plan's cap, so a re-plan's new default shows.
+  const [cap, setCap] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
   const [stopped, setStopped] = useState<{ readonly message: string; readonly campaignId?: string } | null>(null);
   // One key per open confirm, so a second click replays the first start.
   const key = useRef(`convert:${crypto.randomUUID()}`);
   const run = plan?.requests[0]?.run as Record<string, unknown> | undefined;
   const pledged = fieldNumber(count ?? String(most));
+  const plannedCap = plan ? planCap(plan) : "";
+  const limit = fieldNumber(cap ?? plannedCap);
+  const capRefusal = capRefusalFor(limit);
   const refusal = plan === null
     ? null
     : plan.campaignId
@@ -605,7 +614,8 @@ function ConvertRound({
         maxTasks: pledged,
         round: target,
         idempotencyKey: key.current,
-        run: { wire: run },
+        // An unchanged cap posts the plan's run byte for byte.
+        run: { wire: limit === fieldNumber(plannedCap) ? run : { ...run, max_concurrency: limit } },
         ...(runNow ? { runImmediately: true } : {}),
       });
       if (stop) setStopped({ message: stop.message, campaignId: stop.campaignId });
@@ -637,6 +647,20 @@ function ConvertRound({
             />
             {`of the ${taskCount(missing)} this round is missing`}
           </label>
+          <label className="flex items-center gap-1">
+            At most
+            <input
+              type="number"
+              min={1}
+              step={1}
+              value={cap ?? plannedCap}
+              placeholder="all"
+              aria-label="Tasks at a time"
+              className="input w-16"
+              onChange={/** Keep the typed cap; `capRefusal` judges it. */ (event) => setCap(event.target.value)}
+            />
+            at a time
+          </label>
           <label className="flex items-center gap-2">
             <input
               type="checkbox"
@@ -652,7 +676,9 @@ function ConvertRound({
         <Button
           variant="primary"
           size="sm"
-          disabled={plan === null || refusal !== null || countRefusal !== null || blocked || starting}
+          disabled={
+            plan === null || refusal !== null || countRefusal !== null || capRefusal !== null || blocked || starting
+          }
           onClick={/** Start the converted campaign with this pledge. */ () => void start()}
         >
           {starting ? "Starting…" : "Start campaign"}
@@ -660,6 +686,7 @@ function ConvertRound({
         <Button size="sm" disabled={starting} onClick={onCancel}>Cancel</Button>
       </div>
       {plan && !refusal && countRefusal ? <p role="alert" className="text-err">{countRefusal}</p> : null}
+      {plan && !refusal && capRefusal ? <p role="alert" className="text-err">{capRefusal}</p> : null}
       {stopped ? (
         <p role="alert" className="text-err">
           {stopped.message}
