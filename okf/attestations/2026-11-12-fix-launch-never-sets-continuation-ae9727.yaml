@@ -47,3 +47,31 @@
   status: unknown
   method: "Dependency-only: searched the body for run-setup, time budget and continu; its one hit lists run-setup among the starter guide slugs, unchanged. The guide's own text changed (one table row removed, one paragraph rewritten), not how guides are seeded or bound. Body not re-read."
   details: "Attestation only: the run-setup starter guide says each task decides continue-until-budget."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/fix-launch-never-sets-continuation"
+  at: "2026-11-12T12:24:59Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentences in 'Continue until budget' (exact-row plan filter) against _lands_in_row and complete_gap in round_completion.py and read_task_continuations and plan_continuation in continuation.py, and the corrected campaign-publishing sentence against _locked_options and resolved_setup in campaigns.py; the rest of the note was not re-read."
+  details: "An exact row's completion plan offers only the missing tasks whose own continuation lands in that row and answers 409 when none is left; the sentence that a launch's continuation override is locked is replaced."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/fix-launch-never-sets-continuation"
+  at: "2026-11-12T12:25:01Z"
+  kind: reread
+  status: pass
+  method: "Read the round-completion passage's added sentences against _lands_in_row and complete_gap in round_completion.py; the rest of the note was not re-read."
+  details: "An exact row's plan leaves out a missing task whose own continue-until-budget setting differs from the row's; a group row plans every missing task."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/fix-launch-never-sets-continuation"
+  at: "2026-11-12T12:25:02Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentence in Converting a round against complete_gap and _lands_in_row in round_completion.py and start_campaign in campaigns.py; the rest of the note was not re-read."
+  details: "A convert whose exact round's plan has no task left that lands in its row is refused at the plan."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/fix-launch-never-sets-continuation"
+  at: "2026-11-12T12:25:03Z"
+  kind: reread
+  status: pass
+  method: "Read the 'Continue until budget' paragraph against _canonical_run_intent in run_groups.py and RunGroupLaunchRequest in schemas.py; the rest of the ADR was not re-read."
+  details: "Dated note: since 2026-11-12 no launch carries continue_until_budget, so the run intent digest never holds the key."
