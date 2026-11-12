@@ -256,7 +256,7 @@ harbor-patches#91 and harbor-patches#93. Upstream's base did not move.
   plants (refused by `contained_host_path`) and the swap race of harbor-patches#94 (open).
 - `test_the_pin_keeps_a_reward_only_a_sidecar_restored` and
   `test_the_pin_refuses_collection_through_a_link_the_agent_planted` in
-  `packages/ge-core/tests/test_harbor_pin.py` run the installed verifier cleanup and collector, so a
+  `packages/ge-core/tests/test_harbor_pin_artifacts.py` run the installed verifier cleanup and collector, so a
   later replay that loses #91 or #93 fails at the pin move. Both fail on `27daba73`.
 
 What changes for GE:

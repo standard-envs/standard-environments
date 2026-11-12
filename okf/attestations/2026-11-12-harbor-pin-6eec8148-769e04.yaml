@@ -75,3 +75,10 @@
   status: pass
   method: "Re-read the two bullets added after the manifest-name bullet in the 2026-11-12 section against harbor-patches 6eec8148: environments/base.py auto mounts (verifier dir and artifacts/logs/artifacts only), trial.py _main_artifacts_mount_dir and _chmod_artifact_mount_chain, models/trial/paths.py artifacts_manifest_path (artifacts/manifest.json), artifact_handler.download_artifacts (reads the earlier rows before any copy, rewrites the manifest after) and contained_host_path. Ran test_the_pin_keeps_a_reward_only_a_sidecar_restored and test_the_pin_refuses_collection_through_a_link_the_agent_planted: 4 passed on 6eec8148 and 4 failed on 27daba73 (RestoredArtifact missing; a // source raises ValueError); a one-off collection of a planted link was recorded ok on 27daba73 and failed on 6eec8148. The manifest swap race was not reproduced (harbor-patches#94 is open); the rest of the section was not re-read."
   details: "Two bullets added to the 2026-11-12 section: where the collection manifest lives relative to the agent's mounts, and the two pin tests that hold #91 and #93."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/harbor-pin-6eec8148"
+  at: "2026-11-12T14:55:02Z"
+  kind: reread
+  status: pass
+  method: "Re-read the two bullets added after the manifest-name bullet in the 2026-11-12 section after the two pin tests moved from test_harbor_pin.py to test_harbor_pin_artifacts.py: the bullet's test path now names the new module, checked with git grep, and both tests were rerun there (4 passed on 6eec8148, 4 failed on 27daba73). Nothing else in the section changed since the previous record, and the rest of the note was not re-read."
+  details: "The 2026-11-12 pin-tests bullet names packages/ge-core/tests/test_harbor_pin_artifacts.py."
