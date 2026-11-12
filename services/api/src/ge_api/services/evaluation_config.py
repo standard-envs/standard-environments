@@ -63,9 +63,14 @@ from ge_core.ports.gateway_route import (
     gateway_protocol_definition,
 )
 
-#: Configuration keys that say how a trial was graded or paid for, not what ran; a
-#: round's identity leaves them out so it can finish under another judge or credential.
-ROUND_EXCLUDED_KEYS = frozenset({"judge", "credential_source"})
+#: Paths into a trial's stored document that are not the setup; a round's identity
+#: leaves them out. A new row ships with a migration calling `round_identity_rekey.py`.
+ROUND_EXCLUDED_PATHS: tuple[tuple[str, ...], ...] = (
+    ("judge",),  # how the trial was graded
+    ("credential_source",),  # how it was paid for
+    ("agent_options", "continue_until_budget"),  # the task's own task.toml setting
+    ("environment", "source_build"),  # how the lane got the task's image
+)
 #: The `agent_options` label naming the skill overlay a run injected, by digest.
 SKILL_OVERLAY_OPTION = "skill_overlay"
 PROVIDER_DEFAULT = "provider_default"
@@ -1346,12 +1351,29 @@ def evaluation_config(
     return None if digest is None else (document, digest)
 
 
+def _without(value: object, path: tuple[str, ...]) -> object:
+    """`value` without the key at `path`, as Postgres `#-` leaves it: a missing key or
+    a parent that is no table changes nothing."""
+    if not isinstance(value, Mapping) or path[0] not in value:
+        return value
+    if len(path) == 1:
+        return {key: item for key, item in value.items() if key != path[0]}
+    return {**value, path[0]: _without(value[path[0]], path[1:])}
+
+
+def round_identity_document(document: Mapping[str, object]) -> object:
+    """The document without `ROUND_EXCLUDED_PATHS`: what every trial of one round
+    shares, and what `round_identity_sql` in `dataset_leaderboard.py` groups rows on."""
+    identity: object = document
+    for path in ROUND_EXCLUDED_PATHS:
+        identity = _without(identity, path)
+    return identity
+
+
 def round_identity_digest(document: Mapping[str, object]) -> str | None:
-    """The `sha256:` digest a round is keyed on: every key except the judge and the
-    credential route, recorded on the document but free to differ between its tasks."""
-    identity = {
-        key: value for key, value in document.items() if key not in ROUND_EXCLUDED_KEYS
-    }
+    """The `sha256:` digest a round is keyed on: the document without what is recorded
+    on it but is not the setup (`ROUND_EXCLUDED_PATHS`)."""
+    identity = round_identity_document(document)
     try:
         encoded = json.dumps(
             identity,

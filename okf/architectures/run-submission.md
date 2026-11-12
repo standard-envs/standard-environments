@@ -2267,7 +2267,7 @@ runs once however many of its versions were asked for, then pages them per asked
 
 `retry_grading_job` refuses a counted regrade whose effective lane leaves the lock of a campaign that can still publish, or whose judge is self-hosted, names no model, or is not the campaign's own judge at its reasoning level (`campaign_regrade_refusal`, "a campaign keeps its judge and reasoning level until it publishes"); from 2026-11-06 to 2026-11-12 any named judge could regrade. A campaign's join form shows that judge, its model and its level and does not let them change (`judgeLocked` on `JudgeControls`), while the judge credential stays the joiner's pick ([campaigns](campaigns.md)). It finds the campaign through the cell that the agent job's run group still holds, because a finished regrade moves the cell's job and a returned task rests on no trial. An `additional` grading replaces nothing and stays open, and an ended campaign holds no lock.
 
-An admin, or the starter while it fills or while nobody else has joined, may end a campaign: waiting tasks stop through group cancel and running ones finish as public trials. A claim whose launch never bound is freed by the `campaign-reconcile` sweep after 15 minutes, on an ended campaign too. `GET /campaigns/{id}/comparison` runs the same live community read as the leaderboard, so it queues behind `leaderboard_admission` too. The sweep leaves a finished job's task claimed while `score_refresh_queue` still holds that job, so a score still owed is never read as unscored. A failed row retries on that family's next change or the score worker's next start, and the task stays claimed until then. Publishing allows one digest per pair of `environment.source_build` and `continue_until_budget`, because both follow the task, through its image policy and its timeout: `terminal-bench-4` 1.1.0 mixes image kinds, so one setup lands under two digests there, and its campaign board lists the other kind as a second row. No launch can name continuation (2026-11-12), so that allowance never admits a choice.
+An admin, or the starter while it fills or while nobody else has joined, may end a campaign: waiting tasks stop through group cancel and running ones finish as public trials. A claim whose launch never bound is freed by the `campaign-reconcile` sweep after 15 minutes, on an ended campaign too. `GET /campaigns/{id}/comparison` runs the same live community read as the leaderboard, so it queues behind `leaderboard_admission` too. The sweep leaves a finished job's task claimed while `score_refresh_queue` still holds that job, so a score still owed is never read as unscored. A failed row retries on that family's next change or the score worker's next start, and the task stays claimed until then. Publishing needs one digest and one model across a campaign's tiles. `environment.source_build` and `continue_until_budget` follow the task, through its image policy and its own task.toml, and are outside a round's identity (`ROUND_EXCLUDED_PATHS`, 2026-11-12), so a benchmark that mixes image kinds (`terminal-bench-4` 1.1.0) is one digest and one row on its campaign board.
 
 ## Custom benchmark runs
 
@@ -3232,15 +3232,12 @@ children, so a group whose tasks continue differently (timer, budget or single-t
 still resolves to one execution plan. A round completion and a campaign name no
 continuation either, so each missing task keeps its own setting, and a trial's
 `agent_options.continue_until_budget` label records what its task did. That label is
-part of a trial's configuration digest, so one setup's long tasks and short tasks sit
-in two exact rows. An exact row's completion plan therefore offers only the missing
-tasks whose own setting lands in that row (`_lands_in_row` in `round_completion.py`,
-which reads each task.toml as the launch does, for a CLI with a `CONTINUATION_SUPPORT`
-row); a task that would fill the other row is left out, since it would run, land
-there, and be offered here again. When none is left the plan answers 409: "none of
-this round's missing tasks can land in this row …". This holds on every lane, for a
-Library round and a Community Standard row; a group row merges both and is not
-filtered. The task and
+outside a round's identity (`ROUND_EXCLUDED_PATHS`, 2026-11-12), as is the image kind,
+so one setup's continued and single-turn tasks fill one row and a completion plan
+offers every missing task without opening a task bundle, on every lane and row kind.
+For one day (PR 1798) the label split a setup into two exact rows and the plan read
+each missing task's task.toml to leave out the other row's tasks; the merged identity
+replaced that filter. The task and
 draft workbenches and the benchmark launcher offer no control for it, and the task
 and draft workspace reads no longer return `continue_until_budget`.
 

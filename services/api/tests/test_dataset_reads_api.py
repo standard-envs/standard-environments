@@ -1842,6 +1842,47 @@ async def test_a_complete_round_gets_a_stored_id_once(
     assert after["items"][0]["round_id"] == str(stored.round_id)
 
 
+async def test_one_setup_is_one_row_whatever_its_tasks_recorded(
+    client, session, two_publications
+) -> None:
+    """A plain trial and a continued, source-built one of one setup cover two tasks of
+    one leaderboard row (2026-11-12), whose configuration names neither fact."""
+    memberships = list(
+        await session.scalars(
+            sa.select(CanonicalDatasetTask)
+            .where(CanonicalDatasetTask.dataset_id == two_publications["alpha"])
+            .order_by(CanonicalDatasetTask.ordinal)
+        )
+    )
+    for index, member in enumerate(memberships[:2]):
+        task = await session.get(Task, member.task_id)
+        assert task is not None
+        job = await _run(session, task, status=RunStatus.SUCCEEDED, submitted_by=READER)
+        trial = await _score(
+            session, job, task, seed=f"one-row-{index}", config_version="1.0.0"
+        )
+        assert trial.evaluation_config is not None
+        if index:
+            trial.evaluation_config = {
+                **trial.evaluation_config,
+                "agent_options": {
+                    **trial.evaluation_config["agent_options"],
+                    "continue_until_budget": True,
+                },
+                "environment": {"type": "docker", "source_build": True},
+            }
+        trial.evaluation_config_digest = round_identity_digest(trial.evaluation_config)
+    await session.commit()
+    await _register(session)
+
+    url = f"/datasets/{two_publications['alpha']}/leaderboard"
+    body = (await client.get(url, headers=as_user(READER))).json()
+
+    incomplete = body["nearest_incomplete_round"]
+    assert (body["incomplete_round_total"], incomplete["covered_task_count"]) == (1, 2)
+    assert incomplete["configuration"]["agent_options"] == {"reasoning_effort": "high"}
+
+
 async def test_the_sweep_rekeys_a_trial_ingested_under_the_judge_digest(
     session, two_publications
 ) -> None:
@@ -2799,11 +2840,11 @@ async def test_leaderboard_lists_a_round_with_frozen_model_parameters(
     assert incomplete["configuration"]["digest"] != listed[0]["configuration"]["digest"]
     # Nor by a digest over their text: a guessed list could be checked against it.
     assert incomplete["configuration"]["digest"] != trials[0].evaluation_config_digest
-    # Its digest is over the model fields the response publishes and the run's
-    # environment; the judges, route and the level shown are not the round's identity.
+    # Its digest is over the model fields the response publishes and the round's lane;
+    # the judges, route, level shown and image kind are not the round's identity.
     label = ("digest", "judges", "credential_source", "effective_reasoning_effort")
     shown = {k: v for k, v in incomplete["configuration"].items() if k not in label}
-    shown["environment"] = trials[0].evaluation_config["environment"]
+    shown["environment"] = {"type": "docker"}
     assert incomplete["configuration"]["digest"] == (
         public_evaluation_configuration_digest(shown)
     )

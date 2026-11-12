@@ -1223,10 +1223,19 @@ the root job's submitter and task count, largest first, named by
 `contributor_label` (display name, else "Contributor"; no submitter, including a
 removed user, reads "Imported"; never an email or id).
 
-A round is identified by its model details only (principal decision 2026-10-08). The
-stored document still records each trial's judge and credential route, but
-`round_identity_digest` hashes it without either (`evaluation_config.ROUND_EXCLUDED_KEYS`),
-so tasks graded by different judges, or run on an API key and a sign-in, fill one round;
+A round is identified by its setup only (principal decisions 2026-10-08 and 2026-11-12).
+The stored document still records each trial's judge, credential route, whether its
+task continued (`agent_options.continue_until_budget`) and how its image was made
+(`environment.source_build`), but `round_identity_digest` hashes it without those four
+paths (`evaluation_config.ROUND_EXCLUDED_PATHS`; the leaderboard groups rows on the same
+registry through `round_identity_sql`), so tasks graded by different judges, run on an
+API key and a sign-in, continued or not, or built from source or pulled, fill one round
+on every lane. Migration `e7b2c9d4a1f6` (2026-11-12) merged the rows one setup held per
+continuation setting and image kind: production's 189 stored identities became 169, and
+13 tasks that had run under both image kinds count both runs as attempts of one row.
+A new path is one registry row and a migration calling
+`services/api/migrations/round_identity_rekey.py`, which re-keys trials, outcomes,
+completed rounds, campaigns and observed-effort rows;
 migrations `a7d2c9e4b1f3` (the judge) and `b8e4f1a7c3d6` (the route, 2026-10-30, which also
 moves `trial_outcomes`) re-keyed every stored trial digest and
 `completed_rounds.config_digest`, dropping a later round that collided with an earlier
@@ -1752,8 +1761,9 @@ Jobs awaiting toolchain preparation report `preparing_runner` before capacity ad
 
 A retained trial whose agent kwargs carry a harness's continue-until-budget shape
 (`admit_continuation_kwargs`) projects as `agent_options.continue_until_budget =
-true` instead of those kwargs, so continuation and single-turn runs are separate
-comparable configurations and the leaderboard prints the label. Any other
+true` instead of those kwargs. Since 2026-11-12 that key is outside a round's identity
+(`ROUND_EXCLUDED_PATHS`): it is each task's own task.toml setting, so a setup's continued
+and single-turn tasks share one leaderboard row and a run shows its own note. Any other
 `continue_*` value leaves the configuration unresolved. Single-turn identities are
 unchanged. `RunRead.continuation` projects the job config's record (`applied`,
 `unsupported`; null for a single-turn run), and the completed-runs table retains it
