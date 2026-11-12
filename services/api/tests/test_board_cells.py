@@ -1,6 +1,7 @@
 """A stored board's configurations, counted trials and cells: written by every build,
 and recalculated after a scored trial only for what it touched."""
 
+import re
 from datetime import timedelta
 
 import pytest
@@ -15,7 +16,7 @@ from ge_api.db.tables import (
     AnalyzeGroupStats,
     TrialOutcome,
 )
-from ge_api.services import analyze_rebuild
+from ge_api.services import analyze_cells, analyze_rebuild
 from ge_api.services.analyze_stats import follow_owner
 from ge_api.testing import drain_score_queue, worker_sessions
 
@@ -651,3 +652,29 @@ async def test_a_board_built_with_no_configurations_is_not_marked_at_every_start
         )
     )
     assert await backfill_board_sections(worker_sessions(session)) == 0
+
+
+async def test_the_gone_cells_delete_hashes_its_kept_list(session):
+    """Planned without the kept list's length, as a prepared statement's generic plan
+    is, the delete looks each cell up in a hash of the list and joins nothing."""
+    numbered = analyze_cells._GONE_CELLS
+    binds = ("board", "key", "tasks", "kept_tasks", "kept_keys")
+    for place, name in enumerate(binds, 1):
+        numbered = re.sub(rf":{name}\b", f"${place}", numbered)
+    await session.execute(sa.text("SET LOCAL plan_cache_mode = force_generic_plan"))
+    await session.execute(
+        sa.text(f"PREPARE gone_cells(uuid, text, text[], text[], text[]) AS {numbered}")
+    )
+    try:
+        plan = "\n".join(
+            await session.scalars(
+                sa.text(
+                    "EXPLAIN (COSTS OFF) EXECUTE gone_cells("
+                    "'00000000-0000-0000-0000-000000000000', 'k', NULL, '{}', '{}')"
+                )
+            )
+        )
+    finally:
+        await session.execute(sa.text("DEALLOCATE gone_cells"))
+    assert "hashed SubPlan" in plan
+    assert "Join" not in plan

@@ -153,15 +153,16 @@ WHERE (analyze_board_trials.task_org, analyze_board_trials.task_name,
                     excluded.job_id, excluded.attempt)
 """
 
-#: The configuration's cells (on the scope's tasks) that a recalculation left out.
+#: The configuration's cells (on the scope's tasks) that a recalculation left out. The
+#: kept list is hashed (`NOT IN`), which no guess at its length can turn into a join.
 _GONE_CELLS = """
 DELETE FROM analyze_board_cells c
  WHERE c.board_id = :board AND c.config_key = :key
    AND (CAST(:tasks AS text[]) IS NULL OR c.task = ANY(CAST(:tasks AS text[])))
-   AND NOT EXISTS (
-     SELECT 1 FROM unnest(CAST(:kept_tasks AS text[]), CAST(:kept_keys AS text[]))
-       AS f(task, key)
-      WHERE f.task = c.task AND f.key = c.key)
+   AND (c.task, c.key) NOT IN (
+     SELECT f.task, f.key
+       FROM unnest(CAST(:kept_tasks AS text[]), CAST(:kept_keys AS text[]))
+         AS f(task, key))
 """
 
 
