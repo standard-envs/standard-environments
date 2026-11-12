@@ -230,3 +230,11 @@ export function qaStream(
 export function qaEvidenceChoicesKey(userId: string, benchmarkId: string) {
   return ["task-qa-evidence-choices", userId, benchmarkId] as const;
 }
+
+/** Whether the caller has a saved conversation with *plugin* in one workspace: a benchmark's, or the one outside any. */
+export async function hasSavedConversations(signal: AbortSignal | undefined, plugin: string, benchmarkId?: string): Promise<boolean> {
+  const params = new URLSearchParams({ plugin });
+  if (benchmarkId) params.set("benchmark_id", benchmarkId);
+  const page = await qaRequest<{ items: unknown[] }>(`/sessions?${params}`, "GET", undefined, signal);
+  return page.items.length > 0;
+}

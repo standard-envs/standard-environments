@@ -177,12 +177,13 @@ covers:
   - "web/src/data/task-qa-client.ts"
 ---
 
-Task QA appears in private benchmark pages for admins as a tab after Prompts,
+Task QA appears in private benchmark pages as a tab after Prompts, for the benchmark's
+owner or an admin whom its launch switch lets in (see Who may chat),
 with the chat inline and retained when switching tabs. My Tasks has no floating
 Task QA entrypoint; conversations begin in the benchmark or eval-set context. Settings →
 Plugins selects Codex, Claude Code or Antigravity CLI, its model, effort and credential; Off disables new turns
-and stops active runtimes. The settings form normalizes a saved Everyone launch
-value to Admins only for conversational plugins, matching the choice it submits.
+and stops active runtimes. The settings form offers Everyone, Admins only and Off for a
+conversational plugin, as for a one-shot one (2026-11-12).
 Public entry points and other harnesses are deferred. Settings offer only harnesses
 with an installed conversation adapter, native trace patterns and a Harbor converter.
 The catalog harness `antigravity-cli` resolves to the pinned `agy` binary through
@@ -201,6 +202,7 @@ next to run plugins and skill2env. It reads the session rows as they are and wri
 Changing the harness or credential applies to new conversations; existing sessions
 keep their frozen credential while it remains healthy and its owner active.
 Off, clearing the configured credential, and credential revocation still stop them.
+On Everyone a session runs on its starter's own pick, so clearing the card's credential stops no session.
 A session on an API key always goes through the platform gateway like a plugin run
 (2026-11-07), the key being any provider's the gateway can call: where the deployment has no
 gateway or user-funded routing is off, `create_session` refuses it (409), and a generation whose
@@ -354,7 +356,11 @@ only restoring the last selected conversation requires local storage. Task-run
 pages support both directions and preserve checked runs across pages.
 
 Only the conversation owner may read or change it, including when the caller is
-another admin. The history picker returns only the owner's session IDs and titles;
+another admin. Its kept traces are the one exception (2026-11-12): Settings → Plugins lists
+every user's conversations of a plugin to admins, each with its masked native logs and ATIF
+files to download (`GET /settings/plugins/{name}/conversations`). Those files hold the
+conversation's prompts, answers and tool calls, masked of credentials only, so an admin who
+downloads one reads what was said; its page, title, history and export stay the owner's. The history picker returns only the owner's session IDs and titles;
 older pages remain reachable through Load older conversations. The picker omits session
 identifiers, shows New conversation for the default untitled name, and refreshes the
 server-generated first-message title after acceptance; meaningful saved titles remain visible.
@@ -400,9 +406,10 @@ read supplies these references without a second history query. Overlapping conne
 keep the union of authorized references until their final connection closes; a slower
 snapshot cannot remove another connection's source wake.
 Each auth wake rechecks the durable sources even when the command revision is unchanged.
-Task-share deletion cannot revoke an admitted runtime: Task QA requires an admin,
-and task visibility grants admins access independently of shares. The targeted share
-hint remains available if runtime admission later includes shared readers.
+A runtime started by someone who is not an admin (Task QA on Everyone, 2026-11-12) reads a
+shared task through its share, so deleting the share refuses that runtime's next claim; the
+targeted share hint wakes it. An admin's runtime is unaffected, since task visibility
+grants admins access independently of shares.
 Transcript text, answer writes and checkpoints do not trigger command reads. A LISTEN
 reconnect wakes subscriptions to reread durable state; a new HTTP connection always
 receives a fresh ready snapshot. A listener disconnect wakes existing streams for one
@@ -674,6 +681,42 @@ takes `plugin` and lists only that plugin's chats, so two plugins share the no-b
 without seeing each other's. Turning one plugin Off stops only its sessions.
 `built_benchmark_id` names what a chat built and is `ON DELETE SET NULL`, unlike `benchmark_id`,
 whose cascade removes the chat.
+
+### Who may chat (2026-11-12)
+
+A conversational plugin answers to the same launch switch as a one-shot one
+(`plugin_settings.launch`). `task_qa.chat_allowed` reads it for a new conversation, before any
+evidence is read, and `task_qa.session_switch` for an existing one (each write, each runtime
+claim, and a prompt comparison's admission in `validate_experiment`); both use
+`plugin_runs.switch_refusal`. On Everyone any
+signed-in user may start a conversation, which freezes their own saved pick (harness, model,
+effort and credential, `user_plugin_picks` through `plugin_runs.launch_picks`) and spends that
+credential; with no pick saved the start answers 409 and the web shows Set up, a button to the
+plugin's Settings page. On Admins only the card's shared pick serves admins and devs, and
+anyone else is refused (403). Off refuses everyone. A plugin no admin has saved counts as
+Admins only. Narrowing Everyone to Admins only refuses another user's next message and
+their runtime's next claim. Widening to Everyone stops a conversation frozen on a credential
+its owner does not hold (one started on the card's shared pick while Admins only): its next
+runtime claim answers 409, as `queued_run_refusal` does for a one-shot run, and the owner
+starts a new one on their own pick.
+
+The chat routes take any signed-in user: the session-bound writes check the owner
+(`session_for`) and then the switch (`ChatUser` in `routers/task_qa_sessions.py`), and Task
+QA's three benchmark routes check the switch for the default plugin (`TaskQaUser`). Stopping
+a turn and every owner read (history, stream, export, artifacts, cited sources) need only
+ownership. Evidence stays scoped by the caller's own rights, so a user who is not an admin
+reads benchmarks they own, tasks visible to them, their own runs and trials visible to them
+(`authorize_context`); Task QA does not open on a benchmark that is only shared with them.
+
+The web asks `GET /analyses/launch-options?plugin=<name>` through `useChatAccess`
+(`web/src/data/chat-access.ts`) at every entry point: the Task QA tab, the chat component,
+Build with agent and its page, and Refine on an Analyze issue. The switch and the pick gate
+starting, never reading: a caller with no pick keeps their conversations, and the start panel
+shows Set up where Start conversation would be. A caller the switch keeps out is asked once
+whether they have conversations in that workspace (`GET /task-qa/sessions`); with any, the
+entry point stays and the start panel says the plugin is off or limited to admins, and with
+none it is hidden. None of this reads the lane, so every harness with a conversation adapter
+behaves the same on every lane.
 
 A conversational `plugin.toml` needs a skill and little else: `targets`, `inputs`, `report` and
 `instruction` are optional for it and still required of a one-shot plugin. Its `[conversation]`
@@ -1013,8 +1056,8 @@ scope. Legacy packets resolve their retained answer turn IDs within the same con
 and refuse missing or foreign references. Human-only requirements remain recoverable
 when unrelated historical evidence becomes unavailable. Refinement uses the shared plugin
 settings, harness runner, Cloud SQL and CAS; there is no separate standalone service or
-database. The initial scope is private
-Task QA for admins. Benchmark conversations discover their refinement target from
+database. The scope is private Task QA, for whoever its launch switch
+lets in. Benchmark conversations discover their refinement target from
 that benchmark's enabled Prompts skill folders, using the imported eval set's
 `se.toml` or saved Pick prompts selection. All eligible prose remains available,
 and the caller's database-backed Prompts view defines initial editable files through
@@ -1082,8 +1125,8 @@ Evaluation setup remains in the refinement card.
 
 ### Refining from an issue (2026-11-01)
 
-The Analyze panel offers Refine on an issue whose `where` is `agent_setup`, to an admin of a custom
-benchmark, unless the issue is dismissed. Other kinds and public datasets show no button: the loop
+The Analyze panel offers Refine on an issue whose `where` is `agent_setup`, on a custom benchmark,
+to its owner or an admin whom Task QA's launch switch lets in, unless the issue is dismissed. Other kinds and public datasets show no button: the loop
 tunes the agent's setup, and a refinement target is a benchmark's Prompts. Production held 525
 `agent_setup` issues of 846 on 2026-11-01.
 
@@ -1342,7 +1385,7 @@ New admissions use the shipped bundle until a compatible revision is prepared.
 Settings lists no skill revisions: its Private skill revisions section and the
 `/task-qa/skill-activations` list and reset routes were retired on 2026-11-10, when no
 activation was live. An owner recovers an active revision through Roll back in Task QA,
-which needs the admin role. Benchmark activation supplies the overlay only
+which Task QA's launch switch must still allow them. Benchmark activation supplies the overlay only
 when the user opts into `use_active_skill` and supplies no explicit overlay.
 The submit route freezes the resolved overlay in the saved launch request and each
 child job configuration; omitting the opt-in retains the image default. Frozen
@@ -1367,7 +1410,7 @@ Operators can cancel private jobs, groups or plugin analyses through admin-only 
 that return only an acceptance acknowledgment; private read projections stay denied.
 
 Refinement evidence reads reauthorize their frozen scope; using or clearing an
-owned activation does not require access to its old evidence. The My Tasks run picker applies the shared owner-only job predicate before pagination.
+owned activation does not require access to its old evidence. The My Tasks run picker lists the runs `authorize_context` accepts (`visibility.job_owned`: the caller's own, and for an admin every run that is not private skill evidence) before pagination.
 Generic plugin
 diagnostics apply source authorization to refinements, private overlays and derived
 comparisons across inventories, file lists, individual downloads and archives.

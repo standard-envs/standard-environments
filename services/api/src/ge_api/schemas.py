@@ -5298,6 +5298,30 @@ class PluginRunRead(BaseModel):
     created_at: datetime
 
 
+class PluginConversationFile(BaseModel):
+    """One trace a conversation kept: its masked native log or the ATIF made from it."""
+
+    index: int
+    path: str
+    format: str
+    #: On a native log: whether its ATIF was `converted`, `failed` or is `unavailable`.
+    atif_status: str | None = None
+    size_bytes: int
+
+
+class PluginConversationRead(BaseModel):
+    """One conversation of a chat plugin, for the admin's list of its recent ones."""
+
+    session_id: UUID
+    owner_id: str
+    status: str
+    agent: str
+    model: str
+    error: str | None = None
+    created_at: datetime
+    files: list[PluginConversationFile]
+
+
 class PluginRunLaunch(BaseModel):
     """Run an in-app plugin over exactly one target."""
 
