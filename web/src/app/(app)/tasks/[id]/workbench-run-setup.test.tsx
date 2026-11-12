@@ -1331,9 +1331,9 @@ describe("gcpbatch boot disk (ticket 415)", () => {
 
 });
 
-describe("keep agent working until time budget", () => {
-  /** Renders the task workbench over a task whose workspace names *onByDefault*. */
-  function renderWithDefault(onByDefault: boolean | null) {
+describe("continue until budget", () => {
+  /** Renders the task workbench over one accepted task. */
+  function renderWorkbench() {
     const task: Task = {
       id: "6e1d2f30-0000-4000-8000-00000000c0de",
       org: "proximal-evals",
@@ -1352,7 +1352,6 @@ describe("keep agent working until time budget", () => {
       gatePassed: false,
       authorRunStatus: "not_applicable",
       provenance: "benchmark_reference",
-      continueUntilBudget: onByDefault,
     };
     vi.spyOn(authoringApi, "loadTaskPreviewWorkspace").mockResolvedValue({
       task,
@@ -1372,22 +1371,12 @@ describe("keep agent working until time budget", () => {
     );
   }
 
-  it("starts checked on a long-horizon task and the user can turn it off", async () => {
-    renderWithDefault(true);
-    const toggle = await screen.findByRole("checkbox", {
-      name: "Keep agent working until time budget",
-    });
+  it("offers no control: the task's own task.toml decides", async () => {
+    renderWorkbench();
 
-    expect(toggle).toBeChecked();
-    await userEvent.click(toggle);
-    expect(toggle).not.toBeChecked();
-  });
-
-  it.each([false, null])("starts unchecked when the task default is %s", async (onByDefault) => {
-    renderWithDefault(onByDefault);
-
+    await screen.findAllByRole("button", { name: /run/i });
     expect(
-      await screen.findByRole("checkbox", { name: "Keep agent working until time budget" }),
-    ).not.toBeChecked();
+      screen.queryByRole("checkbox", { name: "Keep agent working until time budget" }),
+    ).toBeNull();
   });
 });

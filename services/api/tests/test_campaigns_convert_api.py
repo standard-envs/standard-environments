@@ -212,16 +212,16 @@ async def test_a_convert_with_other_agent_options_is_refused(
     assert refused.status_code == 409, refused.text
     assert refused.json()["detail"] == (
         "this round ran with options reasoning_effort=high; its campaign runs the"
-        " same options, continuation and skill overlay included"
+        " same options, skill overlay included"
     )
     assert await session.scalar(sa.select(sa.func.count()).select_from(Campaign)) == 0
 
 
-async def test_a_convert_naming_no_continuation_on_a_continued_round_is_refused(
+async def test_a_convert_of_a_continued_exact_round_carries_its_scores(
     client, session, users, fake_catalogs
 ) -> None:
-    """An exact round's one digest ran with continuation; a start that leaves it to each
-    task would carry those scores into a campaign that fills another digest."""
+    """An exact round whose digest's task continued converts like any other: no start
+    names continuation, and the continued score is carried."""
     dataset_id, children, _ = await _round_source(client, session, fake_catalogs)
     await _own_api_key(client, session, OTHER)
     trial = await session.scalar(
@@ -236,9 +236,9 @@ async def test_a_convert_naming_no_continuation_on_a_continued_round_is_refused(
     }
     await session.commit()
     run = await _plan_run(client, _completion_url(dataset_id))
-    assert run.pop("continue_until_budget") is True
+    assert "continue_until_budget" not in run
 
-    refused = await client.post(
+    converted = await client.post(
         "/campaigns",
         json=_range(
             run, 0, 1, "convert", dataset_id=str(dataset_id), round=LIBRARY_ROUND
@@ -246,11 +246,9 @@ async def test_a_convert_naming_no_continuation_on_a_continued_round_is_refused(
         headers=as_user(OTHER),
     )
 
-    assert refused.status_code == 409, refused.text
-    assert (
-        "its campaign runs the same options, continuation" in refused.json()["detail"]
-    )
-    assert await session.scalar(sa.select(sa.func.count()).select_from(Campaign)) == 0
+    assert converted.status_code == 202, converted.text
+    tiles = await _cells(session, converted.json()["campaign_id"])
+    assert tiles[0].state == "finished"
 
 
 async def test_a_convert_waits_for_the_converters_running_completion(
@@ -1271,7 +1269,7 @@ async def test_a_pooled_row_carries_tasks_scored_with_and_without_continuation(
         benchmark, configuration_id=row["configuration_id"], group_id=group_id
     )
     run = await _plan_run(client, url, params)
-    assert run.get("continue_until_budget") is None
+    assert "continue_until_budget" not in run
 
     converted = await client.post(
         "/campaigns",
@@ -1296,7 +1294,7 @@ async def test_a_pooled_row_carries_tasks_scored_with_and_without_continuation(
     )
     campaign = await session.get(Campaign, UUID(campaign_id))
     await session.refresh(campaign)
-    assert campaign.setup["continue_until_budget"] is None
+    assert "continue_until_budget" not in campaign.setup
 
 
 async def test_a_group_holding_an_unreviewed_task_carries_no_trial(

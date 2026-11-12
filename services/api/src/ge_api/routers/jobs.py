@@ -407,7 +407,6 @@ async def create_job(
             ),
             may_spend_platform=may_spend_platform(principal, services.settings),
             task_continuation=continuation,
-            continue_until_budget=body.continue_until_budget,
             compaction=body.compaction,
             skill_overlay=skill_overlay,
         )

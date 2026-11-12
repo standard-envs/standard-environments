@@ -660,8 +660,6 @@ export interface SubmitRunGroupInput {
     /** User-set cap on concurrent trials for a run riding a subscription
      *  CLI's own rate limiter (429); every lane honours it. */
     readonly maxConcurrency?: number;
-    /** Continue until budget on every task; absent keeps each task's default. */
-    readonly continueUntilBudget?: boolean;
     /** Harness -> false sends that agent no compaction setting; left out is on. */
     readonly compaction?: Readonly<Record<string, false>>;
     /** 194: sent explicitly; server default is 1 when this is omitted. */
@@ -1047,9 +1045,6 @@ export function runBody(run: SubmitRunGroupInput["run"]) {
     n_attempts: run.nAttempts,
     ...(run.maxConcurrency !== undefined
       ? { max_concurrency: run.maxConcurrency }
-      : {}),
-    ...(run.continueUntilBudget !== undefined
-      ? { continue_until_budget: run.continueUntilBudget }
       : {}),
     ...(run.compaction && Object.keys(run.compaction).length > 0
       ? { compaction: run.compaction }

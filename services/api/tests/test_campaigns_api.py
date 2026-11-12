@@ -75,7 +75,6 @@ SETUP_FIELDS = {
     "n_attempts",
     "judge",
     "lane",
-    "continue_until_budget",
 }
 # Each launch field is decided here, so a new one cannot skip the lock unnoticed.
 LOCKED_LAUNCH_FIELDS = {
@@ -85,7 +84,6 @@ LOCKED_LAUNCH_FIELDS = {
     "agent_options",
     "model_effort",
     "keeps_default_effort",
-    "continue_until_budget",
     "n_attempts",
     "sandbox",
     "harness_versions",
@@ -419,10 +417,10 @@ def test_every_launch_field_is_locked_refused_or_the_contributors_own() -> None:
     assert set(RunGroupLaunchRequest.model_fields) == decided
 
 
-async def test_a_join_choosing_other_continuation_is_refused(
+async def test_a_join_cannot_name_continuation(
     client, session, users, fake_catalogs
 ) -> None:
-    """A launch can override each task's default, which moves the digest it lands on."""
+    """Each task decides its own continuation, so a launch has no field for it."""
     dataset_id, run = await _bench(client, session, fake_catalogs)
     started = await _start(client, dataset_id, run)
 
@@ -440,8 +438,8 @@ async def test_a_join_choosing_other_continuation_is_refused(
         headers=as_user(OTHER),
     )
 
-    assert refused.status_code == 409, refused.text
-    assert "continue_until_budget" in refused.json()["detail"]
+    assert refused.status_code == 422, refused.text
+    assert "continue_until_budget" in refused.text
 
 
 async def test_a_self_hosted_judge_cannot_start_a_campaign(

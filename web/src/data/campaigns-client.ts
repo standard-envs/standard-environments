@@ -54,7 +54,6 @@ const setupWireSchema = z.object({
   n_attempts: z.number().int().positive(),
   judge: z.record(z.string(), z.string()),
   lane: z.string(),
-  continue_until_budget: z.boolean().nullable().default(null),
 });
 
 const campaignWireSchema = z.object({
@@ -159,8 +158,6 @@ export interface CampaignSetup {
   readonly nAttempts: number;
   readonly judge: Readonly<Record<string, string>>;
   readonly lane: string;
-  /** Null follows each task's default; only a hand-built start sets it, and a join must match. */
-  readonly continueUntilBudget: boolean | null;
 }
 
 /** A campaign as a card reads it; the `viewer` fields come only from a single read. */
@@ -333,7 +330,6 @@ function campaignFromWire(wire: z.infer<typeof campaignWireSchema>): Campaign {
       nAttempts: setup.n_attempts,
       judge: setup.judge,
       lane: setup.lane,
-      continueUntilBudget: setup.continue_until_budget,
     },
     viewerRef: wire.viewer_ref,
     viewerGroupIds: wire.viewer_group_ids,

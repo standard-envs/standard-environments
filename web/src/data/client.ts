@@ -119,9 +119,6 @@ export type StartRunInput = RunSubject & {
   readonly env?: Record<string, string>;
   /** Execution lane (121): the worker's own lane, or a GCP Batch VM pair. */
   readonly sandbox?: SandboxProvider;
-  /** Keep a supporting agent working until its time budget; absent takes the
-   *  task's own default (long-horizon tasks continue). */
-  readonly continueUntilBudget?: boolean;
   /** Harness -> false sends that agent no compaction setting; left out is on. */
   readonly compaction?: Readonly<Record<string, false>>;
   /** GCP Batch boot disk in GB (415); the worker default applies when absent. */
@@ -752,9 +749,6 @@ export async function startRun(input: StartRunInput): Promise<PlatformJob> {
       ...(input.env ? { env: input.env } : {}),
       ...(input.sandbox
         ? { sandbox: sandboxBody(input.sandbox, input.sandboxDiskGb) }
-        : {}),
-      ...(input.continueUntilBudget !== undefined
-        ? { continue_until_budget: input.continueUntilBudget }
         : {}),
       ...(input.compaction && Object.keys(input.compaction).length > 0
         ? { compaction: input.compaction }

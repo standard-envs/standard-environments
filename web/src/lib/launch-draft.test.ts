@@ -6,7 +6,7 @@ const SLOT = launchDraftSlot("dev-contributor", "custom:b1", "tasks");
 /** A draft as the launcher writes it, with one OpenRouter target. */
 const DRAFT: LaunchDraft = {
   targets: [{ harness: "claude-code", providerModelId: "deepseek/deepseek-v4.1-flash-1017", credentialId: "c1", credentialSource: "byo_api_key", harnessVersion: "2.1.322" }],
-  rounds: 2, maxConcurrency: "4", continuation: "on", useActiveSkill: false,
+  rounds: 2, maxConcurrency: "4", useActiveSkill: false,
   skillOverlay: { overlayId: "", compare: false }, automaticRetries: 1, runLane: "gcpbatch",
   judge: { backend: "codex", model: "gpt-5.6-sol", effort: "low", credentialId: "j1" },
 };
@@ -18,6 +18,16 @@ it("reads back what it wrote, without the stored model freshness", () => {
   writeLaunchDraft(SLOT, fresh);
   expect(readLaunchDraft(SLOT)).toEqual(DRAFT);
   expect(readLaunchDraft(launchDraftSlot("dev-contributor", "custom:b1", "prompts"))).toBeNull();
+});
+
+it("reads a draft saved while the launcher still had a continuation pick, without it", () => {
+  const slot = launchDraftSlot("dev-contributor", "dataset:old", "tasks");
+  window.sessionStorage.setItem(slot, JSON.stringify({ ...DRAFT, continuation: "on" }));
+
+  const read = readLaunchDraft(slot);
+
+  expect(read?.rounds).toBe(DRAFT.rounds);
+  expect(read?.targets).toHaveLength(1);
 });
 
 it("reads a malformed or foreign value as no draft", () => {

@@ -39,31 +39,16 @@ def test_unresolved_configuration_uses_database_null() -> None:
     assert Trial.__table__.c.evaluation_config.type.none_as_null is True
 
 
-@pytest.mark.parametrize(
-    ("continues", "plain", "continued"),
-    [(None, True, True), (True, False, True), (False, True, False)],
-    ids=("task-decides", "forced-on", "forced-off"),
-)
-def test_a_launch_that_leaves_continuation_to_the_task_matches_either_record(
-    continues: bool | None, plain: bool, continued: bool
-) -> None:
-    """A trial records continuation only when its task continued, so a launch naming
-    none matches both records, and a forced one only the record it would write."""
+def test_a_trials_continuation_is_not_part_of_a_launchs_options() -> None:
+    """A trial records continuation only when its task continued, and no launch names
+    it, so the same options match a continued record and a plain one."""
     options = {"reasoning_effort": "high"}
     ran_on = {**options, "continue_until_budget": True}
 
-    run: dict[str, object] = {"agent_options": options}
-    if continues is not None:
-        run["continue_until_budget"] = continues
-
-    assert same_options("codex", run, "", options, task_decides=True) is plain
-    assert same_options("codex", run, "", ran_on, task_decides=True) is continued
-    other = {"agent_options": {"reasoning_effort": "low"}}
-    assert not same_options("codex", other, "", options, task_decides=True)
-    # A start that converts one digest names its continuation; none reads as off.
-    exact = same_options("codex", run, "", ran_on, task_decides=False)
-    assert exact is (continues is True)
-    assert same_options("codex", run, "", options, task_decides=False) is plain
+    assert same_options("codex", options, "", options)
+    assert same_options("codex", options, "", ran_on)
+    assert not same_options("codex", {"reasoning_effort": "low"}, "", options)
+    assert not same_options("codex", options, "overlay", options)
 
 
 def test_retained_reasoning_uses_the_reviewed_cross_provider_vocabulary() -> None:

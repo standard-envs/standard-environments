@@ -51,7 +51,6 @@ def task_display_document(
     projection: tuple[str, str, CriteriaProjection],
 ) -> dict[str, Any]:
     """Serialize the immutable workspace fields shared by REST and prepared reads."""
-    from ge_api.services.continuation import workspace_continuation_default
     from ge_api.services.task_config import parsed_task_toml
 
     instruction, task_toml, criteria = projection
@@ -62,7 +61,6 @@ def task_display_document(
         "criteria": asdict(criteria),
         "config": config,
         "verifier_modes": verifier_modes,
-        "continue_until_budget": workspace_continuation_default(task_toml),
     }
 
 

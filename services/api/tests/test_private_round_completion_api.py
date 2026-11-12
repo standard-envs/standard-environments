@@ -202,8 +202,9 @@ async def test_a_running_completion_holds_its_tasks_only_for_the_model_it_runs(
 async def test_a_running_completion_holds_only_rows_its_version_and_options_fill(
     client, session, users, fake_catalogs
 ) -> None:
-    """Review 1444: a running completion fills no exact row at another CLI version
-    or continuation setting, but does fill a pooled row that admits its version."""
+    """Review 1444: a running completion fills no exact row at another CLI version,
+    but does fill a pooled row that admits its version; each task decides its own
+    continuation, so it holds the exact row that continued as well."""
     from ge_api.schemas import DatasetLeaderboardProgressConfigurationRead
     from ge_api.services.round_completion import TaskSource, _tasks_in_flight
     from ge_core.ports.identity import Principal, Role
@@ -231,7 +232,9 @@ async def test_a_running_completion_holds_only_rows_its_version_and_options_fill
     caller = Principal(user_id=USER, role=Role.CONTRIBUTOR)
 
     assert await _tasks_in_flight(session, caller, source, other_version) == {}
-    assert await _tasks_in_flight(session, caller, source, continued) == {}
+    assert set(await _tasks_in_flight(session, caller, source, continued)) == {
+        tasks[1].task_id
+    }
     pooled = {"codex": ["0.156.1", round_model.harness_version]}
     held = await _tasks_in_flight(
         session, caller, source, other_version, admitted=pooled
@@ -394,8 +397,8 @@ async def test_a_pooled_row_holds_a_running_completion_of_any_option_it_merges(
 async def test_a_running_launch_naming_no_continuation_holds_either_exact_row(
     client, session, users, fake_catalogs
 ) -> None:
-    """A pooled row's completion names no continuation, so each task decides and its
-    trial may land in the exact row that continued or the one that did not."""
+    """No launch names continuation, so each task decides and its trial may land in
+    the exact row that continued or the one that did not."""
     from ge_api.schemas import DatasetLeaderboardProgressConfigurationRead
     from ge_api.services.round_completion import TaskSource, _tasks_in_flight
     from ge_core.ports.identity import Principal, Role
@@ -404,7 +407,7 @@ async def test_a_running_launch_naming_no_continuation_holds_either_exact_row(
     url, params = _standard_url(benchmark)
     plan = (await client.get(url, params=params, headers=as_user(USER))).json()
     request = plan["requests"][0]
-    del request["run"]["continue_until_budget"]
+    assert "continue_until_budget" not in request["run"]
     launched = await client.post("/run-groups", json=request, headers=as_user(USER))
     assert launched.status_code == 202, launched.text
     round_model = DatasetLeaderboardProgressConfigurationRead.model_validate(

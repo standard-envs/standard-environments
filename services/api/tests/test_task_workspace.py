@@ -158,8 +158,6 @@ weight = 2.0
         "can_edit": True,
         "can_save_private": True,
         "can_run": True,
-        # The corpus task names no agent timeout: short, so no continuation.
-        "continue_until_budget": False,
     }
     assert response.headers["cache-control"] == "private, no-store"
     vary = {

@@ -85,7 +85,6 @@ from ge_api.services.visibility import (
     public_task_clause,
     public_task_trial_clause,
 )
-from ge_core.harbor.continuation import TASK_CONTINUATION_KEY
 from ge_core.harbor.launch_options import provider_row_for_harness
 from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.models.model_shapes import (
@@ -232,10 +231,9 @@ def resolved_setup(
     *,
     provider: str,
     model: str,
-    continues: bool | None,
 ) -> dict[str, Any]:
     """What a launched job resolved to, as a named list, since a snapshot also holds
-    credential ids and sandbox fields; *continues* is the launch's own override."""
+    credential ids and sandbox fields; continuation is each task's own, so not here."""
     harness = snapshot.targets[0][0]
     options = dict(snapshot.agent_kwargs)
     # Review finding shown invalid: sampling, compaction and sandbox fields stay out of
@@ -252,7 +250,6 @@ def resolved_setup(
         "n_attempts": snapshot.n_attempts,
         "judge": {k: v for k, v in snapshot.env if k in _JUDGE_SELECTORS},
         "lane": snapshot.environment,
-        "continue_until_budget": continues,
     }
 
 
@@ -266,7 +263,6 @@ def _picked_setup(run: RunGroupLaunchRequest) -> dict[str, Any]:
         "n_attempts": run.n_attempts,
         "judge": run.env.as_mapping(),
         "lane": run.sandbox.provider,
-        "continue_until_budget": run.continue_until_budget,
     }
 
 
@@ -650,7 +646,6 @@ async def _claim_launch_bind(
             await _launched_snapshot(session, group),
             provider=join.provider,
             model=join.model,
-            continues=join.run.continue_until_budget,
         )
         if locked is not None and (differ := _differences(locked, setup)):
             raise CampaignRefused(
@@ -873,19 +868,10 @@ async def _carry(
 def _fits(
     harness: str, options: Mapping[str, Any], recorded: Mapping[str, Any] | None
 ) -> bool:
-    """Whether a trial's `recorded` options are this setup's `options`, as text;
-    continue-until-budget is not compared, so a score run either way fills the task."""
-    # Review findings shown invalid: the owner's rule (2026-11-12) is that a round is
-    # whatever scores a task, and the board's pooled row counts both settings; the
-    # key is dropped here, not in `same_options`, whose other callers (a round's
-    # hold and its start check) compare what a launch runs.
-    mine, theirs = (
-        _as_text({k: v for k, v in each.items() if k != TASK_CONTINUATION_KEY})
-        for each in (options, recorded or {})
-    )
+    """Whether a trial's `recorded` options are this setup's `options`, as text; a
+    trial's continuation is its task's own setting, so either record fits."""
     # A campaign runs no overlay, so a trial recording one is another setup.
-    run = {"agent_options": mine}
-    return same_options(harness, run, "", theirs, task_decides=True)
+    return same_options(harness, _as_text(options), "", _as_text(recorded or {}))
 
 
 def _as_text(options: Mapping[str, Any]) -> dict[str, str]:
@@ -896,13 +882,10 @@ def _as_text(options: Mapping[str, Any]) -> dict[str, str]:
 
 
 def _locked_options(setup: Mapping[str, Any]) -> dict[str, Any]:
-    """A stored setup's options as a trial records them: reasoning level and
-    continuation included."""
+    """A stored setup's options as a trial records them, reasoning level included."""
     options = dict(setup["options"])
     if setup["reasoning_effort"] is not None:
         options[reasoning_effort_kwarg(setup["harness"])] = setup["reasoning_effort"]
-    if setup["continue_until_budget"] is not None:
-        options[TASK_CONTINUATION_KEY] = setup["continue_until_budget"]
     return options
 
 
@@ -1153,7 +1136,7 @@ async def start_campaign(
         shown_options = ", ".join(f"{k}={v}" for k, v in sorted(options.items()))
         raise CampaignRefused(
             f"this round ran with options {shown_options or 'default'}; its campaign"
-            " runs the same options, continuation and skill overlay included"
+            " runs the same options, skill overlay included"
         )
     campaign_id = await _reserve(
         session,
@@ -1191,10 +1174,6 @@ async def start_campaign(
         if source.custom_benchmark_id is not None:
             join = await _pinned(session, join, source.custom_benchmark_id)
         picked_options = launch_options(launched)
-        # A launch that forces continuation names it; one that does not leaves it to
-        # each task, so its setup names none.
-        if launched.get("continue_until_budget") is not None:
-            picked_options[TASK_CONTINUATION_KEY] = launched["continue_until_budget"]
         if effort is not None:
             picked_options.setdefault(reasoning_effort_kwarg(harness), effort)
         picked_judge = body.run.env.as_mapping()

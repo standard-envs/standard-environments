@@ -444,7 +444,7 @@ one head conflict on that line instead of both merging (2026-11-07, Q3); the cod
 
 ## Inline launch presentation
 
-The benchmark launcher and single-task setup group controls into Agent, Grading, and Execution. Every applicable control stays visible inline, including rounds, concurrency, continuation, retries, and execution lane where supported; grouping adds no wizard steps or hidden advanced settings. Submission payloads, defaults, readiness checks, and lane authorization are unchanged.
+The benchmark launcher and single-task setup group controls into Agent, Grading, and Execution. Every applicable control stays visible inline, including rounds, concurrency, retries, and execution lane where supported; grouping adds no wizard steps or hidden advanced settings. Submission payloads, defaults, readiness checks, and lane authorization are unchanged.
 
 The shared judge picker re-reads a pending account model list when the main VM stores a
 listing (a `listings:` live event, `okf/architectures/live-events.md`) for up to 120
@@ -3193,12 +3193,19 @@ Owners can populate the selected benchmark through [exact owned-version append](
 
 ## Continue until budget (2026-10-02)
 
-A launch may carry `continue_until_budget` (true, false or absent) on `POST /jobs`
-and on a run group's `run`. Absent takes the task's default from its task.toml:
-`[metadata.ge] continue_until_budget` when the task sets it, otherwise on for a
-long-horizon task (`[agent].timeout_sec` at least 8 h, the same
-`LONG_HORIZON_AGENT_TIMEOUT_SEC` dataset admission uses) and off for the rest. A
-declared value that is not a boolean refuses the launch.
+Whether an agent keeps working until its time budget is the task's own setting, read
+from its task.toml and nothing else: `[metadata.ge] continue_until_budget` when the
+task sets it, otherwise on for a long-horizon task (`[agent].timeout_sec` at least
+8 h, the same `LONG_HORIZON_AGENT_TIMEOUT_SEC` dataset admission uses) and off for
+the rest. A declared value that is not a boolean refuses the launch.
+
+No launch sets it (2026-11-12). `POST /jobs` and a run group's `run` have no
+`continue_until_budget` field, so a body that sends one is refused with a 422 naming
+it, on every lane. From 2026-10-02 until then a launch could force it on or off for
+every task; on 2026-11-10 a server-built round completion did that to 146 tasks of
+one production round, each of which then ran until its timeout. A stored launch
+that carries the old field still reruns and retries: `_current_launch`
+(`run_group_reruns.py`) drops it with the other retired fields.
 
 The submit reads task.toml with `read_bundle_files` (a run group reads its tasks 16
 at a time; a missing or legacy bundle has no default), and `plan_continuation` gives
@@ -3212,15 +3219,14 @@ single-turn job has no record. The raw `continue_*` launch options stay hidden: 
 runner admits the codex kwargs only in the registry's exact shape and only when the
 record names the harness.
 
-An unset choice is popped from a run group's intent digest, so groups hashed before
-this field replay unchanged. `execution_snapshot` drops continuation kwargs before
-comparing children, so a task-default group whose tasks continue differently (timer,
-budget or single-turn) still resolves to one execution plan. Round completion sets the choice explicitly from the
-round's `agent_options.continue_until_budget` label, so a single-turn round is never
-completed with continuation. The task and draft workbenches show a "Keep agent
-working until time budget" checkbox whose default is the workspace read's
-`continue_until_budget`; the request carries the field only after the user flips it.
-The benchmark launcher offers Task default, On for every task, or Off.
+A run group's intent digest has no continuation key, as a group that left it unset
+always hashed. `execution_snapshot` drops continuation kwargs before comparing
+children, so a group whose tasks continue differently (timer, budget or single-turn)
+still resolves to one execution plan. A round completion and a campaign name no
+continuation either, so each missing task keeps its own setting, and a trial's
+`agent_options.continue_until_budget` label records what its task did. The task and
+draft workbenches and the benchmark launcher offer no control for it, and the task
+and draft workspace reads no longer return `continue_until_budget`.
 
 Toolchain refusal diagnostics state the mismatch and required compatible image. Readiness and the durable preparation hold supply recovery status; a terminal refusal does not promise another automatic attempt. Recipe hashing activates with this repair path, preserving compatible images during the preceding foundation rollout.
 

@@ -270,10 +270,6 @@ function BenchmarkRunLauncherIntent({
   const [rounds, setRounds] = useState(locked?.nAttempts ?? draft?.rounds ?? 1);
   // `null` until the user edits the cap; a cleared field stays uncapped.
   const [maxConcurrencyInput, setMaxConcurrencyInput] = useState<string | null>(draft?.maxConcurrency ?? null);
-  // "" keeps each task's own default; "on"/"off" applies to every task.
-  const [continuation, setContinuation] = useState<"" | "on" | "off">(
-    locked ? (locked.continueUntilBudget === null ? "" : locked.continueUntilBudget ? "on" : "off") : (draft?.continuation ?? ""),
-  );
   // "" runs each task image's own skills; an id injects that uploaded overlay.
   const [useActiveSkill, setUseActiveSkill] = useState(draft?.useActiveSkill ?? false);
   const [skillOverlay, setSkillOverlay] = useState(draft?.skillOverlay ?? { overlayId: "", compare: false });
@@ -514,13 +510,13 @@ function BenchmarkRunLauncherIntent({
   useEffect(() => {
     if (locked) return;
     writeLaunchDraft(draftSlot, {
-      targets: rawTargets, rounds, maxConcurrency: maxConcurrencyInput, continuation, useActiveSkill,
+      targets: rawTargets, rounds, maxConcurrency: maxConcurrencyInput, useActiveSkill,
       skillOverlay, automaticRetries, runLane,
       judge: judgeRestored || !keptJudge
         ? { backend: judgeBackend, model: judgeModel, effort: judgeEffort, credentialId: judgeCredentialId }
         : keptJudge,
     });
-  }, [locked, draftSlot, rawTargets, rounds, maxConcurrencyInput, continuation, useActiveSkill, skillOverlay,
+  }, [locked, draftSlot, rawTargets, rounds, maxConcurrencyInput, useActiveSkill, skillOverlay,
     automaticRetries, runLane, judgeRestored, keptJudge, judgeBackend, judgeModel, judgeEffort, judgeCredentialId]);
 
   useEffect(() => {
@@ -640,7 +636,6 @@ function BenchmarkRunLauncherIntent({
       ...(maxConcurrency
         ? { maxConcurrency: Number(maxConcurrency) }
         : {}),
-      ...(continuation ? { continueUntilBudget: continuation === "on" } : {}),
       ...(configured.compaction ? { compaction: configured.compaction } : {}),
       ...(Object.keys(harnessVersionsFor(roster, group)).length > 0
         ? { harnessVersions: harnessVersionsFor(roster, group) }
@@ -1048,24 +1043,6 @@ function BenchmarkRunLauncherIntent({
             {comparedRuns > 1 ? (
               <span>{`The cap is shared across the ${comparedRuns} compared versions.`}</span>
             ) : null}
-          </label>
-          <label hidden={Boolean(campaign)} className="grid gap-1 font-mono text-[11px] text-faint">
-            Keep agent working until time budget
-            <select
-              aria-label="Keep agent working until time budget"
-              value={continuation}
-              disabled={isSubmitting}
-              className="input w-56"
-              onChange={(event) =>
-                changeIntent(() =>
-                  setContinuation(event.target.value as "" | "on" | "off"),
-                )
-              }
-            >
-              <option value="">Task default (long tasks on)</option>
-              <option value="on">On for every task</option>
-              <option value="off">Off (single turn)</option>
-            </select>
           </label>
           <div
             data-launch-step="automatic-retries"

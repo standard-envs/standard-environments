@@ -395,11 +395,11 @@ async def test_a_round_with_a_level_is_not_planned_as_a_default(
 
 
 @pytest.mark.parametrize("continued", [True, False], ids=("continued", "plain"))
-async def test_an_exact_round_replays_the_continuation_its_digest_ran(
+async def test_an_exact_rounds_plan_names_no_continuation(
     client, session, users, fake_catalogs, continued: bool
 ) -> None:
-    """One stored digest holds one continuation, so its completion forces that value
-    on every missing task and the new trials land in the same round."""
+    """Each task decides its own continuation, so a Library round's plan names none
+    whether its digest's trials continued or not."""
     dataset_id, children, _ = await _round_source(client, session, fake_catalogs)
     await _own_api_key(client, session, OTHER)
     if continued:
@@ -418,7 +418,7 @@ async def test_an_exact_round_replays_the_continuation_its_digest_ran(
 
     assert preview.status_code == 200, preview.text
     run = preview.json()["requests"][0]["run"]
-    assert run["continue_until_budget"] is continued
+    assert "continue_until_budget" not in run
 
 
 async def _own_sign_in(session, user: str, *, label: str) -> str:

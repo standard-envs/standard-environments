@@ -758,39 +758,6 @@ describe("usePlatformRun", () => {
     );
   });
 
-  it.each([true, false, undefined])(
-    "passes a continuation pick of %s to the launch and omits an untouched one",
-    async (pick) => {
-      vi.spyOn(api, "fetchActiveJob").mockResolvedValue(null);
-      const start = vi.spyOn(api, "startRun").mockResolvedValue(pendingJob);
-      vi.spyOn(api, "fetchJob").mockResolvedValue(pendingJob);
-      const { Wrapper } = wrapper();
-      const mounted = renderHook(
-        () =>
-          usePlatformRun(
-            {
-              draftId: "bc5c2804-e7c5-416f-b13f-5b6e61ef25cd",
-              revisionId: "a21c4102-86f0-408d-b39e-00b0a4f3aa42",
-            },
-            "dev-contributor",
-          ),
-        { wrapper: Wrapper },
-      );
-      await waitFor(() => expect(mounted.result.current.canStart).toBe(true));
-
-      await act(async () => {
-        await mounted.result.current.start({
-          selection: "codex",
-          ...(pick === undefined ? {} : { continueUntilBudget: pick }),
-        });
-      });
-
-      const input = start.mock.calls[0]![0];
-      expect("continueUntilBudget" in input).toBe(pick !== undefined);
-      expect(input.continueUntilBudget).toBe(pick);
-    },
-  );
-
   it("tracks a launched job through server authority without browser storage", async () => {
     vi.spyOn(api, "resolveLaunchTaskId").mockResolvedValue(fixtures.TASK_ID);
     const active = vi

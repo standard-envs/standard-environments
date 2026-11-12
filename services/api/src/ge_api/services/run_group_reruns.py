@@ -39,7 +39,8 @@ from ge_core.ports.runner import RunStatus
 
 _FINAL = {RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED}
 #: Fields the launch form dropped that older stored launches still carry.
-_RETIRED_LAUNCH_FIELDS = frozenset({"max_spend_per_run_usd"})
+# `continue_until_budget`: a launch could force it until 2026-11-12; the task decides.
+_RETIRED_LAUNCH_FIELDS = frozenset({"max_spend_per_run_usd", "continue_until_budget"})
 
 
 @dataclass(frozen=True)

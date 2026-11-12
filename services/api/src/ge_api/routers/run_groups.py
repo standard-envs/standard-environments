@@ -453,7 +453,6 @@ async def _fan_out_group(
             sandbox_preflight_pending=preflight_pending,
             harness_versions=frozen_versions,
             task_continuation=continuations[selected.ran.archive_digest],
-            continue_until_budget=launch.continue_until_budget,
             compaction=launch.compaction,
             skill_overlay=skill_overlay,
         )

@@ -105,7 +105,6 @@ from ge_api.services.authoring_criteria import (
     update_draft_criterion,
 )
 from ge_api.services.bundles import task_toml_app_slugs
-from ge_api.services.continuation import workspace_continuation_default
 from ge_api.services.credentials import (
     CredentialForbidden,
     CredentialNotFound,
@@ -307,7 +306,6 @@ async def read_task_workspace(
         can_edit=workspace.can_edit,
         can_save_private=workspace.can_save_private,
         can_run=workspace.can_run,
-        continue_until_budget=workspace_continuation_default(workspace.task_toml),
     )
 
 
@@ -398,7 +396,6 @@ async def read_draft_workspace(
         ),
         diagnostics=[],
         schema_digest=schema["schema_digest"],
-        continue_until_budget=workspace_continuation_default(workspace.task_toml),
     )
 
 

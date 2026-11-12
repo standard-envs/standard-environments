@@ -29,7 +29,6 @@ const SETUP: CampaignSetup = {
   nAttempts: 2,
   judge: {},
   lane: "docker",
-  continueUntilBudget: null,
 };
 const CODEX_JUDGE: JudgeSourceCatalog = {
   id: "codex",
@@ -150,7 +149,7 @@ describe("a join's locked launcher", () => {
   it("opens on the campaign's setup, not this tab's kept picks, and keeps none", async () => {
     const slot = launchDraftSlot("dev-contributor", sourceKey(datasetSource(DATASET_ID)), "campaign");
     const kept: LaunchDraft = {
-      targets: [], rounds: 4, maxConcurrency: null, continuation: "", useActiveSkill: false,
+      targets: [], rounds: 4, maxConcurrency: null, useActiveSkill: false,
       skillOverlay: { overlayId: "", compare: false }, automaticRetries: 3, runLane: "docker",
       judge: { backend: "", model: "", effort: "", credentialId: "" },
     };
@@ -164,7 +163,7 @@ describe("a join's locked launcher", () => {
 
   it("lets a campaign start reopen on this tab's kept picks", async () => {
     writeLaunchDraft(launchDraftSlot("dev-contributor", sourceKey(datasetSource(DATASET_ID)), "campaign"), {
-      targets: [], rounds: 4, maxConcurrency: null, continuation: "", useActiveSkill: false,
+      targets: [], rounds: 4, maxConcurrency: null, useActiveSkill: false,
       skillOverlay: { overlayId: "", compare: false }, automaticRetries: 3, runLane: "docker",
       judge: { backend: "", model: "", effort: "", credentialId: "" },
     });
@@ -211,18 +210,6 @@ describe("a join's locked launcher", () => {
     const [run] = submit.mock.calls[0] as unknown as [{ nAttempts: number; sandbox: string; credentialId: string; models?: string[]; targets?: { providerModelId: string }[] }, string];
     expect(run).toMatchObject({ nAttempts: 2, sandbox: "docker", credentialId: CREDENTIAL_ID });
     expect(run.models?.[0] ?? run.targets?.[0]?.providerModelId).toContain("vendor/model");
-  });
-
-  it("carries a continuation the campaign locked, which this form never shows", async () => {
-    stubAgentRoster({ items: [rosterRow()], total: 1, limit: 100, offset: 0 });
-    const submit = renderCampaign({ ...SETUP, continueUntilBudget: false });
-    const join = await screen.findByRole("button", { name: "Join campaign" });
-
-    await waitFor(() => expect(join).toBeEnabled());
-    await userEvent.setup().click(join);
-
-    await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
-    expect(submit.mock.calls[0]).toEqual([expect.objectContaining({ continueUntilBudget: false }), expect.any(String)]);
   });
 
   it("leaves a joiner their own automatic retries, which the campaign does not lock", async () => {

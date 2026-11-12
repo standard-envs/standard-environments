@@ -83,7 +83,6 @@ function campaign(overrides: Partial<Campaign> = {}): Campaign {
       nAttempts: 1,
       judge: {},
       lane: "gcpbatch",
-      continueUntilBudget: null,
     },
     viewerRef: ME,
     viewerGroupIds: [],

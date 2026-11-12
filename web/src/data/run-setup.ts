@@ -238,8 +238,6 @@ export interface RunLaunchRequest {
   sandbox?: SandboxProvider;
   sandboxDiskGb?: number;
   gateway?: "litellm";
-  /** An explicit continuation pick; absent takes the task's default. */
-  continueUntilBudget?: boolean;
   /** Harness -> false for each card that offers the compaction switch and has
    *  it off; a card left out is on. */
   compaction?: Readonly<Record<string, false>>;
@@ -259,7 +257,6 @@ export function startConfiguredRun({
   judgeCatalogRefusal,
   sandboxProvider,
   sandboxDiskGb,
-  continueUntilBudget,
   start,
 }: {
   roster: readonly AgentRosterEntry[];
@@ -272,7 +269,6 @@ export function startConfiguredRun({
   judgeCatalogRefusal?: string | null;
   sandboxProvider: SandboxProvider;
   sandboxDiskGb?: number;
-  continueUntilBudget?: boolean;
   start: RunStarter;
 }): Promise<PlatformJob> | null {
   const request = configuredRunRequest({
@@ -288,9 +284,7 @@ export function startConfiguredRun({
     sandboxDiskGb,
   });
   if (!request) return null;
-  return start(
-    continueUntilBudget === undefined ? request : { ...request, continueUntilBudget },
-  );
+  return start(request);
 }
 
 /** Resolve shared harness, model, credential, judge, and routing UI state. */

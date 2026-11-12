@@ -24,7 +24,6 @@ __all__ = [
     "plan_continuation",
     "read_task_continuation",
     "read_task_continuations",
-    "workspace_continuation_default",
 ]
 
 #: The GE-owned `harbor_job_config` key recording the decision; Harbor ignores it.
@@ -70,14 +69,6 @@ async def read_task_continuations(
     return dict(await asyncio.gather(*(one(d) for d in dict.fromkeys(archive_digests))))
 
 
-def workspace_continuation_default(task_toml: str) -> bool | None:
-    """The launch toggle's default, or None when the task.toml is invalid."""
-    try:
-        return task_continuation(tomllib.loads(task_toml)).default
-    except (tomllib.TOMLDecodeError, ValueError):
-        return None
-
-
 @dataclass(frozen=True, slots=True)
 class ContinuationPlan:
     """Whether a launch continues, and which harnesses get kwargs or cannot."""
@@ -98,12 +89,12 @@ class ContinuationPlan:
 
 
 def plan_continuation(
-    task: TaskContinuation | None, requested: bool | None, harnesses: Iterable[str]
+    task: TaskContinuation | None, harnesses: Iterable[str]
 ) -> ContinuationPlan:
-    """An explicit choice wins over the task's default; each harness then gets its
+    """The task's own default decides, never the launch; each harness then gets its
     row's kwargs, or is recorded unsupported and launches single-turn."""
     facts = task or _NO_FACTS
-    if not (facts.default if requested is None else requested):
+    if not facts.default:
         return ContinuationPlan(requested=False)
     kwargs: dict[str, Mapping[str, int | str]] = {}
     unsupported: list[str] = []

@@ -2109,46 +2109,6 @@ describe("platform jobs", () => {
     });
   });
 
-  it.each([true, false])(
-    "sends an explicit continuation pick and omits an untouched one (%s)",
-    async (pick) => {
-      const fetch = vi
-        .fn()
-        .mockImplementation(async (url: string) =>
-          url.includes("/jobs")
-            ? new Response(
-                JSON.stringify({
-                  job_id: "7db115b0-5575-4d8a-a6f1-dd2481988ceb",
-                  submitted_at: "2026-10-02T09:00:00Z",
-                  kind: "harbor_run",
-                  status: "pending",
-                  trial_ids: [],
-                }),
-                { status: 202 },
-              )
-            : new Response(
-                JSON.stringify({ task_id: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3" }),
-                { status: 200 },
-              ),
-        );
-      vi.stubGlobal("fetch", fetch);
-      const base = {
-        taskId: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
-        agent: "codex",
-        model: "openai/gpt-5.4",
-      };
-
-      await client.startRun({ ...base, continueUntilBudget: pick });
-      await client.startRun(base);
-
-      const bodies = fetch.mock.calls
-        .filter(([url]) => String(url).includes("/jobs"))
-        .map(([, init]) => JSON.parse((init as RequestInit).body as string));
-      expect(bodies[0].continue_until_budget).toBe(pick);
-      expect(bodies[1]).not.toHaveProperty("continue_until_budget");
-    },
-  );
-
   it("sends each agent's compaction choice only when a card is switched off", async () => {
     const fetch = vi
       .fn()

@@ -838,9 +838,6 @@ class JobSubmitRequest(BaseModel):
     )
     #: Alias for `agent_options[<effort kwarg>]`, kept one release for callers.
     model_effort: str | None = Field(default=None, min_length=1, max_length=32)
-    #: Keep each supporting agent working until its time budget; None takes the
-    #: task's default (`[metadata.ge] continue_until_budget`, else long-horizon).
-    continue_until_budget: bool | None = None
     #: Per agent: false sends that agent no compaction setting, which is a
     #: different configuration; an agent left out is told to compact.
     compaction: CompactionChoices = Field(default_factory=dict, max_length=32)
@@ -1234,8 +1231,6 @@ class RunGroupLaunchRequest(BaseModel):
     # plan's rules box chose; it only reproduces a pre-#1686 default round, is refused
     # beside a level, and only server-built round plans set it, never the launcher.
     keeps_default_effort: bool = False
-    #: Same as `JobSubmitRequest`; None takes each task's own default.
-    continue_until_budget: bool | None = None
     #: Same as `JobSubmitRequest`, applied to every child job.
     compaction: CompactionChoices = Field(default_factory=dict, max_length=32)
     targets: list[ModelTargetRequest] | None = Field(default=None, max_length=32)
