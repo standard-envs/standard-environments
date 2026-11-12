@@ -227,8 +227,8 @@ network = false
 
 # Claude Code, for either pick: a sign-in arrives as CLAUDE_CODE_OAUTH_TOKEN and an API key as the
 # gateway's address beside the runner's own SE key, both in the order's variables. Each reviewer
-# is its own process (team separate), the shape the evals measure. The settings file turns on
-# Claude Code's command sandbox with no network, so a misled reviewer cannot send the login away.
+# is its own process (team separate), the shape the evals measure. Its commands have network,
+# unlike the Codex rows': the permissions table below says so.
 [claude-ci]
 argv = [
   "claude", "--print", "--verbose", "--output-format", "stream-json",
@@ -245,6 +245,9 @@ install = "npm install -g @anthropic-ai/claude-code@2.1.322"
 HOME = "{home}"
 
 [claude-ci.files]
+# Probed 2026-11-12 on 2.1.322 (macOS): these confine a reviewer's commands to writing inside
+# the checkout. They do not block its network: a stricter file tried the same day (strictAllowlist,
+# credentials.envVars, failIfUnavailable) switched the whole sandbox off, so it is not used.
 ".claude/settings.json" = """
 {"sandbox": {"enabled": true, "allowUnsandboxedCommands": false, "network": {"allowedDomains": []}},
  "permissions": {"deny": ["WebFetch", "WebSearch"]}}
@@ -256,4 +259,4 @@ copy_to = "{home}/.claude/skills"
 [claude-ci.permissions]
 sandbox = "workspace-write"
 writable_roots = ["{workdir}"]
-network = false
+network = true

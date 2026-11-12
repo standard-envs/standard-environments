@@ -75,7 +75,7 @@ def test_one_claude_code_row_serves_both_kinds_of_pick_as_separate_reviewers() -
 
 
 def test_a_rows_files_are_written_into_the_agents_home_before_the_orders(tmp_path: Path) -> None:
-    """Claude Code's settings turn its command sandbox on with no network; the order's files win."""
+    """Claude Code's settings confine its commands' writes; the order's files win."""
     import json
 
     from review_core.launcher.runners import agent_env
@@ -89,6 +89,8 @@ def test_a_rows_files_are_written_into_the_agents_home_before_the_orders(tmp_pat
     assert settings["sandbox"] == {
         "enabled": True, "allowUnsandboxedCommands": False, "network": {"allowedDomains": []},
     }  # fmt: skip
+    # The row does not claim a network block it does not have (probed 2026-11-12).
+    assert entry.permissions.network is True
     assert settings["permissions"]["deny"] == ["WebFetch", "WebSearch"]
 
     (order / ".claude").mkdir(parents=True)
