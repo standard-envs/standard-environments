@@ -12,3 +12,10 @@
   status: unknown
   method: "Dependency-only: searched the note for campaign and docs_seed; it names the campaigns guide only among the seeded slugs and describes the import, not guide prose. Body not re-read."
   details: "Attestation only: one sentence added to the campaigns guide's Scored elsewhere row."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/campaign-continuation-counts"
+  at: "2026-11-12T11:52:38Z"
+  kind: reread
+  status: pass
+  method: "Re-read Converting a round and A score run outside the campaign against _fits, _carry, adopt_scored and RoundGap.launches after the pre-push review; the convert start check still compares continuation, the carry does not. The rest of the note was not re-read."
+  details: "The carried-tile sentence now names _fits and says continue-until-budget is not compared."

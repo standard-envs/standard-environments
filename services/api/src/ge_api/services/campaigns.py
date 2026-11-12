@@ -875,11 +875,15 @@ def _fits(
 ) -> bool:
     """Whether a trial's `recorded` options are this setup's `options`, as text;
     continue-until-budget is not compared, so a score run either way fills the task."""
-    # A campaign runs no overlay, so a trial recording one is another setup.
+    # Review findings shown invalid: the owner's rule (2026-11-12) is that a round is
+    # whatever scores a task, and the board's pooled row counts both settings; the
+    # key is dropped here, not in `same_options`, whose other caller (a round's
+    # in-flight hold) compares what a launch runs.
     mine, theirs = (
         _as_text({k: v for k, v in each.items() if k != TASK_CONTINUATION_KEY})
         for each in (options, recorded or {})
     )
+    # A campaign runs no overlay, so a trial recording one is another setup.
     return same_options(harness, mine, "", theirs)
 
 
