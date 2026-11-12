@@ -414,10 +414,10 @@ export function TaskQaWorkspace({
                 </>}
                 {analyze.data ? <AnalyzeSelection context={analyze.data} /> : null}
                 {analyze.selected && analyze.isPending ? <p role="status">Loading Analyze selection…</p> : null}
-                {blocked === "pick" ? <div role="status" className="flex flex-wrap items-center gap-3">
+                {blocked === "pick" ? <div role="status" className="flex flex-wrap items-center gap-3 text-warn">
                   <span>Choose the harness, model and credential your {title} conversations run on.</span>
                   <Link href={pluginSettingsHref(plugin?.name ?? TASK_QA_PLUGIN)} className={buttonVariants({ variant: "default", size: "sm" })}>Set up</Link>
-                </div> : blocked === "closed" ? <p role="status">
+                </div> : blocked === "closed" ? <p role="status" className="text-warn">
                   {title} is off or limited to admins, so no new conversation starts here. Your saved conversations stay readable.
                 </p> : <>
                 {analyze.error ? <div role="alert" className="space-y-2">

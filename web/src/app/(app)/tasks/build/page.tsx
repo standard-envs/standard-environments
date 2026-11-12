@@ -11,10 +11,10 @@ export default function BuildBenchmarkPage() {
   const { capabilities } = useIdentity();
   const access = useChatAccess(BUILDER.name);
   if (!capabilities.canWrite) {
-    return <p role="alert" className="p-6 text-sm">The benchmark builder needs an account that can create benchmarks.</p>;
+    return <p role="alert" className="p-6 text-sm text-warn">The benchmark builder needs an account that can create benchmarks.</p>;
   }
   if (access.known && !access.shown) {
-    return <p role="alert" className="p-6 text-sm">The benchmark builder is not open to your account.</p>;
+    return <p role="alert" className="p-6 text-sm text-warn">The benchmark builder is not open to your account.</p>;
   }
   return (
     <div className="flex h-[calc(100dvh-3.5rem)] min-h-0 flex-col">
