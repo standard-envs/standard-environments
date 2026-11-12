@@ -29,6 +29,9 @@ import { emitChange, installFakeEventSource, LiveQueryProvider } from "@/lib/liv
 
 import { Workbench } from "./workbench";
 
+// The header's Harbor checks reads its own card; this file's fetch stubs answer outputs only.
+vi.mock("@/components/harbor-checks", () => ({ HarborChecks: () => null }));
+
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
 }));
