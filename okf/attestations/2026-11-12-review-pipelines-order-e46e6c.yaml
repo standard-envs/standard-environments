@@ -1,0 +1,12 @@
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/review-pipelines-order"
+  at: "2026-11-12T23:11:56Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because security-threat-model.md row TM-36 changed (the two workflows now read the order, so the credential sits on the runner beside a reviewer CLI; Claude Code and Antigravity have network there; the principal's acceptance). Searched for TM-36, TM-30, external plugin, SE key and runner: the note cites no threat-model row this change touches and its runner hits are about skill2env's own lanes. Not re-read otherwise."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/review-pipelines-order"
+  at: "2026-11-12T23:11:57Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because docs_seed/settings-plugins.json changed one list item and gained three (settings-plugins-external-li-6 to li-9: the workflows read the cards, how each CLI runs its reviewers, what a record proves, what each CLI's commands can reach). Searched for settings-plugins, external-li and bulletListItem: the note describes seed mechanics and lists no guide's blocks. Not re-read otherwise."
