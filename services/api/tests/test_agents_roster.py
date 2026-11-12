@@ -830,6 +830,77 @@ async def test_plugin_picks_ask_for_a_key_when_none_can_run_the_harness(
     )
 
 
+async def test_plugin_picks_offer_no_key_route_a_plugin_save_refuses(
+    client: httpx.AsyncClient,
+    api_app,
+    monkeypatch: pytest.MonkeyPatch,
+    users: dict[str, str],
+) -> None:
+    """grok-build (CodeRabbit, PR 1803): a trial routes own keys through its gateway
+    proof, a plugin run takes its sign-in only, so a plugin pick lists no key route."""
+    from ge_api.deps import get_harness_registry
+
+    observed = datetime.now(UTC)
+    monkeypatch.setattr(harness_registry, "_utcnow", lambda: observed)
+
+    async def retained_registry() -> HarnessRegistryView:
+        """grok-build's routing row as the roster served it on 2026-11-12."""
+        return HarnessRegistryView.from_snapshot(
+            {
+                "freshness": "fresh",
+                "generated_at": observed.isoformat(),
+                "harnesses": [
+                    {
+                        "name": "grok-build",
+                        "classification": "adapter-routing",
+                        "routing_mechanism": "agent_env",
+                        "accepted_providers": ["anthropic", "openai", "openrouter"],
+                        "model_name_separator": "/",
+                        "credential_channel": "model_connection",
+                        "source_sha256": "0" * 64,
+                        "gateway_protocol": "openai_compatible",
+                        "gateway_smoke_proven": True,
+                        "gateway_smoke_model": (
+                            "openrouter/inclusionai/ling-3.0-flash-fin:free"
+                        ),
+                    }
+                ],
+            }
+        )
+
+    headers = as_user(users["contributor"])
+    api_app.dependency_overrides[get_harness_registry] = retained_registry
+    try:
+        async with _own_key_gateway(api_app, monkeypatch):
+            credential_id = await _register(
+                client,
+                users,
+                provider="anthropic",
+                kind="api_key",
+                label="my_anthropic",
+                secret="sk-ant-api03-private-A9x_Kd3Qw8Ex2mQw8Ex2m",
+            )
+            trial = await client.get("/agents?agent=grok-build", headers=headers)
+            picked = await client.get(
+                "/agents?agent=grok-build&plugin_picks=true", headers=headers
+            )
+    finally:
+        api_app.dependency_overrides.pop(get_harness_registry)
+
+    def key_routes(response: httpx.Response) -> list[str]:
+        """The credentials of the row's own-key routes."""
+        assert response.status_code == 200, response.text
+        (row,) = response.json()["items"]
+        return [
+            route["credential_id"]
+            for route in row["model_routes"]
+            if route["funding_route"] == "byo_api_key"
+        ]
+
+    assert key_routes(trial) == [credential_id]
+    assert key_routes(picked) == []
+
+
 async def test_agents_keep_platform_and_cheaperinference_byok_routes_distinct(
     client: httpx.AsyncClient,
     api_app,

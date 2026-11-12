@@ -750,7 +750,8 @@ async def list_agent_roster(
                 continue
             if cheaper_credential.provider is native_key_provider(definition):
                 continue  # this harness takes that provider's key natively
-            if gateway_routes or cheaper_credential in plugin_keys:
+            # A plugin pick lists only the keys a save admits, never a trial's proof.
+            if cheaper_credential in plugin_keys if plugin_picks else gateway_routes:
                 model_routes.append(_own_key_route(cheaper_credential, cheaper))
         if definition.error is not None:
             reason = f"Pinned Harbor cannot load this agent ({definition.error})."

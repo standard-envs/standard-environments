@@ -158,8 +158,9 @@ pinned CLI reads its API key from a gateway channel (`plugin_runs.plugin_gateway
 (`plugin_runs.own_key_gateway_pair`, the rule `_gateway_pair` admits a save and a launch by), and
 the full row adds one `byo_api_key` route per such key whose catalog is fresh. Both need
 `cheaperinference_byok_enabled` and a gateway, as a plugin launch does. A key the harness takes
-natively is left to its credential path, and a credential a trial rule already routed is not
-added twice. A harness with a gateway channel, no native credential path and no such key stays
+natively is left to its credential path. With the flag those are the row's only own-key routes:
+a trial's gateway proof adds none, so a harness a plugin runs on a sign-in only (`grok-build`,
+no gateway channel) lists no key route a save would refuse. A harness with a gateway channel, no native credential path and no such key stays
 `unavailable` with the reason "<name> runs plugins on an API key the gateway can call; add one
 in Settings › Credentials." The deferred read gives the same verdict from the credentials alone,
 since it loads no catalog. `langgraph` is the case this was built for: its trial row is
