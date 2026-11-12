@@ -68,3 +68,10 @@
   status: pass
   method: "Read the stored-lists sentence quoting the stalled message against listingStalledMessage in web/src/lib/harness-versions.ts; the rest of the note was not re-read."
   details: "The stalled message says this credential's models, not this sign-in's."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/fix-convert-carry-continuation"
+  at: "2026-11-12T05:08:01Z"
+  kind: reread
+  status: pass
+  method: "Re-read the listing-hold sentences of the Convert to Campaign paragraph against CredentialListingHold in web/src/components/round-completion.tsx and _listed_for_admission in jobs.py after rewording them; the rest of the note was not re-read."
+  details: "Wording only: the checking line names the harness as a placeholder, and the released start is decided by the launch's admission check."
