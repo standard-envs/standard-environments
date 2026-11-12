@@ -17,6 +17,8 @@ alert_email                  = "davidbzyk@gmail.com"
 zero_enabled                 = true
 zero_image                   = "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/zero@sha256:92aea27e06024513d61a7fe1f4fbe84bd640b10b95f03d59b7e807a079b22d2f"
 
+# A name becomes ge-dev-<name>, whose ID rules the provider checks at plan; after apply,
+# run grant_developer.sql as the migrator for each new row, which Terraform cannot do (developers.tf).
 developers = {
   erickson   = "user:ericksontalaue@gmail.com"
   "david-m1" = "user:delraycapitalmanagement@gmail.com"
