@@ -507,7 +507,7 @@ async def _lands_in_row(
     try:
         facts = await read_task_continuations(storage, bundles.values())
     except ValueError as exc:
-        # A task.toml whose setting is no boolean refuses the plan as it refuses a launch.
+        # A setting that is no boolean refuses the plan, as it refuses a launch.
         raise RoundCompletionRefused(str(exc)) from exc
     return [
         task
