@@ -221,6 +221,9 @@ export function readsTask(queryKey: readonly unknown[], taskId: string): boolean
   );
 }
 
+/** How long a gate start listens for its job before giving up on seeing it run. */
+const STARTED_GATE_GRACE_MS = 8_000;
+
 interface ActiveRunState {
   readonly active: api.PlatformJob | null;
   readonly trackedJobId?: string;
@@ -1024,11 +1027,14 @@ export interface Workspace {
   actions: ActionEnvelope;
 }
 
-/** A fork draft's comparison workspace; a recorded Harbor checks run refreshes it (`useHarborChecks`). */
+/** A fork draft's comparison workspace; after a gate start it follows that gate's job until the draft shows it running. */
 export function useForkComparison(
   draftId: string,
   devUserId: string,
 ): Workspace {
+  const queryClient = useQueryClient();
+  // Set by a gate start until the draft shows it running; the start's job is the change.
+  const [gateStarted, setGateStarted] = useState<{ draftId: string; devUserId: string } | null>(null);
   const draftKey = queryKeys.forkComparisonDraft(draftId, devUserId);
   const draft = useQuery({
     queryKey: draftKey,
@@ -1036,6 +1042,16 @@ export function useForkComparison(
       forkComparisonApi.loadForkDraftSnapshot(draftId, signal),
     enabled: Boolean(draftId) && Boolean(devUserId),
   });
+  const gateActive = draft.data?.gateRun.active ?? false;
+  const startedHere = gateStarted?.draftId === draftId && gateStarted.devUserId === devUserId;
+  if (startedHere && gateActive) setGateStarted(null);
+  useEffect(() => {
+    if (!startedHere) return;
+    // One deadline that reads nothing: a start whose job is never seen stops listening.
+    const timer = setTimeout(() => setGateStarted(null), STARTED_GATE_GRACE_MS);
+    return () => clearTimeout(timer);
+  }, [startedHere]);
+  useLiveSubjects([(gateActive || startedHere) && liveSubject.user(devUserId)], draftKey);
   const parentTaskId = draft.data?.parentTaskId ?? "";
   const parentDigest = draft.data?.parentDigest ?? "";
   const parentKey = queryKeys.forkComparisonParent(
@@ -1069,6 +1085,31 @@ export function useForkComparison(
       };
     }
   }, [draft.data, parent.data]);
+  const gate = useMutation({
+    mutationFn: async () => {
+      const current = queryClient.getQueryData<
+        forkComparisonApi.ForkDraftComparisonSnapshot
+      >(draftKey);
+      if (!current) throw new Error("Fork comparison is not loaded.");
+      await forkComparisonApi.runForkGate(
+        draftId,
+        current.gateRun.revisionId,
+        current.gateRun.estimatedUsd,
+      );
+    },
+    onError: () =>
+      queryClient.invalidateQueries({ queryKey: draftKey }),
+    onSuccess: () => {
+      setGateStarted({ draftId, devUserId });
+      return Promise.all([
+        queryClient.invalidateQueries({ queryKey: draftKey }),
+        queryClient.invalidateQueries({
+          queryKey: queryKeys.draftAuthoring(draftId, devUserId),
+        }),
+      ]);
+    },
+  });
+
   return {
     isLoading:
       draft.isPending ||
@@ -1077,7 +1118,7 @@ export function useForkComparison(
     resources: assembled.comparison
       ? { forkComparison: assembled.comparison }
       : {},
-    actions: {},
+    actions: { "draft.runGate": gate.mutateAsync },
   };
 }
 
@@ -1398,6 +1439,16 @@ export function useWorkspace(
   const removeCriterionAsync = removeCriterion.mutateAsync;
   const setGroundTruthAsync = setGroundTruth.mutateAsync;
 
+  /* The gate ladder for immutable tasks (nop -> oracle). The result lands on
+     the task row, so success invalidates the task query the gate panel reads. */
+  const runGate = useMutation({
+    mutationFn: async () => {
+      if (!taskId || !devUserId) throw new Error("No task to gate.");
+      await api.startGateRun(taskId);
+    },
+    onSettled: () => invalidateTaskView(),
+  });
+  const runGateAsync = runGate.mutateAsync;
 
   const actions: ActionEnvelope = useMemo(
     () => ({
@@ -1422,10 +1473,14 @@ export function useWorkspace(
       "grade.setGroundTruth": async (id: string, score: number) => {
         await setGroundTruthAsync({ id, score });
       },
+      "task.runGate": async () => {
+        await runGateAsync();
+      },
       "ui.openTrial": intents.openTrial,
       "ui.openCriterion": intents.openCriterion,
     }),
     [
+      runGateAsync,
       setInstructionAsync,
       setTitleAsync,
       setWeightAsync,

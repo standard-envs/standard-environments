@@ -2,6 +2,7 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
+import { ComparisonGateRunError } from "@/contracts";
 
 import { ModuleInstance } from "../host";
 import type {
@@ -19,7 +20,7 @@ const capabilities: ModuleCapabilities = {
 
 const comparison = {
   draftId: "7db115b0-5575-4d8a-a6f1-dd2481988ceb",
-  revisionId: "revision-1",
+  gateRun: { revisionId: "revision-1", estimatedUsd: 0.5, active: false },
   parent: {
     label: "acme/proven-widget",
     digest: `sha256:${"a".repeat(64)}`,
@@ -196,6 +197,38 @@ describe("fork comparison module", () => {
     }
     expect(within(fork).getAllByText("not measured")).toHaveLength(4);
     expect(within(fork).queryByText(/oracle 1\.00/)).not.toBeInTheDocument();
+  });
+
+  it("requires explicit confirmation of the server preflight before running the fork gate", async () => {
+    const runGate = vi.fn().mockResolvedValue(undefined);
+    const user = userEvent.setup();
+    renderComparison(comparison, { "draft.runGate": runGate });
+
+    await user.click(await screen.findByRole("button", { name: "Run fork gate" }));
+    expect(runGate).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Confirm spend $0.50" }));
+    expect(runGate).toHaveBeenCalledOnce();
+  });
+
+  it("keeps typed gate refusals and their remedy adjacent to the run control", async () => {
+    const refusal = new ComparisonGateRunError(
+      "Credential selection is ambiguous.",
+      "credential_conflict",
+      "Review saved credentials in Settings, then retry.",
+    );
+    const runGate = vi.fn().mockRejectedValue(refusal);
+    const user = userEvent.setup();
+    renderComparison(comparison, { "draft.runGate": runGate });
+
+    await user.click(await screen.findByRole("button", { name: "Run fork gate" }));
+    await user.click(screen.getByRole("button", { name: "Confirm spend $0.50" }));
+
+    const controls = screen.getByRole("group", { name: "Fork gate controls" });
+    expect(await within(controls).findByRole("alert")).toHaveTextContent(
+      "Credential selection is ambiguous.",
+    );
+    expect(within(controls).getByText(/Review saved credentials/)).toBeVisible();
+    expect(screen.getByRole("region", { name: "Bundle changes" })).toBeVisible();
   });
 
   it("keeps editing separate from the opt-in comparison", async () => {

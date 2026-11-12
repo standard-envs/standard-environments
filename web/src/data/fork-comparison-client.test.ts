@@ -2,7 +2,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   loadForkComparison,
+  runForkGate,
 } from "./fork-comparison-client";
+import { apiUrl } from "./test-support";
 
 const DRAFT_ID = "7db115b0-5575-4d8a-a6f1-dd2481988ceb";
 const REVISION_ID = "36af7554-ad7d-4141-b9bb-d31b12933aa0";
@@ -663,7 +665,92 @@ describe("fork comparison client", () => {
     ).rejects.toThrow("diagnostics changed");
   });
 
+  it("runs only the exact preflighted revision without client cost overrides", async () => {
+    const fetch = vi.fn().mockResolvedValue(response({ job_id: PARENT_ID }));
+    vi.stubGlobal("fetch", fetch);
 
+    await runForkGate(DRAFT_ID, REVISION_ID, 0.5);
+
+    expect(fetch).toHaveBeenCalledWith(
+      apiUrl(`/drafts/${DRAFT_ID}/gate`),
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          expected_revision_id: REVISION_ID,
+          max_estimated_usd: 0.5,
+        }),
+      },
+    );
+  });
+
+  it("maps a 409 carrying the current revision to a stale-revision remedy", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        response(
+          {
+            code: "revision_conflict",
+            detail: "Draft revision is stale.",
+            current_revision_id: PARENT_ID,
+          },
+          409,
+        ),
+      ),
+    );
+
+    await expect(
+      runForkGate(DRAFT_ID, REVISION_ID, 0.5),
+    ).rejects.toMatchObject({
+      name: "ComparisonGateRunError",
+      code: "stale_revision",
+      remedy: "Reloaded the comparison to the current draft revision. Retry the gate.",
+    });
+  });
+
+  it("maps credential and gate refusals to a typed adjacent remedy", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        response(
+          {
+            code: "credential_conflict",
+            detail: "Credential selection is ambiguous.",
+          },
+          409,
+        ),
+      ),
+    );
+
+    await expect(
+      runForkGate(DRAFT_ID, REVISION_ID, 0.5),
+    ).rejects.toMatchObject({
+      name: "ComparisonGateRunError",
+      code: "credential_conflict",
+      remedy: "Review saved credentials in Settings, then retry.",
+    });
+  });
+
+  it("names the deployment's lane refusal instead of asking for a retry", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        response(
+          {
+            code: "lane_refused",
+            detail: "this deployment launches trials only on gcpbatch, not docker",
+          },
+          409,
+        ),
+      ),
+    );
+
+    await expect(runForkGate(DRAFT_ID, REVISION_ID, 0.5)).rejects.toMatchObject({
+      name: "ComparisonGateRunError",
+      code: "lane_refused",
+      remedy: "This deployment cannot run gates. Run it where a Docker worker serves them.",
+    });
+  });
 });
 
 

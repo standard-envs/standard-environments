@@ -215,7 +215,7 @@ anyone who can read it. Its left pane, Task definition, is one scrolling column 
 sections, with no tabs: Instruction (the instruction editor, plus Skill2Env history
 and task suggestions where they apply), Criteria (the layout's `criteria` slot),
 Environment (runtime profile, MCP servers, bundle download), Files, Runs, and Gate
-checks (the recorded nop and oracle rungs, then the Harbor Analyze report). The header shows
+checks (the nop and oracle rungs, then the Harbor Analyze report). The header shows
 the title, version, domain and category beside the name, with Harbor checks and its report
 card (see "Harbor checks" below), and Instruction lists the task's
 tags. Instruction and criteria are read-only on this page for every viewer: its preview
@@ -411,7 +411,7 @@ and its error shows only on the task it belongs to.
 
 ## Gates on a lane-restricted deployment (2026-09-27)
 
-On a deployment whose lane allowlist leaves out the runner's lane (the hosted VM allows only gcpbatch), `POST /tasks/{id}/gate` and `POST /drafts/{id}/gate` answer 409 with the allowlist reason (`lane_refused` for drafts), and a draft app selection that needs a new image build answers 409 `lane_refused`, instead of queuing docker jobs no worker there claims. No page calls these two routes any more (2026-11-11); Harbor checks picks an allowed lane instead.
+On a deployment whose lane allowlist leaves out the runner's lane (the hosted VM allows only gcpbatch), `POST /tasks/{id}/gate` and `POST /drafts/{id}/gate` answer 409 with the allowlist reason (`lane_refused` for drafts), and a draft app selection that needs a new image build answers 409 `lane_refused`, instead of queuing docker jobs no worker there claims. Harbor checks (2026-11-11), added beside them, picks an allowed lane instead, so it runs there.
 
 ## Harbor checks (2026-11-11)
 
@@ -425,7 +425,7 @@ The card (`GET .../harbor-checks`, one `harbor_check_runs` row per press) has fi
 - The lane is the runner's default when the deployment allows it, else the first allowed lane, so the hosted VM runs it on gcpbatch.
 - The run writes the gate's nop, oracle and check rows when it ends (`quality_check_passed` is line 4), so a cancelled run leaves the last run's verdict standing, and a passing gate seals both rungs from the one job into `gate_history`, which submission accepts. Analyze and lint do not gate submission.
 
-The verifier panel shows the gate ladder read-only. It, the old task footer strip and the fork comparison no longer start gate runs; the operator CLI's gate sweeps (`ge_api.cli`) still run the nop → oracle ladder.
+Harbor checks is an addition: the task footer's gate strip, the verifier panel's Run gate, the fork comparison's gate run and the operator CLI's gate sweeps (`ge_api.cli`) still start the nop → oracle ladder.
 
 ## Skill2Env in My Tasks
 

@@ -24,7 +24,7 @@ export function ForkComparisonSurface({ draftId }: { draftId: string }) {
     return <p className="p-4 font-mono text-xs text-faint">loading comparison…</p>;
   }
 
-  const revisionId = comparison.resources.forkComparison?.revisionId;
+  const revisionId = comparison.resources.forkComparison?.gateRun.revisionId;
   return (
     <div className="flex h-full min-h-0 flex-col">
       {revisionId ? (

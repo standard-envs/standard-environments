@@ -785,6 +785,23 @@ export async function fetchActiveJob(
   return parsedJobResponse(response);
 }
 
+/** Queue the validity-gate ladder (nop -> oracle) for one task. 202 on queue;
+    the result lands on GET /tasks/{id} under validity_gate. */
+export async function startGateRun(taskId: string): Promise<void> {
+  const response = await fetch(
+    `${API_BASE_URL}/tasks/${encodeURIComponent(taskId)}/gate`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    },
+  );
+  if (!response.ok) {
+    const payload: unknown = await response.json().catch(() => null);
+    throw new Error(requestErrorDetail(payload, response.status, "Gate run"));
+  }
+}
+
 export function cancelRun(jobId: string): Promise<PlatformJob> {
   return jobRequest(`/jobs/${jobId}/cancel`, {
     method: "POST",

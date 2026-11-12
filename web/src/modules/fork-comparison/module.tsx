@@ -1,7 +1,10 @@
 "use client";
 
+import { useState } from "react";
+
 import { Button } from "@/components/ui/button";
 import {
+  ComparisonGateRunError,
   type ComparisonMeasurement,
   type CriterionDiff,
   type ForkComparisonSide,
@@ -14,11 +17,59 @@ import type { ModuleProps } from "../types";
 type Props = ModuleProps<
   Record<string, never>,
   "forkComparison",
-  "ui.openDraft"
+  "draft.runGate" | "ui.openDraft"
 >;
 
-export default function ForkComparisonModule({ data, actions }: Props) {
+interface GateErrorView {
+  readonly message: string;
+  readonly remedy?: string;
+}
+
+function gateErrorView(cause: unknown): GateErrorView {
+  if (cause instanceof ComparisonGateRunError) {
+    return { message: cause.message, remedy: cause.remedy };
+  }
+  if (
+    cause instanceof Error &&
+    cause.name === "ComparisonGateRunError" &&
+    "remedy" in cause &&
+    typeof cause.remedy === "string"
+  ) {
+    return { message: cause.message, remedy: cause.remedy };
+  }
+  return {
+    message: cause instanceof Error ? cause.message : "Gate run failed",
+    remedy: "Retry the gate. If it is refused again, reload the comparison.",
+  };
+}
+
+export default function ForkComparisonModule({
+  data,
+  actions,
+  capabilities,
+}: Props) {
+  const [confirming, setConfirming] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<GateErrorView>();
   const comparison = data.forkComparison;
+  const gate = comparison.gateRun;
+
+  async function runGate() {
+    if (!confirming) {
+      setConfirming(true);
+      return;
+    }
+    setPending(true);
+    setError(undefined);
+    try {
+      await actions["draft.runGate"]();
+      setConfirming(false);
+    } catch (cause) {
+      setError(gateErrorView(cause));
+    } finally {
+      setPending(false);
+    }
+  }
 
   return (
     <div className="p-4">
@@ -31,6 +82,39 @@ export default function ForkComparisonModule({ data, actions }: Props) {
         >
           Edit fork
         </Button>
+        <div
+          role="group"
+          aria-label="Fork gate controls"
+          className="flex max-w-md flex-wrap items-center justify-end gap-2"
+        >
+          <span className="font-mono text-xs text-muted">
+            preflight ${gate.estimatedUsd.toFixed(2)}
+          </span>
+          <Button
+            onClick={() => void runGate()}
+            disabled={!capabilities.canWrite || gate.active || pending}
+            variant={confirming ? "danger" : "primary"}
+          >
+            {gate.active
+              ? "Gate running…"
+              : pending
+                ? "Starting…"
+                : confirming
+                  ? `Confirm spend $${gate.estimatedUsd.toFixed(2)}`
+                  : "Run fork gate"}
+          </Button>
+          {confirming && !pending ? (
+            <Button variant="ghost" onClick={() => setConfirming(false)}>
+              Cancel
+            </Button>
+          ) : null}
+          {error ? (
+            <div role="alert" className="basis-full text-right text-xs text-err">
+              <div>{error.message}</div>
+              {error.remedy ? <div className="text-muted">{error.remedy}</div> : null}
+            </div>
+          ) : null}
+        </div>
       </header>
 
       <section

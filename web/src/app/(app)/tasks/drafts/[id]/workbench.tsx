@@ -243,6 +243,7 @@ export function DraftWorkbench({
       </main>
       <footer className="flex h-[33px] items-center gap-3 border-t border-border bg-panel px-3 font-mono text-[11px] text-faint">
         <span>{draft.apps.length} apps</span>
+        <span>{draft.gate.filter((check) => check.status !== "pass").length} checks pending</span>
       </footer>
     </div>
   );
