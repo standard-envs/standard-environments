@@ -263,6 +263,9 @@ async def start_session(
         with_prompt_paths,
     )
 
+    # Review note: starting a chat needs only the switch. A role a tool needs (the
+    # builder's build_benchmark needs a contributor) is checked where the tool runs,
+    # `runtime_tool` in routers/task_qa.py, against the chat's owner.
     # The switch first: a refused caller starts no evidence work and learns no task.
     allowed = await chat_allowed(db, body.plugin, principal)
     await validate_execution_capacity(

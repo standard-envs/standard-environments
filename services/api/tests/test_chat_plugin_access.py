@@ -8,7 +8,7 @@ from uuid import UUID, uuid4
 import pytest
 import sqlalchemy as sa
 from test_analyses_api import OWNER
-from test_plugin_runs_api import ADMIN, CODEX_PICK, DEV, _credential
+from test_plugin_runs_api import ADMIN, CODEX_PICK, DEV, LAB, _credential
 from test_task_qa_api import chat as chat  # noqa: F401 -- fixture
 from test_task_qa_api import qa as qa  # noqa: F401 -- fixture
 from test_task_qa_api import runtime
@@ -448,3 +448,46 @@ async def test_a_users_builder_chat_reaches_its_tools(client, session, chat) -> 
     )
 
     assert answered.status_code == 200, answered.text
+
+
+async def test_a_tool_that_needs_a_role_refuses_a_user_without_it(
+    client, session, chat, tmp_path
+) -> None:
+    """On Everyone a lab account may chat, and the build tool still needs a contributor:
+    the runtime's tool route checks the operation's role against the chat's owner."""
+    manifest = tmp_path / "plugins" / CHAT / "plugin.toml"
+    manifest.write_text(
+        manifest.read_text().replace(
+            '"show_picks"]', '"show_picks", "build_benchmark"]'
+        )
+    )
+    await _launch(client, session, CHAT, "everyone")
+    answers = {}
+    for user in (LAB, OWNER):
+        await _own_pick(client, user, CHAT)
+        started = (await _start(client, user)).json()
+        sent = await client.post(
+            f"/task-qa/sessions/{started['session_id']}/messages",
+            json={
+                "request_id": str(uuid4()),
+                "message": "Build it.",
+                "context_revision": started["context_revision"],
+            },
+            headers=as_user(user),
+        )
+        assert sent.status_code == 200, sent.text
+        path, headers = await runtime(session, started)
+        turn = (await client.post(path + "/next", headers=headers)).json()
+        answers[user] = await client.post(
+            path + "/tools",
+            json={
+                "turn_id": turn["turn_id"],
+                "name": "build_benchmark",
+                "arguments": {"list_id": str(uuid4())},
+            },
+            headers=headers,
+        )
+
+    assert answers[LAB].status_code == 403, answers[LAB].text
+    assert "requires one of" in answers[LAB].json()["detail"]
+    assert answers[OWNER].status_code != 403, answers[OWNER].text
