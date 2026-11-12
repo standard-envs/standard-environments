@@ -11,3 +11,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named because services/api/src/ge_api/docs_seed/campaigns.json changed (the Reading the board paragraph on ranking gained three sentences). Searched the note for campaign, ranked, standings and per-guide block lists: its three mentions of campaigns are the Start a campaign section's media, the split target bindings and concurrent imports, none of which this paragraph touches. Not re-read otherwise."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/campaign-standings-task-versions"
+  at: "2026-11-12T17:20:47Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Comparison bullet against read_campaign_comparison after the review fix (rows grouped by TrialOutcome.task_version, the loop keeping the newest graded version per setup and task, the slot-to-tile join through pinned_version_of unchanged) and against .notes/scratch/2026-11-12-campaign-standings-versions/ab-2.txt for the timings; the rest of the note was not re-read."
+  details: "Versions rank by the version a score was graded on; measured read cost and the one changed mean recorded."

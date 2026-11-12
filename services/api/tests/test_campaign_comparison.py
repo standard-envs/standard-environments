@@ -8,19 +8,21 @@ from uuid import uuid4
 import pytest
 import sqlalchemy as sa
 from run_groups_api_support import USER
-from test_campaign_cells import _campaign, _land, _plain_job
+from test_campaign_cells import _campaign, _grading, _land, _plain_job
 from test_campaign_outside_scores import _outside
 from test_campaigns_api import _cells
 from test_campaigns_custom_api import _community, _push_fix
 from test_campaigns_custom_api import _start as _start_community
 
 from ge_api import leaderboard_admission
-from ge_api.db.tables import Task, Trial
+from ge_api.db.tables import JobSubmission, Task, Trial
 from ge_api.testing import as_user
 from ge_core.models.task import TaskVisibility
 
 OTHER = "sha256:" + "7" * 64
 OLDER = "sha256:" + "8" * 64
+#: Another release of the campaign's harness, so no campaign adopts its scores.
+OTHER_RELEASE = {"digest": OTHER, "version": "0.155.0"}
 
 
 async def _read(client, started: dict) -> dict:
@@ -169,11 +171,11 @@ async def test_a_same_digest_run_from_outside_is_counted_not_compared(
 
 async def _community_score(
     client, session, benchmark_id, run, task_id, reward: float, *, key: str
-) -> None:
+) -> tuple[JobSubmission, Trial]:
     """Another release's score on `task_id`, in a run group on the benchmark."""
     source = {"custom_benchmark_id": benchmark_id}
     [job] = await _outside(client, session, source, run, [task_id], key=key)
-    await _land(session, job, reward=reward, digest=OTHER, version="0.155.0")
+    return job, await _land(session, job, reward=reward, **OTHER_RELEASE)
 
 
 async def test_a_score_on_an_earlier_version_counts_for_a_moved_tile(
@@ -204,6 +206,28 @@ async def test_the_newest_version_a_run_group_scored_is_the_one_compared(
     started = await _start_community(client, benchmark_id, run)
     pushed = await _push_fix(client, session, tmp_path, tasks[3])
     await _community_score(client, session, benchmark_id, run, pushed, 0.75, key="v2")
+
+    [row] = (await _read(client, started))["rows"]
+
+    assert row["task_means"] == {"3": 0.75}
+
+
+async def test_a_regrade_on_the_fix_is_the_newest_version_a_setup_scored(
+    client, session, users, fake_catalogs, tmp_path
+) -> None:
+    """One setup scored a task twice before its fix, and one of those scores was
+    regraded on the fix: the regrade alone is compared, not its mean with the other."""
+    benchmark_id, run, tasks = await _community(client, session, fake_catalogs)
+    await _community_score(client, session, benchmark_id, run, tasks[3], 0.25, key="a")
+    job, original = await _community_score(
+        client, session, benchmark_id, run, tasks[3], 0.25, key="b"
+    )
+    started = await _start_community(client, benchmark_id, run)
+    pushed = await _push_fix(client, session, tmp_path, tasks[3])
+    regrade = await _grading(session, job, original)
+    # A counted regrade grades the newest version of its task.
+    regrade.task_id = pushed
+    await _land(session, regrade, reward=0.75, **OTHER_RELEASE)
 
     [row] = (await _read(client, started))["rows"]
 
