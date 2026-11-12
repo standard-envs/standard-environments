@@ -14,6 +14,8 @@ permissions:
 jobs:
   review:
     # code-review.yml's guards: forks, Dependabot and alert-triage's `bot/` branches get no secrets.
+    # No repository variable gates the job: the card's Off is its switch, and a card that is not
+    # set up fails the check instead of skipping, as the Code review card does (the plan's rule 3).
     if: >-
       !github.event.pull_request.draft &&
       !startsWith(github.event.pull_request.head.ref, 'bot/') &&
@@ -59,7 +61,7 @@ jobs:
           }
           if [ "$(fact status)" = off ]; then echo "off=true" >> "$GITHUB_OUTPUT"; exit 0; fi
           install=$(fact install)
-          if [ -n "$install" ]; then bash -ec "$install"; fi
+          if [ -n "$install" ]; then env -u SE_API_KEY bash -ec "$install"; fi
           # The session is a later step's child, so the pick's variables go to the job.
           cat "$order/run.env" >> "$GITHUB_ENV" && rm -f "$order/run.env"
           echo "OCR_AGENT_CLI_COMMAND=$(python3 -P open-code-review/agent_cli.py "$order/order.json")" >> "$GITHUB_ENV"

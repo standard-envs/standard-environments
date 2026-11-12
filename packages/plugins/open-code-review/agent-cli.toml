@@ -11,7 +11,7 @@ command = """codex exec --skip-git-repo-check \
 
 # As the `claude-ci` row starts it: the session must write its answer file without asking.
 [claude-code]
-command = """claude --print --permission-mode bypassPermissions --model {model} \
+command = """DISABLE_AUTOUPDATER=1 claude --print --permission-mode bypassPermissions --model {model} \
 --effort {effort} -- {prompt} </dev/null"""
 
 # As the `agy-ci` row and Harbor's adapter start it (probed 2026-11-12 on agy 1.4.2).

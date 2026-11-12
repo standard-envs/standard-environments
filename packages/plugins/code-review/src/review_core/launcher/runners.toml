@@ -246,6 +246,8 @@ install = "npm install -g @anthropic-ai/claude-code@2.1.322"
 
 [claude-ci.env]
 HOME = "{home}"
+# Claude Code's own switch, so the installed version is the one that reviews.
+DISABLE_AUTOUPDATER = "1"
 
 [claude-ci.files]
 # Probed 2026-11-12 on 2.1.322 (macOS): these confine a reviewer's commands to writing inside
@@ -280,7 +282,9 @@ cli = "Antigravity"
 team = "separate"
 # agy's stream names its model but neither its effort nor its version.
 unrecorded = ["effort", "cli_version"]
-# The release and digests of the `antigravity-cli` row in ge_core/pinned_clis.toml.
+# The release and digests of the `agy` row in ge_core/pinned_clis.toml. The tool is copied to
+# other repositories, so it cannot read that file; `test_open_code_review_package.py` holds the two
+# together, and this tool pins its own Codex and Claude Code versions, each probed here.
 install = """
 case "$(uname -m)" in
   x86_64) asset=agy_cli_linux_x64 sum=6395837ac0e193dd3fe50f1228e1c4aea345ca99636d54404ab7e74397d4091c ;;

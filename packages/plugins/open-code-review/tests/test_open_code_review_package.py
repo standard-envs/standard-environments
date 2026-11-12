@@ -60,7 +60,11 @@ def test_every_cli_a_review_card_offers_has_a_runner_row_and_a_session_command()
     for name in ("code-review", "open-code-review"):
         for harness in plugin(name, PLUGINS).manifest.roles[0].harnesses:
             for kind in ("sign_in", *(["api_key"] if harness in takes_a_key else [])):
-                assert runners.row_for(registry, harness, kind).install
+                row = runners.row_for(registry, harness, kind)
+                # The platform's own switch keeps each CLI at the version the row installs.
+                assert row.install and pins["update_off"][harness].items() <= row.env.items()
+            for name_, value in pins["update_off"][harness].items():
+                assert f"{name_}={value} " in agent_cli.command(harness, "high")
             assert "{model}" in agent_cli.command(harness, "high")
     table = tomllib.loads((PLUGINS / "open-code-review/agent-cli.toml").read_text())
     assert set(table) == set(plugin("open-code-review", PLUGINS).manifest.roles[0].harnesses)

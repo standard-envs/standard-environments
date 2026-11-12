@@ -54,12 +54,15 @@ def ask(
             return json.load(answer)
     except urllib.error.HTTPError as exc:
         try:
-            detail = json.load(exc).get("detail")
+            body = json.load(exc)
         except ValueError:
-            detail = None
+            body = None
+        detail = body.get("detail") if isinstance(body, dict) else None
         if isinstance(detail, dict):
             raise Refused(str(detail.get("code")), str(detail.get("message"))) from exc
         raise Refused(f"http_{exc.code}", str(detail or exc.reason)) from exc
+    except urllib.error.URLError as exc:
+        raise Refused("unreachable", f"{api_url} could not be reached: {exc.reason}") from exc
 
 
 def _secrets(text: str) -> list[str]:
@@ -89,6 +92,8 @@ def lay_out(order: dict, home: Path, env_file: Path, key: str) -> list[str]:
         path.write_text(text, encoding="utf-8")
         if secret:
             masked += _secrets(text)
+    # Every value is one line: the platform builds them from tokens, model names and its own
+    # gateway address (`plugin_runs.external_order`), so none is escaped here or in the workflow.
     variables = dict(order["env"])
     if secret:
         masked += [value for value in variables.values() if value]

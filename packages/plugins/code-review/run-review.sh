@@ -71,7 +71,13 @@ credential=$(fact credential)
 effort=$(fact effort)
 # The row says how its CLI is installed, so no workflow names one.
 install=$(fact install)
-if [ -n "$install" ] && [ -z "${CR_SKIP_INSTALL:-}" ]; then bash -ec "$install"; fi
+# It runs outside the checkout and without the job's two tokens, as it did as a step of its own.
+if [ -n "$install" ] && [ -z "${CR_SKIP_INSTALL:-}" ]; then
+  (cd "$work" && env -u GITHUB_TOKEN -u SE_API_KEY bash -ec "$install")
+fi
+# Each agent's home holds its copy of a login; none outlives this script, so `keep-run` uploads
+# the run folder without one.
+trap 'find "$work/runs" -type d -name home -prune -exec rm -rf {} + 2>/dev/null || true' EXIT
 
 # The agents may write only inside the checkout, so the findings go there.
 out="$repo/.code-review-out"

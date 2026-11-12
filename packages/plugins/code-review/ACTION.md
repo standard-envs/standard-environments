@@ -90,7 +90,8 @@ limits what a misled reviewer can do:
   when `keep-run` is `true`. Anyone who can read the repository can download an artifact.
 
 The reviewers can still read the credential on the runner: a sign-in pick's login, or on an
-API-key pick the SE key itself. Codex's commands have no network. Claude Code's commands can
-write only inside the checkout but have network, and Antigravity runs with no sandbox of its own.
+API-key pick the SE key itself. Codex's commands have no network. Claude Code's settings ask
+it to keep its commands' writes inside the checkout (shown on macOS, not yet on the Linux runner)
+and do not block network, and Antigravity runs with no sandbox of its own.
 Treat the card's credential and the SE key as something a hostile pull request from a
 collaborator could reach.

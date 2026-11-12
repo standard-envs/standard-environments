@@ -65,3 +65,52 @@ def test_a_job_with_no_se_key_fails_and_says_which_secret_to_set(tmp_path: Path)
     assert done.returncode != 0
     assert "set the SE_API_KEY secret" in done.stderr
     assert not (tmp_path / "temp" / "code-review" / "runs").exists()
+
+
+FAKE_ROW = """
+[fake]
+argv = ["python3", "-c", "print('reviewed nothing')"]
+stdin = "closed"
+metadata = "codex_rollout"
+make_dirs = ["{home}/.codex"]
+
+[fake.env]
+HOME = "{home}"
+CODEX_HOME = "{home}/.codex"
+
+[fake.skills]
+copy_to = "{home}/.agents/skills"
+
+[fake.permissions]
+sandbox = "workspace-write"
+writable_roots = ["{workdir}"]
+network = false
+"""
+
+
+def test_the_install_sees_no_token_and_no_agents_login_outlives_the_run(tmp_path: Path) -> None:
+    """The row's install runs outside the checkout without the job's tokens, and each agent's
+    copy of the sign-in is gone when the script ends, so `keep-run` uploads none."""
+    env = _pull_request(tmp_path)
+    order, seen = tmp_path / "order", tmp_path / "seen"
+    (order / "home" / ".codex").mkdir(parents=True)
+    (order / "home" / ".codex" / "auth.json").write_text(json.dumps({"tokens": {"a": "t" * 40}}))
+    (order / "run.env").write_text("")
+    install = f'pwd > "{seen}.cwd"; env | cut -d= -f1 > "{seen}.names"'
+    facts = {"status": "ok", "runner": "fake", "credential": "sign_in", "model": "m",
+             "effort": "high", "install": install}  # fmt: skip
+    (order / "order.json").write_text(json.dumps(facts) + "\n")
+    registry = tmp_path / "runners.toml"
+    registry.write_text(FAKE_ROW)
+    env |= {"CR_ORDER": str(order), "CR_REGISTRY": str(registry), "GITHUB_TOKEN": "g" * 40,
+            "SE_API_KEY": "s" * 40}  # fmt: skip
+
+    done = subprocess.run(["bash", str(SCRIPT)], env=env, capture_output=True, text=True)
+
+    runs = tmp_path / "temp" / "code-review" / "runs"
+    names = Path(f"{seen}.names").read_text().split()
+    assert "GITHUB_TOKEN" not in names and "SE_API_KEY" not in names and "PATH" in names
+    assert Path(f"{seen}.cwd").read_text().strip() != str(tmp_path / "repo")
+    # The fake agent leaves no session record, so the review fails; its run folder is still kept.
+    assert done.returncode != 0 and list(runs.glob("*/review.json")), done.stderr
+    assert not list(runs.rglob("auth.json")) and not list(runs.rglob("home"))

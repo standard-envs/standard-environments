@@ -161,6 +161,23 @@ def test_any_other_refusal_fails_the_job_with_the_platforms_reason(
     assert named in err and KEY not in err
 
 
+def test_a_platform_that_cannot_be_reached_or_answers_oddly_is_a_named_refusal() -> None:
+    """A network failure and a non-object error body each say what happened, with no traceback."""
+
+    def down(request):  # noqa: ANN001, ANN202
+        raise urllib.error.URLError("Name or service not known")
+
+    def odd(request):  # noqa: ANN001, ANN202
+        raise urllib.error.HTTPError(request.full_url, 502, "Bad Gateway", {}, io.BytesIO(b"[]"))
+
+    with pytest.raises(order.Refused, match="could not be reached") as unreachable:
+        order.ask("https://api.example/", "code-review", KEY, {}, down)
+    with pytest.raises(order.Refused, match="Bad Gateway") as gateway:
+        order.ask("https://api.example/", "code-review", KEY, {}, odd)
+
+    assert (unreachable.value.code, gateway.value.code) == ("unreachable", "http_502")
+
+
 def test_a_file_path_that_leaves_the_runs_home_is_refused(tmp_path: Path) -> None:
     """The runner writes server-named paths, so one outside its home writes nothing."""
     escaping = {**SIGN_IN, "files": {"../outside.json": "{}"}}
