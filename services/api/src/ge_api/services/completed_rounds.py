@@ -14,6 +14,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.clock import database_now
 from ge_api.db.tables import (
+    Campaign,
+    CampaignTask,
     CanonicalDatasetTask,
     CompletedRound,
     JobSubmission,
@@ -67,8 +69,8 @@ async def register_completed_rounds(session: AsyncSession) -> int:
 
 
 async def _rekey_recent_trials(session: AsyncSession) -> None:
-    """Move trials finished in the last day to the key their stored document gives
-    now, so one ingested under an older digest rule still joins its round."""
+    """Move trials finished in the last day, and campaigns holding their old digest,
+    to the key the stored document gives now, as after a digest rule changed."""
     since = await database_now(session) - REKEY_LOOKBACK
     rows = await session.execute(
         sa.select(
@@ -86,6 +88,20 @@ async def _rekey_recent_trials(session: AsyncSession) -> None:
                 sa.update(Trial)
                 .where(Trial.trial_id == trial_id)
                 .values(evaluation_config_digest=current)
+            )
+            # A campaign whose first tile scored in that window took the old digest
+            # too; it moves with its trial, or a completion would not see its claims.
+            await session.execute(
+                sa.update(Campaign)
+                .where(
+                    Campaign.config_digest == digest,
+                    Campaign.campaign_id.in_(
+                        sa.select(CampaignTask.campaign_id).where(
+                            CampaignTask.trial_id == trial_id
+                        )
+                    ),
+                )
+                .values(config_digest=current)
             )
     await session.commit()
 

@@ -61,3 +61,10 @@
   status: unknown
   method: "Dependency-only: Named because docs_seed/benchmarks.json changed. Searched for the benchmarks guide's block ids and for leaderboard row wording: no claim about that guide's text. The note was not read."
   details: "No claim here moves."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix-one-setup-one-row"
+  at: "2026-11-12T17:46:11Z"
+  kind: reread
+  status: pass
+  method: "Re-read the round identity paragraph against completed_rounds._rekey_recent_trials after it began moving campaigns with a re-keyed trial (test_the_sweep_moves_a_campaign_that_took_a_rekeyed_trials_digest); the rest of the note was not re-read."
+  details: "The sweep moves a campaign holding a re-keyed trial's old digest."

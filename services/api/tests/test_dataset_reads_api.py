@@ -1917,6 +1917,66 @@ async def test_the_sweep_rekeys_a_trial_ingested_under_the_judge_digest(
     assert trial.evaluation_config_digest == expected
 
 
+async def test_the_sweep_moves_a_campaign_that_took_a_rekeyed_trials_digest(
+    session, two_publications
+) -> None:
+    """Review 2026-11-12: a campaign whose first tile scored between migrate and
+    deploy took the old worker's digest; the sweep moves it with that trial."""
+    dataset = two_publications["alpha"]
+    member = (
+        await session.scalars(
+            sa.select(CanonicalDatasetTask).where(
+                CanonicalDatasetTask.dataset_id == dataset
+            )
+        )
+    ).first()
+    assert member is not None
+    task = await session.get(Task, member.task_id)
+    assert task is not None
+    trial = await _score(
+        session,
+        await _run(session, task, status=RunStatus.SUCCEEDED),
+        task,
+        seed="campaign-window",
+        config_version="1.0.0",
+        finished_at=datetime.now(UTC),
+    )
+    assert trial.evaluation_config is not None
+    stale, campaign_id = trial.evaluation_config_digest, uuid4()
+    await session.execute(
+        sa.text(
+            "INSERT INTO campaigns (campaign_id, dataset_id, harness, harness_version, "
+            "model, provider, setup, started_by, status, task_total, config_digest) "
+            "VALUES (:id, :dataset, 'codex', '1.0.0', 'gpt-test', 'openai', '{}', "
+            ":user, 'open', 1, :digest)"
+        ),
+        {"id": campaign_id, "dataset": dataset, "user": READER, "digest": stale},
+    )
+    await session.execute(
+        sa.text(
+            "INSERT INTO campaign_tasks (campaign_id, ordinal, state, task_id, "
+            "task_name, trial_id, reward, contributor_user_id, finished_at) VALUES "
+            "(:id, 0, 'finished', :task, :name, :trial, 1.0, :user, now())"
+        ),
+        {
+            "id": campaign_id,
+            "task": task.task_id,
+            "name": task.name,
+            "trial": trial.trial_id,
+            "user": READER,
+        },
+    )
+    await session.commit()
+
+    await _register(session)
+
+    held = await session.scalar(
+        sa.text("SELECT config_digest FROM campaigns WHERE campaign_id = :id"),
+        {"id": campaign_id},
+    )
+    assert held == round_identity_digest(trial.evaluation_config) != stale
+
+
 async def test_a_round_whose_members_change_keeps_its_id(
     session, two_publications
 ) -> None:
