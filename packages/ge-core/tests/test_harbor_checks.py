@@ -117,12 +117,19 @@ def test_a_clean_run_passes_every_numbered_line() -> None:
 
 
 def test_a_missed_target_never_reads_as_the_target() -> None:
-    """Rewards are means, so an oracle at 0.996 fails; before, it read "1.00" beside its ✗."""
+    """Rewards are means, so an oracle at 0.996 fails; before, it read "1.00" by its ✗,
+    and six figures then still read 0.9999999 as "1"."""
     from ge_core.harbor_checks import RungScore, _rung_line
     from ge_core.models.task import GateRung
 
     assert _rung_line(GateRung.ORACLE, RungScore(0.996, 0)) == (False, "0.996")
     assert _rung_line(GateRung.NOP, RungScore(0.004, 0)) == (False, "0.004")
+    # A mean like 0.7 + 0.2 + 0.1 lands a hair under 1; six figures would show "1".
+    assert _rung_line(GateRung.ORACLE, RungScore(0.9999999, 0)) == (False, "0.9999999")
+    assert _rung_line(GateRung.ORACLE, RungScore(0.7 + 0.2 + 0.1, 0)) == (
+        False,
+        "0.9999999999999999",
+    )
     assert _rung_line(GateRung.ORACLE, RungScore(1.0, 0)) == (True, "1.00")
     assert _rung_line(GateRung.ORACLE, RungScore(0.5, 0)) == (False, "0.50")
 

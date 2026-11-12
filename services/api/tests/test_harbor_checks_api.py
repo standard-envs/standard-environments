@@ -358,7 +358,9 @@ async def test_a_drafts_card_is_read_for_the_revision_asked_about(
     path = f"/drafts/{draft['draft_id']}/harbor-checks"
     first = draft["current"]["revision_id"]
     headers = as_user(users["contributor"])
-    queued = await client.post(path, headers=headers, json={"expected_revision_id": first})
+    queued = await client.post(
+        path, headers=headers, json={"expected_revision_id": first}
+    )
     assert queued.status_code == 202, queued.text
     edited = await client.put(
         f"/drafts/{draft['draft_id']}/files/instruction.md",
@@ -370,7 +372,9 @@ async def test_a_drafts_card_is_read_for_the_revision_asked_about(
 
     old = await client.get(path, params={"revision_id": first}, headers=headers)
     new = await client.get(path, params={"revision_id": second}, headers=headers)
-    foreign = await client.get(path, params={"revision_id": str(uuid4())}, headers=headers)
+    foreign = await client.get(
+        path, params={"revision_id": str(uuid4())}, headers=headers
+    )
 
     assert (old.json()["state"], old.json()["can_run"]) == ("running", False)
     assert (new.json()["state"], new.json()["can_run"]) == ("none", True)
