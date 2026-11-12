@@ -446,6 +446,24 @@ describe("what is tested and who is up", () => {
     expect(screen.getByText("Running")).toBeInTheDocument();
   });
 
+  it("opens a Library campaign's benchmark from the Setup panel", async () => {
+    renderBoard(campaign(), []);
+
+    const setup = await screen.findByRole("region", { name: "Setup" });
+    expect(within(setup).getByRole("link", { name: "Apex Agents" })).toHaveAttribute(
+      "href",
+      "/benchmarks/22222222-2222-4222-8222-222222222222",
+    );
+  });
+
+  it("opens a Community campaign's benchmark from the Setup panel", async () => {
+    const id = "55555555-5555-4555-8555-555555555555";
+    renderBoard(campaign({ datasetId: null, customBenchmarkId: id, benchmarkOrg: null, benchmark: "RandomBench" }), []);
+
+    const setup = await screen.findByRole("region", { name: "Setup" });
+    expect(within(setup).getByRole("link", { name: "RandomBench" })).toHaveAttribute("href", `/benchmarks/custom/${id}`);
+  });
+
   it("calls the headline the benchmark score, never a team score", async () => {
     renderBoard(campaign(), [finished(0, 0.5)]);
 
