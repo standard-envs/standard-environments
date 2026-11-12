@@ -117,6 +117,10 @@ async def runs_ended(
 ) -> tuple[set[UUID], bool]:
     """The runs of these *jobs* with nothing going, and whether every job is in a run
     still going; taken in turns, so two last jobs committing together see it end."""
+    # Review (this lock queues a run's job ends) does not hold: a job's own commit
+    # projects it (`project_pending`), so two last jobs read each other as running and
+    # both would mark `score`, leaving the run uncompared. The lock lasts the commit's
+    # tail, where the same commits already queue on the board's mark row.
     closed = await _closed_runs(session, jobs, take_turns=True)
     return {run for run in closed if run is not None}, bool(jobs) and not closed
 
@@ -139,10 +143,13 @@ async def run_families(session: AsyncSession, runs: Collection[UUID]) -> set[Fam
 
 
 async def finished_watched_owners(
-    session: AsyncSession, families: Iterable[Family], jobs: Collection[UUID]
+    session: AsyncSession,
+    families: Iterable[Family],
+    jobs: Collection[UUID],
+    ended: bool | None = None,
 ) -> list[tuple[str, UUID]]:
     """The owners of *families* with a watched group, once a run of these *jobs* has
-    nothing going; every job asks, since a run's last job may hold no trial to mark."""
+    nothing going (*ended*, read here when the caller has not); every job asks."""
     # Review (PR 1381), kept: the watch rows come first because they are the cheap gate.
     # They are only what someone switched on, and the family filter suggested instead
     # takes queries per owner kind on every drain, watched or not.
@@ -150,7 +157,9 @@ async def finished_watched_owners(
     if not watched or not jobs:
         return []
     # One run with nothing left is enough, and a job in no run waits on nothing.
-    if not await _closed_runs(session, jobs, take_turns=True):
+    if ended is None:
+        ended = bool(await _closed_runs(session, jobs, take_turns=True))
+    if not ended:
         return []
     # Review (PR 1381), kept: another owner's run on a shared task wakes this owner too.
     # The same change marked this owner's boards, and a reader opening one starts the
@@ -171,9 +180,11 @@ async def ask_after_retry_decisions(
         )
         .where(RunGroupAttemptExecution.job_id == sa.any_(uuid_array(jobs)))
     )
-    asked = await finished_watched_owners(session, set(families.tuples()), jobs)
     # A run that ends on a retry decision has no last job to mark its boards.
-    closed, _ = await runs_ended(session, jobs)
+    closed, going = await runs_ended(session, jobs)
+    asked = await finished_watched_owners(
+        session, set(families.tuples()), jobs, bool(jobs) and not going
+    )
     if ended := await run_families(session, closed):
         asked = sorted({*asked, *await mark_family_boards(session, ended)})
     if asked:

@@ -671,6 +671,9 @@ async def _light_document(
     ):
         return None
     digests = {digest for _, _, found in changes for digest in found}
+    # Review (store after the checks) does not hold: the measure and compared checks
+    # below read the cells this call writes, and a fallback to a whole build repeats
+    # only the touched groups' changed tasks, a few times a run.
     recalculated = await store_inputs(
         session,
         board,
@@ -761,6 +764,9 @@ async def _light_document(
             name = run_name("cells", key, task)
             runs[name] = [cell for cell in cells if cell["task"] == task]
     moved = sorted(set().union(*touched.values())) if touched else []
+    # Review (a fresh task field beside waiting pairs) stands as built: the field is
+    # drawn beside the task's cells, which just moved, and a stale one would put a run
+    # group's own value outside its range; only the tests of a gap wait for the run.
     if moved and set(touched) & set(compared):
         field = await _rows(
             session, q.over_cells(q.TASK_FIELD), scope | binds | {"tasks": moved}
@@ -785,6 +791,9 @@ async def _light_document(
         ids,
         await _rows(session, q.RETRIED, params | theirs | {"usage": list(USAGE_KEYS)}),
     )
+    # Review (an untouched group with no stored row) does not hold: rounds follow the
+    # cells, an untouched group's did not move, and the 24 boards of the 2026-11-10
+    # production copy miss none of 682 rows (`usage_rounds_cover.py`).
     before = {(r["config"], r["key"]): r for r in rest["usage"]["rounds"]}
     document["usage"] = {
         "rounds": [
@@ -866,7 +875,10 @@ async def _document(
     # What Export writes for a run group: its trials (on custom with each one's run and
     # job), in id order: the samples' own order moves with the plan (copy, 2026-11-12).
     for meta in chosen["meta"]:
-        mine = sorted((trial, run) for key, trial, run in counted if key == meta["key"])
+        mine = sorted(
+            ((trial, run) for key, trial, run in counted if key == meta["key"]),
+            key=lambda found: found[0],
+        )
         meta["trial_ids"] = [trial for trial, _ in mine]
         if source.runs:
             meta["trial_runs"] = dict(mine)

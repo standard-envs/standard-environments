@@ -3,6 +3,11 @@
 Only the follow workflow read them, to rebuild one row beside rows it left alone. A
 build under a score mark reads the whole page, so nothing reads them now.
 
+Review (drop them a release later) is the owner's call, made 2026-09-24: a change ships
+its column drops. Between this migration and its deploy the older worker's board
+rebuilds fail and keep their marks; the downgrade's empty columns are the "no coverage
+stored" case that release already rebuilds whole.
+
 Revision ID: 5d1a7c3e9b42
 Revises: c4e8a1f2b7d3
 """

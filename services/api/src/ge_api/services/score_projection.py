@@ -891,7 +891,9 @@ async def drain(session: AsyncSession, queued: Sequence[Any]) -> int:
                     watched = (
                         []
                         if marks_family
-                        else await finished_watched_owners(session, {(org, name)}, jobs)
+                        else await finished_watched_owners(
+                            session, {(org, name)}, jobs, bool(jobs) and not going
+                        )
                     )
                     # Review (PR 1381), kept: a start that fails after this commit
                     # loses the ask until the next event. Production logged none in

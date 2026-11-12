@@ -369,6 +369,28 @@ async def test_only_the_last_job_of_a_watched_run_asks_as_its_end(
     assert await _asked(session, second) == {("benchmark", benchmark.benchmark_id)}
 
 
+async def test_a_drain_reads_its_runs_end_once(client, session, users, monkeypatch):
+    """The mark and the watched ask share one read of the run's end, so one lock."""
+    from ge_api.services import watched_groups
+
+    _, tasks, launch, _ = await _watched_run(client, session)
+    job, _ = await _trial(session, launch, tasks[0], model="model-c")
+    await _slot(session, launch, tasks[0], job)
+    await session.flush()
+    reads: list[bool] = []
+    original = watched_groups._closed_runs
+
+    async def counted(active, jobs, *, take_turns):
+        """Count each read of the runs' end, then read it."""
+        reads.append(take_turns)
+        return await original(active, jobs, take_turns=take_turns)
+
+    monkeypatch.setattr(watched_groups, "_closed_runs", counted)
+    await drain_score_queue(session, rebuild=False)
+
+    assert reads == [True]
+
+
 async def test_a_run_ending_on_a_job_with_no_trial_still_asks(client, session, users):
     """79 of 356 production runs end on a job with no trial; each still finished."""
     benchmark, tasks, launch, _ = await _watched_run(client, session)

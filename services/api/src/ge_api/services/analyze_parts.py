@@ -352,6 +352,8 @@ async def scored_changes(
 ) -> dict[UUID, list[tuple[str, str, list[str]]]]:
     """The changes of each board whose mark is a score mark; any other board is left
     out, and takes a full build."""
+    # Review (fold into `marks_of`) does not hold: a rebuild step gets its marks from
+    # an earlier session and reads the changes here, in the build's own transaction.
     rows = await session.execute(
         sa.select(AnalyzeBoardPart.board_id, AnalyzeBoardPart.content).where(
             AnalyzeBoardPart.board_id.in_(list(board_ids)),

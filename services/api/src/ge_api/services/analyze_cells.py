@@ -39,7 +39,6 @@ class ConfigInputs:
     compared: bool
     covered_tasks: int
     task_count: int
-    #: What its samples cover: (task, version) pairs as parallel lists, and runs.
 
 
 def config_keys(ids: Sequence[str]) -> dict[str, str]:
