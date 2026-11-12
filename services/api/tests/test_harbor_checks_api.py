@@ -1040,3 +1040,35 @@ async def test_admins_only_refuses_a_shared_pick_whose_owner_left(
     assert pressed.json()["detail"].endswith("an admin must replace it")
     count = await session.scalar(sa.select(sa.func.count()).select_from(HarborCheckRun))
     assert count == 0
+
+
+async def test_a_press_by_someone_who_may_not_run_reads_none_of_the_tasks_files(
+    client, session, users, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """The 403 comes before any read of the task's files. Before, the press projected
+    the task's workspace first, so a failed storage read answered 409 instead."""
+    from ge_api.routers import harbor_checks as route
+    from ge_api.services.authoring import AuthoringStorageUnavailable
+
+    def unreadable(*_args: object, **_kwargs: object) -> None:
+        raise AuthoringStorageUnavailable("task bundle is unavailable")
+
+    for name in ("read_task_workspace", "read_bundle_text", "stored_task_display"):
+        monkeypatch.setattr(route, name, unreadable, raising=False)
+    task = await _task(session, bundle_storage, tmp_path, users)
+
+    pressed = await client.post(
+        f"/tasks/{task.task_id}/harbor-checks", headers=as_user(users["reviewer"])
+    )
+
+    assert pressed.status_code == 403, pressed.text
+
+
+async def test_leaving_everyone_with_a_partial_pick_makes_it_the_shared_one(
+    client, users
+) -> None:
+    """The admin save picks own or shared as a plugin's does: any pick at all replaces
+    the shared one. Before, a pick with no key stayed the admin's own."""
+    saved = await _set_switch(client, users, "admins", agent="claude-code")
+
+    assert (saved["launch"], saved["agent"]) == ("admins", "claude-code")

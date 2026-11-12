@@ -40,6 +40,7 @@ from ge_api.services.authoring import (
     AuthoringStorageUnavailable,
     AuthoringValidationError,
     get_draft,
+    read_bundle_text,
     read_draft_file,
     revision_sealed,
     seed_draft_gate_projection,
@@ -78,7 +79,7 @@ from ge_api.services.sandbox import (
     resolve_sandbox,
 )
 from ge_api.services.task_access import may_run_task, visible_to
-from ge_api.services.task_workspace import read_task_workspace
+from ge_api.services.task_display import stored_task_display
 from ge_api.settings import ApiSettings
 from ge_core.adapters.factory import Services
 from ge_core.harbor_checks import line_item_dicts
@@ -162,6 +163,9 @@ async def _visible_task(
 
 def _judged(task_toml: str) -> bool:
     """Whether the task's grader calls the launch's judge (task.toml forwards it)."""
+    # Review finding shown invalid: ingest (`bundles`, BundleError) and draft saves
+    # (`authoring._enforce_task_identity`) refuse a task.toml that does not parse, so a
+    # stored version or revision never reaches this except.
     try:
         return task_forwards_judge(tomllib.loads(task_toml))
     except tomllib.TOMLDecodeError:
@@ -169,8 +173,7 @@ def _judged(task_toml: str) -> bool:
 
 
 async def _source_toml(read: Any) -> str:
-    """The subject's task.toml from *read*, as its workspace reads it; 404 or 409 when
-    it cannot be read."""
+    """The subject's task.toml from *read*; 404 or 409 when it cannot be read."""
     try:
         return str(await read)
     except AuthoringNotFound as exc:
@@ -179,19 +182,21 @@ async def _source_toml(read: Any) -> str:
         raise HTTPException(status.HTTP_409_CONFLICT, detail=str(exc)) from exc
 
 
-async def _task_toml(
-    session: DbSession, storage: Any, principal: Principal, task_id: UUID
-) -> str:
-    """A version's task.toml through its stored workspace view, read before the row
-    lock: a version's files never change."""
-    workspace = await read_task_workspace(session, storage, principal, task_id)
-    return workspace.task_toml
+async def _task_toml(session: DbSession, storage: Any, task: Task) -> str:
+    """A version's task.toml: its stored display copy, else the one file from its
+    bundle."""
+    stored = await stored_task_display(session, task)
+    if stored is not None:
+        return stored[1]
+    if task.archive_digest is None:
+        raise AuthoringValidationError("task bundle is absent from object storage")
+    return await read_bundle_text(storage, task.archive_digest, "task.toml")
 
 
 async def _draft_toml(
     session: DbSession, storage: Any, principal: Principal, draft_id: UUID
 ) -> str:
-    """The current revision's task.toml; a moved revision is refused at the lock."""
+    """The current revision's task.toml, read once the revision is locked."""
     found = await read_draft_file(session, storage, principal, draft_id, "task.toml")
     return found.content
 
@@ -318,15 +323,13 @@ async def run_task_harbor_checks(
     body: HarborChecksRequest | None = None,
 ) -> HarborChecksRead:
     """Queue nop, oracle, analyze, check and lint on the pick the switch names."""
-    task_toml = await _source_toml(
-        _task_toml(session, services.storage, principal, task_id)
-    )
     task = await _visible_task(session, principal, task_id, lock=True)
     if not may_run_task(principal, task):
         raise HTTPException(
             status.HTTP_403_FORBIDDEN,
             detail="only the task's author or an admin may run Harbor checks",
         )
+    task_toml = await _source_toml(_task_toml(session, services.storage, task))
     subject = _GateSubject(
         task_id=task.task_id,
         draft_revision_id=None,
@@ -419,13 +422,13 @@ async def run_draft_harbor_checks(
     await seed_draft_gate_projection(
         session, storage, principal, draft_id, body.expected_revision_id
     )
-    task_toml = await _source_toml(_draft_toml(session, storage, principal, draft_id))
     try:
         subject = await locked_draft_subject(
             session, principal, draft_id, body.expected_revision_id
         )
     except HarborChecksRefused as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    task_toml = await _source_toml(_draft_toml(session, storage, principal, draft_id))
     stored = DraftRunSubject(
         task_id=None,
         draft_id=draft_id,

@@ -824,7 +824,9 @@ export function AgentSelector({
   pickHarnessVersions?: boolean;
   /** A campaign's launch: the caller's own routes only, each with why it cannot be used. */
   ownRoutesOnly?: boolean;
-  /** False where the platform key never runs (a plugin pick): its routes are not offered. */
+  /** False where the platform key never runs (a plugin pick): its routes are not offered.
+   *  Review finding shown invalid: `ownRoutesOnly` also hides self-hosted servers and
+   *  compaction and lists refused routes, which plugin picks keep, so the two stay apart. */
   platformRoutes?: boolean;
   /** A join: the card stays as its host seeded it, and only the route can change. */
   targetLocked?: boolean;

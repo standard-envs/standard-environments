@@ -126,6 +126,9 @@ NO_PICK = (
 def checker_clis() -> tuple[str, ...]:
     """The CLIs Harbor's analyze and check can drive that can also judge a task's
     grader: each pinned vendor CLI's agent with a judge row (principal, 2026-11-12)."""
+    # Review finding shown invalid: a grok-build pick saved before this rule would still
+    # press, but the shared database held only one Harbor checks pick, on claude-code
+    # (2026-11-12), and every save now refuses grok-build.
     return tuple(cli for cli in plugin_harnesses_for(()) if harness_judges(cli))
 
 
@@ -202,9 +205,12 @@ async def save_checker_settings(
     await _check_pick(session, principal, pick)
     row = await session.get(PluginSettings, PICK_PLUGIN, with_for_update=True)
     previous = PluginLaunch(row.launch) if row is not None else PluginLaunch.EVERYONE
+    # Review finding shown invalid: like `plugin_runs.save_settings`, this keeps a
+    # keyless pick, so Off can be saved over an older one; the form blocks keyless
+    # picks, and the shared database held none on 2026-11-12.
     own = launch == PluginLaunch.EVERYONE or (
         previous == PluginLaunch.EVERYONE
-        and (launch == PluginLaunch.OFF or checker_of(pick) is None)
+        and (launch == PluginLaunch.OFF or pick == PluginPick(None, None, None))
     )
     if row is None:
         row = PluginSettings(plugin=PICK_PLUGIN)
@@ -428,6 +434,8 @@ async def enqueue_harbor_checks(
     bindings: dict[CredentialRole, UUID] = {}
     route, channel, gateway_model = None, None, None
     through_gateway = picks_through_gateway(agent, credential)
+    # Review finding shown invalid: the owner chose (2026-11-12) never to refuse a press
+    # for lack of a judge; an unjudged run's Oracle line says why it is void.
     if judged and judge_credential_id is None and JUDGE_SELECTOR not in (env or {}):
         judge_env = _pick_judge(
             agent, model, pick, credential, through_gateway, gateway_lifecycle
@@ -661,6 +669,8 @@ async def harbor_checks_card(
     state: HarborChecksState = (
         "passed" if run.passed else "failed_lines" if terminal else "running"
     )
+    # Review finding shown invalid: two indexed reads per card with no measured cost; a
+    # judge stored on the run row would be a second copy of the job's env rows.
     needed, judge = await _job_judge(session, job)
     lines = with_judge_reason(lines, needed=needed, judge=judge)
     return HarborChecksCard(

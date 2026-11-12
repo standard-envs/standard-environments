@@ -362,8 +362,8 @@ interface RoleReport {
 /** The key a plugin with one pick reports under. */
 const SINGLE = "";
 
-/** Why a pick on the platform key's route cannot be saved, as the API says it. */
-const NO_OWN_KEY = "choose a sign-in or API key of your own; plugins never run on the platform key";
+/** What a pick with no credential of the viewer's own needs before it can be saved. */
+const NO_OWN_KEY = "Choose one of your own sign-ins or API keys.";
 
 /** One pick's run-form picker: the roster the plugin's CLIs (or a role's) draw on, the
  *  saved pick it reopens on, and the pick it reports as the viewer changes it. */
