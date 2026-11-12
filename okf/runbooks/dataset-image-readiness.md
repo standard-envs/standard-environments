@@ -207,7 +207,7 @@ Since 422 an admin submission whose *only* refusal is local-only images is not
 refused when the publish workflow starts: the job (or that task's children in a
 run group) is created `PENDING` with `wait_reason = 'image_publish'` and
 `last_error = "waiting for image publish <workflow id>"`. Its job workflow waits in
-the prepare step, reading the latest run of `images_workflow_id(<org>)` (the task's or the draft's, `jobs.publish_org`)
+the prepare step, reading the latest run of `images_workflow_id(<org>)` (the task's or the draft's, `jobs.publish_org`; a Harbor checks job's, from the task version or draft revision on its gate run)
 (`poll_images`, one RPC), remaps the bundle's images from `environment_images` once
 it completes and then waits for capacity. It fails the job with the resubmit text
 after `IMAGE_PUBLISH_WAIT_CEILING` (45 minutes from submit) only while the publish is

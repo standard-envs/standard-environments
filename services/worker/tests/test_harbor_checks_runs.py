@@ -253,6 +253,12 @@ def _subject(task) -> _GateSubject:
     )
 
 
+async def _docker_lane(gateway: str | None) -> tuple[dict, dict]:
+    """The docker lane's admission of a task with no local images, as `resolve_sandbox`
+    returns it (`_docker_frozen_images`): no kwargs and no hold."""
+    return {}, {}
+
+
 async def _press(session, task, service) -> JobSubmission:
     """Press Harbor checks on *task* as the contributor, on the docker lane."""
     queued = await enqueue_harbor_checks(
@@ -261,6 +267,7 @@ async def _press(session, task, service) -> JobSubmission:
         submitted_by=CONTRIBUTOR.user_id,
         meter=service._services.meter,
         environment="docker",
+        admit=_docker_lane,
         pick=await own_checker_pick(session, CONTRIBUTOR.user_id),
         estimated_usd=0.75,
     )
@@ -571,6 +578,7 @@ async def test_a_drafts_run_records_its_check_line_and_seals_the_revision(
         submitted_by=CONTRIBUTOR.user_id,
         meter=service._services.meter,
         environment="docker",
+        admit=_docker_lane,
         pick=await own_checker_pick(session, CONTRIBUTOR.user_id),
         estimated_usd=0.75,
     )
@@ -612,6 +620,7 @@ async def test_a_drafts_new_ladder_drops_the_harbor_runs_check_job(
         submitted_by=CONTRIBUTOR.user_id,
         meter=service._services.meter,
         environment="docker",
+        admit=_docker_lane,
         pick=await own_checker_pick(session, CONTRIBUTOR.user_id),
         estimated_usd=0.75,
     )
@@ -709,6 +718,7 @@ async def test_a_drafts_harbor_pass_drops_the_ladders_earlier_check_job(
         submitted_by=CONTRIBUTOR.user_id,
         meter=service._services.meter,
         environment="docker",
+        admit=_docker_lane,
         pick=await own_checker_pick(session, CONTRIBUTOR.user_id),
         estimated_usd=0.75,
     )
@@ -772,6 +782,7 @@ async def test_a_listed_tasks_draft_passed_by_harbor_checks_is_submitted_and_app
         submitted_by=CONTRIBUTOR.user_id,
         meter=service._services.meter,
         environment="docker",
+        admit=_docker_lane,
         pick=await own_checker_pick(session, CONTRIBUTOR.user_id),
         estimated_usd=0.75,
     )

@@ -216,6 +216,19 @@ describe("DraftWorkbench saving a private fork", () => {
     });
   });
 
+  // Principal, 2026-11-12: a narrow draft header scrolled Harbor checks out of view.
+  it("wraps the header onto more rows instead of scrolling it sideways", async () => {
+    privateForkServer();
+
+    render(<DraftWorkbench draftId={DRAFT_ID} />, { wrapper: wrapper() });
+
+    const name = await screen.findByText("my-private-fork");
+    const header = name.closest(".workspace-header");
+    expect(header).toHaveClass("flex-wrap", "min-h-[45px]");
+    expect(header).not.toHaveClass("h-[45px]", "overflow-x-auto");
+    expect(name).toHaveClass("whitespace-nowrap");
+  });
+
   // Code review, PR 577: the superseded version's cached preview kept its Edit.
   it("marks the superseded version's cached preview stale after a save", async () => {
     privateForkServer();

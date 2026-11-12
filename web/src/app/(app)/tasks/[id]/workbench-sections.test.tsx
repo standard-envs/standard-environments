@@ -155,6 +155,18 @@ it("names the task by its title beside the slug", async () => {
   expect(screen.getByText("Reconcile the Q3 ledger")).toBeInTheDocument();
 });
 
+// Principal, 2026-11-12: with the docs panel open the one-line header scrolled sideways,
+// hiding Harbor checks and Report card and breaking the name mid-word.
+it("wraps the header onto more rows instead of scrolling it sideways", async () => {
+  renderTaskPage();
+
+  const name = await screen.findByText("apex-0001");
+  const header = name.closest(".workspace-header");
+  expect(header).toHaveClass("flex-wrap", "min-h-[45px]");
+  expect(header).not.toHaveClass("h-[45px]", "overflow-x-auto");
+  expect(name).toHaveClass("whitespace-nowrap");
+});
+
 it("shows the task's domain, category and tags", async () => {
   renderTaskPage({ ...TASK, category: "reconciliation", tags: ["ledger", "quarter-end"] });
 

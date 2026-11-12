@@ -2706,7 +2706,10 @@ it is part of the job's tree on every lane: shipped in the phase tree on gcpbatc
 output folder on the docker lane. The worker reads it once into `harbor_check_runs.report`, scrubbed with the job's own scrubber (its credentials' exact values, then token shapes).
 `harbor analyze` also writes an `analysis.json` into each nop and oracle trial folder. The analyze and
 check steps' own Harbor jobs run under `harbor-checks/` in the job's work folder, outside the output
-folder, and are not kept.
+folder, and are not kept. Before Harbor starts, the supervisor (`harbor_process._snapshot_task`) copies
+the task tree to `harbor-checks/task`, and check and lint read that copy (2026-11-12): Harbor builds
+on the task's own `environment/`, so a service's `${CONTEXT_DIR}` bind could otherwise rewrite the files
+they judge.
 
 Human review prepares its final documents from a run's retained files and stores each one
 as its own object in the shared CAS, named by digest columns on `human_review_samples`. Run
