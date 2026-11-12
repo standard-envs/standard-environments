@@ -73,6 +73,7 @@ async def _finish(session, job_id: UUID, *, passed: bool) -> None:
 async def test_the_author_presses_once_and_the_run_lands_on_the_allowed_lane(
     client, session, users, bundle_storage, tmp_path, api_app
 ) -> None:
+    """The author presses once and the run lands on the allowed lane."""
     allow_only_lanes(api_app, "gcpbatch")
     task = await _task(session, bundle_storage, tmp_path, users)
     await _claude(session, users["contributor"])
@@ -105,6 +106,7 @@ async def test_a_reader_sees_the_card_but_only_the_author_may_press(
     client, session, users, bundle_storage, tmp_path
 ) -> None:
     # New tasks are public today (`default_visibility_for_new_tasks`).
+    """A reader sees the card but only the author may press."""
     task = await _task(session, bundle_storage, tmp_path, users)
     path = f"/tasks/{task.task_id}/harbor-checks"
 
@@ -121,6 +123,7 @@ async def test_a_reader_sees_the_card_but_only_the_author_may_press(
 async def test_a_private_task_is_not_found_for_anyone_else(
     client, session, users, bundle_storage, tmp_path
 ) -> None:
+    """A private task is not found for anyone else."""
     task = await _task(session, bundle_storage, tmp_path, users)
     task.visibility = TaskVisibility.PRIVATE
     await session.flush()
@@ -135,6 +138,7 @@ async def test_a_private_task_is_not_found_for_anyone_else(
 async def test_a_presser_without_a_claude_credential_queues_nothing(
     client, session, users, bundle_storage, tmp_path
 ) -> None:
+    """A presser without a claude credential queues nothing."""
     task = await _task(session, bundle_storage, tmp_path, users)
 
     response = await client.post(
@@ -150,6 +154,7 @@ async def test_a_presser_without_a_claude_credential_queues_nothing(
 async def test_a_version_whose_every_line_passed_greys_out_and_refuses_a_rerun(
     client, session, users, bundle_storage, tmp_path
 ) -> None:
+    """A version whose every line passed greys out and refuses a rerun."""
     task = await _task(session, bundle_storage, tmp_path, users)
     await _claude(session, users["contributor"])
     path = f"/tasks/{task.task_id}/harbor-checks"
@@ -167,6 +172,7 @@ async def test_a_version_whose_every_line_passed_greys_out_and_refuses_a_rerun(
 async def test_a_version_with_a_failed_line_may_run_again(
     client, session, users, bundle_storage, tmp_path
 ) -> None:
+    """A version with a failed line may run again."""
     task = await _task(session, bundle_storage, tmp_path, users)
     await _claude(session, users["contributor"])
     path = f"/tasks/{task.task_id}/harbor-checks"
@@ -184,6 +190,7 @@ async def test_a_version_with_a_failed_line_may_run_again(
 async def test_a_draft_runs_against_the_revision_its_presser_saw(
     client, session, users
 ) -> None:
+    """A draft runs against the revision its presser saw."""
     draft = await _create_draft(client, users, name="harbor-checks-draft")
     await _claude(session, users["contributor"])
     path = f"/drafts/{draft['draft_id']}/harbor-checks"
@@ -254,6 +261,7 @@ async def test_the_downgrade_refuses_once_a_run_exists_before_changing_anything(
 async def test_a_card_change_is_heard_by_whoever_may_read_the_task(
     client, session, users, bundle_storage, tmp_path
 ) -> None:
+    """A card change is heard by whoever may read the task."""
     task = await _task(session, bundle_storage, tmp_path, users)
     task.visibility = TaskVisibility.PRIVATE
     await _claude(session, users["contributor"])
@@ -297,6 +305,7 @@ async def test_a_card_change_is_heard_by_whoever_may_read_the_task(
 async def test_a_drafts_card_subject_follows_the_draft_read_rule(
     client, session, users
 ) -> None:
+    """A drafts card subject follows the draft read rule."""
     draft = await _create_draft(client, users, name="harbor-checks-live")
     subject = f"harbor_checks:{draft['draft_id']}"
 
@@ -307,3 +316,33 @@ async def test_a_drafts_card_subject_follows_the_draft_read_rule(
         viewer = await DatabasePrincipalRepository.read_principal(session, who)
         assert viewer is not None
         assert await readable_subjects(session, viewer, [subject]) == expected
+
+
+async def test_ids_that_name_no_draft_cost_no_per_draft_read(
+    client, session, users, monkeypatch
+) -> None:
+    """A stream may name many unknown ids; they drop in one query, and only real drafts
+    take the draft read rule. Before, each one ran its own `get_draft`."""
+    from ge_api.services import authoring
+
+    draft = await _create_draft(client, users, name="harbor-checks-live-many")
+    real = authoring.get_draft
+    calls: list[UUID] = []
+
+    async def counting_get_draft(session, principal, draft_id, **kwargs):
+        """Count each per-draft read, then do it."""
+        calls.append(draft_id)
+        return await real(session, principal, draft_id, **kwargs)
+
+    monkeypatch.setattr(authoring, "get_draft", counting_get_draft)
+    viewer = await DatabasePrincipalRepository.read_principal(
+        session, users["contributor"]
+    )
+    assert viewer is not None
+    subjects = [f"harbor_checks:{uuid4()}" for _ in range(40)]
+    subjects.append(f"harbor_checks:{draft['draft_id']}")
+
+    readable = await readable_subjects(session, viewer, subjects)
+
+    assert readable == {f"harbor_checks:{draft['draft_id']}"}
+    assert calls == [UUID(draft["draft_id"])]

@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { Button, buttonVariants } from "@/components/ui/button";
-import { Chip } from "@/components/ui/chip";
+import { Chip, type ChipProps } from "@/components/ui/chip";
 import {
   useHarborChecks,
   type HarborChecksCard,
@@ -32,6 +32,7 @@ export function HarborChecks({ devUserId, subject }: { devUserId: string; subjec
   else if (!data.canRun) title = "Only the author or an admin may run Harbor checks";
   else title = `Runs no-op, oracle, analyze, check and lint in order (about $${data.estimatedUsd.toFixed(2)})`;
 
+  const summary = summaryChip(data?.state, running, failed);
   return (
     <div className="relative flex items-center gap-1.5" data-harbor-checks={data?.state ?? "loading"}>
       <Button
@@ -46,9 +47,7 @@ export function HarborChecks({ devUserId, subject }: { devUserId: string; subjec
       {data?.run ? (
         <Button size="sm" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
           Report card
-          <Chip tone={data.state === "passed" ? "ok" : running ? "neutral" : failed > 0 ? "err" : "neutral"}>
-            {data.state === "passed" ? "all passed" : running ? "running" : `${failed} failed`}
-          </Chip>
+          <Chip tone={summary.tone}>{summary.label}</Chip>
         </Button>
       ) : null}
       {run.error ? (
@@ -194,7 +193,7 @@ function Criteria({ items }: { items: readonly Criterion[] }) {
         <li key={item.name}>
           <span className="flex items-center gap-2">
             <span className="font-mono">{item.name}</span>
-            <Chip tone={item.outcome === "fail" ? "err" : item.outcome === "pass" ? "ok" : "neutral"}>
+            <Chip tone={outcomeTone(item.outcome)}>
               {item.outcome.replace("_", " ")}
             </Chip>
           </span>
@@ -226,4 +225,22 @@ function criteria(checks: unknown): Criterion[] {
       explanation: typeof check.explanation === "string" ? check.explanation : null,
     };
   });
+}
+
+/** The Report card chip: a passed run, then a running one, then its failed-line count. */
+function summaryChip(
+  state: string | undefined,
+  running: boolean,
+  failed: number,
+): { tone: ChipProps["tone"]; label: string } {
+  if (state === "passed") return { tone: "ok", label: "all passed" };
+  if (running) return { tone: "neutral", label: "running" };
+  return { tone: failed > 0 ? "err" : "neutral", label: `${failed} failed` };
+}
+
+/** A criterion outcome's chip tone; `not_applicable` stays neutral. */
+function outcomeTone(outcome: string): ChipProps["tone"] {
+  if (outcome === "fail") return "err";
+  if (outcome === "pass") return "ok";
+  return "neutral";
 }

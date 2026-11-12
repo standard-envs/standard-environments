@@ -353,7 +353,13 @@ def main() -> int:
         checks = config.pop(CHECKS_CONFIG_KEY, None)
         agent_env = _load_channel(args.agent_channel)
         verifier_env = _load_channel(args.verifier_channel)
-        _inject_channels(config, agent_env, verifier_env)
+        # A checks job's agent credential is the tail's: nop and oracle need none, and
+        # the oracle runs the task author's own solution.
+        _inject_channels(
+            config,
+            RoleCredentialChannel() if checks is not None else agent_env,
+            verifier_env,
+        )
         payload = yaml.safe_dump(config, sort_keys=True).encode()
 
         read_fd, write_fd = os.pipe()

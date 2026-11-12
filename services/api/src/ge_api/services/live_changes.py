@@ -79,8 +79,8 @@ async def _rest_readable_harbor_checks(
     session: AsyncSession, principal: Principal, ids: set[UUID]
 ) -> set[UUID]:
     """The task versions and drafts whose Harbor checks card the viewer may read."""
-    from ge_api.db.tables import Task
-    from ge_api.services.authoring import AuthoringNotFound, get_draft
+    from ge_api.db.tables import Task, TaskDraft
+    from ge_api.services import authoring
     from ge_api.services.task_access import visible_to
 
     tasks = set(
@@ -88,11 +88,17 @@ async def _rest_readable_harbor_checks(
             sa.select(Task.task_id).where(Task.task_id.in_(ids), visible_to(principal))
         )
     )
+    # Ids naming no draft drop in one query; only real drafts take the draft read rule.
+    existing = set(
+        await session.scalars(
+            sa.select(TaskDraft.draft_id).where(TaskDraft.draft_id.in_(ids - tasks))
+        )
+    )
     drafts: set[UUID] = set()
-    for draft_id in ids - tasks:
+    for draft_id in existing:
         try:
-            await get_draft(session, principal, draft_id)
-        except AuthoringNotFound:
+            await authoring.get_draft(session, principal, draft_id)
+        except authoring.AuthoringNotFound:
             continue
         drafts.add(draft_id)
     return tasks | drafts

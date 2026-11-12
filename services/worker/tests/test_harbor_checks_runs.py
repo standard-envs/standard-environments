@@ -116,6 +116,7 @@ class ChecksRunner:
         oracle: float | None = 1.0,
         report: dict[str, Any] | None = None,
     ) -> None:
+        """Score nop and oracle as given and write *report* where the tail would."""
         self._root = root
         self._digest = digest
         self._nop = nop
@@ -125,6 +126,7 @@ class ChecksRunner:
         self.submissions: list[JobSpec] = []
 
     async def submit(self, spec: JobSpec) -> RunHandle:
+        """Record the spec and write the report into the run's output folder."""
         self.submissions.append(spec)
         output_dir = self._root / str(spec.job_id)
         output_dir.mkdir(parents=True)
@@ -139,12 +141,15 @@ class ChecksRunner:
         )
 
     async def status(self, handle: RunHandle) -> RunHandle:
+        """Report the configured run status."""
         return handle.model_copy(update={"status": self.status_value})
 
     async def cancel(self, handle: RunHandle) -> RunHandle:  # pragma: no cover
+        """Report the run cancelled."""
         return handle.model_copy(update={"status": RunStatus.CANCELLED})
 
     async def collect(self, handle: RunHandle) -> dict[str, Any]:
+        """Return nop and oracle trials at the configured rewards."""
         return job_result(
             [
                 rung_trial("nop", self._nop, _lock_task_digest=self._digest),
@@ -161,6 +166,7 @@ class _Secrets:
     """Material for the test credential; anything else is missing."""
 
     async def get(self, ref: str) -> str:
+        """Resolve the checker credential's reference; any other ref is missing."""
         if ref.startswith("test:checks-"):
             return CHECKS_SECRET
         raise SecretNotFound(ref)
@@ -179,7 +185,10 @@ def make_service(session, runner, settings, *, storage=None) -> JobService:
     )
 
     class _Sessionmaker:
+        """Hands the worker the test's own session."""
+
         def __call__(self):
+            """Wrap the test session so the worker's close leaves it open."""
             return _NonClosingSession(session)
 
     return JobService(_Sessionmaker(), services, settings)
@@ -187,6 +196,7 @@ def make_service(session, runner, settings, *, storage=None) -> JobService:
 
 @pytest.fixture
 def worker_settings() -> WorkerSettings:
+    """Worker settings for these tests."""
     return WorkerSettings(poll_interval_seconds=0.01)
 
 
@@ -217,6 +227,7 @@ async def checked_task(session, users, bundle_storage, tmp_path):
 
 
 def _subject(task) -> _GateSubject:
+    """The gate subject for *task*'s current version."""
     return _GateSubject(
         task_id=task.task_id,
         draft_revision_id=None,
@@ -228,6 +239,7 @@ def _subject(task) -> _GateSubject:
 
 
 async def _press(session, task, service) -> JobSubmission:
+    """Press Harbor checks on *task* as the contributor, on the docker lane."""
     queued = await enqueue_harbor_checks(
         session,
         _subject(task),
@@ -242,6 +254,7 @@ async def _press(session, task, service) -> JobSubmission:
 
 
 async def _run(session, task, runner, worker_settings, bundle_storage) -> JobSubmission:
+    """Press once, then drive the worker until no gate job is pending."""
     service = make_service(session, runner, worker_settings, storage=bundle_storage)
     job = await _press(session, task, service)
     for _ in range(3):
@@ -254,6 +267,7 @@ async def _run(session, task, runner, worker_settings, bundle_storage) -> JobSub
 async def test_one_press_queues_one_job_with_both_agents_and_the_tail(
     session, checked_task, bundle_storage, worker_settings, tmp_path
 ) -> None:
+    """One press queues one job with both agents and the tail."""
     runner = ChecksRunner(tmp_path / "out", checked_task.digest)
     service = make_service(session, runner, worker_settings, storage=bundle_storage)
 
@@ -276,6 +290,7 @@ async def test_one_press_queues_one_job_with_both_agents_and_the_tail(
 async def test_a_clean_run_passes_every_line_and_seals_one_job_evidence(
     session, checked_task, bundle_storage, worker_settings, tmp_path
 ) -> None:
+    """A clean run passes every line and seals one job evidence."""
     runner = ChecksRunner(tmp_path / "out", checked_task.digest)
 
     job = await _run(session, checked_task, runner, worker_settings, bundle_storage)
@@ -349,6 +364,7 @@ async def test_the_task_reads_gate_rungs_name_the_run_while_queued_and_once_reco
 async def test_a_lint_finding_keeps_the_button_live_without_blocking_submission(
     session, checked_task, bundle_storage, worker_settings, tmp_path
 ) -> None:
+    """A lint finding keeps the button live without blocking submission."""
     runner = ChecksRunner(
         tmp_path / "out", checked_task.digest, report=_report(findings=2)
     )
@@ -367,6 +383,7 @@ async def test_a_lint_finding_keeps_the_button_live_without_blocking_submission(
 async def test_a_failed_check_line_fails_the_gate_check(
     session, checked_task, bundle_storage, worker_settings, tmp_path
 ) -> None:
+    """A failed check line fails the gate check."""
     runner = ChecksRunner(
         tmp_path / "out", checked_task.digest, report=_report(check="fail")
     )
@@ -625,6 +642,7 @@ async def test_a_listed_tasks_draft_passed_by_harbor_checks_is_submitted_and_app
 async def test_a_run_whose_tail_wrote_nothing_reads_its_steps_as_not_run(
     session, checked_task, bundle_storage, worker_settings, tmp_path
 ) -> None:
+    """A run whose tail wrote nothing reads its steps as not run."""
     runner = ChecksRunner(tmp_path / "out", checked_task.digest, report={})
 
     await _run(session, checked_task, runner, worker_settings, bundle_storage)
@@ -641,6 +659,7 @@ async def test_a_run_whose_tail_wrote_nothing_reads_its_steps_as_not_run(
 async def test_pressing_while_a_run_is_going_returns_that_run(
     session, checked_task, bundle_storage, worker_settings, tmp_path
 ) -> None:
+    """Pressing while a run is going returns that run."""
     runner = ChecksRunner(tmp_path / "out", checked_task.digest)
     service = make_service(session, runner, worker_settings, storage=bundle_storage)
 
@@ -656,6 +675,7 @@ async def test_pressing_while_a_run_is_going_returns_that_run(
 async def test_a_version_whose_every_line_passed_refuses_another_run(
     session, checked_task, bundle_storage, worker_settings, tmp_path
 ) -> None:
+    """A version whose every line passed refuses another run."""
     runner = ChecksRunner(tmp_path / "out", checked_task.digest)
     await _run(session, checked_task, runner, worker_settings, bundle_storage)
     service = make_service(session, runner, worker_settings, storage=bundle_storage)
@@ -667,6 +687,7 @@ async def test_a_version_whose_every_line_passed_refuses_another_run(
 async def test_a_presser_without_a_claude_credential_is_refused(
     session, users, bundle_storage, worker_settings, tmp_path
 ) -> None:
+    """A presser without a claude credential is refused."""
     result = await ingest_bundle(
         session, bundle_storage, CONTRIBUTOR, write_bundle(tmp_path / "bundle")
     )

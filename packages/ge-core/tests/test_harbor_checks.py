@@ -32,12 +32,14 @@ FIXTURE_TASK = (
 
 
 def _check(outcome: str) -> dict[str, Any]:
+    """One check entry with *outcome*, as Harbor's QualityCheckModel dumps it."""
     return QualityCheckModel(explanation="read the files", outcome=outcome).model_dump(
         mode="json"
     )
 
 
 def _analyze_result(trial: str, *outcomes: str) -> dict[str, Any]:
+    """One trial's analyze result: reward_hacking, then task_specification."""
     names = ("reward_hacking", "task_specification")
     return AnalyzeReportResult(
         trial_name=trial,
@@ -50,6 +52,7 @@ def _analyze_result(trial: str, *outcomes: str) -> dict[str, Any]:
 
 
 def _check_result(*outcomes: str) -> dict[str, Any]:
+    """A `harbor check` result with one criterion per outcome."""
     result = QualityCheckResult(
         checks={
             f"criterion_{i}": QualityCheckModel(**_check(o))
@@ -65,6 +68,7 @@ def _check_result(*outcomes: str) -> dict[str, Any]:
 
 
 def _report(**steps: dict[str, Any]) -> dict[str, Any]:
+    """A tail report whose steps all pass, with *steps* replacing any of them."""
     clean = {
         "analyze": {
             "status": "ran",
@@ -84,10 +88,12 @@ CLEAN_ORACLE = RungScore(reward=1.0, exceptions=0)
 
 
 def _by_step(items: list[harbor_checks.LineItem]) -> dict[str, tuple[bool | None, str]]:
+    """Each line item's verdict and result, keyed by step."""
     return {item.step: (item.passed, item.result) for item in items}
 
 
 def test_a_clean_run_passes_every_numbered_line() -> None:
+    """A clean run passes every numbered line."""
     items = line_items(_report(), nop=CLEAN_NOP, oracle=CLEAN_ORACLE)
 
     assert [(i.number, i.label) for i in items] == [
@@ -108,6 +114,7 @@ def test_a_clean_run_passes_every_numbered_line() -> None:
 
 
 def test_each_line_fails_on_its_own_rule() -> None:
+    """Each line fails on its own rule."""
     report = _report(
         analyze={
             "status": "ran",
@@ -141,6 +148,7 @@ def test_each_line_fails_on_its_own_rule() -> None:
 
 
 def test_a_step_that_could_not_run_fails_its_line_with_the_reason() -> None:
+    """A step that could not run fails its line with the reason."""
     report = _report(check={"status": "error", "error": "RuntimeError: no docker"})
 
     items = _by_step(line_items(report, nop=CLEAN_NOP, oracle=CLEAN_ORACLE))
@@ -150,6 +158,7 @@ def test_a_step_that_could_not_run_fails_its_line_with_the_reason() -> None:
 
 
 def test_before_the_tail_reports_its_lines_are_pending_not_failed() -> None:
+    """Before the tail reports its lines are pending not failed."""
     items = line_items(None, nop=None, oracle=None)
 
     assert {item.passed for item in items} == {None}
@@ -157,6 +166,7 @@ def test_before_the_tail_reports_its_lines_are_pending_not_failed() -> None:
 
 
 def test_lint_reports_every_rule_even_ones_the_task_ignores(tmp_path: Path) -> None:
+    """Lint reports every rule even ones the task ignores."""
     task = tmp_path / "task"
     shutil.copytree(FIXTURE_TASK, task)
     (task / "task.toml").write_text(
@@ -189,6 +199,7 @@ def test_analyze_names_the_agent_each_trial_ran(
         (trials / trial / "config.json").write_text(json.dumps(config))
 
     async def fake_run_analyze(path: Path, **_kwargs: Any) -> tuple[Any, Path]:
+        """Pass both trials, plus one result for a trial the job never ran."""
         results = [
             AnalyzeReportResult(**_analyze_result(t, "pass", "pass"))
             for t in ("sha256-2e74__UMmw", "sha256-2e74__oHWH", "sha256-gone")
@@ -204,7 +215,10 @@ def test_analyze_names_the_agent_each_trial_ran(
 def test_a_failing_step_never_stops_the_steps_after_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """A failing step never stops the steps after it."""
+
     def broken(*_args: object) -> dict[str, Any]:
+        """Fail the way a checker that cannot start does."""
         raise RuntimeError("claude-code could not start")
 
     monkeypatch.setattr(harbor_checks, "_analyze", broken)
@@ -296,6 +310,7 @@ pathlib.Path("jobs/j1").mkdir(parents=True)
     real_popen = subprocess.Popen
 
     def popen(command: list[str], **kwargs: Any) -> subprocess.Popen[bytes]:
+        """Start every command but the tail for real; the tail goes to *tail*."""
         if "ge_core.harbor_checks" not in command:
             return real_popen(command, **kwargs)
         return tail(command, real_popen, **kwargs)
@@ -327,9 +342,11 @@ pathlib.Path("jobs/j1").mkdir(parents=True)
 def test_supervisor_hides_the_checks_key_from_harbor_then_runs_the_tail(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Supervisor hides the checks key from harbor then runs the tail."""
     tail_calls: list[tuple[list[str], str]] = []
 
     def tail(command: list[str], real_popen: Any, **kwargs: Any) -> Any:
+        """Record the tail's command and what it read on stdin."""
         stdin_file = tmp_path / "tail-stdin"
         recorder = (
             "import sys, pathlib; "
@@ -354,6 +371,28 @@ def test_supervisor_hides_the_checks_key_from_harbor_then_runs_the_tail(
     assert sent["CLAUDE_CODE_OAUTH_TOKEN"] == "tok"
 
 
+def test_the_checkers_credential_reaches_the_tail_and_never_harbors_agents(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The oracle runs the task author's solution, so a presser's token in its env can
+    leave the sandbox; before, the agent channel went into both nop and oracle."""
+    stdin_file = tmp_path / "tail-stdin"
+
+    def tail(command: list[str], real_popen: Any, **kwargs: Any) -> Any:
+        """Record what the tail was sent on stdin."""
+        recorder = (
+            "import sys, pathlib; "
+            f"pathlib.Path({str(stdin_file)!r}).write_text(sys.stdin.read())"
+        )
+        return real_popen([sys.executable, "-c", recorder], **kwargs)
+
+    code, _ = _run_supervisor(tmp_path, monkeypatch, tail)
+
+    assert code == 0
+    assert "tok" not in (tmp_path / "observed.json").read_text()
+    assert json.loads(stdin_file.read_text())["CLAUDE_CODE_OAUTH_TOKEN"] == "tok"
+
+
 def test_the_running_tail_is_the_runtime_record_the_worker_reads(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -367,6 +406,7 @@ def test_the_running_tail_is_the_runtime_record_the_worker_reads(
     )
 
     def tail(command: list[str], real_popen: Any, **kwargs: Any) -> Any:
+        """Run the probe in the tail's place, under the same interpreter."""
         target = command.index("ge_core.harbor_checks") - 1
         return real_popen([*command[:target], "-c", probe], **kwargs)
 
@@ -412,9 +452,11 @@ def test_a_tail_that_fails_to_start_still_leaves_harbor_its_exit_code(
 def test_tail_cli_writes_the_report_and_reads_env_only_from_stdin(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Tail cli writes the report and reads env only from stdin."""
     seen: dict[str, Any] = {}
 
     def fake_tail(**kwargs: Any) -> dict[str, Any]:
+        """Record the tail's arguments and return a clean report."""
         seen.update(kwargs)
         return _report()
 

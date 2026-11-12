@@ -34,7 +34,7 @@ const FRESH: GateCheck[] = [
     status: "not_run",
     offerable: true,
   },
-  { id: "check", label: "check · harbor analyze", kind: "check", status: "not_run" },
+  { id: "check", label: "check · harbor check", kind: "check", status: "not_run" },
 ];
 
 const PASSED: GateCheck[] = [
@@ -42,7 +42,7 @@ const PASSED: GateCheck[] = [
   { id: "canary", label: "canary present", kind: "info", status: "pass" },
   { id: "nop", label: "nop 0.0", kind: "check", status: "pass" },
   { id: "oracle", label: "oracle 1.0", kind: "check", status: "pass" },
-  { id: "check", label: "check · harbor analyze", kind: "check", status: "pass" },
+  { id: "check", label: "check · harbor check", kind: "check", status: "pass" },
 ];
 
 describe("GatePanel", () => {

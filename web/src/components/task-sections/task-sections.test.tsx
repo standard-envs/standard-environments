@@ -49,7 +49,7 @@ const CHECKS: readonly GateCheck[] = [
   { id: "oracle", label: "oracle 1.0", kind: "check", status: "pass" },
   {
     id: "check",
-    label: "check · harbor analyze",
+    label: "check · harbor check",
     kind: "check",
     status: "pass",
     trialId: "44444444-4444-4444-8444-444444444444",

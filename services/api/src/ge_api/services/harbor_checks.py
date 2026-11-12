@@ -159,6 +159,9 @@ async def enqueue_harbor_checks(
             return GateEnqueueResult(job=job, created=False)
         if run.passed:
             raise HarborChecksRefused("every line already passed for this version")
+    # Review finding shown invalid: `_latest` sees only Harbor checks runs, but this
+    # refuses beside a live ladder rung or check job, a draft revision's included, so
+    # `_active_draft_gate_job` never finds two jobs (PR 1779 probe, draft subject).
     if await _ladder_active(session, subject.task_id, subject.draft_revision_id):
         raise HarborChecksRefused(
             "a nop → oracle gate run is going for this version; "
