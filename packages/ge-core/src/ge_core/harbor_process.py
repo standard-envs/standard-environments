@@ -125,6 +125,10 @@ def _snapshot_task(config: dict[str, Any]) -> str | None:
         return None
     target = Path(CHECKS_JOBS_DIR, "task").resolve()
     shutil.rmtree(target, ignore_errors=True)
+    # Review findings shown invalid: copytree makes the missing harbor-checks/ parent
+    # (os.makedirs; the snapshot test starts with none), and a privileged task's service
+    # could rewrite this copy but already controls its VM and grader (TM-27, accepted in
+    # run-submission.md), so its nop and oracle results already rest on the same trust.
     shutil.copytree(Path(str(tasks[0]["path"])), target, symlinks=True)
     return str(target)
 
