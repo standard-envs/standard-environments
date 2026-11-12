@@ -261,6 +261,8 @@ function CustomBenchmarkDetailView({
   const owned = data?.ownerId === identity.userId;
   const mayManage = !!data && (data.canShare ?? (capabilities.isAdmin || data.ownerId === identity.userId));
   // A chat reads a benchmark as its owner does, so a person it is only shared with gets no tab.
+  // Review note: Refine reads `qaMine`, which already requires `qaAccess.shown`, so it is
+  // never offered to a caller the Task QA tab is hidden from.
   const qaMine = qaAccess.shown && !!data && (capabilities.isAdmin || data.ownerId === identity.userId);
   const mayShare = !!data && canShareBenchmark(data, identity.userId, capabilities.isAdmin);
   const mayPublish = data?.canPublish === true;
