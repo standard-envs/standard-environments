@@ -75,3 +75,17 @@
   status: unknown
   method: "Dependency-only: Named because services/api/src/ge_api/docs_seed/task-format.json changed. The diff is one sentence appended to the artifacts row of the guide's key table: no slug, parent, target key, source_refs entry, media or block id moved. Searched the note for task-format and artifacts (no hit) and read its Initial guides section, which describes the manifest, import and update paths and none of a guide's text. The rest of the note was not read."
   details: "Task-format guide's artifacts row states the 2026-11-12 refusal of entries written inside the agent's mounted /logs/artifacts."
+- note: "okf/schemas/task-toml.md"
+  by: "claude/harbor-pin-3ed8058c"
+  at: "2026-11-12T19:05:02Z"
+  kind: reread
+  status: pass
+  method: "Re-read the artifacts bullet after CodeRabbit's finding: the added clauses (a swapped link skips the entry with a warning, a host read fault fails the trial, a Windows host sends no mounted entry) against harbor-patches 3ed8058c artifact_handler.py (PathChangedError caught and skipped with a warning, any other OSError propagating, the SUPPORTS_NOFOLLOW_WALK skip) and the fork's tests in test_artifact_mount_race.py that hold each. The rest of the note was not re-read."
+  details: "The artifacts bullet lists the three other mounted-entry outcomes beside the failed-entry refusal."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/harbor-pin-3ed8058c"
+  at: "2026-11-12T19:05:03Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because services/api/src/ge_api/docs_seed/task-format.json changed again, by one more sentence in the same artifacts row; no slug, parent, target key, source_refs entry, media or block id moved. The note was searched for task-format and artifacts earlier in this PR (no hit); not re-read."
+  details: "Task-format guide's artifacts row also lists a swapped link, a host read fault and the Windows case."
