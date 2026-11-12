@@ -35,11 +35,13 @@ const PENDING = lines([[null, "pending"], [null, "pending"], [null, "pending"], 
 const LINT_FAILED = lines([[true, "0.00"], [true, "1.00"], [true, "2 trials, none flagged"], [true, "11/11"], [false, "2 findings"]]);
 const ALL_PASSED = lines([[true, "0.00"], [true, "1.00"], [true, "2 trials, none flagged"], [true, "11/11"], [true, "no findings"]]);
 
-/** The API's card for one state; a run is attached unless the version was never checked. */
-function card(state: string, canRun: boolean, runLines = PENDING, recordedAt: string | null = null) {
+/** The API's card for one state; a run is attached unless the version was never checked.
+ *  A viewer who may run has a saved pick unless *hasPick* says otherwise. */
+function card(state: string, canRun: boolean, runLines = PENDING, recordedAt: string | null = null, hasPick = canRun) {
   return {
     state,
     can_run: canRun,
+    has_pick: hasPick,
     estimated_usd: 0.75,
     run: state === "none" ? null : {
       job_id: "c2b8e2d4-1f7a-4bb2-9a63-2b58f4c3e9a1",
@@ -114,6 +116,18 @@ describe("HarborChecks", () => {
     expect(fetch).toHaveBeenCalledWith(expect.stringMatching(/harbor-checks$/), expect.objectContaining({ method: "POST", body: "{}" }));
     expect(await screen.findByRole("button", { name: "Harbor checks running…" })).toBeDisabled();
     expect(screen.getByRole("button", { name: /Report card/ })).toHaveTextContent("running");
+  });
+
+  it("sends a presser with no saved pick to Settings instead of pressing", async () => {
+    const fetch = serve([card("none", true, PENDING, null, false)]);
+    renderChecks();
+
+    const settings = await screen.findByRole("link", { name: "Pick a checker" });
+    expect(settings).toHaveAttribute("href", expect.stringContaining("section=plugins&plugin=harbor-checks"));
+    const button = screen.getByRole("button", { name: "Harbor checks" });
+    expect(button).toBeDisabled();
+    expect(button).toHaveAttribute("title", expect.stringContaining("Settings, Plugins"));
+    expect(fetch).not.toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ method: "POST" }));
   });
 
   it("lets a reader open the card but not press", async () => {

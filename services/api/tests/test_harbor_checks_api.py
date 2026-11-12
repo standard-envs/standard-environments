@@ -13,9 +13,12 @@ from test_draft_gate_api import _create_draft
 
 from ge_api.db.tables import (
     HarborCheckRun,
+    JobCredential,
+    JobGatewayRoute,
     JobSubmission,
     Task,
     UserCredential,
+    UserPluginPick,
     ValidityGateRun,
 )
 from ge_api.services.bundles import ingest_bundle
@@ -42,8 +45,32 @@ async def _task(session, bundle_storage, tmp_path, users) -> Task:
     return result.task
 
 
-async def _claude(session, user_id: str) -> UserCredential:
-    """A verified Claude subscription credential for *user_id*."""
+#: A claude-code pick as Settings' picker saves it (`CODEX_PICK` in the plugin tests).
+CLAUDE_PICK = {
+    "agent": "claude-code",
+    "model": "anthropic/claude-sonnet-5-5",
+    "picked_model": "claude-sonnet-5-5",
+}
+
+
+async def _save_pick(session, user_id: str, credential_id: UUID, **pick) -> None:
+    """Save *user_id*'s Harbor checks pick on *credential_id*, claude-code
+    by default."""
+    session.add(
+        UserPluginPick(
+            user_id=user_id,
+            plugin="harbor-checks",
+            role="checker",
+            credential_id=credential_id,
+            **{"agent_options": {}, **CLAUDE_PICK, **pick},
+        )
+    )
+    await session.flush()
+
+
+async def _claude(session, user_id: str, *, pick: bool = True) -> UserCredential:
+    """A verified Claude subscription credential for *user_id*, saved as their checker
+    pick unless *pick* is false."""
     credential = UserCredential(
         user_id=user_id,
         provider=CredentialProvider.ANTHROPIC,
@@ -55,6 +82,8 @@ async def _claude(session, user_id: str) -> UserCredential:
     )
     session.add(credential)
     await session.flush()
+    if pick:
+        await _save_pick(session, user_id, credential.credential_id)
     return credential
 
 
@@ -135,20 +164,176 @@ async def test_a_private_task_is_not_found_for_anyone_else(
     assert (read.status_code, pressed.status_code) == (404, 404)
 
 
-async def test_a_presser_without_a_claude_credential_queues_nothing(
+async def test_a_presser_with_no_saved_pick_queues_nothing(
     client, session, users, bundle_storage, tmp_path
 ) -> None:
-    """A presser without a claude credential queues nothing."""
+    """No platform default runs Harbor checks: a presser holding a usable Claude key but
+    no saved pick is sent to Settings. Before, the press ran on a configured model."""
     task = await _task(session, bundle_storage, tmp_path, users)
+    await _claude(session, users["contributor"], pick=False)
+    path = f"/tasks/{task.task_id}/harbor-checks"
 
-    response = await client.post(
-        f"/tasks/{task.task_id}/harbor-checks", headers=as_user(users["contributor"])
-    )
+    card = await client.get(path, headers=as_user(users["contributor"]))
+    response = await client.post(path, headers=as_user(users["contributor"]))
 
-    assert response.status_code == 409
-    assert "verified claude-code credential" in response.json()["detail"]
+    assert card.json()["can_run"] is True and card.json()["has_pick"] is False
+
+    assert response.status_code == 409, response.text
+    assert "in Settings, Plugins" in response.json()["detail"]
     count = await session.scalar(sa.select(sa.func.count()).select_from(HarborCheckRun))
     assert count == 0
+
+
+async def test_the_saved_pick_names_the_checkers_cli_model_and_key(
+    client, session, users, bundle_storage, tmp_path
+) -> None:
+    """The job runs the presser's own pick: its CLI, its model, and its key bound as the
+    agent credential. Before, the model came from platform config."""
+    task = await _task(session, bundle_storage, tmp_path, users)
+    credential = await _claude(session, users["contributor"])
+    path = f"/tasks/{task.task_id}/harbor-checks"
+
+    card = await client.get(path, headers=as_user(users["contributor"]))
+    response = await client.post(path, headers=as_user(users["contributor"]))
+
+    assert card.json()["has_pick"] is True
+    assert response.status_code == 202, response.text
+    job = await session.get(JobSubmission, UUID(response.json()["run"]["job_id"]))
+    checks = job.harbor_job_config[CHECKS_CONFIG_KEY]
+    assert (checks["agent"], checks["model"]) == ("claude-code", "claude-sonnet-5-5")
+    bound = await session.scalars(
+        sa.select(JobCredential.credential_id).where(JobCredential.job_id == job.job_id)
+    )
+    assert list(bound) == [credential.credential_id]
+    assert await session.get(JobGatewayRoute, job.job_id) is None
+    assert response.json()["run"]["model"] == "claude-sonnet-5-5"
+
+
+async def test_an_other_providers_key_runs_the_checker_through_the_gateway(
+    client, api_app, session, users, bundle_storage, tmp_path
+) -> None:
+    """Any key the gateway can call works, OpenRouter's included: it freezes the job's
+    own BYO route, so the tail holds a virtual key; the runner takes the checker as the
+    gateway entry. Before, only a Claude credential could run the checker."""
+    from test_jobs_api import _with_deepseek_byok
+
+    from ge_core.adapters.local_runner import LocalHarborRunner
+    from ge_core.ports.gateway_route import GatewayRuntime
+    from ge_core.ports.runner import JobSpec
+
+    task = await _task(session, bundle_storage, tmp_path, users)
+    key = await _with_deepseek_byok(api_app, session, tmp_path)
+    await _save_pick(
+        session,
+        key.user_id,
+        key.credential_id,
+        agent="goose",
+        model="deepseek/deepseek-flash",
+        picked_model="deepseek/deepseek-flash",
+    )
+    allow_only_lanes(api_app, "docker")
+
+    response = await client.post(
+        f"/tasks/{task.task_id}/harbor-checks", headers=as_user(key.user_id)
+    )
+
+    assert response.status_code == 202, response.text
+    job = await session.get(JobSubmission, UUID(response.json()["run"]["job_id"]))
+    route = await session.get(JobGatewayRoute, job.job_id)
+    assert route.funding_route == "byo_api_key"
+    assert route.credential_id == key.credential_id
+    bound = await session.scalars(
+        sa.select(JobCredential).where(JobCredential.job_id == job.job_id)
+    )
+    assert list(bound) == []
+    checks = job.harbor_job_config[CHECKS_CONFIG_KEY]
+    assert checks["agent"] == "goose"
+    spec = JobSpec(
+        job_id=job.job_id,
+        harbor_job_config=job.harbor_job_config,
+        gateway_runtime=GatewayRuntime(
+            key="sk-virtual", base_url="https://gw.test", protocol=route.protocol
+        ),
+    )
+    channel, gateway_model = LocalHarborRunner._gateway_delivery(spec)
+    assert channel is not None and gateway_model == route.model
+    assert checks["model"] == channel.harbor_model(route.model)
+
+
+async def test_a_gateway_pick_takes_launch_options_only_where_its_route_does(
+    client, api_app, session, users, bundle_storage, tmp_path
+) -> None:
+    """Options on a gateway pick are admitted against the key's provider, as a run's
+    are, so a DeepSeek route refuses them; before, the channel prefix was asked."""
+    from test_jobs_api import _with_deepseek_byok
+
+    task = await _task(session, bundle_storage, tmp_path, users)
+    key = await _with_deepseek_byok(api_app, session, tmp_path)
+    await _save_pick(
+        session,
+        key.user_id,
+        key.credential_id,
+        agent="goose",
+        model="deepseek/deepseek-flash",
+        picked_model="deepseek/deepseek-flash",
+        agent_options={"max_turns": 5},
+    )
+    allow_only_lanes(api_app, "docker")
+
+    response = await client.post(
+        f"/tasks/{task.task_id}/harbor-checks", headers=as_user(key.user_id)
+    )
+
+    assert response.status_code == 409, response.text
+    assert "does not accept launch options" in response.json()["detail"]
+    count = await session.scalar(sa.select(sa.func.count()).select_from(HarborCheckRun))
+    assert count == 0
+
+
+async def test_the_checker_pick_saves_only_the_callers_own_key_on_a_cli_harbor_drives(
+    client, session, users
+) -> None:
+    """Settings saves a pick on the caller's own key and a CLI Harbor's checker can
+    drive, and reads it back with that CLI list."""
+    mine = await _claude(session, users["contributor"], pick=False)
+    theirs = await _claude(session, users["reviewer"], pick=False)
+    path = "/settings/harbor-checks"
+    headers = as_user(users["contributor"])
+
+    empty = await client.get(path, headers=headers)
+    saved = await client.put(
+        path,
+        headers=headers,
+        json={**CLAUDE_PICK, "credential_id": str(mine.credential_id)},
+    )
+    foreign = await client.put(
+        path,
+        headers=headers,
+        json={**CLAUDE_PICK, "credential_id": str(theirs.credential_id)},
+    )
+    unknown_cli = await client.put(
+        path,
+        headers=headers,
+        json={
+            **CLAUDE_PICK,
+            "agent": "no-such-cli",
+            "credential_id": str(mine.credential_id),
+        },
+    )
+    read = await client.get(path, headers=headers)
+
+    assert empty.status_code == 200 and empty.json()["agent"] is None
+    assert "claude-code" in empty.json()["clis"]
+    assert saved.status_code == 200, saved.text
+    assert foreign.status_code in (403, 404)
+    assert unknown_cli.status_code == 409
+    body = read.json()
+    assert (body["agent"], body["picked_model"], body["credential_id"]) == (
+        "claude-code",
+        "claude-sonnet-5-5",
+        str(mine.credential_id),
+    )
+    assert body["gateway"] is None
 
 
 async def test_a_version_whose_every_line_passed_greys_out_and_refuses_a_rerun(

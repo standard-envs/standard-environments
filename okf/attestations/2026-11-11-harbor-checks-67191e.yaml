@@ -232,3 +232,9 @@
   status: pass
   method: "Read the changed sentences against harbor_checks.py (_ladder_active, record_harbor_checks scrub), gate_read._harbor_checks_rungs, harbor_process._launch_checks_tail and web components/harbor-checks.tsx; each has a red-then-green test in test_harbor_checks_runs.py, test_harbor_checks.py or harbor-checks.test.tsx. The rest of each note was not re-read."
   details: "Review round 2: ladder overlap refusal, void check on cancel, job scrubber on the report, tail under the runtime record, can_run alone"
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/harbor-checks"
+  at: "2026-11-12T05:38:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because task_access.py gained may_run_task (author, admin or benchmark reference may spend on a gate or Harbor checks run). Searched the note for task_access, runnable_to, may run, Run gate and benchmark reference; it describes read and run grants (visible_to, runnable_to, public_member, returned_fork), none of which changed. The rest of the note was not re-read."

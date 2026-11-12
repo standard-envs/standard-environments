@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
+import { pluginSettingsHref } from "@/app/(app)/settings/settings-sections";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Chip, type ChipProps } from "@/components/ui/chip";
 import {
@@ -30,6 +31,7 @@ export function HarborChecks({ devUserId, subject }: { devUserId: string; subjec
   else if (data.state === "passed") title = "Every line passed for this version";
   else if (running) title = "Harbor checks are running";
   else if (!data.canRun) title = "Only the author or an admin may run Harbor checks";
+  else if (!data.hasPick) title = "Pick the CLI, model and key Harbor checks run on in Settings, Plugins first";
   else title = `Runs no-op, oracle, analyze, check and lint in order (about $${data.estimatedUsd.toFixed(2)})`;
 
   const summary = summaryChip(data?.state, running, failed);
@@ -38,12 +40,17 @@ export function HarborChecks({ devUserId, subject }: { devUserId: string; subjec
       <Button
         variant="primary"
         size="sm"
-        disabled={!data || !data.canRun || running}
+        disabled={!data || !data.canRun || !data.hasPick || running}
         title={title}
         onClick={() => run.mutate(subject)}
       >
         {running ? "Harbor checks running…" : "Harbor checks"}
       </Button>
+      {data?.canRun && !data.hasPick ? (
+        <Link href={pluginSettingsHref("harbor-checks")} className={buttonVariants({ size: "sm" })}>
+          Pick a checker
+        </Link>
+      ) : null}
       {data?.run ? (
         <Button size="sm" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
           Report card

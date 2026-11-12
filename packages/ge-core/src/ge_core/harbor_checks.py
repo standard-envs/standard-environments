@@ -35,9 +35,12 @@ STEPS: tuple[tuple[str, str], ...] = (
 )
 
 
-def checks_config(agent: str, model: str) -> dict[str, str]:
-    """The `CHECKS_CONFIG_KEY` value a Harbor-checks job carries."""
-    return {"agent": agent, "model": model}
+def checks_config(
+    agent: str, model: str, kwargs: Mapping[str, Any] | None = None
+) -> dict[str, Any]:
+    """The `CHECKS_CONFIG_KEY` value a Harbor-checks job carries: the presser's picked
+    CLI and model, and its admitted launch options as Harbor agent kwargs."""
+    return {"agent": agent, "model": model, "kwargs": dict(kwargs or {})}
 
 
 def _ran(body: Callable[[], dict[str, Any]]) -> dict[str, Any]:
@@ -49,7 +52,12 @@ def _ran(body: Callable[[], dict[str, Any]]) -> dict[str, Any]:
 
 
 def _analyze(
-    trials_dir: Path, jobs_dir: Path, agent: str, model: str, env: dict[str, str]
+    trials_dir: Path,
+    jobs_dir: Path,
+    agent: str,
+    model: str,
+    env: dict[str, str],
+    kwargs: dict[str, Any],
 ) -> dict[str, Any]:
     """`harbor analyze` on every trial of the nop/oracle job."""
     from harbor.analyze.analyzer import run_analyze
@@ -61,6 +69,7 @@ def _analyze(
             model=model,
             job_name="analyze",
             jobs_dir=jobs_dir,
+            agent_kwargs=kwargs,
             agent_env=env,
             quiet=True,
         )
@@ -89,7 +98,12 @@ def _trial_agent(trials_dir: Path, result: Any) -> str | None:
 
 
 def _check(
-    task_dir: Path, jobs_dir: Path, agent: str, model: str, env: dict[str, str]
+    task_dir: Path,
+    jobs_dir: Path,
+    agent: str,
+    model: str,
+    env: dict[str, str],
+    kwargs: dict[str, Any],
 ) -> dict[str, Any]:
     """`harbor check` on the task, against Harbor's default rubric."""
     from harbor.analyze.checker import run_checks
@@ -101,6 +115,7 @@ def _check(
             model=model,
             job_name="check",
             jobs_dir=jobs_dir,
+            agent_kwargs=kwargs,
             agent_env=env,
             quiet=True,
         )
@@ -139,17 +154,21 @@ def run_tail(
     agent: str,
     model: str,
     agent_env: dict[str, str],
+    agent_kwargs: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Analyze, check and lint in order; each records its own outcome."""
+    kwargs = dict(agent_kwargs or {})
     return {
         "version": REPORT_VERSION,
         "agent": agent,
         "model": model,
         "steps": {
             "analyze": _ran(
-                lambda: _analyze(trials_dir, jobs_dir, agent, model, agent_env)
+                lambda: _analyze(trials_dir, jobs_dir, agent, model, agent_env, kwargs)
             ),
-            "check": _ran(lambda: _check(task_dir, jobs_dir, agent, model, agent_env)),
+            "check": _ran(
+                lambda: _check(task_dir, jobs_dir, agent, model, agent_env, kwargs)
+            ),
             "lint": _ran(lambda: _lint(task_dir)),
         },
     }
@@ -283,7 +302,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--report", type=Path, required=True)
     parser.add_argument("--agent", required=True)
     parser.add_argument("--model", required=True)
+    parser.add_argument("--agent-kwargs", default="{}")
     args = parser.parse_args(argv)
+    kwargs = json.loads(args.agent_kwargs)
+    if not isinstance(kwargs, dict):
+        raise SystemExit("agent kwargs must be a JSON object")
     env = json.loads(sys.stdin.read() or "{}")
     if not isinstance(env, dict) or not all(
         isinstance(k, str) and isinstance(v, str) for k, v in env.items()
@@ -296,6 +319,7 @@ def main(argv: list[str] | None = None) -> int:
         agent=args.agent,
         model=args.model,
         agent_env=env,
+        agent_kwargs=kwargs,
     )
     staged = args.report.with_name(f".{args.report.name}.tmp")
     staged.write_text(json.dumps(report, sort_keys=True))

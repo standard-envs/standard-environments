@@ -90,7 +90,10 @@ and other provider lanes have separate completion paths.
 A Harbor checks job (2026-11-11) needs nothing more from a lane. Its config carries a
 `ge_harbor_checks` key that the supervisor removes before Harbor reads it; after Harbor exits,
 the supervisor runs the analyze, check and lint steps on the same machine with the agent's
-credential from the channel on stdin, then writes the exit code. That credential goes to the
+credential from the channel on stdin and the pick's agent kwargs, plus the channel's own kwargs
+(a gateway route's base URL), in `--agent-kwargs`, then writes the exit code. On a gateway route
+the runner checks the `ge_harbor_checks` entry against the frozen channel (`_gateway_delivery`),
+since nop and oracle name no model. That credential goes to the
 steps alone: Harbor's nop and oracle entries get no agent channel, since the oracle runs the
 task author's own solution and could send a presser's token out of the sandbox. The run reads as running until
 then, so the shipped tree holds `harbor-checks.json`. The steps run in a session of their own,

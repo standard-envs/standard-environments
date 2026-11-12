@@ -15,6 +15,7 @@ import { launchOptionsKey } from "@/data/analyses-client";
 import type { CredentialModelListing } from "@/data/client";
 import { useVault } from "@/data/hooks";
 import {
+  fetchHarborChecksPick,
   fetchPluginRunArchive,
   fetchPluginRunFile,
   fetchPluginRunFiles,
@@ -23,6 +24,7 @@ import {
   fetchPluginSettings,
   pickFromRequest,
   routeRefusal,
+  saveHarborChecksPick,
   saveOwnPluginPick,
   savePluginSettings,
   selectionOf,
@@ -88,6 +90,23 @@ export function Plugins() {
   });
   // A name the viewer's list lacks, or one not loaded yet, shows the tiles by design
   // ("shows the tiles when the URL names a plugin the viewer cannot see").
+  if (params.get("plugin") === HARBOR_CHECKS.plugin) {
+    return (
+      <div className="mx-auto max-w-6xl space-y-4 p-4">
+        <button type="button" className="font-mono text-[11px] text-accent hover:underline" onClick={() => router.push(pluginSettingsHref())}>
+          ← All plugins
+        </button>
+        <header className="flex items-start gap-3">
+          <PluginBadge plugin={HARBOR_CHECKS} large />
+          <div className="min-w-0 space-y-1">
+            <h2 className="text-[15px] font-medium">{HARBOR_CHECKS.title}</h2>
+            <p className="max-w-3xl text-[12.5px] text-muted">{HARBOR_CHECKS.description}</p>
+          </div>
+        </header>
+        <HarborChecksPickForm />
+      </div>
+    );
+  }
   const opened = plugins.data?.find((plugin) => plugin.plugin === params.get("plugin"));
   if (opened) {
     return (
@@ -144,12 +163,89 @@ export function Plugins() {
           ))}
         </ul>
       ) : null}
+      <HarborChecksTile onOpen={() => router.push(pluginSettingsHref(HARBOR_CHECKS.plugin))} />
     </div>
   );
 }
 
+/** Harbor checks' entry beside the plugins: not a shipped plugin, but picked the same way. */
+const HARBOR_CHECKS = {
+  plugin: "harbor-checks",
+  title: "Harbor checks",
+  description:
+    "The CLI, model and key your Harbor checks' analyze and check steps run on: your own sign-in or API key, " +
+    "OpenRouter included. With nothing picked, the Harbor checks button refuses.",
+} as const;
+
+/** The tile that opens the Harbor checks pick, marked by whether the viewer saved one. */
+function HarborChecksTile({ onOpen }: { onOpen: () => void }) {
+  const saved = useQuery({ queryKey: HARBOR_CHECKS_PICK_KEY, queryFn: ({ signal }) => fetchHarborChecksPick(signal) });
+  const setUp = Boolean(saved.data?.agent && saved.data.credentialId);
+  return (
+    <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+      <li className="min-w-0">
+        <button
+          type="button"
+          className="surface-card flex h-full w-full flex-col gap-3 p-4 text-left transition-colors hover:border-accent hover:bg-elev"
+          onClick={onOpen}
+        >
+          <span className="flex min-w-0 items-start gap-3">
+            <PluginBadge plugin={HARBOR_CHECKS} />
+            <span className="block truncate text-[13px] font-medium text-text">{HARBOR_CHECKS.title}</span>
+          </span>
+          <span className="line-clamp-2 text-[12.5px] text-muted">{HARBOR_CHECKS.description}</span>
+          <span className="mt-auto flex flex-wrap gap-1.5">
+            {saved.data ? <Chip tone={setUp ? "ok" : "warn"}>{setUp ? "Set up" : "Needs setup"}</Chip> : null}
+          </span>
+        </button>
+      </li>
+    </ul>
+  );
+}
+
+const HARBOR_CHECKS_PICK_KEY = ["settings", "harbor-checks"] as const;
+
+/** Every user's own pick for Harbor checks' analyze and check steps: with none, the
+ *  button refuses, so nothing runs on a platform default or someone else's key. */
+function HarborChecksPickForm() {
+  const queryClient = useQueryClient();
+  const saved = useQuery({ queryKey: HARBOR_CHECKS_PICK_KEY, queryFn: ({ signal }) => fetchHarborChecksPick(signal) });
+  const [report, setReport] = useState<RoleReport | null>(null);
+  const save = useMutation({
+    mutationFn: () => saveHarborChecksPick(report?.pick ?? UNSET),
+    onSuccess: (next) => queryClient.setQueryData(HARBOR_CHECKS_PICK_KEY, next),
+  });
+  if (!saved.data) {
+    return saved.isError ? <p role="alert" className="text-err">Could not read your Harbor checks pick.</p> : null;
+  }
+  return (
+    <form
+      aria-label="Harbor checks settings"
+      className="flex min-w-0 flex-col gap-4 text-[12px]"
+      onSubmit={(event) => {
+        event.preventDefault();
+        save.mutate();
+      }}
+    >
+      <Panel title="How it runs">
+        <PickSelector label="How your Harbor checks run" saved={saved.data} clis={saved.data.clis} onReport={setReport} />
+      </Panel>
+      <div className="flex flex-wrap items-center gap-3">
+        <Button type="submit" variant="primary" disabled={save.isPending || Boolean(report?.blocked)}>
+          {save.isPending ? "Saving…" : "Save"}
+        </Button>
+        {!saved.data.agent ? (
+          <span className="font-mono text-[11px] text-warn">Harbor checks wait until a CLI, model and key are picked.</span>
+        ) : null}
+        {save.isSuccess ? <span role="status" className="font-mono text-[11px] text-faint">Saved.</span> : null}
+        {save.error ? <span role="alert" className="font-mono text-[11px] text-err">{save.error.message}</span> : null}
+      </div>
+    </form>
+  );
+}
+
 /** A plugin's square badge: its title's first letter in the app's entity color for its name. */
-function PluginBadge({ plugin, large = false }: { plugin: PluginSettings; large?: boolean }) {
+function PluginBadge({ plugin, large = false }: { plugin: Pick<PluginSettings, "plugin" | "title">; large?: boolean }) {
   const palette = paletteForEntity("plugin", plugin.plugin);
   return (
     <span

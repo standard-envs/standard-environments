@@ -228,7 +228,7 @@ def test_analyze_names_the_agent_each_trial_ran(
         return AnalyzeReport(results=results), path
 
     monkeypatch.setattr("harbor.analyze.analyzer.run_analyze", fake_run_analyze)
-    step = harbor_checks._analyze(trials, tmp_path / "jobs", "claude-code", "m", {})
+    step = harbor_checks._analyze(trials, tmp_path / "jobs", "claude-code", "m", {}, {})
 
     assert [r["agent"] for r in step["results"]] == ["nop", "oracle", None]
 
@@ -291,7 +291,13 @@ def _durable_args(tmp_path: Path) -> list[str]:
 
 
 def _run_supervisor(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tail: Any, *, durable: bool = False
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    tail: Any,
+    *,
+    durable: bool = False,
+    checks: dict[str, Any] | None = None,
+    channel_kwargs: dict[str, Any] | None = None,
 ) -> tuple[int, Path]:
     """Run the supervisor on a fake Harbor; *tail* stands in for the tail's Popen.
 
@@ -309,13 +315,19 @@ def _run_supervisor(
                 "tasks": [{"path": str(task)}],
                 "jobs_dir": "jobs",
                 "job_name": "j1",
-                CHECKS_CONFIG_KEY: {"agent": "claude-code", "model": "m"},
+                CHECKS_CONFIG_KEY: checks or {"agent": "claude-code", "model": "m"},
             }
         )
     )
     channel = tmp_path / "agent-channel.json"
     channel.write_text(
-        json.dumps({"env": {"CLAUDE_CODE_OAUTH_TOKEN": "tok"}, "unset": []})
+        json.dumps(
+            {
+                "env": {"CLAUDE_CODE_OAUTH_TOKEN": "tok"},
+                "unset": [],
+                "kwargs": channel_kwargs or {},
+            }
+        )
     )
     harbor = tmp_path / "harbor"
     harbor.write_text(
@@ -412,6 +424,78 @@ def test_the_checkers_credential_reaches_the_tail_and_never_harbors_agents(
     assert code == 0
     assert "tok" not in (tmp_path / "observed.json").read_text()
     assert json.loads(stdin_file.read_text())["CLAUDE_CODE_OAUTH_TOKEN"] == "tok"
+
+
+def test_the_picks_options_and_the_gateway_channels_kwargs_reach_the_tail(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The checker runs with the pick's admitted options and, on a gateway route, the
+    channel's kwargs (its base URL); before, the tail took no kwargs at all."""
+    seen: list[list[str]] = []
+
+    def tail(command: list[str], real_popen: Any, **kwargs: Any) -> Any:
+        """Record the tail's command and exit at once."""
+        seen.append(command)
+        return real_popen([sys.executable, "-c", "pass"], **kwargs)
+
+    code, _ = _run_supervisor(
+        tmp_path,
+        monkeypatch,
+        tail,
+        checks={
+            "agent": "goose",
+            "model": "deepseek/deepseek-flash",
+            "kwargs": {"reasoning_effort": "high"},
+        },
+        channel_kwargs={"base_url": "https://gw.test"},
+    )
+
+    assert code == 0
+    command = seen[0]
+    sent = json.loads(command[command.index("--agent-kwargs") + 1])
+    assert sent == {"reasoning_effort": "high", "base_url": "https://gw.test"}
+    assert command[command.index("--model") + 1] == "deepseek/deepseek-flash"
+
+
+def test_the_tail_hands_its_kwargs_to_analyze_and_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`main` passes `--agent-kwargs` to both Harbor steps beside the stdin env."""
+    import io
+
+    from ge_core import harbor_checks
+
+    seen: dict[str, Any] = {}
+
+    def run_tail(**kwargs: Any) -> dict[str, Any]:
+        """Record what the tail would run with."""
+        seen.update(kwargs)
+        return {"version": 1, "steps": {}}
+
+    monkeypatch.setattr(harbor_checks, "run_tail", run_tail)
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"K": "v"})))
+    report = tmp_path / "report.json"
+    harbor_checks.main(
+        [
+            "--task",
+            str(tmp_path),
+            "--trials",
+            str(tmp_path),
+            "--jobs-dir",
+            str(tmp_path),
+            "--report",
+            str(report),
+            "--agent",
+            "goose",
+            "--model",
+            "m",
+            "--agent-kwargs",
+            json.dumps({"reasoning_effort": "high"}),
+        ]
+    )
+
+    assert seen["agent_kwargs"] == {"reasoning_effort": "high"}
+    assert seen["agent_env"] == {"K": "v"}
 
 
 def test_a_cancel_while_the_tail_starts_stops_it_before_the_wait(

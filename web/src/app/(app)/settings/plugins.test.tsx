@@ -44,11 +44,23 @@ afterEach(() => {
 });
 beforeEach(() => {
   vi.spyOn(pluginsApi, "fetchPluginRuns").mockResolvedValue([]);
+  vi.spyOn(pluginsApi, "fetchHarborChecksPick").mockResolvedValue(NO_CHECKER);
   identityStore.setIdentity(identityStore.PRESETS.admin);
   nav.go("/settings?section=plugins&plugin=run-analysis");
 });
 
 const CREDENTIAL_ID = "3f2a1b0c-9d8e-4f7a-8b6c-5d4e3f2a1b0c";
+
+/** A Harbor checks pick never saved, as `GET /settings/harbor-checks` answers it. */
+const NO_CHECKER: pluginsApi.HarborChecksPick = {
+  agent: null,
+  model: null,
+  credentialId: null,
+  agentOptions: {},
+  pickedModel: null,
+  clis: ["antigravity-cli"],
+  gateway: null,
+};
 const AGY_SECOND_CREDENTIAL_ID = "9b2f9c1e-3f0a-4a8e-9a55-2f4f5d0e6c11";
 
 /** The shipped run-analysis plugin with nothing saved yet. */
@@ -593,6 +605,49 @@ it("shows the tiles when the URL names a plugin the viewer cannot see", async ()
 
   expect(await screen.findByRole("button", { name: /Run analysis/ })).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Save" })).not.toBeInTheDocument();
+});
+
+it("saves a person's own Harbor checks pick from the Plugins page", async () => {
+  const user = userEvent.setup();
+  identityStore.setIdentity(identityStore.PRESETS.contributor);
+  vi.spyOn(pluginsApi, "fetchOwnPluginPicks").mockResolvedValue([]);
+  vi.spyOn(pluginsApi, "fetchHarborChecksPick").mockResolvedValue({
+    ...NO_CHECKER,
+    agent: "antigravity-cli",
+    model: AGY_MODEL.harborModelName,
+    credentialId: CREDENTIAL_ID,
+    agentOptions: { reasoning_effort: "medium" },
+    pickedModel: AGY_MODEL.providerModelId,
+  });
+  const save = vi.spyOn(pluginsApi, "saveHarborChecksPick").mockImplementation(async (pick) => ({ ...NO_CHECKER, ...pick }));
+  vi.spyOn(api, "fetchCredentials").mockResolvedValue([AGY_CREDENTIAL, AGY_SECOND_CREDENTIAL]);
+  stubAgentRoster({ items: [AGY_ROSTER] });
+  nav.go("/settings?section=plugins");
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <Plugins />
+    </QueryClientProvider>,
+  );
+
+  const tile = await screen.findByRole("button", { name: /Harbor checks/ });
+  expect(await within(tile).findByText("Set up")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Save" })).not.toBeInTheDocument();
+  await user.click(tile);
+  expect(nav.search().get("plugin")).toBe("harbor-checks");
+  const form = await screen.findByRole("form", { name: "Harbor checks settings" });
+  const route = await within(form).findByRole("combobox", { name: "antigravity-cli route" });
+  expect(route).toHaveValue(CREDENTIAL_ID);
+  await user.selectOptions(route, AGY_SECOND_CREDENTIAL_ID);
+  await user.click(within(form).getByRole("button", { name: "Save" }));
+
+  expect(save).toHaveBeenCalledWith({
+    agent: "antigravity-cli",
+    model: AGY_MODEL.harborModelName,
+    credentialId: AGY_SECOND_CREDENTIAL_ID,
+    agentOptions: { reasoning_effort: "medium" },
+    pickedModel: AGY_MODEL.providerModelId,
+  });
+  expect(await within(form).findByText("Saved.")).toBeInTheDocument();
 });
 
 it("shows a non-admin's tile without who may launch it", async () => {

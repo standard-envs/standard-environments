@@ -158,6 +158,9 @@ def _launch_checks_tail(
         checks["agent"],
         "--model",
         checks["model"],
+        "--agent-kwargs",
+        # The pick's admitted options, then what a gateway channel needs (its base URL).
+        json.dumps({**(checks.get("kwargs") or {}), **agent_env.kwargs}),
     ]
     if runtime is not None:
         # Harbor's record now names an exited group; the tail spends, so it takes over.

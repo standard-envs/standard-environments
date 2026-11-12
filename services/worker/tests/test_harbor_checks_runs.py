@@ -23,6 +23,7 @@ from ge_api.db.tables import (
     HarborCheckRun,
     JobSubmission,
     UserCredential,
+    UserPluginPick,
     ValidityGateResult,
     ValidityGateRun,
 )
@@ -33,7 +34,6 @@ from ge_api.services.authoring import (
     write_draft_file,
 )
 from ge_api.services.bundles import ingest_bundle
-from ge_api.services.credentials import CredentialUnusable
 from ge_api.services.gate import (
     GATE_KIND,
     _GateSubject,
@@ -45,6 +45,7 @@ from ge_api.services.harbor_checks import (
     enqueue_harbor_checks,
     harbor_checks_card,
     locked_draft_subject,
+    own_checker_pick,
 )
 from ge_api.services.jobs import request_job_cancellation
 from ge_api.services.submission_eligibility import resolve_frozen_gate_evidence
@@ -201,16 +202,29 @@ def worker_settings() -> WorkerSettings:
 
 
 async def _claude_credential(session) -> None:
-    """A verified Claude subscription credential for the contributor."""
+    """A verified Claude subscription credential for the contributor, saved as their
+    checker pick as Settings' picker writes it."""
+    credential = UserCredential(
+        user_id=CONTRIBUTOR.user_id,
+        provider=CredentialProvider.ANTHROPIC,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        label="checks",
+        secret_ref=f"test:checks-{uuid4()}",
+        fingerprint=uuid4().hex,
+        hint="test credential",
+    )
+    session.add(credential)
+    await session.flush()
     session.add(
-        UserCredential(
+        UserPluginPick(
             user_id=CONTRIBUTOR.user_id,
-            provider=CredentialProvider.ANTHROPIC,
-            kind=CredentialKind.OAUTH_SUBSCRIPTION,
-            label="checks",
-            secret_ref=f"test:checks-{uuid4()}",
-            fingerprint=uuid4().hex,
-            hint="test credential",
+            plugin="harbor-checks",
+            role="checker",
+            agent="claude-code",
+            model="anthropic/claude-sonnet-5-5",
+            picked_model="claude-sonnet-5-5",
+            credential_id=credential.credential_id,
+            agent_options={},
         )
     )
     await session.flush()
@@ -246,8 +260,7 @@ async def _press(session, task, service) -> JobSubmission:
         submitted_by=CONTRIBUTOR.user_id,
         meter=service._services.meter,
         environment="docker",
-        agent="claude-code",
-        model="claude-sonnet-4-6",
+        pick=await own_checker_pick(session, CONTRIBUTOR.user_id),
         estimated_usd=0.75,
     )
     return queued.job
@@ -278,7 +291,8 @@ async def test_one_press_queues_one_job_with_both_agents_and_the_tail(
     assert config["n_concurrent_trials"] == 1
     assert config[CHECKS_CONFIG_KEY] == {
         "agent": "claude-code",
-        "model": "claude-sonnet-4-6",
+        "model": "claude-sonnet-5-5",
+        "kwargs": {},
     }
     assert job.kind == GATE_KIND and job.sandbox_graded_in_place
     assert job.credential_for(CredentialRole.AGENT) is not None
@@ -556,8 +570,7 @@ async def test_a_drafts_run_records_its_check_line_and_seals_the_revision(
         submitted_by=CONTRIBUTOR.user_id,
         meter=service._services.meter,
         environment="docker",
-        agent="claude-code",
-        model="claude-sonnet-4-6",
+        pick=await own_checker_pick(session, CONTRIBUTOR.user_id),
         estimated_usd=0.75,
     )
     for _ in range(3):
@@ -637,8 +650,7 @@ async def test_a_drafts_harbor_pass_drops_the_ladders_earlier_check_job(
         submitted_by=CONTRIBUTOR.user_id,
         meter=service._services.meter,
         environment="docker",
-        agent="claude-code",
-        model="claude-sonnet-4-6",
+        pick=await own_checker_pick(session, CONTRIBUTOR.user_id),
         estimated_usd=0.75,
     )
     for _ in range(3):
@@ -701,8 +713,7 @@ async def test_a_listed_tasks_draft_passed_by_harbor_checks_is_submitted_and_app
         submitted_by=CONTRIBUTOR.user_id,
         meter=service._services.meter,
         environment="docker",
-        agent="claude-code",
-        model="claude-sonnet-4-6",
+        pick=await own_checker_pick(session, CONTRIBUTOR.user_id),
         estimated_usd=0.75,
     )
     for _ in range(3):
@@ -763,15 +774,15 @@ async def test_a_version_whose_every_line_passed_refuses_another_run(
         await _press(session, checked_task, service)
 
 
-async def test_a_presser_without_a_claude_credential_is_refused(
+async def test_a_presser_without_a_saved_pick_is_refused(
     session, users, bundle_storage, worker_settings, tmp_path
 ) -> None:
-    """A presser without a claude credential is refused."""
+    """A presser with no saved checker pick is refused: nothing runs on a default."""
     result = await ingest_bundle(
         session, bundle_storage, CONTRIBUTOR, write_bundle(tmp_path / "bundle")
     )
     runner = ChecksRunner(tmp_path / "out", result.task.digest)
     service = make_service(session, runner, worker_settings, storage=bundle_storage)
 
-    with pytest.raises(CredentialUnusable, match="verified claude-code credential"):
+    with pytest.raises(HarborChecksRefused, match="in Settings, Plugins"):
         await _press(session, result.task, service)

@@ -247,6 +247,45 @@ export async function saveOwnPluginPick(plugin: string, write: PluginPickWrite):
   return fromWire(pluginWireSchema.parse(await parsed(response)));
 }
 
+/** The caller's own Harbor checks pick and the CLIs Harbor's checker can drive; with no
+ *  pick, a press is refused (nothing runs on a platform default). */
+export type HarborChecksPick = PluginPick & Pick<PluginSettings, "clis" | "gateway">;
+
+const harborChecksPickWire = z.object({
+  ...pickWire,
+  clis: z.array(z.string()),
+  gateway: z.literal("litellm").nullish(),
+});
+
+/** A Harbor checks pick from its wire shape. */
+function harborChecksPickFromWire(wire: z.infer<typeof harborChecksPickWire>): HarborChecksPick {
+  return {
+    agent: wire.agent,
+    model: wire.model,
+    credentialId: wire.credential_id,
+    agentOptions: wire.agent_options,
+    pickedModel: wire.picked_model,
+    clis: wire.clis,
+    gateway: wire.gateway,
+  };
+}
+
+/** The caller's own Harbor checks pick. */
+export async function fetchHarborChecksPick(signal?: AbortSignal): Promise<HarborChecksPick> {
+  const response = await fetch(`${API_BASE_URL}/settings/harbor-checks`, { cache: "no-store", signal });
+  return harborChecksPickFromWire(harborChecksPickWire.parse(await parsed(response)));
+}
+
+/** Save the caller's own Harbor checks pick. */
+export async function saveHarborChecksPick(pick: PluginPick): Promise<HarborChecksPick> {
+  const response = await fetch(`${API_BASE_URL}/settings/harbor-checks`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(pickWrite(pick)),
+  });
+  return harborChecksPickFromWire(harborChecksPickWire.parse(await parsed(response)));
+}
+
 /** One launched run of a plugin, as the admin's list of recent runs shows it. */
 export interface PluginRun {
   readonly analysisId: string;

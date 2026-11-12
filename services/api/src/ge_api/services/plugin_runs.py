@@ -491,6 +491,12 @@ def _check_route(
             f"{agent} cannot run plugins yet; choose {', '.join(allowed)}",
             code="cli_cannot_run",
         )
+    check_pick_credential(agent, credential)
+
+
+def check_pick_credential(agent: str, credential: UserCredential | None) -> None:
+    """Refuse a credential *agent* cannot run with: it takes a sign-in of its own
+    provider, or an API key the gateway can call (any provider, OpenRouter included)."""
     if credential is None:
         return
     if credential.kind is CredentialKind.API_KEY:
@@ -504,8 +510,8 @@ def _check_route(
         or credential.kind not in provider.credential_kinds
     ):
         raise PluginRunRefused(
-            f"plugins run {agent} on its own provider's sign-in, or on an API key "
-            "the gateway can call",
+            f"{agent} runs on its own provider's sign-in, or on an API key the "
+            "gateway can call",
             code="route_not_offered",
         )
 

@@ -39,6 +39,7 @@ const runSchema = z.object({
 const cardSchema = z.object({
   state: z.enum(["none", "running", "failed_lines", "passed"]),
   can_run: z.boolean(),
+  has_pick: z.boolean().default(false),
   estimated_usd: z.number(),
   run: runSchema.nullable().optional(),
 });
@@ -50,6 +51,8 @@ export type HarborChecksLine = z.infer<typeof lineSchema>;
 export type HarborChecksCard = {
   readonly state: "none" | "running" | "failed_lines" | "passed";
   readonly canRun: boolean;
+  /** The viewer saved the CLI, model and key a press runs on; without one a press is refused. */
+  readonly hasPick: boolean;
   readonly estimatedUsd: number;
   readonly run: {
     readonly jobId: string;
@@ -76,6 +79,7 @@ function fromWire(payload: unknown): HarborChecksCard {
   return {
     state: card.state,
     canRun: card.can_run,
+    hasPick: card.has_pick,
     estimatedUsd: card.estimated_usd,
     run: run && {
       jobId: run.job_id,
@@ -101,7 +105,7 @@ export async function fetchHarborChecks(subject: HarborChecksSubject, signal?: A
   return fromWire(payload);
 }
 
-/** Queue nop, oracle, analyze, check and lint; the presser's Claude credential pays. */
+/** Queue nop, oracle, analyze, check and lint on the presser's own checker pick. */
 export async function runHarborChecks(subject: HarborChecksSubject): Promise<HarborChecksCard> {
   const response = await fetch(path(subject), {
     method: "POST",

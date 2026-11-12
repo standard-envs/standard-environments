@@ -704,6 +704,8 @@ class HarborChecksRead(BaseModel):
     state: Literal["none", "running", "failed_lines", "passed"]
     #: The caller may press now: allowed to run, nothing running, not all passed.
     can_run: bool
+    #: The caller has saved the CLI, model and key a press runs on (Settings, Plugins).
+    has_pick: bool = False
     estimated_usd: float
     run: HarborChecksRunRead | None = None
 
@@ -5338,6 +5340,18 @@ class PluginPickWrite(BaseModel):
     agent_options: dict[str, LaunchOptionValue] = Field(
         default_factory=dict, max_length=16
     )
+
+
+class HarborChecksPickRead(PluginPickWrite):
+    """A person's own pick for Harbor checks' analyze and check steps: with none, a
+    press is refused; nothing runs on a platform default."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    #: The CLIs Harbor's checker can drive (pinned rows with run instructions).
+    clis: list[str]
+    #: Set when the saved pick is a gateway route, so the picker reopens on it.
+    gateway: Literal["litellm"] | None = None
 
 
 class PluginOwnPickWrite(PluginPickWrite):

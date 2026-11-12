@@ -10,9 +10,10 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
@@ -23,11 +24,13 @@ from ge_api.db.tables import (
     JobCredential,
     JobSubmission,
     Submission,
+    UserPluginPick,
     ValidityGateRun,
 )
 from ge_api.services.credentials import (
     CredentialUnusable,
     assert_usable_for_run,
+    read_credential,
     select_credentials_for_job,
 )
 from ge_api.services.gate import (
@@ -44,7 +47,25 @@ from ge_api.services.gate import (
     _record_passing_gate_history,
 )
 from ge_api.services.job_env import JobEnvRefused, build_job_env
+from ge_api.services.jobs import (
+    JobSubmissionRefused,
+    _litellm_byok_intent,
+    launch_option_kwargs,
+)
+from ge_api.services.plugin_runs import (
+    PluginPick,
+    check_pick_credential,
+    pick_of,
+    picked_model,
+    picks_through_gateway,
+)
+from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.bundle import task_reference
+from ge_core.harbor.harness_registry import HarnessRegistryView
+from ge_core.harbor.launch_options import (
+    LaunchOptionRefused,
+    user_facing_launch_options,
+)
 from ge_core.harbor.pin import HARBOR_PINNED_VERSION
 from ge_core.harbor_checks import (
     CHECKS_CONFIG_KEY,
@@ -59,8 +80,11 @@ from ge_core.models.credential import CredentialRole
 from ge_core.models.job_env import with_default_judge_effort
 from ge_core.models.review import SEALED_STATES
 from ge_core.models.task import GateRung
+from ge_core.pinned_clis import plugin_harnesses_for
+from ge_core.ports.gateway_route import GatewayRouteLifecycle
 from ge_core.ports.identity import Principal
 from ge_core.ports.meter import CostMeter, enforce_ceiling
+from ge_core.ports.model_gateway import CatalogFreshness, FreshnessRequirement
 from ge_core.ports.runner import RunStatus
 from ge_core.scrubber import scrub as shape_scrub
 from ge_core.task_tree import ManifestPath
@@ -74,8 +98,73 @@ class HarborChecksRefused(GateRunRefused):
     """The press cannot queue a run; the message says why."""
 
 
+#: A person's checker pick is a `user_plugin_picks` row under this plugin and role.
+PICK_PLUGIN, PICK_ROLE = "harbor-checks", "checker"
+#: What a press with no saved pick hears: no platform default ever runs it.
+NO_PICK = (
+    "Pick the CLI, model and key Harbor checks runs on in Settings, Plugins; "
+    "it runs on your own key only"
+)
+
+
+def checker_clis() -> tuple[str, ...]:
+    """The CLIs Harbor's analyze and check can drive: each pinned vendor CLI's agent."""
+    return plugin_harnesses_for(())
+
+
+async def own_checker_pick(session: AsyncSession, user_id: str) -> PluginPick:
+    """*user_id*'s saved checker pick; an empty one when they never saved one."""
+    return pick_of(await session.get(UserPluginPick, (user_id, PICK_PLUGIN, PICK_ROLE)))
+
+
+def checker_of(pick: PluginPick) -> tuple[str, str, UUID] | None:
+    """The CLI, model and key *pick* names, or None when one is missing and a press
+    must refuse."""
+    if pick.agent and pick.model and pick.credential_id:
+        return pick.agent, pick.model, pick.credential_id
+    return None
+
+
+async def save_checker_pick(
+    session: AsyncSession, principal: Principal, pick: PluginPick
+) -> None:
+    """Save *principal*'s checker pick once its CLI is one Harbor can drive and its
+    credential is their own and fits that CLI (a sign-in or a gateway-callable key)."""
+    if pick.agent is not None and pick.agent not in checker_clis():
+        raise HarborChecksRefused(
+            f"Harbor checks cannot run {pick.agent}; choose {', '.join(checker_clis())}"
+        )
+    credential = (
+        await read_credential(
+            session, credential_id=pick.credential_id, user_id=principal.user_id
+        )
+        if pick.credential_id is not None
+        else None
+    )
+    if pick.agent is not None:
+        check_pick_credential(pick.agent, credential)
+    values = {
+        "agent": pick.agent,
+        "model": pick.model,
+        "picked_model": pick.picked_model,
+        "credential_id": pick.credential_id,
+        "agent_options": dict(pick.agent_options),
+        "updated_at": datetime.now(UTC),
+    }
+    await session.execute(
+        insert(UserPluginPick)
+        .values(user_id=principal.user_id, plugin=PICK_PLUGIN, role=PICK_ROLE, **values)
+        .on_conflict_do_update(
+            index_elements=["user_id", "plugin", "role"], set_=values
+        )
+    )
+
+
 def harbor_checks_job_config(
-    archive_digest: str, agent: str, model: str
+    archive_digest: str,
+    agent: str,
+    model: str,
+    kwargs: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """nop then oracle, one trial at a time, then GE's tail (`CHECKS_CONFIG_KEY`)."""
     return {
@@ -83,8 +172,49 @@ def harbor_checks_job_config(
         "n_concurrent_trials": 1,
         "agents": [{"name": NOP_AGENT}, {"name": ORACLE_AGENT}],
         "tasks": [{"path": task_reference(archive_digest)}],
-        CHECKS_CONFIG_KEY: checks_config(agent, model),
+        CHECKS_CONFIG_KEY: checks_config(agent, model, kwargs),
     }
+
+
+async def _checker_kwargs(
+    catalogs: ModelCatalogService | None,
+    agent: str,
+    pick: PluginPick,
+    gateway_model: str | None,
+) -> dict[str, Any]:
+    """The pick's options as Harbor agent kwargs, admitted as a run's are: on a gateway
+    route, only where its provider takes options, against the routed model's tiers."""
+    if not pick.agent_options:
+        return {}
+    if gateway_model is None:
+        return launch_option_kwargs(None, agent=agent, agent_options=pick.agent_options)
+    provider, _, _ = gateway_model.partition("/")
+    try:
+        offered = user_facing_launch_options(agent)
+    except (LaunchOptionRefused, ImportError, ValueError) as exc:
+        raise JobSubmissionRefused(
+            f"launch options are unavailable for {agent}"
+        ) from exc
+    if catalogs is None or not any(provider in o.gateway_providers for o in offered):
+        raise JobSubmissionRefused("this gateway route does not accept launch options")
+    catalog = await catalogs.catalog(
+        provider, freshness=FreshnessRequirement.ADMISSION_FRESH
+    )
+    if catalog.freshness is not CatalogFreshness.FRESH:
+        raise JobSubmissionRefused(
+            "Gateway capabilities are unavailable; refresh the model catalog"
+        )
+    return launch_option_kwargs(
+        None,
+        agent=agent,
+        agent_options=pick.agent_options,
+        catalog_models=[
+            row
+            for row in catalog.models
+            if row.harbor_model_name == gateway_model and row.available
+        ],
+        gateway_provider=provider,
+    )
 
 
 def _subject_filter(
@@ -145,13 +275,16 @@ async def enqueue_harbor_checks(
     submitted_by: str,
     meter: CostMeter,
     environment: str,
-    agent: str,
-    model: str,
+    pick: PluginPick,
     estimated_usd: float,
     judge_credential_id: UUID | None = None,
     env: dict[str, str] | None = None,
+    gateway_lifecycle: GatewayRouteLifecycle | None = None,
+    registry: HarnessRegistryView | None = None,
+    catalogs: ModelCatalogService | None = None,
 ) -> GateEnqueueResult:
-    """Queue one run for a locked subject; a run already going is returned instead."""
+    """Queue one run for a locked subject on the presser's own checker *pick*; a run
+    already going is returned instead."""
     latest = await _latest(session, subject.task_id, subject.draft_revision_id)
     if latest is not None:
         run, _, job = latest
@@ -170,17 +303,56 @@ async def enqueue_harbor_checks(
     if not subject.archive_digest:
         raise HarborChecksRefused("this version has no stored bundle to check")
 
-    selected = await select_credentials_for_job(
-        session,
-        user_id=submitted_by,
-        agents=[agent],
-        agent_credential_id=None,
-        judge_credential_id=judge_credential_id,
+    if (complete := checker_of(pick)) is None:
+        raise HarborChecksRefused(NO_PICK)
+    agent, saved_model, credential_id = complete
+    credential = await read_credential(
+        session, credential_id=credential_id, user_id=submitted_by
     )
-    checker = selected.get(CredentialRole.AGENT)
-    if checker is None:
-        raise CredentialUnusable(f"Harbor checks need a verified {agent} credential")
-    bindings = {CredentialRole.AGENT: checker.credential_id}
+    # The CLI's own model id for a sign-in; the own-key row's name for a gateway key.
+    named = picked_model(saved_model, pick.picked_model, credential)
+    model = named.cli_model
+    job_id = uuid4()
+    bindings: dict[CredentialRole, UUID] = {}
+    route, channel, gateway_model = None, None, None
+    try:
+        if picks_through_gateway(agent, credential):
+            if gateway_lifecycle is None or registry is None or catalogs is None:
+                raise HarborChecksRefused("the model gateway is unavailable")
+            intent = await _litellm_byok_intent(
+                session,
+                gateway_lifecycle,
+                registry,
+                catalogs,
+                job_id=job_id,
+                submitted_by=submitted_by,
+                credential_id=credential.credential_id,
+                targets=(),
+                agents=[agent],
+                models=[named.name],
+                self_hosted={},
+                judge_selector=None,
+                judge_credential_id=None,
+            )
+            if intent is None:
+                raise HarborChecksRefused("the gateway cannot call this key's provider")
+            route, channel = intent.route_row(job_id=job_id), intent.plan.channel
+            model, gateway_model = intent.plan.harbor_model, intent.plan.gateway_model
+        else:
+            selected = await select_credentials_for_job(
+                session,
+                user_id=submitted_by,
+                agents=[agent],
+                agent_credential_id=credential.credential_id,
+                judge_credential_id=judge_credential_id,
+            )
+            checker = selected.get(CredentialRole.AGENT)
+            if checker is None:
+                raise CredentialUnusable(f"your {agent} credential is not usable")
+            bindings[CredentialRole.AGENT] = checker.credential_id
+        kwargs = await _checker_kwargs(catalogs, agent, pick, gateway_model)
+    except JobSubmissionRefused as exc:
+        raise HarborChecksRefused(str(exc)) from exc
     if judge_credential_id is not None:
         judge = await assert_usable_for_run(
             session, credential_id=judge_credential_id, user_id=submitted_by
@@ -193,7 +365,12 @@ async def enqueue_harbor_checks(
 
     await enforce_ceiling(meter, user_id=submitted_by, estimated_usd=estimated_usd)
 
+    config = harbor_checks_job_config(subject.archive_digest, agent, model, kwargs)
+    if channel is not None:
+        config["gateway_channel"] = channel.as_mapping()
     job = JobSubmission(
+        job_id=job_id,
+        gateway_route=route,
         credentials=[
             JobCredential(role=role, credential_id=bound)
             for role, bound in bindings.items()
@@ -203,9 +380,7 @@ async def enqueue_harbor_checks(
         submitted_by=submitted_by,
         status=RunStatus.PENDING,
         environment=environment,
-        harbor_job_config=harbor_checks_job_config(
-            subject.archive_digest, agent, model
-        ),
+        harbor_job_config=config,
         estimated_usd=estimated_usd,
         sandbox_graded_in_place=True,
     )
@@ -217,7 +392,7 @@ async def enqueue_harbor_checks(
             task_id=subject.task_id,
             draft_revision_id=subject.draft_revision_id,
             digest=subject.digest,
-            quality_credential_id=checker.credential_id,
+            quality_credential_id=credential.credential_id,
             rung=None,
             oracle_authorized=True,
         )
