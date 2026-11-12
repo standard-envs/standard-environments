@@ -62,9 +62,9 @@ def reviewer_model(env: Mapping[str, str] = os.environ) -> tuple[str, BaseChatMo
     base_url, key_file = env.get(f"{REVIEWER_ENV}BASE_URL"), env.get(f"{REVIEWER_ENV}API_KEY_FILE")
     if not (model and provider and base_url and key_file):
         return None
-    name = model.removeprefix(f"{provider}/")
+    # The pick's id as its gateway key serves it, as triage's own runner sends it (PR 1773 review).
     key = Path(key_file).read_text().strip()
-    return name, init_chat_model(name, model_provider=provider, base_url=base_url, api_key=key)
+    return model, init_chat_model(model, model_provider=provider, base_url=base_url, api_key=key)
 
 
 def review_tool(record: Callable[[list[Any]], Path]) -> BaseTool:

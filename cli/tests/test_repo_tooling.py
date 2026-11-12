@@ -4841,10 +4841,13 @@ def _agent_receipt(path: Path, **changes: object) -> Path:
     return path
 
 
-def test_review_receipt_accepts_an_actors_subagent_review(tmp_path: Path) -> None:
+@pytest.mark.parametrize("model", ["claude-sonnet-5-5", "anthropic/claude-sonnet-5-5"])
+def test_review_receipt_accepts_an_actors_subagent_review(
+    tmp_path: Path, model: str
+) -> None:
     """An alert-triage actor reviews through a Sonnet 5.5 subagent, as a session's
-    delegated agent does, and its receipt counts (PR 1773)."""
-    receipt = _agent_receipt(tmp_path / "receipt.json")
+    delegated agent does; it counts under the gateway's id too (PR 1773)."""
+    receipt = _agent_receipt(tmp_path / "receipt.json", model=model)
 
     assert _load_review_receipt().reviewed_head(receipt, BASE) == (HEAD, "")
 

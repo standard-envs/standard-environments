@@ -97,8 +97,10 @@ def test_the_reviewer_is_built_from_the_runs_reviewer_role(tmp_path):
 
     assert built is not None
     name, model = built
-    assert name == "claude-sonnet-5-5"
-    assert (model.model, str(model.anthropic_api_url)) == ("claude-sonnet-5-5", "https://gw.example")
+    # The pick's id as the gateway key serves it, prefix and all (an OpenRouter-funded pick
+    # is `anthropic/...` there too); the receipt check reads the name after the `/`.
+    assert name == "anthropic/claude-sonnet-5-5"
+    assert (model.model, str(model.anthropic_api_url)) == ("anthropic/claude-sonnet-5-5", "https://gw.example")
     assert model.anthropic_api_key.get_secret_value() == "gw-key-reviewer"
     assert reviewer_model({}) is None
 
