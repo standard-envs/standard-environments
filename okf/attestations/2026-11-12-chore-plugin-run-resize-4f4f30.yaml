@@ -1,0 +1,26 @@
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/plugin-run-resize"
+  at: "2026-11-12T15:06:12Z"
+  kind: reread
+  status: pass
+  method: "Read the job-size sentence in each note against infra/control-plane/dev/plugin_run.tf (limits, ignore_changes on template), deploy.yml's 'Point the plugin-run job' step (sets only the image) and packages/plugins/alert-triage/plugin.toml (lane gcpbatch); the live job was read with gcloud run jobs describe. The other sentences of both notes were not re-read."
+  details: "The plugin job's size goes back to 2 CPU and 8 GiB; gcp-control-plane.md also says the size is the live job's, set with gcloud, and shared by every plugin and chat that runs there."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "claude/plugin-run-resize"
+  at: "2026-11-12T15:06:12Z"
+  kind: reread
+  status: pass
+  method: "Read the job-size sentence in each note against infra/control-plane/dev/plugin_run.tf (limits, ignore_changes on template), deploy.yml's 'Point the plugin-run job' step (sets only the image) and packages/plugins/alert-triage/plugin.toml (lane gcpbatch); the live job was read with gcloud run jobs describe. The other sentences of both notes were not re-read."
+  details: "The plugin job's size goes back to 2 CPU and 8 GiB; gcp-control-plane.md also says the size is the live job's, set with gcloud, and shared by every plugin and chat that runs there."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/plugin-run-resize"
+  at: "2026-11-12T15:07:37Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because they depend on gcp-control-plane.md, whose plugin-job sentence changed size (4 CPU and 16 GiB to 2 CPU and 8 GiB). Searched both for ge-plugin-run, Cloud Run job, plugin, 16 GiB, 8 GiB and vCPU: capacity-model.md says nothing about the plugin job's size; compute-usage-metering.md line 112 says a Cloud Run execution records the job template's shape read with jobs.get, which still holds and names no size. The notes were not re-read."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/plugin-run-resize"
+  at: "2026-11-12T15:07:37Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because they depend on gcp-control-plane.md, whose plugin-job sentence changed size (4 CPU and 16 GiB to 2 CPU and 8 GiB). Searched both for ge-plugin-run, Cloud Run job, plugin, 16 GiB, 8 GiB and vCPU: capacity-model.md says nothing about the plugin job's size; compute-usage-metering.md line 112 says a Cloud Run execution records the job template's shape read with jobs.get, which still holds and names no size. The notes were not re-read."
