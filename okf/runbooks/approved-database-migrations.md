@@ -124,10 +124,12 @@ replayed (`LockLossAfterCommit`), since Alembic stamps a revision only at its en
 
 A migration that changes many trials in one statement queues one `score_refresh_queue` row
 per job, and the flush that follows fires the stored page flag trigger once per queued row.
-The planner reads the queue's size from statistics taken while it was empty, so the shared
-re-key (`migrations/round_identity_rekey.py`) runs `ANALYZE score_refresh_queue` after its
-bulk update and before `SET CONSTRAINTS ALL IMMEDIATE`; any other migration that queues
-thousands of rows does the same. Without it, on 2026-11-12, revision `e7b2c9d4a1f6` sat in
+The planner reads the queue's size from statistics taken while it was empty. Since revision
+`9c4e7a2d5f18` the flag functions probe the queue per task and no longer depend on those
+statistics, so no migration has to prepare for them. The shared re-key
+(`migrations/round_identity_rekey.py`) still runs `ANALYZE score_refresh_queue` after its
+bulk update and before `SET CONSTRAINTS ALL IMMEDIATE`, because `e7b2c9d4a1f6` runs before
+that revision. Before either, on 2026-11-12, revision `e7b2c9d4a1f6` sat in
 that flush until the job's 60-minute timeout while app sessions queued behind its row locks
 on the stored page tables. A migrate job GitHub ends at that timeout does not end its
 database session: Postgres finishes the statement it is in, so the session keeps its locks,

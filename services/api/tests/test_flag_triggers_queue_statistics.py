@@ -79,6 +79,14 @@ def test_the_flag_functions_probe_the_queue_by_family(migration_database: str) -
     engine = sa.create_engine(migration_database.replace("+asyncpg", "+psycopg"))
     try:
         with engine.begin() as conn:
+            # Review (needs Postgres 18's `pg_restore_relation_stats`) does not hold:
+            # the repo runs 18 everywhere (CONTRIBUTING.md, Cloud SQL `POSTGRES_18`).
+            # Its other point stands: autovacuum must not replace the statistics below.
+            conn.execute(
+                sa.text(
+                    "ALTER TABLE score_refresh_queue SET (autovacuum_enabled = false)"
+                )
+            )
             # The queue fills and empties all day, so its pages stay while its rows go.
             conn.execute(
                 sa.text(
@@ -148,3 +156,18 @@ async def test_a_re_key_analyses_the_queue_it_fills(migration_database: str) -> 
             assert counted == queued
     finally:
         engine.dispose()
+
+
+def test_the_migration_refuses_functions_it_cannot_rewrite() -> None:
+    """A flag function that no longer holds the join it replaces stops the upgrade,
+    rather than stamping a revision that changed nothing."""
+    migration = run_path(
+        str(
+            API_ROOT
+            / "migrations/versions/20261112_flag_triggers_read_queue_by_family.py"
+        )
+    )
+    assert all("OFFSET 0" in function for function in migration["_functions"](True))
+    migration["_REPLACED"].clear()
+    with pytest.raises(RuntimeError):
+        migration["_functions"](True)
