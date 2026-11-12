@@ -1,0 +1,14 @@
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/harbor-pin-trust-rule-tests"
+  at: "2026-11-12T15:33:42Z"
+  kind: reread
+  status: pass
+  method: "Re-read the pin-tests bullet in the 2026-11-12 section of the fork chain note against packages/ge-core/tests/test_harbor_pin_artifacts.py (eleven cases) and ran the file on 6eec8148 (11 passed) and on 27daba73 (11 failed). Read the four rules the bullet names against ArtifactConfig's manifest validators (_is_manifest_path), _producing_service, sidecar_only_paths and contained_host_path in the 6eec8148 source. The statement that Windows paths, regrade reporting and the upload refusal warning stay with the fork's tests rests on the fork's tests/unit file names, which were not re-run here. The rest of the note was not re-read."
+  details: "The pin-tests bullet names the four trust rules the eleven cases hold and what stays with the fork's own tests."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/harbor-pin-trust-rule-tests"
+  at: "2026-11-12T15:35:32Z"
+  kind: reread
+  status: pass
+  method: "Re-read the pin-tests bullet after the review fixes: the case count is gone, and the fork test files it names (tests/unit/test_verifier.py, test_regrade_artifact_symlinks.py, test_trial_artifact_symlinks.py) were opened in the 6eec8148 source and hold the Windows reward cleanup, the regrade refusal and the verifier-upload link cases the bullet attributes to them; they were not run here. Ran test_harbor_pin_artifacts.py on 6eec8148 (11 passed) and, with the provenance check neutralised in a throwaway patch, the bare-row case failed. The rest of the note was not re-read."
+  details: "The pin-tests bullet drops its case count and names the fork test files that keep the behaviours GE does not pin."
