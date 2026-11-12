@@ -17,8 +17,8 @@ import tempfile
 import time
 import tomllib
 from collections import Counter
-from collections.abc import Iterable
-from contextlib import suppress
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
@@ -86,20 +86,38 @@ TEST_TREES = frozenset({"cli", "packages", "services"})
 IMPORT = "import:"
 
 
-#: The repository whose plugin manifests name the folders their code imports from.
+#: The checkout this script sits in; `mapping` names the tree `pick` maps instead, since
+#: the hook runs the root checkout's script on each worktree.
 REPO = Path(__file__).resolve().parents[1]
+_MAPPED = [REPO]
+
+
+@contextmanager
+def mapping(tree: Path) -> Iterator[None]:
+    """Read plugin manifests from *tree* while it is mapped."""
+    _MAPPED.append(tree)
+    try:
+        yield
+    finally:
+        _MAPPED.pop()
+
+
+def include_roots() -> tuple[str, ...]:
+    """Each folder a plugin manifest's `[skill] include` puts on `sys.path`, in the
+    tree being mapped."""
+    return _include_roots(_MAPPED[-1].resolve())
 
 
 @cache
-def include_roots() -> tuple[str, ...]:
-    """Each folder a plugin manifest's `[skill] include` puts on `sys.path`."""
+def _include_roots(tree: Path) -> tuple[str, ...]:
+    """`include_roots` for *tree*, read once per tree."""
     roots: list[str] = []
-    for manifest in sorted((REPO / "packages" / "plugins").glob("*/plugin.toml")):
+    for manifest in sorted((tree / "packages" / "plugins").glob("*/plugin.toml")):
         with suppress(OSError, tomllib.TOMLDecodeError):
             include = (
                 tomllib.loads(manifest.read_text()).get("skill", {}).get("include", [])
             )
-            folder = manifest.parent.relative_to(REPO).as_posix()
+            folder = manifest.parent.relative_to(tree).as_posix()
             roots += [f"{folder}/{entry.strip('/')}/" for entry in include]
     return tuple(roots)
 
@@ -1073,6 +1091,17 @@ def pick(
 ) -> Picked:
     """Remap *tree* and choose the tests for *paths*. With no *base* to compare, and
     for a file *moved* here (its importers changed with it), the whole file counts."""
+    with mapping(tree):
+        return _pick(tree, base, paths, moved)
+
+
+def _pick(
+    tree: Path,
+    base: str | None,
+    paths: Iterable[str],
+    moved: Iterable[str] = (),
+) -> Picked:
+    """`pick`, with *tree*'s plugin manifests in force."""
     started = time.perf_counter()
     named = [path for path in paths if is_source(path)]
     if not named:

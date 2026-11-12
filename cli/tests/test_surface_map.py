@@ -751,3 +751,16 @@ def test_the_picture_names_what_changed_chosen_and_left_out(repo: Path) -> None:
     assert f"import           {TEST}" in text
     assert "1 test files chosen in services/api/tests (1)" in text
     assert "1 tests only pass through this code: left out" in text
+
+
+def test_include_roots_come_from_the_tree_being_mapped(tmp_path) -> None:
+    """The hook runs the root checkout's script on a worktree, so a manifest include the
+    worktree adds names its modules while that tree is mapped (PR 1773 review)."""
+    plugin = tmp_path / "packages" / "plugins" / "new-plugin"
+    plugin.mkdir(parents=True)
+    (plugin / "plugin.toml").write_text('[skill]\ninclude = ["src/agent"]\n')
+    path = "packages/plugins/new-plugin/src/agent/new_agent/run.py"
+    assert "new_agent.run" not in sm.dotted_names(path)
+    with sm.mapping(tmp_path):
+        assert "new_agent.run" in sm.dotted_names(path)
+    assert "new_agent.run" not in sm.dotted_names(path)

@@ -173,3 +173,10 @@
   status: pass
   method: "Re-read the after-step bullet against step/closing.after, ending.end and intake/record.PullStates.head after the Codex security finding; did not re-read the rest of the note."
   details: "after checks a reported pull request's head branch is this run's before recording it."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/alert-triage-executor-session"
+  at: "2026-11-12T00:46:51Z"
+  kind: reread
+  status: pass
+  method: "Re-read the include-roots paragraph against surface_map.include_roots, mapping and pick, and .githooks/pre-push's tooling path; did not re-read the rest of the runbook."
+  details: "Include roots are read from the tree being mapped."

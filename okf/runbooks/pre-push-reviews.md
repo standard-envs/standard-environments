@@ -214,7 +214,9 @@ non-src `scripts` initializers keep the canonical package name.
 A module under a folder a plugin manifest's `[skill] include` names (alert-triage's
 `src/graph`, run-analysis's `src/scripts`) is also named from that folder, as the plugin's
 tests and runner import it (`alert_triage.execute.pr_body`); before 2026-11-11 no import of
-alert-triage's graph package linked to a test (`surface_map.include_roots`).
+alert-triage's graph package linked to a test (`surface_map.include_roots`). The manifests are read
+from the tree `pick` maps (`surface_map.mapping`), not the script's own checkout, because every
+worktree runs the root checkout's hook scripts.
 Literal child Python filenames select same-named scripts without resolving a dynamic
 working directory. Literal pytest plugin declarations and `-p` arguments select script
 and package module readers, including tests launching a declaring helper, even when
