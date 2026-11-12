@@ -32,7 +32,10 @@ trusted developers; a deployment name does not make that access per-user.
 ## 2. Install the tools and dependencies
 
 Install uv, Node and pnpm at the versions in `.python-version`, `.nvmrc` and
-`web/package.json`, plus mise and gcloud. Install Docker if you will run local
+`web/package.json`, plus mise and gcloud. In `web/` and `motion/`, pnpm switches
+itself to the `packageManager` release and runs `.nvmrc`'s Node through
+`use-node-version` in their `.npmrc`, downloading both on first use, so there the
+system pnpm and Node only have to start it. Install Docker if you will run local
 trials or build images. Local PostgreSQL and `psql` are for disposable test
 databases. Terraform and PostgreSQL 18 dump/restore clients are needed only for
 checks or operator work that uses them.
