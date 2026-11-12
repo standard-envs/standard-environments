@@ -23,7 +23,6 @@ from ge_api.db.tables import (
     HarborCheckRun,
     JobCredential,
     JobSubmission,
-    Submission,
     UserPluginPick,
     ValidityGateRun,
 )
@@ -50,6 +49,7 @@ from ge_api.services.job_env import JobEnvRefused, build_job_env
 from ge_api.services.jobs import (
     JobSubmissionRefused,
     _litellm_byok_intent,
+    gateway_option_models,
     launch_option_kwargs,
 )
 from ge_api.services.plugin_runs import (
@@ -62,10 +62,6 @@ from ge_api.services.plugin_runs import (
 from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.bundle import task_reference
 from ge_core.harbor.harness_registry import HarnessRegistryView
-from ge_core.harbor.launch_options import (
-    LaunchOptionRefused,
-    user_facing_launch_options,
-)
 from ge_core.harbor.pin import HARBOR_PINNED_VERSION
 from ge_core.harbor_checks import (
     CHECKS_CONFIG_KEY,
@@ -78,13 +74,11 @@ from ge_core.harbor_checks import (
 )
 from ge_core.models.credential import CredentialRole
 from ge_core.models.job_env import with_default_judge_effort
-from ge_core.models.review import SEALED_STATES
 from ge_core.models.task import GateRung
 from ge_core.pinned_clis import plugin_harnesses_for
 from ge_core.ports.gateway_route import GatewayRouteLifecycle
 from ge_core.ports.identity import Principal
 from ge_core.ports.meter import CostMeter, enforce_ceiling
-from ge_core.ports.model_gateway import CatalogFreshness, FreshnessRequirement
 from ge_core.ports.runner import RunStatus
 from ge_core.scrubber import scrub as shape_scrub
 from ge_core.task_tree import ManifestPath
@@ -183,36 +177,18 @@ async def _checker_kwargs(
     gateway_model: str | None,
 ) -> dict[str, Any]:
     """The pick's options as Harbor agent kwargs, admitted as a run's are: on a gateway
-    route, only where its provider takes options, against the routed model's tiers."""
+    route against the routed model's catalog rows (`gateway_option_models`)."""
     if not pick.agent_options:
         return {}
     if gateway_model is None:
         return launch_option_kwargs(None, agent=agent, agent_options=pick.agent_options)
     provider, _, _ = gateway_model.partition("/")
-    try:
-        offered = user_facing_launch_options(agent)
-    except (LaunchOptionRefused, ImportError, ValueError) as exc:
-        raise JobSubmissionRefused(
-            f"launch options are unavailable for {agent}"
-        ) from exc
-    if catalogs is None or not any(provider in o.gateway_providers for o in offered):
-        raise JobSubmissionRefused("this gateway route does not accept launch options")
-    catalog = await catalogs.catalog(
-        provider, freshness=FreshnessRequirement.ADMISSION_FRESH
-    )
-    if catalog.freshness is not CatalogFreshness.FRESH:
-        raise JobSubmissionRefused(
-            "Gateway capabilities are unavailable; refresh the model catalog"
-        )
+    served = await gateway_option_models(catalogs, agent, gateway_model)
     return launch_option_kwargs(
         None,
         agent=agent,
         agent_options=pick.agent_options,
-        catalog_models=[
-            row
-            for row in catalog.models
-            if row.harbor_model_name == gateway_model and row.available
-        ],
+        catalog_models=list(served),
         gateway_provider=provider,
     )
 
@@ -417,7 +393,7 @@ async def locked_draft_subject(
     expected_revision_id: UUID,
 ) -> _GateSubject:
     """The locked revision the presser saw; refused if it moved or was submitted."""
-    from ge_api.services.authoring import AuthoringConflict, get_draft
+    from ge_api.services.authoring import AuthoringConflict, get_draft, revision_sealed
 
     draft = await get_draft(session, principal, draft_id, for_update=True)
     if draft.current_revision_id != expected_revision_id:
@@ -428,12 +404,7 @@ async def locked_draft_subject(
     revision = await session.get(DraftRevision, expected_revision_id)
     if revision is None or revision.draft_id != draft.draft_id:
         raise HarborChecksRefused(f"draft {draft_id} has no valid current revision")
-    if await session.scalar(
-        sa.select(Submission.submission_id).where(
-            Submission.draft_revision_id == revision.revision_id,
-            Submission.state.in_(SEALED_STATES),
-        )
-    ):
+    if await revision_sealed(session, revision.revision_id):
         raise HarborChecksRefused(
             "a submitted draft revision is sealed from Harbor checks"
         )

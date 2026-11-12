@@ -180,7 +180,8 @@ const HARBOR_CHECKS = {
 
 /** The tile that opens the Harbor checks pick, marked by whether the viewer saved one. */
 function HarborChecksTile({ onOpen }: { onOpen: () => void }) {
-  const saved = useQuery({ queryKey: HARBOR_CHECKS_PICK_KEY, queryFn: ({ signal }) => fetchHarborChecksPick(signal) });
+  const { identity } = useIdentity();
+  const saved = useQuery({ queryKey: harborChecksPickKey(identity.userId), queryFn: ({ signal }) => fetchHarborChecksPick(signal) });
   const setUp = saved.data ? isSet(saved.data) : false;
   return (
     <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
@@ -204,17 +205,21 @@ function HarborChecksTile({ onOpen }: { onOpen: () => void }) {
   );
 }
 
-const HARBOR_CHECKS_PICK_KEY = ["settings", "harbor-checks"] as const;
+/** The viewer's own Harbor checks pick, kept per person like the plugin picks. */
+function harborChecksPickKey(userId: string) {
+  return ["settings", "harbor-checks", userId] as const;
+}
 
 /** Every user's own pick for Harbor checks' analyze and check steps: with none, the
  *  button refuses, so nothing runs on a platform default or someone else's key. */
 function HarborChecksPickForm() {
   const queryClient = useQueryClient();
-  const saved = useQuery({ queryKey: HARBOR_CHECKS_PICK_KEY, queryFn: ({ signal }) => fetchHarborChecksPick(signal) });
+  const { identity } = useIdentity();
+  const saved = useQuery({ queryKey: harborChecksPickKey(identity.userId), queryFn: ({ signal }) => fetchHarborChecksPick(signal) });
   const [report, setReport] = useState<RoleReport | null>(null);
   const save = useMutation({
     mutationFn: () => saveHarborChecksPick(report?.pick ?? UNSET),
-    onSuccess: (next) => queryClient.setQueryData(HARBOR_CHECKS_PICK_KEY, next),
+    onSuccess: (next) => queryClient.setQueryData(harborChecksPickKey(identity.userId), next),
   });
   if (!saved.data) {
     return saved.isError ? <p role="alert" className="text-err">Could not read your Harbor checks pick.</p> : null;

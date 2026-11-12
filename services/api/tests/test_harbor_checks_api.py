@@ -16,6 +16,7 @@ from ge_api.db.tables import (
     JobCredential,
     JobGatewayRoute,
     JobSubmission,
+    Submission,
     Task,
     UserCredential,
     UserPluginPick,
@@ -27,6 +28,7 @@ from ge_api.services.live_changes import readable_subjects
 from ge_api.testing import allow_only_lanes, as_user, write_bundle
 from ge_core.harbor_checks import CHECKS_CONFIG_KEY
 from ge_core.models.credential import CredentialKind, CredentialProvider
+from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
@@ -212,9 +214,8 @@ async def test_the_saved_pick_names_the_checkers_cli_model_and_key(
 async def test_an_other_providers_key_runs_the_checker_through_the_gateway(
     client, api_app, session, users, bundle_storage, tmp_path
 ) -> None:
-    """Any key the gateway can call works, OpenRouter's included: it freezes the job's
-    own BYO route, so the tail holds a virtual key; the runner takes the checker as the
-    gateway entry. Before, only a Claude credential could run the checker."""
+    """Another provider's key freezes the job's own BYO route, so the checker holds a
+    virtual key and is the gateway entry. Before, only a Claude sign-in could run it."""
     from test_jobs_api import _with_deepseek_byok
 
     from ge_core.adapters.local_runner import LocalHarborRunner
@@ -568,6 +569,32 @@ def _count_draft_reads(monkeypatch, authoring) -> list[UUID]:
 
     monkeypatch.setattr(authoring, "_draft_row", counting)
     return calls
+
+
+async def test_a_submitted_revision_offers_no_press(client, session, users) -> None:
+    """A sealed revision reads `can_run: false`, as its press is refused. Before, the
+    card offered a live button whose every press answered 409."""
+    draft = await _create_draft(client, users, name="harbor-checks-submitted")
+    await _claude(session, users["contributor"])
+    path = f"/drafts/{draft['draft_id']}/harbor-checks"
+    revision = draft["current"]["revision_id"]
+    session.add(
+        Submission(
+            draft_revision_id=UUID(revision),
+            contributor_id=users["contributor"],
+            state=ReviewState.SUBMITTED,
+        )
+    )
+    await session.commit()
+    headers = as_user(users["contributor"])
+
+    card = await client.get(path, headers=headers)
+    pressed = await client.post(
+        path, headers=headers, json={"expected_revision_id": revision}
+    )
+
+    assert card.json()["can_run"] is False
+    assert pressed.status_code == 409, pressed.text
 
 
 async def test_a_drafts_card_is_read_for_the_revision_asked_about(

@@ -487,14 +487,20 @@ async def _locked_revision(
     return draft, current
 
 
-async def _require_editable_revision(session: AsyncSession, revision_id: UUID) -> None:
-    locked = await session.scalar(
-        sa.select(Submission.submission_id).where(
-            Submission.draft_revision_id == revision_id,
-            Submission.state.in_(SEALED_STATES),
+async def revision_sealed(session: AsyncSession, revision_id: UUID) -> bool:
+    """Whether a submission in review, or past it, seals *revision_id* from change."""
+    return (
+        await session.scalar(
+            sa.select(Submission.submission_id).where(
+                Submission.draft_revision_id == revision_id,
+                Submission.state.in_(SEALED_STATES),
+            )
         )
-    )
-    if locked is not None:
+    ) is not None
+
+
+async def _require_editable_revision(session: AsyncSession, revision_id: UUID) -> None:
+    if await revision_sealed(session, revision_id):
         raise AuthoringConflict("submitted draft revisions are sealed from editing")
 
 

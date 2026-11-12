@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
@@ -669,6 +669,28 @@ it("reads a Harbor checks pick with no model as needing setup", async () => {
 
   const tile = await screen.findByRole("button", { name: /Harbor checks/ });
   expect(await within(tile).findByText("Needs setup")).toBeInTheDocument();
+});
+
+it("reads the Harbor checks pick again when the signed-in person changes", async () => {
+  identityStore.setIdentity(identityStore.PRESETS.contributor);
+  vi.spyOn(pluginsApi, "fetchOwnPluginPicks").mockResolvedValue([]);
+  vi.spyOn(pluginsApi, "fetchPluginSettings").mockResolvedValue([]);
+  const picked = { ...NO_CHECKER, agent: "antigravity-cli", model: AGY_MODEL.harborModelName, credentialId: CREDENTIAL_ID };
+  vi.spyOn(pluginsApi, "fetchHarborChecksPick").mockImplementation(async () =>
+    identityStore.getSnapshot().role === "admin" ? picked : NO_CHECKER,
+  );
+  nav.go("/settings?section=plugins");
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <Plugins />
+    </QueryClientProvider>,
+  );
+
+  const tile = await screen.findByRole("button", { name: /Harbor checks/ });
+  expect(await within(tile).findByText("Needs setup")).toBeInTheDocument();
+  act(() => identityStore.setIdentity(identityStore.PRESETS.admin));
+
+  expect(await within(screen.getByRole("button", { name: /Harbor checks/ })).findByText("Set up")).toBeInTheDocument();
 });
 
 it("shows a non-admin's tile without who may launch it", async () => {

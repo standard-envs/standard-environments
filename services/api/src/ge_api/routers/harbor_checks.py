@@ -26,7 +26,11 @@ from ge_api.schemas import (
     HarborChecksRunRead,
     PluginPickWrite,
 )
-from ge_api.services.authoring import get_draft, seed_draft_gate_projection
+from ge_api.services.authoring import (
+    get_draft,
+    revision_sealed,
+    seed_draft_gate_projection,
+)
 from ge_api.services.credentials import (
     CredentialForbidden,
     CredentialNotFound,
@@ -272,11 +276,13 @@ async def get_draft_harbor_checks(
         if wanted is not None
         else None
     )
+    # Only the current revision runs, and not once a submission has sealed it.
+    may_run = wanted is not None and wanted == draft.current_revision_id
     return await _read(
         session,
         principal,
         card,
-        may_run=wanted == draft.current_revision_id,
+        may_run=may_run and not await revision_sealed(session, wanted),
         settings=settings,
     )
 
@@ -307,9 +313,12 @@ async def run_draft_harbor_checks(
     await seed_draft_gate_projection(
         session, storage, principal, draft_id, body.expected_revision_id
     )
-    subject = await locked_draft_subject(
-        session, principal, draft_id, body.expected_revision_id
-    )
+    try:
+        subject = await locked_draft_subject(
+            session, principal, draft_id, body.expected_revision_id
+        )
+    except HarborChecksRefused as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     await _enqueue(
         session, services, settings, principal, subject, body, registry, catalogs
     )

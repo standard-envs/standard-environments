@@ -2976,6 +2976,50 @@ async def _listed_for_admission(
     raise JobSubmissionRefused(f"{what} are unavailable ({reason})")
 
 
+async def gateway_option_models(
+    catalogs: ModelCatalogService | None,
+    agent: str,
+    gateway_model: str,
+    *,
+    model_effort: str | None = None,
+) -> tuple[CatalogModel, ...]:
+    """The routed model's fresh catalog rows a gateway route admits launch options
+    against; refused unless *agent* takes options on that route's provider."""
+    gateway_provider, _, _ = gateway_model.partition("/")
+    try:
+        gateway_options = user_facing_launch_options(agent)
+    except LaunchOptionRefused as exc:
+        raise JobSubmissionRefused(str(exc)) from exc
+    except (ImportError, ValueError) as exc:
+        raise JobSubmissionRefused(
+            f"launch options are unavailable for {agent}"
+        ) from exc
+    if (
+        not any(
+            gateway_provider in option.gateway_providers for option in gateway_options
+        )
+        or catalogs is None
+        or model_effort is not None
+    ):
+        raise JobSubmissionRefused("this gateway route does not accept launch options")
+    gateway_catalog = await catalogs.catalog(
+        gateway_provider,
+        freshness=FreshnessRequirement.ADMISSION_FRESH,
+    )
+    if gateway_catalog.freshness is not CatalogFreshness.FRESH:
+        raise JobSubmissionRefused(
+            "Gateway capabilities are unavailable; refresh the model catalog"
+        )
+    served = tuple(
+        model
+        for model in gateway_catalog.models
+        if model.harbor_model_name == gateway_model and model.available
+    )
+    if not served:
+        raise JobSubmissionRefused("the selected gateway model is no longer offered")
+    return served
+
+
 def launch_option_kwargs(
     row: ModelProvider | None,
     *,
@@ -3039,6 +3083,13 @@ def _effort_option(
 ) -> LaunchOption | None:
     """The launch option naming `agent`'s level on this route; None when its CLI
     cannot be told one there, which leaves nothing to choose."""
+    # Only a class the roster loaded is asked: a failed Harbor factory is then
+    # retried at the roster's bounded rate, not on every submission.
+    loaded = next(
+        (row for row in native_agent_definitions() if row.name == agent), None
+    )
+    if loaded is None or loaded.error is not None or loaded.discovery_fallback:
+        return None
     try:
         options = user_facing_launch_options(agent)
     except (ImportError, ValueError):
@@ -3992,42 +4043,9 @@ async def submit_task_job(
         gateway_provider = None
         if gateway_model is not None:
             gateway_provider, _, _ = gateway_model.partition("/")
-            try:
-                gateway_options = user_facing_launch_options(effective_agents[0])
-            except LaunchOptionRefused as exc:
-                raise JobSubmissionRefused(str(exc)) from exc
-            except (ImportError, ValueError) as exc:
-                raise JobSubmissionRefused(
-                    f"launch options are unavailable for {effective_agents[0]}"
-                ) from exc
-            if (
-                not any(
-                    gateway_provider in option.gateway_providers
-                    for option in gateway_options
-                )
-                or catalogs is None
-                or model_effort is not None
-            ):
-                raise JobSubmissionRefused(
-                    "this gateway route does not accept launch options"
-                )
-            gateway_catalog = await catalogs.catalog(
-                gateway_provider,
-                freshness=FreshnessRequirement.ADMISSION_FRESH,
+            served_models = await gateway_option_models(
+                catalogs, effective_agents[0], gateway_model, model_effort=model_effort
             )
-            if gateway_catalog.freshness is not CatalogFreshness.FRESH:
-                raise JobSubmissionRefused(
-                    "Gateway capabilities are unavailable; refresh the model catalog"
-                )
-            served_models = tuple(
-                model
-                for model in gateway_catalog.models
-                if model.harbor_model_name == gateway_model and model.available
-            )
-            if not served_models:
-                raise JobSubmissionRefused(
-                    "the selected gateway model is no longer offered"
-                )
         agent_kwargs = launch_option_kwargs(
             option_row,
             agent=effective_agents[0],
