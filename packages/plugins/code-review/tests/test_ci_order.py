@@ -92,6 +92,8 @@ def test_the_order_is_asked_for_with_the_se_key_and_names_the_pull_request() -> 
     assert request.full_url == "https://api.example/settings/plugins/code-review/order"
     assert request.get_method() == "POST"
     assert request.get_header("Authorization") == f"Bearer {KEY}"
+    # urllib's default User-Agent is refused at the platform's edge, so the client names its own.
+    assert request.get_header("User-agent") == "code-review-order/1"
     assert json.loads(request.data) == {"pull_request": "7"}
 
 

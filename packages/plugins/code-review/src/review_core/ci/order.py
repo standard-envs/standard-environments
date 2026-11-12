@@ -41,7 +41,12 @@ def ask(
     request = urllib.request.Request(
         f"{api_url.rstrip('/')}/settings/plugins/{plugin}/order",
         data=json.dumps(said).encode(),
-        headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+        # The platform's edge answers 403 to urllib's own User-Agent (probed 2026-11-12).
+        headers={
+            "Authorization": f"Bearer {key}",
+            "Content-Type": "application/json",
+            "User-Agent": "code-review-order/1",
+        },
         method="POST",
     )
     try:
