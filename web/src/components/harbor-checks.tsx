@@ -125,13 +125,13 @@ function LineMark({ passed }: { passed: boolean | null }) {
   return passed ? <Chip tone="ok">pass</Chip> : <Chip tone="err">fail</Chip>;
 }
 
-/** What one line read: the trial, each analyzed trial, each criterion, or each lint finding. */
 /** An analyzed trial by the line of the agent it ran ("No-op trial"), else its folder name. */
 function trialLabel(row: Record<string, unknown>, lines: readonly HarborChecksLine[]): string {
   const ran = lines.find((line) => line.step === row.agent);
   return ran ? `${ran.label} trial` : String(row.trial_name ?? "trial");
 }
 
+/** What one line read: the trial, each analyzed trial, each criterion, or each lint finding. */
 function LineDetails({ line, run }: { line: HarborChecksLine; run: Run }) {
   const step = stepReport(run.report, line.step);
   if (line.step === "nop" || line.step === "oracle") {
@@ -217,7 +217,7 @@ function stepReport(report: Record<string, unknown> | null, step: string): Recor
   return step in steps ? record(steps[step]) : null;
 }
 
-/** A checks map as rows; an entry without an outcome reads as a fail, as the card scores it. */
+/** A checks map as rows; Harbor requires every outcome, so the fallback only guards a bad payload. */
 function criteria(checks: unknown): Criterion[] {
   return Object.entries(record(checks)).map(([name, value]) => {
     const check = record(value);

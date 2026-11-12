@@ -186,7 +186,10 @@ def _rung_line(rung: GateRung, score: RungScore | None) -> tuple[bool | None, st
 
 
 def _outcomes(checks: Mapping[str, Any]) -> list[str]:
-    """Each criterion's outcome; an unreadable entry counts as a fail."""
+    """Each criterion's outcome; an entry that is not an object counts as a fail."""
+    # Every entry has an `outcome` in a mapping (review finding): Harbor validates check
+    # and analyze results against `QualityCheckModel`, where it is required, before
+    # this tail dumps them, and `AnalyzeReportResult.checks` is a dict of those.
     return [
         str(check.get("outcome")) if isinstance(check, dict) else "fail"
         for check in checks.values()

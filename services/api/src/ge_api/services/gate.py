@@ -864,6 +864,10 @@ async def record_gate_result(
             values["quality_check_passed"] = False
         if subject.draft_revision_id is not None:
             values["quality_check_job_id"] = None
+    elif run.rung is None and await session.get(HarborCheckRun, job_id) is not None:
+        # A Harbor-checks run re-judges the check: the last verdict must not seal this
+        # run, and `record_harbor_checks` writes the new one in this transaction.
+        values["quality_check_passed"] = False
 
     gate_error, gate_error_detail = _rung_failure(rungs, ran, run_status, run_error)
     earned_oracle = _should_climb(run.rung, rungs, gate_error)

@@ -141,6 +141,10 @@ $$;
 
 def downgrade() -> None:
     """Restore the one-rung-per-job seal and drop the table with its triggers."""
+    # A run seals both rungs under one job id, which the old seal cannot hold, and
+    # dropping the table would delete every card: refuse before changing anything.
+    if op.get_bind().scalar(sa.text("SELECT EXISTS (SELECT 1 FROM harbor_check_runs)")):
+        raise RuntimeError("cannot downgrade after a Harbor checks run exists")
     op.drop_constraint(
         op.f("ck_draft_revision_gate_results_quality_pass_requires_job"),
         "draft_revision_gate_results",

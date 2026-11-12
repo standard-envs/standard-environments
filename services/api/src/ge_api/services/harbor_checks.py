@@ -21,7 +21,6 @@ from ge_api.db.tables import (
     JobCredential,
     JobSubmission,
     Submission,
-    ValidityGateResult,
     ValidityGateRun,
 )
 from ge_api.services.credentials import (
@@ -160,19 +159,6 @@ async def enqueue_harbor_checks(
 
     await enforce_ceiling(meter, user_id=submitted_by, estimated_usd=estimated_usd)
 
-    # This run re-judges the check, so an earlier pass must not seal it meanwhile.
-    projection: Any = (
-        ValidityGateResult if subject.task_id is not None else DraftRevisionGateResult
-    )
-    key = (
-        ValidityGateResult.task_id == subject.task_id
-        if subject.task_id is not None
-        else DraftRevisionGateResult.revision_id == subject.draft_revision_id
-    )
-    await session.execute(
-        sa.update(projection).where(key).values(quality_check_passed=False)
-    )
-
     job = JobSubmission(
         credentials=[
             JobCredential(role=role, credential_id=bound)
@@ -287,6 +273,9 @@ async def harbor_checks_card(
     if latest is None:
         return None
     run, gate_run, job = latest
+    # No early-finish window (review finding): the worker commits `recorded_at` before
+    # `store.ack` moves the job's status, so status alone ends only runs that record
+    # nothing (a cancel, a launch failure), and a press after those is wanted.
     terminal = run.recorded_at is not None or job.status not in _ACTIVE
     nop_trial: UUID | None = None
     oracle_trial: UUID | None = None
@@ -319,6 +308,8 @@ async def harbor_checks_card(
 
 def _read_report(output_dir: str | ManifestPath) -> dict[str, Any] | None:
     """The tail's report beside the job's `result.json`; None when it wrote none."""
+    # Decoding cannot fail (review finding): only the tail writes this file, as ASCII
+    # JSON (`json.dumps` escapes the rest) staged and renamed into place, never partial.
     root = output_dir if isinstance(output_dir, ManifestPath) else Path(output_dir)
     path = root / REPORT_FILE
     if not path.is_file():

@@ -228,9 +228,10 @@ def test_a_failing_step_never_stops_the_steps_after_it(
     assert steps["lint"]["status"] == "ran"
 
 
-def test_supervisor_hides_the_checks_key_from_harbor_then_runs_the_tail(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def _run_supervisor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tail: Any
+) -> tuple[int, Path]:
+    """Run the supervisor on a fake Harbor; *tail* stands in for the tail's Popen."""
     from ge_core.harbor_process import main
 
     monkeypatch.chdir(tmp_path)
@@ -252,32 +253,23 @@ def test_supervisor_hides_the_checks_key_from_harbor_then_runs_the_tail(
     channel.write_text(
         json.dumps({"env": {"CLAUDE_CODE_OAUTH_TOKEN": "tok"}, "unset": []})
     )
-    observed = tmp_path / "observed.json"
     harbor = tmp_path / "harbor"
     harbor.write_text(
         f"""#!{sys.executable}
 import json, pathlib, sys, yaml
 args = sys.argv[1:]
 config = yaml.safe_load(pathlib.Path(args[args.index("-c") + 1]).read_text())
-pathlib.Path({str(observed)!r}).write_text(json.dumps(config))
+pathlib.Path({str(tmp_path / "observed.json")!r}).write_text(json.dumps(config))
 pathlib.Path("jobs/j1").mkdir(parents=True)
 """
     )
     harbor.chmod(0o755)
-    tail_calls: list[tuple[list[str], str]] = []
     real_popen = subprocess.Popen
 
     def popen(command: list[str], **kwargs: Any) -> subprocess.Popen[bytes]:
         if "ge_core.harbor_checks" not in command:
             return real_popen(command, **kwargs)
-        stdin_file = tmp_path / "tail-stdin"
-        recorder = (
-            "import sys, pathlib; "
-            f"pathlib.Path({str(stdin_file)!r}).write_text(sys.stdin.read())"
-        )
-        process = real_popen([sys.executable, "-c", recorder], **kwargs)
-        tail_calls.append((command, str(stdin_file)))
-        return process
+        return tail(command, real_popen, **kwargs)
 
     monkeypatch.setattr("ge_core.harbor_process.subprocess.Popen", popen)
     monkeypatch.setattr(
@@ -300,10 +292,27 @@ pathlib.Path("jobs/j1").mkdir(parents=True)
             str(tmp_path / "exit_code"),
         ],
     )
+    return main(), task
 
-    assert main() == 0
 
-    assert CHECKS_CONFIG_KEY not in json.loads(observed.read_text())
+def test_supervisor_hides_the_checks_key_from_harbor_then_runs_the_tail(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tail_calls: list[tuple[list[str], str]] = []
+
+    def tail(command: list[str], real_popen: Any, **kwargs: Any) -> Any:
+        stdin_file = tmp_path / "tail-stdin"
+        recorder = (
+            "import sys, pathlib; "
+            f"pathlib.Path({str(stdin_file)!r}).write_text(sys.stdin.read())"
+        )
+        tail_calls.append((command, str(stdin_file)))
+        return real_popen([sys.executable, "-c", recorder], **kwargs)
+
+    code, task = _run_supervisor(tmp_path, monkeypatch, tail)
+
+    assert code == 0
+    assert CHECKS_CONFIG_KEY not in json.loads((tmp_path / "observed.json").read_text())
     assert (tmp_path / "exit_code").read_text() == "0"
     [(command, stdin_file)] = tail_calls
     trials = (tmp_path / "jobs" / "j1").resolve()
@@ -314,6 +323,39 @@ pathlib.Path("jobs/j1").mkdir(parents=True)
     assert "tok" not in " ".join(command)
     sent = json.loads(Path(stdin_file).read_text())
     assert sent["CLAUDE_CODE_OAUTH_TOKEN"] == "tok"
+
+
+def _tail_that_cannot_fork(command: list[str], real_popen: Any, **kwargs: Any) -> Any:
+    """Popen itself fails, as when the machine cannot fork."""
+    raise OSError("fork failed: Cannot allocate memory")
+
+
+def _tail_gone_before_its_env(
+    command: list[str], real_popen: Any, **kwargs: Any
+) -> Any:
+    """A tail that exits before reading stdin, so writing its env breaks the pipe."""
+    process = real_popen([sys.executable, "-c", "pass"], **kwargs)
+    process.wait()
+    return process
+
+
+@pytest.mark.parametrize(
+    ("tail", "logged"),
+    [
+        (_tail_that_cannot_fork, "Harbor checks tail did not start: OSError"),
+        (_tail_gone_before_its_env, None),
+    ],
+)
+def test_a_tail_that_fails_to_start_still_leaves_harbor_its_exit_code(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tail: Any, logged: str | None
+) -> None:
+    """Without the exit code the worker never finishes a run Harbor completed."""
+    code, _ = _run_supervisor(tmp_path, monkeypatch, tail)
+
+    assert code == 0
+    assert (tmp_path / "exit_code").read_text() == "0"
+    if logged is not None:
+        assert logged in (tmp_path / "harbor.log").read_text()
 
 
 def test_tail_cli_writes_the_report_and_reads_env_only_from_stdin(

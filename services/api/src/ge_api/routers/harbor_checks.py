@@ -78,6 +78,9 @@ def _read(
             lines=[
                 HarborChecksLineRead(**line) for line in line_item_dicts(card.lines)
             ],
+            # Every reader gets the whole report, oracle trial too (review finding):
+            # they can already page this version's tree, `solution/` included, and
+            # fetch its bundle, so the oracle's analysis shows nothing new to them.
             report=card.report,
             nop_trial_id=card.nop_trial_id,
             oracle_trial_id=card.oracle_trial_id,

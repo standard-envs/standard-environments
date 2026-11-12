@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import UUID, uuid4
 
+import pytest
 import sqlalchemy as sa
 from test_draft_gate_api import _create_draft
 
@@ -210,13 +211,44 @@ async def test_a_draft_runs_against_the_revision_its_presser_saw(
     assert hidden.status_code == 404
 
 
-def _subjects_query() -> str:
-    """The migration's subject query for one written `harbor_check_runs` row."""
+def _migration():
+    """The Harbor checks migration module, loaded from its file."""
     spec = importlib.util.spec_from_file_location(MIGRATION.stem, MIGRATION)
     assert spec and spec.loader
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    return module._SUBJECTS
+    return module
+
+
+def _subjects_query() -> str:
+    """The migration's subject query for one written `harbor_check_runs` row."""
+    return _migration()._SUBJECTS
+
+
+async def test_the_downgrade_refuses_once_a_run_exists_before_changing_anything(
+    client, session, users, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """A recorded run sealed both rungs under one job id, which the old unique
+    constraint cannot hold; dropping the table would also delete every card."""
+    task = await _task(session, bundle_storage, tmp_path, users)
+    await _claude(session, users["contributor"])
+    await client.post(
+        f"/tasks/{task.task_id}/harbor-checks", headers=as_user(users["contributor"])
+    )
+    migration = _migration()
+    connection = await session.connection()
+
+    def downgrade(sync_connection) -> None:
+        """Run the real downgrade on this transaction, failing on any schema change."""
+        monkeypatch.setattr(migration.op, "get_bind", lambda: sync_connection)
+        for name in ("f", "drop_constraint", "drop_column", "drop_table", "execute"):
+            monkeypatch.setattr(
+                migration.op, name, lambda *_a, _n=name, **_k: pytest.fail(_n)
+            )
+        migration.downgrade()
+
+    with pytest.raises(RuntimeError, match="Harbor checks run"):
+        await connection.run_sync(downgrade)
 
 
 async def test_a_card_change_is_heard_by_whoever_may_read_the_task(

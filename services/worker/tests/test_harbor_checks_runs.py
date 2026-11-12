@@ -328,6 +328,50 @@ async def test_a_failed_check_line_fails_the_gate_check(
     assert gate.evidence_history_id is None
 
 
+async def test_a_cancelled_rerun_leaves_the_last_check_verdict_standing(
+    session, checked_task, bundle_storage, worker_settings, tmp_path
+) -> None:
+    """A rerun re-judges the check only when it answers; a cancel must not erase
+    the verdict the last run recorded for these same bytes."""
+    runner = ChecksRunner(
+        tmp_path / "out", checked_task.digest, report=_report(findings=2)
+    )
+    await _run(session, checked_task, runner, worker_settings, bundle_storage)
+    runner.status_value = RunStatus.CANCELLED
+
+    second = await _run(session, checked_task, runner, worker_settings, bundle_storage)
+
+    gate = await session.get(ValidityGateResult, checked_task.task_id)
+    await session.refresh(gate)
+    assert (await session.get(JobSubmission, second.job_id)).status is (
+        RunStatus.CANCELLED
+    )
+    assert gate.quality_check_passed is True
+    assert gate.outcome is GateOutcome.PASSING
+
+
+async def test_a_rerun_whose_check_fails_seals_nothing_on_the_last_runs_pass(
+    session, checked_task, bundle_storage, worker_settings, tmp_path
+) -> None:
+    """The last run's check pass must not seal the next run's nop and oracle."""
+    runner = ChecksRunner(
+        tmp_path / "out", checked_task.digest, report=_report(findings=2)
+    )
+    await _run(session, checked_task, runner, worker_settings, bundle_storage)
+    runner.report = _report(check="fail")
+
+    second = await _run(session, checked_task, runner, worker_settings, bundle_storage)
+
+    gate = await session.get(ValidityGateResult, checked_task.task_id)
+    await session.refresh(gate)
+    assert gate.quality_check_passed is False
+    assert gate.outcome is GateOutcome.CHECKS_FAILED
+    sealed = await session.scalar(
+        sa.select(GateHistoryRung.job_id).where(GateHistoryRung.job_id == second.job_id)
+    )
+    assert sealed is None
+
+
 async def test_a_run_whose_tail_wrote_nothing_reads_its_steps_as_not_run(
     session, checked_task, bundle_storage, worker_settings, tmp_path
 ) -> None:

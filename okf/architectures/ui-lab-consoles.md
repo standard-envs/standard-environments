@@ -423,7 +423,7 @@ The card (`GET .../harbor-checks`, one `harbor_check_runs` row per press) has fi
 - The task's author, an admin, or anyone on a benchmark-reference task may press; on a draft, whoever may write it. The presser's verified `claude-code` credential pays for analyze and check (409 without one), under the spend ceiling, estimated as the gate estimate plus two quality estimates. `GE_API_HARBOR_CHECKS_AGENT` and `GE_API_HARBOR_CHECKS_MODEL` name the agent and model (default `claude-code`, `claude-sonnet-4-6`).
 - The button greys out only when every line passed for that task version or draft revision. A failed line leaves it live, a new version or revision starts with no card, and a press while a run is going returns that run.
 - The lane is the runner's default when the deployment allows it, else the first allowed lane, so the hosted VM runs it on gcpbatch.
-- The run writes the gate's nop, oracle and check rows (`quality_check_passed` is line 4), and a passing gate seals both rungs from the one job into `gate_history`, which submission accepts. Analyze and lint do not gate submission.
+- The run writes the gate's nop, oracle and check rows when it ends (`quality_check_passed` is line 4), so a cancelled run leaves the last run's verdict standing, and a passing gate seals both rungs from the one job into `gate_history`, which submission accepts. Analyze and lint do not gate submission.
 
 The verifier panel shows the gate ladder read-only. It, the old task footer strip and the fork comparison no longer start gate runs; the operator CLI's gate sweeps (`ge_api.cli`) still run the nop → oracle ladder.
 

@@ -159,8 +159,11 @@ def _launch_checks_tail(
             umask=_harbor_umask(),
         )
     assert tail.stdin is not None
-    with tail.stdin:
-        tail.stdin.write(json.dumps(env).encode())
+    try:
+        with tail.stdin:
+            tail.stdin.write(json.dumps(env).encode())
+    except BrokenPipeError:
+        pass  # The tail exited before reading its env; the caller's wait() reaps it.
     return tail
 
 
@@ -463,8 +466,18 @@ def main() -> int:
         and received_signal is None
         and launch_failure_type is None
     ):
-        tail = _launch_checks_tail(config, checks, agent_env, args.log)
+        try:
+            tail = _launch_checks_tail(config, checks, agent_env, args.log)
+        except OSError as exc:
+            tail = None
+            with args.log.open("ab") as log:
+                log.write(
+                    f"Harbor checks tail did not start: {type(exc).__name__}\n".encode()
+                )
         if tail is not None:
+            # No deadline of its own, by design (review finding): Harbor's analyze and
+            # check tasks carry agent (1800 s) and verifier (120 s) timeouts, lint is
+            # static, and a cancel signals this process group, so the wait ends.
             tail.wait()
             if received_signal is not None:
                 # Cancelled during the tail: Harbor's exit no longer describes the job.
