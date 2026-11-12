@@ -764,3 +764,15 @@ def test_include_roots_come_from_the_tree_being_mapped(tmp_path) -> None:
     with sm.mapping(tmp_path):
         assert "new_agent.run" in sm.dotted_names(path)
     assert "new_agent.run" not in sm.dotted_names(path)
+
+
+def test_an_include_outside_src_still_names_its_modules(tmp_path) -> None:
+    """A manifest may include any plugin folder, so one with no `src` or `scripts`
+    segment still names its modules from that folder (PR 1773 review)."""
+    plugin = tmp_path / "packages" / "plugins" / "new-plugin"
+    plugin.mkdir(parents=True)
+    (plugin / "plugin.toml").write_text('[skill]\ninclude = ["agent"]\n')
+    with sm.mapping(tmp_path):
+        assert sm.dotted_names(
+            "packages/plugins/new-plugin/agent/new_agent/run.py"
+        ) == ["new_agent.run"]

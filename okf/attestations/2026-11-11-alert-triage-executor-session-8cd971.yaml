@@ -187,3 +187,24 @@
   status: pass
   method: "Re-read the include-roots paragraph against surface_map.mapping, pick and run_touched_tests._dotted_names after review round 4; did not re-read the rest of the runbook."
   details: "run_touched_tests' module maps also read includes from the pushed tree."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/alert-triage-executor-session"
+  at: "2026-11-12T01:51:00Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Batch plugin sizing paragraph against BatchPluginJobs.machine_type, sized_for and PluginManifest.resources_size_a_vm; did not re-read the rest of the runbook."
+  details: "[resources] picks the family's cheapest fitting type; the loader refuses it on cloud-run."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "claude/alert-triage-executor-session"
+  at: "2026-11-12T01:51:01Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Run step's lane sentence against batch_plugin_jobs, run_plugins and plugin_exec's role wait (timeout and cancel both stop the role); did not re-read the rest of the note."
+  details: "Sizing is cheapest-fit, cloud-run refuses [resources], and a cancel stops the role as a timeout does."
+- note: "okf/architectures/alert-triage.md"
+  by: "claude/alert-triage-executor-session"
+  at: "2026-11-12T01:51:15Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Publishing and rounds paragraph against codex_review_watch.sh's author filter and prompt.executor_prompt's shlex.quote; did not re-read the rest of the note."
+  details: "The round watcher reads only Codex's own comments; the title reaches the shell quoted."

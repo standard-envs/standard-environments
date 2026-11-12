@@ -52,7 +52,7 @@ if TYPE_CHECKING:
 @dataclass(frozen=True, slots=True)
 class BatchPluginShape:
     """What every plugin-run Batch job gets that a release does not set; its type and
-    disk are the trial lane's own, the floor a declared need sizes up from."""
+    disk are the trial lane's own, and a declared need is sized within its family."""
 
     project: str
     region: str

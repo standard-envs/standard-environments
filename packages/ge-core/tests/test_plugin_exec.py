@@ -2884,3 +2884,37 @@ async def test_stopping_a_docker_role_kills_its_container_not_only_the_client(
     await _stop(process, launch)
     assert process.returncode is not None
     assert f"kill {name}" in calls.read_text().splitlines()
+
+
+async def test_a_run_cancelled_while_its_agent_works_stops_the_agent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A cancel during the agent's wait stops it as a timeout does, so a Docker role's
+    container is killed too, as at the prepare and check launches (PR 1773 review)."""
+    from ge_core import plugin_exec
+
+    started, stopped = tmp_path / "started", []
+    real_stop = plugin_exec._stop
+
+    async def record(process, launch):  # noqa: ANN001, ANN202
+        """Note the stop, then stop as the code does."""
+        stopped.append(launch)
+        await real_stop(process, launch)
+
+    monkeypatch.setattr(plugin_exec, "_stop", record)
+    task = asyncio.create_task(
+        _run(
+            tmp_path,
+            CredentialKind.SIGNIN,
+            then=f"import pathlib, time; pathlib.Path({str(started)!r}).touch()\n"
+            "time.sleep(30)\n",
+        )
+    )
+    for _ in range(200):
+        if started.exists():
+            break
+        await asyncio.sleep(0.05)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert started.exists() and len(stopped) == 1

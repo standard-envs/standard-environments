@@ -6,6 +6,8 @@
 set -u
 repo=$1
 pr=$2
+# Only Codex's own comments count: anyone can post the marker and finished rows (PR 1773 review).
+codex='.author.login == "chatgpt-codex-connector"'
 while true; do
   head=$(gh pr view "$pr" -R "$repo" --json headRefOid,state --jq '"\(.headRefOid) \(.state)"' 2>/dev/null)
   sha=${head%% *}
@@ -14,12 +16,12 @@ while true; do
   if [[ -n "$state" && "$state" != "OPEN" ]]; then echo "CODEX_WATCH_STOP pr_state=$state"; exit 0; fi
   # Out of Codex quota after this head was committed: the reviews will not run.
   pushed=$(gh pr view "$pr" -R "$repo" --json commits --jq '.commits[-1].committedDate' 2>/dev/null)
-  quota=$(gh pr view "$pr" -R "$repo" --json comments --jq '[.comments[] | select(.body | contains("reached your Codex usage limits"))] | last | .createdAt // ""' 2>/dev/null)
+  quota=$(gh pr view "$pr" -R "$repo" --json comments --jq '[.comments[] | select('"$codex"' and (.body | contains("reached your Codex usage limits")))] | last | .createdAt // ""' 2>/dev/null)
   if [[ "$quota" == 20* && -n "$pushed" && "$quota" > "$pushed" ]]; then
     echo "CODEX_QUOTA head=$short at=$quota"
     exit 0
   fi
-  body=$(gh pr view "$pr" -R "$repo" --json comments --jq '[.comments[] | select(.body | contains("codex-pull-request-review-summary"))] | last | .body' 2>/dev/null)
+  body=$(gh pr view "$pr" -R "$repo" --json comments --jq '[.comments[] | select('"$codex"' and (.body | contains("codex-pull-request-review-summary")))] | last | .body' 2>/dev/null)
   rows=$(printf '%s\n' "$body" | grep -E '\*\*(Code|Security) Review\*\*')
   if [[ -n "$sha" && $(printf '%s\n' "$rows" | grep -c "\`$short\`") -eq 2 ]] && ! printf '%s\n' "$rows" | grep -q 'Running'; then
     echo "CODEX_DONE head=$short"

@@ -1659,6 +1659,9 @@ async def _run_role(
             # read on this path, and the container exits once the result is out.
             await _stop(process, launch)
             exit_code, timed_out = -1, True
+        except asyncio.CancelledError:
+            await _stop(process, launch)
+            raise
     listing = listing_row(route.cli)
     rotated = (
         rotated_signin(listing, home, signin)

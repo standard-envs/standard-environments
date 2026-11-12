@@ -139,8 +139,9 @@ def dotted_names(path: str) -> list[str]:
     elif script_package:
         dotted = parts[-2:]
     else:
-        return []
-    dotted = dotted[:-1] if dotted[-1] == "__init__" else dotted
+        # A plugin include may sit outside src/: such a path keeps its include names.
+        dotted = ()
+    dotted = dotted[:-1] if dotted and dotted[-1] == "__init__" else dotted
     included = [
         ".".join(name)
         for root in include_roots()

@@ -499,3 +499,12 @@ def test_a_plugin_that_omits_the_entry_file_from_its_report_is_refused(tmp_path)
 
     with pytest.raises(PluginManifestError, match="SUMMARY.md"):
         plugin("hidden-entry", tmp_path)
+
+
+def test_resources_on_the_cloud_run_lane_are_refused_at_load(tmp_path: Path) -> None:
+    """Only a Batch VM is sized from `[resources]`; on Cloud Run the table would be
+    silently ignored, so the loader names it (PR 1773 review)."""
+    _write_plugin(tmp_path, "sized", extra="[resources]\ncpus = 8\n")
+
+    with pytest.raises(PluginManifestError, match='(?s)sized.*lane = "gcpbatch"'):
+        load_plugins(tmp_path)

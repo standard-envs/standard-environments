@@ -10,7 +10,7 @@ target repository in your home folder. You are signed in to GitHub through `gh`;
 Cloud credential and need none.
 
 The commands run from your home folder, with this skill's folder as `<skill>`. The prompt gives
-`<report>`, `<target>`, `<branch>` and `<title>`.
+`<report>`, `<target>`, `<branch>` and `<title>`; the prompt's `<title>` is already shell-quoted, so paste it as given.
 
 1. Decide first. Write the report folder's `validation.json` as the prompt says, and stop on `reject`.
 2. Before editing, put `repo/` on the branch. When an earlier run already pushed it, this continues
@@ -23,7 +23,7 @@ The commands run from your home folder, with this skill's folder as `<skill>`. T
 3. Publish. This commits what is left on the branch as the signed-in account, pushes it through the
    target's pre-push hook, and opens the pull request with your body (or finds the one already open):
 
-   `PYTHONPATH=<skill>/graph python3 -m alert_triage.execute.finish publish --repo repo --out <report> --target <target> --branch <branch> --title "<title>" --body-file <report>/pr-body.md --note "<why nothing changed, if nothing did>"`
+   `PYTHONPATH=<skill>/graph python3 -m alert_triage.execute.finish publish --repo repo --out <report> --target <target> --branch <branch> --title <title> --body-file <report>/pr-body.md --note "<why nothing changed, if nothing did>"`
 
    It writes `outcome.json` in the report folder. `"state": "needs_you"` means there is no GitHub
    sign-in, or the gate's setup or the push failed; it prints the last lines, so fix them and publish again.

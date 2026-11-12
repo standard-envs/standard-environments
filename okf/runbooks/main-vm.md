@@ -421,9 +421,10 @@ them into `deploy.env`, which compose hands to the worker (`GE_WORKER_PLUGIN_RUN
 A plugin whose manifest says `lane = "gcpbatch"` (alert triage, 2026-11-11) runs as a GCP Batch job
 on the same image, which the worker reads from the Cloud Run job's template, so a release needs no
 new step. Its VM starts on the trial lane's own `GE_GCPBATCH__MACHINE_TYPE` and
-`GE_GCPBATCH__BOOT_DISK_GB`; a manifest `[resources]` table (`cpus`, `memory_mb`) sizes it up in
-that family with the same `sized_for` a task's declaration uses, and a need the family cannot hold
-is refused. Each role runs in its own `docker run` container. (Until review round 2 of PR 1773 it had
+`GE_GCPBATCH__BOOT_DISK_GB`; a manifest `[resources]` table (`cpus`, `memory_mb`) picks that family's
+cheapest type holding the need, with the same `sized_for` a task's declaration uses (which may be
+smaller than the lane's type), and a need the family cannot hold is refused. The loader refuses
+`[resources]` on the `cloud-run` lane, whose job keeps its template's size. Each role runs in its own `docker run` container. (Until review round 2 of PR 1773 it had
 its own fixed `e2-standard-8` row; the principal pointed out the lanes size dynamically.) Batch publishes the job's end to `ge-plugin-batch-events`
 (`GE_WORKER_PLUGIN_BATCH_EVENTS_TOPIC`), and the worker pulls
 `GE_WORKER_PLUGIN_BATCH_EVENTS_SUBSCRIPTION` (`infra/control-plane/dev/plugin_batch.tf`; both values are

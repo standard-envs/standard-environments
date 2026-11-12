@@ -315,3 +315,22 @@ def test_the_runner_builds_the_graph_from_the_model_it_picked(monkeypatch):
     monkeypatch.setattr(triage_run, "init_chat_model", lambda model, **kwargs: seen.append((model, kwargs)) or "chat")
     graph = triage_run.make_graph({"configurable": {"model": "anthropic:claude-haiku-5-5", "model_kwargs": {"x": 1}}})
     assert (graph.model, seen) == ("chat", [("anthropic:claude-haiku-5-5", {"x": 1})])
+
+
+def test_the_publish_command_quotes_a_title_with_shell_characters():
+    """The title quotes model-written text, and the executor runs this line in a shell: backticks,
+    `$(...)` and quotes stay literal (CodeRabbit, PR 1773)."""
+    import shlex
+
+    from alert_triage.execute.prompt import executor_prompt
+    from alert_triage.targets import load_target
+    from at_support import GRAPH
+
+    title = 'Fix `lodash` range "$(id)" it\'s'
+    target = load_target(GRAPH / "targets" / "ge-smoke-target.toml")
+    prompt = executor_prompt(
+        target, name="ge-smoke-target", plan="p", branch="bot/x", title=title, report="r", body="b"
+    )
+    line = next(line for line in prompt.splitlines() if "--title" in line)
+    words = shlex.split(line.split("--title", 1)[1])
+    assert words[0] == title

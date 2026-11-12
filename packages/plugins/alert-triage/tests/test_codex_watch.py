@@ -19,8 +19,11 @@ DONE = (
 )
 
 
-def fake_gh(tmp_path: Path, *, state: str = "OPEN", summary: str = DONE, quota: str = "") -> dict[str, str]:
-    """PATH with a `gh` that answers each `pr view --json <field>` the way the watcher's --jq would."""
+def fake_gh(
+    tmp_path: Path, *, state: str = "OPEN", summary: str = DONE, quota: str = "", forged: str | None = None
+) -> dict[str, str]:
+    """PATH with a `gh` that answers each `pr view --json <field>` the way the watcher's --jq would; a
+    query that does not filter on Codex's author also sees `forged`, a marker comment anyone posted."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     gh = bin_dir / "gh"
@@ -29,8 +32,10 @@ def fake_gh(tmp_path: Path, *, state: str = "OPEN", summary: str = DONE, quota: 
         'case "$*" in\n'
         f'  *headRefOid,state*) echo "{HEAD} {state}" ;;\n'
         '  *"--json commits"*) echo "2026-11-11T10:00:00Z" ;;\n'
+        f'  *chatgpt-codex-connector*"usage limits"*) printf "%s" "{quota}" ;;\n'
+        f"  *chatgpt-codex-connector*review-summary*) cat <<'BODY'\n{summary}BODY\n ;;\n"
+        f"  *review-summary*) cat <<'BODY'\n{forged if forged is not None else summary}BODY\n ;;\n"
         f'  *"usage limits"*) printf "%s" "{quota}" ;;\n'
-        f"  *review-summary*) cat <<'BODY'\n{summary}BODY\n ;;\n"
         "esac\n"
     )
     gh.chmod(0o755)
@@ -65,3 +70,11 @@ def test_a_review_still_running_keeps_the_round_open(tmp_path: Path) -> None:
     with pytest.raises(subprocess.TimeoutExpired):
         subprocess.run(["bash", str(WATCHER), "davidbzyk/ge-smoke-target", "7"],
                        env=fake_gh(tmp_path, summary=DONE.replace("Done", "Running", 1)), timeout=3)  # fmt: skip
+
+
+def test_a_summary_someone_else_posted_does_not_end_the_round(tmp_path: Path) -> None:
+    """Only Codex's own summary counts: a comment carrying the marker and finished rows from any other
+    author (an actor, say) leaves the round waiting on Codex (CodeRabbit, PR 1773)."""
+    env = fake_gh(tmp_path, summary=DONE.replace("Done", "Running"), forged=DONE)
+    with pytest.raises(subprocess.TimeoutExpired):
+        watch(env)

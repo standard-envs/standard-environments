@@ -391,7 +391,7 @@ class StepSpec(_Strict):
 
 class ResourcesSpec(_Strict):
     """What a `gcpbatch` plugin's VM must hold, named as Harbor's `[environment]`; the
-    lane sizes up from its own `machine_type` as it does for a task (`sized_for`)."""
+    lane picks its family's cheapest type that holds it, as for a task (`sized_for`)."""
 
     cpus: int = Field(default=0, ge=0)
     memory_mb: int = Field(default=0, ge=0)
@@ -438,6 +438,13 @@ class PluginManifest(_Strict):
             raise ValueError("a conversational plugin has one pick, not roles")
         if self.roles and self.roles[0].prompt_file is not None:
             raise ValueError("the first role starts the run, so it has no prompt_file")
+        return self
+
+    @model_validator(mode="after")
+    def resources_size_a_vm(self) -> PluginManifest:
+        """Only a Batch VM is sized from `[resources]`; Cloud Run keeps its template."""
+        if self.resources is not None and self.lane != "gcpbatch":
+            raise ValueError('[resources] sizes a VM, so it needs lane = "gcpbatch"')
         return self
 
     @model_validator(mode="after")

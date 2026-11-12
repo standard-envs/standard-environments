@@ -17,6 +17,8 @@ lane = "gcpbatch"
 name = "triage"
 harnesses = ["langgraph"]
 
+# Reviewed 2026-11-11 (PR 1773): the 14-day age rule is for PyPI/npm libraries. This is the
+# principal's own installed skills kit (v3.36.1), pinned by commit so the actors use exactly theirs.
 [[roles.claude_plugins]]
 name = "compound-engineering"
 repo = "https://github.com/EveryInc/compound-engineering-plugin.git"

@@ -1,6 +1,8 @@
 """The executor's prompt: the graded plan, wrapped in how the executor publishes, works its review rounds,
 and reports."""
 
+import shlex
+
 from ..layout import REPO, VALIDATION
 from ..targets import Target
 from .pr_body import VERDICT_HERE
@@ -19,7 +21,7 @@ branch's first push (its headless review needs your change committed first).
 3. Write the pull request body below to `{report}/pr-body.md`, replacing `{verdict_here}` with your \
 verdict and reasons.
 4. Publish with the skill's `publish` command: `--out {report} --target {name} --branch {branch} \
---title "{title}" --body-file {report}/pr-body.md`. Put one line in `--note` saying why nothing \
+--title {title} --body-file {report}/pr-body.md`. Put one line in `--note` saying why nothing \
 changed, if nothing did. When it reports the push failed because the gate failed, fix what the gate \
 names and publish again.
 5. Work the review rounds on the pull request it opened, as a person's session does: use \
@@ -60,7 +62,8 @@ def executor_prompt(target: Target, *, name: str, plan: str, branch: str, title:
         verdict_here=VERDICT_HERE,
         name=name,
         branch=branch,
-        title=title,
+        # Quoted for the shell the executor runs this line in: the title quotes model-written text.
+        title=shlex.quote(title),
         plan=plan,
         body=body,
     )
