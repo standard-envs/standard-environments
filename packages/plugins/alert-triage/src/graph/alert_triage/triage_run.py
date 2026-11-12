@@ -17,12 +17,21 @@ from langgraph.checkpoint.memory import InMemorySaver
 from .advisories import OSVClient
 from .alert import alert_for
 from .evidence import emit
-from .execute.finish import finish
-from .execute.fixer import build_fixer_agent, run_fixer
+from .execute.finish import Outcome, publish, review
+from .execute.fixer import (
+    build_fixer_agent,
+    fixer_prompt,
+    publish_tool,
+    review_tool,
+    reviewer_model,
+    rounds_tool,
+    run_fixer,
+)
+from .execute.pr_body import FIXER_VERDICT, VERDICT_HERE, pr_body
 from .execute.prompt import executor_prompt
 from .execute.worktree import create_worktree
 from .github import github_server, github_tools
-from .layout import EVENT, EXECUTOR_PROMPT, GRADES, REPO, RUN_FILE, TRIAGE
+from .layout import EVENT, EXECUTOR_PROMPT, GRADES, OUTCOME, REPO, RUN_FILE, TRIAGE
 from .monitoring import MonitoringClient
 from .monitoring.iam import IamClient
 from .monitoring.logs import LoggingClient
@@ -38,7 +47,11 @@ from .web import WebClient
 
 #: The folder the runner loads this graph from: policy, skills and target rows sit beside the library.
 AGENT_DIR = Path(__file__).resolve().parents[1]
-#: Where the fixer's worktree and its gate log live in HOME, outside the report folder.
+#: The role's skills folder: this plugin's skill and the pinned kit `install_session_kit` copied beside it.
+KIT = AGENT_DIR.parents[1]
+#: The round clock the executor and the fixer both run.
+CODEX_WATCHER = AGENT_DIR / "scripts" / "codex_review_watch.sh"
+#: Where the fixer's worktree and its push log live in HOME, outside the report folder.
 WORK = ".alert-triage"
 
 
@@ -113,26 +126,52 @@ class TriageRun:
         if decision is None or chosen is None or chosen.needs_you or chosen.actor == "label":
             return {"messages": messages}
         plan, title = read_plan(out), fix_title(decision)
+        evidence = report.read_text() if report.exists() else ""
         if chosen.actor == "executor":
-            prompt = executor_prompt(target, name=run["target"], plan=plan, branch=branch, title=title, report=out.name)
+            body = pr_body(target, report=evidence, alert=alert.text, validation=VERDICT_HERE)
+            prompt = executor_prompt(
+                target, name=run["target"], plan=plan, branch=branch, title=title, report=out.name, body=body
+            )
             (out / EXECUTOR_PROMPT).write_text(prompt)
         else:
-            messages += await asyncio.to_thread(self._fix, home, out, target, plan, branch, title)
+            body = pr_body(target, report=evidence, alert=alert.text, validation=FIXER_VERDICT)
+            messages += await asyncio.to_thread(self._fix, home, out, target, plan, branch, title, body)
         return {"messages": messages}
 
-    def _fix(self, home: Path, out: Path, target: Target, plan: str, branch: str, title: str) -> list[Any]:
-        """Carry out the plan in a worktree of the clone; leave its patch and outcome in `out`."""
+    def _fix(self, home: Path, out: Path, target: Target, plan: str, branch: str, title: str, body: str) -> list[Any]:
+        """Carry out the plan in a worktree of the clone; the fixer publishes its pull request and works its review
+        rounds through its tools, and the outcome lands in `out`."""
         work = home / WORK
         worktree = create_worktree(home / REPO, work, branch, target)
+        log = work / "push.log"
+
+        def publish_now(note: str) -> Outcome:
+            """`finish.publish` bound to this run's worktree, branch, title and body."""
+            return publish(worktree, out, target=target, branch=branch, title=title, body=body, note=note, log=log)
+
+        reviewing = reviewer_model()
+
+        def record_now(findings: list[Any]) -> Path:
+            """`finish.review` bound to this worktree, with the reviewer's own model name."""
+            assert reviewing is not None
+            return review(worktree, target, model=reviewing[0], findings=findings)
+
         fixer = build_fixer_agent(
             model=self.model,
             worktree=worktree,
             artifacts_dir=work / "fixer-artifacts",
             agent_dir=AGENT_DIR,
-            runbook=target.runbook,
+            kit=KIT,
+            system_prompt=fixer_prompt(
+                runbook=target.runbook, repo=target.repo, kit=KIT, watcher=CODEX_WATCHER, default=target.default_branch
+            ),
+            tools=[publish_tool(publish_now), rounds_tool(out), *([review_tool(record_now)] if reviewing else [])],
+            reviewer=reviewing[1] if reviewing else None,
         )
         reply, messages = run_fixer(fixer, plan)
-        finish(worktree, out, target=target, branch=branch, title=title, note=reply, log=work / "gate.log")
+        # A fixer that stopped without publishing still answers: what it left is published, or it changed nothing.
+        if not (out / OUTCOME).exists():
+            publish_now(reply)
         return messages
 
 

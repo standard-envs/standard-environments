@@ -27,9 +27,11 @@ def test_the_repos_plugins_all_load_with_this_one(found):
 
 
 def test_triage_runs_a_langgraph_graph_and_the_executor_runs_claude_code(found):
-    """Triage runs a langgraph graph and the executor runs claude code."""
+    """Triage runs a langgraph graph, the executor runs claude code, and the reviewer
+    serves triage as its fixer's review subagent (PR 1773)."""
     roles = {role.name: role for role in found.manifest.roles}
-    assert found.role_names == ("triage", "executor")
+    assert found.role_names == ("triage", "executor", "reviewer")
+    assert roles["reviewer"].serves == "triage" and roles["triage"].serves is None
     assert roles["triage"].harnesses == ("langgraph",)
     assert roles["executor"].harnesses == ("claude-code",)
     assert set(roles["triage"].harnesses) | set(roles["executor"].harnesses) <= set(plugin_harnesses())
@@ -49,7 +51,7 @@ def test_the_executor_runs_only_when_triage_wrote_its_prompt(found):
 
 def test_the_roles_are_the_names_the_step_looks_them_up_by(found):
     """The roles are the names the step looks them up by."""
-    assert found.role_names == (layout.ROLE_TRIAGE, layout.ROLE_EXECUTOR)
+    assert found.role_names == (layout.ROLE_TRIAGE, layout.ROLE_EXECUTOR, layout.ROLE_REVIEWER)
 
 
 def test_an_email_starts_runs_through_the_existing_intake(found):
@@ -73,7 +75,7 @@ def test_the_report_records_every_file_a_role_writes(found):
         layout.EXECUTOR_PROMPT,
         layout.VALIDATION,
         layout.OUTCOME,
-        layout.PATCH,
+        layout.PR_BODY,
         "decision.json",
     }
     assert written <= set(found.manifest.report.files)

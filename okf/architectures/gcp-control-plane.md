@@ -275,8 +275,14 @@ impersonated identity with the separate grant in `infra/gcpbatch`.
 
 ## Job events on Pub/Sub (2026-10-30)
 
-Jobs wait for events, not timers (`temporal-orchestration.md`, Waking and timers), and two
-topics carry them. `ge-batch-events` (`infra/gcpbatch/batch_events.tf`) receives each Batch
+Jobs wait for events, not timers (`temporal-orchestration.md`, Waking and timers), and three
+topics carry them. The third, `ge-plugin-batch-events` (`infra/control-plane/dev/plugin_batch.tf`,
+2026-11-11), receives the `JOB_STATE_CHANGED` notices of plugin runs on the Batch lane (jobs
+`ge-plugin-batch-<32 hex>`), kept apart from `ge-batch-events` because that route wakes job rows by
+a UUID key and the consumer takes one route per subscription. It has the same per-deployment
+subscriptions and grants as the other two; `plugin_batch.tf` also gives `ge-dev-plugin-run`
+`batch.agentReporter`, `logging.logWriter` and `artifactregistry.reader`, so it can be a Batch VM's
+account, and lets the worker act as it (`iam.serviceAccountUser`). `ge-batch-events` (`infra/gcpbatch/batch_events.tf`) receives each Batch
 job's `JOB_STATE_CHANGED` notification; the Batch service agent holds the publisher grant.
 `ge-run-events` (`infra/control-plane/dev/plugin_run.tf`) receives, through the
 `ge-run-events` log sink, the Cloud Audit `system_event` entry `/Jobs.RunJob` that ends an

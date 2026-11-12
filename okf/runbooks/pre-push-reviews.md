@@ -66,6 +66,13 @@ Codex invocation receipt with the command, model, effort, commit scope, exit cod
 transcript path and SHA256 hash. A failed or interrupted run retains its transcript
 without issuing a receipt.
 
+An alert-triage actor (2026-11-11, PR 1773) does not run either command. The fixer hands
+the diff to its `reviewer` subagent, and the executor hands it to a Sonnet 5.5 Agent
+subagent. Each then records the findings with its skill's `finish review` as an
+`agent-review-v1` receipt in `.review/<head>.json`. The receipt holds the model, the head
+and base SHAs, `status` and the `findings` array. `review_receipt.py` accepts it on the
+same Sonnet or Opus 5.5 models, for a full head SHA that is not the merge base.
+
 The hook judges a receipt with `scripts/review_receipt.py` from the pushing checkout,
 because that checkout's `CLAUDE.md` decides what its session writes. A branch with no
 copy of the script gets the one beside the hook.
@@ -213,6 +220,12 @@ is included in the selected execution. Python tooling includes named, child-Pyth
 and map readers; the CLI suite is its fallback when no test links to it.
 Nested script packages use their full import names rather than generic basenames;
 non-src `scripts` initializers keep the canonical package name.
+A module under a folder a plugin manifest's `[skill] include` names (alert-triage's
+`src/graph`, run-analysis's `src/scripts`) is also named from that folder, as the plugin's
+tests and runner import it (`alert_triage.execute.pr_body`); before 2026-11-11 no import of
+alert-triage's graph package linked to a test (`surface_map.include_roots`). The manifests are read
+from the tree being mapped (`surface_map.mapping`, entered by `pick` and by `run_touched_tests`'
+module maps), not the script's own checkout, because every worktree runs the root checkout's hook scripts.
 Literal child Python filenames select same-named scripts without resolving a dynamic
 working directory. Literal pytest plugin declarations and `-p` arguments select script
 and package module readers, including tests launching a declaring helper, even when

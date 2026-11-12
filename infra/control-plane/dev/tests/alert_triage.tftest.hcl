@@ -35,13 +35,14 @@ override_resource {
   }
 }
 
-run "the_job_reads_exactly_the_four_secrets_the_step_names" {
+run "the_job_reads_exactly_the_five_secrets_the_step_names" {
   command = plan
 
   assert {
     condition = (
       toset([for grant in google_secret_manager_secret_iam_member.plugin_run_reads_alert_triage_secrets : grant.secret_id]) == toset([
         "alert-triage-github-app",
+        "alert-triage-github-oauth-token",
         "alert-triage-gmail-oauth-client",
         "alert-triage-gmail-refresh-token",
         "alert-triage-slack-bot-token",
@@ -52,7 +53,7 @@ run "the_job_reads_exactly_the_four_secrets_the_step_names" {
         && grant.member == "serviceAccount:ge-dev-plugin-run@test.iam.gserviceaccount.com"
       ])
     )
-    error_message = "ge-dev-plugin-run reads the GitHub App, both Gmail secrets and the Slack token, each by name and nothing else in Secret Manager."
+    error_message = "ge-dev-plugin-run reads the GitHub App, the GitHub sign-in token, both Gmail secrets and the Slack token, each by name and nothing else in Secret Manager."
   }
 }
 

@@ -25,6 +25,7 @@ from ge_api.analysis_targets import AnalysisStatus
 from ge_api.db.tables import Analysis, GatewayCallRecord, JobSubmission
 from ge_api.db.tables.task_qa import TaskQaSession
 from ge_api.services.worker_wakes import QUEUE_CHANNEL
+from ge_core.adapters.batch_plugin_jobs import JOB_PREFIX as PLUGIN_JOB_PREFIX
 from ge_core.gcp_batch.handle import batch_job_id
 from ge_core.gcp_batch.manifest import BatchPhase
 from ge_core.live_relay import relay_notice, relay_subject
@@ -166,6 +167,14 @@ def cloud_run_execution(message: Received) -> str | None:
         return None
 
 
+def plugin_batch_job(message: Received) -> str | None:
+    """The full Batch job name a plugin run's state notice names (`JobName`); None
+    for any other job, so the run it wakes is the one recorded under that name."""
+    name = message.attributes.get("JobName", "")
+    tail = name.rsplit("/jobs/", 1)[-1]
+    return name if tail.startswith(PLUGIN_JOB_PREFIX) and "/jobs/" in name else None
+
+
 def relay_object_name(message: Received) -> tuple[UUID, str] | None:
     """The job and trial a bucket notice's `objectId` attribute names when it is a
     live-relay object; any other `jobs/` object is dropped without decoding `data`."""
@@ -298,6 +307,12 @@ RUN_EVENTS = Route(
     ),
 )
 
+PLUGIN_BATCH_EVENTS = Route(
+    "plugin-batch",
+    plugin_batch_job,
+    ((PLUGIN_RUNS, Analysis.execution, (Analysis.status == AnalysisStatus.QUEUED,)),),
+)
+
 RELAY_EVENTS = Route(
     "relay",
     relay_object_name,
@@ -422,6 +437,7 @@ async def build_event_consumer(
     paths = (
         (BATCH_EVENTS, worker.batch_events_subscription),
         (RUN_EVENTS, worker.run_events_subscription),
+        (PLUGIN_BATCH_EVENTS, worker.plugin_batch_events_subscription),
         (RELAY_EVENTS, worker.relay_events_subscription),
         (GATEWAY_CALL_EVENTS, worker.gateway_calls_subscription),
     )

@@ -1,117 +1,346 @@
-"""The end of an actor's work: its change committed, the gate run on it, a patch and an outcome left."""
+"""The end of an actor's work: `publish` commits as the signed-in account, pushes through the target's hook
+and opens the pull request; `report` records how the review rounds ended."""
 
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from dataclasses import replace
+from pathlib import Path
 
+import alert_triage.execute.finish as finish_module
 import pytest
-from alert_triage.execute.finish import Outcome, finish, main
+from alert_triage.execute.finish import NO_SIGN_IN, Outcome, main, publish, report
 from alert_triage.execute.worktree import git
+from alert_triage.layout import OUTCOME
 from alert_triage.targets import load_target
 from at_support import GRAPH
 
-TARGET = replace(load_target(GRAPH / "targets/general-environments.toml"), pre_push_hook="hook.sh")
 BRANCH = "bot/aikido-1"
+URL = "https://github.com/davidbzyk/general-environments/pull/7"
 
 
-def finish_in(repo, run_dir, *, target=TARGET, note=""):
-    """Run `finish` on the repo with the test branch and title, writing into the run folder's `out`."""
-    return finish(
-        repo, run_dir / "out", target=target, branch=BRANCH, title="Fix: a", note=note, log=run_dir / "work/gate.log"
+class FakeGh:
+    """`gh` as the role's login answers it: signed in, no pull request open until one is created."""
+
+    def __init__(self) -> None:
+        """Start signed in, with nothing open."""
+        self.calls: list[tuple[tuple[str, ...], str | None]] = []
+        self.signed_in = True
+        self.open_url = ""
+
+    def __call__(self, repo, *args: str, stdin: str | None = None) -> subprocess.CompletedProcess[str]:
+        """Record the call and answer it the way `gh` prints."""
+        self.calls.append((args, stdin))
+        if args[:2] == ("auth", "status"):
+            return subprocess.CompletedProcess(args, 0 if self.signed_in else 1, "", "")
+        if args[:2] == ("pr", "view"):
+            return subprocess.CompletedProcess(args, 0 if self.open_url else 1, self.open_url + "\n", "")
+        return subprocess.CompletedProcess(args, 0, f"Creating pull request\n{URL}\n", "")
+
+    def created(self) -> list[str | None]:
+        """The bodies of the pull requests created."""
+        return [stdin for args, stdin in self.calls if args[:2] == ("pr", "create")]
+
+
+@pytest.fixture
+def gh(monkeypatch) -> FakeGh:
+    """The fake `gh` the commands run."""
+    fake = FakeGh()
+    monkeypatch.setattr(finish_module, "_gh", fake)
+    return fake
+
+
+@pytest.fixture
+def target(run_dir):
+    """The general-environments row with a pre-push hook outside the clone, as `core.hooksPath` finds it."""
+    hook = run_dir / "hooks/pre-push"
+    hook.parent.mkdir()
+    hook.write_text(f"#!/bin/sh\ntouch {run_dir}/gate-ran\n")
+    hook.chmod(0o755)
+    # The row's own setup is the image's Postgres starter; the gate-setup test sets its own.
+    return replace(load_target(GRAPH / "targets/general-environments.toml"), pre_push_hook=str(hook), gate_setup=())
+
+
+def publish_in(repo, run_dir, target, *, note=""):
+    """Run `publish` on the repo with the test branch, title and body, writing into the run folder's `out`."""
+    return publish(
+        repo, run_dir / "out", target=target, branch=BRANCH, title="Fix: a", body="## Summary\n\nbody\n",
+        note=note, log=run_dir / "work/push.log",
+    )  # fmt: skip
+
+
+def origin_has_branch(repo) -> bool:
+    """Whether the clone's origin holds the test branch."""
+    origin = git(repo, "remote", "get-url", "origin")
+    return (
+        subprocess.run(["git", "-C", origin, "rev-parse", "--verify", "-q", BRANCH], capture_output=True).returncode
+        == 0
     )
 
 
-def outcome_file(run_dir) -> Outcome:
-    """The outcome `finish` left in the run folder, parsed."""
-    return Outcome.model_validate_json((run_dir / "out/outcome.json").read_text())
-
-
-def test_a_change_is_committed_and_left_as_a_patch_that_applies_to_the_default_branch(repo, run_dir):
-    """A change is committed and left as a patch that applies to the default branch."""
-    (repo / "hook.sh").write_text("exit 0\n")
+def test_a_change_is_pushed_through_the_hook_and_opened_as_a_pull_request(repo, run_dir, target, signed_in, gh):
+    """The commit names the signed-in account, the gate runs on the push, and the body opens the pull request."""
     (repo / "a.txt").write_text("fixed\n")
-    outcome = finish_in(repo, run_dir)
-    assert (outcome.changed, outcome.branch) == (True, BRANCH)
-    assert git(repo, "branch", "--show-current") == BRANCH and outcome.head == git(repo, "rev-parse", "HEAD")
-    fresh = run_dir / "fresh"
-    subprocess.run(["git", "clone", "-q", git(repo, "remote", "get-url", "origin"), str(fresh)], check=True)
-    patch = (run_dir / "out/patch.diff").read_bytes()
-    subprocess.run(["git", "-C", str(fresh), "apply", "-"], input=patch, check=True)
-    assert (fresh / "a.txt").read_text() == "fixed\n"
+    outcome = publish_in(repo, run_dir, target)
+    assert (outcome.state, outcome.pr_url, outcome.branch) == ("opened", URL, BRANCH)
+    assert (run_dir / "gate-ran").exists() and origin_has_branch(repo)
+    assert git(repo, "log", "-1", "--format=%an") == "Octo Cat"
+    assert gh.created() == ["## Summary\n\nbody\n"]
+    assert Outcome.model_validate_json((run_dir / "out/outcome.json").read_text()) == outcome
 
 
-def test_the_patch_keeps_its_final_newline(repo, run_dir):
-    """The patch keeps its final newline."""
-    (repo / "hook.sh").write_text("exit 0\n")
-    finish_in(repo, run_dir)
-    assert (run_dir / "out/patch.diff").read_bytes().endswith(b"\n")
+def test_every_later_push_in_the_rounds_runs_the_same_hook(repo, run_dir, target, signed_in, gh):
+    """`publish` keeps the hook in the clone's config, so a plain `git push` of a review fix is gated too."""
+    (repo / "a.txt").write_text("fixed\n")
+    publish_in(repo, run_dir, target)
+    assert git(repo, "config", "core.hooksPath") == str(run_dir / "hooks")
 
 
-def test_a_passing_gate_is_reported_with_the_tail_of_its_log(repo, run_dir):
-    """A passing gate is reported with the tail of its log."""
-    (repo / "hook.sh").write_text("cat; echo selected a.txt\n")
-    outcome = finish_in(repo, run_dir)
-    assert (outcome.gate_ran, outcome.gate_passed) == (True, True)
-    assert "selected a.txt" in outcome.gate_tail and f"refs/heads/{BRANCH} {outcome.head}" in outcome.gate_tail
-    assert outcome_file(run_dir) == outcome
+def test_a_failing_gate_pushes_nothing_and_says_what_it_printed(repo, run_dir, target, signed_in, gh):
+    """The gate's last lines come back so the actor can fix them and publish again."""
+    hook = run_dir / "hooks/pre-push"
+    hook.write_text("#!/bin/sh\necho 'ruff: 2 errors'\nexit 1\n")
+    (repo / "a.txt").write_text("fixed\n")
+    outcome = publish_in(repo, run_dir, target)
+    assert outcome.state == "needs_you" and "ruff: 2 errors" in outcome.note
+    assert not origin_has_branch(repo) and gh.created() == []
 
 
-def test_a_failing_gate_is_reported_and_the_patch_is_still_left(repo, run_dir):
-    """A failing gate is reported and the patch is still left."""
-    (repo / "hook.sh").write_text("echo red; exit 1\n")
-    outcome = finish_in(repo, run_dir)
-    assert (outcome.gate_ran, outcome.gate_passed) == (True, False)
-    assert (run_dir / "out/patch.diff").exists()
+def test_without_a_github_sign_in_nothing_is_pushed(repo, run_dir, target, signed_in, gh):
+    """No sign-in on the card means the run asks for one instead of failing a push."""
+    gh.signed_in = False
+    (repo / "a.txt").write_text("fixed\n")
+    outcome = publish_in(repo, run_dir, target)
+    assert (outcome.state, outcome.note) == ("needs_you", NO_SIGN_IN)
+    assert not origin_has_branch(repo)
 
 
-def test_the_gate_sees_no_credential(repo, run_dir, monkeypatch):
-    """The gate sees no credential."""
-    monkeypatch.setenv("GITHUB_TOKEN", "ghp_" + "a1B2c3D4" * 5)
-    (repo / "hook.sh").write_text("env > hook.env\n")
-    finish_in(repo, run_dir)
-    assert "ghp_" not in (repo / "hook.env").read_text()
+def test_a_pull_request_already_open_for_the_branch_is_kept(repo, run_dir, target, signed_in, gh):
+    """Publishing again after a failed gate finds the pull request it opened, and opens no second one."""
+    gh.open_url = URL
+    (repo / "a.txt").write_text("fixed\n")
+    assert publish_in(repo, run_dir, target).pr_url == URL
+    assert gh.created() == []
 
 
-def test_a_target_without_a_hook_runs_no_gate(repo, run_dir):
-    """A target without a hook runs no gate."""
-    (repo / "b.txt").write_text("new\n")
-    outcome = finish_in(repo, run_dir, target=replace(TARGET, pre_push_hook=""))
-    assert (outcome.changed, outcome.gate_ran) == (True, False)
+def test_a_target_without_a_hook_pushes_with_no_gate(repo, run_dir, target, signed_in, gh):
+    """A hook left in the clone does not run when the target row names none."""
+    planted = repo / ".git/hooks/pre-push"
+    planted.write_text(f"#!/bin/sh\ntouch {run_dir}/planted-ran\nexit 1\n")
+    planted.chmod(0o755)
+    (repo / "a.txt").write_text("fixed\n")
+    outcome = publish_in(repo, run_dir, replace(target, pre_push_hook=""))
+    assert outcome.state == "opened" and not (run_dir / "planted-ran").exists()
 
 
-def test_nothing_changed_leaves_no_patch_and_a_masked_note(repo, run_dir):
-    """Nothing changed leaves no patch and a masked note."""
+def test_nothing_changed_pushes_nothing_and_masks_the_note(repo, run_dir, target, signed_in, gh):
+    """An empty change is the actor's answer; its note is masked like every outcome."""
     leaked = "ghp_" + "a1B2c3D4" * 5
-    outcome = finish_in(repo, run_dir, note=f"held back by the age rule {leaked}")
-    assert (outcome.changed, outcome.head) == (False, None)
-    assert not (run_dir / "out/patch.diff").exists()
+    outcome = publish_in(repo, run_dir, target, note=f"held back by the age rule {leaked}")
+    assert outcome.state == "no_change" and not origin_has_branch(repo)
     assert leaked not in (run_dir / "out/outcome.json").read_text()
 
 
-def test_the_command_finishes_a_repository_by_its_target_row(repo, run_dir):
-    """The command finishes a repository by its target row."""
+def test_report_records_how_the_rounds_ended_on_the_published_pull_request(repo, run_dir, target, signed_in, gh):
+    """`report` keeps the branch and pull request `publish` wrote, and adds the state and rounds."""
     (repo / "a.txt").write_text("fixed\n")
-    out = run_dir / "out"
-    argv = [
-        "--repo",
-        str(repo),
-        "--out",
-        str(out),
-        "--target",
-        "ge-smoke-target",
-        "--branch",
-        BRANCH,
-        "--title",
-        "Fix: a",
-    ]
+    publish_in(repo, run_dir, target)
+    done = report(run_dir / "out", state="ready", rounds=3, note="")
+    assert (done.state, done.rounds, done.pr_url, done.branch) == ("ready", 3, URL, BRANCH)
+
+
+def test_ready_needs_a_published_pull_request(run_dir):
+    """A session that never published cannot call anything ready; it can still say it needs you."""
+    with pytest.raises(ValueError, match="publish"):
+        report(run_dir / "out", state="ready", rounds=0, note="")
+    assert main(["report", "--out", str(run_dir / "out"), "--state", "ready"]) == 2
+    assert main(["report", "--out", str(run_dir / "out"), "--state", "needs-you", "--note", "stuck"]) == 0
+    kept = json.loads((run_dir / "out/outcome.json").read_text())
+    assert (kept["state"], kept["note"], kept["pr_url"]) == ("needs_you", "stuck", None)
+
+
+def test_the_command_publishes_a_repository_by_its_target_row(repo, run_dir, signed_in, gh, monkeypatch):
+    """The skill's command reads the target row (its gate setup included) and the body file the executor wrote."""
+    bin_dir = run_dir / "bin"
+    bin_dir.mkdir()
+    starter = bin_dir / "start-test-postgres"
+    starter.write_text(f"#!/bin/sh\ntouch {run_dir}/postgres-started\n")
+    starter.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ['PATH']}")
+    (repo / "a.txt").write_text("fixed\n")
+    body = run_dir / "pr-body.md"
+    body.write_text("## Summary\n\nfrom the file\n")
+    argv = ["publish", "--repo", str(repo), "--out", str(run_dir / "out"), "--target", "ge-smoke-target",
+            "--branch", BRANCH, "--title", "Fix: a", "--body-file", str(body)]  # fmt: skip
     assert main(argv) == 0
-    kept = json.loads((out / "outcome.json").read_text())
-    assert kept["changed"] is True and kept["gate_ran"] is False
+    assert json.loads((run_dir / "out/outcome.json").read_text())["state"] == "opened"
+    assert gh.created() == ["## Summary\n\nfrom the file\n"] and (run_dir / "postgres-started").exists()
 
 
 def test_the_command_refuses_a_target_that_has_no_row(repo, run_dir):
-    """The command refuses a target that has no row."""
+    """A target name with no row under targets/ is refused before anything is committed."""
+    body = run_dir / "b.md"
+    body.write_text("x")
     with pytest.raises(FileNotFoundError):
-        main(["--repo", str(repo), "--out", str(run_dir), "--target", "nowhere", "--branch", BRANCH, "--title", "t"])
+        main(["publish", "--repo", str(repo), "--out", str(run_dir), "--target", "nowhere", "--branch", BRANCH,
+              "--title", "t", "--body-file", str(body)])  # fmt: skip
+
+
+def test_an_actor_that_committed_its_own_change_still_publishes_it(repo, run_dir, target, signed_in, gh):
+    """A session commits before its headless review; a clean tree with commits ahead is a change, not none."""
+    git(repo, "checkout", "-q", "-b", BRANCH)
+    (repo / "a.txt").write_text("fixed\n")
+    git(repo, "commit", "-q", "-am", "Fix: a")
+    outcome = publish_in(repo, run_dir, target)
+    assert outcome.state == "opened" and origin_has_branch(repo)
+
+
+def test_the_gate_setup_runs_before_the_push_and_a_failing_one_pushes_nothing(repo, run_dir, target, signed_in, gh):
+    """The row's setup (the image's Postgres starter) runs in the clone first; its failure is the run's answer."""
+    (repo / "a.txt").write_text("fixed\n")
+    ready = replace(target, gate_setup=(f"touch {run_dir}/setup-ran",))
+    assert publish_in(repo, run_dir, ready).state == "opened" and (run_dir / "setup-ran").exists()
+    broken = replace(target, gate_setup=("sh -c 'echo no postgres; exit 3'",))
+    (repo / "a.txt").write_text("fixed again\n")
+    outcome = publish_in(repo, run_dir, broken)
+    assert outcome.state == "needs_you" and "no postgres" in outcome.note and "gate setup" in outcome.note
+
+
+def test_the_title_and_body_are_masked_before_they_reach_the_commit_and_pull_request(
+    repo, run_dir, target, signed_in, gh
+):
+    """The body quotes the alert email; a credential in it is masked as every other outcome text is."""
+    leaked = "ghp_" + "a1B2c3D4" * 5
+    (repo / "a.txt").write_text("fixed\n")
+    publish(
+        repo, run_dir / "out", target=target, branch=BRANCH, title=f"Fix: {leaked}", body=f"alert said {leaked}\n",
+        note="", log=run_dir / "work/push.log",
+    )  # fmt: skip
+    created = [(args, stdin) for args, stdin in gh.calls if args[:2] == ("pr", "create")]
+    assert created and leaked not in str(created) and leaked not in git(repo, "log", "-1", "--format=%B")
+
+
+def test_a_change_with_no_sign_in_asks_for_one_before_anything_is_committed(repo, run_dir, target, gh, monkeypatch):
+    """With no sign-in `before` writes no `.gitconfig`, so a commit would fail for want of an identity;
+    the run must end needs-you asking for a sign-in instead (Codex and Greptile, PR 1773)."""
+    home = run_dir / "empty-home"
+    home.mkdir()
+    (home / ".gitconfig").write_text("[user]\n    useConfigOnly = true\n")  # a container's HOME: no identity
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.delenv("GIT_CONFIG_GLOBAL", raising=False)
+    monkeypatch.delenv("EMAIL", raising=False)
+    gh.signed_in = False
+    (repo / "a.txt").write_text("fixed\n")
+    outcome = publish_in(repo, run_dir, target)
+    assert (outcome.state, outcome.note) == ("needs_you", NO_SIGN_IN)
+    assert git(repo, "status", "--porcelain")  # the change is left uncommitted for the next run
+
+
+def test_start_continues_the_branch_an_earlier_run_pushed(repo, run_dir, signed_in):
+    """Run again on an alert whose run opened a pull request: the executor's `finish start` puts its clone on
+    that branch before it edits, so its publish fast-forwards the open PR (Codex and Greptile, PR 1773)."""
+    git(repo, "checkout", "-q", "-b", BRANCH)
+    (repo / "a.txt").write_text("first run\n")
+    git(repo, "commit", "-q", "-am", "first run")
+    git(repo, "push", "-q", "origin", BRANCH)
+    pushed = git(repo, "rev-parse", "HEAD")
+    git(repo, "checkout", "-q", "main")
+    git(repo, "branch", "-q", "-D", BRANCH)
+    assert main(["start", "--repo", str(repo), "--target", "ge-smoke-target", "--branch", BRANCH]) == 0
+    assert (git(repo, "branch", "--show-current"), git(repo, "rev-parse", "HEAD")) == (BRANCH, pushed)
+
+
+def test_start_without_an_earlier_push_branches_from_the_default_branch(repo, run_dir):
+    """A first run starts the bot branch from the default branch, as the fixer's worktree does."""
+    assert main(["start", "--repo", str(repo), "--target", "ge-smoke-target", "--branch", BRANCH]) == 0
+    assert git(repo, "rev-parse", "HEAD") == git(repo, "rev-parse", "origin/main")
+
+
+def test_the_gate_setup_script_finds_runuser_under_the_sandbox_path():
+    """A role's PATH is `SANDBOX_PATH` (no sbin), and Debian keeps `runuser` in /usr/sbin,
+    so start-test-postgres must add sbin itself (github-actions review, PR 1773)."""
+    from ge_core.plugin_exec import SANDBOX_PATH
+
+    script = Path(__file__).resolve().parents[4] / "images" / "plugin-run" / "start-test-postgres.sh"
+    lines = script.read_text().splitlines()
+    setup = "\n".join(lines[: next(i for i, line in enumerate(lines) if line.startswith("cluster="))])
+    done = subprocess.run(
+        ["sh", "-c", setup + '\necho "$PATH"'], env={"PATH": SANDBOX_PATH}, capture_output=True, text=True, check=True
+    )
+    assert "/usr/sbin" in done.stdout.strip().split(":")
+
+
+def test_a_recorded_subagent_review_passes_the_targets_receipt_check(repo, run_dir):
+    """`finish review` writes the receipt general-environments' hook reads, so an actor's
+    Sonnet 5.5 subagent review counts as rule 6's review (PR 1773)."""
+    import importlib.util
+
+    git(repo, "checkout", "-q", "-B", BRANCH)
+    (repo / "fix.txt").write_text("fixed\n")
+    git(repo, "add", "fix.txt")
+    git(repo, "-c", "user.name=t", "-c", "user.email=t@e", "commit", "-qm", "fix")
+    findings = run_dir / "findings.json"
+    findings.write_text('[{"file": "fix.txt", "summary": "fine"}]')
+
+    args = ["review", "--repo", str(repo), "--target", "ge-smoke-target", "--model", "claude-sonnet-5-5"]
+    assert main([*args, "--findings-file", str(findings)]) == 0
+
+    checker = Path(__file__).resolve().parents[4] / "scripts" / "review_receipt.py"
+    spec = importlib.util.spec_from_file_location("review_receipt", checker)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    (receipt,) = (repo / ".review").glob("*.json")
+    base = git(repo, "merge-base", "HEAD", "origin/main")
+    assert module.reviewed_head(receipt, base) == (git(repo, "rev-parse", "HEAD"), "")
+
+
+def test_a_failed_republish_keeps_the_pull_request_it_opened(repo, run_dir, target, gh, signed_in):
+    """A review-round republish that fails the gate still names the pull request opened
+    earlier, so the closing step can link it in the needs-you message (PR 1773 review)."""
+    (repo / "fix.txt").write_text("fixed\n")
+    assert publish_in(repo, run_dir, target).pr_url == URL
+    gh.open_url = URL
+    Path(target.pre_push_hook).write_text("#!/bin/sh\nexit 1\n")
+    (repo / "fix.txt").write_text("fixed again\n")
+
+    again = publish_in(repo, run_dir, target)
+
+    assert (again.state, again.pr_url) == ("needs_you", URL)
+
+
+def test_a_failed_pr_create_after_the_push_ends_needs_you(repo, run_dir, target, gh, signed_in, monkeypatch):
+    """The branch is pushed but GitHub refuses `gh pr create`: the outcome says so and
+    names the branch, so Run again continues it (PR 1773 review)."""
+    real = gh.__call__
+
+    def refuse(repo_, *args, stdin=None):  # noqa: ANN001, ANN202
+        """Answer `pr create` with a GitHub error, everything else as before."""
+        if args[:2] == ("pr", "create"):
+            return subprocess.CompletedProcess(args, 1, "", "HTTP 502: Bad Gateway")
+        return real(repo_, *args, stdin=stdin)
+
+    monkeypatch.setattr(finish_module, "_gh", refuse)
+    (repo / "fix.txt").write_text("fixed\n")
+
+    done = publish_in(repo, run_dir, target)
+
+    assert (done.state, done.branch, done.pr_url) == ("needs_you", BRANCH, None)
+    assert "502" in (done.note or "")
+    assert Outcome.model_validate_json((run_dir / "out" / OUTCOME).read_text()).state == "needs_you"
+
+
+def test_ready_is_refused_after_a_failed_publish(repo, run_dir, target, gh, signed_in):
+    """A republish that failed keeps the earlier PR's link, but the fix it carried never
+    went up, so `ready` is refused until a publish succeeds (PR 1773 review)."""
+    (repo / "fix.txt").write_text("fixed\n")
+    assert publish_in(repo, run_dir, target).state == "opened"
+    gh.open_url = URL
+    Path(target.pre_push_hook).write_text("#!/bin/sh\nexit 1\n")
+    (repo / "fix.txt").write_text("fixed again\n")
+    assert publish_in(repo, run_dir, target).state == "needs_you"
+
+    with pytest.raises(ValueError, match="publish again"):
+        report(run_dir / "out", state="ready", rounds=1, note="")

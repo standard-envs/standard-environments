@@ -16,7 +16,7 @@ def test_the_intake_package_has_every_function_the_manifest_names(monkeypatch: p
     manifest = tomllib.loads((PLUGIN / "plugin.toml").read_text())
     named = [
         entry.split(":", 1)[1]
-        for table in (manifest["trigger"], manifest["slack"], manifest["sign_in"], manifest["sources"])
+        for table in (manifest["trigger"], manifest["slack"], *manifest["sign_ins"], manifest["sources"])
         for entry in table.values()
         if isinstance(entry, str) and entry.startswith("src/intake:")
     ]

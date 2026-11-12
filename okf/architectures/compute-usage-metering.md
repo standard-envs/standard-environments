@@ -74,7 +74,11 @@ refusing `UPDATE` and `DELETE` through `compute_usage_append_only()`, with soft
 references only, so a deleted job, analysis or user keeps its usage (R20):
 
 - `compute_usage_attempts`, written before the machine starts; one per Batch job
-  (`batch_job_id`, `ge-<job>-<phase>[-rN]`), per plugin run (`plugin_run:<id>`) and per
+  (`batch_job_id`, `ge-<job>-<phase>[-rN]`), per plugin run (`plugin_run:<id>` on Cloud Run;
+  a Batch plugin run's own job id, `ge-plugin-batch-<hex>`, since Batch labels its VM
+  `batch-job-id` with it and its bill lines match on that, `plugin_run_attempt_key`; a
+  Batch create that fails leaves no handle, so finish closes every open attempt filed under
+  that analysis as never started) and per
   conversation generation (`task_qa:<session>:<generation>`), whose feature is the session's
   plugin (`conversation_feature`), so Task QA stays `task_qa`.
 - `compute_usage_closes`, written once when the attempt stops, carrying the outcome,
@@ -105,7 +109,11 @@ it, so the next lane is a registry row, not a forgotten hook. The Batch runner c
 succeeded phase or a replaced placement attempt itself; every other open attempt is
 closed at the worker's terminal ack from the runner's phase report, or as never
 started. Cloud Run executions record the job template's shape (read with `jobs.get`)
-before `:run` and close from the execution's own start and completion; the Task QA
+before `:run` and close from the execution's own start and completion. A plugin on the
+`gcpbatch` lane (`BatchPluginJobs`) records its job with lane `gcpbatch`, its machine type
+and boot disk, so pricing reads its cores and RAM from the machine type and the Compute
+Engine allocation counts it; until 2026-11-11 it was recorded as Cloud Run with no shape
+and got no estimate. The Task QA
 close runs inside the finish guard, so a books error never skips the secret delete.
 A failed record (a template read error, a database error) is logged and the launch
 goes ahead, since the books never refuse a run; a failed Cloud Run close is logged the

@@ -35,6 +35,7 @@ from ge_worker.activities import JOBS, PLUGIN_RUNS, TASK_QA
 from ge_worker.batch_events import (
     BATCH_EVENTS,
     GATEWAY_CALL_EVENTS,
+    PLUGIN_BATCH_EVENTS,
     RELAY_EVENTS,
     RUN_EVENTS,
     EventConsumer,
@@ -44,6 +45,7 @@ from ge_worker.batch_events import (
     batch_job_row,
     call_record_notice,
     cloud_run_execution,
+    plugin_batch_job,
 )
 from ge_worker.service import JobService
 
@@ -1240,3 +1242,49 @@ def test_an_unparseable_number_in_metadata_is_left_empty() -> None:
         None,
     )
     assert row["completion_tokens"] == 4
+
+
+PLUGIN_BATCH_JOB = (
+    "projects/453345977606/locations/us-east1/jobs/ge-plugin-batch-" + "a" * 32
+)
+
+
+def _plugin_batch_fixture(name: str) -> list[Received]:
+    """U1's recorded `ok`-job state messages with `JobName` set to *name*."""
+    return [
+        dataclasses.replace(m, attributes={**m.attributes, "JobName": name})
+        for m in _batch_fixture()
+    ]
+
+
+def test_a_plugin_batch_notice_names_its_full_job_and_a_trials_names_none() -> None:
+    """Only a Batch plugin job's notice names a run; a trial's or bare id names none."""
+    (first, *_) = _plugin_batch_fixture(PLUGIN_BATCH_JOB)
+    assert plugin_batch_job(first) == PLUGIN_BATCH_JOB
+    trial = (
+        f"projects/1/locations/us-east1/jobs/{batch_job_id(uuid4(), BatchPhase.AGENT)}"
+    )
+    assert plugin_batch_job(Received("a", {"JobName": trial}, b"")) is None
+    assert (
+        plugin_batch_job(Received("a", {"JobName": "ge-plugin-batch-abc"}, b"")) is None
+    )
+    assert plugin_batch_job(Received("a", {}, b"")) is None
+    # The Cloud Run job is `ge-plugin-run`; its name must never read as a Batch run.
+    run_job = "projects/1/locations/us-east1/jobs/ge-plugin-run"
+    assert plugin_batch_job(Received("a", {"JobName": run_job}, b"")) is None
+
+
+async def test_a_plugin_batch_notice_wakes_its_run_once(sessions) -> None:
+    """The run recorded under a Batch job's name gets one look and one wake, as a
+    Cloud Run completion does; another run's row is left alone."""
+    run = await _plugin_run(sessions, PLUGIN_BATCH_JOB)
+    other = await _plugin_run(sessions, PLUGIN_BATCH_JOB.replace("a" * 32, "b" * 32))
+    sub, wake = FakeSubscription(), Waker()
+
+    await _consumer(sessions, wake).handle(
+        PLUGIN_BATCH_EVENTS, sub, _plugin_batch_fixture(PLUGIN_BATCH_JOB)
+    )
+
+    assert await _look(sessions, Analysis, Analysis.analysis_id, run)
+    assert await _look(sessions, Analysis, Analysis.analysis_id, other) is None
+    assert wake.calls == [(PLUGIN_RUNS, [run])]

@@ -13,6 +13,10 @@ GMAIL_TOKEN_SECRET = "alert-triage-gmail-refresh-token"
 #: The Web OAuth client the "Sign in again" link uses; a Desktop client takes loopback only.
 GMAIL_WEB_CLIENT_SECRET = "alert-triage-gmail-web-client"
 SLACK_TOKEN_SECRET = "alert-triage-slack-bot-token"
+#: The GitHub OAuth App the card's "Sign in to GitHub" uses: `{"client_id", "client_secret"}`.
+GITHUB_CLIENT_SECRET = "alert-triage-github-oauth-client"
+#: The token that sign-in returns; an OAuth App's tokens never expire.
+GITHUB_TOKEN_SECRET = "alert-triage-github-oauth-token"
 
 
 class SecretError(RuntimeError):

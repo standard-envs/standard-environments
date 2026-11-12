@@ -70,6 +70,14 @@ async def _ignore(shape: JobShape) -> None:
     """A launch recorder that keeps nothing."""
 
 
+async def test_image_reads_the_release_image_from_the_template() -> None:
+    """The Batch lane runs the image each release sets on this template."""
+    session = _Session("job-get")
+    image = await _jobs(session).image()
+    assert image.startswith("us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/")
+    assert session.calls[0][0] == "GET"
+
+
 async def test_run_records_the_templates_shape_before_starting() -> None:
     """The recorder sees the job's own CPU and memory (recorded 2026-10-18) first."""
     session = _Session("job-get", "run-short")

@@ -21,8 +21,10 @@ from ge_api.db.tables import (
     JobSubmission,
     TaskQaSession,
 )
+from ge_core.adapters.batch_plugin_jobs import JOB_PREFIX as BATCH_JOB_PREFIX
 from ge_core.adapters.cloud_run_jobs import JobShape
 from ge_core.adapters.factory import gcp_worker_credentials
+from ge_core.config import RunnerEnvironment
 from ge_core.lanes import METERED_LANES
 from ge_core.metering.payer import AttemptOutcome
 from ge_core.metering.pricing import CLOUD_RUN_LANE
@@ -157,9 +159,13 @@ async def backfill_jobs(session: AsyncSession, since: datetime, now: datetime) -
 
 
 async def backfill_analyses(
-    session: AsyncSession, since: datetime, shape: JobShape | None
+    session: AsyncSession,
+    since: datetime,
+    shape: JobShape | None,
+    batch: JobShape | None = None,
 ) -> int:
-    """One attempt per plugin run that started, at the job template's shape."""
+    """One attempt per plugin run that started: a Cloud Run one at the job template's
+    shape, a Batch one under its job id at the Batch lane's current machine."""
     rows = await session.scalars(
         sa.select(Analysis)
         .where(
@@ -170,24 +176,30 @@ async def backfill_analyses(
         .order_by(Analysis.started_at)
     )
     count = 0
-    flags = ("backfill", "current_template_shape")
     for analysis in rows:
         assert analysis.started_at is not None and analysis.ended_at is not None
-        key = plugin_run_attempt_key(str(analysis.analysis_id))
+        key = plugin_run_attempt_key(str(analysis.analysis_id), analysis.execution)
+        on_batch = key.startswith(BATCH_JOB_PREFIX)
+        used = (batch or JobShape("", "", None, None)) if on_batch else shape
+        flags = (
+            "backfill",
+            "current_lane_shape" if on_batch else "current_template_shape",
+        )
         await _record(
             session,
             Launch(
                 attempt_key=key,
                 user_id=analysis.submitted_by,
                 feature=analysis.producer.partition("@")[0],
-                lane=CLOUD_RUN_LANE,
+                lane=RunnerEnvironment.GCPBATCH.value if on_batch else CLOUD_RUN_LANE,
                 subject_kind="analysis",
                 subject_id=str(analysis.analysis_id),
-                machine_type=None,
-                region=shape.region if shape else None,
+                machine_type=used.machine_type if used else None,
+                region=(used.region or None) if used else None,
                 provisioning_model="STANDARD",
-                vcpus=shape.vcpus if shape else None,
-                memory_mib=shape.memory_mib if shape else None,
+                vcpus=used.vcpus if used else None,
+                memory_mib=used.memory_mib if used else None,
+                boot_disk_gib=used.boot_disk_gib if used else None,
                 started_at=analysis.started_at,
                 source=UsageSource.BACKFILL,
                 approximations=flags,
@@ -276,13 +288,14 @@ async def backfill(
     now: datetime,
     shape: JobShape | None,
     since: datetime = BILLING_START,
+    batch: JobShape | None = None,
 ) -> BackfillCount:
     """Rebuild every source's records since *since*, one transaction per source."""
     count = BackfillCount()
     async with sessions() as session, session.begin():
         count.phases = await backfill_jobs(session, since, now)
     async with sessions() as session, session.begin():
-        count.analyses = await backfill_analyses(session, since, shape)
+        count.analyses = await backfill_analyses(session, since, shape, batch)
     async with sessions() as session, session.begin():
         count.task_qa = await backfill_task_qa(session, since, shape)
     return count
@@ -296,6 +309,19 @@ async def current_shape(worker: Any, settings: Any) -> JobShape | None:
     return await plugin_run_jobs(worker, await gcp_worker_credentials(settings)).shape()
 
 
+def current_batch_shape(worker: Any, settings: Any) -> JobShape | None:
+    """The Batch lane's machine and disk now, as a Batch plugin run starts on them; each
+    record says so (`current_lane_shape`). None when no Batch lane is set."""
+    batch = settings.gcpbatch
+    if not batch.project:
+        return None
+    region = batch.region or worker.plugin_run_region
+    return JobShape(
+        "", region, None, None, lane=RunnerEnvironment.GCPBATCH.value,
+        machine_type=batch.machine_type, boot_disk_gib=batch.boot_disk_gb,
+    )  # fmt: skip
+
+
 async def _main() -> None:
     """Backfill from the worker's own settings, then run one allocation pass."""
     from ge_api.db.session import dispose_engine, get_sessionmaker  # noqa: PLC0415
@@ -306,9 +332,10 @@ async def _main() -> None:
     settings = WorkerSettings()
     sessions = get_sessionmaker()
     shape = await current_shape(settings, get_settings())
+    batch = current_batch_shape(settings, get_settings())
     now = datetime.now(UTC)
     try:
-        count = await backfill(sessions, now=now, shape=shape)
+        count = await backfill(sessions, now=now, shape=shape, batch=batch)
         written = await allocate_usage(sessions, now=now)
     finally:
         await dispose_engine()

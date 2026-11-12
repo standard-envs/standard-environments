@@ -448,6 +448,21 @@ def test_a_script_under_src_is_importable_by_its_bare_name() -> None:
     assert sm.dotted_names(real) == ["ra_check", "scripts.ra_check"]
 
 
+def test_a_module_under_a_plugin_include_folder_is_importable_from_that_folder() -> (
+    None
+):
+    """alert-triage includes `src/graph`, which its tests put on `sys.path`, so an
+    `import alert_triage.execute.pr_body` links to the file (nothing did before)."""
+    real = "packages/plugins/alert-triage/src/graph/alert_triage/execute/pr_body.py"
+    package = "packages/plugins/alert-triage/src/graph/alert_triage/__init__.py"
+    assert "alert_triage.execute.pr_body" in sm.dotted_names(real)
+    assert "alert_triage" in sm.dotted_names(package)
+    assert sm.dotted_names("packages/plugins/run-analysis/src/scripts/ra_check.py") == [
+        "ra_check",
+        "scripts.ra_check",
+    ]
+
+
 def test_reordering_statements_changes_behaviour() -> None:
     """`include_router` calls and model fields take effect in the order written."""
     before = "app.include_router(a)\napp.include_router(b)\n"
@@ -736,3 +751,28 @@ def test_the_picture_names_what_changed_chosen_and_left_out(repo: Path) -> None:
     assert f"import           {TEST}" in text
     assert "1 test files chosen in services/api/tests (1)" in text
     assert "1 tests only pass through this code: left out" in text
+
+
+def test_include_roots_come_from_the_tree_being_mapped(tmp_path) -> None:
+    """The hook runs the root checkout's script on a worktree, so a manifest include the
+    worktree adds names its modules while that tree is mapped (PR 1773 review)."""
+    plugin = tmp_path / "packages" / "plugins" / "new-plugin"
+    plugin.mkdir(parents=True)
+    (plugin / "plugin.toml").write_text('[skill]\ninclude = ["src/agent"]\n')
+    path = "packages/plugins/new-plugin/src/agent/new_agent/run.py"
+    assert "new_agent.run" not in sm.dotted_names(path)
+    with sm.mapping(tmp_path):
+        assert "new_agent.run" in sm.dotted_names(path)
+    assert "new_agent.run" not in sm.dotted_names(path)
+
+
+def test_an_include_outside_src_still_names_its_modules(tmp_path) -> None:
+    """A manifest may include any plugin folder, so one with no `src` or `scripts`
+    segment still names its modules from that folder (PR 1773 review)."""
+    plugin = tmp_path / "packages" / "plugins" / "new-plugin"
+    plugin.mkdir(parents=True)
+    (plugin / "plugin.toml").write_text('[skill]\ninclude = ["agent"]\n')
+    with sm.mapping(tmp_path):
+        assert sm.dotted_names(
+            "packages/plugins/new-plugin/agent/new_agent/run.py"
+        ) == ["new_agent.run"]

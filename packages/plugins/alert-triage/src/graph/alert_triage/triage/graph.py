@@ -16,7 +16,7 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.tools import BaseTool, tool
 from langgraph.checkpoint.base import BaseCheckpointSaver
 
-from ..layout import EXECUTOR_PROMPT, GRADES, OUTCOME, PATCH
+from ..layout import EXECUTOR_PROMPT, GRADES, OUTCOME
 from ..masking import MaskToolResults, masked_subagents
 from ..targets import Target
 from .decision import TriageDecision
@@ -98,7 +98,7 @@ def build_triage_agent(
             f"/{DECISION_FILE}",
             f"/{LOCKED_COPIES_FILE}",
             f"/{URL_CHECKS_FILE}",
-            *(f"/{name}" for name in (EXECUTOR_PROMPT, GRADES, OUTCOME, PATCH)),  # only code makes something act
+            *(f"/{name}" for name in (EXECUTOR_PROMPT, GRADES, OUTCOME)),  # only code makes something act
         ],
         mode="deny",
     )

@@ -29,6 +29,16 @@ def finish_sign_in(context, code):
     CALLS.append(("finish", code))
 
 
+def github_url(context, state):
+    """GitHub's authorize page, carrying the state back."""
+    return f"https://github.com/login/oauth/authorize?state={state}"
+
+
+def finish_github(context, code):
+    """Record the code GitHub returned."""
+    CALLS.append(("github", code))
+
+
 def renew(context):
     """Record that the watch was renewed after the sign-in."""
     CALLS.append(("renew", context.plugin))
@@ -37,7 +47,7 @@ def renew(context):
 
 @pytest.fixture
 def calls(tmp_path, monkeypatch) -> list[tuple[str, str]]:  # noqa: ANN001
-    """The triggered fixture with `[sign_in]` and `renew`; what its functions record."""
+    """The triggered fixture with two `[[sign_ins]]` and `renew`; what they record."""
     folder = write_triggered_plugin(tmp_path / "plugins")
     manifest = folder / "plugin.toml"
     manifest.write_text(
@@ -45,8 +55,11 @@ def calls(tmp_path, monkeypatch) -> list[tuple[str, str]]:  # noqa: ANN001
             'intake = "intake:ingest"\n',
             'intake = "intake:ingest"\nrenew = "intake:renew"\n',
         )
-        + '\n[sign_in]\nstart = "intake:sign_in_url"\n'
-        + 'finish = "intake:finish_sign_in"\n'
+        + '\n[[sign_ins]]\nname = "gmail"\ntitle = "Sign in to Gmail"\n'
+        + 'start = "intake:sign_in_url"\nfinish = "intake:finish_sign_in"\n'
+        + "renews = true\n"
+        + '\n[[sign_ins]]\nname = "github"\ntitle = "Sign in to GitHub"\n'
+        + 'start = "intake:github_url"\nfinish = "intake:finish_github"\n'
     )
     intake = folder / "intake" / "__init__.py"
     intake.write_text(intake.read_text() + HOOKS)
@@ -80,7 +93,7 @@ async def test_a_sign_in_stores_the_code_once_and_renews_the_watch(
     done = await client.get(url, headers=as_user("dev-admin"))
     again = await client.get(url, headers=as_user("dev-admin"))
 
-    assert done.status_code == 200 and "signed in again" in done.text
+    assert done.status_code == 200 and "Sign in to Gmail finished" in done.text
     assert calls == [("finish", "c-1"), ("renew", PLUGIN)]
     assert again.status_code == 400
     left = await session.scalar(
@@ -136,3 +149,35 @@ async def test_only_an_admin_may_open_the_sign_in_link(client, users, calls) -> 
         f"/plugin-events/{PLUGIN}/sign-in", headers=as_user("dev-lab")
     )
     assert response.status_code == 403
+
+
+async def test_a_named_sign_in_stores_its_code_and_renews_nothing(
+    client, users, calls
+) -> None:
+    """The card's GitHub button: its own consent page and return path, and no watch
+    renewal, since only the mailbox row asks for one."""
+    response = await client.get(
+        f"/plugin-events/{PLUGIN}/sign-in/github", headers=as_user("dev-admin")
+    )
+    assert response.status_code == 303
+    location = response.headers["location"]
+    assert location.startswith("https://github.com/login/oauth/authorize?")
+    state = parse_qs(urlsplit(location).query)["state"][0]
+
+    done = await client.get(
+        f"/plugin-events/{PLUGIN}/sign-in/github/callback?code=g-1&state={state}",
+        headers=as_user("dev-admin"),
+    )
+
+    assert done.status_code == 200 and "Sign in to GitHub finished" in done.text
+    assert calls == [("github", "g-1")]
+
+
+async def test_a_sign_in_the_plugin_does_not_declare_is_not_found(
+    client, users, calls
+) -> None:
+    """Only a declared row has a consent page."""
+    response = await client.get(
+        f"/plugin-events/{PLUGIN}/sign-in/slack", headers=as_user("dev-admin")
+    )
+    assert response.status_code == 404

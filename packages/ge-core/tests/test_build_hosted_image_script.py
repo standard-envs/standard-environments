@@ -1054,3 +1054,26 @@ def test_the_zero_image_stages_the_files_its_dockerfile_copies(
     tag = "r.example/p/ge/zero:sha-abc"
     command = mod.build_command(mod.IMAGES["zero"], tag, "abc", tmp_path, push=True)
     assert command[-1] == str(tmp_path) and tag in command
+
+
+def test_every_file_a_plugin_manifest_names_ships_in_the_image() -> None:
+    """A role's `claude_settings` is copied from the plugin folder in the image, so it
+    must sit under a path `_plugin_paths` ships (PR 1773: alert triage's did not)."""
+    from ge_core.run_plugins import load_plugins
+
+    module = _load()
+    shipped = [PurePosixPath(path) for path in module._plugin_paths()]
+    root = SCRIPTS.parent / "packages" / "plugins"
+    named = [
+        PurePosixPath("packages/plugins") / found.folder.name / role.claude_settings
+        for found in load_plugins(root)
+        for role in found.manifest.roles
+        if role.claude_settings is not None
+    ]
+    assert named, "no manifest names a claude_settings file to check"
+    unshipped = [
+        str(path)
+        for path in named
+        if not any(path == item or item in path.parents for item in shipped)
+    ]
+    assert unshipped == []
