@@ -744,10 +744,10 @@
       "type": "text",
       "x": 60,
       "y": 490,
-      "width": 768,
-      "height": 25,
-      "text": "SANDBOX  read tokens; the actor pushes as you, no workflow scope",
-      "originalText": "SANDBOX  read tokens; the actor pushes as you, no workflow scope",
+      "width": 573,
+      "height": 50.0,
+      "text": "SANDBOX  a container per role on a Batch VM\n         actor pushes as you, no workflow scope",
+      "originalText": "SANDBOX  a container per role on a Batch VM\n         actor pushes as you, no workflow scope",
       "fontSize": 20,
       "fontFamily": 3,
       "textAlign": "left",
@@ -759,7 +759,8 @@
       "roughness": 0,
       "opacity": 100,
       "seed": 170003,
-      "lineHeight": 1.25
+      "lineHeight": 1.25,
+      "version": 4
     },
     {
       "id": "clone_label",
@@ -1196,9 +1197,9 @@
       "id": "triage_text",
       "type": "text",
       "x": 490,
-      "y": 626,
+      "y": 625.0,
       "width": 280,
-      "height": 60,
+      "height": 60.0,
       "text": "Triage agent\nLangGraph deep agent\nmodel set in Settings",
       "originalText": "Triage agent\nLangGraph deep agent\nmodel set in Settings",
       "fontSize": 16,
@@ -1213,7 +1214,8 @@
       "roughness": 0,
       "opacity": 100,
       "seed": 210002,
-      "lineHeight": 1.25
+      "lineHeight": 1.25,
+      "version": 2
     },
     {
       "id": "grader_shape",
@@ -1660,11 +1662,11 @@
       "id": "fixer_text",
       "type": "text",
       "x": 1180,
-      "y": 576,
+      "y": 567.5,
       "width": 220,
-      "height": 52,
-      "text": "Fixer  L1, L2\nsame model as triage\nshell, publish tool, kit",
-      "originalText": "Fixer  L1, L2\nsame model as triage\nshell, publish tool, kit",
+      "height": 70.0,
+      "text": "Fixer  L1, L2\nsame model as triage\nreviewer subagent\nshell, publish tool, kit",
+      "originalText": "Fixer  L1, L2\nsame model as triage\nreviewer subagent\nshell, publish tool, kit",
       "fontSize": 14,
       "fontFamily": 3,
       "textAlign": "center",
@@ -1677,7 +1679,8 @@
       "roughness": 0,
       "opacity": 100,
       "seed": 250002,
-      "lineHeight": 1.25
+      "lineHeight": 1.25,
+      "version": 3
     },
     {
       "id": "exec_shape",
@@ -1715,11 +1718,11 @@
       "id": "exec_text",
       "type": "text",
       "x": 1180,
-      "y": 696,
+      "y": 687.5,
       "width": 220,
-      "height": 52,
-      "text": "Executor  L3, L4, L5\nClaude Code, Sonnet 5.5\naccepts, amends or rejects",
-      "originalText": "Executor  L3, L4, L5\nClaude Code, Sonnet 5.5\naccepts, amends or rejects",
+      "height": 70.0,
+      "text": "Executor  L3, L4, L5\nClaude Code, Sonnet 5.5\nSonnet 5.5 review subagent\naccepts, amends or rejects",
+      "originalText": "Executor  L3, L4, L5\nClaude Code, Sonnet 5.5\nSonnet 5.5 review subagent\naccepts, amends or rejects",
       "fontSize": 14,
       "fontFamily": 3,
       "textAlign": "center",
@@ -1733,7 +1736,7 @@
       "opacity": 100,
       "seed": 250004,
       "lineHeight": 1.25,
-      "version": 2
+      "version": 3
     },
     {
       "id": "a_route_fixer",
