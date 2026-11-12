@@ -323,7 +323,7 @@ def run_review(
     key_version: str = PLACEHOLDER,
     skills_hash: str | None = None,
     snapshot_hash: str = PLACEHOLDER,
-    team: str = "one",
+    team: str | None = None,
     reviewers: Sequence[str] | None = None,
     models: Mapping[str, str] | None = None,
     parallel: int | None = None,
@@ -360,6 +360,7 @@ def run_review(
     entry = registry[runner]
     # A run without its key starts no agent; an order's variables all reach the agent.
     keys = {**read_secrets(entry, env_file), **read_env_file(order_env)}
+    team = team or entry.team
     if team not in TEAMS:
         raise ValueError(f"team must be one of {', '.join(TEAMS)}, not {team!r}")
     separate = team == "separate"

@@ -73,6 +73,11 @@ class RunnerEntry:
     # Folders the launcher creates before the agent starts, for an agent that will not
     # create them itself (Codex refuses a CODEX_HOME that does not exist).
     make_dirs: tuple[str, ...]
+    # The card pick a row serves: the harness and credential kind of a platform order.
+    harness: str | None = None
+    credential: str | None = None
+    # How the row's reviewers are run unless the caller says: one main agent, or each its own.
+    team: str = "one"
 
     @property
     def activity(self) -> Callable[[dict[str, str]], RolloutActivity | ClaudeActivity]:
@@ -103,6 +108,10 @@ def _entry(name: str, raw: dict) -> RunnerEntry:
     skills = raw.get("skills") or {}
     if "copy_to" not in skills:
         raise RegistryError(f"runner {name!r}: needs [skills] copy_to")
+    if raw.get("credential") not in (None, "sign_in", "api_key"):
+        raise RegistryError(f"runner {name!r}: credential must be sign_in or api_key")
+    if raw.get("team", "one") not in ("one", "separate"):
+        raise RegistryError(f"runner {name!r}: team must be one or separate")
     secrets = raw.get("secrets") or {}
     if not isinstance(secrets, dict) or not all(isinstance(v, str) and v for v in secrets.values()):
         raise RegistryError(f"runner {name!r}: [secrets] maps a variable to the name of its source")
@@ -119,6 +128,9 @@ def _entry(name: str, raw: dict) -> RunnerEntry:
         metadata=metadata,
         secrets=dict(secrets),
         make_dirs=tuple(raw.get("make_dirs") or ()),
+        harness=raw.get("harness"),
+        credential=raw.get("credential"),
+        team=raw.get("team", "one"),
     )
 
 
@@ -127,6 +139,15 @@ def load_registry(path: Path | str | None = None) -> dict[str, RunnerEntry]:
     with Path(path or REGISTRY_PATH).open("rb") as fh:
         raw = tomllib.load(fh)
     return {name: _entry(name, table) for name, table in raw.items()}
+
+
+def row_for(registry: Mapping[str, RunnerEntry], harness: str, credential: str) -> RunnerEntry:
+    """The one row that serves a card pick; RegistryError when none or several do."""
+    found = [e for e in registry.values() if (e.harness, e.credential) == (harness, credential)]
+    if len(found) != 1:
+        names = ", ".join(e.name for e in found) or "none"
+        raise RegistryError(f"no single runner row for {harness} on a {credential} pick: {names}")
+    return found[0]
 
 
 def _from_env_file(path: Path | str | None, name: str) -> str | None:
