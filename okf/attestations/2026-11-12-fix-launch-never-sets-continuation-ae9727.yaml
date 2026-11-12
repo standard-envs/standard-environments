@@ -1,0 +1,49 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/fix-launch-never-sets-continuation"
+  at: "2026-11-12T11:28:07Z"
+  kind: reread
+  status: pass
+  method: "Read the rewritten 'Continue until budget' section and the launcher-controls sentence against JobSubmitRequest and RunGroupLaunchRequest in schemas.py, plan_continuation in continuation.py, _canonical_run_intent in run_groups.py, _RETIRED_LAUNCH_FIELDS and _current_launch in run_group_reruns.py, _replayed_launch in round_completion.py and the launch forms (run-setup.tsx, benchmark-run-launcher.tsx); the rest of the note was not re-read."
+  details: "No launch sets continue-until-budget: both launch bodies lose the field (422 for a body that sends it), a stored launch drops it on rerun, and the forms offer no control."
+- note: "okf/schemas/task-toml.md"
+  by: "claude/fix-launch-never-sets-continuation"
+  at: "2026-11-12T11:28:08Z"
+  kind: reread
+  status: pass
+  method: "Read the [metadata.ge] continue_until_budget section against task_continuation in ge_core/harbor/continuation.py and plan_continuation in continuation.py; the rest of the note was not re-read."
+  details: "task.toml is the only place continue-until-budget is set; the sentence that a user can flip it per launch is removed."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/fix-launch-never-sets-continuation"
+  at: "2026-11-12T11:28:09Z"
+  kind: reread
+  status: pass
+  method: "Read the edited sentences in Converting a round, Locked at start and the outside-score bullet against _fits, _locked_options, resolved_setup, _picked_setup, _differences and start_campaign in campaigns.py, and _replayed_launch, _launches_round_model and same_options; the rest of the note was not re-read."
+  details: "No plan names continuation on any row kind, no campaign locks it, and neither the carry nor a hold compares it; the refusal text loses the word continuation."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/fix-launch-never-sets-continuation"
+  at: "2026-11-12T11:28:10Z"
+  kind: reread
+  status: pass
+  method: "Read the launch-draft sentence against LaunchDraft in web/src/lib/launch-draft.ts and the round-completion passage against _replayed_launch and _launches_round_model in round_completion.py; the rest of the note was not re-read."
+  details: "The saved launch draft holds no continuation pick; an exact row's plan no longer forces its digest's continuation and a running launch holds either exact row."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/fix-launch-never-sets-continuation"
+  at: "2026-11-12T11:28:11Z"
+  kind: reread
+  status: pass
+  method: "Read the one edited sentence on codex's continue_* options against CONTINUATION_SUPPORT in ge_core/harbor/continuation.py and plan_continuation; the rest of the note was not re-read."
+  details: "GE sets the codex continuation kwargs when a task continues until budget, not when a launch does."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/fix-launch-never-sets-continuation"
+  at: "2026-11-12T11:28:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: read the opening section (stored fields and read-time validation) and searched the body for continue_until_budget, verifier_modes, config and document; it names no continuation field. task_display.py stops writing the continue_until_budget key and its reader takes instruction, task_toml and criteria by name, so no projector version moves. Rest of the body not re-read."
+  details: "Attestation only: the prepared task document no longer carries continue_until_budget; a stored document that still has the key reads the same."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/fix-launch-never-sets-continuation"
+  at: "2026-11-12T11:28:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body for run-setup, time budget and continu; its one hit lists run-setup among the starter guide slugs, unchanged. The guide's own text changed (one table row removed, one paragraph rewritten), not how guides are seeded or bound. Body not re-read."
+  details: "Attestation only: the run-setup starter guide says each task decides continue-until-budget."
