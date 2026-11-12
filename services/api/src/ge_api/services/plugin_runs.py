@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
@@ -52,11 +52,14 @@ from ge_api.services.analyses import (
     resolve_target,
 )
 from ge_api.services.credentials import (
+    REFRESHABLE,
     CredentialPreflight,
     CredentialUnusable,
     credential_health,
     lock_credential_admission_scope,
+    preflight_lead,
     read_credential,
+    refresh_subscription_credential_if_due,
 )
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.jobs import (
@@ -69,10 +72,16 @@ from ge_api.services.task_tree import TaskFileNotFound
 from ge_api.settings import ApiSettings
 from ge_core.adapters.factory import Services
 from ge_core.adapters.model_catalogs import ModelCatalogService
+from ge_core.credentials.oauth_refresh import (
+    OAuthRefreshRefused,
+    OAuthRefreshUnavailable,
+)
 from ge_core.models.credential import (
     RUNNABLE_HEALTH,
     CredentialKind,
+    CredentialProvider,
     CredentialRole,
+    agent_secret,
     provider_display_name,
 )
 from ge_core.models.model_providers import (
@@ -85,7 +94,7 @@ from ge_core.models.model_providers import (
 )
 from ge_core.models.model_shapes import login_deployment_alias
 from ge_core.pinned_clis import pinned_cli, plugin_harnesses_for
-from ge_core.plugin_exec import gateway_channel
+from ge_core.plugin_exec import gateway_channel, gateway_env, gateway_file_texts
 from ge_core.ports.gateway_route import (
     GATEWAY_PROTOCOL_DEFINITIONS,
     GatewayChannel,
@@ -93,6 +102,7 @@ from ge_core.ports.gateway_route import (
     GatewayRouteLifecycle,
 )
 from ge_core.ports.identity import Principal, Role
+from ge_core.ports.secrets import SecretStore
 from ge_core.ports.storage import ObjectStorage
 from ge_core.run_plugins import (
     DEFAULT_ROLE,
@@ -159,9 +169,17 @@ def plugin_launch(found: Plugin, row: PluginSettings | None) -> PluginLaunch:
     """Who may launch *found*: its saved switch, or the default of one never saved."""
     if row is not None:
         return PluginLaunch(row.launch)
-    if found.manifest.conversational:
+    if found.manifest.conversational or found.manifest.external:
         return PluginLaunch.ADMINS
     return PluginLaunch.EVERYONE
+
+
+def launch_levels(found: Plugin) -> tuple[PluginLaunch, ...]:
+    """The switch values *found*'s card offers: an external plugin hands its pick to
+    a runner as the admin who saved it, so it is never open to everyone."""
+    if found.manifest.external:
+        return (PluginLaunch.ADMINS, PluginLaunch.OFF)
+    return tuple(PluginLaunch)
 
 
 def switch_refusal(launch: PluginLaunch, principal: Principal) -> str | None:
@@ -218,7 +236,52 @@ _REFUSALS = {
     "admins_only": "an admin has limited this plugin to admins",
     "not_set_up": "an admin has not chosen this plugin's CLI, model and credential",
     "not_picked": "choose your own CLI, model and credential in Settings, Plugins",
+    "external": "this plugin runs outside the app; nothing launches it here",
 }
+
+
+def launch_refusal(
+    launch: PluginLaunch, picks: Mapping[str, PluginPick], principal: Principal
+) -> str | None:
+    """Why *principal* may not launch under the *launch* switch and *picks*, in the
+    words every plugin uses; None when they may."""
+    code = _refusal(launch, picks, principal)
+    return _REFUSALS[code] if code is not None else None
+
+
+#: An own pick naming a CLI but no credential is the platform key's route, which runs
+#: no plugin (`_refusal` wants a credential), so the save refuses it.
+NO_OWN_CREDENTIAL = (
+    "choose a sign-in or API key of your own; plugins never run on the platform key"
+)
+
+
+async def pick_credential_refusal(
+    session: AsyncSession, launch: PluginLaunch, credential: UserCredential | None
+) -> str | None:
+    """Why a launch on a saved pick's *credential* is refused, in a plugin launch's
+    words: it is gone, or its owner is no longer an active account."""
+    own = launch == PluginLaunch.EVERYONE
+    if credential is None:
+        return _REFUSALS["not_picked" if own else "not_set_up"]
+    if not await parties_active(session, credential.user_id):
+        return _OWN_UNUSABLE if own else _UNUSABLE
+    return None
+
+
+def refuse_keyless_own_picks(picks: Iterable[PluginPick]) -> None:
+    """Refuse saving an own pick that names a CLI with no credential of its own."""
+    if any(pick.agent is not None and pick.credential_id is None for pick in picks):
+        raise PluginRunRefused(NO_OWN_CREDENTIAL, code="own_credential_required")
+
+
+def own_pick_refused(launch: PluginLaunch) -> PluginRunRefused | None:
+    """Why no one may save a pick of their own under *launch*: only Everyone takes
+    one."""
+    if launch == PluginLaunch.EVERYONE:
+        return None
+    code = "off" if launch == PluginLaunch.OFF else "admins_only"
+    return PluginRunRefused(_REFUSALS[code], code=code)
 
 
 def _effort(options: Mapping[str, Any] | None) -> str | None:
@@ -308,6 +371,8 @@ async def launch_options(
 ) -> LaunchOptions:
     """The plugin's targets, and why *principal* may not launch it, if they may not."""
     found = load(name)
+    if found.manifest.external:
+        return LaunchOptions(found.name, found.version, found.targets, "external")
     row = await session.get(PluginSettings, name)
     picks = await launch_picks(session, found, row, principal)
     refusal = _refusal(plugin_launch(found, row), picks, principal)
@@ -461,20 +526,35 @@ def _check_role(found: Plugin, role: str, agent: str | None) -> None:
         )
 
 
+def plugin_gateway_channel(agent: str) -> GatewayChannel | None:
+    """The gateway channel *agent*'s pinned CLI reads an API key from; None for a CLI
+    that takes a sign-in only."""
+    row = pinned_cli(agent)
+    return gateway_channel(row.run) if row is not None and row.run else None
+
+
+def own_key_gateway_pair(
+    agent: str, provider: CredentialProvider
+) -> tuple[ModelProvider | None, GatewayChannel | None]:
+    """The rule for a plugin pick on an API key, read by admission and by the picker's
+    roster: *provider*'s own-key row (the upstream) and *agent*'s gateway channel."""
+    own_key = litellm_byok_provider(provider)
+    upstream = own_key if own_key is not None and own_key.upstream is not None else None
+    return upstream, plugin_gateway_channel(agent)
+
+
 def _gateway_pair(
     agent: str, credential: UserCredential
 ) -> tuple[ModelProvider, GatewayChannel]:
     """The key's own-key row (the upstream) and the harness's gateway channel (its own
     protocol); a refusal names the one that is missing."""
-    row = pinned_cli(agent)
-    channel = gateway_channel(row.run) if row is not None and row.run else None
+    own_key, channel = own_key_gateway_pair(agent, credential.provider)
     if channel is None:
         raise PluginRunRefused(
             f"{agent} takes a sign-in only; it has no API-key gateway route",
             code="route_not_offered",
         )
-    own_key = litellm_byok_provider(credential.provider)
-    if own_key is None or own_key.upstream is None:
+    if own_key is None:
         raise PluginRunRefused(
             f"the gateway cannot call {provider_display_name(credential.provider)} "
             "API keys",
@@ -634,10 +714,10 @@ async def save_own_pick(
     takes one; each credential must be their own."""
     found = load(name)
     launch = plugin_launch(found, await session.get(PluginSettings, name))
-    if launch != PluginLaunch.EVERYONE:
-        code = "off" if launch == PluginLaunch.OFF else "admins_only"
-        raise PluginRunRefused(_REFUSALS[code], code=code)
+    if (refused := own_pick_refused(launch)) is not None:
+        raise refused
     given = await _checked_picks(session, principal, found, pick, roles)
+    refuse_keyless_own_picks(given.values())
     await _write_own_picks(session, principal.user_id, found, given)
 
 
@@ -653,6 +733,11 @@ async def save_settings(
     """An admin's settings for *name*, on credentials of their own. On Everyone, or
     leaving it for Off or with no pick, the pick is theirs and the shared one stays."""
     found = load(name)
+    if launch not in launch_levels(found):
+        raise PluginRunRefused(
+            f"{found.manifest.title} cannot be set to {launch.value}",
+            code="launch_not_offered",
+        )
     given = await _checked_picks(session, principal, found, pick, roles)
     row = await session.get(PluginSettings, name, with_for_update=True)
     # An Everyone card shows the saver's own pick: Off saves that pick as theirs, and
@@ -686,6 +771,118 @@ async def save_settings(
         saved_role.updated_at = row.updated_at
     await session.flush()
     return row
+
+
+@dataclass(frozen=True)
+class ExternalOrder:
+    """What an external plugin's runner is handed: the card's pick, and how the picked
+    CLI is given its credential (variables, files in its HOME, and its key variable)."""
+
+    harness: str
+    model: str
+    effort: str | None
+    credential: CredentialKind
+    env: Mapping[str, str]
+    files: Mapping[str, str]
+    #: The variable the runner fills with its own SE key; None for a sign-in.
+    key_env: str | None
+
+
+async def external_order(
+    session: AsyncSession,
+    store: SecretStore,
+    principal: Principal,
+    name: str,
+    *,
+    gateway_base_url: str | None,
+) -> ExternalOrder:
+    """The card's pick for an external plugin's runner, called as the admin whose
+    credential it is: a sign-in as its CLI reads it, or an API key's gateway address."""
+    found = load(name)
+    if not found.manifest.external:
+        raise PluginRunRefused(
+            f"{found.manifest.title} runs in the app; it has no order",
+            code="not_external",
+        )
+    row = await session.get(PluginSettings, name)
+    if plugin_launch(found, row) == PluginLaunch.OFF:
+        raise PluginRunRefused(_REFUSALS["off"], code="off")
+    pick = (await saved_picks(session, found, row))[found.role_names[0]]
+    cli = pinned_cli(pick.agent or "")
+    credential = (
+        await session.get(UserCredential, pick.credential_id)
+        if pick.credential_id
+        else None
+    )
+    if not pick.model or cli is None or cli.run is None or credential is None:
+        raise PluginRunRefused(
+            "pick a CLI, model and credential in Settings, Plugins", code="not_set_up"
+        )
+    if credential.user_id != principal.user_id:
+        raise PluginRunRefused(
+            "this card's credential belongs to the admin who saved it; ask with "
+            "their SE key",
+            code="not_yours",
+        )
+    # A sign-in past its expiry is rotated before its health is read, as a job's
+    # preflight does (`preflight_refresh`); a revoked one is refused by the refresh.
+    if (credential.provider, credential.kind) in REFRESHABLE:
+        try:
+            credential = (
+                await refresh_subscription_credential_if_due(
+                    session,
+                    store,
+                    credential_id=credential.credential_id,
+                    user_id=credential.user_id,
+                    within=preflight_lead(credential),
+                )
+                or credential
+            )
+        except (
+            OAuthRefreshRefused,
+            OAuthRefreshUnavailable,
+            CredentialUnusable,
+        ) as exc:
+            raise PluginRunRefused(_OWN_UNUSABLE, code="credential_unusable") from exc
+    if credential_health(credential) not in RUNNABLE_HEALTH:
+        raise PluginRunRefused(_OWN_UNUSABLE, code="credential_unusable")
+    effort = _effort(pick.agent_options)
+    model = picked_model(pick.model, pick.picked_model, credential).cli_model
+    if credential.kind is CredentialKind.API_KEY:
+        if gateway_base_url is None:
+            raise PluginRunRefused(_NO_GATEWAY, code="gateway_required")
+        # The address pins the picked model, as a run's own gateway key serves only it.
+        address = f"{gateway_base_url.rstrip('/')}/k/{credential.label}/{model}"
+        return ExternalOrder(
+            cli.run.harbor_agent or cli.name,
+            model,
+            effort,
+            credential.kind,
+            gateway_env(cli.run, base_url=address, model=model),
+            gateway_file_texts(cli.run, base_url=address),
+            cli.run.api_key_env,
+        )
+    # Reviewed 2026-11-12 (pre-push review): a login the runner's CLI rotates is not
+    # written back here. The platform refreshes first, so the runner starts on a fresh
+    # token; whether its CLI still rewrites the file is measured when the workflows
+    # start asking, and the write-back ships with them (TM-36).
+    secret = agent_secret(
+        cli.run,
+        credential.provider,
+        credential.kind,
+        await store.get(credential.secret_ref),
+    )
+    env = {cli.run.signin_env: secret} if cli.run.signin_env else {}
+    files = {} if env or cli.signin_file is None else {cli.signin_file: secret}
+    return ExternalOrder(
+        cli.run.harbor_agent or cli.name,
+        model,
+        effort,
+        credential.kind,
+        env,
+        files,
+        None,
+    )
 
 
 def _write_pick(row: PluginSettings | PluginRoleSettings, pick: PluginPick) -> None:
@@ -774,6 +971,8 @@ async def launch_plugin_run(
             f"Open {found.manifest.title} to start a conversation",
             code="unsupported_target",
         )
+    if found.manifest.external:
+        raise PluginRunRefused(_REFUSALS["external"], code="external")
     if spec.kind.value not in found.targets:
         raise PluginRunRefused(
             f"{name} does not read a {spec.kind.value}", code="unsupported_target"

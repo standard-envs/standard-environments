@@ -421,21 +421,16 @@ async def _declares(
 
 
 @pytest.mark.parametrize(
-    ("row_continued", "task_continues", "planned"),
-    [
-        (False, False, True),
-        (False, True, False),
-        (True, True, True),
-        (True, False, False),
-    ],
+    ("row_continued", "task_continues"),
+    [(False, False), (False, True), (True, True), (True, False)],
     ids=(
-        "plain-row-short-task",
-        "plain-row-long-task",
-        "continued-row-long-task",
-        "continued-row-short-task",
+        "plain-trial-short-task",
+        "plain-trial-long-task",
+        "continued-trial-long-task",
+        "continued-trial-short-task",
     ),
 )
-async def test_an_exact_rounds_plan_offers_only_tasks_whose_own_setting_lands_in_it(
+async def test_an_exact_rounds_plan_offers_every_missing_task_of_the_setup(
     client,
     session,
     users,
@@ -444,10 +439,9 @@ async def test_an_exact_rounds_plan_offers_only_tasks_whose_own_setting_lands_in
     tmp_path,
     row_continued: bool,
     task_continues: bool,
-    planned: bool,
 ) -> None:
-    """A plan names no continuation and leaves out a task whose own task.toml setting
-    fills another row: it would run, land there, and be offered here again."""
+    """One setup is one row whether its tasks continue (2026-11-12), so the plan names
+    no continuation and offers the missing task whatever its own task.toml says."""
     dataset_id, children, _ = await _round_source(client, session, fake_catalogs)
     await _own_api_key(client, session, OTHER)
     if row_continued:
@@ -466,22 +460,18 @@ async def test_an_exact_rounds_plan_offers_only_tasks_whose_own_setting_lands_in
 
     preview = await client.get(_completion_url(dataset_id), headers=as_user(OTHER))
 
-    if planned:
-        assert preview.status_code == 200, preview.text
-        [request] = preview.json()["requests"]
-        assert request["selection"]["task_ids"] == [str(children[1].task_id)]
-        assert "continue_until_budget" not in request["run"]
-    else:
-        assert preview.status_code == 409, preview.text
-        holds = "do" if row_continued else "do not"
-        assert f"this row holds the tasks that {holds}" in preview.json()["detail"]
+    assert preview.status_code == 200, preview.text
+    [request] = preview.json()["requests"]
+    assert request["selection"]["task_ids"] == [str(children[1].task_id)]
+    assert "continue_until_budget" not in request["run"]
+    assert "continue_until_budget" not in request["run"]["agent_options"]
 
 
-async def test_an_exact_rounds_plan_refuses_a_task_setting_that_is_not_true_or_false(
+async def test_an_exact_rounds_plan_reads_no_task_bundle(
     client, session, users, fake_catalogs, bundle_storage, tmp_path
 ) -> None:
-    """A missing task whose `[metadata.ge] continue_until_budget` is no boolean refuses
-    the plan with that reason, as it refuses a launch."""
+    """The plan costs what it returns: it opens no task.toml, so a missing task whose
+    setting is no boolean still plans, and its launch is what refuses it."""
     dataset_id, children, _ = await _round_source(client, session, fake_catalogs)
     await _own_api_key(client, session, OTHER)
     declared = '\n[metadata.ge]\ncontinue_until_budget = "yes"\n'
@@ -491,8 +481,9 @@ async def test_an_exact_rounds_plan_refuses_a_task_setting_that_is_not_true_or_f
 
     preview = await client.get(_completion_url(dataset_id), headers=as_user(OTHER))
 
-    assert preview.status_code == 409, preview.text
-    assert "continue_until_budget must be true or false" in preview.json()["detail"]
+    assert preview.status_code == 200, preview.text
+    [request] = preview.json()["requests"]
+    assert request["selection"]["task_ids"] == [str(missing)]
 
 
 async def _own_sign_in(session, user: str, *, label: str) -> str:

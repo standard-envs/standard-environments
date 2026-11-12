@@ -501,7 +501,8 @@ describe("RowRoundProgress", /** The panel a private or model-group page shows. 
     await user.click(screen.getByRole("button", { name: "Convert to Campaign" }));
     const confirm = await screen.findByRole("group", { name: "Convert round to campaign" });
     expect(await within(confirm).findByText(/models for this credential are being listed/)).toHaveAttribute("role", "status");
-    expect(models).toHaveBeenCalledWith(CONFIGURATION.harness, expect.anything(), "0.155.0");
+    // The last argument is the plugin-picks flag: a round reads the trial roster.
+    expect(models).toHaveBeenCalledWith(CONFIGURATION.harness, expect.anything(), "0.155.0", false);
     expect(within(confirm).getByRole("button", { name: "Start campaign" })).toBeDisabled();
 
     // The stored listing's live event re-reads the row; here the cache is re-read by hand.

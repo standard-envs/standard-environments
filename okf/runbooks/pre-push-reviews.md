@@ -209,7 +209,9 @@ them. They are listed in "Moving this repo's pin" in `okf/runbooks/harbor-update
 A file under an `OWNED_TREES` row is owned by that row's test: the run-analysis eval
 tasks by the test that rebuilds and compares them, migrations by
 `services/api/tests/test_migrations.py`. Any other Python file a plugin's tests cannot
-import runs that plugin's own suite; the next tree is a row. These static links are
+import runs that plugin's own suite; the next tree is a row. A Markdown file in a plugin
+folder also runs that plugin's suite when the folder has a `tests/`; since 2026-11-12 one
+with none selects no suite, because pytest exits 4 on a path that is not there. These static links are
 candidates, not proof that the source executed. Empty initializers also require
 links: adding or removing one can change package resolution.
 

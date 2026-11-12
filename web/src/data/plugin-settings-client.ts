@@ -16,6 +16,10 @@ export type PluginLaunch = "everyone" | "admins" | "off";
 
 export interface PluginSettings extends PluginPick {
   readonly conversational?: boolean;
+  /** The plugin runs outside the app: a workflow asks for this card's pick. */
+  readonly external?: boolean;
+  /** The launch values this card offers; all three when the API names none. */
+  readonly launchLevels?: readonly PluginLaunch[];
   readonly plugin: string;
   readonly title: string;
   readonly version: string;
@@ -131,14 +135,18 @@ const roleWireSchema = z.object({
   ...pickWire,
 });
 
+const launchWire = z.enum(["everyone", "admins", "off"]);
+
 const pluginWireSchema = z.object({
   conversational: z.boolean().default(false),
+  external: z.boolean().default(false),
+  launch_levels: z.array(launchWire).default(["everyone", "admins", "off"]),
   plugin: z.string(),
   title: z.string(),
   version: z.string(),
   description: z.string(),
   targets: z.array(z.string()),
-  launch: z.enum(["everyone", "admins", "off"]),
+  launch: launchWire,
   ...pickWire,
   clis: z.array(z.string()),
   updated_at: z.string().nullable(),
@@ -167,6 +175,8 @@ function fromWire(wire: z.infer<typeof pluginWireSchema>): PluginSettings {
   return {
     plugin: wire.plugin,
     conversational: wire.conversational,
+    external: wire.external,
+    launchLevels: wire.launch_levels,
     title: wire.title,
     version: wire.version,
     description: wire.description,
@@ -259,12 +269,13 @@ export async function saveOwnPluginPick(plugin: string, write: PluginPickWrite):
 
 /** The caller's own Harbor checks pick and the CLIs Harbor's checker can drive; with no
  *  pick, a press is refused (nothing runs on a platform default). */
-export type HarborChecksPick = PluginPick & Pick<PluginSettings, "clis" | "gateway">;
+export type HarborChecksPick = PluginPick & Pick<PluginSettings, "clis" | "gateway" | "launch">;
 
 const harborChecksPickWire = z.object({
   ...pickWire,
   clis: z.array(z.string()),
   gateway: z.literal("litellm").nullish(),
+  launch: z.enum(["everyone", "admins", "off"]).default("everyone"),
 });
 
 /** A Harbor checks pick from its wire shape. */
@@ -277,10 +288,11 @@ function harborChecksPickFromWire(wire: z.infer<typeof harborChecksPickWire>): H
     pickedModel: wire.picked_model,
     clis: wire.clis,
     gateway: wire.gateway,
+    launch: wire.launch,
   };
 }
 
-/** The caller's own Harbor checks pick. */
+/** Who may press Harbor checks, and the pick the caller's settings show: an admin's is the shared one when the switch is not Everyone. */
 export async function fetchHarborChecksPick(signal?: AbortSignal): Promise<HarborChecksPick> {
   const response = await fetch(`${API_BASE_URL}/settings/harbor-checks`, { cache: "no-store", signal });
   return harborChecksPickFromWire(harborChecksPickWire.parse(await parsed(response)));
@@ -292,6 +304,16 @@ export async function saveHarborChecksPick(pick: PluginPick): Promise<HarborChec
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(pickWrite(pick)),
+  });
+  return harborChecksPickFromWire(harborChecksPickWire.parse(await parsed(response)));
+}
+
+/** An admin's Harbor checks switch, with the pick admins' presses run on when it is not Everyone. */
+export async function saveHarborChecksSettings(launch: PluginLaunch, pick: PluginPick): Promise<HarborChecksPick> {
+  const response = await fetch(`${API_BASE_URL}/settings/harbor-checks/admin`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ launch, ...pickWrite(pick) }),
   });
   return harborChecksPickFromWire(harborChecksPickWire.parse(await parsed(response)));
 }

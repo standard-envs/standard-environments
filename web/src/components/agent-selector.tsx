@@ -821,7 +821,8 @@ export function AgentSelector({
   ) => void;
   /** Version picker and same-CLI A/B; only the benchmark launcher forwards picks. */
   pickHarnessVersions?: boolean;
-  /** A campaign's launch: the caller's own routes only, each with why it cannot be used. */
+  /** A campaign launch or a plugin pick: the caller's own routes only, each with why it
+   *  cannot be used; the platform key's routes are neither offered nor counted. */
   ownRoutesOnly?: boolean;
   /** A join: the card stays as its host seeded it, and only the route can change. */
   targetLocked?: boolean;
@@ -1440,7 +1441,7 @@ export function AgentSelector({
               ? undefined
               : "";
           const sourceCount =
-            platformProviders.length +
+            (ownRoutesOnly ? 0 : platformProviders.length) +
             selfHostedSources.length +
             byokRoutes.length +
             (offersNativeRoute ? 1 : 0);
@@ -1476,12 +1477,16 @@ export function AgentSelector({
                       agent.credentialProvider,
                     ) ?? agent.modelCatalog.reason)
                   : undefined;
+          // Only the search below lists an own-key route's models, so any row with one
+          // uses it (a plugin's langgraph, an account with a key beside or without a sign-in).
+          const hasOwnKeyRoute = byokRoutes.length > 0;
           // 193: a gateway-only row searches the same platform OpenRouter
           // catalog a BYO credential does; no credential path is required.
           const searchesOpenRouter =
             agent.credentialProvider === "openrouter" ||
             agent.modelCatalog.state === "gateway_proven" ||
-            Boolean(agent.gatewayModels);
+            Boolean(agent.gatewayModels) ||
+            hasOwnKeyRoute;
           // Embedded staleness must never disable the live picker itself
           // (CodeRabbit major, PR 236) -- a fresh search can still resolve it.
           const liveSearchAvailable = searchesOpenRouter && Boolean(devUserId);
@@ -1775,6 +1780,7 @@ export function AgentSelector({
                   agent.modelCatalog.choices.length > 0 ||
                   Boolean(gatewayChoices?.length) ||
                   gatewayModel ||
+                  hasOwnKeyRoute ||
                   agent.selfHostedModels) ? (
                   <>
                     <OpenRouterModelCombobox

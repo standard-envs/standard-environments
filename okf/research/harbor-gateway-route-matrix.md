@@ -59,7 +59,7 @@ Subscription/OAuth routes are separate, selectable, and never sent to LiteLLM.
 | junie | `['anthropic', 'google', 'openai', 'openrouter', 'xai']` key via harbor_env | none | — | — | `installed/junie.py:573` | n/a | junie selects a provider by name and reads that provider's key; it exposes no base-URL seam, so the gateway cannot replace the provider endpoint. |
 | kimi-code | `['openrouter']` key via scoped_env | platform LiteLLM, openai_compatible | `KIMI_MODEL_API_KEY` + `KIMI_MODEL_BASE_URL` | Harbor model `openrouter/inclusionai/ling-3.0-flash-fin:free`; reported `inclusionai/ling-3.0-flash-fin:free` | `installed/kimi_code.py:34` | proven: trial `1b10794b-eed8-40f4-90d3-b2382730de01`, digest `sha256:19b0252b24ee…` | none |
 | kimi-cli | `['anthropic', 'gemini', 'google', 'kimi', 'moonshot', 'openai', 'openrouter']` key via os_environ | none | — | — | `installed/kimi_cli.py:173` | n/a | kimi-cli reads its provider key from the process environment, which the platform credential channel never populates. |
-| langgraph | native CLI credential | none | — | — | `installed/langgraph.py:171` | n/a | langgraph runs a task-supplied LangGraph project and forwards no base URL; there is no generic gateway route. |
+| langgraph | native CLI credential | none | — | — | `installed/langgraph.py:171` | n/a | langgraph runs the agent's own LangGraph project (its project_path), which a trial launch does not supply; there is no generic gateway route. |
 | deerflow | `['anthropic', 'deepseek', 'gemini', 'google', 'openai', 'openrouter']` key via harbor_env | platform LiteLLM, openai_compatible | `OPENROUTER_API_KEY` + `OPENROUTER_BASE_URL`, kwargs `openrouter_base_url` | Harbor model `openrouter/openrouter/inclusionai/ling-3.0-flash-fin:free`; reported `openrouter/inclusionai/ling-3.0-flash-fin:free` | `installed/deerflow.py:205` | proven: trial `416090a0-2ead-43a6-a65d-187af2ccfe5f`, digest `sha256:b7de52fc845d…` | none |
 | mini-swe-agent | `['openai']` key via model_connection | platform LiteLLM, openai_compatible | `OPENAI_API_KEY` + `OPENAI_BASE_URL` | Harbor model `openai/openrouter/inclusionai/ling-3.0-flash-fin:free`; reported `openrouter/inclusionai/ling-3.0-flash-fin:free` | `installed/mini_swe_agent.py:476` | proven: trial `9ec7f7a9-6ec9-4473-be2e-ee1f0409a603`, digest `sha256:368a0142a89c…` | none |
 | nemo-agent | `['openai']` key via harbor_env | platform LiteLLM, openai_compatible | `LITELLM_API_KEY` + `LITELLM_BASE_URL`, kwargs `llm_type` | Harbor model `openai/openrouter/inclusionai/ling-3.0-flash-fin:free`; reported `openrouter/inclusionai/ling-3.0-flash-fin:free` | `installed/nemo_agent.py:132` | proven: trial `aef48d6e-02da-4018-bb00-e71f8c381d31`, digest `sha256:07e7a09603bf…` | none |
@@ -283,7 +283,7 @@ Harbor task trial or cloud lane acceptance is claimed for this model yet.
 
 ## 2026-11-07: langgraph through the gateway, as a plugin harness
 
-The `langgraph` row above ("forwards no base URL; there is no generic gateway route") and the
+The `langgraph` row above ("there is no generic gateway route") and the
 `acp`, `langgraph`, `eve` follow-up row describe the adapter before two harbor-patches commits
 (`okf/architectures/harbor-fork-chain.md`, "2026-11-07 langgraph gateway patches"). With them
 the adapter carries a passthrough model connection: a run config's `ANTHROPIC_API_KEY` and
@@ -293,8 +293,11 @@ needs no row here: `pinned_clis.toml` names `ANTHROPIC_API_KEY` as its key varia
 run's sandbox gets only `ANTHROPIC_BASE_URL` (`okf/architectures/run-submission.md`, "In-app
 plugin runs"). Which API keys the gateway admits for it is the any-key rule of the alert
 triage plan's layer 1, not this row's; the proxy, not the harness, translates between the
-Anthropic protocol and a key's own provider. No retained trial proves the route yet; the
-table's langgraph rows are re-derived at the pin move, not edited here.
+Anthropic protocol and a key's own provider. No retained trial proves the route. The 0.25 pin
+move (2026-11-11) left the row as it was: the graph is the agent's own `project_path`, which a
+trial launch does not supply, so the row stays blocked for trials. Settings › Plugins offers
+langgraph by the plugin rule instead (`GET /agents?plugin_picks=true`,
+`okf/architectures/run-analysis-plugin.md`, "Roles").
 
 ## 2026-11-11: route mappings at the Harbor 0.25 pin
 

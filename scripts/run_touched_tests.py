@@ -1242,8 +1242,10 @@ def _touched_surfaces(
                 python_roots.extend(_suites_naming(path))
             if path.startswith("packages/plugins/"):
                 # A plugin's prompts are Markdown; its suite checks the evals that
-                # bake them in.
-                python_roots.append(python_surface(path) or "cli/tests")
+                # bake them in. A plugin with no suite has nothing more to run.
+                suite = python_surface(path)
+                if suite is None or Path(suite).is_dir():
+                    python_roots.append(suite or "cli/tests")
             continue
         if path in {*PYTHON_RUNTIME_INPUTS, "conftest.py"}:
             python_roots.extend(_suites_naming(path))

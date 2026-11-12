@@ -718,6 +718,8 @@ Source selection (2026-09-16 follow-on, PR 413): the Credential / route dropdown
 
 Campaigns (2026-10-31): `ownRoutesOnly` narrows this dropdown to the caller's own credentials and gateway keys, keeps a refused one listed with its reason, and links to Settings when there are none. `targetLocked` holds a join's card to the campaign's setup: the harness select and remove button go, the version and options are disabled, and the model shows as text, because a joiner's catalog may not list it.
 
+Plugin picks (2026-11-12): Settings → Plugins passes `ownRoutesOnly` for every plugin pick, Harbor checks included (PR 1803), because no plugin runs on the platform key ([run-analysis plugin](run-analysis-plugin.md), Whose credential a run uses). A saved target on a platform route is held on the same disabled "choose your API key or sign-in…" entry, and under `ownRoutesOnly` the platform-provider entries are not counted toward showing the dropdown either.
+
 ## Harness versions — 2026-09-23
 
 Harbor's installed agents take a `version` constructor kwarg reached through `agents[].kwargs`; it is not a documented job-config field. Of the npm-installed harnesses GE runs, `claude-code`, `codex` and `gemini-cli` install exactly the requested release, while `antigravity-cli` takes it with a per-platform digest (a GitHub release build, from Harbor `b881e89d`) and `aider` and `cursor-cli` ignore it. [Harness release catalog](harness-release-catalog.md) owns which harnesses accept a pick and the synced release table. Routing and admission on this page are unchanged.
@@ -830,3 +832,17 @@ The selector's launch option controls take the picked model's row from `pickedCa
 [run submission](run-submission.md) under Launch options. The selector's own `liveModels` comes
 after it. An own-key OpenRouter model the cut-short gateway page lacks now shows its tiers when
 picked from the route dropdown, not only from the search box.
+
+## A row with an own-key route lists its models (2026-11-12)
+
+Settings › Plugins reads the roster with `plugin_picks` ([agent roster](../schemas/agent-roster.md)),
+where `langgraph` is available with no catalog, no native credential path and no platform route:
+only `byo_api_key` routes. The selector showed the model search for a row with a platform catalog
+or a `gateway_proven` catalog, and only the search lists an own-key route's models, so that row
+rendered its route list and an empty Model area. The search now shows for any row with an own-key
+route (`hasOwnKeyRoute`), and lists the picked route's models. The rule is not the plugin page's
+alone: an account with no platform funding gets no `gatewayModels`, so its rows with an own key
+had the same empty Model area in every picker, with or without a native sign-in beside the key
+(`agent-selector.test.tsx`: "lists an own-key route's models on a row with no catalog of its own"
+and "... on a row that also has a native credential"). A row that already had a platform catalog
+is unchanged.

@@ -29,9 +29,11 @@ import {
   pickFromRequest,
   routeRefusal,
   saveHarborChecksPick,
+  saveHarborChecksSettings,
   saveOwnPluginPick,
   savePluginSettings,
   selectionOf,
+  type HarborChecksPick,
   type PluginConversation,
   type PluginConversationFile,
   type PluginLaunch,
@@ -177,19 +179,20 @@ export function Plugins() {
   );
 }
 
-/** Harbor checks' entry beside the plugins: not a shipped plugin, but picked the same way. */
+/** Harbor checks' entry beside the plugins: not a shipped plugin, but switched and picked the same way. */
 const HARBOR_CHECKS = {
   plugin: "harbor-checks",
   title: "Harbor checks",
   description:
-    "The CLI, model and key your Harbor checks' analyze and check steps run on: your own sign-in or API key, " +
-    "OpenRouter included. With nothing picked, the Harbor checks button refuses.",
+    "The CLI, model and key Harbor checks' analyze and check steps run on, which also judge the task when its grader " +
+    "calls an AI judge. On Everyone each person runs on their own sign-in or API key; on Admins only, the pick an admin saved pays.",
 } as const;
 
-/** The tile linking to the Harbor checks pick, marked by whether the viewer saved one. */
+/** The tile linking to Harbor checks' settings: its switch, and whether the pick it runs on is saved. */
 function HarborChecksTile() {
-  const { identity } = useIdentity();
+  const { identity, capabilities } = useIdentity();
   const saved = useQuery({ queryKey: harborChecksPickKey(identity.userId), queryFn: ({ signal }) => fetchHarborChecksPick(signal) });
+  const launch = saved.data?.launch;
   const setUp = saved.data ? isSet(saved.data) : false;
   return (
     <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
@@ -204,7 +207,12 @@ function HarborChecksTile() {
           </span>
           <span className="line-clamp-2 text-[12.5px] text-muted">{HARBOR_CHECKS.description}</span>
           <span className="mt-auto flex flex-wrap gap-1.5">
-            {saved.data ? <Chip tone={setUp ? "ok" : "warn"}>{setUp ? "Set up" : "Needs setup"}</Chip> : null}
+            {launch && (capabilities.isAdmin || launch !== "everyone") ? (
+              <Chip tone={launch === "off" ? "neutral" : "accent"}>{LAUNCH_LABEL[launch]}</Chip>
+            ) : null}
+            {launch && (capabilities.isAdmin || launch === "everyone") ? (
+              <Chip tone={setUp ? "ok" : "warn"}>{setUp ? "Set up" : "Needs setup"}</Chip>
+            ) : null}
           </span>
         </Link>
       </li>
@@ -212,27 +220,47 @@ function HarborChecksTile() {
   );
 }
 
-/** The viewer's own Harbor checks pick, kept per person like the plugin picks. */
+/** The viewer's Harbor checks settings, kept per person like the plugin picks. */
 function harborChecksPickKey(userId: string) {
   return ["settings", "harbor-checks", userId] as const;
 }
 
-/** Every user's own pick for Harbor checks' analyze and check steps: with none, the
- *  button refuses, so nothing runs on a platform default or someone else's key. */
+/** Harbor checks' settings once read, keyed by the saved switch so the picker reopens on
+ *  the pick that switch runs: the viewer's own on Everyone, the admins' shared one otherwise. */
 function HarborChecksPickForm() {
+  const { identity, capabilities } = useIdentity();
+  const saved = useQuery({ queryKey: harborChecksPickKey(identity.userId), queryFn: ({ signal }) => fetchHarborChecksPick(signal) });
+  if (!saved.data) {
+    return saved.isError ? <p role="alert" className="text-err">Could not read your Harbor checks settings.</p> : null;
+  }
+  return <HarborChecksSettingsForm key={saved.data.launch} saved={saved.data} admin={capabilities.isAdmin} />;
+}
+
+/** An admin's switch for Harbor checks and the pick presses run on; anyone else reads
+ *  why they cannot press when the switch is not Everyone. */
+function HarborChecksSettingsForm({ saved, admin }: { saved: HarborChecksPick; admin: boolean }) {
   const queryClient = useQueryClient();
   const { identity } = useIdentity();
-  const saved = useQuery({ queryKey: harborChecksPickKey(identity.userId), queryFn: ({ signal }) => fetchHarborChecksPick(signal) });
+  const [launch, setLaunch] = useState<PluginLaunch>(saved.launch);
   // Review findings shown invalid: React flushes a click's or change's effects before
   // the next event, so Save sends the current report; an emptied selection blocks Save
   // in every plugin form through the shared PickSelector, and this form keeps that.
   const [report, setReport] = useState<RoleReport | null>(null);
   const save = useMutation({
-    mutationFn: () => saveHarborChecksPick(report?.pick ?? UNSET),
+    mutationFn: () => {
+      const pick = report?.pick ?? UNSET;
+      return admin ? saveHarborChecksSettings(launch, pick) : saveHarborChecksPick(pick);
+    },
     onSuccess: (next) => queryClient.setQueryData(harborChecksPickKey(identity.userId), next),
   });
-  if (!saved.data) {
-    return saved.isError ? <p role="alert" className="text-err">Could not read your Harbor checks pick.</p> : null;
+  if (!admin && saved.launch !== "everyone") {
+    return (
+      <p role="status" className="font-mono text-[11px] text-warn">
+        {saved.launch === "off"
+          ? "An admin has switched Harbor checks off."
+          : "An admin has limited Harbor checks to admins, so the pick an admin saved runs every press."}
+      </p>
+    );
   }
   return (
     <form
@@ -243,14 +271,34 @@ function HarborChecksPickForm() {
         save.mutate();
       }}
     >
+      {admin ? (
+        <Panel title="Access">
+          <label className="grid max-w-[340px] gap-1 text-[12px] text-muted">
+            Who can press Harbor checks
+            <select className="input" value={launch} onChange={(event) => setLaunch(event.target.value as PluginLaunch)}>
+              {(Object.keys(LAUNCH_LABEL) as PluginLaunch[]).map((value) => (
+                <option key={value} value={value}>
+                  {LAUNCH_LABEL[value]}
+                </option>
+              ))}
+            </select>
+          </label>
+        </Panel>
+      ) : null}
       <Panel title="How it runs">
-        <PickSelector label="How your Harbor checks run" saved={saved.data} clis={saved.data.clis} onReport={setReport} />
+        <PickSelector
+          label={saved.launch === "everyone" ? "How your Harbor checks run" : "How admins' Harbor checks run"}
+          saved={saved}
+          clis={saved.clis}
+          onReport={setReport}
+        />
       </Panel>
       <div className="flex flex-wrap items-center gap-3">
-        <Button type="submit" variant="primary" disabled={save.isPending || Boolean(report?.blocked)}>
+        {/* Off saves even when the saved pick went bad, as a plugin's form does. */}
+        <Button type="submit" variant="primary" disabled={save.isPending || (Boolean(report?.blocked) && launch !== "off")}>
           {save.isPending ? "Saving…" : "Save"}
         </Button>
-        {!saved.data.agent ? (
+        {!isSet(saved) ? (
           <span className="font-mono text-[11px] text-warn">Harbor checks wait until a CLI, model and key are picked.</span>
         ) : null}
         {save.isSuccess ? <span role="status" className="font-mono text-[11px] text-faint">Saved.</span> : null}
@@ -314,6 +362,9 @@ interface RoleReport {
 /** The key a plugin with one pick reports under. */
 const SINGLE = "";
 
+/** What a pick with no credential of the viewer's own needs before it can be saved. */
+const NO_OWN_KEY = "Choose one of your own sign-ins or API keys.";
+
 /** One pick's run-form picker: the roster the plugin's CLIs (or a role's) draw on, the
  *  saved pick it reopens on, and the pick it reports as the viewer changes it. */
 function PickSelector({
@@ -334,7 +385,9 @@ function PickSelector({
     return reopened ? [reopened] : null;
   });
   const [listings, setListings] = useState<ReadonlyMap<string, CredentialModelListing>>(new Map());
-  const pick = useTargetPick(identity.userId, chosen, listings, vault.resources.credentials);
+  // Every pick on this page is a plugin's (Harbor checks' too), so it reads the roster
+  // a plugin run is judged by.
+  const pick = useTargetPick(identity.userId, chosen, listings, vault.resources.credentials, true);
   const request = configuredRunRequest({
     roster: pick.roster,
     selectedTargets: pick.selectedTargets,
@@ -346,8 +399,12 @@ function PickSelector({
     sandboxProvider: "gcpbatch",
   });
   const first = pick.selectedTargets[0];
-  const refusal = pick.pickRefusal ?? (request ? routeRefusal(request) : null);
-  const picked = request && first && !refusal ? pickFromRequest(request, first) : null;
+  const routeRefused = pick.pickRefusal ?? (request ? routeRefusal(request) : null);
+  const routed = request && first && !routeRefused ? pickFromRequest(request, first) : null;
+  // A CLI with no credential is the platform key's route, which runs no plugin.
+  const keyless = Boolean(routed?.agent && !routed.credentialId);
+  const refusal = routeRefused ?? (keyless ? NO_OWN_KEY : null);
+  const picked = keyless ? null : routed;
   const agents = pick.picker.agents.filter((agent) => clis.includes(agent.name));
   const blocked = chosen !== null && !picked;
   const reported = JSON.stringify([picked, blocked]);
@@ -374,6 +431,7 @@ function PickSelector({
           credentials={vault.resources.credentials}
           endpoints={vault.resources.endpoints}
           maxTargets={1}
+          ownRoutesOnly
           onCredentialListingsChange={setListings}
           onLoadAgentModels={pick.agents.loadAgentModels}
           onRelist={pick.agents.relist}
@@ -448,15 +506,20 @@ function PluginForm({ plugin, admin }: { plugin: PluginSettings; admin: boolean 
           {admin ? (
             <Panel title="Access">
               <label className="grid max-w-[340px] gap-1 text-[12px] text-muted">
-                Who can launch it
+                {plugin.external ? "Who its runner may ask as" : "Who can launch it"}
                 <select className="input" value={launch} onChange={(event) => setLaunch(event.target.value as PluginLaunch)}>
-                  {(Object.keys(LAUNCH_LABEL) as PluginLaunch[]).map((value) => (
+                  {(plugin.launchLevels ?? (Object.keys(LAUNCH_LABEL) as PluginLaunch[])).map((value) => (
                     <option key={value} value={value}>
                       {LAUNCH_LABEL[value]}
                     </option>
                   ))}
                 </select>
               </label>
+              {plugin.external ? (
+                <p className="mt-2 max-w-[520px] text-[12px] text-muted">
+                  This plugin runs outside the app. Its runner asks for the pick below with the SE key of the admin who saved it, and Off stops it.
+                </p>
+              ) : null}
             </Panel>
           ) : null}
           <Panel title="How it runs">
@@ -474,7 +537,11 @@ function PluginForm({ plugin, admin }: { plugin: PluginSettings; admin: boolean 
               {save.isPending ? "Saving…" : "Save"}
             </Button>
             {!setUp ? (
-              <span className="font-mono text-[11px] text-warn">Launches wait until a CLI, model and credential are picked.</span>
+              <span className="font-mono text-[11px] text-warn">
+                {plugin.external
+                  ? "Its runner is refused until a CLI, model and credential are picked."
+                  : "Launches wait until a CLI, model and credential are picked."}
+              </span>
             ) : null}
             {save.isSuccess ? <span role="status" className="font-mono text-[11px] text-faint">Saved.</span> : null}
             {save.error ? <span role="alert" className="font-mono text-[11px] text-err">{save.error.message}</span> : null}
@@ -483,7 +550,8 @@ function PluginForm({ plugin, admin }: { plugin: PluginSettings; admin: boolean 
             ) : null}
           </div>
         </form>
-        {admin ? <PluginRuns plugin={plugin.plugin} conversational={Boolean(plugin.conversational)} /> : null}
+        {/* An external plugin's runs happen outside the app, so it has none to list. */}
+        {admin && !plugin.external ? <PluginRuns plugin={plugin.plugin} conversational={Boolean(plugin.conversational)} /> : null}
       </div>
       {admin && plugin.signIns?.length ? <PluginSignIns plugin={plugin.plugin} signIns={plugin.signIns} /> : null}
       {admin && plugin.sources ? <PluginSourcesSection plugin={plugin.plugin} spec={plugin.sources} /> : null}

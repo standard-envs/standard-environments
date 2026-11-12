@@ -25,6 +25,23 @@ def _credential(provider: CredentialProvider, kind: CredentialKind) -> UserCrede
     return UserCredential(provider=provider, kind=kind)
 
 
+#: A published skill whose include folder holds a LangGraph project (alert triage).
+GRAPH_SKILL_FILES = ("SKILL.md", "VERSION", "graph/langgraph.json")
+
+
+@pytest.mark.parametrize("provider", GATEWAY_PROVIDERS)
+def test_a_graph_harness_is_admitted_on_every_gateway_key(
+    provider: CredentialProvider,
+) -> None:
+    """langgraph reads its key from the Anthropic channel, so the gateway serves it any
+    own key, the rule the plugin picker offers it by."""
+    _check_route(
+        "langgraph",
+        _credential(provider, CredentialKind.API_KEY),
+        skill_files=GRAPH_SKILL_FILES,
+    )
+
+
 @pytest.mark.parametrize("agent", ["claude-code", "codex"])
 @pytest.mark.parametrize("provider", GATEWAY_PROVIDERS)
 def test_an_api_key_of_every_gateway_provider_is_admitted_for_every_gateway_harness(

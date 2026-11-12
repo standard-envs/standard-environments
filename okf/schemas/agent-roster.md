@@ -149,6 +149,30 @@ hydrates references in `fetchAgentModels` (the one-row full read) and refuses a
 dangling one; the verdict list reads no catalogs, so it ignores the table. Measured
 on the dev roster: 18.2 MB became 0.37 MB for 53 agents.
 
+## Plugin picks read their own verdict (2026-11-12)
+
+`GET /agents?plugin_picks=true` judges each harness as a plugin run is, for Settings › Plugins
+and the Harbor checks pick. Without the flag the roster is unchanged. With it, a harness whose
+pinned CLI reads its API key from a gateway channel (`plugin_runs.plugin_gateway_channel`) is
+`available` when the caller holds a runnable API key the gateway can call
+(`plugin_runs.own_key_gateway_pair`, the rule `_gateway_pair` admits a save and a launch by), and
+the full row adds one `byo_api_key` route per such key whose catalog is fresh. Both need
+`cheaperinference_byok_enabled` and a gateway, as a plugin launch does. A key the harness takes
+natively is left to its credential path. With the flag those are the row's only own-key routes:
+a trial's gateway proof adds none, so a harness a plugin runs on a sign-in only (`grok-build`,
+no gateway channel) lists no key route a save would refuse. The flag also drops the
+platform-funded route and catalog and the self-hosted catalog, whatever the caller's funding: a
+plugin pick with no credential of the caller's own is never saved (`routeRefusal` on the page,
+`check_pick_credential` on the API). A harness with a gateway channel, no native credential path and no such key stays
+`unavailable` with the reason "<name> runs plugins on an API key the gateway can call; add one
+in Settings › Credentials." The deferred read loads no catalog, so it gives that verdict from the
+credentials alone. The full row needs one such key whose catalog is fresh: with none, it stays
+`unavailable` with the reason "None of your API keys lists its models right now, so <name> has
+nothing to pick; check them in Settings › Credentials." A key its provider refuses can still read
+usable (three of the owner's did on 2026-11-12), and the picker shows that reason when the row is
+picked instead of an empty model list. `langgraph` is the case this was built for: its trial row is
+unavailable, and a plugin runs it on any own key.
+
 ## Lazy Picker Reads (2026-09-29)
 
 The launcher no longer waits for every model list before it lists harnesses.

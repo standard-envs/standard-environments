@@ -31,7 +31,7 @@ export function HarborChecks({ devUserId, subject }: { devUserId: string; subjec
   else if (data.state === "passed") title = "Every line passed for this version";
   else if (running) title = "Harbor checks are running";
   else if (!data.canRun) title = "Only the author or an admin may run Harbor checks";
-  else if (!data.hasPick) title = "Pick the CLI, model and key Harbor checks run on in Settings, Plugins first";
+  else if (!data.hasPick) title = data.refusal ?? "Pick the CLI, model and key Harbor checks run on in Settings, Plugins first";
   else title = `Runs no-op, oracle, analyze, check and lint in order (about $${data.estimatedUsd.toFixed(2)})`;
 
   const summary = summaryChip(data?.state, running, failed);
@@ -48,7 +48,7 @@ export function HarborChecks({ devUserId, subject }: { devUserId: string; subjec
       </Button>
       {data?.canRun && !data.hasPick ? (
         <Link href={pluginSettingsHref("harbor-checks")} className={buttonVariants({ size: "sm" })}>
-          Pick a checker
+          Harbor checks settings
         </Link>
       ) : null}
       {data?.run ? (
@@ -106,6 +106,7 @@ function ReportCard({ run, onClose }: { run: Run; onClose: () => void }) {
         <p className="mb-2 text-muted">
           {run.agent} · {displayModelName(run.model) ?? run.model} · Harbor {run.harborVersion}
         </p>
+        <JudgeLine run={run} />
         <ol className="space-y-2">
           {run.lines.map((line) => (
             <li key={line.step} className="rounded border border-border p-2" data-line={line.step}>
@@ -121,6 +122,21 @@ function ReportCard({ run, onClose }: { run: Run; onClose: () => void }) {
         </ol>
       </section>
     </div>
+  );
+}
+
+/** The AI judge the task's grader ran with, or why it ran with none; nothing for a run
+ *  pressed before the card recorded whether its task needed one. */
+function JudgeLine({ run }: { run: Run }) {
+  if (run.judgeNeeded === null) return null;
+  let text: string;
+  if (run.judge) text = `AI judge: ${run.judge}`;
+  else if (run.judgeNeeded) text = "AI judge: none, so the grader's judged findings did not score";
+  else text = "No AI judge in this task";
+  return (
+    <p className="mb-2 font-mono text-[11px] text-faint" data-judge={run.judge ?? (run.judgeNeeded ? "missing" : "none")}>
+      {text}
+    </p>
   );
 }
 

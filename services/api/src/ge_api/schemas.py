@@ -696,6 +696,11 @@ class HarborChecksRunRead(BaseModel):
     report: dict[str, Any] | None
     nop_trial_id: UUID | None
     oracle_trial_id: UUID | None
+    #: The judge the grader ran with ("claude-code claude-sonnet-5-5 medium"), or None.
+    judge: str | None = None
+    #: The task's grader calls an AI judge, so a run with no judge cannot score it;
+    #: None for a run pressed before this was recorded.
+    judge_needed: bool | None = None
 
 
 class HarborChecksRead(BaseModel):
@@ -704,8 +709,10 @@ class HarborChecksRead(BaseModel):
     state: Literal["none", "running", "failed_lines", "passed"]
     #: The caller may press now: allowed to run, nothing running, not all passed.
     can_run: bool
-    #: The caller has saved the CLI, model and key a press runs on (Settings, Plugins).
+    #: The caller may press under the switch with a pick in place (Settings, Plugins).
     has_pick: bool = False
+    #: Why they may not, in the plugins' words: switched off, admins only, no pick.
+    refusal: str | None = None
     estimated_usd: float
     run: HarborChecksRunRead | None = None
 
@@ -5369,6 +5376,8 @@ class HarborChecksPickRead(PluginPickWrite):
     clis: list[str]
     #: Set when the saved pick is a gateway route, so the picker reopens on it.
     gateway: Literal["litellm"] | None = None
+    #: Who may press: on Everyone each person's own pick runs, otherwise an admin's.
+    launch: PluginLaunch = PluginLaunch.EVERYONE
 
 
 class PluginOwnPickWrite(PluginPickWrite):
@@ -5433,6 +5442,12 @@ class PluginSettingsRead(PluginPickWrite):
 
     plugin: str
     conversational: bool = False
+    #: The plugin runs outside the app (a workflow asks for this card's pick).
+    external: bool = False
+    #: The `launch` values this card offers; an external plugin is never Everyone.
+    launch_levels: list[PluginLaunch] = Field(
+        default_factory=lambda: list(PluginLaunch)
+    )
     title: str
     version: str
     description: str
@@ -5445,6 +5460,29 @@ class PluginSettingsRead(PluginPickWrite):
     #: The plugin's `[sources]` table, when it declares one.
     sources: PluginSourcesRead | None = None
     sign_ins: list[PluginSignInRead] = []
+
+
+class PluginOrderRequest(BaseModel):
+    """What an external plugin's runner says of the run it asks for; logged only."""
+
+    repository: str | None = None
+    pull_request: str | None = None
+
+
+class PluginOrderRead(BaseModel):
+    """An external plugin's pick as its runner needs it: the CLI, model and effort,
+    and how that CLI is given the picked credential."""
+
+    harness: str
+    model: str
+    effort: str | None = None
+    credential: Literal["sign_in", "api_key"]
+    #: Variables the CLI runs with: a sign-in's token, or the gateway's address.
+    env: dict[str, str]
+    #: Files the CLI reads, by path in its HOME: a sign-in's file, or gateway settings.
+    files: dict[str, str]
+    #: The variable the runner fills with its own SE key; absent for a sign-in.
+    key_env: str | None = None
 
 
 class AnalysisDetailRead(AnalysisRead):
