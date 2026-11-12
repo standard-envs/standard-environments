@@ -89,10 +89,6 @@ from ge_core.ports.model_gateway import (
 
 __all__ = ["list_agent_roster"]
 
-#: Credentials offered per agent with a materialised catalog; the rest are counted.
-#: Bounds provider I/O and response size per roster call (Codex, PR 379).
-MAX_CREDENTIAL_CHOICES = 8
-
 # The roster embeds a bounded page only for a provider with a search route (ticket
 # 169 review); search and admission read the adapter's full retained catalog.
 _ROSTER_CATALOG_PAGE_SIZE = 200
@@ -350,10 +346,9 @@ def _unread_catalogs(
 def _offered_credentials(
     runnable: Sequence[UserCredential], preferred: UserCredential | None
 ) -> list[UserCredential]:
-    """Preferred first, then most recently used, then newest; capped at
-    MAX_CREDENTIAL_CHOICES so one caller cannot inflate a roster call."""
+    """Every runnable credential: preferred, then most recently used, then newest."""
     floor = datetime.min.replace(tzinfo=UTC)
-    ordered = sorted(
+    return sorted(
         runnable,
         key=lambda c: (
             c is not preferred,
@@ -361,7 +356,6 @@ def _offered_credentials(
             -c.created_at.timestamp(),
         ),
     )
-    return ordered[:MAX_CREDENTIAL_CHOICES]
 
 
 async def _native_catalog_for(
@@ -567,7 +561,6 @@ async def list_agent_roster(
         ]
         runnable_selected = preferred_credential(runnable)
         offered = _offered_credentials(runnable, runnable_selected)
-        credential_choice_overflow = len(runnable) - len(offered)
         probe = "openrouter/__ge_catalog_probe__"
         openrouter_path = routes_openrouter_model(definition, probe)
         # The public OpenRouter list every key enumerates (193); a choice's
@@ -910,7 +903,6 @@ async def list_agent_roster(
                 satisfying_credential_source=satisfying_source,
                 credential_choices=credential_choices,
                 credential_choice_required=credential_choice_required,
-                credential_choice_overflow=credential_choice_overflow,
                 launch_options=_launch_options(definition),
                 harness_versions=await _harness_versions(
                     session,

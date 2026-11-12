@@ -3319,7 +3319,7 @@ describe("AgentSelector with several usable credentials and no default (2026-09-
   }
   const route = () => screen.getByRole("combobox", { name: "codex route" });
 
-  it("lists only the credentials the roster offered and names the overflow (PR 379 r5)", () => {
+  it("lists only the credentials the roster offered (PR 379 r5)", () => {
     const EXTRA_ID = "77777777-7777-4777-8777-777777777777";
     const extra: Credential = {
       ...vault[1],
@@ -3329,7 +3329,7 @@ describe("AgentSelector with several usable credentials and no default (2026-09-
     };
     render(
       <AgentSelector
-        {...selectorRoster([{ ...codex, credentialChoiceOverflow: 1 }])}
+        {...selectorRoster([codex])}
         targets={[{ harness: "codex" }]}
         onTargetsChange={() => {}}
         credentials={[...vault, extra]}
@@ -3342,9 +3342,6 @@ describe("AgentSelector with several usable credentials and no default (2026-09-
       within(route()).getByRole("option", {
         name: "openai_api_key — OpenAI API key",
       }),
-    ).toBeVisible();
-    expect(
-      screen.getByText(/1 more usable credential\(s\) not listed/),
     ).toBeVisible();
   });
 

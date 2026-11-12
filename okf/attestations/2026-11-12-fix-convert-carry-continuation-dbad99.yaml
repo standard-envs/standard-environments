@@ -89,3 +89,31 @@
   status: pass
   method: "Re-read the continuation sentences of Converting a round against same_options (task_decides) in evaluation_config.py, RoundGap.launches, _launches_round_model (holds) and _tasks_in_flight in round_completion.py, and _carry and start_campaign in campaigns.py; the rest of the note was not re-read."
   details: "An exact round's convert check and carry are strict on continuation again; only a pooled start and a running hold let the task decide."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/fix-convert-carry-continuation"
+  at: "2026-11-12T10:09:48Z"
+  kind: reread
+  status: pass
+  method: "Read the credential_choices and former credential_choice_overflow items against _offered_credentials and list_agent_roster in services/api/src/ge_api/services/agents.py, AgentRosterRead in schemas.py, the agent wire schema in web/src/data/client.ts and the launcher in web/src/components/agent-selector.tsx; the rest of the note was not re-read."
+  details: "The roster offers every runnable credential; the cap of eight, credential_choice_overflow and the launcher's count are removed."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/fix-convert-carry-continuation"
+  at: "2026-11-12T10:09:49Z"
+  kind: reread
+  status: pass
+  method: "Re-read the listing-hold sentences of the Convert to Campaign paragraph against _offered_credentials in agents.py and CredentialListingHold in round-completion.tsx; the rest of the note was not re-read."
+  details: "The roster row offers every runnable credential, so the confirm sees any offered credential's listing state."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/fix-convert-carry-continuation"
+  at: "2026-11-12T10:09:50Z"
+  kind: reread
+  status: pass
+  method: "Read item 19 against CLAUDE.md Code rule 12; the rest of the note was not re-read."
+  details: "Adds the no-cap rule (CLAUDE.md Code rule 12)."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/fix-convert-carry-continuation"
+  at: "2026-11-12T10:09:51Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because CLAUDE.md changed; searched the body for 'Code rule', 'cap' and 'MAX_'; its hits are the test runner's own lane and memory limits and Code rule 11, none of which this change touches. Body not re-read."
+  details: "Attestation only: CLAUDE.md gains Code rule 12 (no cap without a recorded incident)."

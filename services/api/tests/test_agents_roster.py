@@ -3769,25 +3769,12 @@ async def test_choice_catalogs_never_touch_the_session_concurrently(
     assert overlaps == 0
 
 
-async def test_credential_choices_are_capped_and_the_rest_counted(
-    client: httpx.AsyncClient, users: dict[str, str], monkeypatch
+async def test_every_runnable_credential_is_offered(
+    client: httpx.AsyncClient, users: dict[str, str]
 ) -> None:
-    """Codex security (PR 379): many same-provider credentials must not inflate
-    provider I/O or the response; the cap holds and the remainder is counted."""
-    from ge_api.services import agents as agents_service
-
-    fetches = 0
-    real = agents_service._native_catalog_for
-
-    async def counting(*args, **kwargs):
-        nonlocal fetches
-        if kwargs["definition"].name == "codex":
-            fetches += 1
-        return await real(*args, **kwargs)
-
-    monkeypatch.setattr(agents_service, "_native_catalog_for", counting)
-    monkeypatch.setattr(agents_service, "MAX_CREDENTIAL_CHOICES", 3)
-    for index in range(5):
+    """The roster once offered eight credentials per agent, so a newer key was left
+    off and no page could read its model list; every runnable one is offered now."""
+    for index in range(10):
         await _register(
             client,
             users,
@@ -3801,10 +3788,9 @@ async def test_credential_choices_are_capped_and_the_rest_counted(
 
     assert response.status_code == 200, response.text
     codex = next(e for e in response.json()["items"] if e["name"] == "codex")
-    assert len(codex["credential_choices"]) == 3
-    assert codex["credential_choice_overflow"] == 2
-    assert codex["credential_choice_required"] is True
-    assert fetches == 3
+    labels = {choice["label"] for choice in codex["credential_choices"]}
+    assert labels == {f"key_{index}" for index in range(10)}
+    assert "credential_choice_overflow" not in codex
 
 
 async def test_several_openrouter_keys_without_a_default_offer_a_choice(

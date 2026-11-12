@@ -565,7 +565,7 @@ describe("RowRoundProgress", /** The panel a private or model-group page shows. 
     expect(within(confirm).getByRole("button", { name: "Start campaign" })).toBeDisabled();
   });
 
-  it("holds nothing for a credential the roster row does not carry", /** The roster offers eight credentials; another one's listing says nothing about the pick. */ async () => {
+  it("holds nothing for a credential the roster row does not carry", /** A row answers for the credentials it offers; another one's listing says nothing about the pick. */ async () => {
     const user = userEvent.setup();
     const run = { agents: ["codex"], credential_id: "cred-9", harness_versions: { codex: "0.155.0" } };
     vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue({

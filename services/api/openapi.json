@@ -883,11 +883,6 @@
             ],
             "title": "Compaction Most Context"
           },
-          "credential_choice_overflow": {
-            "default": 0,
-            "title": "Credential Choice Overflow",
-            "type": "integer"
-          },
           "credential_choice_required": {
             "default": false,
             "title": "Credential Choice Required",

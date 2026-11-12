@@ -444,7 +444,6 @@ const agentVerdictWireSchema = z.object({
   satisfying_credential_source: credentialSourceWireSchema.nullable(),
   credential_choices: z.array(agentCredentialOptionWireSchema).default([]),
   credential_choice_required: z.boolean().default(false),
-  credential_choice_overflow: z.number().int().nonnegative().default(0),
   launch_options: z.array(launchOptionWireSchema).default([]),
   compaction: z.boolean().default(false),
   compaction_least_context: z.number().int().nonnegative().default(0),
@@ -1255,9 +1254,6 @@ function agentVerdictFieldsFromWire(
       ? { satisfyingCredentialSource: agent.satisfying_credential_source }
       : {}),
     ...(agent.credential_choice_required ? { credentialChoiceRequired: true } : {}),
-    ...(agent.credential_choice_overflow > 0
-      ? { credentialChoiceOverflow: agent.credential_choice_overflow }
-      : {}),
     ...(agent.compaction
       ? {
           compaction: true,
