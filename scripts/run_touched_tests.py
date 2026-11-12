@@ -486,9 +486,11 @@ def _suites_naming(path: str) -> list[str]:
     return list(dict.fromkeys(found))
 
 
-def _dotted_names(path: str) -> list[str]:
-    """Resolve src modules and scripts packages; only direct scripts have bare names."""
-    return surface_map.dotted_names(path)
+def _dotted_names(path: str, tree: str) -> list[str]:
+    """Resolve src modules and scripts packages in *tree* (its plugin includes too);
+    only direct scripts have bare names."""
+    with surface_map.mapping(Path(tree)):
+        return surface_map.dotted_names(path)
 
 
 @functools.cache
@@ -506,7 +508,7 @@ def _module_files(tree: str) -> dict[str, tuple[str, ...]]:
     """Map tracked dotted modules and direct scripts' bare aliases to their files."""
     modules: dict[str, list[str]] = {}
     for path in _tracked_python_files(tree):
-        for name in _dotted_names(path):
+        for name in _dotted_names(path, tree):
             modules.setdefault(name, []).append(path)
     return {name: tuple(paths) for name, paths in modules.items()}
 
@@ -962,7 +964,7 @@ def _pytest_plugin_importers(tree: str) -> dict[str, frozenset[str]]:
 def _pytest_plugin_readers(path: str) -> list[str]:
     """Find explicit plugin readers even when the source file is gone."""
     tree = str(Path.cwd())
-    names = set(_dotted_names(path))
+    names = set(_dotted_names(path, tree))
     test_root = python_test_root(path) if python_test_role(path) == "runnable" else None
     if test_root:
         names.add(Path(path).stem)
@@ -996,7 +998,7 @@ def _pytest_plugin_readers(path: str) -> list[str]:
 
 def _importers_of_deleted(tree: str, path: str) -> set[str]:
     """The files still importing a module *path* deleted, by the name it had."""
-    gone = _dotted_names(path)
+    gone = _dotted_names(path, tree)
     return {
         file
         for file, imported in _import_names(tree).items()

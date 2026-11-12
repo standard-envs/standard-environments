@@ -151,6 +151,9 @@ async def _finish(
     spec = sign_in_spec(found, which)
     sign = load_sign_in(found, which)
     assert spec is not None and sign is not None
+    # Reviewed 2026-11-11 (PR 1773): the state is not tied to the row. Each provider
+    # sends its code only to its own callback; a code taken to another row's callback
+    # fails that provider's exchange, and no two rows share a provider.
     row = await session.get(PluginTriggerState, (name, STATE_KEY.format(state)))
     fresh = row is not None and datetime.now(UTC) - row.updated_at < STATE_LIFETIME
     # Review note: a state is spent whoever presents it. It travels only in the starting

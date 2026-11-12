@@ -112,7 +112,8 @@ def end(
     # rounds ran, and the principal reads the PR before merging); which pull request it was is checked below.
     url = result.pr_url if pr_number(target, result.pr_url) else None
     # The report is the actor's, and alert text reached it: a pull request it did not open must not stand
-    # for this alert, or later alerts would wait on it. A lookup that fails is no evidence either way.
+    # for this alert. Reviewed 2026-11-11 (PR 1773): a failed lookup keeps the actor's PR on purpose (the
+    # principal's less-strict default); harm needs an injected wrong PR and that one read failing at once.
     if url is not None and branch and (head := head_of(url)) is not None and head != branch:
         return done(NEEDS_YOU, f"the {chosen.actor} reported {url}, which is not this run's branch {branch}")
     if result.state == "ready" and url is not None:
