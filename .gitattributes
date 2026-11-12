@@ -16,4 +16,3 @@ packages/plugins/code-review/evals/** -text linguist-generated
 
 # The run-analysis plugin's eval tasks: written by its generator, byte for byte; the CI review skips them.
 packages/plugins/run-analysis/evals/tasks/** -text linguist-generated
-# The Open Code Review eval tasks: written by the fork's generator (regenerate.py), byte for byte.
