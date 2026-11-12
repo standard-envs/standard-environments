@@ -160,7 +160,8 @@ SELECT * FROM agg ORDER BY key, config
 # with the square of a group's configurations, but no group's cost is measured as a
 # problem, and this repo adds a cap only for a measured one.
 #: Ordered configuration pairs: shared tasks, wins, ties, losses and the mean gap;
-#: A wins a task by the metric's direction, lower for the keys in `:lower`.
+#: A wins a task by the metric's direction, lower for the keys in `:lower`. Each pair is
+#: joined once and its other order written from it (0 - delta, so a tie stays 0).
 PAIRS = (
     BASE
     + """
@@ -169,7 +170,7 @@ PAIRS = (
          CASE WHEN a.key = ANY(CAST(:lower AS text[])) THEN b.mean - a.mean
               ELSE a.mean - b.mean END AS gain
     FROM cells a JOIN cells b
-      ON a.key = b.key AND a.task = b.task AND a.config <> b.config
+      ON a.key = b.key AND a.task = b.task AND a.config < b.config
    WHERE a.key IN ('reward', 'cost_usd', 'wall_seconds')
      -- A pair inside the compared set counts its shared tasks, as its tested gap does.
      AND (a.task = ANY(CAST(:shared AS text[]))
@@ -180,8 +181,12 @@ agg AS (
          count(*) FILTER (WHERE gain > 0) AS a_wins,
          count(*) FILTER (WHERE gain = 0) AS ties,
          count(*) FILTER (WHERE gain < 0) AS b_wins
-    FROM d GROUP BY key, a, b)
-SELECT * FROM agg ORDER BY key, a, b
+    FROM d GROUP BY key, a, b),
+ordered AS (
+  SELECT key, a, b, shared, delta, sd, a_wins, ties, b_wins FROM agg
+  UNION ALL
+  SELECT key, b, a, shared, 0 - delta, sd, b_wins, ties, a_wins FROM agg)
+SELECT * FROM ordered ORDER BY key, a, b
 """
 )
 

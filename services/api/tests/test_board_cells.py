@@ -137,6 +137,16 @@ async def test_a_built_board_stores_what_its_document_counts(session, users):
     )
 
 
+async def test_a_run_groups_trial_ids_are_stored_in_id_order(session, users):
+    """The samples' own order moves with the query plan; stored in id order, an
+    unchanged board's main part keeps its digest."""
+    benchmark, _, _ = await _scored(session, SAMPLED)
+    await drain_score_queue(session)
+    [stored] = await _boards(session, benchmark)
+    listed = [c["trial_ids"] for c in stored.document["configurations"]]
+    assert listed and all(ids == sorted(ids) for ids in listed)
+
+
 async def _places(session, table, board):
     """Each stored row's physical address, which any update or rewrite moves."""
     return set(

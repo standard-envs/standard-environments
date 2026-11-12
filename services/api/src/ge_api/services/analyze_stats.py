@@ -864,9 +864,10 @@ async def _document(
     trials = chosen["trials"]
     inputs = board_inputs(chosen, samples, source.runs)
     counted = list(zip(chosen["configs"], trials, chosen["trial_runs"], strict=True))
-    # What Export writes for a run group: its trials, and on custom each one's run, job.
+    # What Export writes for a run group: its trials (on custom with each one's run and
+    # job), in id order: the samples' own order moves with the plan (copy, 2026-11-12).
     for meta in chosen["meta"]:
-        mine = [(trial, run) for key, trial, run in counted if key == meta["key"]]
+        mine = sorted((trial, run) for key, trial, run in counted if key == meta["key"])
         meta["trial_ids"] = [trial for trial, _ in mine]
         if source.runs:
             meta["trial_runs"] = dict(mine)
