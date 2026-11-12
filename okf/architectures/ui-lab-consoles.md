@@ -425,7 +425,7 @@ The card (`GET .../harbor-checks`, one `harbor_check_runs` row per press) has fi
 - The lane is the runner's default when the deployment allows it, else the first allowed lane, so the hosted VM runs it on gcpbatch.
 - The run writes the gate's nop, oracle and check rows when it ends (`quality_check_passed` is line 4), so a cancelled run leaves the last run's verdict standing, and a passing gate seals both rungs from the one job into `gate_history`, which submission accepts. Analyze and lint do not gate submission.
 
-Harbor checks is an addition: the task footer's gate strip, the verifier panel's Run gate, the fork comparison's gate run and the operator CLI's gate sweeps (`ge_api.cli`) still start the nop → oracle ladder.
+Harbor checks is an addition: the task footer's gate strip, the verifier panel's Run gate, the fork comparison's gate run and the operator CLI's gate sweeps (`ge_api.cli`) still start the nop → oracle ladder. The task read's `rungs` (`gate_read.read_task_validity_gate`) come from the newer of the latest ladder run and the latest Harbor checks run, which answers all three rungs with one job, so the strip shows a Harbor checks press and stops offering Run nop → oracle once it passes. A draft's gate carries no `rungs`, so its strip reads the projection's rewards either way.
 
 ## Skill2Env in My Tasks
 

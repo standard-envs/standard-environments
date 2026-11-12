@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
     DraftQualityCheckRun,
+    HarborCheckRun,
     JobSubmission,
     TrialCriterionResult,
     ValidityGateResult,
@@ -39,17 +40,52 @@ def _scored_rung_status(
     run: ValidityGateRun,
     job: JobSubmission,
     gate: ValidityGateResult,
+    rung: GateRung,
 ) -> GateRungStatus:
+    """A recorded rung's verdict from the projection, or its job's state until then."""
     if run.result_recorded_at is None:
         return _active_status(job)
-    assert run.rung is not None
-    reward = gate.nop_reward if run.rung is GateRung.NOP else gate.oracle_reward
-    exceptions = (
-        gate.nop_exceptions if run.rung is GateRung.NOP else gate.oracle_exceptions
-    )
+    reward = gate.nop_reward if rung is GateRung.NOP else gate.oracle_reward
+    exceptions = gate.nop_exceptions if rung is GateRung.NOP else gate.oracle_exceptions
     if reward is None or (exceptions or 0) > 0:
         return "void"
-    return "pass" if reward == RUNG_TARGETS[run.rung] else "fail"
+    return "pass" if reward == RUNG_TARGETS[rung] else "fail"
+
+
+def _harbor_checks_rungs(
+    run: ValidityGateRun,
+    job: JobSubmission,
+    checks: HarborCheckRun,
+    gate: ValidityGateResult,
+) -> list[ValidityGateRungRead]:
+    """One Harbor checks job answers nop, oracle and check together."""
+    rungs = [
+        ValidityGateRungRead(
+            rung=rung.value,
+            status=_scored_rung_status(run, job, gate, rung),
+            job_id=job.job_id,
+            environment=job.environment,
+            region=job.sandbox_region,
+        )
+        for rung in (GateRung.NOP, GateRung.ORACLE)
+    ]
+    check: GateRungStatus = (
+        _active_status(job)
+        if checks.recorded_at is None
+        else "pass"
+        if gate.quality_check_passed
+        else "fail"
+    )
+    rungs.append(
+        ValidityGateRungRead(
+            rung="check",
+            status=check,
+            job_id=job.job_id,
+            environment=job.environment,
+            region=job.sandbox_region,
+        )
+    )
+    return rungs
 
 
 async def read_task_validity_gate(
@@ -85,6 +121,25 @@ async def read_task_validity_gate(
         ((run, job) for run, job in rung_rows if run.rung is GateRung.NOP),
         None,
     )
+    checks_row = (
+        await session.execute(
+            sa.select(ValidityGateRun, JobSubmission, HarborCheckRun)
+            .join(JobSubmission, JobSubmission.job_id == ValidityGateRun.job_id)
+            .join(HarborCheckRun, HarborCheckRun.job_id == ValidityGateRun.job_id)
+            .where(ValidityGateRun.task_id == task_id, ValidityGateRun.rung.is_(None))
+            .order_by(
+                ValidityGateRun.requested_at.desc(), ValidityGateRun.job_id.desc()
+            )
+            .limit(1)
+        )
+    ).one_or_none()
+    # Both write the same projection, so the newer of the two names every rung.
+    if checks_row is not None and (
+        nop_pair is None or checks_row[0].requested_at >= nop_pair[0].requested_at
+    ):
+        checks_run, checks_job, checks = checks_row
+        read.rungs = _harbor_checks_rungs(checks_run, checks_job, checks, gate)
+        return read
     if nop_pair is not None:
         latest[GateRung.NOP] = nop_pair
         nop_run, _ = nop_pair
@@ -115,7 +170,7 @@ async def read_task_validity_gate(
         rungs.append(
             ValidityGateRungRead(
                 rung="nop" if rung is GateRung.NOP else "oracle",
-                status=_scored_rung_status(run, job, gate),
+                status=_scored_rung_status(run, job, gate, rung),
                 job_id=job.job_id,
                 environment=job.environment,
                 region=job.sandbox_region,

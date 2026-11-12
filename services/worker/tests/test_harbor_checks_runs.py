@@ -31,6 +31,7 @@ from ge_api.services.authoring import (
 from ge_api.services.bundles import ingest_bundle
 from ge_api.services.credentials import CredentialUnusable
 from ge_api.services.gate import GATE_KIND, _GateSubject
+from ge_api.services.gate_read import read_task_validity_gate
 from ge_api.services.harbor_checks import (
     HarborChecksRefused,
     enqueue_harbor_checks,
@@ -303,6 +304,36 @@ async def test_a_clean_run_passes_every_line_and_seals_one_job_evidence(
         (4, True),
         (5, True),
     ]
+
+
+async def test_the_task_reads_gate_rungs_name_the_run_while_queued_and_once_recorded(
+    session, checked_task, bundle_storage, worker_settings, tmp_path
+) -> None:
+    """The footer strip reads `rungs`: a Harbor checks run is one job for all three."""
+    runner = ChecksRunner(tmp_path / "out", checked_task.digest)
+    service = make_service(session, runner, worker_settings, storage=bundle_storage)
+    job_id = (await _press(session, checked_task, service)).job_id
+    task_id = checked_task.task_id
+
+    queued = await read_task_validity_gate(session, task_id)
+    assert [(r.rung, r.status, r.job_id) for r in queued.rungs] == [
+        ("nop", "pending", job_id),
+        ("oracle", "pending", job_id),
+        ("check", "pending", job_id),
+    ]
+
+    for _ in range(3):
+        await drive(service)
+        if await store.pending_count(session, kinds=[GATE_KIND]) == 0:
+            break
+    session.expire_all()
+    recorded = await read_task_validity_gate(session, task_id)
+    assert [(r.rung, r.status, r.job_id) for r in recorded.rungs] == [
+        ("nop", "pass", job_id),
+        ("oracle", "pass", job_id),
+        ("check", "pass", job_id),
+    ]
+    assert {r.environment for r in recorded.rungs} == {"docker"}
 
 
 async def test_a_lint_finding_keeps_the_button_live_without_blocking_submission(
