@@ -108,6 +108,19 @@ async def test_an_admins_first_push_claims_nothing(
         await create_org(session, AUTHOR.user_id, "bench", None)
 
 
+async def test_an_admins_push_without_a_claim_still_meets_the_org_name_rule(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    """Skipping the claim keeps the name rule, so no org holds names drafts refuse."""
+    with pytest.raises(TaskIdentityInAuthoring, match="must be letters"):
+        await ingest_bundle(
+            session,
+            bundle_storage,
+            ADMIN,
+            write_bundle(tmp_path / "a", name="bad..org/a"),
+        )
+
+
 async def test_a_first_push_under_ones_own_id_claims_nothing(
     session, users, bundle_storage, tmp_path: Path
 ) -> None:

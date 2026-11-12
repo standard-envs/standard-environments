@@ -147,6 +147,8 @@ function OrgCard({
         <code className="text-[11.5px] text-muted">{org.name}</code>
         <span className="text-[11px] text-faint">{owner ? "owner" : "member"}</span>
         {org.githubLogin ? <span className="text-[11px] text-faint">linked to GitHub {org.githubLogin}</span> : null}
+        {/* Review note (org-delete): no confirmation, the principal's call, since Create org
+            remakes the org; one pending flag disables every card's delete, as Remove does. */}
         {owner ? (
           <Button
             variant="danger"

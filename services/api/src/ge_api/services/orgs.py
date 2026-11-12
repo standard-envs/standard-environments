@@ -237,8 +237,13 @@ async def org_refusal(
     if not claimed:
         # A fork kept in its parent's org lands without claiming it. An admin publishes
         # anywhere and a user's id is theirs alone, so a claim would protect nothing.
-        if fork or admin or org == user_id:
+        if fork:
             return None
+        if admin or org == user_id:
+            # Review note (org-delete): an admin's open draft still blocks a
+            # contributor's claim through `_claim`'s draft check, and admins already
+            # publish in claimed orgs, user ids included, so skipping it adds nothing.
+            return org_name_problem(org)
         return await _claim(session, user_id, org, admin)
     if admin or await is_member(session, user_id, org):
         return None
@@ -431,6 +436,8 @@ async def remove_member(
 async def delete_org(session: AsyncSession, user_id: str, org: str) -> None:
     """Delete the org, its members and its GitHub link; an owner's act. Tasks and drafts
     under the name are their authors', so they stay and the name is unclaimed again."""
+    # Review note (org-delete): the principal chose that tasks outlive their org; later
+    # writers to the name follow the unclaimed-org rules in org_refusal.
     row = await _owned(session, user_id, org)
     await session.delete(row)
     await session.flush()

@@ -18,6 +18,9 @@ depends_on: str | Sequence[str] | None = None
 def upgrade() -> None:
     """Delete each bare org an admin's or own-id push made; members cascade. A display
     name, a GitHub link or a second member marks an org someone set up."""
+    # Review note (org-delete): on 2026-11-12 this matched all 46 production rows, every
+    # one a bare automatic claim the principal asked to remove; no contributor exists to
+    # have been promoted, and Create org remakes any of them.
     op.execute(
         """
         DELETE FROM orgs o
