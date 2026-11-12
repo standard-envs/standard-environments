@@ -25,6 +25,7 @@ from ge_api.db.tables import (
     ComputeUsageMeasurement,
     JobSubmission,
 )
+from ge_core.adapters.batch_plugin_jobs import JOB_PREFIX as BATCH_JOB_PREFIX
 from ge_core.adapters.cloud_run_jobs import (
     ExecutionState,
     ExecutionView,
@@ -528,7 +529,8 @@ def cloud_run_recorder(
     subject_id: str,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> LaunchRecorder:
-    """The recorder `CloudRunJobs.run` calls before `:run`, committing on its own."""
+    """The recorder a plugin or Task QA launch calls first, committing on its own; a
+    shape naming a VM lane (Batch) is recorded there with its machine and disk."""
 
     async def record(shape: JobShape) -> None:
         """Write the attempt with the job template's shape."""
@@ -536,17 +538,24 @@ def cloud_run_recorder(
             await record_launch(
                 session,
                 Launch(
-                    attempt_key=attempt_key,
+                    # A Batch VM goes under its job id (`plugin_run_attempt_key`).
+                    # Reviewed 2026-11-11 (PR 1773): `shape.job` is the bare id, and
+                    # rpartition keeps a name with no `/jobs/` whole, so both forms give
+                    # one key (test_usage_backfill's keyed-by-its-batch-job params).
+                    attempt_key=plugin_run_attempt_key("", shape.job)
+                    if shape.lane and shape.lane != CLOUD_RUN_LANE
+                    else attempt_key,
                     user_id=user_id,
                     feature=feature,
-                    lane=CLOUD_RUN_LANE,
+                    lane=shape.lane or CLOUD_RUN_LANE,
                     subject_kind=subject_kind,
                     subject_id=subject_id,
-                    machine_type=None,
+                    machine_type=shape.machine_type,
                     region=shape.region,
                     provisioning_model="STANDARD",
                     vcpus=shape.vcpus,
                     memory_mib=shape.memory_mib,
+                    boot_disk_gib=shape.boot_disk_gib,
                     started_at=clock(),
                 ),
             )
@@ -569,11 +578,12 @@ async def close_cloud_run(
     attempt_key: str,
     execution: str,
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
+    subject_id: str | None = None,
 ) -> None:
     """Close a Cloud Run attempt from its execution's own start and completion; a
     failure is logged, so a books error never holds back a finished run."""
     try:
-        await _close_cloud_run(sessions, jobs, attempt_key, execution, now)
+        await _close_cloud_run(sessions, jobs, attempt_key, execution, now, subject_id)
     except Exception:  # noqa: BLE001 -- the usage books never fail a finished run
         logger.warning("usage close failed for %s", attempt_key, exc_info=True)
 
@@ -584,8 +594,10 @@ async def _close_cloud_run(
     attempt_key: str,
     execution: str,
     now: Callable[[], datetime],
+    subject_id: str | None = None,
 ) -> None:
-    """Read the execution's times and write the attempt's close."""
+    """Read the execution's times and write the attempt's close; with no execution,
+    every open attempt for *subject_id*'s analysis closes as never started too."""
     view = await jobs.get(execution) if execution else None
     running_at = view.start_time if view is not None else None
     outcome = (
@@ -602,12 +614,31 @@ async def _close_cloud_run(
             outcome=outcome,
             execution_name=execution or None,
         )
+        if not execution and subject_id is not None:
+            # A Batch launch records under the job id it made before the create call,
+            # so a failed create leaves that key behind with no handle to name it.
+            stranded = await session.scalars(
+                sa.select(ComputeUsageAttempt.attempt_key).where(
+                    ComputeUsageAttempt.subject_kind == "analysis",
+                    ComputeUsageAttempt.subject_id == subject_id,
+                    ~sa.exists().where(
+                        ComputeUsageClose.attempt_id == ComputeUsageAttempt.attempt_id
+                    ),
+                )
+            )
+            for key in stranded.all():
+                await record_close(
+                    session, key, running_at=None, ended_at=now(),
+                    outcome=AttemptOutcome.NEVER_STARTED,
+                )  # fmt: skip
         await session.commit()
 
 
-def plugin_run_attempt_key(analysis_id: str) -> str:
-    """The attempt key of one plugin run's execution."""
-    return f"plugin_run:{analysis_id}"
+def plugin_run_attempt_key(analysis_id: str, execution: str | None = None) -> str:
+    """The attempt key of one plugin run's execution: a Batch job's id, as a trial's is,
+    since Batch labels its VM `batch-job-id` with it and bill lines match on that."""
+    job = (execution or "").rpartition("/jobs/")[2]
+    return job if job.startswith(BATCH_JOB_PREFIX) else f"plugin_run:{analysis_id}"
 
 
 def conversation_feature(plugin: str) -> str:

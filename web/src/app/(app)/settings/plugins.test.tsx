@@ -453,6 +453,27 @@ it("lists a plugin's recent runs and downloads a kept trace", async () => {
   expect(saved).toHaveBeenCalledWith("run.zip", zip);
 });
 
+it("gives an admin one sign-in button per sign-in the plugin declares", async () => {
+  vi.spyOn(pluginsApi, "fetchPluginSettings").mockResolvedValue([
+    { ...UNSET, signIns: [{ name: "gmail", title: "Sign in to Gmail" }, { name: "github", title: "Sign in to GitHub" }] },
+  ]);
+  vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
+  vi.spyOn(pluginsApi, "fetchPluginRuns").mockResolvedValue([]);
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <Plugins />
+    </QueryClientProvider>,
+  );
+
+  const github = await screen.findByRole("link", { name: "Sign in to GitHub" });
+  expect(github).toHaveAttribute("href", expect.stringMatching(/\/plugin-events\/[^/]+\/sign-in\/github$/));
+  expect(github.className).toMatch(/inline-flex/);
+  expect(screen.getByRole("link", { name: "Sign in to Gmail" })).toHaveAttribute(
+    "href",
+    expect.stringMatching(/\/sign-in\/gmail$/),
+  );
+});
+
 /** Recent runs keep four wrapped summaries visible and expanded files inside the viewport. */
 it("keeps recent runs in a four-row scroll viewport when a run is expanded", async () => {
   const user = userEvent.setup();

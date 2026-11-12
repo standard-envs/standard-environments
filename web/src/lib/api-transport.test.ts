@@ -681,7 +681,21 @@ describe("plugin sign-in redirects", /** Exercise the consent-page row of the re
   });
 
   it.each([
+    ["github", "https://github.com/login/oauth/authorize?client_id=c&scope=repo&state=s"],
+    ["gmail", consent],
+  ] as const)("passes a named sign-in's consent page (%s), the path the card's buttons use", /** Verify `/sign-in/<name>` reaches its provider. */ async (name, location) => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 303, headers: { location } }));
+    const path = ["plugin-events", "alert-triage", "sign-in", name];
+    const response = await forwardAuthenticatedRequest(new Request(`https://ge.test/api/ge/${path.join("/")}`, { headers: { origin: configuration.origin } }), path, configuration, "token", fetcher);
+    expect(response.status).toBe(303);
+    expect(response.headers.get("location")).toBe(location);
+  });
+
+  it.each([
     ["https://accounts.google.com.attacker.test/o/oauth2/v2/auth?x=1", ["plugin-events", "alert-triage", "sign-in"]],
+    ["https://github.com.attacker.test/login/oauth/authorize?x=1", ["plugin-events", "alert-triage", "sign-in", "github"]],
+    ["https://github.com/login/oauth/authorize?x=1", ["plugin-events", "alert-triage", "sign-in", "github", "callback"]],
+    ["https://github.com/login/oauth/authorize?x=1", ["plugin-events", "alert-triage", "sources", "github"]],
     ["https://attacker.test/?u=https://accounts.google.com/o/oauth2/v2/auth", ["plugin-events", "alert-triage", "sign-in"]],
     [consent, ["plugin-events", "alert-triage", "sign-in", "callback"]],
     [consent, ["tasks", "alert-triage", "sign-in"]],

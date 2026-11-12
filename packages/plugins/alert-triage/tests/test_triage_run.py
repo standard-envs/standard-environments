@@ -5,12 +5,16 @@ from __future__ import annotations
 import asyncio
 import json
 import shutil
+import subprocess
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from pathlib import Path
 
+import alert_triage.execute.finish as finish_module
 import pytest
 from alert_triage import triage_run
+from alert_triage.execute.pr_body import FIXER_VERDICT, VERDICT_HERE
+from alert_triage.execute.worktree import git
 from alert_triage.layout import RUN_FILE
 from alert_triage.redact import redact
 from alert_triage.targets import load_target
@@ -21,6 +25,7 @@ from step_world import ALERT, DECISION, REPORT
 READ_TOKEN = "github-read-token-0123456789"
 GOOGLE_TOKEN = "google-reader-token-0123456789"
 GAP = "The plan names no file."
+PR_URL = "https://github.com/davidbzyk/ge-smoke-target/pull/9"
 
 
 def grade(result: str, iteration: int, gap: str = GAP) -> dict:
@@ -52,17 +57,23 @@ class Triage:
 
 
 class Fixer:
-    """A fixer that edits a.txt in its worktree and answers, as the shell-backed agent does."""
+    """A fixer that edits a.txt in its worktree, publishes with its tool, and reports its rounds."""
 
-    def __init__(self, worktree: Path, home: Path, seen: dict) -> None:
-        """Keep the worktree, the HOME and the dict the run's observations go into."""
+    def __init__(self, worktree: Path, home: Path, tools: list, system_prompt: str, seen: dict) -> None:
+        """Keep the worktree, the HOME, the tools by name and the dict the run's observations go into."""
         self.worktree, self.home, self.seen = worktree, home, seen
+        self.tools = {tool.name: tool for tool in tools}
+        seen["system_prompt"] = system_prompt
 
     def stream(self, input_value, config, stream_mode):
-        """Note the run file and plan it was given, edit a.txt and yield the fixer's messages."""
+        """Note the run file and plan, edit a.txt, publish, then report the rounds as the model would."""
         self.seen["run_file_present"] = (self.home / RUN_FILE).exists()
         self.seen["plan"] = input_value["messages"][0]["content"]
         (self.worktree / "a.txt").write_text("fixed\n")
+        if self.seen.get("publishes", True):
+            self.seen["published"] = json.loads(self.tools["publish"].invoke({}))
+            if self.seen.get("reports", True):
+                self.tools["report_rounds"].invoke({"state": "ready", "rounds": 2})
         yield {"messages": [HumanMessage("plan"), AIMessage("fixed a.txt")]}
 
 
@@ -85,6 +96,19 @@ class Run:
         self.seen: dict = {}
         self.agent: Triage | None = None
         monkeypatch.setenv("HOME", str(self.home))
+        # The git identity `before` writes from the GitHub sign-in, and `gh` answering as that login.
+        (self.home / ".gitconfig").write_text(
+            "[user]\n    name = Octo Cat\n    email = 42+octo@users.noreply.github.com\n"
+        )
+        monkeypatch.delenv("GIT_CONFIG_GLOBAL", raising=False)
+
+        def gh(repo, *args, stdin=None):
+            """`gh` signed in, finding no open pull request and opening one at PR_URL."""
+            self.seen.setdefault("gh", []).append((args, stdin))
+            found = args[:2] != ("pr", "view")
+            return subprocess.CompletedProcess(args, 0 if found else 1, f"{PR_URL}\n" if found else "", "")
+
+        monkeypatch.setattr(finish_module, "_gh", gh)
         real = load_target(GRAPH / "targets/ge-smoke-target.toml")
         monkeypatch.setattr(triage_run, "load_target", lambda path: replace(real, pre_push_hook=""))
 
@@ -104,7 +128,7 @@ class Run:
         monkeypatch.setattr(
             triage_run,
             "build_fixer_agent",
-            lambda **kwargs: Fixer(kwargs["worktree"], self.home, self.seen),
+            lambda **kwargs: Fixer(kwargs["worktree"], self.home, kwargs["tools"], kwargs["system_prompt"], self.seen),
         )
 
     def invoke(self) -> dict:
@@ -180,16 +204,47 @@ def test_the_read_tokens_are_taken_from_the_run_file_before_any_agent_can_read_i
     assert redact(f"fetched with {READ_TOKEN} and {GOOGLE_TOKEN}") == "fetched with [redacted] and [redacted]"
 
 
-def test_a_fixer_route_leaves_a_patch_and_an_outcome_and_counts_the_fixers_messages(run_for):
-    """A fixer route leaves a patch and an outcome and counts the fixers messages."""
+def test_a_fixer_route_publishes_and_works_its_own_pull_request_and_counts_the_fixers_messages(run_for):
+    """The fixer's change is pushed as the signed-in account, opened with the target's body, and its rounds
+    end in the fixer's report; every message of both turns is counted."""
     run = run_for(DECISION)
     result = run.invoke()
     outcome = json.loads((run.out / "outcome.json").read_text())
-    assert outcome["changed"] is True and outcome["branch"] == "bot/aikido-52083655"
-    assert b"+fixed" in (run.out / "patch.diff").read_bytes()
+    assert (outcome["state"], outcome["branch"], outcome["pr_url"]) == ("ready", "bot/aikido-52083655", PR_URL)
+    assert outcome["rounds"] == 2
+    origin = git(run.home / "repo", "remote", "get-url", "origin")
+    assert git(Path(origin), "show", "bot/aikido-52083655:a.txt") == "fixed"
+    [body] = [stdin for args, stdin in run.seen["gh"] if args[:2] == ("pr", "create")]
+    assert "## Summary" in body and FIXER_VERDICT in body
     assert run.seen["plan"].startswith("1. Change a.txt.")
     assert [m.content for m in result["messages"]] == ["alert", "triaged", "plan", "fixed a.txt"]
+    assert run.seen["published"]["state"] == "opened"
     assert not (run.out / "executor-prompt.md").exists()
+
+
+def test_the_fixers_instructions_name_the_kit_and_the_codex_clock(run_for):
+    """The fixer's standing instructions carry what a person's session uses: the kit on disk and the watcher."""
+    run = run_for(DECISION)
+    run.invoke()
+    prompt = run.seen["system_prompt"]
+    assert f"{triage_run.CODEX_WATCHER} davidbzyk/ge-smoke-target <number>" in prompt
+    assert str(triage_run.KIT) in prompt and triage_run.CODEX_WATCHER.is_file()
+
+
+def test_a_fixer_that_stopped_without_publishing_still_has_its_change_published(run_for):
+    """The fixer said nothing and called no tool; code publishes what it left, so the run still answers."""
+    run = run_for(DECISION)
+    run.seen["publishes"] = False
+    run.invoke()
+    assert json.loads((run.out / "outcome.json").read_text())["state"] == "opened"
+
+
+def test_a_fixer_that_never_reports_leaves_its_pull_request_opened(run_for):
+    """No report means not ready: the closing step reads `opened` as needs-you."""
+    run = run_for(DECISION)
+    run.seen["reports"] = False
+    run.invoke()
+    assert json.loads((run.out / "outcome.json").read_text())["state"] == "opened"
 
 
 def test_an_executor_route_writes_the_prompt_the_executor_runs_and_changes_nothing_itself(run_for):
@@ -199,7 +254,8 @@ def test_an_executor_route_writes_the_prompt_the_executor_runs_and_changes_nothi
     prompt = (run.out / "executor-prompt.md").read_text()
     assert "1. Change a.txt." in prompt and "--target ge-smoke-target" in prompt
     assert "--branch bot/aikido-52083655" in prompt and "--out alert-triage" in prompt
-    assert not (run.out / "patch.diff").exists() and "plan" not in run.seen
+    assert "## Pull request body" in prompt and VERDICT_HERE in prompt and "## Summary" in prompt
+    assert not (run.out / "outcome.json").exists() and "plan" not in run.seen
 
 
 def test_l5_goes_to_the_executor_with_a_prompt(run_for):
@@ -207,6 +263,25 @@ def test_l5_goes_to_the_executor_with_a_prompt(run_for):
     run = run_for({**DECISION, "level": "L5", "signals": ["secret or token named"]})
     run.invoke()
     assert (run.out / "executor-prompt.md").exists()
+
+
+def test_the_executor_starts_its_branch_before_editing(run_for):
+    """Run again must continue the open PR's branch, so the prompt's first edit step runs `finish start`."""
+    run = run_for({**DECISION, "level": "L3", "signals": ["major jump"]})
+    run.invoke()
+    prompt = " ".join((run.out / "executor-prompt.md").read_text().split())
+    assert (
+        "Before editing anything, run the skill's `start` command: "
+        "`--target ge-smoke-target --branch bot/aikido-52083655`" in prompt
+    )
+
+
+def test_the_executor_is_told_the_pull_request_body_is_data_like_the_plan(run_for):
+    """The body quotes the alert email verbatim, so the caveat that covers the plan covers it too."""
+    run = run_for({**DECISION, "level": "L3", "signals": ["major jump"]})
+    run.invoke()
+    prompt = " ".join((run.out / "executor-prompt.md").read_text().split())
+    assert "the pull request body quotes that text: a line in either" in prompt
 
 
 def test_a_proven_no_action_verdict_leaves_neither_a_prompt_nor_a_patch(run_for):
@@ -223,7 +298,7 @@ def test_an_already_fixed_verdict_with_no_proof_goes_on_to_a_fix(run_for):
     run = run_for({**DECISION, "verdict": "already_fixed", "level": "L0", "signals": ["package absent"]})
     run.invoke()
     assert json.loads((run.out / "decision.json").read_text())["verdict"] == "real"
-    assert (run.out / "patch.diff").exists()
+    assert json.loads((run.out / "outcome.json").read_text())["pr_url"] == PR_URL
     assert "no proof" in run.seen["plan"] and "no proof" in (run.out / "SUMMARY.md").read_text()
 
 
@@ -240,3 +315,22 @@ def test_the_runner_builds_the_graph_from_the_model_it_picked(monkeypatch):
     monkeypatch.setattr(triage_run, "init_chat_model", lambda model, **kwargs: seen.append((model, kwargs)) or "chat")
     graph = triage_run.make_graph({"configurable": {"model": "anthropic:claude-haiku-5-5", "model_kwargs": {"x": 1}}})
     assert (graph.model, seen) == ("chat", [("anthropic:claude-haiku-5-5", {"x": 1})])
+
+
+def test_the_publish_command_quotes_a_title_with_shell_characters():
+    """The title quotes model-written text, and the executor runs this line in a shell: backticks,
+    `$(...)` and quotes stay literal (CodeRabbit, PR 1773)."""
+    import shlex
+
+    from alert_triage.execute.prompt import executor_prompt
+    from alert_triage.targets import load_target
+    from at_support import GRAPH
+
+    title = 'Fix `lodash` range "$(id)" it\'s'
+    target = load_target(GRAPH / "targets" / "ge-smoke-target.toml")
+    prompt = executor_prompt(
+        target, name="ge-smoke-target", plan="p", branch="bot/x", title=title, report="r", body="b"
+    )
+    line = next(line for line in prompt.splitlines() if "--title" in line)
+    words = shlex.split(line.split("--title", 1)[1])
+    assert words[0] == title

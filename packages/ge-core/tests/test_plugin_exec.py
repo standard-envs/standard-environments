@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import json
+import os
 import shutil
 import sys
 from collections.abc import Awaitable, Callable
@@ -2816,3 +2817,104 @@ async def test_a_langgraph_run_keeps_its_files_and_the_trajectory_by_the_result(
     assert [t["agent"]["name"] for t in trajectory["subagent_trajectories"]] == [
         "researcher"
     ]
+
+
+def test_on_the_batch_lane_a_role_runs_in_a_container_of_the_runs_image(
+    tmp_path: Path,
+) -> None:
+    """`docker run` mirrors `sandbox do`: HOME bound at its path as the workdir, only
+    the given env, and the bridge network (the VM drops metadata traffic) or none."""
+    from ge_core.plugin_exec import DockerSandbox, sandboxed
+
+    home = tmp_path / "home"
+    image = "us-east1-docker.pkg.dev/p/ge/plugin-run@sha256:" + "c" * 64
+    argv = sandboxed(
+        ["/opt/ge/clis/claude", "-p", "go"],
+        home=home,
+        env={"HOME": str(home)},
+        launcher=DockerSandbox(image),
+    )
+    assert argv[:4] == ["docker", "run", "--rm", "--init"]
+    assert argv[argv.index("--network") + 1] == "bridge"
+    assert f"type=bind,source={home},destination={home}" in argv
+    assert argv[argv.index("--workdir") + 1] == str(home)
+    assert argv[argv.index("--entrypoint") + 1] == "/opt/ge/clis/claude"
+    assert argv[-3:] == [image, "-p", "go"]
+    assert argv[argv.index("--env") + 1] == f"HOME={home}"
+    closed = sandboxed(
+        ["/bin/true"], home=home, env={}, launcher=DockerSandbox(image), egress=False
+    )
+    assert closed[closed.index("--network") + 1] == "none"
+
+
+def test_the_sandbox_is_docker_only_when_the_batch_lane_names_an_image(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Cloud Run's launcher stays the default; the Batch job's image env switches it."""
+    from ge_core.adapters.batch_plugin_jobs import SANDBOX_IMAGE_ENV
+    from ge_core.plugin_exec import SANDBOX, DockerSandbox, sandbox_launcher
+
+    monkeypatch.delenv(SANDBOX_IMAGE_ENV, raising=False)
+    assert sandbox_launcher() == SANDBOX
+    monkeypatch.setenv(SANDBOX_IMAGE_ENV, "img@sha256:" + "d" * 64)
+    assert sandbox_launcher() == DockerSandbox("img@sha256:" + "d" * 64)
+
+
+async def test_stopping_a_docker_role_kills_its_container_not_only_the_client(
+    tmp_path, monkeypatch
+):
+    """SIGKILL to `docker run` leaves its container running under dockerd, so a stopped
+    role also `docker kill`s its named container (PR 1773 review)."""
+    from ge_core.plugin_exec import DockerSandbox, _stop, sandboxed
+
+    calls = tmp_path / "docker-calls"
+    fake = tmp_path / "bin" / "docker"
+    fake.parent.mkdir()
+    fake.write_text(
+        f'#!/bin/sh\necho "$@" >> {calls}\n[ "$1" = run ] && exec sleep 60\n'
+    )
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{fake.parent}:{os.environ['PATH']}")
+    launch = sandboxed(
+        ["claude", "-p", "x"], home=tmp_path, env={}, launcher=DockerSandbox("img")
+    )
+    name = launch[launch.index("--name") + 1]
+    process = await asyncio.create_subprocess_exec(*launch)
+    await asyncio.sleep(0.2)
+    await _stop(process, launch)
+    assert process.returncode is not None
+    assert f"kill {name}" in calls.read_text().splitlines()
+
+
+async def test_a_run_cancelled_while_its_agent_works_stops_the_agent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A cancel during the agent's wait stops it as a timeout does, so a Docker role's
+    container is killed too, as at the prepare and check launches (PR 1773 review)."""
+    from ge_core import plugin_exec
+
+    started, stopped = tmp_path / "started", []
+    real_stop = plugin_exec._stop
+
+    async def record(process, launch):  # noqa: ANN001, ANN202
+        """Note the stop, then stop as the code does."""
+        stopped.append(launch)
+        await real_stop(process, launch)
+
+    monkeypatch.setattr(plugin_exec, "_stop", record)
+    task = asyncio.create_task(
+        _run(
+            tmp_path,
+            CredentialKind.SIGNIN,
+            then=f"import pathlib, time; pathlib.Path({str(started)!r}).touch()\n"
+            "time.sleep(30)\n",
+        )
+    )
+    for _ in range(200):
+        if started.exists():
+            break
+        await asyncio.sleep(0.05)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert started.exists() and len(stopped) == 1

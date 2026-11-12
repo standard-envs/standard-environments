@@ -102,7 +102,13 @@ from ge_core.ports.gateway_route import (
 )
 from ge_core.ports.secrets import SecretNotFound, SecretStore
 from ge_core.ports.storage import ObjectStorage
-from ge_core.run_plugins import Plugin, plugin, plugin_run_workflow_id, plugins_root
+from ge_core.run_plugins import (
+    Plugin,
+    ResourcesSpec,
+    plugin,
+    plugin_run_workflow_id,
+    plugins_root,
+)
 from ge_core.scrubber import scrub
 from ge_core.storage_stream import CorruptObject
 from ge_worker.activity_heartbeat import heartbeating
@@ -136,12 +142,19 @@ _KINDS = {
 
 
 class _Jobs(ExecutionListing, Protocol):
-    """The part of `CloudRunJobs` a run and the reconcile use."""
+    """The part of `LaneJobs` a run and the reconcile use."""
 
     async def run(
-        self, env: dict[str, str], *, timeout_seconds: int, record: LaunchRecorder
+        self,
+        env: dict[str, str],
+        *,
+        timeout_seconds: int,
+        record: LaunchRecorder,
+        lane: str = "cloud-run",
+        resources: ResourcesSpec | None = None,
     ) -> str:
-        """Record the launch, then start one execution; its name."""
+        """Record the launch, then start one execution on *lane* (a Batch one on the VM
+        *resources* need); its name."""
         ...
 
     async def get(self, name: str) -> ExecutionView | None:
@@ -510,6 +523,8 @@ class PluginRunActivities:
                 subject_kind="analysis",
                 subject_id=analysis_id,
             ),
+            lane=found.manifest.lane,
+            resources=found.manifest.resources,
         )
         try:
             async with deps.sessions() as session, session.begin():
@@ -665,7 +680,11 @@ class PluginRunActivities:
             await release_gateway(deps, analysis_id)
             # Closed before any delete path below: usage outlives the analysis (R20).
             await close_cloud_run(
-                deps.sessions, deps.jobs, plugin_run_attempt_key(analysis_id), execution
+                deps.sessions,
+                deps.jobs,
+                plugin_run_attempt_key(analysis_id, execution),
+                execution,
+                subject_id=analysis_id,
             )
             async with deps.sessions() as session:
                 kept = await session.scalar(
@@ -905,18 +924,54 @@ async def _collect_refinement(deps: PluginRunDeps, analysis_id: str) -> None:
         logger.exception("refinement collection failed for %s", analysis_id)
 
 
-def plugin_run_jobs(worker: Any, credentials: Any) -> Any:
-    """The plugin-run job, called as *credentials*: the impersonated Batch worker
-    account holds the executor role and `run.viewer` there; the VM's holds neither."""
+def plugin_run_jobs(worker: Any, credentials: Any, gcpbatch: Any = None) -> Any:
+    """The plugin-run jobs, called as *credentials*: the impersonated Batch worker
+    account holds the executor role and `run.viewer` there; the VM's holds neither.
+    With *gcpbatch* naming a project, a plugin whose `lane` is `gcpbatch` runs there."""
     from google.auth.transport.requests import AuthorizedSession
 
+    from ge_core.adapters.batch_plugin_jobs import (
+        BatchPluginJobs,
+        BatchPluginShape,
+        LaneJobs,
+    )
     from ge_core.adapters.cloud_run_jobs import CloudRunJobs
 
-    return CloudRunJobs(
+    cloud_run = CloudRunJobs(
         project=worker.plugin_run_project,
         region=worker.plugin_run_region,
         job=worker.plugin_run_job,
         session=AuthorizedSession(credentials),
+    )
+    if gcpbatch is None or not (gcpbatch.project and worker.plugin_run_service_account):
+        return LaneJobs(cloud_run)
+    from ge_core.gcp_batch.client import GoogleBatchClient
+
+    region = gcpbatch.region or worker.plugin_run_region
+    network, subnetwork = gcpbatch.network, gcpbatch.subnetwork
+    shape = BatchPluginShape(
+        project=gcpbatch.project,
+        region=region,
+        service_account=worker.plugin_run_service_account,
+        machine_type=gcpbatch.machine_type,
+        boot_image=gcpbatch.boot_image,
+        boot_disk_gb=gcpbatch.boot_disk_gb,
+        network=f"global/networks/{network}"
+        if network and "/" not in network
+        else network,
+        subnetwork=(
+            f"regions/{region}/subnetworks/{subnetwork}"
+            if subnetwork and "/" not in subnetwork
+            else subnetwork
+        ),
+        external_ip=gcpbatch.external_ip,
+        events_topic=worker.plugin_batch_events_topic,
+    )
+    batch = GoogleBatchClient(
+        project=gcpbatch.project, region=region, credentials=credentials
+    )
+    return LaneJobs(
+        cloud_run, BatchPluginJobs(batch=batch, images=cloud_run, shape=shape)
     )
 
 
@@ -946,7 +1001,7 @@ async def build_plugin_run_deps(
         reads=reads,
         store=services.secrets,
         storage=services.storage,
-        jobs=plugin_run_jobs(worker, credentials),
+        jobs=plugin_run_jobs(worker, credentials, settings.gcpbatch),
         secrets=GoogleSecretClient(
             project=project,
             credentials=credentials,

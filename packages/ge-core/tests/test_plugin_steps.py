@@ -1284,3 +1284,51 @@ async def test_an_after_step_that_returns_nothing_leaves_no_outcome(
 
     assert ran.result.outcome is None
     assert "outcome" not in json.loads(ran.result.model_dump_json(exclude_none=True))
+
+
+# --- a role that serves another as its subagent ---------------------------------------
+
+SERVED_ROLES = (
+    '[[roles]]\nname = "first"\n'
+    '[[roles]]\nname = "second"\nprompt_file = "second-prompt.md"\n'
+    '[[roles]]\nname = "reviewer"\nserves = "first"\n'
+)
+
+
+async def test_a_serving_role_never_runs_and_reaches_the_role_it_serves(
+    tmp_path: Path,
+) -> None:
+    """A `serves` role starts no CLI of its own: its model, gateway and key (in a file,
+    as a role's own key is) reach only the role it serves (PR 1773)."""
+    ran = await _run(tmp_path, roles=SERVED_ROLES)
+
+    assert ran.result.error is None and ran.seen["reviewer"] is None
+    first, second = ran.seen["first"], ran.seen["second"]
+    assert first is not None and second is not None
+    env = first["env"]
+    assert env["GE_SUBAGENT_REVIEWER_MODEL"] == "model-reviewer"
+    assert env["GE_SUBAGENT_REVIEWER_BASE_URL"].startswith(
+        "https://gw-reviewer.example"
+    )
+    key_file = Path(env["GE_SUBAGENT_REVIEWER_API_KEY_FILE"])
+    assert first["files"][key_file.relative_to(first["home"]).as_posix()] == (
+        "gw-key-reviewer"
+    )
+    assert "gw-key-reviewer" not in json.dumps(env)
+    assert not any(name.startswith("GE_SUBAGENT_") for name in second["env"])
+
+
+async def test_a_report_holding_the_served_key_is_refused(tmp_path: Path) -> None:
+    """The subagent's key is masked like the role's own: a report quoting it fails the
+    run without repeating it (PR 1773)."""
+    behaviors = _behaviors(
+        first={
+            "writes": {"SUMMARY.md": "# first\n", "second-prompt.md": "gw-key-reviewer"}
+        }
+    )
+
+    ran = await _run(tmp_path, roles=SERVED_ROLES, behaviors=behaviors)
+
+    assert ran.result.error is not None
+    assert "gw-key-reviewer" not in ran.result.error
+    assert ran.seen["second"] is None

@@ -10,7 +10,7 @@ from step_world import step_module
 
 app_module = step_module("step.github_app")
 redact_module = step_module("graph.alert_triage.redact")
-READ, WRITE = app_module.READ, app_module.WRITE
+READ = app_module.READ
 GithubApp, GithubAppError = app_module.GithubApp, app_module.GithubAppError
 redact = redact_module.redact
 
@@ -67,10 +67,10 @@ def test_the_request_is_signed_as_the_app():
         seen.append(request)
         return _minted()
 
-    _app(handler).token("davidbzyk/general-environments", WRITE)
+    _app(handler).token("davidbzyk/general-environments", READ)
     assert json.loads(seen[0].content)["permissions"] == {
-        "contents": "write",
-        "pull_requests": "write",
+        "contents": "read",
+        "pull_requests": "read",
     }
     signed = seen[0].headers["authorization"].removeprefix("Bearer ")
     claims = jwt.decode(signed, KEY.public_key(), algorithms=["RS256"])

@@ -5335,6 +5335,13 @@ class PluginSourcesRead(BaseModel):
     fields: list[PluginSourceFieldRead]
 
 
+class PluginSignInRead(BaseModel):
+    """One sign-in an admin makes or replaces from the card: path name and button."""
+
+    name: str
+    title: str
+
+
 class PluginSettingsRead(PluginPickWrite):
     """One shipped plugin with its admin settings."""
 
@@ -5357,6 +5364,7 @@ class PluginSettingsRead(PluginPickWrite):
     gateway: Literal["litellm"] | None = None
     #: The plugin's `[sources]` table, when it declares one.
     sources: PluginSourcesRead | None = None
+    sign_ins: list[PluginSignInRead] = []
 
 
 class AnalysisDetailRead(AnalysisRead):

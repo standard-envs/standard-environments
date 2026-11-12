@@ -1,0 +1,126 @@
+"""The review-round clock the actors' skill ships: it exits when Codex has finished on the head, the pull
+request is no longer open, or Codex is out of quota, and never sleeps once one of those is true."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+from pathlib import Path
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[4]
+WATCHER = REPO / "packages/plugins/alert-triage/src/graph/scripts/codex_review_watch.sh"
+HEAD = "abcdef1234567890"
+DONE = (
+    "<!-- codex-pull-request-review-summary -->\n"
+    "| **Code Review** | Done | `abcdef1` |\n"
+    "| **Security Review** | Done | `abcdef1` |\n"
+)
+
+
+def fake_gh(
+    tmp_path: Path, *, state: str = "OPEN", summary: str = DONE, quota: str = "", forged: str | None = None
+) -> dict[str, str]:
+    """PATH with a `gh` that answers each `pr view --json <field>` the way the watcher's --jq would; a
+    query that does not filter on Codex's author also sees `forged`, a marker comment anyone posted."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    gh = bin_dir / "gh"
+    gh.write_text(
+        "#!/usr/bin/env bash\n"
+        'case "$*" in\n'
+        f'  *headRefOid,state*) echo "{HEAD} {state}" ;;\n'
+        '  *"--json commits"*) echo "2026-11-11T10:00:00Z" ;;\n'
+        f'  *chatgpt-codex-connector*"usage limits"*) printf "%s" "{quota}" ;;\n'
+        f"  *chatgpt-codex-connector*review-summary*) cat <<'BODY'\n{summary}BODY\n ;;\n"
+        f"  *review-summary*) cat <<'BODY'\n{forged if forged is not None else summary}BODY\n ;;\n"
+        f'  *"usage limits"*) printf "%s" "{quota}" ;;\n'
+        "esac\n"
+    )
+    gh.chmod(0o755)
+    return {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"}
+
+
+def watch(env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+    """Run the watcher once for PR 7, failing the test rather than waiting a minute."""
+    return subprocess.run(["bash", str(WATCHER), "davidbzyk/ge-smoke-target", "7"], env=env, capture_output=True,
+                          text=True, timeout=20)  # fmt: skip
+
+
+def test_both_reviews_finished_on_the_head_end_the_round(tmp_path: Path) -> None:
+    """Two summary rows naming the head and neither Running: the round is over."""
+    done = watch(fake_gh(tmp_path))
+    assert done.returncode == 0 and done.stdout.startswith("CODEX_DONE head=abcdef1")
+
+
+def test_a_pull_request_no_longer_open_stops_the_watch(tmp_path: Path) -> None:
+    """A merged or closed pull request has no round to wait for."""
+    assert watch(fake_gh(tmp_path, state="MERGED")).stdout.strip() == "CODEX_WATCH_STOP pr_state=MERGED"
+
+
+def test_codex_out_of_quota_after_the_head_ends_the_round(tmp_path: Path) -> None:
+    """The usage-limit notice posted after the head commit means the reviews will not run."""
+    env = fake_gh(tmp_path, summary=DONE.replace("Done", "Running"), quota="2026-11-11T11:00:00Z")
+    assert watch(env).stdout.strip() == "CODEX_QUOTA head=abcdef1 at=2026-11-11T11:00:00Z"
+
+
+def test_a_review_still_running_keeps_the_round_open(tmp_path: Path) -> None:
+    """A Running row on the head is not done: the watcher keeps waiting (cut off here by the timeout)."""
+    with pytest.raises(subprocess.TimeoutExpired):
+        subprocess.run(["bash", str(WATCHER), "davidbzyk/ge-smoke-target", "7"],
+                       env=fake_gh(tmp_path, summary=DONE.replace("Done", "Running", 1)), timeout=3)  # fmt: skip
+
+
+def test_a_summary_someone_else_posted_does_not_end_the_round(tmp_path: Path) -> None:
+    """Only Codex's own summary counts: a comment carrying the marker and finished rows from any other
+    author (an actor, say) leaves the round waiting on Codex (CodeRabbit, PR 1773)."""
+    env = fake_gh(tmp_path, summary=DONE.replace("Done", "Running"), forged=DONE)
+    with pytest.raises(subprocess.TimeoutExpired):
+        watch(env)
+
+
+def jq_gh(tmp_path: Path, comments: list[dict]) -> dict[str, str]:
+    """PATH with a `gh` that answers the head and commit reads, and runs the watcher's own
+    `--jq` over *comments* with the real `jq`, so its comment predicates are what is tested."""
+    import json
+    import sys
+
+    fixture = tmp_path / "comments.json"
+    fixture.write_text(json.dumps({"comments": comments}))
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    gh = bin_dir / "gh"
+    gh.write_text(
+        f"#!{sys.executable}\n"
+        "import subprocess, sys\n"
+        "args = sys.argv[1:]\n"
+        "fields = args[args.index('--json') + 1]\n"
+        f"if fields == 'headRefOid,state': print('{HEAD} OPEN')\n"
+        "elif fields == 'commits': print('2026-11-11T10:00:00Z')\n"
+        "else:\n"
+        "    expr = args[args.index('--jq') + 1]\n"
+        f"    done = subprocess.run(['jq', '-r', expr, {str(fixture)!r}], capture_output=True, text=True)\n"
+        "    sys.stdout.write(done.stdout)\n"
+    )
+    gh.chmod(0o755)
+    return {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"}
+
+
+@pytest.mark.parametrize(
+    "notice",
+    [
+        "You have reached your Codex usage limits for code reviews.",
+        "Codex usage limits have been reached for code reviews.",
+        "The account paying for this security review has reached its Codex usage limits.",
+    ],
+    ids=["reached-your", "have-been-reached", "account-paying"],
+)
+def test_each_codex_quota_notice_ends_the_round(tmp_path: Path, notice: str) -> None:
+    """Every notice wording `scripts/watch_pr.py` recognizes ends the round, posted by
+    Codex after the head (PR 1773 review)."""
+    comments = [{"author": {"login": "chatgpt-codex-connector"}, "createdAt": "2026-11-11T11:00:00Z", "body": notice}]
+
+    done = watch(jq_gh(tmp_path, comments))
+
+    assert done.stdout.strip() == "CODEX_QUOTA head=abcdef1 at=2026-11-11T11:00:00Z"

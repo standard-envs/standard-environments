@@ -1,86 +1,205 @@
-"""The end of an actor's work: commit its change on the bot's branch, run the target's gate, leave a patch.
-Run as `python -m alert_triage.execute.finish` by the executor, and called by the fixer's run."""
+"""The end of an actor's work: publish its change as a pull request, then report how its review rounds
+ended. Run as `python -m alert_triage.execute.finish publish|report` by the executor; the fixer calls both."""
 
 import argparse
+import json
 import os
+import subprocess
 import sys
 from pathlib import Path
+from typing import Any, Literal
 
 from pydantic import BaseModel
 
 from ..evidence import Printer, emit, run_streamed
-from ..layout import OUTCOME, PASSED_TO_CHILD, PATCH
+from ..layout import OUTCOME, PASSED_TO_CHILD
 from ..redact import redact
 from ..targets import Target, load_target
-from .worktree import commit_all, git, git_bytes
+from .worktree import commit_all, git, start_branch
 
-#: The branch's remote head before its first push, as git's pre-push hook reads it.
-NEW_BRANCH = "0" * 40
 TAIL_LINES = 20
+#: What a run without the card's GitHub sign-in reports when it has a change to push.
+NO_SIGN_IN = "there is no GitHub sign-in: press Sign in to GitHub on the Alert triage card"
 
 
 class Outcome(BaseModel):
-    """What an actor left: whether it changed anything, and how the target's gate answered."""
+    """How an actor's work ended: its branch and pull request, the review rounds it ran, the final state."""
 
-    changed: bool
-    branch: str
-    head: str | None = None
+    state: Literal["opened", "ready", "needs_you", "no_change"]
+    branch: str = ""
+    pr_url: str | None = None
+    rounds: int = 0
     note: str = ""
-    gate_ran: bool = False
-    gate_passed: bool | None = None
-    gate_tail: str = ""
 
 
-def run_gate(worktree: Path, head: str, branch: str, target: Target, log: Path) -> bool:
-    """Run the target's pre-push hook on `head` as a new branch, with no credential in reach."""
-    ref = f"refs/heads/{branch}"
-    env = {name: os.environ[name] for name in PASSED_TO_CHILD if name in os.environ}
-    code = run_streamed(
-        ["sh", target.pre_push_hook, "origin"],
-        cwd=worktree,
-        env=env,
-        input=f"{ref} {head} {ref} {NEW_BRANCH}\n",
-        out_log=log,
-        out=Printer("gate"),
-    )
-    return code == 0
+def _child_env() -> dict[str, str]:
+    """The short list of variables git and `gh` get: HOME carries the `gh` login and git identity."""
+    return {name: os.environ[name] for name in PASSED_TO_CHILD if name in os.environ}
 
 
-def finish(repo: Path, out: Path, *, target: Target, branch: str, title: str, note: str, log: Path) -> Outcome:
-    """Commit what changed in `repo`, write the patch and the outcome into `out`, and return the outcome."""
-    base = git(repo, "merge-base", "HEAD", f"origin/{target.default_branch}")
-    git(repo, "checkout", "-q", "-B", branch)
-    head = commit_all(repo, title, target)
+def _write(out: Path, outcome: Outcome) -> Outcome:
+    """Write `outcome` into the report folder `out` and return it; one naming no pull request keeps the one an
+    earlier publish opened, so a failed review-round republish still links it."""
     out.mkdir(parents=True, exist_ok=True)
-    if head is None:
-        outcome = Outcome(changed=False, branch=branch, note=redact(note))
-    else:
-        (out / PATCH).write_bytes(git_bytes(repo, "diff", "--binary", base, head))
-        outcome = Outcome(changed=True, branch=branch, head=head, note=redact(note))
-        if target.pre_push_hook:
-            log.parent.mkdir(parents=True, exist_ok=True)
-            passed = run_gate(repo, head, branch, target, log)
-            tail = "\n".join(log.read_text(errors="replace").splitlines()[-TAIL_LINES:])
-            outcome = outcome.model_copy(update={"gate_ran": True, "gate_passed": passed, "gate_tail": tail})
-    (out / OUTCOME).write_text(outcome.model_dump_json(indent=1))
+    path = out / OUTCOME
+    if outcome.pr_url is None and path.exists():
+        outcome = outcome.model_copy(update={"pr_url": Outcome.model_validate_json(path.read_text()).pr_url})
+    path.write_text(outcome.model_dump_json(indent=1))
     return outcome
 
 
-def main(argv: list[str] | None = None) -> int:
-    """The executor's command: finish its work in `--repo` and report into `--out`."""
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--repo", type=Path, required=True)
-    parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--target", required=True, help="the target row's name under targets/")
-    parser.add_argument("--branch", required=True)
-    parser.add_argument("--title", required=True)
-    parser.add_argument("--note", default="")
-    args = parser.parse_args(argv)
-    row = Path(__file__).resolve().parents[2] / "targets" / f"{args.target}.toml"
-    log = args.out.parent / ".alert-triage" / "gate.log"
-    outcome = finish(
-        args.repo, args.out, target=load_target(row), branch=args.branch, title=args.title, note=args.note, log=log
+def _tail(log: Path, what: str) -> str:
+    """`what`, then the log's last lines, masked: what the actor reads to fix it and publish again."""
+    tail = "\n".join(log.read_text(errors="replace").splitlines()[-TAIL_LINES:])
+    return redact(f"{what}:\n{tail}")
+
+
+def _gh(repo: Path, *args: str, stdin: str | None = None) -> subprocess.CompletedProcess[str]:
+    """Run one `gh` command in `repo` with the role's login."""
+    return subprocess.run(["gh", *args], cwd=repo, env=_child_env(), input=stdin, capture_output=True, text=True)
+
+
+def _open_pull_request(repo: Path, target: Target, branch: str, title: str, body: str) -> str:
+    """The branch's open pull request, opened now when it has none; its URL."""
+    found = _gh(
+        repo, "pr", "view", branch, "--repo", target.repo, "--json", "url,state", "-q", 'select(.state=="OPEN").url'
     )
+    if found.returncode == 0 and found.stdout.strip():
+        return found.stdout.strip()
+    made = _gh(
+        repo, "pr", "create", "--repo", target.repo, "--base", target.default_branch, "--head", branch,
+        "--title", title, "--body-file", "-", stdin=body,
+    )  # fmt: skip
+    if made.returncode != 0:
+        raise RuntimeError(f"gh pr create failed: {made.stderr.strip()}")
+    return made.stdout.strip().splitlines()[-1]
+
+
+def publish(
+    repo: Path, out: Path, *, target: Target, branch: str, title: str, body: str, note: str, log: Path
+) -> Outcome:
+    """Commit what changed in `repo` as the signed-in account, push it through the target's pre-push hook, and
+    open its pull request. Every later push in the review rounds runs the same hook."""
+    # The body quotes the alert email, so both are masked as every outcome text is.
+    title, body = redact(title), redact(body)
+    git(repo, "checkout", "-q", "-B", branch)
+    # A session may commit its own change (its headless review needs a clean tree), so "no change"
+    # means nothing uncommitted and nothing beyond the default branch.
+    ahead = git(repo, "rev-list", "--count", f"origin/{target.default_branch}..HEAD") != "0"
+    if not ahead and not git(repo, "status", "--porcelain"):
+        return _write(out, Outcome(state="no_change", branch=branch, note=redact(note)))
+    # Before the commit: without a sign-in HOME has no git identity, so committing would fail first.
+    if _gh(repo, "auth", "status").returncode != 0:
+        return _write(out, Outcome(state="needs_you", branch=branch, note=NO_SIGN_IN))
+    commit_all(repo, title)
+    log.parent.mkdir(parents=True, exist_ok=True)
+    # Reviewed 2026-11-11: no path guard. The principal removed protected_paths; GitHub refuses a workflow
+    # edit without the token's `workflow` scope, nobody but the principal merges, and the setup reruns
+    # safely on each publish (start-test-postgres is idempotent, and each run rewrites push.log).
+    if target.pre_push_hook:
+        git(repo, "config", "core.hooksPath", str(Path(target.pre_push_hook).parent))
+        for command in target.gate_setup:
+            if run_streamed(["sh", "-c", command], cwd=repo, env=_child_env(), out_log=log, out=Printer("setup")) != 0:
+                return _write(out, Outcome(state="needs_you", branch=branch, note=_tail(log, "the gate setup failed")))
+    push = (
+        ["git", "push", "-u", "origin", branch]
+        if target.pre_push_hook
+        else ["git", "push", "--no-verify", "-u", "origin", branch]
+    )
+    if run_streamed(push, cwd=repo, env=_child_env(), out_log=log, out=Printer("push")) != 0:
+        return _write(out, Outcome(state="needs_you", branch=branch, note=_tail(log, "the push failed")))
+    try:
+        url = _open_pull_request(repo, target, branch, title, body)
+    except RuntimeError as error:
+        # The branch is pushed, so Run again continues it and opens the pull request then.
+        return _write(out, Outcome(state="needs_you", branch=branch, note=redact(str(error))))
+    return _write(out, Outcome(state="opened", branch=branch, pr_url=url, note=redact(note)))
+
+
+def report(out: Path, *, state: Literal["ready", "needs_you"], rounds: int, note: str) -> Outcome:
+    """Record how the review rounds ended on the published pull request; `ready` needs one."""
+    path = out / OUTCOME
+    last = Outcome.model_validate_json(path.read_text()) if path.exists() else Outcome(state="needs_you")
+    if state == "ready" and last.pr_url is None:
+        raise ValueError("ready needs a published pull request: run `finish publish` first")
+    if state == "ready" and last.state == "needs_you":
+        raise ValueError("the last publish failed, so its fix never went up: fix it and publish again")
+    return _write(out, last.model_copy(update={"state": state, "rounds": rounds, "note": redact(note)}))
+
+
+#: The receipt format a target's pre-push hook reads for an actor's subagent review.
+REVIEW_FORMAT = "agent-review-v1"
+
+
+def review(repo: Path, target: Target, *, model: str, findings: list[Any]) -> Path:
+    """Record the actor's one subagent review of HEAD against the default branch as the
+    receipt the target's hook reads before a first push; its valid findings are fixed next."""
+    head = git(repo, "rev-parse", "HEAD")
+    base = git(repo, "merge-base", "HEAD", f"origin/{target.default_branch}")
+    receipt = {
+        "format": REVIEW_FORMAT, "model": model, "head_sha": head, "base_sha": base,
+        "status": "complete", "findings": findings,
+    }  # fmt: skip
+    path = repo / ".review" / f"{head}.json"
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(json.dumps(receipt, indent=1))
+    return path
+
+
+def _target(name: str) -> Target:
+    """The target row `name` under the graph's targets/ folder."""
+    return load_target(Path(__file__).resolve().parents[2] / "targets" / f"{name}.toml")
+
+
+def main(argv: list[str] | None = None) -> int:
+    """The executor's commands: `start` its branch, `publish` its change, `report` how the rounds ended."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    begin = commands.add_parser("start", help="put the clone on the bot branch before editing")
+    begin.add_argument("--repo", type=Path, required=True)
+    begin.add_argument("--target", required=True, help="the target row's name under targets/")
+    begin.add_argument("--branch", required=True)
+    pub = commands.add_parser("publish", help="commit, push through the gate, open the pull request")
+    pub.add_argument("--repo", type=Path, required=True)
+    pub.add_argument("--target", required=True, help="the target row's name under targets/")
+    pub.add_argument("--branch", required=True)
+    pub.add_argument("--title", required=True)
+    pub.add_argument("--body-file", type=Path, required=True)
+    pub.add_argument("--note", default="")
+    look = commands.add_parser("review", help="record the subagent review before the first push")
+    look.add_argument("--repo", type=Path, required=True)
+    look.add_argument("--target", required=True, help="the target row's name under targets/")
+    look.add_argument("--model", required=True, help="the model the review subagent ran on")
+    look.add_argument("--findings-file", type=Path, required=True, help="its findings, a JSON array")
+    end = commands.add_parser("report", help="record how the review rounds ended")
+    end.add_argument("--state", choices=("ready", "needs-you"), required=True)
+    end.add_argument("--rounds", type=int, default=0)
+    end.add_argument("--note", default="")
+    for sub in (pub, end):
+        sub.add_argument("--out", type=Path, required=True)
+    args = parser.parse_args(argv)
+    if args.command == "start":
+        start_branch(args.repo, args.branch, _target(args.target))
+        return 0
+    if args.command == "review":
+        findings = json.loads(args.findings_file.read_text())
+        if not isinstance(findings, list):
+            print("the findings file must hold a JSON array", file=sys.stderr)
+            return 2
+        print(review(args.repo, _target(args.target), model=args.model, findings=findings))
+        return 0
+    if args.command == "report":
+        try:
+            outcome = report(args.out, state=args.state.replace("-", "_"), rounds=args.rounds, note=args.note)
+        except ValueError as error:
+            print(error, file=sys.stderr)
+            return 2
+    else:
+        log = args.out.parent / ".alert-triage" / "push.log"
+        outcome = publish(
+            args.repo, args.out, target=_target(args.target), branch=args.branch, title=args.title,
+            body=args.body_file.read_text(), note=args.note, log=log,
+        )  # fmt: skip
     emit("finish", outcome.model_dump_json())
     return 0
 

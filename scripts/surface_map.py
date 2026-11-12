@@ -15,10 +15,12 @@ import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 from collections import Counter
-from collections.abc import Iterable
-from contextlib import suppress
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
 from typing import Any
 
@@ -84,6 +86,42 @@ TEST_TREES = frozenset({"cli", "packages", "services"})
 IMPORT = "import:"
 
 
+#: The checkout this script sits in; `mapping` names the tree `pick` maps instead, since
+#: the hook runs the root checkout's script on each worktree.
+REPO = Path(__file__).resolve().parents[1]
+_MAPPED = [REPO]
+
+
+@contextmanager
+def mapping(tree: Path) -> Iterator[None]:
+    """Read plugin manifests from *tree* while it is mapped."""
+    _MAPPED.append(tree)
+    try:
+        yield
+    finally:
+        _MAPPED.pop()
+
+
+def include_roots() -> tuple[str, ...]:
+    """Each folder a plugin manifest's `[skill] include` puts on `sys.path`, in the
+    tree being mapped."""
+    return _include_roots(_MAPPED[-1].resolve())
+
+
+@cache
+def _include_roots(tree: Path) -> tuple[str, ...]:
+    """`include_roots` for *tree*, read once per tree."""
+    roots: list[str] = []
+    for manifest in sorted((tree / "packages" / "plugins").glob("*/plugin.toml")):
+        with suppress(OSError, tomllib.TOMLDecodeError):
+            include = (
+                tomllib.loads(manifest.read_text()).get("skill", {}).get("include", [])
+            )
+            folder = manifest.parent.relative_to(tree).as_posix()
+            roots += [f"{folder}/{entry.strip('/')}/" for entry in include]
+    return tuple(roots)
+
+
 def dotted_names(path: str) -> list[str]:
     """The names *path* imports under: its dotted module, and a direct script's stem."""
     parts = Path(path).with_suffix("").parts
@@ -101,12 +139,25 @@ def dotted_names(path: str) -> list[str]:
     elif script_package:
         dotted = parts[-2:]
     else:
-        return []
-    dotted = dotted[:-1] if dotted[-1] == "__init__" else dotted
-    return [
-        *([parts[-1]] if direct_script else []),
-        *([".".join(dotted)] if dotted else []),
+        # A plugin include may sit outside src/: such a path keeps its include names.
+        dotted = ()
+    dotted = dotted[:-1] if dotted and dotted[-1] == "__init__" else dotted
+    included = [
+        ".".join(name)
+        for root in include_roots()
+        if path.startswith(root)
+        and (name := Path(path[len(root) :]).with_suffix("").parts)
+        and (name := name[:-1] if name[-1] == "__init__" else name)
     ]
+    return list(
+        dict.fromkeys(
+            [
+                *([parts[-1]] if direct_script else []),
+                *([".".join(dotted)] if dotted else []),
+                *included,
+            ]
+        )
+    )
 
 
 def package_of(path: str) -> str:
@@ -1041,6 +1092,17 @@ def pick(
 ) -> Picked:
     """Remap *tree* and choose the tests for *paths*. With no *base* to compare, and
     for a file *moved* here (its importers changed with it), the whole file counts."""
+    with mapping(tree):
+        return _pick(tree, base, paths, moved)
+
+
+def _pick(
+    tree: Path,
+    base: str | None,
+    paths: Iterable[str],
+    moved: Iterable[str] = (),
+) -> Picked:
+    """`pick`, with *tree*'s plugin manifests in force."""
     started = time.perf_counter()
     named = [path for path in paths if is_source(path)]
     if not named:

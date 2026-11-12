@@ -23,11 +23,15 @@ variable "plugin_triggers" {
         # The renewal tells Slack when it fails; the sign-in link reads the Web client.
         "alert-triage-slack-bot-token",
         "alert-triage-gmail-web-client",
+        # The card's "Sign in to GitHub" reads its OAuth App.
+        "alert-triage-github-oauth-client",
       ]
-      # A "Sign in again" stores a new refresh token beside the client that issued it.
+      # A "Sign in again" stores a new refresh token beside the client that issued it;
+      # "Sign in to GitHub" stores the OAuth token the executor and fixer push with.
       writes = [
         "alert-triage-gmail-oauth-client",
         "alert-triage-gmail-refresh-token",
+        "alert-triage-github-oauth-token",
       ]
     }
   }

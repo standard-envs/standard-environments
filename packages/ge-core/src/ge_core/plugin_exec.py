@@ -17,6 +17,7 @@ import stat
 import sys
 import tempfile
 import time
+import uuid
 from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field, replace
@@ -27,8 +28,10 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
+from ge_core.adapters.batch_plugin_jobs import SANDBOX_IMAGE_ENV
 from ge_core.agy_usage import agy_counters, agy_usage
 from ge_core.bundle import MAX_BUNDLE_ENTRIES, skill_reference_parts
+from ge_core.claude_plugins import CLAUDE_PLUGINS_DIR, copy_skills
 from ge_core.claude_result import claude_result_text
 from ge_core.claude_usage import claude_usage
 from ge_core.cli_listing import listing_row, rotated_signin
@@ -67,6 +70,7 @@ from ge_core.run_plugins import (
     RUN_FILES_LIST,
     STAGE_CONCURRENCY,
     Plugin,
+    RoleSpec,
     copy_skill,
     file_entry,
     plugin,
@@ -83,6 +87,24 @@ ORDER_ENV = "GE_PLUGIN_ORDER"
 ERROR_TAIL_BYTES = 4096
 #: Cloud Run's sandbox launcher (gen2, `--sandbox-launcher`); egress needs it as root.
 SANDBOX = Path("/usr/local/gcp/bin/sandbox")
+
+
+@dataclass(frozen=True, slots=True)
+class DockerSandbox:
+    """A Batch VM's dockerd as the sandbox: a container of *image* per role command."""
+
+    image: str
+
+
+Launcher = Path | DockerSandbox
+
+
+def sandbox_launcher() -> Launcher:
+    """Docker on the Batch lane (its image in the env), else Cloud Run's launcher."""
+    image = os.environ.get(SANDBOX_IMAGE_ENV)
+    return DockerSandbox(image) if image else SANDBOX
+
+
 #: The sandbox inherits no environment, so the CLI's PATH is set explicitly.
 SANDBOX_PATH = "/usr/local/bin:/usr/bin:/bin"
 #: Where a run's HOME and logs go: the sandbox refuses to bind-mount `/root`, `/home`
@@ -1061,7 +1083,7 @@ async def final_check(
     home: Path,
     out: Path,
     env: dict[str, str],
-    launcher: Path,
+    launcher: Launcher,
     logs: Path,
     material: Sequence[str] = (),
     input_digest: str | None = None,
@@ -1082,10 +1104,11 @@ async def final_check(
     if found.report.prepare_check:
         preparation = [part.format(**fields) for part in found.report.prepare_check]
         with (logs / "prepare.txt").open("wb") as output:
+            launch = sandboxed(
+                preparation, home=home, env=env, launcher=launcher, egress=False
+            )
             process = await asyncio.create_subprocess_exec(
-                *sandboxed(
-                    preparation, home=home, env=env, launcher=launcher, egress=False
-                ),
+                *launch,
                 stdout=output,
                 stderr=asyncio.subprocess.STDOUT,
             )
@@ -1094,12 +1117,10 @@ async def final_check(
                     process.wait(), max(0, deadline - asyncio.get_running_loop().time())
                 )
             except asyncio.CancelledError:
-                process.kill()
-                await process.wait()
+                await _stop(process, launch)
                 raise
             except TimeoutError:
-                process.kill()
-                await process.wait()
+                await _stop(process, launch)
                 return "the plugin's trusted preparation did not finish"
         if code != 0:
             return "the plugin's trusted preparation refused the report"
@@ -1109,8 +1130,9 @@ async def final_check(
         env = {**env, found.report.input_integrity.environment_variable: input_digest}
     said = logs / "check.txt"
     with said.open("wb") as output:
+        launch = sandboxed(argv, home=home, env=env, launcher=launcher, egress=False)
         process = await asyncio.create_subprocess_exec(
-            *sandboxed(argv, home=home, env=env, launcher=launcher, egress=False),
+            *launch,
             stdout=output,
             stderr=asyncio.subprocess.STDOUT,
         )
@@ -1119,12 +1141,10 @@ async def final_check(
                 process.wait(), max(0, deadline - asyncio.get_running_loop().time())
             )
         except asyncio.CancelledError:
-            process.kill()
-            await process.wait()
+            await _stop(process, launch)
             raise
         except TimeoutError:
-            process.kill()
-            await process.wait()
+            await _stop(process, launch)
             return "the plugin's final check did not finish"
     if code == 0:
         return None
@@ -1136,11 +1156,13 @@ def sandboxed(
     *,
     home: Path,
     env: dict[str, str],
-    launcher: Path,
+    launcher: Launcher,
     egress: bool = True,
 ) -> list[str]:
-    """*argv* as `sandbox do` runs it: egress on unless *egress* is False, HOME mounted
-    at the same path, and only *env* set (no metadata server or container env)."""
+    """*argv* as `sandbox do` (or, on the Batch lane, `docker run`) runs it: egress on
+    unless *egress* is False, HOME mounted at the same path, and only *env* set."""
+    if isinstance(launcher, DockerSandbox):
+        return _docker(argv, home=home, env=env, image=launcher.image, egress=egress)
     # Review note: egress does not reach the metadata server. Probed live 2026-10-11 in
     # a gen2 job: from `sandbox do --allow-egress` the token request timed out while the
     # launcher got 200 (.notes/plans/probes/2026-10-11-cloud-run-sandbox-*.json).
@@ -1158,6 +1180,47 @@ def sandboxed(
     for key, value in env.items():
         flags += ["--env", f"{key}={value}"]
     return [str(launcher), *flags, "--", *argv]
+
+
+def _docker(
+    argv: list[str], *, home: Path, env: dict[str, str], image: str, egress: bool
+) -> list[str]:
+    """*argv* in its own container on the bridge network, where the VM's `DOCKER-USER`
+    rule drops the metadata server (`gcp_batch/client.py`), or on none; HOME is a host
+    path under `/work`, bound at the same path as `sandbox do` binds it."""
+    flags = [
+        "docker",
+        "run",
+        "--rm",
+        "--init",
+        "--name",
+        f"ge-role-{uuid.uuid4().hex[:12]}",
+        "--network",
+        "bridge" if egress else "none",
+        "--mount",
+        f"type=bind,source={home},destination={home}",
+        "--workdir",
+        str(home),
+        "--entrypoint",
+        argv[0],
+    ]
+    for key, value in env.items():
+        flags += ["--env", f"{key}={value}"]
+    return [*flags, image, *argv[1:]]
+
+
+async def _stop(process: asyncio.subprocess.Process, launch: list[str]) -> None:
+    """Kill *process* and wait for it; a `docker run` client's container is killed too,
+    since dockerd keeps it running when only the client dies."""
+    process.kill()
+    await process.wait()
+    if launch[:2] == ["docker", "run"] and "--name" in launch:
+        name = launch[launch.index("--name") + 1]
+        killer = await asyncio.create_subprocess_exec(
+            "docker", "kill", name, stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.DEVNULL,
+        )  # fmt: skip
+        await killer.wait()
 
 
 def _converter(
@@ -1263,6 +1326,67 @@ def routed_env(
     return {}
 
 
+@dataclass(frozen=True)
+class Served:
+    """A role that never runs on its own (`serves`): its route, its row and its key,
+    for the role whose agent calls its model as a subagent."""
+
+    route: RoleRoute
+    row: PluginRun
+    secret: str
+
+
+def subagent_env(served: Served, home: Path) -> dict[str, str]:
+    """What the served role's agent reads to call *served*'s model: its model, provider
+    and gateway address, and the path of its key, written into *home* like a role's."""
+    route, channel = served.route, gateway_channel(served.row)
+    if (
+        route.credential is not CredentialKind.API_KEY
+        or route.gateway_base_url is None
+        or channel is None
+    ):
+        raise ValueError(
+            f"role {route.role!r} serves a role, so it needs a gateway key"
+        )
+    prefix = f"GE_SUBAGENT_{route.role.upper().replace('-', '_')}_"
+    key_file = home / f".ge-subagent-{route.role}-key"
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    with os.fdopen(os.open(key_file, flags, 0o600), "w", encoding="utf-8") as output:
+        output.write(served.secret)
+    runtime = channel.runtime_env(key="", base_url=route.gateway_base_url)
+    return {
+        f"{prefix}MODEL": route.model,
+        f"{prefix}PROVIDER": channel.harbor_provider,
+        f"{prefix}BASE_URL": runtime[channel.base_url_env],
+        f"{prefix}API_KEY_FILE": str(key_file),
+    }
+
+
+def _served(
+    routes: Sequence[RoleRoute],
+    rows: Sequence[PinnedCli],
+    specs: Mapping[str, RoleSpec],
+    role: str,
+    role_secret: Callable[[str], str] | None,
+) -> list[Served]:
+    """The roles that serve *role* (`serves`), each with its row's run and its key."""
+    serving = [
+        (route, row)
+        for route, row in zip(routes, rows, strict=True)
+        if route.role in specs and specs[route.role].serves == role
+    ]
+    if serving and role_secret is None:
+        raise ValueError("this run has no secret for a role's subagent")
+    return [
+        Served(
+            route,
+            cast(PluginRun, row.run),
+            cast(Callable[[str], str], role_secret)(route.secret_version),
+        )
+        for route, row in serving
+    ]
+
+
 def graph_project(skill_dir: Path, run: PluginRun) -> Path:
     """The folder a runner row runs: the published include holding the row's project
     file (`skill_layout` nests an include under its name), else the skill folder."""
@@ -1355,7 +1479,7 @@ class _Job:
     storage: ObjectStorage
     skill: tuple[str, str]
     work: Path
-    launcher: Path
+    launcher: Launcher
 
 
 class PlacementRefused(ValueError):
@@ -1483,6 +1607,22 @@ def _sum_usage(parts: Iterable[dict[str, int] | None]) -> dict[str, int] | None:
     return totals or None
 
 
+def install_session_kit(
+    found: Plugin, role: str, *, home: Path, skills: Path, base: Path | None = None
+) -> None:
+    """Give *role*'s session what its manifest row names: pinned plugins' skills beside
+    the plugin's own, and its Claude Code settings as `~/.claude/settings.json`."""
+    spec = next((r for r in found.manifest.roles if r.name == role), None)
+    if spec is None:
+        return
+    if spec.claude_plugins:
+        copy_skills(spec.claude_plugins, skills, base or CLAUDE_PLUGINS_DIR)
+    if spec.claude_settings is not None:
+        settings = home / ".claude" / "settings.json"
+        settings.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(found.folder / spec.claude_settings, settings)
+
+
 async def _run_role(
     job: _Job,
     role: _Role,
@@ -1494,6 +1634,7 @@ async def _run_role(
     files: Mapping[str, Path | str],
     prompt: str | None,
     on_rotation: Callable[[str], Awaitable[None]] | None,
+    served: Sequence[Served] = (),
 ) -> _Exited:
     """Run one role's CLI once in a sandbox holding only its HOME (skill, inputs and the
     step's *files* installed), given *prompt* or the plugin's own instruction."""
@@ -1506,6 +1647,7 @@ async def _run_role(
     await job.storage.materialise_dir(
         job.skill[0], skills, select=lambda entry: not staged_input(entry)
     )
+    install_session_kit(found, route.role, home=home, skills=skills)
     # Review (PR 1234), shown invalid: the agent works in HOME (`--workdir` in the
     # sandbox argv), so a skill's relative `inputs/...` paths, such as
     # trace-to-skill's, resolve here; before, they named no existing folder.
@@ -1527,6 +1669,8 @@ async def _run_role(
         )
     )
     write_gateway_files(home, run, base_url=route.gateway_base_url)
+    for one in served:
+        env.update(subagent_env(one, home))
     # A runner row runs its image's interpreter over the include folder holding its
     # project, from a prompt file, and keeps results in the folder its globs name.
     project = graph_project(skills / job.skill[1], run) if run.command else None
@@ -1578,9 +1722,11 @@ async def _run_role(
             # Review (PR 827), edge case: an agent outliving this kill writes only
             # what it could before; rotated_signin judges the file, no report is
             # read on this path, and the container exits once the result is out.
-            process.kill()
-            await process.wait()
+            await _stop(process, launch)
             exit_code, timed_out = -1, True
+        except asyncio.CancelledError:
+            await _stop(process, launch)
+            raise
     listing = listing_row(route.cli)
     rotated = (
         rotated_signin(listing, home, signin)
@@ -1589,6 +1735,8 @@ async def _run_role(
     )
     # The values a prompt-injected agent could print, before and after a refresh.
     material = credential_material(secret, signin=signin is not None)
+    for one in served:
+        material += credential_material(one.secret, signin=False)
     if rotated is not None:
         material += credential_material(rotated, signin=True)
     if rotated is not None and on_rotation is not None:
@@ -1733,7 +1881,7 @@ async def run_plugin(
     secret: str,
     work: Path,
     binary: Path,
-    launcher: Path = SANDBOX,
+    launcher: Launcher = SANDBOX,
     on_rotation: Callable[[str], Awaitable[None]] | None = None,
     on_result: Callable[[PluginResult], Awaitable[None]] | None = None,
     traces: TraceStore | None = None,
@@ -1804,6 +1952,8 @@ async def run_plugin(
                     break
                 prompt: str | None = None
                 role_secret_value = secret
+                if index and specs[route.role].serves is not None:
+                    continue  # it runs inside the role it serves, as a subagent
                 if index:
                     spec = specs[route.role]
                     if spec.prompt_file is not None:
@@ -1850,6 +2000,7 @@ async def run_plugin(
                         files=files.get(route.role, {}),
                         prompt=prompt,
                         on_rotation=on_rotation if index == 0 else None,
+                        served=_served(routes, rows, specs, route.role, role_secret),
                     )
                 except PlacementRefused as exc:
                     text = f"the plugin's before step failed: {exc}"
@@ -2057,6 +2208,7 @@ def main(argv: list[str] | None = None) -> int:
             role_binaries=role_binaries,
             role_secret=read_secret_version,
             token=job_token(),
+            launcher=sandbox_launcher(),
         )
 
     result = asyncio.run(_run())

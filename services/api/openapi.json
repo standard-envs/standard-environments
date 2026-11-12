@@ -20051,6 +20051,14 @@
             "title": "Roles",
             "type": "array"
           },
+          "sign_ins": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/PluginSignInRead"
+            },
+            "title": "Sign Ins",
+            "type": "array"
+          },
           "sources": {
             "anyOf": [
               {
@@ -20186,6 +20194,25 @@
           }
         },
         "title": "PluginSettingsWrite",
+        "type": "object"
+      },
+      "PluginSignInRead": {
+        "description": "One sign-in an admin makes or replaces from the card: path name and button.",
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "title"
+        ],
+        "title": "PluginSignInRead",
         "type": "object"
       },
       "PluginSourceFieldRead": {

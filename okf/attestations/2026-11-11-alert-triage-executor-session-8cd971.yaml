@@ -1,0 +1,266 @@
+- note: "okf/architectures/alert-triage.md"
+  by: "claude/alert-triage-executor-session"
+  at: "2026-11-11T22:10:18Z"
+  kind: reread
+  status: pass
+  method: "Re-read every section against step/opening.py, step/ending.py, step/closing.py, step/session_login.py, execute/finish.py, execute/fixer.py, execute/prompt.py, intake/github_sign_in.py, both target rows, plugin.toml, alert_triage.tf, plugin_trigger.tf and images/plugin-run/Dockerfile; rewrote the parts, who-holds-what, what after trusts, how a run ends, sign-ins, infrastructure and known gaps; the drawing was re-rendered and read."
+  details: "Actors publish and work their own pull requests with the card's GitHub OAuth sign-in; the closing step reads outcome.json; the patch path, protected_paths and the App write token are gone; the gate is on again; Batch lane and pinned kit."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "claude/alert-triage-executor-session"
+  at: "2026-11-11T22:10:19Z"
+  kind: reread
+  status: pass
+  method: "Read the plugin-run paragraphs (An in-app run, Roles, Runs a trigger starts; worker-loop Plugin runs; main-vm plugin-run job) against batch_plugin_jobs.py, plugin_runs.py plugin_run_jobs, batch_events.py, settings.py, plugin_exec.py install_session_kit and sandboxed, run_plugins.py SignInSpec and ClaudePluginPin, routers/plugin_sign_in.py and plugin_batch.tf; the rest of each long runbook was not re-read."
+  details: "The gcpbatch lane and its events route and settings; per-role claude_plugins and claude_settings; [[sign_ins]]."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/alert-triage-executor-session"
+  at: "2026-11-11T22:10:19Z"
+  kind: reread
+  status: pass
+  method: "Read the plugin-run paragraphs (An in-app run, Roles, Runs a trigger starts; worker-loop Plugin runs; main-vm plugin-run job) against batch_plugin_jobs.py, plugin_runs.py plugin_run_jobs, batch_events.py, settings.py, plugin_exec.py install_session_kit and sandboxed, run_plugins.py SignInSpec and ClaudePluginPin, routers/plugin_sign_in.py and plugin_batch.tf; the rest of each long runbook was not re-read."
+  details: "The gcpbatch lane and its events route and settings; per-role claude_plugins and claude_settings; [[sign_ins]]."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/alert-triage-executor-session"
+  at: "2026-11-11T22:10:19Z"
+  kind: reread
+  status: pass
+  method: "Read the plugin-run paragraphs (An in-app run, Roles, Runs a trigger starts; worker-loop Plugin runs; main-vm plugin-run job) against batch_plugin_jobs.py, plugin_runs.py plugin_run_jobs, batch_events.py, settings.py, plugin_exec.py install_session_kit and sandboxed, run_plugins.py SignInSpec and ClaudePluginPin, routers/plugin_sign_in.py and plugin_batch.tf; the rest of each long runbook was not re-read."
+  details: "The gcpbatch lane and its events route and settings; per-role claude_plugins and claude_settings; [[sign_ins]]."
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "claude/alert-triage-executor-session"
+  at: "2026-11-11T22:10:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because build_hosted_image.py, settings.py, schemas.py, batch_events.py, worker settings.py or the plugins card changed. Searched each for sign_in, sign-in, sign_ins, PluginSettingsRead, PluginSignIn, plugin_batch, _stage_plugin_run, plugin_run_batch, claude_plugins and lane =: every hit is the unrelated CLI-credential sense of sign-in. The notes were not otherwise re-read."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/alert-triage-executor-session"
+  at: "2026-11-11T22:10:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because build_hosted_image.py, settings.py, schemas.py, batch_events.py, worker settings.py or the plugins card changed. Searched each for sign_in, sign-in, sign_ins, PluginSettingsRead, PluginSignIn, plugin_batch, _stage_plugin_run, plugin_run_batch, claude_plugins and lane =: every hit is the unrelated CLI-credential sense of sign-in. The notes were not otherwise re-read."
+- note: "okf/runbooks/nightly-database-dumps.md"
+  by: "claude/alert-triage-executor-session"
+  at: "2026-11-11T22:10:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because build_hosted_image.py, settings.py, schemas.py, batch_events.py, worker settings.py or the plugins card changed. Searched each for sign_in, sign-in, sign_ins, PluginSettingsRead, PluginSignIn, plugin_batch, _stage_plugin_run, plugin_run_batch, claude_plugins and lane =: every hit is the unrelated CLI-credential sense of sign-in. The notes were not otherwise re-read."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/alert-triage-executor-session"
+  at: "2026-11-11T22:10:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because build_hosted_image.py, settings.py, schemas.py, batch_events.py, worker settings.py or the plugins card changed. Searched each for sign_in, sign-in, sign_ins, PluginSettingsRead, PluginSignIn, plugin_batch, _stage_plugin_run, plugin_run_batch, claude_plugins and lane =: every hit is the unrelated CLI-credential sense of sign-in. The notes were not otherwise re-read."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/alert-triage-executor-session"
+  at: "2026-11-11T22:10:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because build_hosted_image.py, settings.py, schemas.py, batch_events.py, worker settings.py or the plugins card changed. Searched each for sign_in, sign-in, sign_ins, PluginSettingsRead, PluginSignIn, plugin_batch, _stage_plugin_run, plugin_run_batch, claude_plugins and lane =: every hit is the unrelated CLI-credential sense of sign-in. The notes were not otherwise re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/alert-triage-executor-session"
+  at: "2026-11-11T22:10:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because build_hosted_image.py, settings.py, schemas.py, batch_events.py, worker settings.py or the plugins card changed. Searched each for sign_in, sign-in, sign_ins, PluginSettingsRead, PluginSignIn, plugin_batch, _stage_plugin_run, plugin_run_batch, claude_plugins and lane =: every hit is the unrelated CLI-credential sense of sign-in. The notes were not otherwise re-read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/alert-triage-executor-session"
+  at: "2026-11-11T22:10:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because build_hosted_image.py, settings.py, schemas.py, batch_events.py, worker settings.py or the plugins card changed. Searched each for sign_in, sign-in, sign_ins, PluginSettingsRead, PluginSignIn, plugin_batch, _stage_plugin_run, plugin_run_batch, claude_plugins and lane =: every hit is the unrelated CLI-credential sense of sign-in. The notes were not otherwise re-read."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/alert-triage-executor-session"
+  at: "2026-11-11T22:10:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because build_hosted_image.py, settings.py, schemas.py, batch_events.py, worker settings.py or the plugins card changed. Searched each for sign_in, sign-in, sign_ins, PluginSettingsRead, PluginSignIn, plugin_batch, _stage_plugin_run, plugin_run_batch, claude_plugins and lane =: every hit is the unrelated CLI-credential sense of sign-in. The notes were not otherwise re-read."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/alert-triage-executor-session"
+  at: "2026-11-11T22:10:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because build_hosted_image.py, settings.py, schemas.py, batch_events.py, worker settings.py or the plugins card changed. Searched each for sign_in, sign-in, sign_ins, PluginSettingsRead, PluginSignIn, plugin_batch, _stage_plugin_run, plugin_run_batch, claude_plugins and lane =: every hit is the unrelated CLI-credential sense of sign-in. The notes were not otherwise re-read."
+- note: "okf/architectures/live-events.md"
+  by: "claude/alert-triage-executor-session"
+  at: "2026-11-11T22:10:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because build_hosted_image.py, settings.py, schemas.py, batch_events.py, worker settings.py or the plugins card changed. Searched each for sign_in, sign-in, sign_ins, PluginSettingsRead, PluginSignIn, plugin_batch, _stage_plugin_run, plugin_run_batch, claude_plugins and lane =: every hit is the unrelated CLI-credential sense of sign-in. The notes were not otherwise re-read."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/alert-triage-executor-session"
+  at: "2026-11-11T22:10:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because build_hosted_image.py, settings.py, schemas.py, batch_events.py, worker settings.py or the plugins card changed. Searched each for sign_in, sign-in, sign_ins, PluginSettingsRead, PluginSignIn, plugin_batch, _stage_plugin_run, plugin_run_batch, claude_plugins and lane =: every hit is the unrelated CLI-credential sense of sign-in. The notes were not otherwise re-read."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/alert-triage-executor-session"
+  at: "2026-11-11T22:10:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because build_hosted_image.py, settings.py, schemas.py, batch_events.py, worker settings.py or the plugins card changed. Searched each for sign_in, sign-in, sign_ins, PluginSettingsRead, PluginSignIn, plugin_batch, _stage_plugin_run, plugin_run_batch, claude_plugins and lane =: every hit is the unrelated CLI-credential sense of sign-in. The notes were not otherwise re-read."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/alert-triage-executor-session"
+  at: "2026-11-11T22:12:17Z"
+  kind: reread
+  status: pass
+  method: "Read the Job events on Pub/Sub section against plugin_batch.tf, outputs.tf and the worker's batch_events.py PLUGIN_BATCH_EVENTS route; terraform validate passed; nothing applied. The rest of the note was not re-read."
+  details: "A third events topic, ge-plugin-batch-events, with its subscriptions and the plugin-run account's Batch grants."
+- note: "okf/runbooks/cloud-sql-database-cutover.md"
+  by: "claude/alert-triage-executor-session"
+  at: "2026-11-11T22:12:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for outputs.tf and plugin_batch.tf (cutover) and cloud_run_jobs.py and its test (metering), which gained a read-only CloudRunJobs.image(). Searched both for plugin_batch, ge-plugin-batch, image( and output: the cutover note's two output matches are the proxy's and verifier's, and the metering note names cloud_run_jobs only as a source. Not otherwise re-read."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/alert-triage-executor-session"
+  at: "2026-11-11T22:12:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for outputs.tf and plugin_batch.tf (cutover) and cloud_run_jobs.py and its test (metering), which gained a read-only CloudRunJobs.image(). Searched both for plugin_batch, ge-plugin-batch, image( and output: the cutover note's two output matches are the proxy's and verifier's, and the metering note names cloud_run_jobs only as a source. Not otherwise re-read."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/alert-triage-executor-session"
+  at: "2026-11-11T22:38:57Z"
+  kind: reread
+  status: pass
+  method: "Read the static-links paragraph against surface_map.dotted_names and include_roots and test_surface_map's include-folder test (red then green); the rest of the runbook was not re-read."
+  details: "A module under a plugin manifest's [skill] include folder is also named from that folder."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/alert-triage-executor-session"
+  at: "2026-11-11T23:34:14Z"
+  kind: reread
+  status: pass
+  method: "Re-read the launch-recording paragraph against BatchPluginJobs.run, cloud_run_recorder and pricing._parts after the PR 1773 review fix; did not re-read the bill allocation section."
+  details: "A gcpbatch plugin run records lane gcpbatch with its machine type and boot disk."
+- note: "okf/architectures/alert-triage.md"
+  by: "claude/alert-triage-executor-session"
+  at: "2026-11-11T23:34:15Z"
+  kind: reread
+  status: pass
+  method: "Re-read the executor step list and the GitHub sign-in paragraph against finish.py, worktree.py, prompt.py and SKILL.md, and the redirect bullet against web/src/lib/api-transport.ts; did not re-read the rest of the threat model."
+  details: "Executor runs finish start before editing; publish checks sign-in before committing; the proxy passes named sign-in redirects to Google or GitHub."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/alert-triage-executor-session"
+  at: "2026-11-11T23:34:15Z"
+  kind: reread
+  status: pass
+  method: "Re-read the executor step list and the GitHub sign-in paragraph against finish.py, worktree.py, prompt.py and SKILL.md, and the redirect bullet against web/src/lib/api-transport.ts; did not re-read the rest of the threat model."
+  details: "Executor runs finish start before editing; publish checks sign-in before committing; the proxy passes named sign-in redirects to Google or GitHub."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/alert-triage-executor-session"
+  at: "2026-11-11T23:42:23Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Batch-lane plugin paragraphs against plugin_run_jobs, BatchPluginJobs.machine_type, ResourcesSpec and shape.sized_for; did not re-read the rest of either note."
+  details: "A Batch plugin starts on the trial lane's machine type and boot disk; [resources] sizes it up; the plugin-only VM row is gone."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "claude/alert-triage-executor-session"
+  at: "2026-11-11T23:42:23Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Batch-lane plugin paragraphs against plugin_run_jobs, BatchPluginJobs.machine_type, ResourcesSpec and shape.sized_for; did not re-read the rest of either note."
+  details: "A Batch plugin starts on the trial lane's machine type and boot disk; [resources] sizes it up; the plugin-only VM row is gone."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "claude/alert-triage-executor-session"
+  at: "2026-11-12T00:13:42Z"
+  kind: reread
+  status: pass
+  method: "Re-read the gcpbatch lane sentence against plugin_exec._docker and _stop after review round 2; did not re-read the rest of the note."
+  details: "Docker roles are named and a timeout or cancel docker-kills the container."
+- note: "okf/architectures/alert-triage.md"
+  by: "claude/alert-triage-executor-session"
+  at: "2026-11-12T00:29:53Z"
+  kind: reread
+  status: pass
+  method: "Re-read the after-step bullet against step/closing.after, ending.end and intake/record.PullStates.head after the Codex security finding; did not re-read the rest of the note."
+  details: "after checks a reported pull request's head branch is this run's before recording it."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/alert-triage-executor-session"
+  at: "2026-11-12T00:46:51Z"
+  kind: reread
+  status: pass
+  method: "Re-read the include-roots paragraph against surface_map.include_roots, mapping and pick, and .githooks/pre-push's tooling path; did not re-read the rest of the runbook."
+  details: "Include roots are read from the tree being mapped."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/alert-triage-executor-session"
+  at: "2026-11-12T01:11:41Z"
+  kind: reread
+  status: pass
+  method: "Re-read the include-roots paragraph against surface_map.mapping, pick and run_touched_tests._dotted_names after review round 4; did not re-read the rest of the runbook."
+  details: "run_touched_tests' module maps also read includes from the pushed tree."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/alert-triage-executor-session"
+  at: "2026-11-12T01:51:00Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Batch plugin sizing paragraph against BatchPluginJobs.machine_type, sized_for and PluginManifest.resources_size_a_vm; did not re-read the rest of the runbook."
+  details: "[resources] picks the family's cheapest fitting type; the loader refuses it on cloud-run."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "claude/alert-triage-executor-session"
+  at: "2026-11-12T01:51:01Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Run step's lane sentence against batch_plugin_jobs, run_plugins and plugin_exec's role wait (timeout and cancel both stop the role); did not re-read the rest of the note."
+  details: "Sizing is cheapest-fit, cloud-run refuses [resources], and a cancel stops the role as a timeout does."
+- note: "okf/architectures/alert-triage.md"
+  by: "claude/alert-triage-executor-session"
+  at: "2026-11-12T01:51:15Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Publishing and rounds paragraph against codex_review_watch.sh's author filter and prompt.executor_prompt's shlex.quote; did not re-read the rest of the note."
+  details: "The round watcher reads only Codex's own comments; the title reaches the shell quoted."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/alert-triage-executor-session"
+  at: "2026-11-12T02:26:12Z"
+  kind: reread
+  status: pass
+  method: "Re-read the paragraphs changed in review round 6 against review_receipt._agent_reviewed_head, finish.review, fixer.reviewer_model/_reviewer, plugin_exec.subagent_env/_served, RoleSpec.serves and metering.plugin_run_attempt_key; did not re-read the rest of the note."
+  details: "Round 6: subagent review receipts, serving roles, Batch plugin attempt keys."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "claude/alert-triage-executor-session"
+  at: "2026-11-12T02:26:13Z"
+  kind: reread
+  status: pass
+  method: "Re-read the paragraphs changed in review round 6 against review_receipt._agent_reviewed_head, finish.review, fixer.reviewer_model/_reviewer, plugin_exec.subagent_env/_served, RoleSpec.serves and metering.plugin_run_attempt_key; did not re-read the rest of the note."
+  details: "Round 6: subagent review receipts, serving roles, Batch plugin attempt keys."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/alert-triage-executor-session"
+  at: "2026-11-12T02:26:14Z"
+  kind: reread
+  status: pass
+  method: "Re-read the paragraphs changed in review round 6 against review_receipt._agent_reviewed_head, finish.review, fixer.reviewer_model/_reviewer, plugin_exec.subagent_env/_served, RoleSpec.serves and metering.plugin_run_attempt_key; did not re-read the rest of the note."
+  details: "Round 6: subagent review receipts, serving roles, Batch plugin attempt keys."
+- note: "okf/architectures/alert-triage.md"
+  by: "claude/alert-triage-executor-session"
+  at: "2026-11-12T02:26:15Z"
+  kind: reread
+  status: pass
+  method: "Re-read the paragraphs changed in review round 6 against review_receipt._agent_reviewed_head, finish.review, fixer.reviewer_model/_reviewer, plugin_exec.subagent_env/_served, RoleSpec.serves and metering.plugin_run_attempt_key; did not re-read the rest of the note."
+  details: "Round 6: subagent review receipts, serving roles, Batch plugin attempt keys."
+- note: "okf/architectures/alert-triage.md"
+  by: "claude/alert-triage-executor-session"
+  at: "2026-11-12T03:13:01Z"
+  kind: reread
+  status: pass
+  method: "Re-read the image and gate paragraphs against images/plugin-run/Dockerfile, both targets/*.toml and finish.publish's gate_setup loop; did not re-read the rest of the note."
+  details: "Round 8: mise in the plugin image, mise trust in gate setup, failed republish keeps the PR link."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "claude/alert-triage-executor-session"
+  at: "2026-11-12T03:18:37Z"
+  kind: reread
+  status: pass
+  method: "Re-read the serves paragraph against RoleSpec and declared_roles in run_plugins.py; did not re-read the rest of the note."
+  details: "Round 9: a role may not serve a serving role."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/alert-triage-executor-session"
+  at: "2026-11-12T03:32:32Z"
+  kind: reread
+  status: pass
+  method: "Re-read the attempt-key bullet against metering._close_cloud_run and plugin_runs.finish's close call; did not re-read the rest of the note."
+  details: "Round 10: a failed Batch create's attempt is closed at finish."
+- note: "okf/architectures/alert-triage.md"
+  by: "claude/alert-triage-executor-session"
+  at: "2026-11-12T03:39:17Z"
+  kind: reread
+  status: pass
+  method: "Re-read the outcome bullet against finish.publish, finish.report, _write and the fixer prompt; did not re-read the rest of the note."
+  details: "Round 10: ready refused after a failed publish; blocked plans end needs_you."
