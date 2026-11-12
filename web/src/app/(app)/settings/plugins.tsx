@@ -334,7 +334,9 @@ function PickSelector({
     return reopened ? [reopened] : null;
   });
   const [listings, setListings] = useState<ReadonlyMap<string, CredentialModelListing>>(new Map());
-  const pick = useTargetPick(identity.userId, chosen, listings, vault.resources.credentials);
+  // Every pick on this page is a plugin's (Harbor checks' too), so it reads the roster
+  // a plugin run is judged by.
+  const pick = useTargetPick(identity.userId, chosen, listings, vault.resources.credentials, true);
   const request = configuredRunRequest({
     roster: pick.roster,
     selectedTargets: pick.selectedTargets,
@@ -374,6 +376,7 @@ function PickSelector({
           credentials={vault.resources.credentials}
           endpoints={vault.resources.endpoints}
           maxTargets={1}
+          ownRoutesOnly
           onCredentialListingsChange={setListings}
           onLoadAgentModels={pick.agents.loadAgentModels}
           onRelist={pick.agents.relist}

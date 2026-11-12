@@ -128,7 +128,7 @@ label = "A merged pull request ends the issue"
 kind = "flag"
 
 # Trusted code, outside every sandbox: `before` clones the target and holds the read tokens,
-# `after` applies the patch, pushes with the write token and opens the pull request.
+# `after` reads the actor's outcome, labels the email and updates Slack; it pushes nothing.
 [step]
 before = "src:before"
 after = "src:after"

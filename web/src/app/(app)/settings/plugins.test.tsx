@@ -421,7 +421,165 @@ it("saves a separate pick for each role a plugin declares", async () => {
   expect(screen.queryByText("Launches wait until a CLI, model and credential are picked.")).not.toBeInTheDocument();
 });
 
+const ANTHROPIC_KEY_ID = "9b0beaa9-9c32-454b-8e58-dcf2853cca63";
+
+const ANTHROPIC_KEY: Credential = {
+  id: ANTHROPIC_KEY_ID,
+  provider: "anthropic",
+  kind: "api_key",
+  label: "anthropic_api_key_main",
+  fingerprint: "anthropic-fixture-fingerprint",
+  hint: "sk-ant…",
+  credentialSource: "byo_api_key",
+  health: "valid",
+  usable: true,
+  isDefault: true,
+  createdAt: "2026-10-01T00:00:00Z",
+};
+
+/** langgraph as `GET /agents?plugin_picks=true` answered it on 2026-11-12: no catalog
+ *  or credential path of its own, one gateway route per API key the caller holds. */
+const LANGGRAPH_ROSTER: AgentRosterEntry = {
+  name: "langgraph",
+  state: "available",
+  credentialKinds: [],
+  credentialChoices: [],
+  launchOptions: [],
+  routing: {
+    classification: "unproven",
+    routingMechanism: "undetermined",
+    acceptedProviders: [],
+    modelNameSeparator: "/",
+    credentialChannel: "undetermined",
+    sourceSha256: "langgraph-fixture",
+    evidenceFreshness: "fresh",
+  },
+  modelCatalog: { state: "unknown", choices: [] },
+  modelRoutes: [
+    {
+      fundingRoute: "byo_api_key",
+      provider: "anthropic",
+      credentialId: ANTHROPIC_KEY_ID,
+      credentialLabel: "anthropic_api_key_main",
+      gateway: "litellm",
+      catalog: {
+        state: "gateway_proven",
+        choices: ["anthropic/claude-haiku-5-5", "anthropic/claude-sonnet-5-5"],
+        freshness: "fresh",
+      },
+    },
+  ],
+};
+
+/** That key's own listing, as `GET /settings/credentials/{id}/models` answers it. */
+const ANTHROPIC_LISTING: api.CredentialModelListing = {
+  total: 2,
+  freshness: "fresh",
+  items: [
+    { ...AGY_MODEL, providerModelId: "claude-haiku-5-5", harborModelName: "anthropic/claude-haiku-5-5", displayName: "Claude Haiku 5.5", efforts: [], isFree: false },
+    { ...AGY_MODEL, providerModelId: "claude-sonnet-5-5", harborModelName: "anthropic/claude-sonnet-5-5", displayName: "Claude Sonnet 5.5", efforts: [], isFree: false },
+  ],
+};
+
+/** The Alert triage card (2026-11-12): langgraph's only models are what the caller's API
+ *  keys reach, so the picker reads the plugin roster, offers the key and saves the pick. */
+it("picks a graph harness on an API key the gateway can call", async () => {
+  const user = userEvent.setup();
+  const triage = {
+    agent: "langgraph",
+    model: "anthropic/claude-haiku-5-5",
+    credentialId: ANTHROPIC_KEY_ID,
+    agentOptions: {},
+    pickedModel: "anthropic/claude-haiku-5-5",
+  };
+  const unpicked = { agent: null, model: null, credentialId: null, agentOptions: {}, pickedModel: null };
+  const roled: pluginsApi.PluginSettings = {
+    ...UNSET,
+    plugin: "alert-triage",
+    title: "Alert triage",
+    launch: "admins",
+    clis: ["langgraph"],
+    roles: [
+      { role: "triage", clis: ["langgraph"], ...triage, gateway: "litellm" },
+      { role: "reviewer", clis: ["langgraph"], ...unpicked },
+    ],
+  };
+  vi.spyOn(pluginsApi, "fetchPluginSettings").mockResolvedValue([roled]);
+  const save = vi.spyOn(pluginsApi, "savePluginSettings").mockResolvedValue(roled);
+  vi.spyOn(api, "fetchCredentials").mockResolvedValue([ANTHROPIC_KEY]);
+  vi.spyOn(api, "fetchCredentialModels").mockResolvedValue(ANTHROPIC_LISTING);
+  const roster = stubAgentRoster({ items: [LANGGRAPH_ROSTER] });
+  nav.go("/settings?section=plugins&plugin=alert-triage");
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <Plugins />
+    </QueryClientProvider>,
+  );
+
+  const saved = await screen.findByRole("group", { name: "How the triage role runs" });
+  expect(await within(saved).findByRole("combobox", { name: "langgraph route" })).toHaveValue(`byok:${ANTHROPIC_KEY_ID}`);
+  expect(await within(saved).findByRole("option", { name: /Claude Haiku 5\.5/, selected: true })).toBeInTheDocument();
+  const reviewer = screen.getByRole("group", { name: "How the reviewer role runs" });
+  await user.selectOptions(within(reviewer).getByRole("combobox", { name: "Harness" }), "langgraph");
+  expect(await within(reviewer).findByRole("combobox", { name: "langgraph route" })).toHaveValue(`byok:${ANTHROPIC_KEY_ID}`);
+  await user.click(await within(reviewer).findByRole("option", { name: /Claude Sonnet 5\.5/ }));
+  await user.click(screen.getByRole("button", { name: "Save" }));
+
+  expect(save).toHaveBeenCalledWith("alert-triage", {
+    launch: "admins",
+    agent: null,
+    model: null,
+    credentialId: null,
+    agentOptions: {},
+    pickedModel: null,
+    rolePicks: {
+      triage,
+      reviewer: { ...triage, model: "anthropic/claude-sonnet-5-5", pickedModel: "anthropic/claude-sonnet-5-5" },
+    },
+  });
+  // Both reads ask for the roster a plugin's pick is judged by, not a trial's.
+  expect(roster.verdicts).toHaveBeenCalledWith(expect.anything(), true);
+  expect(roster.models).toHaveBeenCalledWith("langgraph", expect.anything(), undefined, true);
+});
+
 /** An admin opens a run under recent runs and saves one of its kept files. */
+/** A plugin runs on the viewer's own sign-in or API key, so a harness whose gateway smoke
+ *  is proven (codex's routing on 2026-11-12) still offers no platform-key route to pick. */
+it("offers a plugin pick no platform-key route", async () => {
+  const user = userEvent.setup();
+  const codex: AgentRosterEntry = {
+    ...LANGGRAPH_ROSTER,
+    name: "codex",
+    routing: {
+      classification: "subscription-cli",
+      routingMechanism: "external_cli",
+      acceptedProviders: ["openai"],
+      modelNameSeparator: "/",
+      credentialChannel: "model_connection",
+      sourceSha256: "codex-fixture",
+      gatewaySmokeProven: true,
+      gatewaySmokeModel: "openrouter/inclusionai/ling-3.0-flash-fin:free",
+      evidenceFreshness: "fresh",
+    },
+  };
+  const unpicked: pluginsApi.PluginSettings = { ...UNSET, clis: ["codex"] };
+  vi.spyOn(pluginsApi, "fetchPluginSettings").mockResolvedValue([unpicked]);
+  vi.spyOn(api, "fetchCredentials").mockResolvedValue([ANTHROPIC_KEY]);
+  vi.spyOn(api, "fetchCredentialModels").mockResolvedValue(ANTHROPIC_LISTING);
+  stubAgentRoster({ items: [codex] });
+  nav.go(`/settings?section=plugins&plugin=${UNSET.plugin}`);
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <Plugins />
+    </QueryClientProvider>,
+  );
+
+  await user.selectOptions(await screen.findByRole("combobox", { name: "Harness" }), "codex");
+  const route = await screen.findByRole("combobox", { name: "codex route" });
+  expect(within(route).getByRole("option", { name: /anthropic_api_key_main/ })).toBeInTheDocument();
+  expect(within(route).queryByRole("option", { name: /platform key/ })).not.toBeInTheDocument();
+});
+
 it("lists a plugin's recent runs and downloads a kept trace", async () => {
   const user = userEvent.setup();
   const analysisId = "7718d80d-9351-4edb-b264-0d892d36518c";

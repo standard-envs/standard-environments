@@ -79,6 +79,7 @@ from ge_core.credentials.oauth_refresh import (
 from ge_core.models.credential import (
     RUNNABLE_HEALTH,
     CredentialKind,
+    CredentialProvider,
     CredentialRole,
     agent_secret,
     provider_display_name,
@@ -481,20 +482,35 @@ def _check_role(found: Plugin, role: str, agent: str | None) -> None:
         )
 
 
+def plugin_gateway_channel(agent: str) -> GatewayChannel | None:
+    """The gateway channel *agent*'s pinned CLI reads an API key from; None for a CLI
+    that takes a sign-in only."""
+    row = pinned_cli(agent)
+    return gateway_channel(row.run) if row is not None and row.run else None
+
+
+def own_key_gateway_pair(
+    agent: str, provider: CredentialProvider
+) -> tuple[ModelProvider | None, GatewayChannel | None]:
+    """The rule for a plugin pick on an API key, read by admission and by the picker's
+    roster: *provider*'s own-key row (the upstream) and *agent*'s gateway channel."""
+    own_key = litellm_byok_provider(provider)
+    upstream = own_key if own_key is not None and own_key.upstream is not None else None
+    return upstream, plugin_gateway_channel(agent)
+
+
 def _gateway_pair(
     agent: str, credential: UserCredential
 ) -> tuple[ModelProvider, GatewayChannel]:
     """The key's own-key row (the upstream) and the harness's gateway channel (its own
     protocol); a refusal names the one that is missing."""
-    row = pinned_cli(agent)
-    channel = gateway_channel(row.run) if row is not None and row.run else None
+    own_key, channel = own_key_gateway_pair(agent, credential.provider)
     if channel is None:
         raise PluginRunRefused(
             f"{agent} takes a sign-in only; it has no API-key gateway route",
             code="route_not_offered",
         )
-    own_key = litellm_byok_provider(credential.provider)
-    if own_key is None or own_key.upstream is None:
+    if own_key is None:
         raise PluginRunRefused(
             f"the gateway cannot call {provider_display_name(credential.provider)} "
             "API keys",
