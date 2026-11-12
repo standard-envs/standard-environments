@@ -15,6 +15,7 @@ from harbor_fixtures import job_result, rung_trial
 from test_gate_runs import CONTRIBUTOR, _NonClosingSession
 
 from ge_api.db.tables import (
+    DraftRevisionGateResult,
     GateHistory,
     GateHistoryRung,
     HarborCheckRun,
@@ -23,6 +24,10 @@ from ge_api.db.tables import (
     ValidityGateResult,
     ValidityGateRun,
 )
+from ge_api.services.authoring import (
+    create_or_resume_new_draft,
+    seed_draft_gate_projection,
+)
 from ge_api.services.bundles import ingest_bundle
 from ge_api.services.credentials import CredentialUnusable
 from ge_api.services.gate import GATE_KIND, _GateSubject
@@ -30,6 +35,7 @@ from ge_api.services.harbor_checks import (
     HarborChecksRefused,
     enqueue_harbor_checks,
     harbor_checks_card,
+    locked_draft_subject,
 )
 from ge_api.services.submission_eligibility import resolve_frozen_gate_evidence
 from ge_api.testing import write_bundle
@@ -173,12 +179,8 @@ def worker_settings() -> WorkerSettings:
     return WorkerSettings(poll_interval_seconds=0.01)
 
 
-@pytest.fixture
-async def checked_task(session, users, bundle_storage, tmp_path):
-    """An ingested task whose author holds a verified Claude credential."""
-    result = await ingest_bundle(
-        session, bundle_storage, CONTRIBUTOR, write_bundle(tmp_path / "bundle")
-    )
+async def _claude_credential(session) -> None:
+    """A verified Claude subscription credential for the contributor."""
     session.add(
         UserCredential(
             user_id=CONTRIBUTOR.user_id,
@@ -191,6 +193,15 @@ async def checked_task(session, users, bundle_storage, tmp_path):
         )
     )
     await session.flush()
+
+
+@pytest.fixture
+async def checked_task(session, users, bundle_storage, tmp_path):
+    """An ingested task whose author holds a verified Claude credential."""
+    result = await ingest_bundle(
+        session, bundle_storage, CONTRIBUTOR, write_bundle(tmp_path / "bundle")
+    )
+    await _claude_credential(session)
     return result.task
 
 
@@ -370,6 +381,48 @@ async def test_a_rerun_whose_check_fails_seals_nothing_on_the_last_runs_pass(
         sa.select(GateHistoryRung.job_id).where(GateHistoryRung.job_id == second.job_id)
     )
     assert sealed is None
+
+
+async def test_a_drafts_run_records_its_check_line_and_seals_the_revision(
+    session, users, bundle_storage, worker_settings, tmp_path
+) -> None:
+    """The draft path in the route's order; its check pass must name this job, as the
+    revision's constraint requires, and its passing gate seals the evidence."""
+    draft = await create_or_resume_new_draft(
+        session, bundle_storage, CONTRIBUTOR, org="runtime", name="checks-draft"
+    )
+    await _claude_credential(session)
+    revision_id = draft.current_revision_id
+    await seed_draft_gate_projection(
+        session, bundle_storage, CONTRIBUTOR, draft.draft_id, revision_id
+    )
+    subject = await locked_draft_subject(
+        session, CONTRIBUTOR, draft.draft_id, revision_id
+    )
+    runner = ChecksRunner(tmp_path / "out", subject.digest)
+    service = make_service(session, runner, worker_settings, storage=bundle_storage)
+    queued = await enqueue_harbor_checks(
+        session,
+        subject,
+        submitted_by=CONTRIBUTOR.user_id,
+        meter=service._services.meter,
+        environment="docker",
+        agent="claude-code",
+        model="claude-sonnet-4-6",
+        estimated_usd=0.75,
+    )
+    for _ in range(3):
+        await drive(service)
+        if await store.pending_count(session, kinds=[GATE_KIND]) == 0:
+            break
+
+    gate = await session.get(DraftRevisionGateResult, revision_id)
+    await session.refresh(gate)
+    assert gate.quality_check_passed is True
+    assert gate.harbor_checks_job_id == queued.job.job_id
+    assert gate.passed and gate.evidence_history_id is not None
+    card = await harbor_checks_card(session, draft_revision_id=revision_id)
+    assert card.state == "passed"
 
 
 async def test_a_run_whose_tail_wrote_nothing_reads_its_steps_as_not_run(
