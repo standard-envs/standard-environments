@@ -336,8 +336,6 @@ async def enqueue_harbor_checks(
                 raise CredentialUnusable(f"your {agent} credential is not usable")
             bindings[CredentialRole.AGENT] = checker.credential_id
         kwargs = await _checker_kwargs(catalogs, agent, pick, gateway_model)
-        # Refuse a pick before the lane's admission can start an image publish.
-        environment_kwargs, hold = await admit("litellm" if through_gateway else None)
     except JobSubmissionRefused as exc:
         raise HarborChecksRefused(str(exc)) from exc
     if judge_credential_id is not None:
@@ -351,6 +349,12 @@ async def enqueue_harbor_checks(
         raise HarborChecksRefused(str(exc)) from exc
 
     await enforce_ceiling(meter, user_id=submitted_by, estimated_usd=estimated_usd)
+    # Admit last: the lane's admission may start an image publish, so every refusal
+    # (pick, key, options, judge, env, spend) comes before it.
+    try:
+        environment_kwargs, hold = await admit("litellm" if through_gateway else None)
+    except JobSubmissionRefused as exc:
+        raise HarborChecksRefused(str(exc)) from exc
 
     config = harbor_checks_job_config(subject.archive_digest, agent, model, kwargs)
     if (

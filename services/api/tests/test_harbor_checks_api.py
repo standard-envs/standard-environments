@@ -223,6 +223,39 @@ async def test_a_press_on_an_unpublished_image_waits_on_its_publish(
     assert await publish_org(session, job) == task.org
 
 
+async def test_a_press_refused_after_its_pick_never_reaches_the_lane(
+    client, session, users, bundle_storage, tmp_path, api_app, monkeypatch
+) -> None:
+    """A gateway pick's judge key the presser lacks refuses the press before the lane's
+    admission, which may start an image publish; before, the lane was asked first."""
+    from test_jobs_api import _with_deepseek_byok
+
+    task = await _task(session, bundle_storage, tmp_path, users)
+    key = await _with_deepseek_byok(api_app, session, tmp_path)
+    await _save_pick(
+        session,
+        key.user_id,
+        key.credential_id,
+        agent="goose",
+        model="deepseek/deepseek-flash",
+        picked_model="deepseek/deepseek-flash",
+    )
+    allow_only_lanes(api_app, "docker")
+    admitted: list[tuple[str, str | None, object]] = []
+    _admit_on(monkeypatch, admitted, {})
+
+    response = await client.post(
+        f"/tasks/{task.task_id}/harbor-checks",
+        headers=as_user(key.user_id),
+        json={"judge_credential_id": str(uuid4())},
+    )
+
+    assert response.status_code == 404, response.text
+    assert admitted == []
+    count = await session.scalar(sa.select(sa.func.count()).select_from(HarborCheckRun))
+    assert count == 0
+
+
 async def test_a_lane_that_refuses_the_task_queues_nothing(
     client, session, users, bundle_storage, tmp_path, api_app, monkeypatch
 ) -> None:

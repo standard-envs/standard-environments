@@ -26,6 +26,7 @@ import argparse
 import contextlib
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -116,6 +117,18 @@ def _inject_channels(
         existing_verifier_env.update(dict.fromkeys(verifier_channel.blank, ""))
 
 
+def _snapshot_task(config: dict[str, Any]) -> str | None:
+    """Copy the job's task tree beside the tail's own Harbor jobs before Harbor starts,
+    so check and lint read the bytes the digest names; None when there is no task."""
+    tasks = config.get("tasks") or []
+    if not tasks or not isinstance(tasks[0], dict) or "path" not in tasks[0]:
+        return None
+    target = Path(CHECKS_JOBS_DIR, "task").resolve()
+    shutil.rmtree(target, ignore_errors=True)
+    shutil.copytree(Path(str(tasks[0]["path"])), target, symlinks=True)
+    return str(target)
+
+
 def _launch_checks_tail(
     config: dict[str, Any],
     checks: Any,
@@ -130,7 +143,7 @@ def _launch_checks_tail(
     tasks = config.get("tasks") or []
     if (
         not isinstance(checks, dict)
-        or not all(isinstance(checks.get(k), str) for k in ("agent", "model"))
+        or not all(isinstance(checks.get(k), str) for k in ("agent", "model", "task"))
         or not tasks
         or not isinstance(tasks[0], dict)
         or "jobs_dir" not in config
@@ -147,7 +160,7 @@ def _launch_checks_tail(
         "-m",
         "ge_core.harbor_checks",
         "--task",
-        str(Path(str(tasks[0]["path"])).resolve()),
+        checks["task"],
         "--trials",
         str(trials.resolve()),
         "--jobs-dir",
@@ -357,6 +370,10 @@ def main() -> int:
             raise ValueError("job config is not a mapping")
         # GE's own step list; Harbor's JobConfig would refuse the unknown key.
         checks = config.pop(CHECKS_CONFIG_KEY, None)
+        if isinstance(checks, dict):
+            # Trial services may write into the task's environment dir through
+            # `${CONTEXT_DIR}` binds, so the tail reads a copy taken before Harbor runs.
+            checks = {**checks, "task": _snapshot_task(config)}
         agent_env = _load_channel(args.agent_channel)
         verifier_env = _load_channel(args.verifier_channel)
         # A checks job's agent credential is the tail's: nop and oracle need none, and

@@ -46,3 +46,33 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named because routers/trials.py's regrade admission now builds its image-publish hold with jobs.image_publish_hold, the same two columns as before. Searched both notes for admit_version, image_publish, waiting for image publish and regrade: neither describes the regrade's hold columns, and no ask table or live subject changed. Not re-read otherwise."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/harbor-checks-docs"
+  at: "2026-11-12T12:38:42Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-submission.md's 'Where run files live' gained one sentence: a Harbor checks job's supervisor copies the task tree to harbor-checks/task in the job's work folder before Harbor starts, and check and lint read that copy. Searched each note for harbor checks, harbor-checks, CONTEXT_DIR, _snapshot_task and work folder: no note mentions any of them, and none describes where a checks job reads its task. Not re-read otherwise."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/harbor-checks-docs"
+  at: "2026-11-12T12:38:42Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-submission.md's 'Where run files live' gained one sentence: a Harbor checks job's supervisor copies the task tree to harbor-checks/task in the job's work folder before Harbor starts, and check and lint read that copy. Searched each note for harbor checks, harbor-checks, CONTEXT_DIR, _snapshot_task and work folder: no note mentions any of them, and none describes where a checks job reads its task. Not re-read otherwise."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/harbor-checks-docs"
+  at: "2026-11-12T12:38:42Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-submission.md's 'Where run files live' gained one sentence: a Harbor checks job's supervisor copies the task tree to harbor-checks/task in the job's work folder before Harbor starts, and check and lint read that copy. Searched each note for harbor checks, harbor-checks, CONTEXT_DIR, _snapshot_task and work folder: no note mentions any of them, and none describes where a checks job reads its task. Not re-read otherwise."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/harbor-checks-docs"
+  at: "2026-11-12T12:38:42Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-submission.md's 'Where run files live' gained one sentence: a Harbor checks job's supervisor copies the task tree to harbor-checks/task in the job's work folder before Harbor starts, and check and lint read that copy. Searched each note for harbor checks, harbor-checks, CONTEXT_DIR, _snapshot_task and work folder: no note mentions any of them, and none describes where a checks job reads its task. Not re-read otherwise."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/harbor-checks-docs"
+  at: "2026-11-12T12:38:42Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-submission.md's 'Where run files live' gained one sentence: a Harbor checks job's supervisor copies the task tree to harbor-checks/task in the job's work folder before Harbor starts, and check and lint read that copy. Searched each note for harbor checks, harbor-checks, CONTEXT_DIR, _snapshot_task and work folder: no note mentions any of them, and none describes where a checks job reads its task. Not re-read otherwise."
