@@ -204,3 +204,10 @@
   status: pass
   method: "Read the added sentences against gate_read.read_task_validity_gate and _harbor_checks_rungs, authoring-client.ts recordedRungCheck and checkRung (rungs first, projection fallback) and DraftValidityGateRead (no rungs field); test_the_task_reads_gate_rungs_name_the_run_while_queued_and_once_recorded failed before and passes after; on the worktree page the strip read nop/oracle/check pass after the API restart. The rest of the note was not re-read."
   details: "The task strip's rungs come from the newer of the latest ladder run and the latest Harbor checks run; a draft's gate has no rungs and reads the projection."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/harbor-checks"
+  at: "2026-11-12T03:11:16Z"
+  kind: reread
+  status: pass
+  method: "Read the Harbor checks submission sentence against services/review.py (_draft_check_proven, called by _open_draft_submission and _seal_draft_submission) and harbor_checks.record_harbor_checks; test_a_listed_tasks_draft_passed_by_harbor_checks_is_submitted_and_approved covers it. The rest of the note was not re-read."
+  details: "Draft review takes the Harbor-checks job as check evidence"

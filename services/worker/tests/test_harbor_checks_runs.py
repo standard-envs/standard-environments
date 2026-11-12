@@ -12,6 +12,7 @@ from uuid import uuid4
 import pytest
 import sqlalchemy as sa
 from harbor_fixtures import job_result, rung_trial
+from test_draft_gate_runs import _submit_claim_and_approve
 from test_gate_runs import CONTRIBUTOR, _NonClosingSession
 
 from ge_api.db.tables import (
@@ -25,8 +26,10 @@ from ge_api.db.tables import (
     ValidityGateRun,
 )
 from ge_api.services.authoring import (
+    create_or_resume_draft,
     create_or_resume_new_draft,
     seed_draft_gate_projection,
+    write_draft_file,
 )
 from ge_api.services.bundles import ingest_bundle
 from ge_api.services.credentials import CredentialUnusable
@@ -46,7 +49,8 @@ from ge_core.models.credential import (
     CredentialProvider,
     CredentialRole,
 )
-from ge_core.models.task import GateOutcome, GateRung
+from ge_core.models.review import ReviewState
+from ge_core.models.task import GateOutcome, GateRung, TaskVisibility
 from ge_core.ports.runner import JobSpec, RunHandle, RunStatus
 from ge_core.ports.secrets import SecretNotFound
 from ge_worker import store
@@ -454,6 +458,71 @@ async def test_a_drafts_run_records_its_check_line_and_seals_the_revision(
     assert gate.passed and gate.evidence_history_id is not None
     card = await harbor_checks_card(session, draft_revision_id=revision_id)
     assert card.state == "passed"
+
+
+async def test_a_listed_tasks_draft_passed_by_harbor_checks_is_submitted_and_approved(
+    client, session, users, bundle_storage, worker_settings, tmp_path
+) -> None:
+    """Review takes the Harbor-checks job as the revision's check evidence, as
+    eligibility does; before, submitting the passed revision was refused with 409."""
+    parent = (
+        await ingest_bundle(
+            session,
+            bundle_storage,
+            CONTRIBUTOR,
+            write_bundle(tmp_path / "parent", name="runtime/checks-listed"),
+            layered=True,
+        )
+    ).task
+    parent.state = ReviewState.ACCEPTED
+    parent.visibility = TaskVisibility.LISTED
+    await session.flush()
+    draft = await create_or_resume_draft(
+        session, bundle_storage, CONTRIBUTOR, parent.task_id
+    )
+    draft = await write_draft_file(
+        session,
+        bundle_storage,
+        CONTRIBUTOR,
+        draft.draft_id,
+        "instruction.md",
+        (tmp_path / "parent" / "instruction.md").read_text() + "One more step.\n",
+        expected_revision=draft.current_revision_id,
+    )
+    await _claude_credential(session)
+    await seed_draft_gate_projection(
+        session, bundle_storage, CONTRIBUTOR, draft.draft_id, draft.current_revision_id
+    )
+    subject = await locked_draft_subject(
+        session, CONTRIBUTOR, draft.draft_id, draft.current_revision_id
+    )
+    service = make_service(
+        session,
+        ChecksRunner(tmp_path / "out", subject.digest),
+        worker_settings,
+        storage=bundle_storage,
+    )
+    await enqueue_harbor_checks(
+        session,
+        subject,
+        submitted_by=CONTRIBUTOR.user_id,
+        meter=service._services.meter,
+        environment="docker",
+        agent="claude-code",
+        model="claude-sonnet-4-6",
+        estimated_usd=0.75,
+    )
+    for _ in range(3):
+        await drive(service)
+        if await store.pending_count(session, kinds=[GATE_KIND]) == 0:
+            break
+    gate = await session.get(DraftRevisionGateResult, draft.current_revision_id)
+    await session.refresh(gate)
+    assert gate.passed and gate.quality_check_job_id is None
+
+    _, approved = await _submit_claim_and_approve(client, session, users, draft)
+
+    assert approved.status_code == 201, approved.text
 
 
 async def test_a_run_whose_tail_wrote_nothing_reads_its_steps_as_not_run(

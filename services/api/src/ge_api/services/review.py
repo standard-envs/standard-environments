@@ -36,6 +36,7 @@ from ge_api.db.tables import (
     DraftRevision,
     DraftRevisionGateResult,
     GateHistory,
+    GateHistoryRung,
     Review,
     ReviewComment,
     Submission,
@@ -290,6 +291,34 @@ async def open_submission(
     return submission
 
 
+async def _draft_check_proven(
+    session: AsyncSession,
+    gate: DraftRevisionGateResult,
+    revision: DraftRevision,
+    history: GateHistory,
+) -> bool:
+    """Whether the revision's check pass came from a run tied to its sealed history:
+    a ladder check run, or the Harbor-checks job whose nop and oracle the seal names."""
+    if gate.quality_check_job_id is not None and await session.scalar(
+        sa.select(DraftQualityCheckRun.job_id).where(
+            DraftQualityCheckRun.job_id == gate.quality_check_job_id,
+            DraftQualityCheckRun.revision_id == revision.revision_id,
+            DraftQualityCheckRun.evidence_history_id == history.history_id,
+        )
+    ):
+        return True
+    return gate.harbor_checks_job_id is not None and bool(
+        await session.scalar(
+            sa.select(GateHistoryRung.job_id)
+            .where(
+                GateHistoryRung.history_id == history.history_id,
+                GateHistoryRung.job_id == gate.harbor_checks_job_id,
+            )
+            .limit(1)
+        )
+    )
+
+
 async def _open_draft_submission(
     session: AsyncSession,
     principal: Principal,
@@ -352,13 +381,7 @@ async def _open_draft_submission(
     )
     if history is None:
         raise IllegalTransition(ReviewState.DRAFT, ReviewState.SUBMITTED)
-    if gate.quality_check_job_id is None or not await session.scalar(
-        sa.select(DraftQualityCheckRun.job_id).where(
-            DraftQualityCheckRun.job_id == gate.quality_check_job_id,
-            DraftQualityCheckRun.revision_id == revision.revision_id,
-            DraftQualityCheckRun.evidence_history_id == history.history_id,
-        )
-    ):
+    if not await _draft_check_proven(session, gate, revision, history):
         raise IllegalTransition(ReviewState.DRAFT, ReviewState.SUBMITTED)
     run_status = await authored_revision_run_status(
         session, revision, draft.contributor_id
@@ -722,13 +745,7 @@ async def _seal_draft_submission(
         or history.digest != revision.harbor_digest
     ):
         raise IllegalTransition(ReviewState.DRAFT, ReviewState.ACCEPTED)
-    if gate.quality_check_job_id is None or not await session.scalar(
-        sa.select(DraftQualityCheckRun.job_id).where(
-            DraftQualityCheckRun.job_id == gate.quality_check_job_id,
-            DraftQualityCheckRun.revision_id == revision.revision_id,
-            DraftQualityCheckRun.evidence_history_id == history.history_id,
-        )
-    ):
+    if not await _draft_check_proven(session, gate, revision, history):
         raise IllegalTransition(ReviewState.DRAFT, ReviewState.ACCEPTED)
     # Reviewed (2026-09-30): approval does not repoint custom benchmarks. Forks are
     # saved privately, not reviewed, today; the principal: a public successor will be
