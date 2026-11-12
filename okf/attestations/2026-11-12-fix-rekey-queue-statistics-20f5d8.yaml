@@ -1,0 +1,7 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/fix-rekey-queue-statistics"
+  at: "2026-11-12T20:26:11Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md changed (the stored page flag trigger now probes the score queue per task, with the reason). Searched the note for stored_page_flags, refresh_stored_page, score_refresh_queue, scores_updating, scores_stale, planner and statistics; it was not re-read in full."
+  details: "analyze-board.md gained the flag trigger's query shape and the 2026-11-12 incident; campaigns.md describes neither."

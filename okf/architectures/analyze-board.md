@@ -355,7 +355,14 @@ entry of the groups summary, calculated as the owner) and `scores_updating` and
 `scores_stale`; `page`, `page_orders` and `group_summary` are deferred columns, so the board
 read never loads them. A deferred constraint trigger on `score_refresh_queue` (`stored_page_flags`,
 `refresh_stored_page_flags()`) keeps the two flags equal to `scores_state` in the
-transaction that changes the queue. A refresh updates each partition's row in place,
+transaction that changes the queue. It fires once per queue row, and both flag functions
+probe the queue once per covered task through its family index (an `OFFSET 0` subquery, so
+the planner cannot turn the probe into a join). The queue's statistics cannot be trusted
+for that choice: it fills and empties all day, so it is analysed while empty with its pages
+kept, and the planner then counts one row in it. Joined that way, each firing read every
+queued row once per board; on 2026-11-12 a re-key that queued 7,983 rows in one
+transaction ran over an hour in production and 17 s on a copy with fresh statistics
+(migration `9c4e7a2d5f18`). A refresh updates each partition's row in place,
 keeping its `board_id`, and deletes the rows of partitions that vanished; a save whose
 rebuild fails keeps the old board and its mark for the next ask. A row stored
 before pages or orders has neither until its next refresh, and the worker's start-up pass
