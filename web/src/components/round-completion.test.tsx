@@ -500,7 +500,7 @@ describe("RowRoundProgress", /** The panel a private or model-group page shows. 
 
     await user.click(screen.getByRole("button", { name: "Convert to Campaign" }));
     const confirm = await screen.findByRole("group", { name: "Convert round to campaign" });
-    expect(await within(confirm).findByRole("status")).toHaveTextContent("models for this credential are being listed");
+    expect(await within(confirm).findByText(/models for this credential are being listed/)).toHaveAttribute("role", "status");
     expect(models).toHaveBeenCalledWith(CONFIGURATION.harness, expect.anything(), "0.155.0");
     expect(within(confirm).getByRole("button", { name: "Start campaign" })).toBeDisabled();
 
@@ -512,6 +512,34 @@ describe("RowRoundProgress", /** The panel a private or model-group page shows. 
     expect(within(confirm).queryByRole("status")).not.toBeInTheDocument();
     await user.click(within(confirm).getByRole("button", { name: "Start campaign" }));
     await waitFor(() => expect(launch).toHaveBeenCalled());
+  });
+
+  it("releases the start once the listing wait has run out", /** Review 2026-11-12: nothing re-reads a stalled wait, so holding it would lock the confirm. */ async () => {
+    const user = userEvent.setup();
+    const run = { agents: ["codex"], credential_id: "cred-1", harness_versions: { codex: "0.155.0" } };
+    vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue({
+      kind: "ready", missingTaskCount: 1, regrades: [], harnessVersion: "0.155.0",
+      requests: [{ idempotency_key: "complete-round:private", selection: { mode: "subset", task_ids: [TASK] }, run }],
+    });
+    vi.spyOn(clientApi, "fetchAgentModels").mockImplementation(
+      async (name, _signal, version) => rosterRow(name, version, "cred-1"),
+    );
+    const { client } = mount(incompleteRowRounds([row()], (_row, roundNumber) => standard(roundNumber)), true);
+
+    await user.click(screen.getByRole("button", { name: "Convert to Campaign" }));
+    const confirm = await screen.findByRole("group", { name: "Convert round to campaign" });
+    expect(await within(confirm).findByText(/are being listed/)).toBeVisible();
+    expect(within(confirm).getByRole("button", { name: "Start campaign" })).toBeDisabled();
+
+    // A re-read past the deadline still says listing: the wait is stalled.
+    const later = Date.now() + 60 * 60_000;
+    vi.spyOn(Date, "now").mockReturnValue(later);
+    await act(() => client.invalidateQueries());
+
+    await waitFor(() => expect(within(confirm).getByRole("status")).toHaveTextContent(
+      "The main VM has not listed this credential's codex models yet.",
+    ));
+    expect(within(confirm).getByRole("button", { name: "Start campaign" })).toBeEnabled();
   });
 
   it("lets a converted round's start set how many tasks run at a time", /** The field opens on the plan's cap, and a changed one posts in the run. */ async () => {

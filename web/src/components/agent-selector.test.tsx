@@ -4747,7 +4747,7 @@ describe("stored CLI lists (main VM)", () => {
 
     // The VM lists only its baked CLI, so the wait is the sign-in's, not a release's.
     expect(
-      screen.getByText("The main VM has not listed this sign-in's codex models yet."),
+      screen.getByText("The main VM has not listed this credential's codex models yet."),
     ).toBeVisible();
     await userEvent.click(screen.getByRole("button", { name: "Refresh codex models" }));
     expect(view.onRelist).toHaveBeenCalledWith(
@@ -4764,7 +4764,7 @@ describe("stored CLI lists (main VM)", () => {
       ),
     );
 
-    expect(screen.queryByText(/has not listed this sign-in/)).toBeNull();
+    expect(screen.queryByText(/has not listed this credential/)).toBeNull();
   });
 
   it("offers a refresh on a good list, so a model the account gained since appears", async () => {
@@ -4794,7 +4794,7 @@ describe("stored CLI lists (main VM)", () => {
   it("clears a failed refresh's message when the card is refreshed again", async () => {
     const onRelist = vi
       .fn()
-      .mockRejectedValueOnce(new Error("The main VM has not listed this sign-in's codex models yet."))
+      .mockRejectedValueOnce(new Error("The main VM has not listed this credential's codex models yet."))
       .mockResolvedValue(undefined);
     renderCard(
       codex({ freshness: "fresh", models: [listed("gpt-6.1-sol")], choices: ["gpt-6.1-sol"] }),
@@ -4803,11 +4803,11 @@ describe("stored CLI lists (main VM)", () => {
     );
 
     await userEvent.click(screen.getByRole("button", { name: "Refresh codex models" }));
-    expect(await screen.findByText(/has not listed this sign-in's codex models/)).toBeVisible();
+    expect(await screen.findByText(/has not listed this credential's codex models/)).toBeVisible();
     await userEvent.click(screen.getByRole("button", { name: "Refresh codex models" }));
 
     await waitFor(() =>
-      expect(screen.queryByText(/has not listed this sign-in's codex models/)).toBeNull(),
+      expect(screen.queryByText(/has not listed this credential's codex models/)).toBeNull(),
     );
   });
 
@@ -4951,7 +4951,7 @@ describe("stored CLI lists (main VM)", () => {
 
       expect(
         await screen.findByText(
-          "codex: The main VM has not listed this sign-in's codex models yet.",
+          "codex: The main VM has not listed this credential's codex models yet.",
         ),
       ).toBeVisible();
       expect(view.onLoadAgentModels).toHaveBeenCalledTimes(1);

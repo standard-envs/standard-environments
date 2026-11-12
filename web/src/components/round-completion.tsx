@@ -167,17 +167,20 @@ function CredentialListingHold({
     row?.credentialChoices?.find((choice) => choice.credentialId === credentialId)?.modelCatalog ??
     row?.modelCatalog;
   const listing = Boolean(catalog?.userListed) && catalog?.reason === "listing";
+  const stalled = listing && Boolean(row?.listingWait?.stalled);
   // The first read is what asks for the list, so the launch waits for it; a failed
-  // read holds nothing, since the launch's own check still answers.
-  const held = listing || (row === undefined && !rowErrors.has(key));
+  // read or a stalled wait holds nothing, since the launch's own check still answers.
+  const reading = row === undefined && !rowErrors.has(key);
+  const held = (listing && !stalled) || reading;
   useEffect(() => {
     onHold(held);
     return () => onHold(false);
   }, [held, onHold]);
+  if (reading) return <p role="status" className="text-faint">{`Checking this credential's ${harness} models…`}</p>;
   if (!listing) return null;
   return (
     <p role="status" className="text-warn">
-      {row?.listingWait?.stalled
+      {stalled
         ? listingStalledMessage(harness)
         : `${harness} ${harnessVersion} models for this credential are being listed; the launch unlocks when the list arrives.`}
     </p>

@@ -1846,15 +1846,9 @@ def _launches_round_model(
         return (
             harness == configuration.harness
             and pinned in (None, configuration.harness_version)
-            # An exact row's digest holds one continuation, so a launch naming none
-            # fills only the row that ran without it.
-            and same_options(
-                harness,
-                options,
-                overlay,
-                configuration.agent_options,
-                run.get("continue_until_budget") is True,
-            )
+            # A launch naming no continuation leaves it to each task, so it may fill
+            # the digest that continued or the one that did not, and holds both.
+            and same_options(harness, run, overlay, configuration.agent_options)
         )
 
     return any(fills(harness, model) for harness, model in pairs)

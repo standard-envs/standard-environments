@@ -391,6 +391,41 @@ async def test_a_pooled_row_holds_a_running_completion_of_any_option_it_merges(
     )
 
 
+async def test_a_running_launch_naming_no_continuation_holds_either_exact_row(
+    client, session, users, fake_catalogs
+) -> None:
+    """A pooled row's completion names no continuation, so each task decides and its
+    trial may land in the exact row that continued or the one that did not."""
+    from ge_api.schemas import DatasetLeaderboardProgressConfigurationRead
+    from ge_api.services.round_completion import TaskSource, _tasks_in_flight
+    from ge_core.ports.identity import Principal, Role
+
+    benchmark, tasks, _, _ = await _private_source(client, session, fake_catalogs)
+    url, params = _standard_url(benchmark)
+    plan = (await client.get(url, params=params, headers=as_user(USER))).json()
+    request = plan["requests"][0]
+    del request["run"]["continue_until_budget"]
+    launched = await client.post("/run-groups", json=request, headers=as_user(USER))
+    assert launched.status_code == 202, launched.text
+    round_model = DatasetLeaderboardProgressConfigurationRead.model_validate(
+        plan["progress"]["configuration"]
+    )
+    continued = round_model.model_copy(
+        update={
+            "agent_options": {
+                **round_model.agent_options,
+                "continue_until_budget": True,
+            }
+        }
+    )
+    source = TaskSource(custom_benchmark_id=benchmark.benchmark_id)
+    caller = Principal(user_id=USER, role=Role.CONTRIBUTOR)
+
+    for row in (round_model, continued):
+        held = await _tasks_in_flight(session, caller, source, row)
+        assert set(held) == {tasks[1].task_id}
+
+
 async def test_a_pooled_comparison_row_offers_only_versions_that_admit_its_model(
     client, session, users, fake_catalogs
 ) -> None:

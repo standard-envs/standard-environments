@@ -54,3 +54,17 @@
   status: unknown
   method: "Dependency-only: named because test_jobs_api.py changed; searched the body for 'models for', 'being listed' and fresh_key; no hit. Body not re-read."
   details: "Attestation only: two assertions in test_jobs_api.py expect the refusal's new wording."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/fix-convert-carry-continuation"
+  at: "2026-11-12T05:02:37Z"
+  kind: reread
+  status: pass
+  method: "Read the listing-hold sentences of the Convert to Campaign paragraph against CredentialListingHold in web/src/components/round-completion.tsx (reading, listing and stalled branches) and usePickerRoster in web/src/data/hooks.ts; walked the confirm on worktree servers (API 8040, web 3028) with the roster response stubbed to listing. The rest of the note was not re-read."
+  details: "Adds the checking line during the first roster read and that a failed read or stalled wait releases the start."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/fix-convert-carry-continuation"
+  at: "2026-11-12T05:02:37Z"
+  kind: reread
+  status: pass
+  method: "Read the stored-lists sentence quoting the stalled message against listingStalledMessage in web/src/lib/harness-versions.ts; the rest of the note was not re-read."
+  details: "The stalled message says this credential's models, not this sign-in's."

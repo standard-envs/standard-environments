@@ -58,7 +58,6 @@ from ge_api.services.credentials import read_credential
 from ge_api.services.dataset_leaderboard import contributor_label
 from ge_api.services.evaluation_config import (
     campaign_judge_refusal,
-    launch_options,
     reasoning_effort_kwarg,
     same_options,
 )
@@ -744,8 +743,7 @@ async def _carry(
     covered: Sequence[tuple[UUID, UUID, UUID | None]],
     harness: str,
     version: str,
-    options: Mapping[str, Any],
-    continues: bool | None,
+    run: Mapping[str, Any],
 ) -> None:
     """Write each scored task as a finished tile on a trial of this campaign's setup,
     credited to its submitter; a pinned open tile is filled, a task it lacks skipped."""
@@ -792,7 +790,7 @@ async def _carry(
     for trial_id, job_id, reward, finished_at, user_id, credit, recorded in outcomes:
         task_id = trial_tasks[trial_id]
         # A campaign runs no overlay, so a trial recording one is another setup.
-        fits = same_options(harness, options, "", recorded or {}, continues)
+        fits = same_options(harness, run, "", recorded or {})
         if task_id not in listed or task_id in tiles or not fits:
             continue
         ordinal, name = listed[task_id]
@@ -926,8 +924,7 @@ async def start_campaign(
                 converting.covered,
                 harness,
                 version,
-                launch_options(launched),
-                body.run.continue_until_budget,
+                launched,
             )
         result, setup = await _claim_launch_bind(session, join, principal, launch, None)
         now = datetime.now(UTC)

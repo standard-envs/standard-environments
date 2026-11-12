@@ -52,9 +52,14 @@ def test_a_launch_that_leaves_continuation_to_the_task_matches_either_record(
     options = {"reasoning_effort": "high"}
     ran_on = {**options, "continue_until_budget": True}
 
-    assert same_options("codex", options, "", options, continues) is plain
-    assert same_options("codex", options, "", ran_on, continues) is continued
-    assert not same_options("codex", {"reasoning_effort": "low"}, "", options, None)
+    run: dict[str, object] = {"agent_options": options}
+    if continues is not None:
+        run["continue_until_budget"] = continues
+
+    assert same_options("codex", run, "", options) is plain
+    assert same_options("codex", run, "", ran_on) is continued
+    other = {"agent_options": {"reasoning_effort": "low"}}
+    assert not same_options("codex", other, "", options)
 
 
 def test_retained_reasoning_uses_the_reviewed_cross_provider_vocabulary() -> None:

@@ -1382,27 +1382,23 @@ def retained_reasoning_effort(trial_payload: Mapping[str, Any]) -> str | None:
 
 
 def launch_options(run: Mapping[str, Any]) -> dict[str, Any]:
-    """The agent options a launch body names; its continuation is read beside them."""
+    """The agent options a launch body names; `same_options` reads its continuation."""
     return dict(run.get("agent_options") or {})
 
 
 def same_options(
-    harness: str,
-    options: Mapping[str, Any],
-    overlay: str,
-    recorded: Mapping[str, Any],
-    continues: bool | None,
+    harness: str, run: Mapping[str, Any], overlay: str, recorded: Mapping[str, Any]
 ) -> bool:
-    """Whether a launch's `options`, `overlay` and continuation are the setup `recorded`
-    names; `continues` None leaves continuation to each task, so it is not compared."""
+    """Whether launch body `run`'s options, continuation and `overlay` are the setup
+    `recorded` names; a run naming no continuation leaves it to each task, unchecked."""
     # Review 1444: compaction is not compared; production (2026-11-03) has no model
     # and CLI version scored both with and without `compact_at`, and a false match
     # only waits for the running completion to end, never pays twice.
     names = {option.name for option in user_facing_launch_options(harness)}
-    continued = recorded.get(TASK_CONTINUATION_KEY) is True
+    continues = run.get("continue_until_budget")
     return (
         overlay == (recorded.get(SKILL_OVERLAY_OPTION) or "")
-        and continues in (None, continued)
-        and {key: value for key, value in options.items() if key in names}
+        and continues in (None, recorded.get(TASK_CONTINUATION_KEY) is True)
+        and {key: value for key, value in launch_options(run).items() if key in names}
         == {key: value for key, value in recorded.items() if key in names}
     )
