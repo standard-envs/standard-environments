@@ -581,6 +581,7 @@ function ConvertRound({
   const pledged = fieldNumber(count ?? String(most));
   const plannedCap = plan ? planCap(plan) : "";
   const limit = fieldNumber(cap ?? plannedCap);
+  const capChanged = limit !== fieldNumber(plannedCap);
   const capRefusal = capRefusalFor(limit);
   const refusal = plan === null
     ? null
@@ -614,8 +615,13 @@ function ConvertRound({
         maxTasks: pledged,
         round: target,
         idempotencyKey: key.current,
-        // An unchanged cap posts the plan's run byte for byte.
-        run: { wire: limit === fieldNumber(plannedCap) ? run : { ...run, max_concurrency: limit } },
+        // An unchanged cap posts the plan's run byte for byte; blank posts null, which
+        // `RunGroupLaunchRequest` reads as no cap, as Complete this round sends it.
+        run: {
+          wire: capChanged
+            ? (withRunFields(plan.requests[0]!, { max_concurrency: limit }).run as Record<string, unknown>)
+            : run,
+        },
         ...(runNow ? { runImmediately: true } : {}),
       });
       if (stop) setStopped({ message: stop.message, campaignId: stop.campaignId });
@@ -647,6 +653,9 @@ function ConvertRound({
             />
             {`of the ${taskCount(missing)} this round is missing`}
           </label>
+          {/* Review finding shown invalid: a typed cap outlives a re-plan here as it does on
+              Complete this round (`edited.current.cap`), since it is the user's own choice;
+              both forms word and name the field the same ("At most … at a time"). */}
           <label className="flex items-center gap-1">
             At most
             <input
