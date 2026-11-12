@@ -230,8 +230,8 @@ def launch_refusal(
     return _REFUSALS[code] if code is not None else None
 
 
-#: A person's own pick names a CLI but no credential: the platform key's route, which
-#: runs no plugin (`_refusal` wants a credential), so it is refused at the save.
+#: An own pick naming a CLI but no credential is the platform key's route, which runs
+#: no plugin (`_refusal` wants a credential), so the save refuses it.
 NO_OWN_CREDENTIAL = (
     "choose a sign-in or API key of your own; plugins never run on the platform key"
 )

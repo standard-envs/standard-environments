@@ -282,7 +282,7 @@ function harborChecksPickFromWire(wire: z.infer<typeof harborChecksPickWire>): H
   };
 }
 
-/** Who may press Harbor checks, and the pick the caller's settings show (theirs, or off Everyone an admin's shared one). */
+/** Who may press Harbor checks, and the pick the caller's settings show: an admin's is the shared one when the switch is not Everyone. */
 export async function fetchHarborChecksPick(signal?: AbortSignal): Promise<HarborChecksPick> {
   const response = await fetch(`${API_BASE_URL}/settings/harbor-checks`, { cache: "no-store", signal });
   return harborChecksPickFromWire(harborChecksPickWire.parse(await parsed(response)));
@@ -298,7 +298,7 @@ export async function saveHarborChecksPick(pick: PluginPick): Promise<HarborChec
   return harborChecksPickFromWire(harborChecksPickWire.parse(await parsed(response)));
 }
 
-/** An admin's Harbor checks switch, with the pick admins' presses run on off Everyone. */
+/** An admin's Harbor checks switch, with the pick admins' presses run on when it is not Everyone. */
 export async function saveHarborChecksSettings(launch: PluginLaunch, pick: PluginPick): Promise<HarborChecksPick> {
   const response = await fetch(`${API_BASE_URL}/settings/harbor-checks/admin`, {
     method: "PUT",

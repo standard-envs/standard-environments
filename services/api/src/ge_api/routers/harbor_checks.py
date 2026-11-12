@@ -455,8 +455,8 @@ async def run_draft_harbor_checks(
 
 
 async def _pick_read(session: DbSession, principal: Principal) -> HarborChecksPickRead:
-    """The pick the caller's settings show, as a plugin card does: off Everyone an
-    admin sees the shared one, otherwise their own; with the switch and the CLIs."""
+    """The pick the caller's settings show, as a plugin card does: an admin's is the
+    shared one when the switch is not Everyone, anyone else's their own."""
     launch, row = await checks_launch(session)
     shared = principal.is_admin and launch != PluginLaunch.EVERYONE
     pick = (
@@ -517,8 +517,8 @@ def _save_refusals() -> Iterator[None]:
 async def get_harbor_checks_pick(
     principal: CurrentUser, session: DbSession
 ) -> HarborChecksPickRead:
-    """Any user: the switch and their own pick; off Everyone an admin sees the
-    shared one."""
+    """Any user: the switch and their own pick; an admin sees the shared pick when
+    the switch is not Everyone."""
     return await _pick_read(session, principal)
 
 

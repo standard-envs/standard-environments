@@ -696,7 +696,7 @@ class HarborChecksRunRead(BaseModel):
     report: dict[str, Any] | None
     nop_trial_id: UUID | None
     oracle_trial_id: UUID | None
-    #: The judge the grader ran with ("claude-code claude-sonnet-5-5 medium"); None for none.
+    #: The judge the grader ran with ("claude-code claude-sonnet-5-5 medium"), or None.
     judge: str | None = None
     #: The task's grader calls an AI judge, so a run with no judge cannot score it;
     #: None for a run pressed before this was recorded.
@@ -5376,7 +5376,7 @@ class HarborChecksPickRead(PluginPickWrite):
     clis: list[str]
     #: Set when the saved pick is a gateway route, so the picker reopens on it.
     gateway: Literal["litellm"] | None = None
-    #: Who may press: on Everyone each person's own pick runs, else the admins' one.
+    #: Who may press: on Everyone each person's own pick runs, otherwise an admin's.
     launch: PluginLaunch = PluginLaunch.EVERYONE
 
 

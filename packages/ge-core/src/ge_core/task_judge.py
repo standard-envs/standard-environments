@@ -76,7 +76,7 @@ def pick_judge_env(
 ) -> dict[str, str] | None:
     """The judge selectors a CLI pick names on its own credential: the CLI's judge when
     it runs the credential natively, the key provider's own-key route through the
-    gateway; None when the pick can be no judge."""
+    gateway; None when the pick cannot judge."""
     if through_gateway:
         row = MODEL_PROVIDERS.get(credential_provider or "")
         routed = row is not None and row in _judges(JudgeSelector.PROVIDER_ROUTE)

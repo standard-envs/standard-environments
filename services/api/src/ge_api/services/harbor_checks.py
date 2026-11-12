@@ -154,8 +154,8 @@ class PressPick:
 
 
 async def press_pick(session: AsyncSession, principal: Principal) -> PressPick:
-    """On Everyone the presser's own pick; otherwise the one an admin saved, run as
-    that admin as a plugin's saved pick is. The refusal is the plugins' own."""
+    """On Everyone the presser's own pick; otherwise the one an admin saved, run as its
+    credential's owner like a plugin's saved pick. Refusals use the plugins' words."""
     launch, row = await checks_launch(session)
     own = launch == PluginLaunch.EVERYONE
     pick = await own_checker_pick(session, principal.user_id) if own else pick_of(row)
@@ -197,8 +197,8 @@ async def save_checker_pick(
 async def save_checker_settings(
     session: AsyncSession, principal: Principal, launch: PluginLaunch, pick: PluginPick
 ) -> None:
-    """An admin's switch, as a plugin's is saved: on Everyone, or leaving it for Off or
-    with no pick, the pick is their own and the shared one stays."""
+    """Save an admin's switch as a plugin's is saved: on Everyone, or when leaving
+    Everyone for Off or with no pick, the pick is theirs and the shared one stays."""
     await _check_pick(session, principal, pick)
     row = await session.get(PluginSettings, PICK_PLUGIN, with_for_update=True)
     previous = PluginLaunch(row.launch) if row is not None else PluginLaunch.EVERYONE
@@ -603,7 +603,7 @@ class HarborChecksCard:
     judge_needed: bool | None = None
 
 
-#: The Oracle line's result when its grader needed a judge the pick could not be.
+#: The Oracle line's result when its grader needed an AI judge the pick cannot provide.
 UNJUDGED_ORACLE = "void: the grader needs an AI judge and this pick cannot judge"
 
 
@@ -626,7 +626,7 @@ async def _job_judge(
     session: AsyncSession, job: JobSubmission
 ) -> tuple[bool | None, str | None]:
     """Whether the press found the task judged (None for a run from before it recorded
-    that), and the judge its env rows name, labelled as Analyze labels judges."""
+    that), and the judge its env rows name, in Analyze's `judge_label` form."""
     checks = (job.harbor_job_config or {}).get(CHECKS_CONFIG_KEY)
     recorded = checks.get("judge_needed") if isinstance(checks, dict) else None
     needed = recorded if isinstance(recorded, bool) else None

@@ -236,8 +236,8 @@ function HarborChecksPickForm() {
   return <HarborChecksSettingsForm key={saved.data.launch} saved={saved.data} admin={capabilities.isAdmin} />;
 }
 
-/** An admin's switch for Harbor checks and the pick presses run on; a person off Everyone
- *  reads why they cannot press, as a plugin's form says it. */
+/** An admin's switch for Harbor checks and the pick presses run on; anyone else reads
+ *  why they cannot press when the switch is not Everyone. */
 function HarborChecksSettingsForm({ saved, admin }: { saved: HarborChecksPick; admin: boolean }) {
   const queryClient = useQueryClient();
   const { identity } = useIdentity();
