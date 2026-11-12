@@ -36,6 +36,10 @@ ARG DOCKER_CLI_VERSION=29.7.2
 ARG DOCKER_CLI_SHA256=803d433f226db4776e1768fd319fc6c6e4935a456acf84fcc0080818b854bc8f
 ARG GH_VERSION=2.103.3
 ARG GH_SHA256=4c806978ffce1cec70853302a56d70ac6da4f19bae7adca4e1a8ab00633dd91d
+# The gate's Terraform contract runs `mise exec -- terraform`; mise installs the repo's pinned
+# Terraform on first use (the principal's own mise release, its published SHA256).
+ARG MISE_VERSION=2026.3.9
+ARG MISE_SHA256=941d8f0ddb25755b471b8245e847efcaf3d985d78ec24f2858a4316691a0b2bf
 COPY --from=node /opt/node /usr/local
 # The verifier image's uv pin: the gate runs its suites through `uv run`.
 COPY --from=ghcr.io/astral-sh/uv:0.13.5@sha256:32a7bb39b496babbd997b0a39a4d66c126bdaf5661b302bf6f06abda8deca6ff /uv /usr/local/bin/uv
@@ -56,10 +60,15 @@ RUN set -eux; \
     echo "${GH_SHA256}  /opt/fetch/gh.tgz" | sha256sum -c -; \
     tar -xzf /opt/fetch/gh.tgz -C /opt/fetch; \
     install -m 0755 "/opt/fetch/gh_${GH_VERSION}_linux_amd64/bin/gh" /usr/local/bin/gh; \
+    curl -fsSL --retry 8 -o /opt/fetch/mise.tgz \
+      "https://github.com/jdx/mise/releases/download/v${MISE_VERSION}/mise-v${MISE_VERSION}-linux-x64.tar.gz"; \
+    echo "${MISE_SHA256}  /opt/fetch/mise.tgz" | sha256sum -c -; \
+    tar -xzf /opt/fetch/mise.tgz -C /opt/fetch; \
+    install -m 0755 /opt/fetch/mise/bin/mise /usr/local/bin/mise; \
     rm -rf /opt/fetch; \
     corepack enable; \
     corepack prepare pnpm@10.32.1 --activate; \
-    node --version; pnpm --version; gh --version; docker --version; uv --version; \
+    node --version; pnpm --version; gh --version; docker --version; uv --version; mise --version; \
     ls /usr/lib/postgresql
 COPY images/plugin-run/start-test-postgres.sh /usr/local/bin/start-test-postgres
 # Every Claude Code plugin a plugin role pins (`[[roles.claude_plugins]]`), at its commit.

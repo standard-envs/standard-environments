@@ -38,9 +38,13 @@ def _child_env() -> dict[str, str]:
 
 
 def _write(out: Path, outcome: Outcome) -> Outcome:
-    """Write `outcome` into the report folder `out` and return it."""
+    """Write `outcome` into the report folder `out` and return it; one naming no pull request keeps the one an
+    earlier publish opened, so a failed review-round republish still links it."""
     out.mkdir(parents=True, exist_ok=True)
-    (out / OUTCOME).write_text(outcome.model_dump_json(indent=1))
+    path = out / OUTCOME
+    if outcome.pr_url is None and path.exists():
+        outcome = outcome.model_copy(update={"pr_url": Outcome.model_validate_json(path.read_text()).pr_url})
+    path.write_text(outcome.model_dump_json(indent=1))
     return outcome
 
 

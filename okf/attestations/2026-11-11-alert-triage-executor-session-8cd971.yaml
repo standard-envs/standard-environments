@@ -236,3 +236,10 @@
   status: pass
   method: "Re-read the paragraphs changed in review round 6 against review_receipt._agent_reviewed_head, finish.review, fixer.reviewer_model/_reviewer, plugin_exec.subagent_env/_served, RoleSpec.serves and metering.plugin_run_attempt_key; did not re-read the rest of the note."
   details: "Round 6: subagent review receipts, serving roles, Batch plugin attempt keys."
+- note: "okf/architectures/alert-triage.md"
+  by: "claude/alert-triage-executor-session"
+  at: "2026-11-12T03:13:01Z"
+  kind: reread
+  status: pass
+  method: "Re-read the image and gate paragraphs against images/plugin-run/Dockerfile, both targets/*.toml and finish.publish's gate_setup loop; did not re-read the rest of the note."
+  details: "Round 8: mise in the plugin image, mise trust in gate setup, failed republish keeps the PR link."

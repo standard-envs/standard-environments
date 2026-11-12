@@ -7,7 +7,8 @@ runbook = "okf/runbooks/aikido-findings.md"
 # Every push runs this hook, as on the principal's machine; `gate_setup` runs first on the role's machine
 # (the plugin image: Postgres with the `ge` login, Node at `.nvmrc`, pnpm, uv, make).
 pre_push_hook = ".githooks/pre-push"
-gate_setup = ["start-test-postgres"]
+# `mise trust` lets the hook's Terraform contract run `mise exec` on the repo's pinned toolchain.
+gate_setup = ["start-test-postgres", "mise trust"]
 # Where one log record starts in this repo's Cloud Logging output; other lines continue it.
 log_record_start = '^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2},\d{3} [A-Z]+ '
 

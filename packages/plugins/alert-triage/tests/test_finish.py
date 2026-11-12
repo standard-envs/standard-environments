@@ -294,3 +294,17 @@ def test_a_recorded_subagent_review_passes_the_targets_receipt_check(repo, run_d
     (receipt,) = (repo / ".review").glob("*.json")
     base = git(repo, "merge-base", "HEAD", "origin/main")
     assert module.reviewed_head(receipt, base) == (git(repo, "rev-parse", "HEAD"), "")
+
+
+def test_a_failed_republish_keeps_the_pull_request_it_opened(repo, run_dir, target, gh, signed_in):
+    """A review-round republish that fails the gate still names the pull request opened
+    earlier, so the closing step can link it in the needs-you message (PR 1773 review)."""
+    (repo / "fix.txt").write_text("fixed\n")
+    assert publish_in(repo, run_dir, target).pr_url == URL
+    gh.open_url = URL
+    Path(target.pre_push_hook).write_text("#!/bin/sh\nexit 1\n")
+    (repo / "fix.txt").write_text("fixed again\n")
+
+    again = publish_in(repo, run_dir, target)
+
+    assert (again.state, again.pr_url) == ("needs_you", URL)
