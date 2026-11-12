@@ -122,6 +122,20 @@ until it applies or the migrate job's 60-minute timeout ends it; any other error
 An attempt that already committed part of a revision through an `autocommit_block` is not
 replayed (`LockLossAfterCommit`), since Alembic stamps a revision only at its end.
 
+A migration that changes many trials in one statement queues one `score_refresh_queue` row
+per job, and the flush that follows fires the stored page flag trigger once per queued row.
+The planner reads the queue's size from statistics taken while it was empty, so the shared
+re-key (`migrations/round_identity_rekey.py`) runs `ANALYZE score_refresh_queue` after its
+bulk update and before `SET CONSTRAINTS ALL IMMEDIATE`; any other migration that queues
+thousands of rows does the same. Without it, on 2026-11-12, revision `e7b2c9d4a1f6` sat in
+that flush until the job's 60-minute timeout while app sessions queued behind its row locks
+on the stored page tables. A migrate job GitHub ends at that timeout does not end its
+database session: Postgres finishes the statement it is in, so the session keeps its locks,
+its work can never commit, and the next migrate run waits behind it on the advisory lock.
+End it as [the main VM runbook](main-vm.md) says for a stall (`pg_terminate_backend` on the
+root holder, guarded on its `backend_start`), from a session of the migrator role, then
+cancel the queued run and dispatch `migrate-database.yml` once the cause is fixed.
+
 Neither script has a database to fall back to. `ApiSettings.database_url` defaults to
 empty and `required_database_url` refuses it (2026-09-20: the old one named a local `ge` that development left for Cloud
 SQL, and a process with no `.env` migrated that stale copy as recently as
