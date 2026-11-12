@@ -161,7 +161,7 @@ SELECT c.task, c.key FROM analyze_board_cells c
 """
 
 #: Deletes a configuration's cells by (task, key), each found through the primary key.
-#: Kept cells are left out in Python: SQL joining them took 4.5 s a group (2026-11-12).
+#: Kept cells are left out in Python: joined in SQL, one plan took 4.5 s (2026-11-12).
 _GONE_CELLS = """
 DELETE FROM analyze_board_cells c
  USING unnest(CAST(:gone_tasks AS text[]), CAST(:gone_keys AS text[])) AS f(task, key)
