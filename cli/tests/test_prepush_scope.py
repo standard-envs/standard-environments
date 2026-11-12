@@ -3,6 +3,7 @@
 import ast
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -1745,6 +1746,14 @@ def test_a_file_beside_the_plugins_selects_no_folder_that_does_not_exist() -> No
     assert "packages/plugins/tests" not in roots
 
 
+def test_a_plugin_with_no_suite_selects_no_folder_that_does_not_exist() -> None:
+    """A plugin folder may hold a card and no tests; pytest cannot run a folder that is
+    not there, and exits 4 on one."""
+    roots, _, _ = gate.touched_surfaces(["packages/plugins/no-suite-card/README.md"])
+
+    assert "packages/plugins/no-suite-card/tests" not in roots
+
+
 def test_another_plugin_manifest_does_not_select_the_run_analysis_tests() -> None:
     """The ge-core plugin tests load only run-analysis; task-qa's manifest skips."""
     roots, _, _ = gate.touched_surfaces(["packages/plugins/task-qa/plugin.toml"])
@@ -2070,6 +2079,28 @@ def test_motion_sources_are_owned_by_their_node_package() -> None:
     _, _, unknown = gate.touched_surfaces(paths)
     assert unknown == []
     assert gate.node_packages(paths) == ["motion/"]
+
+
+def test_a_web_file_motion_imports_also_runs_the_motion_package() -> None:
+    """Changing a web component Motion renders runs Motion's type check."""
+    changed = ["web/src/components/campaign-board/campaign-setup.tsx"]
+    assert gate.node_packages(changed) == ["motion/"]
+
+
+def test_every_web_file_motion_imports_is_a_registered_motion_input() -> None:
+    """The Motion inputs are exactly the web files its sources import through `@/`."""
+    root = Path(__file__).resolve().parents[2]
+    imported = {
+        name
+        for source in (root / "motion/src").rglob("*.ts*")
+        for name in re.findall(r'from "@/([^"]+)"', source.read_text())
+    }
+    files = {
+        str(path.relative_to(root))
+        for name in imported
+        for path in (root / "web/src").glob(f"{name}.ts*")
+    }
+    assert files == set(gate.NODE_PACKAGE_INPUTS["motion/"])
 
 
 def test_motion_installs_web_and_its_lockfile_then_type_checks(

@@ -1394,18 +1394,27 @@ def graph_project(skill_dir: Path, run: PluginRun) -> Path:
     return held[0].parent if held else skill_dir
 
 
-def write_gateway_files(home: Path, run: PluginRun, *, base_url: str | None) -> None:
-    """Write the files a gateway-routed run's CLI reads beside its env, into its HOME;
+def gateway_file_texts(run: PluginRun, *, base_url: str | None) -> dict[str, str]:
+    """The files a gateway-routed run's CLI reads beside its env, by path in its HOME;
     none for a run with no gateway address. They hold the address, never a key."""
     channel = gateway_channel(run)
     if base_url is None or channel is None:
-        return
+        return {}
+    endpoint = channel.endpoint(base_url)
+    return {
+        relative: text.replace("{base_url}", endpoint)
+        for relative, text in run.gateway_files.items()
+    }
+
+
+def write_gateway_files(home: Path, run: PluginRun, *, base_url: str | None) -> None:
+    """Write `gateway_file_texts` into the run's HOME, each file private to it."""
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
-    for relative, text in run.gateway_files.items():
+    for relative, text in gateway_file_texts(run, base_url=base_url).items():
         path = home / relative
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         with os.fdopen(os.open(path, flags, 0o600), "w", encoding="utf-8") as output:
-            output.write(text.replace("{base_url}", channel.endpoint(base_url)))
+            output.write(text)
 
 
 def credential_command(

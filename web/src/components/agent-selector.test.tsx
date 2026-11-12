@@ -265,6 +265,92 @@ describe("AgentSelector", () => {
     ]);
   });
 
+  /** A row whose only models are an own-key route's (no native credential, no platform
+   *  catalog): a plugin pick of a graph harness, or a trial row for a key-only account. */
+  it("lists an own-key route's models on a row with no catalog of its own", () => {
+    const upstream = model("deepseek/deepseek-chat");
+    const keyOnly: AgentRosterEntry = {
+      ...openRouterAgent("goose", []),
+      credentialProvider: "anthropic",
+      satisfyingCredentialId: undefined,
+      satisfyingCredentialSource: undefined,
+      credentialChoices: [],
+      modelCatalog: { state: "credential_derived", choices: [] },
+      gatewayModels: undefined,
+      modelRoutes: [
+        {
+          fundingRoute: "byo_api_key",
+          provider: "deepseek",
+          credentialId: OTHER_CREDENTIAL_ID,
+          gateway: "litellm",
+          catalog: { state: "gateway_proven", choices: [], freshness: "fresh", models: [upstream] },
+        },
+      ],
+    };
+    renderSelector(
+      [keyOnly],
+      [
+        {
+          harness: "goose",
+          providerModelId: upstream.providerModelId,
+          gateway: "litellm",
+          credentialId: OTHER_CREDENTIAL_ID,
+          credentialSource: "byo_api_key",
+        },
+      ],
+    );
+    expect(screen.getByRole("combobox", { name: "goose route" })).toHaveValue(
+      `byok:${OTHER_CREDENTIAL_ID}`,
+    );
+    expect(screen.getByRole("option", { name: /deepseek-chat/i, selected: true })).toBeVisible();
+  });
+
+  /** The same row with a native sign-in beside the own key (Codex, PR 1803): picking
+   *  the own-key route must list that key's models, not an empty native select. */
+  it("lists an own-key route's models on a row that also has a native credential", () => {
+    const upstream = model("deepseek/deepseek-chat");
+    const native = model("claude-native");
+    const mixed: AgentRosterEntry = {
+      ...openRouterAgent("goose", []),
+      credentialProvider: "anthropic",
+      satisfyingCredentialId: CREDENTIAL_ID,
+      satisfyingCredentialSource: "byo_oauth",
+      modelCatalog: {
+        state: "credential_derived",
+        choices: [native.providerModelId],
+        freshness: "fresh",
+        models: [native],
+      },
+      gatewayModels: undefined,
+      modelRoutes: [
+        {
+          fundingRoute: "byo_api_key",
+          provider: "deepseek",
+          credentialId: OTHER_CREDENTIAL_ID,
+          gateway: "litellm",
+          catalog: { state: "gateway_proven", choices: [], freshness: "fresh", models: [upstream] },
+        },
+      ],
+    };
+    renderSelector(
+      [mixed],
+      [
+        {
+          harness: "goose",
+          providerModelId: upstream.providerModelId,
+          gateway: "litellm",
+          credentialId: OTHER_CREDENTIAL_ID,
+          credentialSource: "byo_api_key",
+        },
+      ],
+    );
+    expect(screen.getByRole("combobox", { name: "goose route" })).toHaveValue(
+      `byok:${OTHER_CREDENTIAL_ID}`,
+    );
+    expect(screen.getByRole("option", { name: /deepseek-chat/i, selected: true })).toBeVisible();
+    expect(screen.queryByRole("option", { name: /claude-native/i })).toBeNull();
+  });
+
   it("offers an own-key route model's tiers when the gateway page does not list it", () => {
     // An own-key listing can hold a model the cut-short gateway page lacks.
     const providerModelId = "openrouter/deepseek/deepseek-v4.1-flash-1017";

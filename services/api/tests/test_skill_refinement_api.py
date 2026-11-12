@@ -65,6 +65,42 @@ async def refinement(client, session, qa, bundle_storage):
     return base, response.json(), body
 
 
+async def test_a_plugin_with_no_skill_has_nothing_to_refine(
+    client, session, qa
+) -> None:
+    """An external plugin ships no skill, so naming it is refused with a 422."""
+    row, context = qa
+    job = await _job(session, ADMIN)
+    job.task_id = UUID(context["task_ids"][0])
+    await session.commit()
+    attached = await client.put(
+        f"/task-qa/sessions/{row['session_id']}/context",
+        headers=as_user(ADMIN),
+        json={
+            "expected_revision": row["context_revision"],
+            "context": {**context, "job_ids": [str(job.job_id)]},
+        },
+    )
+    assert attached.status_code == 200, attached.text
+
+    response = await client.post(
+        f"/task-qa/sessions/{row['session_id']}/refinements",
+        headers=as_user(ADMIN),
+        json={
+            "request_id": str(uuid4()),
+            "objective": "Refine the review",
+            "plugin": "code-review",
+            "editable_paths": ["code-review/SKILL.md"],
+            "expected_context_revision": 2,
+        },
+    )
+
+    assert response.status_code == 422, response.text
+    assert response.json()["detail"] == (
+        "This plugin does not declare editable skill files"
+    )
+
+
 async def test_refinement_tool_reads_detail_and_cites_the_requested_excerpt(
     client, session, api_app, bundle_storage, refinement
 ):

@@ -413,9 +413,15 @@ async def test_only_admins_save_settings_and_only_on_their_own_credential(
     assert list(rows) == [
         "alert-triage",
         "benchmark-builder",
+        "code-review",
+        "open-code-review",
         "run-analysis",
         "task-qa",
         "trace-to-skill",
+    ]
+    assert [name for name, row in rows.items() if row["external"]] == [
+        "code-review",
+        "open-code-review",
     ]
     assert rows["benchmark-builder"]["conversational"] is True
     assert rows["task-qa"]["conversational"] is True
@@ -1654,6 +1660,9 @@ async def test_grok_build_runs_one_shot_plugins_on_a_grok_sign_in(
     assert {row["plugin"]: row["clis"] for row in listed.json()} == {
         "alert-triage": [*ONE_SHOT_CLIS, "langgraph"],
         "benchmark-builder": CONVERSATION_CLIS,
+        # An external card's one role narrows these to the CLIs its runner drives.
+        "code-review": ONE_SHOT_CLIS,
+        "open-code-review": ONE_SHOT_CLIS,
         "run-analysis": ONE_SHOT_CLIS,
         "task-qa": CONVERSATION_CLIS,
         "trace-to-skill": ONE_SHOT_CLIS,

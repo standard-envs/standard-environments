@@ -40,6 +40,9 @@ video shows the UI as it ships and a re-render picks up any UI change. The first
 
 - `remotion.config.ts` aliases `@` to `web/src`, replaces `next/navigation` and `next/link` with
   the stand-ins in `src/stubs/`, and resolves modules from motion's `node_modules`, then web's.
+- A change to a web file motion imports must keep `pnpm run typecheck` green here: the pre-push hook runs
+  it for those files (`okf/runbooks/pre-push-reviews.md`). `src/parts/setup-band.tsx` passes the fixture's
+  `dataset_id` and `custom_benchmark_id`, which the board's Benchmark button needs for its link.
 - `src/style.css` imports `web/src/app/globals.css`, adds web's components as Tailwind sources and
   turns off CSS transitions and animations, because each scene is drawn from the frame number alone.
 - Data is recorded from dev's API into `fixtures/*.raw.json` and parsed with the app's own

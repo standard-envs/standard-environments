@@ -1124,9 +1124,19 @@ NODE_PACKAGES: dict[str, tuple[tuple[str, ...], ...]] = {
 
 
 # Files outside a package's prefix that its checks read: the landing favicon is
-# generated from the app's brand mark.
+# generated from the app's brand mark, and Motion type-checks the web files it imports.
 NODE_PACKAGE_INPUTS: dict[str, tuple[str, ...]] = {
     "landing/": ("web/src/components/brand-mark.tsx",),
+    # Review finding shown invalid: only motion's direct `@/` imports are listed. Web's
+    # tsc already checks every file motion compiles; motion alone breaks when an export
+    # its sources call changes shape, and those exports live in these files. tsc reads
+    # no CSS, so the web styles motion's style.css pulls in select nothing.
+    "motion/": (
+        "web/src/components/campaign-board/campaign-setup.tsx",
+        "web/src/components/campaign-board/scoreboard.tsx",
+        "web/src/components/campaign-board/task-grid.tsx",
+        "web/src/data/campaigns-client.ts",
+    ),
 }
 
 
@@ -1232,8 +1242,10 @@ def _touched_surfaces(
                 python_roots.extend(_suites_naming(path))
             if path.startswith("packages/plugins/"):
                 # A plugin's prompts are Markdown; its suite checks the evals that
-                # bake them in.
-                python_roots.append(python_surface(path) or "cli/tests")
+                # bake them in. A plugin with no suite has nothing more to run.
+                suite = python_surface(path)
+                if suite is None or Path(suite).is_dir():
+                    python_roots.append(suite or "cli/tests")
             continue
         if path in {*PYTHON_RUNTIME_INPUTS, "conftest.py"}:
             python_roots.extend(_suites_naming(path))

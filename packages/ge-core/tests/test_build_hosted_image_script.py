@@ -403,8 +403,8 @@ def test_the_image_ships_the_in_app_plugins_where_settings_find_them(
 
 
 def test_the_image_ships_only_what_a_plugin_runs_from(tmp_path: Path) -> None:
-    """Codex (PR 827): a plugin's manifest and `src/` ship; its tests and evals, and a
-    folder with no manifest (code-review, ~140 MB of evals), stay out."""
+    """Codex (PR 827): a plugin's manifest and `src/` ship, and an external plugin's
+    manifest alone; tests and evals (code-review's are ~140 MB) stay out."""
     script = _load()
 
     script._stage_app(tmp_path)
@@ -424,15 +424,18 @@ def test_the_image_ships_only_what_a_plugin_runs_from(tmp_path: Path) -> None:
         if PurePosixPath(path).name == "plugin.toml"
         and len(PurePosixPath(path).parts) == 4
     )
-    assert "code-review" not in manifested and "run-analysis" in manifested
+    from ge_core.run_plugins import plugin
+
+    assert "run-analysis" in manifested
     assert sorted(path.name for path in plugins.iterdir()) == manifested
     for packaged in plugins.iterdir():
-        assert sorted(path.name for path in packaged.iterdir()) == [
-            "plugin.toml",
-            "src",
-        ]
-
-    from ge_core.run_plugins import plugin
+        # The app shows an external plugin's card and reads none of its `src/`.
+        external = plugin(packaged.name, plugins).manifest.external
+        assert sorted(path.name for path in packaged.iterdir()) == (
+            ["plugin.toml"] if external else ["plugin.toml", "src"]
+        )
+    assert plugin("code-review", plugins).manifest.external
+    assert plugin("open-code-review", plugins).manifest.external
 
     task_qa = plugin("task-qa", plugins)
     assert task_qa.manifest.conversational is True

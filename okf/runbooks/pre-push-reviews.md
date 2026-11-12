@@ -209,7 +209,9 @@ them. They are listed in "Moving this repo's pin" in `okf/runbooks/harbor-update
 A file under an `OWNED_TREES` row is owned by that row's test: the run-analysis eval
 tasks by the test that rebuilds and compares them, migrations by
 `services/api/tests/test_migrations.py`. Any other Python file a plugin's tests cannot
-import runs that plugin's own suite; the next tree is a row. These static links are
+import runs that plugin's own suite; the next tree is a row. A Markdown file in a plugin
+folder also runs that plugin's suite when the folder has a `tests/`; since 2026-11-12 one
+with none selects no suite, because pytest exits 4 on a path that is not there. These static links are
 candidates, not proof that the source executed. Empty initializers also require
 links: adding or removing one can change package resolution.
 
@@ -239,7 +241,10 @@ consumers in the same test root. Zero changes run its npm lockfile install with 
 and serial tests. The tests use a disposable migrated local `ge_test` database under
 the shared suite lock; the helper must come from the pushed checkout. Motion changes install
 web's packages (its imports resolve from web), then its own lockfile, then run its type check;
-a web change does not run motion's check.
+a web change runs motion's check only when it touches a web file motion imports
+(`NODE_PACKAGE_INPUTS["motion/"]` in `scripts/run_touched_tests.py`, held to motion's `@/` imports by
+`test_every_web_file_motion_imports_is_a_registered_motion_input`, 2026-11-12: PR 1804 added two required
+props to `CampaignSetupFields` and broke motion's type check with no check selected).
 An unknown renamed-away Python source can
 use its present destination's confirmed reader, but generic fallbacks, copies,
 true deletions, test/document destinations and unlinked replacements supply no

@@ -43,6 +43,7 @@ from ge_api.services.model_catalogs import (
     surface_catalogs,
     user_listed_catalog,
 )
+from ge_api.services.plugin_runs import own_key_gateway_pair, plugin_gateway_channel
 from ge_api.settings import CredentialModelCatalog
 from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.harbor.harness_registry import HarnessRegistryRow, HarnessRegistryView
@@ -437,6 +438,45 @@ def _compaction_facts(harness: str) -> dict[str, Any]:
     }
 
 
+def _own_key_route(
+    credential: UserCredential, catalog: ModelCatalog
+) -> AgentModelRouteRead:
+    """The gateway route one of the caller's API keys funds, with that key's models."""
+    return AgentModelRouteRead(
+        funding_route="byo_api_key",
+        provider=credential.provider,
+        credential_id=credential.credential_id,
+        credential_label=credential.label,
+        gateway="litellm",
+        catalog=_own_key_choices(
+            _live_catalog(
+                catalog,
+                list(catalog.models),
+                state=ModelCatalogState.GATEWAY_PROVEN,
+                # This account catalog repeats for every proven harness in the
+                # legacy list envelope. Choices preserve selection without
+                # multiplying full price/capability objects across every row.
+                include_models=False,
+            )
+        ),
+    )
+
+
+def _plugin_keys(
+    name: str, credentials: Sequence[UserCredential], native: CredentialProvider | None
+) -> list[UserCredential]:
+    """The caller's runnable API keys a plugin run of harness *name* admits through the
+    gateway; a key *name* takes natively is offered by its own credential path."""
+    return [
+        credential
+        for credential in credentials
+        if credential.kind is CredentialKind.API_KEY
+        and credential.provider is not native
+        and credential_health(credential) in RUNNABLE_HEALTH
+        and all(own_key_gateway_pair(name, credential.provider))
+    ]
+
+
 async def list_agent_roster(
     session: AsyncSession,
     *,
@@ -453,12 +493,17 @@ async def list_agent_roster(
     only: str | None = None,
     include_models: bool = True,
     harness_version: str | None = None,
+    plugin_picks: bool = False,
 ) -> list[AgentRosterRead]:
-    """`only` resolves one agent, its stored lists read at `harness_version`;
-    `include_models=False` resolves each verdict, fetching only the OpenRouter list."""
+    """`only` is one agent at `harness_version`; `include_models=False` is verdicts on
+    the OpenRouter list alone; `plugin_picks` adds what a plugin run admits."""
     harness_registry = harness_registry or HarnessRegistryView.unavailable(
         "retained harness registry not supplied"
     )
+    if plugin_picks:
+        # A plugin runs on the caller's own sign-in or API key: a platform-funded or
+        # self-hosted route has no credential, and a pick without one is never saved.
+        platform_funded_routes, self_hosted_catalog = False, None
     credentials = await list_credentials(session, user_id=user_id)
     catalog_by_credential_path = {
         (catalog.provider, catalog.kind): catalog for catalog in model_catalogs
@@ -672,56 +717,46 @@ async def list_agent_roster(
         )
         gateway_models: AgentModelCatalogRead | None = None
         model_routes: list[AgentModelRouteRead] = []
-        if (
+        gateway_routes = (
             definition.error is None
             and platform_gateway_available
             and gateway_model is not None
-        ):
-            # Live OpenRouter discovery and operator-funded DB registrations
-            # share the same proven LiteLLM transport; only the owner sees them.
-            if platform_funded_routes:
-                gateway_models = _platform_gateway_catalog(
-                    platform_openrouter_catalog, platform_gateway_models
-                ) or AgentModelCatalogRead(
-                    state=ModelCatalogState.GATEWAY_PROVEN,
-                    choices=[gateway_selection_id(gateway_model)],
+        )
+        # Live OpenRouter discovery and operator-funded DB registrations
+        # share the same proven LiteLLM transport; only the owner sees them.
+        if gateway_routes and platform_funded_routes:
+            assert gateway_model is not None
+            gateway_models = _platform_gateway_catalog(
+                platform_openrouter_catalog, platform_gateway_models
+            ) or AgentModelCatalogRead(
+                state=ModelCatalogState.GATEWAY_PROVEN,
+                choices=[gateway_selection_id(gateway_model)],
+            )
+            model_routes.append(
+                AgentModelRouteRead(
+                    funding_route="platform",
+                    gateway="litellm",
+                    catalog=gateway_models,
                 )
-                model_routes.append(
-                    AgentModelRouteRead(
-                        funding_route="platform",
-                        gateway="litellm",
-                        catalog=gateway_models,
-                    )
-                )
-            for cheaper_credential, cheaper in byok_catalogs:
-                if (
-                    cheaper.freshness is not CatalogFreshness.FRESH
-                    or not cheaper.models
-                ):
-                    continue
-                if cheaper_credential.provider is native_key_provider(definition):
-                    continue  # this harness takes that provider's key natively
-                model_routes.append(
-                    AgentModelRouteRead(
-                        funding_route="byo_api_key",
-                        provider=cheaper_credential.provider,
-                        credential_id=cheaper_credential.credential_id,
-                        credential_label=cheaper_credential.label,
-                        gateway="litellm",
-                        catalog=_own_key_choices(
-                            _live_catalog(
-                                cheaper,
-                                list(cheaper.models),
-                                state=ModelCatalogState.GATEWAY_PROVEN,
-                                # This account catalog repeats for every proven
-                                # harness in the legacy list envelope. Choices
-                                # preserve selection without multiplying full
-                                # price/capability objects across every row.
-                                include_models=False,
-                            )
-                        ),
-                    )
-                )
+            )
+        # A plugin runs a pinned CLI on any API key the gateway can call, whatever a
+        # trial of that harness takes; its launch needs the gateway too.
+        plugin_keys = (
+            _plugin_keys(definition.name, credentials, native_key_provider(definition))
+            if plugin_picks
+            and definition.error is None
+            and cheaperinference_byok_enabled
+            and platform_gateway_available
+            else []
+        )
+        for cheaper_credential, cheaper in byok_catalogs:
+            if cheaper.freshness is not CatalogFreshness.FRESH or not cheaper.models:
+                continue
+            if cheaper_credential.provider is native_key_provider(definition):
+                continue  # this harness takes that provider's key natively
+            # A plugin pick lists only the keys a save admits, never a trial's proof.
+            if cheaper_credential in plugin_keys if plugin_picks else gateway_routes:
+                model_routes.append(_own_key_route(cheaper_credential, cheaper))
         if definition.error is not None:
             reason = f"Pinned Harbor cannot load this agent ({definition.error})."
         elif gateway_proven:
@@ -862,6 +897,33 @@ async def list_agent_roster(
         ):
             state = AgentAvailability.AVAILABLE
             reason = None
+
+        # The verdict list loads no model list, so it goes by the keys; the picked row
+        # needs one key that lists its models, or there is nothing to pick.
+        key_routed = any(route.funding_route == "byo_api_key" for route in model_routes)
+        if plugin_keys and state is AgentAvailability.UNAVAILABLE:
+            if key_routed or not include_models:
+                state = AgentAvailability.AVAILABLE
+                reason = None
+            else:
+                reason = (
+                    "None of your API keys lists its models right now, so "
+                    f"{definition.name} has nothing to pick; check them in "
+                    "Settings › Credentials."
+                )
+        elif (
+            plugin_picks
+            and state is AgentAvailability.UNAVAILABLE
+            and definition.error is None
+            and not native_credential_path
+            and cheaperinference_byok_enabled
+            and platform_gateway_available
+            and plugin_gateway_channel(definition.name) is not None
+        ):
+            reason = (
+                f"{definition.name} runs plugins on an API key the gateway can call; "
+                "add one in Settings › Credentials."
+            )
 
         self_hosted_models: AgentModelCatalogRead | None = None
         if (

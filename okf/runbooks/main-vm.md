@@ -397,7 +397,9 @@ gateway-proven and the roster shows most harnesses unavailable. Editing that led
 The same `/app` holds `packages/plugins` (2026-10-11), the in-app plugins the API and
 worker find through `ge_core.run_plugins.plugins_root()`; `GE_PLUGINS_ROOT` in the
 process environment overrides it (Settings and `.env` do not). Each plugin ships only its
-`plugin.toml` and `src/`; without them Analyze reports no plugin. A plugin's skill, scripts
+`plugin.toml` and `src/`; without them Analyze reports no plugin. An external plugin
+(2026-11-12, `external = true`) ships its `plugin.toml` alone: the app shows its card and
+reads none of its `src/`, and it may have none. A plugin's skill, scripts
 or manifest is image content, so changing one releases the image.
 
 `/app` also holds `services/api/migrations` (2026-11-07), whose scripts name the schema

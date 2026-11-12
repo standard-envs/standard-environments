@@ -1,0 +1,20 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/campaign-standings-task-versions"
+  at: "2026-11-12T17:09:53Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Provisional numbers and Comparison bullets against read_campaign_comparison in services/api/src/ge_api/services/campaign_comparison.py on this branch (the Community join through pinned_version_of, rows ordered by slot version so the newest replaces older ones, the Library join unchanged) and against campaignStanding in web/src/lib/campaign-standing.ts; the rest of the note was not re-read."
+  details: "Community standings count a run group's score on the tile's version of a task or an earlier one, newest scored version first; production coverage figures of 2026-11-12 recorded."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/campaign-standings-task-versions"
+  at: "2026-11-12T17:12:32Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/docs_seed/campaigns.json changed (the Reading the board paragraph on ranking gained three sentences). Searched the note for campaign, ranked, standings and per-guide block lists: its three mentions of campaigns are the Start a campaign section's media, the split target bindings and concurrent imports, none of which this paragraph touches. Not re-read otherwise."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/campaign-standings-task-versions"
+  at: "2026-11-12T17:20:47Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Comparison bullet against read_campaign_comparison after the review fix (rows grouped by TrialOutcome.task_version, the loop keeping the newest graded version per setup and task, the slot-to-tile join through pinned_version_of unchanged) and against .notes/scratch/2026-11-12-campaign-standings-versions/ab-2.txt for the timings; the rest of the note was not re-read."
+  details: "Versions rank by the version a score was graded on; measured read cost and the one changed mean recorded."

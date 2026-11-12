@@ -577,15 +577,16 @@ export function useDelistedTargetConfirmation(
   return confirmedDelisted;
 }
 
-/** The picker's roster, its one resolved target and why that pick cannot run, as the
- *  run form reads them; the plugin settings page reads the same. */
+/** The picker's roster, its one resolved target and why that pick cannot run, as the run
+ *  form reads them; the plugin settings page passes `pluginPicks` for a plugin run's roster. */
 export function useTargetPick(
   devUserId: string,
   chosenTargets: readonly RunTargetSelection[] | null,
   credentialListings: ReadonlyMap<string, CredentialModelListing>,
   vaultCredentials: readonly Credential[] | undefined,
+  pluginPicks = false,
 ) {
-  const agents = usePickerRoster(devUserId, chosenTargets ?? NO_CHOSEN_TARGETS);
+  const agents = usePickerRoster(devUserId, chosenTargets ?? NO_CHOSEN_TARGETS, pluginPicks);
   // The picker's live listings ride the roster (424, Codex r6), so route
   // recognition, target validation and defaults all see the same catalog.
   const roster = useMemo(

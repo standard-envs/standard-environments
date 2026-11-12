@@ -37,7 +37,7 @@ from uuid import UUID
 from weakref import WeakValueDictionary
 
 import sqlalchemy as sa
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, HTTPException, Query, Response, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import iterate_in_threadpool
@@ -80,6 +80,8 @@ from ge_api.schemas import (
     GatewayCallsSetting,
     PluginConversationFile,
     PluginConversationRead,
+    PluginOrderRead,
+    PluginOrderRequest,
     PluginOwnPickWrite,
     PluginPickWrite,
     PluginRoleRead,
@@ -133,6 +135,8 @@ from ge_api.services.model_catalogs import credential_models_catalog
 from ge_api.services.plugin_runs import (
     PluginPick,
     PluginRunRefused,
+    external_order,
+    launch_levels,
     load,
     own_plugin_picks,
     picks_through_gateway,
@@ -1241,6 +1245,8 @@ def _plugin_read(
         ],
         plugin=found.name,
         conversational=found.manifest.conversational,
+        external=found.manifest.external,
+        launch_levels=list(launch_levels(found)),
         title=found.manifest.title,
         version=found.version,
         description=found.manifest.description,
@@ -1722,18 +1728,23 @@ def _plugin_pick(write: PluginPickWrite) -> PluginPick:
 
 
 @contextlib.contextmanager
-def _plugin_save_refusals(*forbidden: str) -> Iterator[None]:
-    """Answer a refused plugin save: 404 for no such plugin, 403 for a *forbidden*
-    refusal code, 422 for any other and for a credential that is not the caller's."""
+def _plugin_save_refusals(
+    *forbidden: str,
+    otherwise: int = status.HTTP_422_UNPROCESSABLE_CONTENT,
+    coded: bool = False,
+) -> Iterator[None]:
+    """Answer a refused plugin save or order: 404 for no such plugin, 403 for a
+    *forbidden* code, *otherwise* for the rest; *coded* names the code in the detail."""
     try:
         yield
     except PluginRunRefused as exc:
-        code = status.HTTP_422_UNPROCESSABLE_CONTENT
+        code = otherwise
         if exc.code == "unknown_plugin":
             code = status.HTTP_404_NOT_FOUND
         elif exc.code in forbidden:
             code = status.HTTP_403_FORBIDDEN
-        raise HTTPException(status_code=code, detail=str(exc)) from exc
+        detail = {"code": exc.code, "message": str(exc)} if coded else str(exc)
+        raise HTTPException(status_code=code, detail=detail) from exc
     except (CredentialNotFound, CredentialForbidden) as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -1790,3 +1801,69 @@ async def put_plugin_settings(
             roles={role: _plugin_pick(write) for role, write in body.roles.items()},
         )
     return (await _plugin_cards(session, principal, [(load(name), row)]))[0]
+
+
+#: Under uvicorn's INFO logger: the API's own root is at WARNING and would drop the line
+#: that says who took which card's credential to which pull request.
+_order_log = logging.getLogger("uvicorn.error.ge_api.plugin_order")
+
+
+@router.post(
+    "/plugins/{name}/order",
+    response_model=PluginOrderRead,
+    summary="Hand an external plugin's saved pick to its runner",
+)
+async def post_plugin_order(
+    principal: Admin,
+    session: DbSession,
+    services: CoreServices,
+    name: str,
+    response: Response,
+    body: PluginOrderRequest | None = None,
+) -> PluginOrderRead:
+    """Admins only, by session or SE key: the card's CLI, model and effort, and its
+    credential as that CLI reads it; refused unless the credential is the caller's."""
+    said = body or PluginOrderRequest()
+    # The answer can hold a login, so nothing between the app and the runner keeps it.
+    response.headers["Cache-Control"] = "no-store"
+    # Every other refusal is a state an admin changes in Settings, so it answers 409.
+    with _plugin_save_refusals(
+        "not_yours", otherwise=status.HTTP_409_CONFLICT, coded=True
+    ):
+        try:
+            order = await external_order(
+                session,
+                services.secrets,
+                principal,
+                name,
+                gateway_base_url=_gateway_base_url(services),
+            )
+        except PluginRunRefused as exc:
+            _order_log.info(
+                "plugin order refused (%s): %s for %s (%r #%r)",
+                exc.code,
+                name,
+                principal.user_id,
+                said.repository,
+                said.pull_request,
+            )
+            raise
+    _order_log.info(
+        "plugin order: %s on %s for %s (%r #%r)",
+        name,
+        order.harness,
+        principal.user_id,
+        said.repository,
+        said.pull_request,
+    )
+    return PluginOrderRead(
+        harness=order.harness,
+        model=order.model,
+        effort=order.effort,
+        credential="api_key"
+        if order.credential is CredentialKind.API_KEY
+        else "sign_in",
+        env=dict(order.env),
+        files=dict(order.files),
+        key_env=order.key_env,
+    )

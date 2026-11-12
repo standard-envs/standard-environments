@@ -1,0 +1,70 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/langgraph-roster-evidence"
+  at: "2026-11-12T16:13:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for fetchAgentVerdicts, fetchAgentModels, usePickerRoster, useAgentRoster, useTargetPick, plugin_picks, queryKeys.agents, agentModels, GET /agents and settings-plugins. Three hits, none about the picker's roster: self-hosted-model-relay.md names GET /agents in a proof table, task-qa.md names user_plugin_picks, dataset-taxonomy-publication.md names GET /agents/catalog. The notes were not re-read beyond those lines."
+  details: "Plugin picks read their own roster verdict (2026-11-12): GET /agents gains plugin_picks, the web roster client, usePickerRoster and useTargetPick pass it for Settings \u203a Plugins, a guide paragraph says which harnesses are offered, and run-submission.md gains one sentence on it. Nothing these notes describe changed."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/langgraph-roster-evidence"
+  at: "2026-11-12T16:13:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for fetchAgentVerdicts, fetchAgentModels, usePickerRoster, useAgentRoster, useTargetPick, plugin_picks, queryKeys.agents, agentModels, GET /agents and settings-plugins. Three hits, none about the picker's roster: self-hosted-model-relay.md names GET /agents in a proof table, task-qa.md names user_plugin_picks, dataset-taxonomy-publication.md names GET /agents/catalog. The notes were not re-read beyond those lines."
+  details: "Plugin picks read their own roster verdict (2026-11-12): GET /agents gains plugin_picks, the web roster client, usePickerRoster and useTargetPick pass it for Settings \u203a Plugins, a guide paragraph says which harnesses are offered, and run-submission.md gains one sentence on it. Nothing these notes describe changed."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/langgraph-roster-evidence"
+  at: "2026-11-12T16:13:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for fetchAgentVerdicts, fetchAgentModels, usePickerRoster, useAgentRoster, useTargetPick, plugin_picks, queryKeys.agents, agentModels, GET /agents and settings-plugins. Three hits, none about the picker's roster: self-hosted-model-relay.md names GET /agents in a proof table, task-qa.md names user_plugin_picks, dataset-taxonomy-publication.md names GET /agents/catalog. The notes were not re-read beyond those lines."
+  details: "Plugin picks read their own roster verdict (2026-11-12): GET /agents gains plugin_picks, the web roster client, usePickerRoster and useTargetPick pass it for Settings \u203a Plugins, a guide paragraph says which harnesses are offered, and run-submission.md gains one sentence on it. Nothing these notes describe changed."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/langgraph-roster-evidence"
+  at: "2026-11-12T16:13:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for fetchAgentVerdicts, fetchAgentModels, usePickerRoster, useAgentRoster, useTargetPick, plugin_picks, queryKeys.agents, agentModels, GET /agents and settings-plugins. Three hits, none about the picker's roster: self-hosted-model-relay.md names GET /agents in a proof table, task-qa.md names user_plugin_picks, dataset-taxonomy-publication.md names GET /agents/catalog. The notes were not re-read beyond those lines."
+  details: "Plugin picks read their own roster verdict (2026-11-12): GET /agents gains plugin_picks, the web roster client, usePickerRoster and useTargetPick pass it for Settings \u203a Plugins, a guide paragraph says which harnesses are offered, and run-submission.md gains one sentence on it. Nothing these notes describe changed."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/langgraph-roster-evidence"
+  at: "2026-11-12T16:13:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for fetchAgentVerdicts, fetchAgentModels, usePickerRoster, useAgentRoster, useTargetPick, plugin_picks, queryKeys.agents, agentModels, GET /agents and settings-plugins. Three hits, none about the picker's roster: self-hosted-model-relay.md names GET /agents in a proof table, task-qa.md names user_plugin_picks, dataset-taxonomy-publication.md names GET /agents/catalog. The notes were not re-read beyond those lines."
+  details: "Plugin picks read their own roster verdict (2026-11-12): GET /agents gains plugin_picks, the web roster client, usePickerRoster and useTargetPick pass it for Settings \u203a Plugins, a guide paragraph says which harnesses are offered, and run-submission.md gains one sentence on it. Nothing these notes describe changed."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/langgraph-roster-evidence"
+  at: "2026-11-12T16:13:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for fetchAgentVerdicts, fetchAgentModels, usePickerRoster, useAgentRoster, useTargetPick, plugin_picks, queryKeys.agents, agentModels, GET /agents and settings-plugins. Three hits, none about the picker's roster: self-hosted-model-relay.md names GET /agents in a proof table, task-qa.md names user_plugin_picks, dataset-taxonomy-publication.md names GET /agents/catalog. The notes were not re-read beyond those lines."
+  details: "Plugin picks read their own roster verdict (2026-11-12): GET /agents gains plugin_picks, the web roster client, usePickerRoster and useTargetPick pass it for Settings \u203a Plugins, a guide paragraph says which harnesses are offered, and run-submission.md gains one sentence on it. Nothing these notes describe changed."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/langgraph-roster-evidence"
+  at: "2026-11-12T16:13:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for fetchAgentVerdicts, fetchAgentModels, usePickerRoster, useAgentRoster, useTargetPick, plugin_picks, queryKeys.agents, agentModels, GET /agents and settings-plugins. Three hits, none about the picker's roster: self-hosted-model-relay.md names GET /agents in a proof table, task-qa.md names user_plugin_picks, dataset-taxonomy-publication.md names GET /agents/catalog. The notes were not re-read beyond those lines."
+  details: "Plugin picks read their own roster verdict (2026-11-12): GET /agents gains plugin_picks, the web roster client, usePickerRoster and useTargetPick pass it for Settings \u203a Plugins, a guide paragraph says which harnesses are offered, and run-submission.md gains one sentence on it. Nothing these notes describe changed."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/langgraph-roster-evidence"
+  at: "2026-11-12T16:13:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for fetchAgentVerdicts, fetchAgentModels, usePickerRoster, useAgentRoster, useTargetPick, plugin_picks, queryKeys.agents, agentModels, GET /agents and settings-plugins. Three hits, none about the picker's roster: self-hosted-model-relay.md names GET /agents in a proof table, task-qa.md names user_plugin_picks, dataset-taxonomy-publication.md names GET /agents/catalog. The notes were not re-read beyond those lines."
+  details: "Plugin picks read their own roster verdict (2026-11-12): GET /agents gains plugin_picks, the web roster client, usePickerRoster and useTargetPick pass it for Settings \u203a Plugins, a guide paragraph says which harnesses are offered, and run-submission.md gains one sentence on it. Nothing these notes describe changed."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/langgraph-roster-evidence"
+  at: "2026-11-12T16:13:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for fetchAgentVerdicts, fetchAgentModels, usePickerRoster, useAgentRoster, useTargetPick, plugin_picks, queryKeys.agents, agentModels, GET /agents and settings-plugins. Three hits, none about the picker's roster: self-hosted-model-relay.md names GET /agents in a proof table, task-qa.md names user_plugin_picks, dataset-taxonomy-publication.md names GET /agents/catalog. The notes were not re-read beyond those lines."
+  details: "Plugin picks read their own roster verdict (2026-11-12): GET /agents gains plugin_picks, the web roster client, usePickerRoster and useTargetPick pass it for Settings \u203a Plugins, a guide paragraph says which harnesses are offered, and run-submission.md gains one sentence on it. Nothing these notes describe changed."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/langgraph-roster-evidence"
+  at: "2026-11-12T16:13:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for fetchAgentVerdicts, fetchAgentModels, usePickerRoster, useAgentRoster, useTargetPick, plugin_picks, queryKeys.agents, agentModels, GET /agents and settings-plugins. Three hits, none about the picker's roster: self-hosted-model-relay.md names GET /agents in a proof table, task-qa.md names user_plugin_picks, dataset-taxonomy-publication.md names GET /agents/catalog. The notes were not re-read beyond those lines."
+  details: "Plugin picks read their own roster verdict (2026-11-12): GET /agents gains plugin_picks, the web roster client, usePickerRoster and useTargetPick pass it for Settings \u203a Plugins, a guide paragraph says which harnesses are offered, and run-submission.md gains one sentence on it. Nothing these notes describe changed."

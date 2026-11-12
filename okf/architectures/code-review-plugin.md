@@ -69,6 +69,10 @@ Nine skills in `src/plugin/skills/` make up the team:
 - **Signing in.** `CODE_REVIEW_AUTH` (a repository variable) picks how Codex signs in: the ChatGPT subscription (the `CODEX_AUTH_JSON_B64` secret) or an API key (`OPENAI_API_KEY`).
 - **Model and effort.** This repository reviews with `gpt-6-luna` at `xhigh`, chosen by the principal on 2026-10-19 from the code-review benchmark runs on this repository's own PRs. `code-review.yml` passes them to the action, and the repository variables `CODE_REVIEW_MODEL` and `CODE_REVIEW_EFFORT` override them without a code change. The action's own defaults (`gpt-6-luna`, `high`) stay as they are for other repositories.
 
+## The Settings card (2026-11-12)
+
+`packages/plugins/code-review/plugin.toml` and `packages/plugins/open-code-review/plugin.toml` make each reviewer a card in Settings → Plugins. Both are external plugins (`external = true`): the app saves the card's harness, model, effort and credential and hands them to a runner through `POST /settings/plugins/{name}/order`, and never runs a review itself ([External plugins](run-analysis-plugin.md)). The cards are for admins and devs only, offer Codex, Claude Code and Antigravity, and can be set to Off. The workflows below do not read the cards yet; they still take `CODE_REVIEW_AUTH`, the model and effort variables and the `CODEX_AUTH_JSON_B64` secret, and move to the order in the change that follows.
+
 ## A second reviewer: Open Code Review
 
 `.github/workflows/open-code-review.yml` runs Alibaba's Open Code Review (OCR) beside this team so the two can be compared. It is separate from this plugin and shares none of its code. [The Open Code Review evals](open-code-review-eval.md) describe how OCR is graded on this team's cases: `evals/cases.toml` in the private repository `davidbzyk/open-code-review-private` names team tasks from this plugin at a pinned commit of this repository, and each one's snapshot, known issues and grader are copied into an Open Code Review task as they are. The evals share no code with this workflow.
