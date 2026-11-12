@@ -366,7 +366,7 @@ export function Workbench({
         {/* Run configuration lives in the Set-up-a-run panel (principal,
             2026-08-26) -- the header shows a compact summary of the picks. */}
         {chosenTargets?.[0] ? (
-          <div className="flex items-center gap-1.5">
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
             <EntityChip kind="harness" value={chosenTargets[0].harness} />
             {chosenTargets[0].providerModelId ? (
               <EntityChip kind="model" value={chosenTargets[0].providerModelId} />
