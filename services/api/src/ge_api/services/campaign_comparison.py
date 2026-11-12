@@ -7,12 +7,14 @@ from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from ge_api.db.tables import (
     Campaign,
     CampaignTask,
     CustomBenchmark,
     RunGroup,
+    Task,
     TrialOutcome,
 )
 from ge_api.schemas import CampaignComparisonRead, CampaignComparisonRow
@@ -26,6 +28,7 @@ from ge_api.services.effective_effort import (
     observed_efforts,
 )
 from ge_api.services.run_group_membership import group_job_membership
+from ge_api.services.run_visibility import pinned_version_of
 from ge_api.services.visibility import campaign_readable
 from ge_core.ports.identity import Principal
 
@@ -69,18 +72,30 @@ async def read_campaign_comparison(
         ~TrialOutcome.root_agent_job_id.in_(sa.select(own_jobs.c.job_id)),
         ~TrialOutcome.trial_id.in_(carried),
     )
-    rows = await session.execute(
-        sa.select(
-            eligible.c.config_digest,
-            eligible.c.config,
-            members.c.ordinal,
-            sa.func.avg(eligible.c.reward).label("mean"),
-            sa.func.count().filter(outside).label("outside"),
+    means = sa.select(
+        eligible.c.config_digest,
+        eligible.c.config,
+        members.c.ordinal,
+        sa.func.avg(eligible.c.reward).label("mean"),
+        sa.func.count().filter(outside).label("outside"),
+    ).join(TrialOutcome, TrialOutcome.trial_id == eligible.c.trial_id)
+    by_task = (eligible.c.config_digest, eligible.c.config, members.c.ordinal)
+    if campaign.dataset_id is not None:
+        # The dataset's scope already keys a run of any version to the task it pins.
+        means = means.join(members, members.c.task_id == eligible.c.task_id)
+        means = means.group_by(*by_task)
+    else:
+        # A slot holds the task version its group ran, counted on a tile at that version
+        # or newer. Rows come oldest version first, so the loop ends on the newest.
+        slot, tile = aliased(Task, name="slot_task"), aliased(Task, name="tile_task")
+        means = (
+            means.join(slot, slot.task_id == eligible.c.task_id)
+            .join(tile, pinned_version_of(ran=slot, pinned=tile))
+            .join(members, members.c.task_id == tile.task_id)
+            .group_by(*by_task, slot.version)
+            .order_by(slot.version)
         )
-        .join(TrialOutcome, TrialOutcome.trial_id == eligible.c.trial_id)
-        .join(members, members.c.task_id == eligible.c.task_id)
-        .group_by(eligible.c.config_digest, eligible.c.config, members.c.ordinal)
-    )
+    rows = await session.execute(means)
     others: dict[str, CampaignComparisonRow] = {}
     outside_trials = 0
     fetched = rows.all()
