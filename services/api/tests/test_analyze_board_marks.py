@@ -128,7 +128,7 @@ async def test_clearing_a_mark_only_clears_the_mark_it_saw(session, users):
 
 
 async def test_a_score_mark_gathers_changes_and_yields_to_a_data_mark(session, users):
-    """Two scored jobs' changes add up; a data mark replaces them and is not weakened."""
+    """Two scored jobs' changes add up; a data mark replaces them and stays data."""
     _, stored = await _board(session)
     board = stored.board_id
     first, second = [("org", "a", ["d1"])], [("org", "b", ["d3", "d2"])]
