@@ -56,10 +56,14 @@ def test_a_launch_that_leaves_continuation_to_the_task_matches_either_record(
     if continues is not None:
         run["continue_until_budget"] = continues
 
-    assert same_options("codex", run, "", options) is plain
-    assert same_options("codex", run, "", ran_on) is continued
+    assert same_options("codex", run, "", options, task_decides=True) is plain
+    assert same_options("codex", run, "", ran_on, task_decides=True) is continued
     other = {"agent_options": {"reasoning_effort": "low"}}
-    assert not same_options("codex", other, "", options)
+    assert not same_options("codex", other, "", options, task_decides=True)
+    # A start that converts one digest names its continuation; none reads as off.
+    exact = same_options("codex", run, "", ran_on, task_decides=False)
+    assert exact is (continues is True)
+    assert same_options("codex", run, "", options, task_decides=False) is plain
 
 
 def test_retained_reasoning_uses_the_reviewed_cross_provider_vocabulary() -> None:

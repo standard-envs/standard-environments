@@ -300,7 +300,11 @@ class RoundGap:
         """Whether a launch of `run` fills the round as a completion would: an exact
         row's options, overlay and continuation too, a pooled row's admitted version."""
         return _launches_round_model(
-            run, self.progress.configuration, self.admitted, self.admitted_models
+            run,
+            self.progress.configuration,
+            self.admitted,
+            self.admitted_models,
+            holds=False,
         )
 
 
@@ -1736,6 +1740,7 @@ async def _tasks_in_flight(
             admitted_models or {},
             overlay or "",
             routed,
+            holds=True,
         )
     }
 
@@ -1793,9 +1798,11 @@ def _launches_round_model(
     admitted_models: HarnessModels | None = None,
     overlay: str = "",
     routed: str | None = None,
+    *,
+    holds: bool,
 ) -> bool:
-    """Whether a stored completion fills the row: an exact row's CLI, version, options
-    and overlay, or a pooled row's (`admitted`) model, effort and admitted version."""
+    """Whether a launch fills the row: an exact row's CLI, version, options and overlay,
+    or a pooled row's (`admitted`) model, effort and version; `holds` asks a running one."""
     if run is None:
         return True
     provider, name = configuration.model_provider, configuration.model_name
@@ -1846,9 +1853,16 @@ def _launches_round_model(
         return (
             harness == configuration.harness
             and pinned in (None, configuration.harness_version)
-            # A launch naming no continuation leaves it to each task, so it may fill
-            # the digest that continued or the one that did not, and holds both.
-            and same_options(harness, run, overlay, configuration.agent_options)
+            # A running launch naming no continuation leaves it to each task, so it
+            # holds the digest that continued and the one that did not; a start that
+            # converts this digest names its continuation (Codex security, PR 1780).
+            and same_options(
+                harness,
+                run,
+                overlay,
+                configuration.agent_options,
+                task_decides=holds,
+            )
         )
 
     return any(fills(harness, model) for harness, model in pairs)

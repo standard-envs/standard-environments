@@ -217,6 +217,42 @@ async def test_a_convert_with_other_agent_options_is_refused(
     assert await session.scalar(sa.select(sa.func.count()).select_from(Campaign)) == 0
 
 
+async def test_a_convert_naming_no_continuation_on_a_continued_round_is_refused(
+    client, session, users, fake_catalogs
+) -> None:
+    """An exact round's one digest ran with continuation; a start that leaves it to each
+    task would carry those scores into a campaign that fills another digest."""
+    dataset_id, children, _ = await _round_source(client, session, fake_catalogs)
+    await _own_api_key(client, session, OTHER)
+    trial = await session.scalar(
+        sa.select(Trial).where(Trial.job_id == children[0].job_id)
+    )
+    trial.evaluation_config = {
+        **trial.evaluation_config,
+        "agent_options": {
+            **trial.evaluation_config["agent_options"],
+            "continue_until_budget": True,
+        },
+    }
+    await session.commit()
+    run = await _plan_run(client, _completion_url(dataset_id))
+    assert run.pop("continue_until_budget") is True
+
+    refused = await client.post(
+        "/campaigns",
+        json=_range(
+            run, 0, 1, "convert", dataset_id=str(dataset_id), round=LIBRARY_ROUND
+        ),
+        headers=as_user(OTHER),
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert (
+        "its campaign runs the same options, continuation" in refused.json()["detail"]
+    )
+    assert await session.scalar(sa.select(sa.func.count()).select_from(Campaign)) == 0
+
+
 async def test_a_convert_waits_for_the_converters_running_completion(
     client, session, users, fake_catalogs
 ) -> None:

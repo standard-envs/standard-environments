@@ -1387,18 +1387,24 @@ def launch_options(run: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def same_options(
-    harness: str, run: Mapping[str, Any], overlay: str, recorded: Mapping[str, Any]
+    harness: str,
+    run: Mapping[str, Any],
+    overlay: str,
+    recorded: Mapping[str, Any],
+    *,
+    task_decides: bool,
 ) -> bool:
     """Whether launch body `run`'s options, continuation and `overlay` are the setup
-    `recorded` names; a run naming no continuation leaves it to each task, unchecked."""
+    `recorded` names; `task_decides` lets a run naming no continuation match either."""
     # Review 1444: compaction is not compared; production (2026-11-03) has no model
     # and CLI version scored both with and without `compact_at`, and a false match
     # only waits for the running completion to end, never pays twice.
     names = {option.name for option in user_facing_launch_options(harness)}
-    continues = run.get("continue_until_budget")
+    named = run.get("continue_until_budget")
+    continued = recorded.get(TASK_CONTINUATION_KEY) is True
     return (
         overlay == (recorded.get(SKILL_OVERLAY_OPTION) or "")
-        and continues in (None, recorded.get(TASK_CONTINUATION_KEY) is True)
+        and ((task_decides and named is None) or (named is True) == continued)
         and {key: value for key, value in launch_options(run).items() if key in names}
         == {key: value for key, value in recorded.items() if key in names}
     )

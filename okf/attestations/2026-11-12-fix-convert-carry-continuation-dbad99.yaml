@@ -82,3 +82,10 @@
   status: pass
   method: "Re-read the listing-hold sentences of the Convert to Campaign paragraph against CredentialListingHold in web/src/components/round-completion.tsx (its refetch on mount and its credentialChoices lookup), usePickerRoster in web/src/data/hooks.ts (refetchOnMount false) and _offered_credentials in services/api/src/ge_api/services/agents.py; walked the confirm twice on worktree servers. The rest of the note was not re-read."
   details: "Each confirm re-reads the roster row; a credential the row does not carry (past its eight) is not held."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/fix-convert-carry-continuation"
+  at: "2026-11-12T06:26:01Z"
+  kind: reread
+  status: pass
+  method: "Re-read the continuation sentences of Converting a round against same_options (task_decides) in evaluation_config.py, RoundGap.launches, _launches_round_model (holds) and _tasks_in_flight in round_completion.py, and _carry and start_campaign in campaigns.py; the rest of the note was not re-read."
+  details: "An exact round's convert check and carry are strict on continuation again; only a pooled start and a running hold let the task decide."
