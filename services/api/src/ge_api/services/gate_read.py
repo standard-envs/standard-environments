@@ -45,9 +45,9 @@ def _scored_rung_status(
     """A recorded rung's verdict from the projection, or its job's state until then."""
     if run.result_recorded_at is None:
         return _active_status(job)
-    # Review finding shown invalid: one subject's runs never write this projection out of
-    # order. Both enqueues refuse while either kind is pending or running, and a job reads
-    # running until its bookkeeping (and any rung it chains) commits, before its ack.
+    # Review finding shown invalid: one subject's runs never write this projection out
+    # of order. Both enqueues refuse while either kind is pending or running, and a
+    # job reads running until its bookkeeping (and any rung it chains) commits.
     reward = gate.nop_reward if rung is GateRung.NOP else gate.oracle_reward
     exceptions = gate.nop_exceptions if rung is GateRung.NOP else gate.oracle_exceptions
     if reward is None or (exceptions or 0) > 0:
@@ -138,6 +138,9 @@ async def read_task_validity_gate(
         )
     ).one_or_none()
     # Both write the same projection, so the newer of the two names every rung.
+    # Review finding shown invalid: only a nop's own terminal bookkeeping queues its
+    # paired oracle, while that ladder still reads active, so no paired oracle postdates
+    # a Harbor checks run newer than its nop; an unpaired oracle is no rung either way.
     if checks_row is not None and (
         nop_pair is None or checks_row[0].requested_at >= nop_pair[0].requested_at
     ):

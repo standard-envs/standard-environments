@@ -88,6 +88,7 @@ function serve(reads: readonly unknown[], pressed?: unknown) {
   return fetch;
 }
 
+/** Render a task's Harbor checks with an isolated query cache and fake live events. */
 function renderChecks() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
   installFakeEventSource();
