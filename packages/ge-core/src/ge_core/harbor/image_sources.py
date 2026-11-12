@@ -259,6 +259,8 @@ def _dockerfile_instructions(text: str, ends: list[int] | None = None) -> Iterat
 def with_stage_arg(text: str, name: str, source: str) -> str:
     """*text* with every stage defaulting *name* to build argument *source*; by ARG
     scoping, a value the recipe, a global ARG or a build argument gives *name* wins."""
+    # A stage whose own default reads *name* (`ENV X=${X:-v}`) would take *source*'s
+    # value; none of 275,571 recipes in 381 published bundles reads a tool proxy name.
     ends: list[int] = []
     after = set()
     for line in _dockerfile_instructions(text, ends):

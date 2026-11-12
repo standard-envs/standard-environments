@@ -414,6 +414,8 @@ class TaskImageBuilder:
         args: list[str] = []
         for name, value in variables.items():
             text = with_stage_arg(text, name, TOOL_PROXY_ARG + name)
+            # TOOL_PROXY_ARG is reserved: a task's own build arg by that name is
+            # replaced, and the prefix is new with this builder, so no task names it.
             args += ["--build-arg", f"{TOOL_PROXY_ARG}{name}={value}"]
         path = self.root / f"{recipe.key.replace('/', '-')}.Dockerfile"
         path.write_text(text, encoding="utf-8")
