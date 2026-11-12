@@ -2,7 +2,6 @@
 and recalculated for a trial scored in a run still going only where it touched."""
 
 from datetime import timedelta
-
 from pathlib import Path
 
 import pytest

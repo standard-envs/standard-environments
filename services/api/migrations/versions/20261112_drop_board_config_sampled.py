@@ -9,7 +9,7 @@ rebuilds fail and keep their marks; the downgrade's empty columns are the "no co
 stored" case that release already rebuilds whole.
 
 Revision ID: 5d1a7c3e9b42
-Revises: c4e8a1f2b7d3
+Revises: e7b2c9d4a1f6
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ from alembic import op
 from sqlalchemy.dialects.postgresql import ARRAY
 
 revision: str = "5d1a7c3e9b42"
-down_revision: str | None = "c4e8a1f2b7d3"
+down_revision: str | None = "e7b2c9d4a1f6"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
