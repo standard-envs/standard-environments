@@ -17,6 +17,24 @@ SCRIPT = ROOT / "infra" / "beast" / "release.sh"
 MAIN = ROOT / "services" / "orchestrator" / "src" / "ge_orchestrator" / "main.py"
 OLD = "a" * 40
 NEW = "b" * 40
+#: Whether the unit's bash can run the script, which sets `inherit_errexit` (bash 4.4+):
+#: beast's does, the 3.2 macOS ships refuses the option before the script's first step.
+CAPABLE = not subprocess.run(
+    ["bash", "-c", "shopt -s inherit_errexit"],
+    capture_output=True,
+    check=False,
+    env={"PATH": "/usr/bin:/bin"},
+).returncode
+
+
+def _bash() -> str:
+    """The shell that runs the script; a host whose bash cannot has nothing to judge."""
+    if not CAPABLE:
+        pytest.skip(
+            "release.sh needs bash 4.4+ (inherit_errexit); this host's is older"
+        )
+    return "bash"
+
 
 #: Every workflow the dataset worker registers, decided once: a restart either must
 #: wait for it (the script's `protected` list) or may interrupt it.
@@ -125,7 +143,7 @@ class Box:
     def run(self, *args: str, **env: str) -> subprocess.CompletedProcess[str]:
         """Run release.sh with a clean environment and the box's paths."""
         return subprocess.run(
-            ["bash", str(SCRIPT), *args],
+            [_bash(), str(SCRIPT), *args],
             capture_output=True,
             text=True,
             check=False,
@@ -280,7 +298,7 @@ def _env(box: Box) -> dict[str, str]:
 def _apply(box: Box) -> subprocess.CompletedProcess[str]:
     """Run the unit's copy of the script as `--apply`, as systemd would."""
     return subprocess.run(
-        ["bash", str(box.state / "release-apply.sh"), "--apply"],
+        [_bash(), str(box.state / "release-apply.sh"), "--apply"],
         capture_output=True,
         text=True,
         check=False,
