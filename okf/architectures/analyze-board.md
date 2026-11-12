@@ -903,9 +903,15 @@ A `data` or `definition` mark set during a build still moves the digest and asks
 whole build. `clear_mark` deletes first, and only a mark with no gathered changes (or a
 `score` mark), then turns what is left into the `score` mark: a score that commits between
 the two statements fails the delete's test and the update takes it. A model setup's pass
-stores only dirty setups and its build clears `dirty`, so `rebuild_model_group_settings`
-sets `dirty` again when the clear leaves a mark, and the pass after takes it
-(`leaderboard_model_refresh.py`). It is excluded from the split and assembled document, from
+stores only dirty setups (`rebuild_model_group_settings` in `leaderboard_model_refresh.py`).
+Its builds take turns on the setup's advisory lock (`lock_setup`, `analyze-setup:<id>`), which
+a save of the setup takes too, and never hold the setup's row: every scoring commit marks
+that row, and while a build held it `FOR UPDATE` those commits waited for the build to end
+(production, 2026-11-12, 5:15 to 6:15 PM ET: 363 marks at a mean of 1,154 ms, 419 s of lock
+wait). The build stores the page and board without writing the row; after it commits,
+`_stamp_built` sets `computed_at` in its own one-statement transaction and clears `dirty`
+only when no mark is left on the setup's boards and the row's `updated_at` is the one the
+build read, so a score or a save landing meanwhile is taken by the pass after. It is excluded from the split and assembled document, from
 the store's delete of vanished parts and from `read_documents`, and a delete trigger removes
 it with its board. Zero already publishes the table, so the open page sees the mark appear
 and clear.

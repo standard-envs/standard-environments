@@ -1,15 +1,23 @@
 """A model setup's stored row is a board like Standard's: a row per model group, served
 by Zero only to its readers, and built once for setups saved before rows were stored."""
 
+import asyncio
 from datetime import timedelta
 from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_analyze_board import THREE, _launch, _scored
 from test_analyze_board_public import _dataset, _round
 from test_analyze_light_build import _same
-from test_custom_benchmark_rounds_api import FINISHED, OWNER, STRANGER, _trial
+from test_custom_benchmark_rounds_api import (
+    FINISHED,
+    OWNER,
+    STRANGER,
+    _benchmark,
+    _trial,
+)
 from test_dataset_reads_api import _digest, _run, _score
 from test_leaderboard_model_lifetime import _setup
 from test_watched_groups import _slot
@@ -21,6 +29,7 @@ from ge_api.db.tables import (
     AnalyzeModelStats,
     CanonicalDatasetTask,
     CustomBenchmarkTask,
+    LeaderboardModelSettings,
     RunGroupTask,
     ScoreRefreshQueue,
     Task,
@@ -33,6 +42,7 @@ from ge_api.leaderboard_model_schemas import (
 )
 from ge_api.services import analyze_parts
 from ge_api.services import leaderboard_model_groups as groups
+from ge_api.services import leaderboard_model_refresh as refresh
 from ge_api.services.analyze_rebuild import rebuild_owner
 from ge_api.services.analyze_stats import (
     mark_dataset_boards,
@@ -812,6 +822,115 @@ async def test_scores_gathered_under_a_setups_stronger_mark_get_its_next_pass(
     assert await analyze_parts.marks_of(session, [stored.board_id]) == {}
     await session.refresh(context.row)
     assert not context.row.dirty
+
+
+async def test_a_job_marks_a_setup_without_waiting_for_its_build(
+    isolated_engine, monkeypatch
+):
+    """A scoring commit's mark of a setup's row commits while the setup's build is still
+    running, and the build then leaves the setup dirty for the pass after."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        seed.add(User(user_id=OWNER, role=Role.CONTRIBUTOR, display_name="Owner"))
+        await seed.flush()
+        benchmark, _ = await _benchmark(seed, 1)
+        setup = LeaderboardModelSettings(
+            custom_benchmark_id=benchmark.benchmark_id,
+            kind="benchmark",
+            created_by=OWNER,
+            definition={},
+        )
+        seed.add(setup)
+        await seed.commit()
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def a_long_build(_session, _settings):
+        """Stand in for the build: say it began, then run until released."""
+        started.set()
+        await release.wait()
+
+    monkeypatch.setattr(refresh, "store_model_group_settings", a_long_build)
+    owner = benchmark.benchmark_id
+    building = asyncio.create_task(
+        rebuild_model_group_settings(factory, "benchmark", owner)
+    )
+    await asyncio.wait_for(started.wait(), timeout=5)
+    try:
+        async with factory() as job:
+            await asyncio.wait_for(mark_setups(job, "benchmark", [setup.id]), timeout=3)
+            await asyncio.wait_for(job.commit(), timeout=3)
+    finally:
+        release.set()
+    assert await building
+    async with factory() as after:
+        row = await after.get(LeaderboardModelSettings, setup.id)
+        assert row.dirty and row.computed_at is not None
+
+
+@pytest.mark.parametrize("moved", ["a score", "its row"])
+async def test_a_setup_changed_while_its_build_runs_stays_dirty(
+    session, users, monkeypatch, moved
+):
+    """A build holds no lock on its setup's row, so a score or a write of the row can
+    land while it runs: the setup stays dirty and the pass asks for another."""
+    _, context = await _setup(session, "benchmark", evidence=True)
+    stored = await stored_setup(session, context.row)
+    setup, owner = context.row.id, context.row.custom_benchmark_id
+    task = await session.get(Task, stored.task_ids[0])
+    await mark_setups(session, "benchmark", [setup])
+    store = refresh.store_model_group_settings
+
+    async def changed_meanwhile(inner, settings):
+        """The other commit, landing once the build has stored its page."""
+        await store(inner, settings)
+        if moved == "a score":
+            scored = [(task.org, task.name, [])]
+            await mark_setups(session, "benchmark", [setup], "score", scored)
+        else:
+            await session.execute(
+                sa.update(LeaderboardModelSettings)
+                .where(LeaderboardModelSettings.id == setup)
+                .values(updated_at=sa.func.clock_timestamp())
+            )
+
+    monkeypatch.setattr(refresh, "store_model_group_settings", changed_meanwhile)
+    sessions = worker_sessions(session)
+    assert await rebuild_model_group_settings(sessions, "benchmark", owner)
+    await session.refresh(context.row)
+    assert context.row.dirty and context.row.computed_at is not None
+    monkeypatch.setattr(refresh, "store_model_group_settings", store)
+    assert not await rebuild_model_group_settings(sessions, "benchmark", owner)
+    await session.refresh(context.row)
+    assert not context.row.dirty
+    assert await analyze_parts.marks_of(session, [stored.board_id]) == {}
+
+
+async def test_a_build_and_a_save_take_the_setups_lock_and_never_its_row(
+    session, users
+):
+    """A setup's build and a save of it take turns on the setup's lock; neither asks
+    for a lock on its row, which every scoring commit writes."""
+    _, context = await _setup(session, "benchmark", evidence=True)
+    owner = context.row.custom_benchmark_id
+    await mark_setups(session, "benchmark", [context.row.id])
+    with statement_log(session) as built:
+        await rebuild_model_group_settings(worker_sessions(session), "benchmark", owner)
+    current = await groups.read_model_settings(session, context)
+    with statement_log(session) as saved:
+        await groups.write_model_settings(
+            session,
+            context,
+            LeaderboardModelSettingsWrite(
+                version=current.version, task_ids=current.task_ids, groups=[]
+            ),
+        )
+    for statements in (built, saved):
+        assert [s for s in statements if "pg_advisory_xact_lock" in s]
+        assert not [
+            s
+            for s in statements
+            if "leaderboard_model_settings" in s and "FOR UPDATE" in s
+        ]
 
 
 async def _board_reads(client, path, settings_id, user):
