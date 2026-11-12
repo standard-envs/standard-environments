@@ -773,7 +773,9 @@ CLI rows (`codex`, `claude-code`, `agy`, 2026-10-02) admission reads the launchi
 sign-in's own stored list at each agent's frozen release (`_listed_for_admission`),
 and a release with no good list reads that sign-in's newest list, as the launcher does;
 a sign-in with no list yet is refused as being listed on the main VM (and a listing
-is requested), and a failed list is refused with its reason. Since 2026-11-09 a run
+is requested), and a failed list is refused with its reason; either refusal names it
+`credential '<label>'` since 2026-11-12, as an API key is listed the same way, and the
+round panels hold their start until the list is stored (`okf/architectures/campaigns.md`). Since 2026-11-09 a run
 names its reasoning level: on every lane and credential, a CLI that lists its own levels
 (Claude Code among them) or a model listed with tiers is refused without one
 (`_refuse_a_tiered_model_without_effort`, and `_refuse_a_gateway_tier_without_effort` on

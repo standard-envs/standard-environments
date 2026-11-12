@@ -1,0 +1,56 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/fix-convert-carry-continuation"
+  at: "2026-11-12T04:49:59Z"
+  kind: reread
+  status: pass
+  method: "Read the two edited passages (Converting a round; the Convert to Campaign paragraph under Joining) against _replayed_launch and _launches_round_model in round_completion.py, same_options in evaluation_config.py, _carry and start_campaign in campaigns.py, and CredentialListingHold in web/src/components/round-completion.tsx; the rest of the note was not re-read."
+  details: "A pooled row's plan names no continuation and its carry compares continuation only when the start forces it; the Convert and Complete panel holds its start while the planned credential's models are listed."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/fix-convert-carry-continuation"
+  at: "2026-11-12T04:50:00Z"
+  kind: reread
+  status: pass
+  method: "Read the round-completion passage (exact row versus pooled row) against _replayed_launch, _launch_configuration and _launches_round_model in round_completion.py; the rest of the note was not re-read."
+  details: "Adds that a pooled row's plan names no continuation while an exact row's plan forces the continuation its digest ran."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/fix-convert-carry-continuation"
+  at: "2026-11-12T04:50:01Z"
+  kind: reread
+  status: pass
+  method: "Read the launch-admission passage on stored CLI lists against _listed_for_admission in jobs.py and user_listed_catalog in model_catalogs.py, and the 'A launch may carry continue_until_budget' paragraph against launch_options and same_options in evaluation_config.py; the rest of the note was not re-read."
+  details: "The listing refusal names the credential by label instead of calling it a sign-in; the launch's continuation field itself is unchanged."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix-convert-carry-continuation"
+  at: "2026-11-12T04:50:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body for same_options, launch_options, continue_until_budget and continue-until-budget; its one hit says a retained trial records continuation from its agent kwargs, which this change reads and does not alter. Body not re-read."
+  details: "Attestation only: evaluation_config.same_options takes the launch's continuation as an argument; how a trial records continuation is unchanged."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-convert-carry-continuation"
+  at: "2026-11-12T04:50:03Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because custom-benchmarks.md changed; searched both bodies for round completion, Convert to Campaign, pooled row, continue_until_budget and continuation; no hit describes a completion plan. Bodies not re-read."
+  details: "Attestation only: custom-benchmarks.md gains one sentence on a completion plan's continuation."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/fix-convert-carry-continuation"
+  at: "2026-11-12T04:50:03Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because custom-benchmarks.md changed; searched both bodies for round completion, Convert to Campaign, pooled row, continue_until_budget and continuation; no hit describes a completion plan. Bodies not re-read."
+  details: "Attestation only: custom-benchmarks.md gains one sentence on a completion plan's continuation."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/fix-convert-carry-continuation"
+  at: "2026-11-12T04:50:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because jobs.py changed; searched the body for 'being listed', 'retry shortly', sign-in and _listed_for_admission; no hit. Body not re-read."
+  details: "Attestation only: one refusal string in jobs._listed_for_admission says credential instead of sign-in."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/fix-convert-carry-continuation"
+  at: "2026-11-12T04:50:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because test_jobs_api.py changed; searched the body for 'models for', 'being listed' and fresh_key; no hit. Body not re-read."
+  details: "Attestation only: two assertions in test_jobs_api.py expect the refusal's new wording."
