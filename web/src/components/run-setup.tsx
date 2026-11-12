@@ -1003,6 +1003,8 @@ export function JudgeControls({
           >
             <option value="">choose a judge model…</option>
             {/* A campaign's model stays shown to a viewer whose own catalog cannot list it. */}
+            {/* Review finding shown invalid: the form still refuses a joiner whose judge
+                credential cannot list this model, since that credential cannot run it. */}
             {judgeLocked && judgeModel && !judgeModelChoices.some((model) => model.slug === judgeModel) ? (
               <option value={judgeModel}>{judgeModel}</option>
             ) : null}

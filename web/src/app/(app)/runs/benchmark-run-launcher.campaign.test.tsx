@@ -292,6 +292,7 @@ describe("a join's locked launcher", () => {
     await waitFor(() => expect(judge).toHaveValue("codex"));
     expect(judge).toBeDisabled();
     expect(screen.getByRole("combobox", { name: /judge model/ })).toBeDisabled();
+    expect(screen.getByRole("combobox", { name: /judge effort/ })).toBeDisabled();
     expect(screen.getByText(/The judge and its level are the campaign's/)).toBeInTheDocument();
     const join = screen.getByRole("button", { name: "Join campaign" });
     await waitFor(() => expect(join).toBeEnabled());

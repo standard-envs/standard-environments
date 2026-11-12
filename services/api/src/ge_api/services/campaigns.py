@@ -767,6 +767,9 @@ async def _carry(
     trial_tasks = {trial_id: task_id for task_id, trial_id in covered}
     if not trial_tasks:
         return 0
+    # Review finding shown invalid: a regrade landing between a caller's read and this
+    # write leaves a tile the next sweep reopens or follows (`_refollow_carried`), and
+    # a published campaign reads live trials, so no stale score outlasts a pass.
     members = source.members(campaign_id)
     listed = {
         task_id: (ordinal, name)
@@ -847,17 +850,22 @@ async def _carry(
             statement.on_conflict_do_update(
                 index_elements=[CampaignTask.campaign_id, CampaignTask.task_id],
                 set_={
-                    column: statement.excluded[column]
-                    for column in (
-                        "state",
-                        "contributor_user_id",
-                        "contributor_ref",
-                        "contributor_label",
-                        "trial_id",
-                        "job_id",
-                        "reward",
-                        "finished_at",
-                    )
+                    **{
+                        column: statement.excluded[column]
+                        for column in (
+                            "state",
+                            "contributor_user_id",
+                            "contributor_ref",
+                            "contributor_label",
+                            "trial_id",
+                            "job_id",
+                            "reward",
+                            "finished_at",
+                        )
+                    },
+                    # A task given back keeps why while open; a finished tile keeps
+                    # this field for the not-counted mark only.
+                    "last_failure": None,
                 },
                 where=CampaignTask.state == "open",
             )
@@ -884,14 +892,11 @@ def _locked_options(setup: Mapping[str, Any]) -> dict[str, Any]:
     return options
 
 
-async def adopt_scored(
-    session: AsyncSession,
-    campaign_ids: Collection[UUID] | None = None,
-    *,
-    starting: _Locked | None = None,
-) -> set[UUID]:
-    """Finish each open task of these campaigns (every live one when None) on a counted
-    score of its setup that ran in its benchmark; `starting` is a start's own setup."""
+async def hold_campaigns(
+    session: AsyncSession, campaign_ids: Collection[UUID] | None = None
+) -> sa.ColumnElement[bool]:
+    """Hold these campaigns (every live one when None) as a claim does, so no task fix
+    moves their open tiles before this commit; hands back the scope it held."""
     scope = (
         Campaign.status.in_(LIVE_STATUSES)
         if campaign_ids is None
@@ -900,14 +905,26 @@ async def adopt_scored(
             Campaign.status.in_(PINNED_STATUSES),
         )
     )
-    # A task fix moves open tiles under the campaign's row lock, so hold each campaign
-    # as a claim does before reading the tiles `_carry` writes.
     await session.execute(
         sa.select(Campaign.campaign_id)
         .where(scope)
         .order_by(Campaign.campaign_id)
         .with_for_update(read=True, key_share=True)
     )
+    return scope
+
+
+async def adopt_scored(
+    session: AsyncSession,
+    campaign_ids: Collection[UUID] | None = None,
+    *,
+    starting: _Locked | None = None,
+) -> set[UUID]:
+    """Finish each open task of these campaigns (every live one when None) on a counted
+    score of its setup that ran in its benchmark; `starting` is a start's own setup."""
+    # A task fix moves open tiles under the campaign's row lock, so each campaign is
+    # held before the tiles `_carry` writes are read.
+    scope = await hold_campaigns(session, campaign_ids)
     held = aliased(CampaignTask, name="held_tile")
     # A dataset campaign has a row only for a task someone holds; a custom one pins all.
     open_tasks = sa.union_all(
@@ -928,7 +945,7 @@ async def adopt_scored(
     ).subquery("open_tasks")
     config = Trial.evaluation_config
     # Aliased, since the public-pool rule below reads `Task` as the trial's own task.
-    tile = aliased(Task, name="tile_task")
+    tile, ran = aliased(Task, name="tile_task"), aliased(Task, name="ran_task")
     # "Ran in the benchmark": a run group every reader of a custom benchmark sees, as a
     # convert carries, or the dataset's public pool.
     shared = sa.exists().where(
@@ -978,6 +995,11 @@ async def adopt_scored(
             ),
         )
         .join(Trial, Trial.trial_id == TrialOutcome.trial_id)
+        # As both leaderboards require: the run's bytes are a version a task row names.
+        .join(
+            ran,
+            sa.and_(ran.task_id == Trial.task_id, ran.digest == Trial.task_digest),
+        )
     )
     # The Library leaderboard also counts a returned fork's run on its parent, at the
     # parent's version (`run_family`); a Community score runs in the benchmark's group.

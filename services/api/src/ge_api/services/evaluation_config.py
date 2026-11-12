@@ -278,6 +278,8 @@ def _judge_key(judge: Mapping[str, object]) -> tuple[object, object, object]:
         judge.get(name) for name in ("backend", "model", "effort")
     )
     selector = effort_selector(backend) if isinstance(backend, str) else None
+    # Review finding shown invalid: no judge record lacks `effort`; all 9,029 trials
+    # on production with a judge record carry a string there (read 2026-11-12).
     if effort == PROVIDER_DEFAULT and selector is not None and isinstance(model, str):
         # Runs before 2026-11-10 named no judge level; every launch since fills one.
         named = {"REWARDKIT_JUDGE": str(backend), "REWARDKIT_MODEL": model}

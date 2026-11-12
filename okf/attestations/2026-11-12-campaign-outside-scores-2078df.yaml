@@ -75,3 +75,10 @@
   status: pass
   method: "Read the rule A score run outside the campaign finishes its task and the sweep paragraph against adopt_scored in campaigns.py after the first review round (the campaign key-share lock, the returned-fork read, the one-launch limit of a widened start). The rest of the note was not re-read in this pass."
   details: "Library campaigns take a returned fork's score; adoption holds the campaign against a task fix; a widened start stops at one launch."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/campaign-outside-scores"
+  at: "2026-11-12T07:46:07Z"
+  kind: reread
+  status: pass
+  method: "Read the rule A score run outside the campaign finishes its task and the sweep paragraph against adopt_scored, hold_campaigns and reconcile_campaigns after the second review round. The rest of the note was not re-read in this pass."
+  details: "The sweep holds its campaigns before any tile; an adopted run must name an indexed task version; a finished tile drops a returned task's failure reason."

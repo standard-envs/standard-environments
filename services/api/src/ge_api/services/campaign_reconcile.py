@@ -37,7 +37,7 @@ from ge_api.services.campaign_cells import (
     recompute_cells,
     recount_campaigns,
 )
-from ge_api.services.campaigns import adopt_scored, contributor_ref
+from ge_api.services.campaigns import adopt_scored, contributor_ref, hold_campaigns
 from ge_api.services.dataset_groups import publish_campaign_group
 from ge_api.services.dataset_leaderboard import contributor_label
 from ge_api.services.visibility import carried_tile, carried_trial_clause
@@ -328,6 +328,9 @@ async def _publish(session: AsyncSession, now: datetime) -> int:
 async def reconcile_campaigns(session: AsyncSession) -> int:
     """The `campaign-reconcile` pass; returns how many campaigns it published."""
     now = await database_now(session)
+    # Campaign before tile, the order a claim and a task fix lock in: a pass that held
+    # a tile while it waited for its campaign would deadlock with a fix.
+    await hold_campaigns(session)
     touched = (
         await _repair_cells(session)
         | await _free_abandoned(session, now)

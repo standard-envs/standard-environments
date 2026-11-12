@@ -171,6 +171,38 @@ async def _another_benchmark(session, trial: Trial, group: RunGroup) -> None:
     await session.commit()
 
 
+async def _unindexed_bytes(session, trial: Trial, _group: RunGroup) -> None:
+    """Run on bytes no task row names, as a run attached by name records."""
+    unnamed = {"task_digest": "sha256:" + "0" * 64}
+    for table in (Trial, TrialOutcome):
+        await session.execute(
+            sa.update(table).where(table.trial_id == trial.trial_id).values(**unnamed)
+        )
+    await session.commit()
+
+
+async def test_a_returned_task_scored_outside_drops_its_failure_reason(
+    client, session, users, fake_catalogs
+) -> None:
+    """A task given back after a failed run shows why; an outside score that finishes
+    it clears the reason, which a finished tile keeps for the not-counted mark only."""
+    benchmark_id, run, tasks = await _community(client, session, fake_catalogs, count=3)
+    started = await _start(client, benchmark_id, run)
+    await _fail_and_return(session, UUID(started["group_id"]))
+    given_back = await _cells(session, started["campaign_id"])
+    assert [tile.last_failure is not None for tile in given_back] == [True, True, False]
+    source = {"custom_benchmark_id": benchmark_id}
+    for job in await _outside(client, session, source, run, tasks):
+        await _land(session, job, reward=1.0)
+
+    await reconcile_campaigns(session)
+
+    tiles = await _cells(session, started["campaign_id"])
+    assert [(tile.state, tile.last_failure) for tile in tiles] == [
+        ("finished", None)
+    ] * 3
+
+
 @pytest.mark.parametrize(
     "spoil",
     [
@@ -181,6 +213,7 @@ async def _another_benchmark(session, trial: Trial, group: RunGroup) -> None:
         _another_release,
         _private_run,
         _another_benchmark,
+        _unindexed_bytes,
     ],
 )
 async def test_a_score_of_another_setup_or_place_leaves_the_task_open(
