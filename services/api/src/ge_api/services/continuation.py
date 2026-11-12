@@ -93,6 +93,9 @@ def plan_continuation(
 ) -> ContinuationPlan:
     """The task's own default decides, never the launch; each harness then gets its
     row's kwargs, or is recorded unsupported and launches single-turn."""
+    # Review finding declined (2026-11-12): a payer cannot switch continuation off.
+    # The owner's rule is that no launch sets it either way; the task's own agent
+    # timeout bounds the run, as it bounds a single-turn one.
     facts = task or _NO_FACTS
     if not facts.default:
         return ContinuationPlan(requested=False)

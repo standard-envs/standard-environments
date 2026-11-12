@@ -445,9 +445,8 @@ async def test_an_exact_rounds_plan_offers_only_tasks_whose_own_setting_lands_in
     task_continues: bool,
     planned: bool,
 ) -> None:
-    """Each task's task.toml decides its continuation and a trial's digest records
-    it, so a plan names none and leaves out a task that would fill another row: that
-    task would run, land elsewhere, and be offered here again."""
+    """A plan names no continuation and leaves out a task whose own task.toml setting
+    fills another row: it would run, land there, and be offered here again."""
     dataset_id, children, _ = await _round_source(client, session, fake_catalogs)
     await _own_api_key(client, session, OTHER)
     if row_continued:

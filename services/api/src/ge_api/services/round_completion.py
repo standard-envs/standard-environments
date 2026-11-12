@@ -1884,8 +1884,10 @@ def _launches_round_model(
         return (
             harness == configuration.harness
             and pinned in (None, configuration.harness_version)
-            # Continuation is each task's own: no launch names it, so it is not
-            # compared, and a launch fills the digest for the tasks that record it.
+            # Continuation is each task's own and no launch names it, so it is unread.
+            # Review finding shown not to occur (2026-11-12): a launch stored before
+            # then could name it; production had no unfinished codex job from one, and
+            # the cost would be a 409 until that job ends.
             and same_options(harness, options, overlay, configuration.agent_options)
         )
 

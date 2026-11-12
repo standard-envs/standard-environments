@@ -202,9 +202,8 @@ async def test_a_running_completion_holds_its_tasks_only_for_the_model_it_runs(
 async def test_a_running_completion_holds_only_rows_its_version_and_options_fill(
     client, session, users, fake_catalogs
 ) -> None:
-    """Review 1444: a running completion fills no exact row at another CLI version,
-    but does fill a pooled row that admits its version; each task decides its own
-    continuation, so it holds the exact row that continued as well."""
+    """Review 1444: a running completion fills a pooled row that admits its version and
+    no exact row at another; continuation is each task's own, so it is not compared."""
     from ge_api.schemas import DatasetLeaderboardProgressConfigurationRead
     from ge_api.services.round_completion import TaskSource, _tasks_in_flight
     from ge_core.ports.identity import Principal, Role
