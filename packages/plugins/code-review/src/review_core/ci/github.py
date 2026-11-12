@@ -373,7 +373,7 @@ def _strings(value) -> list[str]:
     return []
 
 
-def credentials(files: list[Path], names: list[str]) -> list[str]:
+def credentials(files: list[Path], names: list[str], env_files: list[Path] = ()) -> list[str]:
     """Every credential the run holds: long strings of the login files and the named variables.
 
     The reviewer agents can read the seeded login (the sandbox limits writes, not reads), so the
@@ -382,9 +382,19 @@ def credentials(files: list[Path], names: list[str]) -> list[str]:
     found: set[str] = set()
     for path in files:
         try:
-            found.update(_strings(json.loads(Path(path).read_text(encoding="utf-8"))))
+            text = Path(path).read_text(encoding="utf-8")
         except (OSError, ValueError) as exc:  # unchecked is unsafe: stop rather than post
             raise CredentialInOutput(f"cannot read the login file {path} to check against") from exc
+        try:
+            found.update(_strings(json.loads(text)))
+        except ValueError:  # a login that is not JSON (a bare token file): each line counts
+            found.update(line.strip() for line in text.splitlines())
+    for path in env_files:  # an order's variables: each value after the first `=`
+        try:
+            lines = Path(path).read_text(encoding="utf-8").splitlines()
+        except OSError as exc:
+            raise CredentialInOutput(f"cannot read the env file {path} to check against") from exc
+        found.update(line.partition("=")[2].strip() for line in lines)
     found.update(os.environ.get(n, "") for n in names)
     return sorted(s for s in found if len(s) >= MIN_CREDENTIAL)
 
@@ -552,13 +562,22 @@ def main(argv: list[str] | None = None) -> int:
                    help="a login file whose values must never be posted; repeat")  # fmt: skip
     p.add_argument("--secret-env", action="append", default=[],
                    help="a variable whose value must never be posted; repeat")  # fmt: skip
+    p.add_argument(
+        "--secret-env-file",
+        type=Path,
+        action="append",
+        default=[],
+        help="env file whose values must not be posted",
+    )
     args = p.parse_args(argv)
     doc = json.loads(find_run(args.runs).read_text(encoding="utf-8"))
     summary = read_summary(args.summary) if args.summary else None
     token = os.environ.get("GITHUB_TOKEN", "")
     if args.dry_run is None and not token:
         raise SystemExit("GITHUB_TOKEN is not set (use --dry-run to post nothing)")
-    secrets = credentials(args.secret_file, [*args.secret_env, "GITHUB_TOKEN"])
+    secrets = credentials(
+        args.secret_file, [*args.secret_env, "GITHUB_TOKEN"], args.secret_env_file
+    )
     try:
         publish(doc, pr_diff(args.repo_dir, args.base, args.head), head=args.head,
                 repo=args.repo, pr=args.pr, change_summary=summary, token=token,

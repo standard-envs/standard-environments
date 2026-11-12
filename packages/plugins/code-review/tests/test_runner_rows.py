@@ -59,3 +59,39 @@ def test_a_row_with_an_unknown_credential_or_team_does_not_load(tmp_path: Path, 
     """A typo in a row fails the registry, not a review half way through."""
     with pytest.raises(RegistryError):
         _registry(tmp_path, ("bad", extra))
+
+
+def test_one_claude_code_row_serves_both_kinds_of_pick_as_separate_reviewers() -> None:
+    """The row names no credential: the two kinds differ only in the order's variables."""
+    registry = load_registry()
+
+    rows = {row_for(registry, "claude-code", kind).name for kind in ("sign_in", "api_key")}
+
+    assert rows == {"claude-ci"}
+    assert (registry["claude-ci"].team, registry["claude-ci"].metadata) == (
+        "separate",
+        "claude_session",
+    )
+
+
+def test_a_rows_files_are_written_into_the_agents_home_before_the_orders(tmp_path: Path) -> None:
+    """Claude Code's settings turn its command sandbox on with no network; the order's files win."""
+    import json
+
+    from review_core.launcher.runners import agent_env
+
+    entry, home, order = load_registry()["claude-ci"], tmp_path / "home", tmp_path / "order"
+    home.mkdir()
+    ctx = {"home": str(home), "workdir": str(tmp_path)}
+
+    agent_env(entry, ctx)
+    settings = json.loads((home / ".claude" / "settings.json").read_text())
+    assert settings["sandbox"] == {
+        "enabled": True, "allowUnsandboxedCommands": False, "network": {"allowedDomains": []},
+    }  # fmt: skip
+    assert settings["permissions"]["deny"] == ["WebFetch", "WebSearch"]
+
+    (order / ".claude").mkdir(parents=True)
+    (order / ".claude" / "settings.json").write_text("{}")
+    agent_env(entry, ctx, None, order)
+    assert (home / ".claude" / "settings.json").read_text() == "{}"

@@ -168,11 +168,14 @@ metadata = "codex_rollout"
 harness = "codex"
 credential = "sign_in"
 team = "one"
+install = "npm install -g @openai/codex@0.161.0"
+# The order's login is copied into the run's own home; Codex refuses a home that is missing.
+make_dirs = ["{home}/.codex"]
 pass_env = ["PATH", "LANG", "LC_ALL", "TERM", "TZ", "SSL_CERT_FILE", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY"]
 
 [codex-ci.env]
 HOME = "{home}"
-CODEX_HOME = "{codex_home}"
+CODEX_HOME = "{home}/.codex"
 
 [codex-ci.skills]
 copy_to = "{home}/.agents/skills"
@@ -184,7 +187,9 @@ network = false
 
 [codex-ci-key]
 argv = [
-  "codex", "exec", "--json", "--ignore-user-config", "--skip-git-repo-check",
+  # No --ignore-user-config: the order's `.codex/config.toml`, the only file in this home, is how
+  # Codex learns the gateway (probed 2026-11-12: with the flag it calls api.openai.com and gets 401).
+  "codex", "exec", "--json", "--skip-git-repo-check",
   "--disable", "plugins", "-c", "skills.bundled.enabled=false",
   "--disable", "apps", "--disable", "remote_plugin", "--disable", "computer_use",
   "--disable", "browser_use", "--disable", "browser_use_external", "--disable", "memories",
@@ -202,6 +207,7 @@ metadata = "codex_rollout"
 harness = "codex"
 credential = "api_key"
 team = "one"
+install = "npm install -g @openai/codex@0.161.0"
 pass_env = ["PATH", "LANG", "LC_ALL", "TERM", "TZ", "SSL_CERT_FILE", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY"]
 # Codex refuses a CODEX_HOME that does not exist, so the launcher makes it.
 make_dirs = ["{home}/.codex"]
@@ -210,13 +216,44 @@ make_dirs = ["{home}/.codex"]
 HOME = "{home}"
 CODEX_HOME = "{home}/.codex"
 
-[codex-ci-key.secrets]
-CODEX_API_KEY = "OPENAI_API_KEY"
-
 [codex-ci-key.skills]
 copy_to = "{home}/.agents/skills"
 
 [codex-ci-key.permissions]
+sandbox = "workspace-write"
+writable_roots = ["{workdir}"]
+network = false
+
+
+# Claude Code, for either pick: a sign-in arrives as CLAUDE_CODE_OAUTH_TOKEN and an API key as the
+# gateway's address beside the runner's own SE key, both in the order's variables. Each reviewer
+# is its own process (team separate), the shape the evals measure. The settings file turns on
+# Claude Code's command sandbox with no network, so a misled reviewer cannot send the login away.
+[claude-ci]
+argv = [
+  "claude", "--print", "--verbose", "--output-format", "stream-json",
+  "--permission-mode", "bypassPermissions", "--model", "{model}", "--effort", "{effort}",
+  "--", "{prompt}",
+]
+stdin = "closed"
+metadata = "claude_session"
+harness = "claude-code"
+team = "separate"
+install = "npm install -g @anthropic-ai/claude-code@2.1.322"
+
+[claude-ci.env]
+HOME = "{home}"
+
+[claude-ci.files]
+".claude/settings.json" = """
+{"sandbox": {"enabled": true, "allowUnsandboxedCommands": false, "network": {"allowedDomains": []}},
+ "permissions": {"deny": ["WebFetch", "WebSearch"]}}
+"""
+
+[claude-ci.skills]
+copy_to = "{home}/.claude/skills"
+
+[claude-ci.permissions]
 sandbox = "workspace-write"
 writable_roots = ["{workdir}"]
 network = false

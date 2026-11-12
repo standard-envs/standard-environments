@@ -433,11 +433,7 @@ def test_code_review_workflow_reviews_only_ready_same_repository_prs() -> None:
     review = job["steps"][1]
     assert review["uses"] == "./packages/plugins/code-review"
     assert review["with"] == {
-        "auth": "${{ vars.CODE_REVIEW_AUTH || 'subscription' }}",
-        "model": "${{ vars.CODE_REVIEW_MODEL || 'gpt-6-luna' }}",
-        "effort": "${{ vars.CODE_REVIEW_EFFORT || 'xhigh' }}",
-        "codex-auth-json-b64": "${{ secrets.CODEX_AUTH_JSON_B64 }}",
-        "openai-api-key": "${{ secrets.OPENAI_API_KEY }}",
+        "se-api-key": "${{ secrets.SE_API_KEY }}",
         "github-token": "${{ github.token }}",
     }
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Review one pull request with the Codex review team and post the result. Called by action.yml;
+# Review one pull request with the review team and post the result. Called by action.yml;
 # runs the same way on a laptop given the CR_* variables (CR_DRY_RUN=DIR posts nothing).
 set -euo pipefail
 repo=${GITHUB_WORKSPACE:-$PWD}
@@ -47,33 +47,36 @@ if [ ${#paths[@]} -eq 0 ]; then
   exit 0
 fi
 
-# One input picks the login: the ChatGPT subscription (a seeded auth.json) or an API key.
-case "${CR_AUTH:-subscription}" in
-  subscription)
-    runner=codex-ci
-    : "${CODEX_AUTH_JSON_B64:?auth is subscription: set the CODEX_AUTH_JSON_B64 secret}"
-    export CODEX_HOME="$work/codex-home"
-    mkdir -p "$CODEX_HOME"
-    printf '%s' "$CODEX_AUTH_JSON_B64" | base64 -d > "$CODEX_HOME/auth.json"
-    chmod 600 "$CODEX_HOME/auth.json"
-    # Codex refreshes its login during the run; the poster checks against both versions.
-    cp -p "$CODEX_HOME/auth.json" "$work/auth.seed.json"
-    unset CODEX_AUTH_JSON_B64 OPENAI_API_KEY ;;
-  api-key)
-    runner=codex-ci-key
-    : "${OPENAI_API_KEY:?auth is api-key: set the OPENAI_API_KEY secret}"
-    unset CODEX_AUTH_JSON_B64 ;;
-  *) echo "code-review: auth must be subscription or api-key, not ${CR_AUTH}" >&2; exit 2 ;;
-esac
+# CR_REGISTRY swaps in another runners.toml, and CR_RUNNER another row (a test's fake agent).
+registry=()
+if [ -n "${CR_REGISTRY:-}" ]; then registry=(--registry "$CR_REGISTRY"); fi
 
-# Codex's sandbox lets agents write only inside the checkout, so the findings go there.
+# The plugin's card in Settings, Plugins says which CLI, model and credential review this pull
+# request. The SE key is the admin's who saved the card. CR_ORDER names a prepared order (tests).
+order=${CR_ORDER:-$work/order}
+if [ -z "${CR_ORDER:-}" ]; then
+  : "${SE_API_KEY:?set the SE_API_KEY secret to the SE key of the admin who saved the card}"
+  mkdir -p "$order/home"
+  (cd "$here" && "${py[@]}" -m review_core.ci.order --api-url "${CR_API_URL:?set the api-url input}" \
+    --plugin "${CR_PLUGIN:-code-review}" --home "$order/home" --env-file "$order/run.env" \
+    --out "$order/order.json" --repo "$CR_REPO" --pr "$CR_PR" ${registry[@]+"${registry[@]}"})
+fi
+fact() {
+  "${py[@]}" -c 'import json, sys; print(json.load(open(sys.argv[1])).get(sys.argv[2]) or "")' \
+    "$order/order.json" "$1"
+}
+if [ "$(fact status)" = off ]; then exit 0; fi  # the card is switched off: no review, a green job
+runner=${CR_RUNNER:-$(fact runner)}
+credential=$(fact credential)
+effort=$(fact effort)
+# The row says how its CLI is installed, so no workflow names one.
+install=$(fact install)
+if [ -n "$install" ] && [ -z "${CR_SKIP_INSTALL:-}" ]; then bash -ec "$install"; fi
+
+# The agents may write only inside the checkout, so the findings go there.
 out="$repo/.code-review-out"
 rm -rf "$out"
 
-# CR_RUNNER and CR_REGISTRY swap in another runner row (a test's fake agent, a new provider).
-runner=${CR_RUNNER:-$runner}
-registry=()
-if [ -n "${CR_REGISTRY:-}" ]; then registry=(--registry "$CR_REGISTRY"); fi
 
 # The earlier threads, read with the token, for the reviewers (outside the checkout, so a PR cannot
 # plant one). CR_PRIOR_REVIEW names a prepared file instead (tests); a dry run calls no GitHub API.
@@ -91,22 +94,32 @@ prior=()
 if [ -s "$prior_file" ]; then prior=(--prior-review "$prior_file"); fi
 
 # The run's credentials: blanked in any agent error the review prints, refused in what it posts.
-guard=(--secret-env OPENAI_API_KEY)
-if [ -n "${CODEX_HOME:-}" ]; then
-  guard+=(--secret-file "$CODEX_HOME/auth.json" --secret-file "$work/auth.seed.json")
+guard=(--secret-env SE_API_KEY)
+if [ "$credential" = sign_in ]; then
+  guard+=(--secret-env-file "$order/run.env")
+  while IFS= read -r -d '' file; do guard+=(--secret-file "$file"); done \
+    < <(find "$order/home" -type f -print0)
 fi
 
 # The review never sees the GitHub token; only the post below gets it.
 status=0
 (cd "$here" && env -u GITHUB_TOKEN "${py[@]}" -m review_core.cli review --repo "$repo" --base "$base" \
-  --head "$CR_HEAD" --runner "$runner" --model "${CR_MODEL:-gpt-6-luna}" \
-  --effort "${CR_EFFORT:-high}" --out "$out" --runs "$work/runs" "${registry[@]}" "${guard[@]}" \
+  --head "$CR_HEAD" --runner "$runner" --model "$(fact model)" --effort "${effort:-high}" \
+  --order-env "$order/run.env" --home-files "$order/home" --out "$out" --runs "$work/runs" \
+  ${registry[@]+"${registry[@]}"} "${guard[@]}" \
   ${prior[@]+"${prior[@]}"} "${paths[@]}") || status=$?
 
 # A failed run still has a review.json; post it so the pull request shows the failure.
 # The agents could read the login; the poster refuses to post any of its values.
 post=("${py[@]}" -m review_core.ci.github --runs "$work/runs" --repo-dir "$repo" --base "$base"
       --head "$CR_HEAD" --repo "$CR_REPO" --pr "$CR_PR" --summary "$out/pr-summary.md" "${guard[@]}")
+# A CLI may rewrite its login while it runs; the poster checks against each agent's copy too.
+if [ "$credential" = sign_in ]; then
+  while IFS= read -r -d '' file; do
+    while IFS= read -r -d '' copy; do post+=(--secret-file "$copy"); done \
+      < <(find "$work/runs" -type f -path "*/home/${file#"$order/home/"}" -print0)
+  done < <(find "$order/home" -type f -print0)
+fi
 if [ -n "${CR_DRY_RUN:-}" ]; then post+=(--dry-run "$CR_DRY_RUN"); fi
 if [ -n "${CR_TITLE:-}" ]; then post+=(--title "$CR_TITLE"); fi
 if [ -n "${CR_BOT:-}" ]; then post+=(--bot "$CR_BOT"); fi

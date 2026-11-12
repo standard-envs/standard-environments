@@ -98,6 +98,10 @@ def _parser() -> argparse.ArgumentParser:
         "--secret-env", action="append", default=[],
         help="variable whose value is blanked in printed agent errors",
     )  # fmt: skip
+    review.add_argument(
+        "--secret-env-file", type=Path, action="append", default=[],
+        help="env file whose values are blanked in printed agent errors",
+    )  # fmt: skip
     return parser
 
 
@@ -125,7 +129,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"reason: the agent exited {result.exit_code}"
               f"{' after a timeout' if result.timed_out else ''}", file=sys.stderr)  # fmt: skip
         try:
-            secrets = credentials(args.secret_file, args.secret_env)
+            secrets = credentials(args.secret_file, args.secret_env, args.secret_env_file)
         except CredentialInOutput as exc:  # an unread login cannot be blanked: print nothing
             print(f"agent error lines withheld: {exc}", file=sys.stderr)
         else:

@@ -109,6 +109,7 @@ def test_a_sign_in_lands_at_the_clis_path_owner_only_and_is_masked(
     assert facts == {
         "status": "ok", "harness": "codex", "model": "gpt-6-luna", "effort": "xhigh",
         "credential": "sign_in", "files": [".codex/auth.json"],
+        "runner": "codex-ci", "install": "npm install -g @openai/codex@0.161.0",
     }  # fmt: skip
     assert ACCESS not in json.dumps(facts) and KEY not in out
 
@@ -120,7 +121,7 @@ def test_an_api_key_order_gives_the_cli_the_gateway_and_the_runners_own_key(
     code, facts, out, _ = _run(tmp_path, monkeypatch, _answers(API_KEY)[0], capsys)
 
     env_file = tmp_path / "run.env"
-    assert code == 0 and facts["credential"] == "api_key"
+    assert code == 0 and (facts["credential"], facts["runner"]) == ("api_key", "claude-ci")
     assert _from_env_file(env_file, "ANTHROPIC_API_KEY") == KEY
     assert _from_env_file(env_file, "ANTHROPIC_BASE_URL") == API_KEY["env"]["ANTHROPIC_BASE_URL"]
     assert stat.S_IMODE(env_file.stat().st_mode) == 0o600
@@ -167,3 +168,16 @@ def test_a_file_path_that_leaves_the_runs_home_is_refused(tmp_path: Path) -> Non
 
     assert refused.value.code == "bad_path"
     assert not (tmp_path / "outside.json").exists()
+
+
+def test_a_pick_no_runner_row_serves_fails_the_job_before_anything_is_written(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:  # noqa: ANN001
+    """A card set to a CLI the review tool cannot start says so; no login reaches the disk."""
+    unknown = {**SIGN_IN, "harness": "some-new-cli"}
+
+    code, facts, _, err = _run(tmp_path, monkeypatch, _answers(unknown)[0], capsys)
+
+    assert code == 2 and facts is None
+    assert "no single runner row for some-new-cli on a sign_in pick" in err
+    assert not (tmp_path / "home").exists()

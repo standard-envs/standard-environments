@@ -16,6 +16,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from review_core.ci.github import MIN_CREDENTIAL, _strings
+from review_core.launcher.runners import RegistryError, load_registry, row_for
 
 KEY_ENV = "SE_API_KEY"
 
@@ -104,6 +105,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", required=True, type=Path, help="where the order's facts go")
     parser.add_argument("--repo", default=None)
     parser.add_argument("--pr", default=None)
+    parser.add_argument("--registry", default=None, help="runners.toml instead of the packaged one")
     args = parser.parse_args(argv)
     key = os.environ.get(KEY_ENV, "")
     if not key:
@@ -115,7 +117,11 @@ def main(argv: list[str] | None = None) -> int:
         order = ask(
             args.api_url, args.plugin, key, {"repository": args.repo, "pull_request": args.pr}
         )
+        row = row_for(load_registry(args.registry), order["harness"], order["credential"])
         masked = lay_out(order, args.home, args.env_file, key)
+    except RegistryError as exc:
+        print(f"order: {exc}", file=sys.stderr)
+        return 2
     except Refused as exc:
         if exc.code == "off":
             args.out.write_text(json.dumps({"status": "off"}) + "\n")
@@ -128,6 +134,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"::add-mask::{value}")
     facts = {k: order.get(k) for k in ("harness", "model", "effort", "credential")}
     facts |= {"status": "ok", "files": sorted(order["files"])}
+    facts |= {"runner": row.name, "install": row.install}
     args.out.write_text(json.dumps(facts) + "\n")
     print(f"order: {facts['harness']} · {facts['model']} · effort {facts['effort']}"
           f" · {facts['credential']}")  # fmt: skip

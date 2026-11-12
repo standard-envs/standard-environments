@@ -78,6 +78,10 @@ class RunnerEntry:
     credential: str | None = None
     # How the row's reviewers are run unless the caller says: one main agent, or each its own.
     team: str = "one"
+    # The shell command that installs the row's CLI on a fresh runner; empty when none is needed.
+    install: str = ""
+    # Files written into each agent's home before it starts, by path under that home.
+    files: Mapping[str, str] | None = None
 
     @property
     def activity(self) -> Callable[[dict[str, str]], RolloutActivity | ClaudeActivity]:
@@ -131,6 +135,8 @@ def _entry(name: str, raw: dict) -> RunnerEntry:
         harness=raw.get("harness"),
         credential=raw.get("credential"),
         team=raw.get("team", "one"),
+        install=raw.get("install", ""),
+        files=dict(raw.get("files") or {}),
     )
 
 
@@ -143,7 +149,10 @@ def load_registry(path: Path | str | None = None) -> dict[str, RunnerEntry]:
 
 def row_for(registry: Mapping[str, RunnerEntry], harness: str, credential: str) -> RunnerEntry:
     """The one row that serves a card pick; RegistryError when none or several do."""
-    found = [e for e in registry.values() if (e.harness, e.credential) == (harness, credential)]
+    # A row that names no credential serves both kinds of its harness.
+    found = [
+        e for e in registry.values() if e.harness == harness and e.credential in (None, credential)
+    ]
     if len(found) != 1:
         names = ", ".join(e.name for e in found) or "none"
         raise RegistryError(f"no single runner row for {harness} on a {credential} pick: {names}")
@@ -212,6 +221,10 @@ def agent_env(
     """
     for folder in entry.make_dirs:
         Path(folder.format_map(ctx)).mkdir(parents=True, exist_ok=True)
+    for name, text in (entry.files or {}).items():
+        path = Path(ctx["home"]) / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
     if home_files is not None:
         shutil.copytree(home_files, ctx["home"], dirs_exist_ok=True)
     inherited = {k: os.environ[k] for k in entry.pass_env if k in os.environ}
