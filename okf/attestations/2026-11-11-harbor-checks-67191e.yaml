@@ -169,3 +169,31 @@
   status: pass
   method: "Re-read only the passages this commit edits, against the code: ui-lab-consoles.md 'Harbor checks (2026-11-11)' bullet on the check row (services/api/src/ge_api/services/gate.py record_gate_result clears quality_check_passed for a Harbor-checks run; harbor_checks.py record_harbor_checks writes no projection when cancelled; enqueue_harbor_checks no longer clears it); lane-contract.md Harbor checks paragraph (packages/ge-core/src/ge_core/harbor_process.py main catches OSError from _launch_checks_tail and still writes the exit code). The rest of each note was not re-read."
   details: "Review fixes: check verdict cleared at record time, tail start failure leaves the exit code."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/harbor-checks"
+  at: "2026-11-12T01:54:07Z"
+  kind: reread
+  status: pass
+  method: "Read the new section and the matrix pin paragraph against the merged fork commits e9ee17f30 and 27daba738 (harbor/lint/task.py EXTENSION_TABLES and the invalid-task-config branch), packages/ge-core/pyproject.toml, packages/ge-criteria/pyproject.toml and uv.lock at 27daba73; harbor:pin reported upstream unmoved (fdba28fc411e). Linting GE's scaffold with the new pin returned no unknown-config-field. The rest of both notes was not re-read."
+  details: "Pin 64be9814 -> 27daba73 (harbor-patches#92, patch lint-ge-table): lint knows the [ge] table; a misspelt one stays unknown-config-field, a non-table ge is invalid-task-config."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/harbor-checks"
+  at: "2026-11-12T01:54:07Z"
+  kind: reread
+  status: pass
+  method: "Read the new section and the matrix pin paragraph against the merged fork commits e9ee17f30 and 27daba738 (harbor/lint/task.py EXTENSION_TABLES and the invalid-task-config branch), packages/ge-core/pyproject.toml, packages/ge-criteria/pyproject.toml and uv.lock at 27daba73; harbor:pin reported upstream unmoved (fdba28fc411e). Linting GE's scaffold with the new pin returned no unknown-config-field. The rest of both notes was not re-read."
+  details: "Pin 64be9814 -> 27daba73 (harbor-patches#92, patch lint-ge-table): lint knows the [ge] table; a misspelt one stays unknown-config-field, a non-table ge is invalid-task-config."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/harbor-checks"
+  at: "2026-11-12T01:54:08Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentences against the restored web files (tasks/[id]/workbench.tsx GatePanel and task.runGate, verifier-panel manifest writes task.runGate, fork-comparison manifest writes draft.runGate, compare/surface.tsx with HarborChecks beside ModuleHost) and routers/harbor_checks.py _lane. The rest of both notes was not re-read."
+  details: "Harbor checks is an addition: the gate strip, the verifier panel's Run gate, the fork comparison's gate run and the CLI sweeps still start the nop -> oracle ladder; the gate routes' 409 sentence says Harbor checks, beside them, picks an allowed lane."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/harbor-checks"
+  at: "2026-11-12T01:54:08Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentences against the restored web files (tasks/[id]/workbench.tsx GatePanel and task.runGate, verifier-panel manifest writes task.runGate, fork-comparison manifest writes draft.runGate, compare/surface.tsx with HarborChecks beside ModuleHost) and routers/harbor_checks.py _lane. The rest of both notes was not re-read."
+  details: "Harbor checks is an addition: the gate strip, the verifier panel's Run gate, the fork comparison's gate run and the CLI sweeps still start the nop -> oracle ladder; the gate routes' 409 sentence says Harbor checks, beside them, picks an allowed lane."
