@@ -153,8 +153,8 @@ WHERE (analyze_board_trials.task_org, analyze_board_trials.task_name,
                     excluded.job_id, excluded.attempt)
 """
 
-#: The configuration's cells (on the scope's tasks) that a recalculation left out. The
-#: kept list is hashed (`NOT IN`), which no guess at its length can turn into a join.
+#: The configuration's cells (on the scope's tasks) that a recalculation left out.
+#: `NOT IN` hashes the kept list, so a plan made without its length cannot join it.
 _GONE_CELLS = """
 DELETE FROM analyze_board_cells c
  WHERE c.board_id = :board AND c.config_key = :key

@@ -1,0 +1,13 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/analyze-gone-cells-delete"
+  at: "2026-11-12T15:51:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because okf/architectures/analyze-board.md gained four lines on how the stored-cells delete finds the cells to keep (a hashed NOT IN, 2026-11-12). Searched campaigns.md for analyze-board, stored cell, analyze_board_cells, gone, rebuild pass and NOT IN: only its frontmatter resource line names the note, and nothing in it describes stored cells or the rebuild. Not re-read otherwise."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/analyze-gone-cells-delete"
+  at: "2026-11-12T15:51:20Z"
+  kind: reread
+  status: pass
+  method: "Read the 'stored inputs' paragraph (lines 780-805) against services/api/src/ge_api/services/analyze_cells.py (_GONE_CELLS, write_cells, store_inputs) and the timing logs from the local production copy. Not re-read: the rest of the note, which this change does not touch."
+  details: "The stored-cells paragraph now says the delete hashes its kept list, with the measured cost of the join it replaced."
