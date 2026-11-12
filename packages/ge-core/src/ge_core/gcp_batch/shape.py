@@ -175,17 +175,21 @@ def declared_task(task_toml: bytes | str | Mapping[str, Any]) -> DeclaredTask:
         """The environment one verify pass runs in: its separate one, else the task."""
         return env if (found := separate(step)) is None else found
 
-    builds_verifier = any(builds(st) for st in steps) if steps else builds(None)
     on_demand = table("metadata", "ge").get("image_policy") == IMAGE_POLICY_ON_DEMAND
-    # passes build in turn under their own clocks (the task's without a table); on
-    # demand each builds (docker_image aliases tests/Dockerfile) after the task image
-    rebuild = number(env.get("build_timeout_sec"), 600.0) if on_demand else 0.0
-    verifier_build = 0.0
+    # on demand every separate pass builds (docker_image aliases tests/Dockerfile)
     each: list[Mapping[str, Any] | None] = [*steps] if steps else [None]
-    for st in each:
-        found = separate(st)
-        if found is not None and (builds(st) or on_demand):
-            verifier_build += number(found.get("build_timeout_sec"), 600.0) + rebuild
+    built = [
+        found
+        for st in each
+        if (found := separate(st)) is not None and (builds(st) or on_demand)
+    ]
+    builds_verifier = bool(built)
+    # passes build in turn under their own clocks (the task's without a table), each
+    # on demand after the task image
+    rebuild = number(env.get("build_timeout_sec"), 600.0) if on_demand else 0.0
+    verifier_build = sum(
+        number(e.get("build_timeout_sec"), 600.0) + rebuild for e in built
+    )
     passes = [graded_in(st) for st in steps] if steps else [graded_in(None)]
     # Harbor leaves an undeclared size unlimited, so a pass missing CPUs or memory
     # leaves the grader undeclared and its VM at the configured type.

@@ -1322,6 +1322,11 @@ def test_on_demand_an_aliased_verifier_builds_and_shared_passes_never_do():
     )
     assert aliased.verifier_build_sec == 21600 + 600
     assert pulled.verifier_build_sec == 0 and shared.verifier_build_sec == 0
+    # the built alias's grader disk takes the built-verifier factor, the pulled one not
+    assert aliased.builds_verifier and not pulled.builds_verifier
+    assert boot_disk_gb(aliased, 20 * GIB, default=50, cap=500) > boot_disk_gb(
+        pulled, 20 * GIB, default=50, cap=500
+    )
 
 
 def test_steps_inheriting_the_root_verifier_each_count_its_build():
