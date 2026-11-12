@@ -6,6 +6,9 @@ import type {
   RunTargetSelection,
 } from "@/contracts";
 
+/** The launch option a run's reasoning level rides on (`reasoning_effort_kwarg`). */
+export const EFFORT_OPTION = "reasoning_effort";
+
 /** A catalog-bound option's vocabulary is the picked model's; the rest is Harbor's. */
 export function launchOptionChoices(
   option: LaunchOption,
@@ -170,7 +173,13 @@ export function launchOptionRefusal(
     agent,
     gatewayRouted ? { ...target, gateway: "litellm" } : target,
     model,
-  ).find((option) => launchOptionRequired(option, model) && target.options?.[option.name] === undefined);
+  ).find(
+    (option) =>
+      launchOptionRequired(option, model) &&
+      target.options?.[option.name] === undefined &&
+      // A campaign locked at the CLI's default sends no level, as the round it fills ran.
+      !(target.keepsDefaultEffort && option.name === EFFORT_OPTION),
+  );
   if (missing) {
     const needs = `${model?.providerModelId ?? target.providerModelId ?? agent.name} needs a ${missing.name.replaceAll("_", " ")}`;
     // A direct OpenRouter target cannot carry a tier-bound level (`_direct_target_without_effort`).

@@ -23785,9 +23785,45 @@
         "title": "Role",
         "type": "string"
       },
+      "RoundAgentCredentialRead": {
+        "description": "One of the caller's credentials a completion's agent may run on.",
+        "properties": {
+          "credential_id": {
+            "format": "uuid",
+            "title": "Credential Id",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/CredentialKind"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "provider": {
+            "$ref": "#/components/schemas/CredentialProvider"
+          }
+        },
+        "required": [
+          "credential_id",
+          "label",
+          "provider",
+          "kind"
+        ],
+        "title": "RoundAgentCredentialRead",
+        "type": "object"
+      },
       "RoundCompletionRead": {
         "description": "An incomplete round, the run-group requests that re-run its missing tasks\n(post each unchanged), and the tasks that only need grading again.",
         "properties": {
+          "agent_credentials": {
+            "description": "The caller's credentials the agent may run on (`agent_credential_id`); the requests name the picked one.",
+            "items": {
+              "$ref": "#/components/schemas/RoundAgentCredentialRead"
+            },
+            "title": "Agent Credentials",
+            "type": "array"
+          },
           "campaign_id": {
             "anyOf": [
               {
@@ -25165,6 +25201,11 @@
             ],
             "title": "Judge Credential Id"
           },
+          "keeps_default_effort": {
+            "default": false,
+            "title": "Keeps Default Effort",
+            "type": "boolean"
+          },
           "max_concurrency": {
             "anyOf": [
               {
@@ -25384,6 +25425,11 @@
               }
             ],
             "title": "Judge Credential Id"
+          },
+          "keeps_default_effort": {
+            "default": false,
+            "title": "Keeps Default Effort",
+            "type": "boolean"
           },
           "max_concurrency": {
             "anyOf": [
@@ -33453,6 +33499,35 @@
             "minLength": 1,
             "title": "Secret",
             "type": "string"
+          },
+          "stated_balance": {
+            "anyOf": [
+              {
+                "exclusiveMaximum": 10000000000000.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stated Balance"
+          },
+          "stated_balance_on": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stated Balance On"
           }
         },
         "required": [
@@ -33577,6 +33652,30 @@
             ],
             "title": "Revoked At"
           },
+          "stated_balance": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stated Balance"
+          },
+          "stated_balance_on": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stated Balance On"
+          },
           "unusable_reason": {
             "anyOf": [
               {
@@ -33640,6 +33739,35 @@
             "minLength": 1,
             "title": "Secret",
             "type": "string"
+          },
+          "stated_balance": {
+            "anyOf": [
+              {
+                "exclusiveMaximum": 10000000000000.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stated Balance"
+          },
+          "stated_balance_on": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stated Balance On"
           }
         },
         "title": "UserCredentialUpdate",
@@ -38742,7 +38870,7 @@
     },
     "/custom-benchmarks/{benchmark_id}/leaderboard/completion": {
       "get": {
-        "description": "The row's round replayed on the caller's credentials with its model locked,\nunder another judge or admitted CLI version when given; 409 says why not.",
+        "description": "The row's round replayed on the caller's credentials, model locked, under another\njudge, agent credential or admitted CLI version when given; 409 says why not.",
         "operationId": "readPrivateRoundCompletion",
         "parameters": [
           {
@@ -38861,6 +38989,23 @@
                 }
               ],
               "title": "Judge Credential Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "agent_credential_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Agent Credential Id"
             }
           }
         ],
@@ -40964,6 +41109,23 @@
               ],
               "title": "Judge Credential Id"
             }
+          },
+          {
+            "in": "query",
+            "name": "agent_credential_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Agent Credential Id"
+            }
           }
         ],
         "responses": {
@@ -42281,7 +42443,7 @@
     },
     "/datasets/{dataset_id}/leaderboard/completion": {
       "get": {
-        "description": "The round at this panel position replayed on the caller's credentials,\nunder another judge when `judge` is given; 409 says why it cannot match.",
+        "description": "The round at this panel position replayed on the caller's credentials,\nunder another judge or agent credential when given; 409 says why not.",
         "operationId": "getRoundCompletion",
         "parameters": [
           {
@@ -42351,6 +42513,23 @@
                 }
               ],
               "title": "Judge Credential Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "agent_credential_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Agent Credential Id"
             }
           }
         ],
@@ -43180,6 +43359,23 @@
                 }
               ],
               "title": "Judge Credential Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "agent_credential_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Agent Credential Id"
             }
           }
         ],

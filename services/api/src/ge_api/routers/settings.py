@@ -27,6 +27,8 @@ import time
 import zipfile
 from collections import OrderedDict, deque
 from collections.abc import Iterator, Mapping, Sequence
+from datetime import date
+from decimal import Decimal
 from pathlib import PurePosixPath
 from typing import Annotated
 from urllib.parse import quote
@@ -118,6 +120,7 @@ from ge_api.services.credentials import (
     replace_credential_secret,
     revoke_credential,
     set_default_credential,
+    set_stated_balance,
     unusable_reason,
     validate_credential_material,
 )
@@ -139,7 +142,7 @@ from ge_api.services.profile import read_profile, save_profile
 from ge_api.services.se_key_access import grant_se_key
 from ge_api.services.user_cli_models import request_relisting
 from ge_core.adapters.factory import Services
-from ge_core.credentials.usage import ADMIN_KEY_PROVIDERS
+from ge_core.credentials.usage import ADMIN_KEY_PROVIDERS, StatedBalance
 from ge_core.gcp_batch.objects import NamedObjectMissing
 from ge_core.models.compute_providers import COMPUTE_DELIVERY, COMPUTE_PROVIDERS
 from ge_core.models.credential import (
@@ -455,7 +458,14 @@ def _read(
         ),
         gateway_env=_gateway_env(credential, gateway_base_url),
         admin_credential_id=credential.admin_credential_id,
+        stated_balance=credential.stated_balance,
+        stated_balance_on=credential.stated_balance_on,
     )
+
+
+def _stated(amount: Decimal | None, on: date | None) -> StatedBalance | None:
+    """The entered balance a request carries; the schema already pairs the two."""
+    return None if amount is None or on is None else StatedBalance(amount, on)
 
 
 def _usage(report: CredentialUsageReport) -> CredentialUsageRead:
@@ -663,6 +673,7 @@ async def create_user_credential(
             salt=salt,
             expires_at=body.expires_at,
             admin_credential_id=body.admin_credential_id,
+            stated=_stated(body.stated_balance, body.stated_balance_on),
         )
     return _read(credential)
 
@@ -882,6 +893,14 @@ async def update_user_credential(
                 credential_id=credential_id,
                 user_id=principal.user_id,
                 admin_credential_id=body.admin_credential_id,
+            )
+    if "stated_balance" in body.model_fields_set:
+        with _material_refusals():
+            credential = await set_stated_balance(
+                session,
+                credential_id=credential_id,
+                user_id=principal.user_id,
+                stated=_stated(body.stated_balance, body.stated_balance_on),
             )
     if body.label is not None:
         with _material_refusals():

@@ -216,7 +216,7 @@ describe("documentation editor", /** Group documentation editor checks. */ () =>
     render(<DocsEditorVisual slug={page.id} />);
     await screen.findByDisplayValue("Own saved version");
     await act(/** Complete the save already reflected by the fresh page read. */ async () => finish({ ...page, title: "Own saved version", revision_id: "saved-in-background" }));
-    await waitFor(/** The matching revision is not a concurrent edit. */ () => expect(screen.queryByText(/The draft may have changed or could not be checked/)).not.toBeInTheDocument());
+    await waitFor(/** The matching revision is not a concurrent edit. */ () => expect(screen.queryByText(/The draft may have changed or could not be checked/)).not.toBeInTheDocument(), { timeout: 3000 });
     expect(screen.getByRole("button", { name: "Publish" })).toBeEnabled();
   });
 

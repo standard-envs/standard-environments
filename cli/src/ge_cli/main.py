@@ -144,11 +144,7 @@ def registry_refresh_harnesses(
 def registry_smoke_gateway(
     task: Path = typer.Option(..., "--task", help="Trusted smoke task directory."),
     harness: str = typer.Option("goose", "--harness", help="Harness to prove."),
-    model: str = typer.Option(
-        "openrouter/inclusionai/ling-3.0-flash-fin:free",
-        "--model",
-        help="Exact platform gateway model.",
-    ),
+    model: str = typer.Option(..., "--model", help="Exact platform gateway model."),
     timeout_seconds: float = typer.Option(
         1200.0, "--timeout-seconds", min=1, help="Whole Harbor smoke timeout."
     ),

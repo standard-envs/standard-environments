@@ -1,0 +1,35 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/campaign-counts-scored-runs"
+  at: "2026-11-11T23:34:32Z"
+  kind: reread
+  status: pass
+  method: "Read the Rules, 'What a campaign shows that other pages hide' and Event chain sections against campaign_cells.py (_attempts, _finished, finished_cells, _next_cell, recount_campaigns), campaign_reconcile.py (_readopt_returned, _publish) and task-grid.tsx; the Converting a round, Joining and Reads sections were not re-read."
+  details: "A scored run always finishes its task, with a mark while the leaderboard cannot count it; the sweep re-adopts a handed-back task its campaign's group scored; a complete campaign with a mark waits to publish."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/campaign-counts-scored-runs"
+  at: "2026-11-11T23:34:33Z"
+  kind: reread
+  status: pass
+  method: "Read the 'Model names are parsed by LiteLLM' bullet of the Harbor 0.25 pin section against evaluation_config._native_identity and the pinned Harbor's BaseAgent.to_agent_info and parse_model_name; the rest of the note was not re-read."
+  details: "The 0.25 trial record for a name LiteLLM cannot place, and that evaluation_config reads both record forms."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/campaign-counts-scored-runs"
+  at: "2026-11-11T23:34:34Z"
+  kind: reread
+  status: pass
+  method: "Read the evaluation-configuration paragraph (the provider registry sentence) against evaluation_config._native_identity and _model_identity; the rest of the note was not re-read."
+  details: "The provider registry check reads Harbor's recorded model split or whole."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/campaign-counts-scored-runs"
+  at: "2026-11-11T23:34:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for campaigns, rules table and the guide's block ids; it names the campaigns guide only as a section slug and lists no guide rows. Body not re-read."
+  details: "Attestation only: the campaigns guide's rules table gains one row (Scored tasks)."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/campaign-counts-scored-runs"
+  at: "2026-11-11T23:35:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the survey for model_info, provider registry, _native_identity, evaluation configuration and Harbor 0.25; no hit. Body not re-read."
+  details: "Attestation only: run-outcome-classification.md gained one clause on how the provider registry check reads Harbor's recorded model; the survey is about reward scoring."

@@ -70,7 +70,7 @@ from ge_api.services.effective_effort import effective_effort
 from ge_api.services.orgs import org_name_problem
 from ge_api.services.sandbox_stage import SandboxPhase, SandboxStage
 from ge_api.services.trial_analysis import BlockedCode
-from ge_core.credentials.usage import UsageStatus
+from ge_core.credentials.usage import MAX_STATED_BALANCE, UsageStatus
 from ge_core.harbor.harness_releases import VersionCheck
 from ge_core.harbor.launch_options import GATEWAY_OPTION_PROVIDERS
 from ge_core.harbor.provider_support import KeyResolution
@@ -1178,6 +1178,11 @@ class RunGroupLaunchRequest(BaseModel):
         default_factory=dict, max_length=16
     )
     model_effort: str | None = Field(default=None, min_length=1, max_length=32)
+    #: Names no level, as a round recorded at the CLI's default ran; round fills set it.
+    # Review finding shown invalid (PR 1762): any API caller may set it, as the approved
+    # plan's rules box chose; it only reproduces a pre-#1686 default round, is refused
+    # beside a level, and only server-built round plans set it, never the launcher.
+    keeps_default_effort: bool = False
     #: Same as `JobSubmitRequest`; None takes each task's own default.
     continue_until_budget: bool | None = None
     #: Same as `JobSubmitRequest`, applied to every child job.
@@ -3502,6 +3507,16 @@ class UserCredentialCreate(BaseModel):
     expires_at: datetime | None = None
     #: The owner's admin key this API key reads its spend through, if any.
     admin_credential_id: UUID | None = None
+    #: An admin key's balance copied from the provider (USD), with the day read.
+    stated_balance: Annotated[Decimal, Field(ge=0, lt=MAX_STATED_BALANCE)] | None = None
+    stated_balance_on: date | None = None
+
+    @model_validator(mode="after")
+    def balance_comes_with_its_day(self) -> UserCredentialCreate:
+        """Refuse a balance without the day it was read, or a day without a balance."""
+        if (self.stated_balance is None) != (self.stated_balance_on is None):
+            raise ValueError("send the balance and the day it was read together")
+        return self
 
     @model_validator(mode="after")
     def api_key_only_providers(self) -> UserCredentialCreate:
@@ -3573,6 +3588,9 @@ class UserCredentialRead(ORMModel):
     gateway_env: dict[str, str] | None = None
     #: The admin key this API key reads its spend through, when one is assigned.
     admin_credential_id: UUID | None = None
+    #: An admin key's entered balance (USD) and the day it was read, when set.
+    stated_balance: Decimal | None = None
+    stated_balance_on: date | None = None
 
 
 class UsageWindowRead(BaseModel):
@@ -3620,11 +3638,20 @@ class UserCredentialUpdate(BaseModel):
     secret: CredentialSecret | SkipJsonSchema[None] = None
     #: An admin key to read this API key's spend through; null removes it.
     admin_credential_id: UUID | None = None
+    #: An admin key's entered balance and its day, sent together; both null clear it.
+    stated_balance: Annotated[Decimal, Field(ge=0, lt=MAX_STATED_BALANCE)] | None = None
+    stated_balance_on: date | None = None
 
     @model_validator(mode="after")
     def some_field_was_set(self) -> UserCredentialUpdate:
         if not self.model_fields_set:
             raise ValueError("nothing to change")
+        balance = {"stated_balance", "stated_balance_on"} & self.model_fields_set
+        if balance and (
+            len(balance) == 1
+            or (self.stated_balance is None) != (self.stated_balance_on is None)
+        ):
+            raise ValueError("send a balance with its day, or both as null to clear")
         if "label" in self.model_fields_set and self.label is None:
             raise ValueError("label cannot be cleared")
         if "secret" in self.model_fields_set and self.secret is None:
@@ -4548,6 +4575,15 @@ class RoundRegradeRead(BaseModel):
     trial_id: UUID
 
 
+class RoundAgentCredentialRead(BaseModel):
+    """One of the caller's credentials a completion's agent may run on."""
+
+    credential_id: UUID
+    label: str
+    provider: CredentialProvider
+    kind: CredentialKind
+
+
 class RoundCompletionRead(BaseModel):
     """An incomplete round, the run-group requests that re-run its missing tasks
     (post each unchanged), and the tasks that only need grading again."""
@@ -4566,6 +4602,11 @@ class RoundCompletionRead(BaseModel):
         default=None,
         description="A live campaign holding some of the round's missing tasks, which"
         " these requests leave out.",
+    )
+    agent_credentials: list[RoundAgentCredentialRead] = Field(
+        default_factory=list,
+        description="The caller's credentials the agent may run on"
+        " (`agent_credential_id`); the requests name the picked one.",
     )
 
     @model_validator(mode="after")

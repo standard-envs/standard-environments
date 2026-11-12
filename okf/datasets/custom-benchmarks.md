@@ -1209,7 +1209,9 @@ scored task itself, else its family's newest member, preferring one the group's 
 range admits when a benchmark holds several versions of one family. That lookup reads only
 members visible to the caller (`visible_to`), so a share reader's missing-task list and plan
 never name a member hidden from them, such as an unapproved skill2env task.
-The model, reasoning, harness and options stay locked; the judge may change. An exact
+The model, reasoning, harness and options stay locked; the judge may change, and since
+2026-11-11 so may the agent's credential (`agent_credential_id`, on both routes, as on the
+public completion). A round recorded at the CLI's default replays with no level. An exact
 Standard row keeps its CLI version. A pooled row (a model group, or a saved comparison
 that pools across runs) lists the versions its group admits for the source run's harness,
 newest release first (`harness_versions`), pre-set to the source run's (`harness_version`),

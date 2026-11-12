@@ -425,9 +425,10 @@ async def _completion_read(
     harness_version: str | None,
     judge: list[str] | None,
     judge_credential_id: UUID | None,
+    agent_credential_id: UUID | None,
 ) -> RoundCompletionRead:
     """One model group's round replayed with its model locked, on the caller's
-    credentials and under the chosen judge and admitted CLI version."""
+    credentials and under the chosen judge, agent credential and CLI version."""
     override = judge_override(judge, judge_credential_id)
 
     async def plan() -> RoundCompletion:
@@ -454,6 +455,7 @@ async def _completion_read(
             storage=services.storage,
             judge=override,
             harness_version=harness_version,
+            agent_credential_id=agent_credential_id,
         )
 
     try:
@@ -507,6 +509,7 @@ async def benchmark_round_completion(
     harness_version: Annotated[str | None, Query(max_length=128)] = None,
     judge: Annotated[list[str] | None, Query(max_length=8)] = None,
     judge_credential_id: UUID | None = None,
+    agent_credential_id: UUID | None = None,
 ) -> RoundCompletionRead:
     """Run-group requests that complete a benchmark model group's next round."""
     return await _completion_read(
@@ -522,6 +525,7 @@ async def benchmark_round_completion(
         harness_version=harness_version,
         judge=judge,
         judge_credential_id=judge_credential_id,
+        agent_credential_id=agent_credential_id,
     )
 
 
@@ -572,6 +576,7 @@ async def dataset_round_completion(
     harness_version: Annotated[str | None, Query(max_length=128)] = None,
     judge: Annotated[list[str] | None, Query(max_length=8)] = None,
     judge_credential_id: UUID | None = None,
+    agent_credential_id: UUID | None = None,
 ) -> RoundCompletionRead:
     """Run-group requests that complete a dataset model group's next round."""
     return await _completion_read(
@@ -587,4 +592,5 @@ async def dataset_round_completion(
         harness_version=harness_version,
         judge=judge,
         judge_credential_id=judge_credential_id,
+        agent_credential_id=agent_credential_id,
     )

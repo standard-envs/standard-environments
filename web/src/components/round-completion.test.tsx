@@ -118,10 +118,10 @@ describe("RowRoundProgress", /** The panel a private or model-group page shows. 
     await user.click(within(round).getByRole("button", { name: "Complete this round (1 task)" }));
 
     const confirm = await screen.findByRole("group", { name: "Confirm round completion" });
-    expect(plan).toHaveBeenLastCalledWith(standard(1), null, null);
+    expect(plan).toHaveBeenLastCalledWith(standard(1), null, null, null);
     expect(within(confirm).getByRole("link", { name: "task-1" })).toHaveAttribute("href", `/tasks/${TASK}`);
     await user.selectOptions(within(confirm).getByRole("combobox", { name: "CLI version" }), "0.156.1");
-    await waitFor(() => expect(plan).toHaveBeenLastCalledWith(standard(1), null, "0.156.1"));
+    await waitFor(() => expect(plan).toHaveBeenLastCalledWith(standard(1), null, "0.156.1", null));
     await user.click(within(confirm).getByRole("button", { name: "Launch 1 task" }));
 
     await waitFor(() => expect(submit).toHaveBeenCalledWith({ ...request, run: { harness_versions: { codex: "0.156.1" } } }));
@@ -142,6 +142,58 @@ describe("RowRoundProgress", /** The panel a private or model-group page shows. 
 
     await screen.findByRole("group", { name: "Confirm round completion" });
     expect(screen.queryByRole("combobox", { name: "CLI version" })).not.toBeInTheDocument();
+  });
+
+  it("offers the caller's keys and sign-ins for the agent and re-plans on the pick", /** The agent's credential is not the round's identity, so any offered one fills it. */ async () => {
+    const user = userEvent.setup();
+    const KEY = "22222222-2222-4222-8222-222222222222";
+    const SIGN_IN = "33333333-3333-4333-8333-333333333333";
+    const request = { idempotency_key: "complete-round:agent", selection: { mode: "subset", task_ids: [TASK] } };
+    const plan = vi.spyOn(datasetApi, "fetchRoundCompletion").mockImplementation(
+      async (_target, _judge, _version, credential) => ({
+        kind: "ready",
+        missingTaskCount: 1,
+        requests: [{ ...request, run: { credential_id: credential ?? KEY } }],
+        regrades: [],
+        harnessVersions: ["0.155.0"],
+        harnessVersion: "0.155.0",
+        agentCredentials: [
+          { id: KEY, label: "work_key", provider: "anthropic", kind: "api_key" },
+          { id: SIGN_IN, label: "second_account", provider: "anthropic", kind: "oauth_subscription" },
+        ],
+      }),
+    );
+    const submit = vi.spyOn(runGroupsApi, "submitRunGroupBody").mockResolvedValue(
+      { groupId: "11111111-1111-4111-8111-111111111111" } as runGroupsApi.RunGroup,
+    );
+    mount(incompleteRowRounds([row()], (_row, roundNumber) => standard(roundNumber)));
+
+    await user.click(screen.getByRole("button", { name: "Complete this round (1 task)" }));
+    const confirm = await screen.findByRole("group", { name: "Confirm round completion" });
+    const picker = within(confirm).getByRole("combobox", { name: "Agent credential" });
+    expect(picker).toHaveValue(KEY);
+    expect(within(picker).getByRole("option", { name: "second_account (anthropic · OAuth subscription)" })).toBeInTheDocument();
+    await user.selectOptions(picker, SIGN_IN);
+
+    await waitFor(() => expect(plan).toHaveBeenLastCalledWith(standard(1), null, null, SIGN_IN));
+    await waitFor(() => expect(picker).toHaveValue(SIGN_IN));
+    await user.click(within(confirm).getByRole("button", { name: "Launch 1 task" }));
+    await waitFor(() => expect(submit).toHaveBeenCalledWith({ ...request, run: { credential_id: SIGN_IN } }));
+  });
+
+  it("shows no agent credential choice when the plan offers one or none", /** A sole credential, or platform funding, has nothing to pick. */ async () => {
+    const user = userEvent.setup();
+    vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue({
+      kind: "ready", missingTaskCount: 1, requests: [{}], regrades: [],
+      harnessVersions: ["0.155.0"], harnessVersion: "0.155.0",
+      agentCredentials: [{ id: "k", label: "only_key", provider: "anthropic", kind: "api_key" }],
+    });
+    mount(incompleteRowRounds([row()], (_row, roundNumber) => standard(roundNumber)));
+
+    await user.click(screen.getByRole("button", { name: "Complete this round (1 task)" }));
+
+    await screen.findByRole("group", { name: "Confirm round completion" });
+    expect(screen.queryByRole("combobox", { name: "Agent credential" })).not.toBeInTheDocument();
   });
 
   it("reads the missing tasks when the list opens, and names a round no longer offered", /** A panel at rest reads nothing; opening the list reads `round-gap`. */ async () => {
@@ -196,7 +248,7 @@ describe("RowRoundProgress", /** The panel a private or model-group page shows. 
     await user.click(screen.getByRole("button", { name: "Complete this round (1 task)" }));
 
     await screen.findByRole("group", { name: "Confirm round completion" });
-    expect(plan).toHaveBeenLastCalledWith(standard(1), null, null);
+    expect(plan).toHaveBeenLastCalledWith(standard(1), null, null, null);
   });
 
   it("keeps a picked CLI version when only the round's judge route refuses it", /** Review 1444: a judge-route refusal says nothing about the version, so the pick stays. */ async () => {
@@ -217,7 +269,7 @@ describe("RowRoundProgress", /** The panel a private or model-group page shows. 
     await user.click(screen.getByRole("radio", { name: "Choose another judge" }));
     await user.click(screen.getByRole("radio", { name: /^Keep the round's judge/ }));
 
-    await waitFor(() => expect(plan).toHaveBeenLastCalledWith(standard(1), null, "0.156.1"));
+    await waitFor(() => expect(plan).toHaveBeenLastCalledWith(standard(1), null, "0.156.1", null));
   });
 
   it("starts a new plan from the default version after a launch refuses the pick", /** Review 1444: a version the group stopped admitting must not stick. */ async () => {
@@ -236,7 +288,7 @@ describe("RowRoundProgress", /** The panel a private or model-group page shows. 
     await screen.findByText("0.156.1 is not a version this group admits");
     await user.click(screen.getByRole("button", { name: "Complete this round (1 task)" }));
 
-    await waitFor(() => expect(plan).toHaveBeenLastCalledWith(standard(1), null, null));
+    await waitFor(() => expect(plan).toHaveBeenLastCalledWith(standard(1), null, null, null));
     expect(await screen.findByRole("combobox", { name: "CLI version" })).toHaveValue("0.155.0");
   });
 
@@ -412,6 +464,52 @@ describe("RowRoundProgress", /** The panel a private or model-group page shows. 
       run: { wire: run },
       runImmediately: true,
     });
+  });
+
+  it("lets a converted round's start set how many tasks run at a time", /** The field opens on the plan's cap, and a changed one posts in the run. */ async () => {
+    const user = userEvent.setup();
+    const run = { agents: ["codex"], credential_id: "cred-1", max_concurrency: 2 };
+    vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue({
+      kind: "ready", missingTaskCount: 1, regrades: [],
+      requests: [{ idempotency_key: "complete-round:private", selection: { mode: "subset", task_ids: [TASK] }, run }],
+      missingTasks: [{ taskId: TASK, name: "task-1", taskVersion: 1 }],
+    });
+    const launch = vi.spyOn(campaignsApi, "launchCampaignRange").mockResolvedValue({ campaignId: "camp-1", claimed: 1 });
+    mount(incompleteRowRounds([row()], (_row, roundNumber) => standard(roundNumber)), true);
+
+    await user.click(screen.getByRole("button", { name: "Convert to Campaign" }));
+    const confirm = await screen.findByRole("group", { name: "Convert round to campaign" });
+    const cap = within(confirm).getByRole("spinbutton", { name: "Tasks at a time" });
+    expect(cap).toHaveValue(2);
+    await user.clear(cap);
+    await user.type(cap, "0");
+    expect(within(confirm).getByRole("button", { name: "Start campaign" })).toBeDisabled();
+    await user.clear(cap);
+    await user.type(cap, "8");
+    await user.click(within(confirm).getByRole("button", { name: "Start campaign" }));
+
+    await waitFor(() => expect(launch).toHaveBeenCalled());
+    expect(launch.mock.calls[0]![0].run).toEqual({ wire: { ...run, max_concurrency: 8 } });
+  });
+
+  it("starts a converted round with no cap when its field is cleared", /** Blank means every task at once, posted as null over the plan's cap. */ async () => {
+    const user = userEvent.setup();
+    const run = { agents: ["codex"], credential_id: "cred-1", max_concurrency: 2 };
+    vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue({
+      kind: "ready", missingTaskCount: 1, regrades: [],
+      requests: [{ idempotency_key: "complete-round:private", selection: { mode: "subset", task_ids: [TASK] }, run }],
+      missingTasks: [{ taskId: TASK, name: "task-1", taskVersion: 1 }],
+    });
+    const launch = vi.spyOn(campaignsApi, "launchCampaignRange").mockResolvedValue({ campaignId: "camp-1", claimed: 1 });
+    mount(incompleteRowRounds([row()], (_row, roundNumber) => standard(roundNumber)), true);
+
+    await user.click(screen.getByRole("button", { name: "Convert to Campaign" }));
+    const confirm = await screen.findByRole("group", { name: "Convert round to campaign" });
+    await user.clear(within(confirm).getByRole("spinbutton", { name: "Tasks at a time" }));
+    await user.click(within(confirm).getByRole("button", { name: "Start campaign" }));
+
+    await waitFor(() => expect(launch).toHaveBeenCalled());
+    expect(launch.mock.calls[0]![0].run).toEqual({ wire: { ...run, max_concurrency: null } });
   });
 
   it("pledges at most one launch, which the server fills with the round's own missing tasks", /** Ordinals cannot name a saved comparison's missing tasks, so a convert is one start. */ async () => {

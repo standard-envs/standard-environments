@@ -83,7 +83,7 @@ target-version = "py312"
 # regeneration a conflict, and a migration is a historical record rather than
 # code anyone reads for style.
 # The run-analysis eval tasks are written by their generator, byte for byte, the same way.
-extend-exclude = ["services/api/migrations/versions", "packages/plugins/run-analysis/evals/tasks", "packages/plugins/benchmark-builder/evals/tasks", "packages/plugins/open-code-review/evals/tasks"]
+extend-exclude = ["services/api/migrations/versions", "packages/plugins/run-analysis/evals/tasks", "packages/plugins/benchmark-builder/evals/tasks"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM"]
