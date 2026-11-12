@@ -764,6 +764,26 @@ async def external_order(
             "their SE key",
             code="not_yours",
         )
+    # A sign-in past its expiry is rotated before its health is read, as a job's
+    # preflight does (`preflight_refresh`); a revoked one is refused by the refresh.
+    if (credential.provider, credential.kind) in REFRESHABLE:
+        try:
+            credential = (
+                await refresh_subscription_credential_if_due(
+                    session,
+                    store,
+                    credential_id=credential.credential_id,
+                    user_id=credential.user_id,
+                    within=preflight_lead(credential),
+                )
+                or credential
+            )
+        except (
+            OAuthRefreshRefused,
+            OAuthRefreshUnavailable,
+            CredentialUnusable,
+        ) as exc:
+            raise PluginRunRefused(_OWN_UNUSABLE, code="credential_unusable") from exc
     if credential_health(credential) not in RUNNABLE_HEALTH:
         raise PluginRunRefused(_OWN_UNUSABLE, code="credential_unusable")
     effort = _effort(pick.agent_options)
@@ -786,24 +806,6 @@ async def external_order(
     # written back here. The platform refreshes first, so the runner starts on a fresh
     # token; whether its CLI still rewrites the file is measured when the workflows
     # start asking, and the write-back ships with them (TM-36).
-    if (credential.provider, credential.kind) in REFRESHABLE:
-        try:
-            credential = (
-                await refresh_subscription_credential_if_due(
-                    session,
-                    store,
-                    credential_id=credential.credential_id,
-                    user_id=credential.user_id,
-                    within=preflight_lead(credential),
-                )
-                or credential
-            )
-        except (
-            OAuthRefreshRefused,
-            OAuthRefreshUnavailable,
-            CredentialUnusable,
-        ) as exc:
-            raise PluginRunRefused(_OWN_UNUSABLE, code="credential_unusable") from exc
     secret = agent_secret(
         cli.run,
         credential.provider,

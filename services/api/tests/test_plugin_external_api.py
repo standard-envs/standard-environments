@@ -3,13 +3,16 @@ app launches it, and one route hands the card's pick to its runner."""
 
 from __future__ import annotations
 
+import json
 import logging
 import time
 from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from uuid import UUID
 
 import pytest
-from test_credentials import _codex_auth_json
+from test_credentials import _codex_auth_json, _codex_jwt, _token_endpoint
 from test_plugin_roles_api import _write_role_plugin
 from test_plugin_runs_api import ADMIN, ANTHROPIC_KEY, DEV, LAB, _credential
 from test_plugin_runs_api import _catalog_admits_the_model as _catalog_admits_the_model
@@ -157,6 +160,42 @@ async def test_each_order_is_logged_where_the_apis_warning_root_still_prints_it(
         f"plugin order: {PLUGIN} on claude-code for {ADMIN} ('owner/repo' #'12')"
     ]
     assert ANTHROPIC_KEY not in caplog.text
+
+
+async def test_an_order_refreshes_an_expired_sign_in_before_judging_it(
+    client, session, users, monkeypatch
+) -> None:  # noqa: ANN001
+    """As a job's preflight does: a sign-in past its expiry with a working refresh
+    token is rotated and handed out, not refused."""
+    from ge_api.db.tables import UserCredential
+    from ge_api.services import credentials, plugin_runs
+
+    fresh = int(time.time()) + 86_400 * 10
+    credential = await _credential(
+        client,
+        secret=_codex_auth_json(exp=int(time.time()) + 86_400),
+        kind="oauth_subscription",
+        label="chatgpt_login",
+    )
+    await _save(client, {**CODEX, "credential_id": credential})
+    row = await session.get_one(UserCredential, UUID(credential))
+    row.expires_at = datetime.now(UTC) - timedelta(hours=2)
+    await session.commit()
+
+    async def refresh(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
+        """The service's refresh, answered by the recorded token endpoint."""
+        async with _token_endpoint(exp=fresh) as http:
+            return await credentials.refresh_subscription_credential_if_due(
+                *args, **kwargs, http=http
+            )
+
+    monkeypatch.setattr(plugin_runs, "refresh_subscription_credential_if_due", refresh)
+
+    order = await _order(client)
+
+    assert order.status_code == 200, order.text
+    login = json.loads(order.json()["files"][".codex/auth.json"])
+    assert login["tokens"]["access_token"] == _codex_jwt(fresh)
 
 
 async def test_an_order_hands_a_sign_in_token_in_its_clis_variable(
