@@ -52,3 +52,28 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named because run-submission.md's Settings, Plugins paragraph gained one sentence (an external plugin's page offers Admins only and Off and lists no recent runs). Searched each note for external plugin, settings/plugins, launch_levels and Admins only: no hits about plugin settings (temporal-orchestration and worker-loop use 'external' for runner handles and orchestration). Not re-read otherwise."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/review-plugin-cards"
+  at: "2026-11-12T16:45:56Z"
+  kind: reread
+  status: pass
+  method: "Read the /app paragraph on packages/plugins against scripts/build_hosted_image.py _plugin_paths and _is_external; test_every_plugin_path_the_image_archives_exists_at_head failed before (git archive: pathspec open-code-review/src did not match) and passes after. The rest of the runbook was not re-read."
+  details: "External plugins (2026-11-12): the /app paragraph says an external plugin ships its plugin.toml alone."
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "claude/review-plugin-cards"
+  at: "2026-11-12T16:45:57Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because scripts/build_hosted_image.py's _plugin_paths now ships an external plugin's manifest without its src/. Searched each note for _plugin_paths, packages/plugins, plugin.toml and in-app plugin: the only hits are earlier attestation records; no sentence says what the image holds of a plugin. Not re-read otherwise."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/review-plugin-cards"
+  at: "2026-11-12T16:45:57Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because scripts/build_hosted_image.py's _plugin_paths now ships an external plugin's manifest without its src/. Searched each note for _plugin_paths, packages/plugins, plugin.toml and in-app plugin: the only hits are earlier attestation records; no sentence says what the image holds of a plugin. Not re-read otherwise."
+- note: "okf/runbooks/nightly-database-dumps.md"
+  by: "claude/review-plugin-cards"
+  at: "2026-11-12T16:45:57Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because scripts/build_hosted_image.py's _plugin_paths now ships an external plugin's manifest without its src/. Searched each note for _plugin_paths, packages/plugins, plugin.toml and in-app plugin: the only hits are earlier attestation records; no sentence says what the image holds of a plugin. Not re-read otherwise."

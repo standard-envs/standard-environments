@@ -574,6 +574,8 @@ def test_an_external_plugin_needs_only_its_card_and_one_role(tmp_path: Path) -> 
         ('targets = ["jobs"]\n', "targets"),
         ("agent_timeout_sec = 60\n", "agent_timeout_sec"),
         ("conversational = true\n", "conversational"),
+        # A lane has a default, so only one the manifest names counts as declared.
+        ('lane = "gcpbatch"\n', "lane"),
         ('[step]\nbefore = "src:before"\n', "step"),
         ('[skill]\nname = "go"\nentry = "SKILL.md"\n', "skill"),
     ],

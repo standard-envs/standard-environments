@@ -782,6 +782,10 @@ async def external_order(
             gateway_file_texts(cli.run, base_url=address),
             cli.run.api_key_env,
         )
+    # Reviewed 2026-11-12 (pre-push review): a login the runner's CLI rotates is not
+    # written back here. The platform refreshes first, so the runner starts on a fresh
+    # token; whether its CLI still rewrites the file is measured when the workflows
+    # start asking, and the write-back ships with them (TM-36).
     if (credential.provider, credential.kind) in REFRESHABLE:
         try:
             credential = (

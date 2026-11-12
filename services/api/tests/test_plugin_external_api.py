@@ -245,6 +245,42 @@ async def test_an_order_goes_only_to_the_admin_whose_credential_it_is(
     assert ANTHROPIC_KEY not in other.text
 
 
+async def test_a_refused_order_is_logged_with_its_reason(client, users, caplog) -> None:  # noqa: ANN001
+    """A key trying a card it may not read leaves a line, as a served order does."""
+    caplog.set_level(logging.INFO, logger=ORDER_LOG)
+
+    assert (await _order(client)).status_code == 409
+
+    lines = [r.getMessage() for r in caplog.records if r.name == ORDER_LOG]
+    assert lines == [
+        f"plugin order refused (not_set_up): {PLUGIN} for {ADMIN} ('owner/repo' #'12')"
+    ]
+
+
+async def test_an_order_is_never_stored_by_a_cache_and_needs_no_body(
+    client, users
+) -> None:  # noqa: ANN001
+    """The answer can hold a login, and what a runner says of its run is optional."""
+    credential = await _credential(
+        client, provider="anthropic", secret=ANTHROPIC_KEY, label="anthropic_key"
+    )
+    await _save(client, {**CLAUDE, "credential_id": credential})
+    long_name = "owner/" + "r" * 400
+
+    bare = await client.post(
+        f"/settings/plugins/{PLUGIN}/order", headers=as_user(ADMIN)
+    )
+    named = await client.post(
+        f"/settings/plugins/{PLUGIN}/order",
+        json={"repository": long_name, "pull_request": "9" * 60},
+        headers=as_user(ADMIN),
+    )
+
+    assert bare.status_code == 200, bare.text
+    assert bare.headers["cache-control"] == "no-store"
+    assert named.status_code == 200, named.text
+
+
 async def test_a_plugin_the_app_runs_has_no_order(client, users) -> None:  # noqa: ANN001
     """Only an external plugin's pick leaves the app this way."""
     refused = await _order(client, plugin="run-analysis")

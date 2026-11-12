@@ -403,6 +403,8 @@ class ResourcesSpec(_Strict):
 #: What only a run inside the app reads, so an external plugin's manifest names none.
 _RUN_ONLY = (
     "conversational",
+    "conversation",
+    "lane",
     "targets",
     "agent_timeout_sec",
     "resources",
@@ -464,7 +466,12 @@ class PluginManifest(_Strict):
             if self.agent_timeout_sec <= 0:
                 raise ValueError("agent_timeout_sec must be greater than 0")
             return self
-        declared = [name for name in _RUN_ONLY if getattr(self, name)]
+        # A field with a default (`lane`) counts only when the manifest names it.
+        declared = [
+            name
+            for name in _RUN_ONLY
+            if name in self.model_fields_set and getattr(self, name)
+        ]
         if declared:
             raise ValueError(
                 f"an external plugin runs outside the app, so it has no {declared[0]}"

@@ -19998,7 +19998,6 @@
           "pull_request": {
             "anyOf": [
               {
-                "maxLength": 40,
                 "type": "string"
               },
               {
@@ -20010,7 +20009,6 @@
           "repository": {
             "anyOf": [
               {
-                "maxLength": 200,
                 "type": "string"
               },
               {
@@ -54659,11 +54657,18 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/PluginOrderRequest"
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/PluginOrderRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
               }
             }
-          },
-          "required": true
+          }
         },
         "responses": {
           "200": {

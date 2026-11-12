@@ -5456,8 +5456,8 @@ class PluginSettingsRead(PluginPickWrite):
 class PluginOrderRequest(BaseModel):
     """What an external plugin's runner says of the run it asks for; logged only."""
 
-    repository: str | None = Field(default=None, max_length=200)
-    pull_request: str | None = Field(default=None, max_length=40)
+    repository: str | None = None
+    pull_request: str | None = None
 
 
 class PluginOrderRead(BaseModel):
