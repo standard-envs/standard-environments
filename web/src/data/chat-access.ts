@@ -14,7 +14,7 @@ export interface ChatAccess {
 }
 
 /** Whether the caller may chat with *plugin*, from its launch switch and their picks:
- *  hidden when it is off or limited to admins, and a pick away when they have none. */
+ *  hidden when it is off or limited to admins, and asked for a pick when they have none. */
 export function useChatAccess(plugin: string): ChatAccess {
   const { identity } = useIdentity();
   const options = useQuery({

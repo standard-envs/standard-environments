@@ -183,6 +183,58 @@ async def test_a_users_task_qa_reads_only_what_they_may_read(
     assert other.status_code == 404, other.text
 
 
+async def test_a_user_reaches_no_route_of_someone_elses_conversation(
+    client, session, qa, api_app
+) -> None:
+    """With Task QA on Everyone, every session route still answers 404 to a user who is
+    let in by the switch but does not own the conversation."""
+    from contextlib import asynccontextmanager
+
+    @asynccontextmanager
+    async def factory():  # noqa: ANN202
+        """Keep the stream's first authorization in the isolated test transaction."""
+        yield session
+
+    api_app.state.sessionmaker = factory
+    row, context = qa
+    await _launch(client, session, "task-qa", "everyone")
+    await _own_pick(client, OWNER, "task-qa")
+    headers = as_user(OWNER)
+    path = f"/task-qa/sessions/{row['session_id']}"
+    reads = (
+        "",
+        "/export",
+        "/prompts",
+        "/task-runs",
+        "/stream",
+        "/artifacts/0",
+        "/refinement-targets",
+        "/refinements",
+        f"/refinements/{uuid4()}/evidence?source_id={uuid4()}",
+        f"/turns/{uuid4()}/sources/{uuid4()}",
+    )
+    for suffix in reads:
+        response = await client.get(path + suffix, headers=headers)
+        assert response.status_code == 404, (suffix, response.text)
+    message = {"request_id": str(uuid4()), "message": "mine?", "context_revision": 1}
+    writes = (
+        ("POST", "/messages", message),
+        ("PUT", "/context", {"expected_revision": 1, "context": context}),
+        ("POST", "/interrupt", None),
+        ("POST", f"/proposals/{uuid4()}/approve", None),
+        ("POST", f"/proposals/{uuid4()}/experiment", None),
+        ("PUT", f"/turns/{uuid4()}/feedback", {"value": "positive"}),
+        ("POST", f"/refinements/{uuid4()}/launch", None),
+    )
+    for method, suffix, body in writes:
+        response = await client.request(
+            method, path + suffix, json=body, headers=headers
+        )
+        assert response.status_code == 404, (suffix, response.text)
+    listed = await client.get("/task-qa/sessions", headers=headers)
+    assert listed.json()["items"] == []
+
+
 async def test_unsharing_a_task_stops_the_chat_that_read_it(
     client, session, qa
 ) -> None:

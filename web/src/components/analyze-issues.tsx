@@ -109,7 +109,7 @@ export type IssuesReport = { readonly analysisId?: string; readonly status?: Ana
  *  *reports* (each analysis id and status) moves when one is filed, so its issues appear without a reload. */
 export function AnalyzeIssues({ source, reports }: { source: BenchmarkSource; reports: readonly IssuesReport[] }) {
   const { identity } = useIdentity();
-  // Task QA's launch switch decides who is offered a refinement, not the reader's role.
+  // Task QA's launch switch decides who is offered a refinement.
   const refinable = useChatAccess(TASK_QA_PLUGIN).shown && source.kind === "custom";
   const issuesOptions = issuesQuery(identity.userId, source, reports.map((report) => `${report.analysisId}:${report.status}`).join());
   const listed = useQuery(issuesOptions);

@@ -85,7 +85,7 @@ function IdentityTasksPage({
   capabilities: ModuleCapabilities;
 }) {
   const router = useRouter();
-  // The builder's launch switch decides who is offered it, not the viewer's role.
+  // The builder's launch switch decides who is offered it.
   const builder = useChatAccess(BUILDER.name);
   const [forkOffset, setForkOffset] = useState(0);
   /* My Tasks: the corpus lives under /benchmarks — this page is the caller's

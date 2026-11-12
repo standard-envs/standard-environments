@@ -122,7 +122,7 @@ function CustomBenchmarkDetailView({
   const [requestedView, selectView] = useUrlView(initialView, CUSTOM_BENCHMARK_VIEWS);
   const groupId = useUrlParam("group", initialGroupId);
   const issue = useUrlParam("issue", issueId);
-  // Task QA's launch switch decides who gets its tab, not the viewer's role.
+  // Task QA's launch switch decides who gets its tab.
   const qaAccess = useChatAccess(TASK_QA_PLUGIN);
   const view = requestedView === "qa" && !qaAccess.shown ? "tasks" : requestedView;
   const comparisonEnabled = view === "analyze" || view === "leaderboard";

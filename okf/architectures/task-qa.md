@@ -202,7 +202,7 @@ next to run plugins and skill2env. It reads the session rows as they are and wri
 Changing the harness or credential applies to new conversations; existing sessions
 keep their frozen credential while it remains healthy and its owner active.
 Off, clearing the configured credential, and credential revocation still stop them.
-On Everyone a session runs on its starter's own pick, so clearing the card's stops none.
+On Everyone a session runs on its starter's own pick, so clearing the card's credential stops no session.
 A session on an API key always goes through the platform gateway like a plugin run
 (2026-11-07), the key being any provider's the gateway can call: where the deployment has no
 gateway or user-funded routing is off, `create_session` refuses it (409), and a generation whose
@@ -699,7 +699,7 @@ QA's three benchmark routes check the switch for the default plugin (`TaskQaUser
 a turn and every owner read (history, stream, export, artifacts, cited sources) need only
 ownership. Evidence stays scoped by the caller's own rights, so a user who is not an admin
 reads benchmarks they own, tasks visible to them, their own runs and trials visible to them
-(`authorize_context`); a benchmark only shared with them gives no Task QA.
+(`authorize_context`); Task QA does not open on a benchmark that is only shared with them.
 
 The web asks `GET /analyses/launch-options?plugin=<name>` through `useChatAccess`
 (`web/src/data/chat-access.ts`) at every entry point: the Task QA tab, the chat component,
@@ -1115,7 +1115,7 @@ Evaluation setup remains in the refinement card.
 
 The Analyze panel offers Refine on an issue whose `where` is `agent_setup`, on a custom benchmark,
 to a reader Task QA's launch switch lets in, unless the issue is dismissed. A reader the benchmark
-is only shared with lands on a note that Task QA opens for its owner. Other kinds and public datasets show no button: the loop
+is only shared with sees a note that Task QA opens for its owner. Other kinds and public datasets show no button: the loop
 tunes the agent's setup, and a refinement target is a benchmark's Prompts. Production held 525
 `agent_setup` issues of 846 on 2026-11-01.
 

@@ -2741,6 +2741,9 @@ Its layered checkpoint includes both and is rooted by the digest-constrained
 runtime. Transcript, evidence and proposal metadata remain in Postgres. Approved
 prompt comparisons use the existing run-group submission and lane storage paths.
 See [Task QA](task-qa.md) for the separate conversation runtime.
+Two routes read those trace files back, each streamed from the CAS and never read whole: the
+conversation's owner (`GET /task-qa/sessions/{id}/artifacts/{index}`) and, since 2026-11-12, an
+admin in Settings → Plugins (`GET /settings/plugins/conversations/{id}/files/{index}` and `/archive`).
 
 Protected real-agent CLI snapshots retain each discovered step trajectory and
 registry-mapped transcript using the same bounded, steps-first agent inventory.
@@ -3447,7 +3450,8 @@ pick saved on the plugin's page, and everyone else is refused (`admins_only`). S
 section opens on one tile per plugin (Set up or Needs setup, plus its launch level for an admin); a
 tile opens that plugin's page at `/settings?section=plugins&plugin=<name>`, and every link that
 knows its plugin (`pluginSettingsHref`) opens that page directly. Non-admins see only plugins on Everyone, with
-no launch switch and no recent runs (`GET /settings/plugins/mine`). Only CLIs whose pinned
+no launch switch and no recent runs (`GET /settings/plugins/mine`). A conversational plugin answers to the
+same switch and picks since 2026-11-12 ([Task QA](task-qa.md), Who may chat). Only CLIs whose pinned
 row carries run instructions (`pinned_clis.toml` `[cli.run]`: Codex, AGY, Claude Code and,
 since 2026-10-27, Grok Build) are offered to a one-shot plugin; Task QA offers only the rows
 with a conversation adapter, so not Grok Build. Each runs on
@@ -3679,6 +3683,8 @@ an attachment, never read whole. `GET /settings/plugins/runs/{id}/archive` strea
 folder as `plugin-run-<id>.zip`, written as it is sent and copying each file 1 MiB at a time,
 and returns 404 until the run has kept a file. Each is admin-only, returns 404 for an upload
 or a path that leaves the folder, and reads the CAS bucket with the API's own account.
+A conversational plugin has no runs, so the same panel lists its conversations instead
+(`GET /settings/plugins/{name}/conversations`, admin-only), each with the traces its checkpoints kept.
 Before keeping either, it matches the run's own credential values literally (an API key
 whole, each token and key of a sign-in, a refreshed one included), since an opaque refresh
 token fits no credential shape. An error tail holding one is replaced by a fixed message,

@@ -390,7 +390,7 @@ export function TaskQaWorkspace({
                 {plugin ? <>
                   <p>{plugin.intro}</p>
                   <p>
-                    Admins set its harness, model and credential in{" "}
+                    Its harness, model and credential are set in{" "}
                     <a className="underline" href={pluginSettingsHref(plugin.name)}>Settings → Plugins</a>.
                   </p>
                 </> : <>

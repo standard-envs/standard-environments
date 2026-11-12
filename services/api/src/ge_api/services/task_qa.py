@@ -577,13 +577,18 @@ async def runtime_allowed(
     db: AsyncSession, row: TaskQaSession, principal: Principal
 ) -> None:
     """Revocation stops queued and resumed work without changing its frozen model."""
-    settings, launch = await chat_allowed(db, row.plugin, principal)
+    # Read from the saved row alone: a conversation exists only once its plugin was
+    # saved, and this runs on every claim, so the manifest is loaded only to refuse.
+    settings = await db.get(PluginSettings, row.plugin)
+    if settings is None or switch_refusal(PluginLaunch(settings.launch), principal):
+        title = conversational_plugin(row.plugin).manifest.title
+        raise HTTPException(403, f"{title} is disabled or restricted to admins")
     credential = (
         await db.get(UserCredential, row.credential_id) if row.credential_id else None
     )
     # On Everyone the session runs on its starter's pick, so the card's is not in use.
-    cleared = launch != PluginLaunch.EVERYONE and (
-        settings is None or settings.credential_id is None
+    cleared = (
+        settings.launch != PluginLaunch.EVERYONE and settings.credential_id is None
     )
     if (
         credential is None

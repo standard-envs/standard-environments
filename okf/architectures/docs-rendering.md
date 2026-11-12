@@ -139,7 +139,7 @@ discards a pending navigation when history is pushed or replaced, which is what 
 on its old tab when Follow was on.
 Followed controls are retained until the reader resolves a published binding; an
 unbound control leaves the selected guide alone. A renamed guide can resolve
-its target after the page loads. Task QA reveals carry no audience and Build with agent's is `write` (2026-11-12): who sees either control is its plugin's launch switch, which the registry cannot read, so a reader the switch keeps out gets the pending notice.
+its target after the page loads. Task QA reveals carry no audience and Build with agent's is `write` (2026-11-12). The plugin's launch switch decides who sees either control, and the registry cannot read that switch, so the reveal stays pending for a reader the switch keeps out.
 Incidental clicks on the workspace
 wrapper do not select a target. A reveal may open a safe list route and wait
 for its visible control; hidden controls remain pending until they become visible. Run

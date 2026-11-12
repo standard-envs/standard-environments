@@ -168,7 +168,8 @@ tab.
 - The agent picks public catalog tasks only, for admins too.
 - An admin sets who may use the builder in Settings → Plugins: Everyone, Admins only (what it is
   until an admin saves it) or Off. On Everyone each user's chats run on their own saved pick, and
-  with none saved the page shows Set up. Every harness on every lane, since none of it reads the lane.
+  with none saved the page shows Set up. This holds for every harness on every lane, because the
+  access check never reads the lane.
 - Admins see every user's builder chats under Recent conversations on that page and can download
   the native log and ATIF trace each kept. Nobody but its owner reads a chat's messages.
 - A task failing admission is never picked. A task naming a required key is picked only after the user
