@@ -19,3 +19,10 @@
   status: unknown
   method: "Dependency-only: searched both notes for 'at a time', max_concurrency, 'posts the plan' and Convert to Campaign; each names Convert only as sitting beside Complete this round and starting on the same plan, and neither lists its fields. Bodies not re-read."
   details: "Attestation only: the Convert form in round-completion.tsx gains a concurrency field; neither note describes that form's fields."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/convert-concurrency"
+  at: "2026-11-12T01:08:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for waitFor, timeout and reopen; it describes the editor's recovery behaviour, not its tests' wait budgets. Body not re-read."
+  details: "Attestation only: one docs editor test waits up to 3 s for the same assertion; no editor behaviour changed."
