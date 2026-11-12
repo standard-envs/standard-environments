@@ -2,14 +2,19 @@
 
 from __future__ import annotations
 
+import contextlib
+import tomllib
+from collections.abc import Iterator
 from typing import Annotated, Any
 from uuid import UUID
 
 import sqlalchemy as sa
 from fastapi import APIRouter, HTTPException, Query, status
 
-from ge_api.db.tables import DraftRevision, Task
+from ge_api.analysis_targets import PluginLaunch
+from ge_api.db.tables import DraftRevision, Task, UserCredential
 from ge_api.deps import (
+    Admin,
     ApiConfig,
     CoreServices,
     CurrentUser,
@@ -27,10 +32,15 @@ from ge_api.schemas import (
     HarborChecksRequest,
     HarborChecksRunRead,
     PluginPickWrite,
+    PluginSettingsWrite,
     SandboxSelection,
 )
 from ge_api.services.authoring import (
+    AuthoringNotFound,
+    AuthoringStorageUnavailable,
+    AuthoringValidationError,
     get_draft,
+    read_draft_file,
     revision_sealed,
     seed_draft_gate_projection,
 )
@@ -40,24 +50,26 @@ from ge_api.services.credentials import (
     CredentialRolesConflict,
     CredentialSelectionAmbiguous,
     CredentialUnusable,
-    read_credential,
 )
 from ge_api.services.gate import GateRunRefused, _GateSubject
 from ge_api.services.harbor_checks import (
     HarborChecksCard,
     HarborChecksRefused,
     checker_clis,
-    checker_of,
+    checks_launch,
     enqueue_harbor_checks,
     harbor_checks_card,
     locked_draft_subject,
     own_checker_pick,
+    press_pick,
     save_checker_pick,
+    save_checker_settings,
 )
 from ge_api.services.jobs import DraftRunSubject, image_publish_hold
 from ge_api.services.plugin_runs import (
     PluginPick,
     PluginRunRefused,
+    pick_of,
     picks_through_gateway,
 )
 from ge_api.services.sandbox import (
@@ -66,11 +78,13 @@ from ge_api.services.sandbox import (
     resolve_sandbox,
 )
 from ge_api.services.task_access import may_run_task, visible_to
+from ge_api.services.task_workspace import read_task_workspace
 from ge_api.settings import ApiSettings
 from ge_core.adapters.factory import Services
 from ge_core.harbor_checks import line_item_dicts
 from ge_core.ports.identity import Principal
 from ge_core.ports.meter import SpendRefused
+from ge_core.task_judge import task_forwards_judge
 
 router = APIRouter(tags=["harbor-checks"])
 
@@ -99,10 +113,11 @@ async def _read(
 ) -> HarborChecksRead:
     """A card for the response; a version never checked reads `none`."""
     state = card.state if card is not None else "none"
+    press = await press_pick(session, principal) if may_run else None
     return HarborChecksRead(
         state=state,
-        has_pick=may_run
-        and checker_of(await own_checker_pick(session, principal.user_id)) is not None,
+        has_pick=press is not None and press.refusal is None,
+        refusal=press.refusal if press is not None else None,
         # Review finding shown invalid (twice): a live gate ladder shows as the press's
         # 409 with its reason. Gate runs publish no change to this card, so folding one
         # in would leave the button stuck once it ends. Sealed revisions are in may_run.
@@ -128,6 +143,8 @@ async def _read(
             report=card.report,
             nop_trial_id=card.nop_trial_id,
             oracle_trial_id=card.oracle_trial_id,
+            judge=card.judge,
+            judge_needed=card.judge_needed,
         ),
     )
 
@@ -143,6 +160,42 @@ async def _visible_task(
     return task
 
 
+def _judged(task_toml: str) -> bool:
+    """Whether the task's grader calls the launch's judge (task.toml forwards it)."""
+    try:
+        return task_forwards_judge(tomllib.loads(task_toml))
+    except tomllib.TOMLDecodeError:
+        return False
+
+
+async def _source_toml(read: Any) -> str:
+    """The subject's task.toml from *read*, as its workspace reads it; 404 or 409 when
+    it cannot be read."""
+    try:
+        return str(await read)
+    except AuthoringNotFound as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except (AuthoringValidationError, AuthoringStorageUnavailable) as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+
+
+async def _task_toml(
+    session: DbSession, storage: Any, principal: Principal, task_id: UUID
+) -> str:
+    """A version's task.toml through its stored workspace view, read before the row
+    lock: a version's files never change."""
+    workspace = await read_task_workspace(session, storage, principal, task_id)
+    return workspace.task_toml
+
+
+async def _draft_toml(
+    session: DbSession, storage: Any, principal: Principal, draft_id: UUID
+) -> str:
+    """The current revision's task.toml; a moved revision is refused at the lock."""
+    found = await read_draft_file(session, storage, principal, draft_id, "task.toml")
+    return found.content
+
+
 async def _enqueue(
     session: DbSession,
     services: CoreServices,
@@ -156,12 +209,16 @@ async def _enqueue(
     stored: StoredRunSubject,
     image_publisher: ImagePublisher,
     image_liveness: ImageLivenessDep,
+    task_toml: str,
 ) -> None:
-    """Queue a run on the presser's own checker pick, turning each refusal into the
-    status a client can act on."""
+    """Queue a run on the pick the switch names (the presser's own on Everyone),
+    turning each refusal into the status a client can act on."""
     lane = _lane(services)
     if refusal := services.settings.runner.lane_refusal(lane):
         raise HTTPException(status.HTTP_409_CONFLICT, detail=refusal)
+    press = await press_pick(session, principal)
+    if press.refusal is not None:
+        raise HTTPException(status.HTTP_409_CONFLICT, detail=press.refusal)
 
     async def admit(gateway: str | None) -> tuple[dict[str, Any], dict[str, Any]]:
         """Admit the subject on *lane* as a fresh run is (estate, machine shape, image
@@ -189,11 +246,12 @@ async def _enqueue(
         await enqueue_harbor_checks(
             session,
             subject,
-            submitted_by=principal.user_id,
+            submitted_by=press.owner,
             meter=services.meter,
             environment=lane,
             admit=admit,
-            pick=await own_checker_pick(session, principal.user_id),
+            pick=press.pick,
+            judged=_judged(task_toml),
             estimated_usd=_estimate(settings),
             judge_credential_id=body.judge_credential_id,
             env=body.env.as_mapping(),
@@ -259,7 +317,10 @@ async def run_task_harbor_checks(
     task_id: UUID,
     body: HarborChecksRequest | None = None,
 ) -> HarborChecksRead:
-    """Queue nop, oracle, analyze, check and lint; the presser's credentials pay."""
+    """Queue nop, oracle, analyze, check and lint on the pick the switch names."""
+    task_toml = await _source_toml(
+        _task_toml(session, services.storage, principal, task_id)
+    )
     task = await _visible_task(session, principal, task_id, lock=True)
     if not may_run_task(principal, task):
         raise HTTPException(
@@ -286,6 +347,7 @@ async def run_task_harbor_checks(
         stored=task,
         image_publisher=image_publisher,
         image_liveness=image_liveness,
+        task_toml=task_toml,
     )
     card = await harbor_checks_card(session, task_id=task.task_id)
     return await _read(session, principal, card, may_run=True, settings=settings)
@@ -357,6 +419,7 @@ async def run_draft_harbor_checks(
     await seed_draft_gate_projection(
         session, storage, principal, draft_id, body.expected_revision_id
     )
+    task_toml = await _source_toml(_draft_toml(session, storage, principal, draft_id))
     try:
         subject = await locked_draft_subject(
             session, principal, draft_id, body.expected_revision_id
@@ -383,6 +446,7 @@ async def run_draft_harbor_checks(
         stored=stored,
         image_publisher=image_publisher,
         image_liveness=image_liveness,
+        task_toml=task_toml,
     )
     card = await harbor_checks_card(
         session, draft_revision_id=subject.draft_revision_id
@@ -390,14 +454,16 @@ async def run_draft_harbor_checks(
     return await _read(session, principal, card, may_run=True, settings=settings)
 
 
-async def _pick_read(session: DbSession, user_id: str) -> HarborChecksPickRead:
-    """The caller's checker pick with the CLIs Harbor can drive, reopening a gateway
-    route on the picker as one."""
-    pick = await own_checker_pick(session, user_id)
+async def _pick_read(session: DbSession, principal: Principal) -> HarborChecksPickRead:
+    """The pick the caller's settings show, as a plugin card does: off Everyone an
+    admin sees the shared one, otherwise their own; with the switch and the CLIs."""
+    launch, row = await checks_launch(session)
+    shared = principal.is_admin and launch != PluginLaunch.EVERYONE
+    pick = (
+        pick_of(row) if shared else await own_checker_pick(session, principal.user_id)
+    )
     credential = (
-        await read_credential(
-            session, credential_id=pick.credential_id, user_id=user_id
-        )
+        await session.get(UserCredential, pick.credential_id)
         if pick.credential_id is not None
         else None
     )
@@ -409,42 +475,27 @@ async def _pick_read(session: DbSession, user_id: str) -> HarborChecksPickRead:
         agent_options=dict(pick.agent_options),
         clis=list(checker_clis()),
         gateway="litellm" if picks_through_gateway(pick.agent, credential) else None,
+        launch=launch,
     )
 
 
-@router.get(
-    "/settings/harbor-checks",
-    response_model=HarborChecksPickRead,
-    summary="The CLI, model and key the caller's Harbor checks run on",
-)
-async def get_harbor_checks_pick(
-    principal: CurrentUser, session: DbSession
-) -> HarborChecksPickRead:
-    """Any user's own pick; an empty one means their presses are refused."""
-    return await _pick_read(session, principal.user_id)
+def _written(body: PluginPickWrite) -> PluginPick:
+    """The pick a settings body names."""
+    return PluginPick(
+        body.agent,
+        body.model,
+        body.credential_id,
+        dict(body.agent_options),
+        body.picked_model,
+    )
 
 
-@router.put(
-    "/settings/harbor-checks",
-    response_model=HarborChecksPickRead,
-    summary="Save the CLI, model and key the caller's Harbor checks run on",
-)
-async def put_harbor_checks_pick(
-    principal: CurrentUser, session: DbSession, body: PluginPickWrite
-) -> HarborChecksPickRead:
-    """Any user, on a credential of their own: a sign-in or any gateway-callable key."""
+@contextlib.contextmanager
+def _save_refusals() -> Iterator[None]:
+    """Answer a refused save: 409 for the switch or the CLI, 404 for an unknown key,
+    403 for someone else's."""
     try:
-        await save_checker_pick(
-            session,
-            principal,
-            PluginPick(
-                body.agent,
-                body.model,
-                body.credential_id,
-                dict(body.agent_options),
-                body.picked_model,
-            ),
-        )
+        yield
     except (HarborChecksRefused, PluginRunRefused) as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     except CredentialNotFound as exc:
@@ -456,4 +507,45 @@ async def put_harbor_checks_pick(
             status.HTTP_403_FORBIDDEN,
             detail="a credential belongs to the user who registered it",
         ) from exc
-    return await _pick_read(session, principal.user_id)
+
+
+@router.get(
+    "/settings/harbor-checks",
+    response_model=HarborChecksPickRead,
+    summary="Who may press Harbor checks, and the CLI, model and key it runs on",
+)
+async def get_harbor_checks_pick(
+    principal: CurrentUser, session: DbSession
+) -> HarborChecksPickRead:
+    """Any user: the switch and their own pick; off Everyone an admin sees the
+    shared one."""
+    return await _pick_read(session, principal)
+
+
+@router.put(
+    "/settings/harbor-checks",
+    response_model=HarborChecksPickRead,
+    summary="Save the CLI, model and key the caller's Harbor checks run on",
+)
+async def put_harbor_checks_pick(
+    principal: CurrentUser, session: DbSession, body: PluginPickWrite
+) -> HarborChecksPickRead:
+    """Any user on Everyone, on a credential of their own: a sign-in or any
+    gateway-callable key."""
+    with _save_refusals():
+        await save_checker_pick(session, principal, _written(body))
+    return await _pick_read(session, principal)
+
+
+@router.put(
+    "/settings/harbor-checks/admin",
+    response_model=HarborChecksPickRead,
+    summary="Set who may press Harbor checks and the pick admins' presses run on",
+)
+async def put_harbor_checks_settings(
+    principal: Admin, session: DbSession, body: PluginSettingsWrite
+) -> HarborChecksPickRead:
+    """Admins only, on a credential of their own, as a plugin's settings are saved."""
+    with _save_refusals():
+        await save_checker_settings(session, principal, body.launch, _written(body))
+    return await _pick_read(session, principal)

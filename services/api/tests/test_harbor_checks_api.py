@@ -14,6 +14,7 @@ from test_draft_gate_api import _create_draft
 from ge_api.db.tables import (
     HarborCheckRun,
     JobCredential,
+    JobEnv,
     JobGatewayRoute,
     JobSubmission,
     Submission,
@@ -28,8 +29,8 @@ from ge_api.services.jobs import publish_org
 from ge_api.services.live_changes import readable_subjects
 from ge_api.testing import allow_only_lanes, as_user, write_bundle
 from ge_core.gcp_batch.manifest import GRADED_IN_PLACE
-from ge_core.harbor_checks import CHECKS_CONFIG_KEY
-from ge_core.models.credential import CredentialKind, CredentialProvider
+from ge_core.harbor_checks import CHECKS_CONFIG_KEY, LineItem
+from ge_core.models.credential import CredentialKind, CredentialProvider, CredentialRole
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
@@ -828,3 +829,163 @@ async def test_a_drafts_card_is_read_for_the_revision_asked_about(
     assert (old.json()["state"], old.json()["can_run"]) == ("running", False)
     assert (new.json()["state"], new.json()["can_run"]) == ("none", True)
     assert foreign.status_code == 404
+
+
+#: A verifier forwarding the launch's judge, as an AI-judged grader's task.toml does.
+JUDGED_VERIFIER = """
+[verifier.env]
+REWARDKIT_JUDGE = "${REWARDKIT_JUDGE:-}"
+REWARDKIT_MODEL = "${REWARDKIT_MODEL:-}"
+"""
+
+
+async def _judged_task(session, bundle_storage, tmp_path, users) -> Task:
+    """An ingested task whose verifier forwards the launch's judge."""
+    root = write_bundle(tmp_path / "judged")
+    (root / "task.toml").write_text((root / "task.toml").read_text() + JUDGED_VERIFIER)
+    author = Principal(user_id=users["contributor"], role=Role.CONTRIBUTOR)
+    return (await ingest_bundle(session, bundle_storage, author, root)).task
+
+
+async def _job_facts(session, job_id: UUID) -> tuple[dict[str, str], dict]:
+    """A job's env selectors and its credentials by role."""
+    env = await session.scalars(sa.select(JobEnv).where(JobEnv.job_id == job_id))
+    bound = await session.scalars(
+        sa.select(JobCredential).where(JobCredential.job_id == job_id)
+    )
+    return {row.name: row.value for row in env}, {
+        CredentialRole(row.role): row.credential_id for row in bound
+    }
+
+
+async def test_a_judged_task_is_judged_by_the_checker_pick(
+    client, session, users, bundle_storage, tmp_path
+) -> None:
+    """A task whose grader calls the launch's judge is judged by the pick that runs
+    the checks: its CLI, model and key. Before, a press sent no judge (ge-d02 v10)."""
+    task = await _judged_task(session, bundle_storage, tmp_path, users)
+    credential = await _claude(session, users["contributor"])
+    path = f"/tasks/{task.task_id}/harbor-checks"
+
+    response = await client.post(path, headers=as_user(users["contributor"]))
+
+    assert response.status_code == 202, response.text
+    run = response.json()["run"]
+    env, bound = await _job_facts(session, UUID(run["job_id"]))
+    assert env["REWARDKIT_JUDGE"] == "claude-code"
+    assert env["REWARDKIT_MODEL"] == "claude-sonnet-5-5"
+    assert bound == {
+        CredentialRole.AGENT: credential.credential_id,
+        CredentialRole.JUDGE: credential.credential_id,
+    }
+    assert run["judge_needed"] is True
+    assert run["judge"] == "claude-code · claude-sonnet-5-5"
+
+
+async def test_a_task_with_no_ai_judge_gets_none(
+    client, session, users, bundle_storage, tmp_path
+) -> None:
+    """A pytest-graded task is sent no judge and binds no judge key."""
+    task = await _task(session, bundle_storage, tmp_path, users)
+    credential = await _claude(session, users["contributor"])
+    path = f"/tasks/{task.task_id}/harbor-checks"
+
+    response = await client.post(path, headers=as_user(users["contributor"]))
+
+    assert response.status_code == 202, response.text
+    run = response.json()["run"]
+    env, bound = await _job_facts(session, UUID(run["job_id"]))
+    assert "REWARDKIT_JUDGE" not in env
+    assert bound == {CredentialRole.AGENT: credential.credential_id}
+    assert (run["judge_needed"], run["judge"]) == (False, None)
+
+
+def test_a_void_oracle_says_when_its_grader_needed_a_judge_none_could_be() -> None:
+    """The Oracle line names the missing judge instead of a bare `void`."""
+    from ge_api.services.harbor_checks import UNJUDGED_ORACLE, with_judge_reason
+
+    lines = [LineItem(2, "oracle", "Oracle", False, "void")]
+
+    assert [
+        line.result for line in with_judge_reason(lines, needed=True, judge=None)
+    ] == [UNJUDGED_ORACLE]
+    assert with_judge_reason(lines, needed=True, judge="codex · gpt-6-luna") == lines
+    assert with_judge_reason(lines, needed=False, judge=None) == lines
+
+
+async def _set_switch(client, users, launch: str, **pick) -> dict:
+    """An admin saves Harbor checks' switch, with *pick* as the shared one."""
+    response = await client.put(
+        "/settings/harbor-checks/admin",
+        json={"launch": launch, **pick},
+        headers=as_user(users["admin"]),
+    )
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+async def test_off_refuses_every_press_in_the_plugins_words(
+    client, session, users, bundle_storage, tmp_path
+) -> None:
+    """Off stops every press, the author's own pick included, as a plugin's switch
+    does."""
+    task = await _task(session, bundle_storage, tmp_path, users)
+    await _claude(session, users["contributor"])
+    path = f"/tasks/{task.task_id}/harbor-checks"
+    await _set_switch(client, users, "off")
+
+    card = await client.get(path, headers=as_user(users["contributor"]))
+    response = await client.post(path, headers=as_user(users["contributor"]))
+
+    off = "an admin has switched this plugin off"
+    assert (card.json()["has_pick"], card.json()["refusal"]) == (False, off)
+    assert response.status_code == 409 and response.json()["detail"] == off
+    count = await session.scalar(sa.select(sa.func.count()).select_from(HarborCheckRun))
+    assert count == 0
+
+
+async def test_admins_only_runs_an_admins_press_on_the_pick_an_admin_saved(
+    client, session, users, bundle_storage, tmp_path
+) -> None:
+    """Admins only refuses everyone else and runs an admin's press on the saved pick,
+    as its credential's owner, the way a plugin's saved pick runs."""
+    task = await _task(session, bundle_storage, tmp_path, users)
+    await _claude(session, users["contributor"])
+    shared = await _claude(session, users["admin"], pick=False)
+    saved = await _set_switch(
+        client, users, "admins", **CLAUDE_PICK, credential_id=str(shared.credential_id)
+    )
+    path = f"/tasks/{task.task_id}/harbor-checks"
+
+    refused = await client.post(path, headers=as_user(users["contributor"]))
+    own = await client.put(
+        "/settings/harbor-checks",
+        json={**CLAUDE_PICK, "credential_id": str(shared.credential_id)},
+        headers=as_user(users["contributor"]),
+    )
+    pressed = await client.post(path, headers=as_user(users["admin"]))
+
+    admins = "an admin has limited this plugin to admins"
+    assert saved["launch"] == "admins"
+    assert saved["credential_id"] == str(shared.credential_id)
+    assert refused.status_code == 409 and refused.json()["detail"] == admins
+    assert own.status_code == 409 and own.json()["detail"] == admins
+    assert pressed.status_code == 202, pressed.text
+    job = await session.get(JobSubmission, UUID(pressed.json()["run"]["job_id"]))
+    _, bound = await _job_facts(session, job.job_id)
+    assert job.submitted_by == users["admin"]
+    assert bound == {CredentialRole.AGENT: shared.credential_id}
+
+
+async def test_harbor_checks_offers_only_clis_that_can_also_judge(
+    client, users
+) -> None:
+    """grok-build has no judge, so it is no longer a Harbor checks CLI."""
+    response = await client.get(
+        "/settings/harbor-checks", headers=as_user(users["contributor"])
+    )
+
+    clis = set(response.json()["clis"])
+    assert "grok-build" not in clis
+    assert {"claude-code", "codex", "antigravity-cli"} <= clis
+    assert response.json()["launch"] == "everyone"

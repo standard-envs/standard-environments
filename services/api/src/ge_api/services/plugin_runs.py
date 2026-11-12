@@ -221,6 +221,24 @@ _REFUSALS = {
 }
 
 
+def launch_refusal(
+    launch: PluginLaunch, picks: Mapping[str, PluginPick], principal: Principal
+) -> str | None:
+    """Why *principal* may not launch under the *launch* switch and *picks*, in the
+    words every plugin uses; None when they may."""
+    code = _refusal(launch, picks, principal)
+    return _REFUSALS[code] if code is not None else None
+
+
+def own_pick_refused(launch: PluginLaunch) -> PluginRunRefused | None:
+    """Why no one may save a pick of their own under *launch*: only Everyone takes
+    one."""
+    if launch == PluginLaunch.EVERYONE:
+        return None
+    code = "off" if launch == PluginLaunch.OFF else "admins_only"
+    return PluginRunRefused(_REFUSALS[code], code=code)
+
+
 def _effort(options: Mapping[str, Any] | None) -> str | None:
     """The CLI effort a saved pick's options name, if any."""
     effort = (options or {}).get("reasoning_effort")
@@ -634,9 +652,8 @@ async def save_own_pick(
     takes one; each credential must be their own."""
     found = load(name)
     launch = plugin_launch(found, await session.get(PluginSettings, name))
-    if launch != PluginLaunch.EVERYONE:
-        code = "off" if launch == PluginLaunch.OFF else "admins_only"
-        raise PluginRunRefused(_REFUSALS[code], code=code)
+    if (refused := own_pick_refused(launch)) is not None:
+        raise refused
     given = await _checked_picks(session, principal, found, pick, roles)
     await _write_own_picks(session, principal.user_id, found, given)
 

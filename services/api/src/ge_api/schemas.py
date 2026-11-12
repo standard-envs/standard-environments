@@ -696,6 +696,10 @@ class HarborChecksRunRead(BaseModel):
     report: dict[str, Any] | None
     nop_trial_id: UUID | None
     oracle_trial_id: UUID | None
+    #: The judge the grader ran with ("claude-code · claude-sonnet-5-5"); None for none.
+    judge: str | None = None
+    #: The task's grader calls an AI judge, so a run with no judge cannot score it.
+    judge_needed: bool = False
 
 
 class HarborChecksRead(BaseModel):
@@ -704,8 +708,10 @@ class HarborChecksRead(BaseModel):
     state: Literal["none", "running", "failed_lines", "passed"]
     #: The caller may press now: allowed to run, nothing running, not all passed.
     can_run: bool
-    #: The caller has saved the CLI, model and key a press runs on (Settings, Plugins).
+    #: The caller may press under the switch with a pick in place (Settings, Plugins).
     has_pick: bool = False
+    #: Why they may not, in the plugins' words: switched off, admins only, no pick.
+    refusal: str | None = None
     estimated_usd: float
     run: HarborChecksRunRead | None = None
 
@@ -5369,6 +5375,8 @@ class HarborChecksPickRead(PluginPickWrite):
     clis: list[str]
     #: Set when the saved pick is a gateway route, so the picker reopens on it.
     gateway: Literal["litellm"] | None = None
+    #: Who may press: on Everyone each person's own pick runs, else the admins' one.
+    launch: PluginLaunch = PluginLaunch.EVERYONE
 
 
 class PluginOwnPickWrite(PluginPickWrite):
