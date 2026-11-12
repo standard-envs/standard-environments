@@ -8,7 +8,7 @@ tags:
   - source-builds
   - egress
   - buildkit
-timestamp: "2026-10-10T23:56:32.291256+00:00"
+timestamp: "2026-11-12T03:50:06Z"
 status: stable
 sources:
   - "packages/ge-core/src/ge_core/harbor/source_network.py"
