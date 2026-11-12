@@ -66,6 +66,7 @@ from ge_api.services.plugin_runs import (
     check_pick_credential,
     launch_refusal,
     own_pick_refused,
+    pick_credential_refusal,
     pick_of,
     picked_model,
     picks_through_gateway,
@@ -159,13 +160,16 @@ async def press_pick(session: AsyncSession, principal: Principal) -> PressPick:
     pick = await own_checker_pick(session, principal.user_id) if own else pick_of(row)
     credential = (
         await session.get(UserCredential, pick.credential_id)
-        if not own and pick.credential_id is not None
+        if pick.credential_id is not None
         else None
     )
+    refusal = launch_refusal(launch, {PICK_ROLE: pick}, principal)
+    if refusal is None:
+        refusal = await pick_credential_refusal(session, launch, credential)
     return PressPick(
         pick,
         credential.user_id if credential is not None else principal.user_id,
-        launch_refusal(launch, {PICK_ROLE: pick}, principal),
+        refusal,
     )
 
 

@@ -1005,3 +1005,38 @@ async def test_an_own_checker_pick_on_the_platform_key_is_refused_at_the_save(
     )
 
     assert saved.status_code == 409 and saved.json()["detail"] == NO_OWN_CREDENTIAL
+
+
+async def test_admins_only_refuses_a_shared_pick_whose_owner_left(
+    client, session, users, bundle_storage, tmp_path
+) -> None:
+    """The shared pick pays only while its owner is an active account, as a plugin's
+    does. Before, a press queued on a departed admin's credential."""
+    from ge_api.db.tables import PluginSettings, User
+
+    task = await _task(session, bundle_storage, tmp_path, users)
+    session.add(User(user_id="dev-admin-gone", role=Role.ADMIN, is_active=False))
+    await session.flush()
+    gone = await _claude(session, "dev-admin-gone", pick=False)
+    session.add(
+        PluginSettings(
+            plugin="harbor-checks",
+            launch="admins",
+            agent="claude-code",
+            model=CLAUDE_PICK["model"],
+            picked_model=CLAUDE_PICK["picked_model"],
+            credential_id=gone.credential_id,
+            agent_options={},
+            updated_by="dev-admin-gone",
+        )
+    )
+    await session.flush()
+
+    pressed = await client.post(
+        f"/tasks/{task.task_id}/harbor-checks", headers=as_user(users["admin"])
+    )
+
+    assert pressed.status_code == 409, pressed.text
+    assert pressed.json()["detail"].endswith("an admin must replace it")
+    count = await session.scalar(sa.select(sa.func.count()).select_from(HarborCheckRun))
+    assert count == 0

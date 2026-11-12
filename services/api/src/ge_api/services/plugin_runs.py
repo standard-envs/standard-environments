@@ -237,6 +237,19 @@ NO_OWN_CREDENTIAL = (
 )
 
 
+async def pick_credential_refusal(
+    session: AsyncSession, launch: PluginLaunch, credential: UserCredential | None
+) -> str | None:
+    """Why a launch on a saved pick's *credential* is refused, in a plugin launch's
+    words: it is gone, or its owner is no longer an active account."""
+    own = launch == PluginLaunch.EVERYONE
+    if credential is None:
+        return _REFUSALS["not_picked" if own else "not_set_up"]
+    if not await parties_active(session, credential.user_id):
+        return _OWN_UNUSABLE if own else _UNUSABLE
+    return None
+
+
 def refuse_keyless_own_picks(picks: Iterable[PluginPick]) -> None:
     """Refuse saving an own pick that names a CLI with no credential of its own."""
     if any(pick.agent is not None and pick.credential_id is None for pick in picks):
