@@ -58,10 +58,12 @@ PYTHONUNBUFFERED = "1"
 def test_a_task_needs_a_judge_when_a_verifier_forwards_the_launchs(
     source: str, needs: bool
 ) -> None:
+    """A root or step verifier forwarding REWARDKIT_JUDGE needs a judge; others not."""
     assert task_forwards_judge(tomllib.loads(source)) is needs
 
 
 def test_a_sign_in_on_a_cli_with_a_judge_judges_as_that_cli() -> None:
+    """A Claude sign-in judges as claude-code, at the pick's model and effort."""
     env = pick_judge_env(
         "claude-code",
         "claude-sonnet-5-5",
@@ -95,6 +97,7 @@ def test_a_key_its_cli_runs_natively_judges_as_that_cli() -> None:
 
 
 def test_antigravity_judges_as_agy() -> None:
+    """An antigravity-cli sign-in judges as agy."""
     env = pick_judge_env(
         "antigravity-cli",
         "gemini-3.7-flash-medium",
@@ -107,6 +110,7 @@ def test_antigravity_judges_as_agy() -> None:
 
 
 def test_a_key_through_the_gateway_judges_on_its_providers_own_key_route() -> None:
+    """A gateway-routed OpenRouter key judges on its own-key route, at its effort."""
     env = pick_judge_env(
         "claude-code",
         "anthropic/claude-sonnet-4.5",
@@ -122,6 +126,7 @@ def test_a_key_through_the_gateway_judges_on_its_providers_own_key_route() -> No
 
 
 def test_a_pick_with_no_judge_names_none() -> None:
+    """grok-build has no judge row, so it names none; the three checker CLIs do."""
     assert (
         pick_judge_env(
             "grok-build",

@@ -1051,6 +1051,7 @@ async def test_a_press_by_someone_who_may_not_run_reads_none_of_the_tasks_files(
     from ge_api.services.authoring import AuthoringStorageUnavailable
 
     def unreadable(*_args: object, **_kwargs: object) -> None:
+        """Fail like a task bundle missing from storage."""
         raise AuthoringStorageUnavailable("task bundle is unavailable")
 
     for name in ("read_task_workspace", "read_bundle_text", "stored_task_display"):
