@@ -48733,6 +48733,42 @@
         ]
       }
     },
+    "/orgs/{org}": {
+      "delete": {
+        "description": "Delete the org and its members; an owner's act. Its tasks stay published.",
+        "operationId": "deleteOwnedOrg",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "org",
+            "required": true,
+            "schema": {
+              "title": "Org",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Owned Org",
+        "tags": [
+          "orgs"
+        ]
+      }
+    },
     "/orgs/{org}/github": {
       "put": {
         "description": "Link the org to a GitHub Organization in the owner's grants, or unlink it.",

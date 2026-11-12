@@ -1,0 +1,14 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/org-delete"
+  at: "2026-11-12T09:57:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because docs_seed/settings-organizations.json changed (guide text only: the claim sentence and a new Delete org paragraph). Searched this note for organization, orgs, settings-organizations and claim; it names none and describes only the seed format and import path, which did not change. The rest of the note was not read."
+  details: "Guide text edit only; no seed format, target or block-id rule changed."
+- note: "okf/architectures/task-orgs.md"
+  by: "claude/org-delete"
+  at: "2026-11-12T09:57:25Z"
+  kind: reread
+  status: pass
+  method: "Read the claim bullet, the Settings routes list and the new-task form sentence against services/orgs.py (org_refusal, _claim, delete_org, _owned), routers/orgs.py (DELETE /orgs/{org}) and migration 20261112_drop_automatic_orgs; each sentence changed here has a test in test_task_orgs.py, test_orgs_api.py or test_drop_automatic_orgs_migration.py. The GitHub membership and fork sections were not re-read."
+  details: "Admins and own-id pushes no longer claim an org; owners delete an org (members cascade, tasks stay); the migration removed 46 automatic production orgs."
