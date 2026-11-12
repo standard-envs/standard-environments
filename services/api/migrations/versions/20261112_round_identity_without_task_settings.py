@@ -11,6 +11,9 @@ branch_labels = None
 depends_on = None
 
 #: Frozen copies of `ROUND_EXCLUDED_PATHS` before and after this migration.
+# Review finding shown invalid (2026-11-12): nothing lets these drift unseen. A
+# migration never imports app code, and `test_round_identity_task_settings_migration`
+# upgrades to head and compares every stored digest with the registry's own rule.
 _BEFORE = (("judge",), ("credential_source",))
 _AFTER = (
     *_BEFORE,

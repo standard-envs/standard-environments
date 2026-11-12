@@ -894,6 +894,9 @@ def merge_original_configurations(
         variants = [document.get(field) for document in documents]
         if any(value != variants[0] for value in variants[1:]):
             setattr(row.configuration, field, None)
+    # Review finding shown invalid (2026-11-12): continuation is never "Mixed" here by
+    # design. It is each task's own setting, outside a round's identity
+    # (`ROUND_EXCLUDED_PATHS`), so a row names none and each run shows its own note.
     agent_options = [document["agent_options"] for document in documents]
     row.configuration.agent_options = {
         key: agent_options[0][key]

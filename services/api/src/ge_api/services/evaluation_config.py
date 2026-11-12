@@ -1353,7 +1353,7 @@ def evaluation_config(
 
 def _without(value: object, path: tuple[str, ...]) -> object:
     """`value` without the key at `path`, as Postgres `#-` leaves it: a missing key or
-    a parent that is no table changes nothing."""
+    a parent that is no object changes nothing."""
     if not isinstance(value, Mapping) or path[0] not in value:
         return value
     if len(path) == 1:

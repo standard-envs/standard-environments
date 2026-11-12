@@ -83,25 +83,41 @@ def _rekey_rounds(conn: sa.Connection) -> None:
             "ORDER BY r.completed_at, r.round_id"
         )
     ).all()
-    taken: set[tuple[Any, str, str, int]] = set()
+    moves: dict[Any, tuple[tuple[Any, ...], tuple[Any, ...]]] = {}
+    held: set[tuple[Any, ...]] = set()
+    dropped: list[Any] = []
     for round_id, dataset_id, digest, pool, number, member_digest in rows:
-        target = member_digest or digest
-        position = (dataset_id, target, pool, number)
-        if position in taken:
-            conn.execute(
-                sa.text("DELETE FROM completed_rounds WHERE round_id = :id"),
-                {"id": round_id},
-            )
+        target = (dataset_id, member_digest or digest, pool, number)
+        if target in {final for _, final in moves.values()}:
+            dropped.append(round_id)
             continue
-        taken.add(position)
-        if target != digest:
+        moves[round_id] = ((dataset_id, digest, pool, number), target)
+        held.add((dataset_id, digest, pool, number))
+    # Review finding checked 2026-11-12 (a dropped round's analyses cascade away): of
+    # production's 11 rounds none lands on a taken position under this rule, so none
+    # is dropped; a rule that would drop one checks its analyses first, as #1329 did.
+    conn.execute(
+        sa.text("DELETE FROM completed_rounds WHERE round_id = ANY(:ids)"),
+        {"ids": dropped},
+    )
+    pending = {rid: move for rid, move in moves.items() if move[0] != move[1]}
+    # The position constraint is immediate, so a round moves only once the digest it
+    # moves onto is free: a round another one moves away from goes after that one.
+    while pending:
+        ready = [rid for rid, (_, final) in pending.items() if final not in held]
+        if not ready:
+            raise RuntimeError("completed rounds hold each other's target digests")
+        for round_id in ready:
+            current, final = pending.pop(round_id)
             conn.execute(
                 sa.text(
                     "UPDATE completed_rounds SET config_digest = :new "
                     "WHERE round_id = :id"
                 ),
-                {"new": target, "id": round_id},
+                {"new": final[1], "id": round_id},
             )
+            held.discard(current)
+            held.add(final)
 
 
 def _rekey_campaigns(conn: sa.Connection, targets: dict[str, set[str]]) -> None:
