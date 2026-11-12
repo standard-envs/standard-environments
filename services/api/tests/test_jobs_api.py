@@ -11208,7 +11208,7 @@ async def test_a_launch_with_no_list_yet_is_refused_and_asks_the_main_vm(
 
     assert response.status_code == 409, response.text
     detail = response.json()["detail"]
-    assert "codex 0.159.3 models for sign-in 'fresh_key'" in detail
+    assert "codex 0.159.3 models for credential 'fresh_key'" in detail
     assert "being listed" in detail
     row = await read_listing(session, user_id="dev-contributor", harness="codex")
     assert [(r["credential_id"], r["version"]) for r in row.requested] == [
@@ -11371,7 +11371,9 @@ async def test_a_retry_at_a_frozen_version_with_no_list_is_refused_by_name(
     )
 
     assert response.status_code == 409, response.text
-    assert "codex 0.159.3 models for sign-in 'retry_key'" in response.json()["detail"]
+    assert (
+        "codex 0.159.3 models for credential 'retry_key'" in response.json()["detail"]
+    )
     row = await read_listing(session, user_id="dev-contributor", harness="codex")
     assert [(r["credential_id"], r["version"]) for r in row.requested] == [
         (launcher, "0.159.3")

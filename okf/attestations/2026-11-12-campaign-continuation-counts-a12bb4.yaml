@@ -19,3 +19,10 @@
   status: pass
   method: "Re-read Converting a round and A score run outside the campaign against _fits, _carry, adopt_scored and RoundGap.launches after the pre-push review; the convert start check still compares continuation, the carry does not. The rest of the note was not re-read."
   details: "The carried-tile sentence now names _fits and says continue-until-budget is not compared."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/campaign-continuation-counts"
+  at: "2026-11-12T13:23:40Z"
+  kind: reread
+  status: pass
+  method: "After merging main with #1780: re-read Converting a round and A score run outside the campaign against _fits, _carry, adopt_scored and same_options. The rest of the note was not re-read."
+  details: "#1780's continuation paragraph kept; its two sentences saying the carry compares continuation now say it never does."

@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { JudgeControls, useJudgeSetup } from "@/components/run-setup";
@@ -23,6 +24,7 @@ import {
   fetchRoundCompletion,
   fetchRoundGap,
 } from "@/data/dataset-client";
+import { queryKeys, usePickerRoster } from "@/data/hooks";
 import { customBenchmarkSource, datasetSource, submitRunGroupBody } from "@/data/run-groups-client";
 import { judgeConfigurationRefusal, judgeSelectionEnvironment } from "@/data/run-setup";
 import { retryTrialGrading } from "@/data/trial-stream";
@@ -35,6 +37,7 @@ import {
   RUN_NOW_NOTE,
 } from "@/lib/campaign-copy";
 import { KIND_LABEL } from "@/lib/credential-catalog";
+import { cardRowKey, listingStalledMessage } from "@/lib/harness-versions";
 import { useIdentity } from "@/lib/identity";
 import { frozenSuffix, judgesText, optionsText } from "@/lib/leaderboard-format";
 import { configurationModelLabel } from "@/lib/self-hosted";
@@ -141,6 +144,75 @@ function withRunFields(
   return { ...request, run: { ...(request.run as Record<string, unknown>), ...changed } };
 }
 
+/** Holds a launch while the plan's credential has no model list at the plan's CLI release:
+ *  reading the card row asks the main VM for the list and re-reads when it is stored. */
+function CredentialListingHold({
+  id,
+  devUserId,
+  harness,
+  harnessVersion,
+  credentialId,
+  onCleared,
+}: {
+  /** This confirm's harness, release and credential, as the parent names them. */
+  id: string;
+  devUserId: string;
+  harness: string;
+  harnessVersion: string;
+  credentialId: string;
+  /** Told `id` once the launch need not wait, and null while it must or once this closes. */
+  onCleared: (id: string | null) => void;
+}) {
+  const picks = useMemo(() => [{ harness, harnessVersion }], [harness, harnessVersion]);
+  const { rows, rowErrors } = usePickerRoster(devUserId, picks);
+  const queryClient = useQueryClient();
+  // A row cached before this confirm opened may predate the credential or its listing,
+  // and the roster hook does not re-read a cached row, so each confirm reads it once.
+  const [fresh, setFresh] = useState(false);
+  useEffect(() => {
+    let open = true;
+    const queryKey = queryKeys.agentModels(devUserId, harness, harnessVersion);
+    void queryClient
+      .refetchQueries({ queryKey, exact: true }, { cancelRefetch: false })
+      .finally(() => {
+        if (open) setFresh(true);
+      });
+    return () => {
+      open = false;
+    };
+  }, [queryClient, devUserId, harness, harnessVersion]);
+  const key = cardRowKey({ harness, harnessVersion });
+  const row = rows.get(key);
+  const choices = row?.credentialChoices ?? [];
+  // A row offering one credential carries its list on the row; one offering several
+  // carries each on its choice and says nothing about a credential it does not offer.
+  const catalog =
+    choices.length > 0
+      ? choices.find((choice) => choice.credentialId === credentialId)?.modelCatalog
+      : row?.modelCatalog;
+  const listing = Boolean(catalog?.userListed) && catalog?.reason === "listing";
+  const stalled = listing && Boolean(row?.listingWait?.stalled);
+  // The first read is what asks for the list, so the launch waits for it; a failed
+  // read or a stalled wait holds nothing, since the launch's own check still answers.
+  // Review 1780: no deadline bounds this read; a request settles or the browser ends
+  // it, and either way the hold lifts (the failed-read test), so no timer is added.
+  const reading = !fresh || (row === undefined && !rowErrors.has(key));
+  const held = (listing && !stalled) || reading;
+  useEffect(() => {
+    onCleared(held ? null : id);
+    return () => onCleared(null);
+  }, [held, id, onCleared]);
+  if (reading) return <p role="status" className="text-faint">{`Checking this credential's ${harness} models…`}</p>;
+  if (!listing) return null;
+  return (
+    <p role="status" className="text-warn">
+      {stalled
+        ? listingStalledMessage(harness)
+        : `${harness} ${harnessVersion} models for this credential are being listed; the launch unlocks when the list arrives.`}
+    </p>
+  );
+}
+
 /** Complete a round's missing tasks with its model locked; the judge may change (it is
  *  not part of the round's identity), and a pooled round offers its group's CLI versions. */
 function CompleteRoundAction({
@@ -175,6 +247,9 @@ function CompleteRoundAction({
   // Which fields the caller typed in; an untouched one shows each plan's default.
   const edited = useRef({ cap: false });
   const [replanning, setReplanning] = useState(false);
+  // The confirm whose planned credential's list is stored (`CredentialListingHold`);
+  // any other confirm holds its launch, from its first render.
+  const [cleared, setCleared] = useState<string | null>(null);
   // Counts plan reads; only the newest re-plan may write, and a launch or Cancel drops it.
   const planRead = useRef(0);
   const { identity } = useIdentity();
@@ -320,6 +395,10 @@ function CompleteRoundAction({
     const limit = fieldNumber(cap);
     const capRefusal = capRefusalFor(limit);
     const regraded = new Set(plan?.regrades.map((regrade) => regrade.taskId));
+    const credentialId = plan ? planCredential(plan) : "";
+    const release = plan?.harnessVersion ?? shown.harnessVersion;
+    const holdId = credentialId && release ? `${shown.harness}@${release}:${credentialId}` : null;
+    const listing = holdId !== null && cleared !== holdId;
     return (
       <section
         role="group"
@@ -386,6 +465,17 @@ function CompleteRoundAction({
             <span className="text-faint">The agent runs on this key or sign-in; any of them fills the round.</span>
           </label>
         ) : null}
+        {holdId !== null && release ? (
+          <CredentialListingHold
+            key={holdId}
+            id={holdId}
+            devUserId={identity.userId}
+            harness={shown.harness}
+            harnessVersion={release}
+            credentialId={credentialId}
+            onCleared={setCleared}
+          />
+        ) : null}
         {plan?.campaignId ? (
           <p>
             {converting
@@ -450,7 +540,7 @@ function CompleteRoundAction({
           <ConvertRound
             target={converting}
             plan={plan}
-            blocked={replanning || (choosingJudge && (judge === null || judgeRefusal !== null))}
+            blocked={replanning || listing || (choosingJudge && (judge === null || judgeRefusal !== null))}
             onCancel={cancel}
           />
         ) : (
@@ -480,6 +570,7 @@ function CompleteRoundAction({
             disabled={
               plan === null ||
               replanning ||
+              listing ||
               capRefusal !== null ||
               (choosingJudge && (judge === null || judgeRefusal !== null))
             }

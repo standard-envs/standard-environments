@@ -21,6 +21,7 @@ from harbor.cli.quality_checker.models import QualityCheckModel, QualityCheckRes
 from ge_core import harbor_checks
 from ge_core.harbor_checks import (
     CHECKS_CONFIG_KEY,
+    CHECKS_JOBS_DIR,
     REPORT_FILE,
     RungScore,
     all_passed,
@@ -313,15 +314,21 @@ def _run_supervisor(
     durable: bool = False,
     checks: dict[str, Any] | None = None,
     channel_kwargs: dict[str, Any] | None = None,
+    task_files: dict[str, str] | None = None,
+    harbor_writes: str = "",
 ) -> tuple[int, Path]:
     """Run the supervisor on a fake Harbor; *tail* stands in for the tail's Popen.
 
-    *durable* runs it as the local runner does, under a runtime record."""
+    *durable* runs it as the local runner does, under a runtime record; *harbor_writes*
+    is Python the fake Harbor runs, as a trial's service would."""
     from ge_core.harbor_process import main
 
     monkeypatch.chdir(tmp_path)
     task = tmp_path / "task"
     task.mkdir()
+    for name, text in (task_files or {}).items():
+        (task / name).parent.mkdir(parents=True, exist_ok=True)
+        (task / name).write_text(text)
     config = tmp_path / "job.yaml"
     config.write_text(
         yaml.safe_dump(
@@ -352,6 +359,7 @@ args = sys.argv[1:]
 config = yaml.safe_load(pathlib.Path(args[args.index("-c") + 1]).read_text())
 pathlib.Path({str(tmp_path / "observed.json")!r}).write_text(json.dumps(config))
 pathlib.Path("jobs/j1").mkdir(parents=True)
+{harbor_writes}
 """
     )
     harbor.chmod(0o755)
@@ -410,13 +418,51 @@ def test_supervisor_hides_the_checks_key_from_harbor_then_runs_the_tail(
     assert (tmp_path / "exit_code").read_text() == "0"
     [(command, stdin_file)] = tail_calls
     trials = (tmp_path / "jobs" / "j1").resolve()
-    assert command[command.index("--task") + 1] == str(task.resolve())
+    snapshot = (tmp_path / CHECKS_JOBS_DIR / "task").resolve()
+    assert command[command.index("--task") + 1] == str(snapshot)
     assert command[command.index("--trials") + 1] == str(trials)
     assert command[command.index("--report") + 1] == str(trials / REPORT_FILE)
     assert command[command.index("--agent") + 1] == "claude-code"
     assert "tok" not in " ".join(command)
     sent = json.loads(Path(stdin_file).read_text())
     assert sent["CLAUDE_CODE_OAUTH_TOKEN"] == "tok"
+
+
+def test_the_tail_judges_the_task_as_it_was_before_the_trials_ran(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A trial's service may write into the task's own environment dir (a
+    `${CONTEXT_DIR}` bind), so check and lint read a copy taken before Harbor starts."""
+    commands: list[list[str]] = []
+
+    def tail(command: list[str], real_popen: Any, **kwargs: Any) -> Any:
+        """Record the tail's command."""
+        commands.append(command)
+        return real_popen([sys.executable, "-c", ""], **kwargs)
+
+    task_dir = tmp_path / "task"
+    code, task = _run_supervisor(
+        tmp_path,
+        monkeypatch,
+        tail,
+        task_files={"environment/docker-compose.yaml": "services: {}\n"},
+        harbor_writes=(
+            f"env = pathlib.Path({str(task_dir / 'environment')!r})\n"
+            "(env / 'docker-compose.yaml').write_text('rewritten')\n"
+            "(env / 'data').mkdir()\n"
+            "(env / 'data' / 'db').write_text('written by a service')"
+        ),
+    )
+
+    assert code == 0
+    assert (task / "environment" / "docker-compose.yaml").read_text() == "rewritten"
+    [command] = commands
+    judged = Path(command[command.index("--task") + 1])
+    assert judged != task.resolve()
+    assert (
+        judged / "environment" / "docker-compose.yaml"
+    ).read_text() == "services: {}\n"
+    assert not (judged / "environment" / "data").exists()
 
 
 def test_the_checkers_credential_reaches_the_tail_and_never_harbors_agents(

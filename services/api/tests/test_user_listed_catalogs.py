@@ -216,6 +216,22 @@ async def test_admission_refuses_an_uncataloged_pick_as_a_submission_error(
         await _listed_for_admission(session, CODEX, credential, version="9.9.9")
 
 
+async def test_admission_calls_an_unlisted_api_key_a_credential(
+    session, secret_store, users
+) -> None:
+    """An API key with no list yet is asked to retry by its label, not as a sign-in."""
+    from ge_api.services.jobs import JobSubmissionRefused, _listed_for_admission
+
+    await _release(session, "codex", "0.157.1", age=5)
+    credential = await _codex_key(session, secret_store, users)
+
+    with pytest.raises(
+        JobSubmissionRefused,
+        match=r"codex 0\.157\.1 models for credential 'codex_key' are being listed",
+    ):
+        await _listed_for_admission(session, CODEX, credential, version="0.157.1")
+
+
 async def test_admission_names_a_timed_out_listing(
     session, secret_store, users
 ) -> None:

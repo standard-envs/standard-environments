@@ -657,8 +657,6 @@ export interface AgentVerdict {
    *  preferred and the contributor picks one before a native run can start. */
   readonly credentialChoices?: readonly AgentCredentialOption[];
   readonly credentialChoiceRequired?: boolean;
-  /** Runnable credentials the server left off `credentialChoices` (per-agent cap). */
-  readonly credentialChoiceOverflow?: number;
   /** The pinned agent's user-facing tunables from Harbor's own declarations;
    *  the launcher renders one control per row (launch-options layer 3). */
   readonly launchOptions?: readonly LaunchOption[];

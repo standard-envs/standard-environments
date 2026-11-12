@@ -224,9 +224,9 @@ a codex pick now reads the stored list from `user_cli_models`.
 When several usable vault credentials fit an agent and none is the designated
 default, the roster no longer hides the native path. Each item carries:
 
-- `credential_choices`: the offered runnable credentials for the agent's
-  provider and kinds, at most `MAX_CREDENTIAL_CHOICES` (the rest are counted in
-  `credential_choice_overflow`, never enumerated) — `credential_id`, `provider`,
+- `credential_choices`: every runnable credential for the agent's
+  provider and kinds, preferred first, then by most recent use, then newest
+  (`_offered_credentials`) — `credential_id`, `provider`,
   `kind`, `source`, `label`, `preferred`, and the
   `model_catalog` that credential path derives (the provider's live row outranks
   the credential-path settings list). Lists repeated across items compact through
@@ -240,13 +240,11 @@ default, the roster no longer hides the native path. Each item carries:
   stays empty (nothing is selected for the caller), and the launcher refuses to
   submit a native target until one choice is on it.
 
-- `credential_choice_overflow`: runnable credentials beyond the per-agent cap
-  (`MAX_CREDENTIAL_CHOICES`, 8). Choices are offered preferred-first, then by
-  most recent use, then newest; the remainder is counted, not enumerated, so one
-  caller cannot inflate provider I/O or the response (Codex security, PR 379).
-  The launcher shows the count and points at Settings to mark a default, and
-  lists only offered credentials as selectable (an unlisted one has no scoped
-  catalog yet).
+- Until 2026-11-12 the roster offered at most eight credentials per agent
+  (`MAX_CREDENTIAL_CHOICES`, added in PR 379 with no measured reason) and counted the
+  rest in `credential_choice_overflow`; a ninth key could not be picked or have its
+  model list read. The cap, the field and the launcher's count are removed (PR 1780).
+  The launcher still lists only credentials the roster offers as selectable.
 - OpenRouter agents follow the same rule: several usable keys and no default
   leave the agent `available` with `credential_choice_required`, each choice
   carrying the public OpenRouter catalog filtered through the pinned Harbor

@@ -877,14 +877,15 @@ def _fits(
     continue-until-budget is not compared, so a score run either way fills the task."""
     # Review findings shown invalid: the owner's rule (2026-11-12) is that a round is
     # whatever scores a task, and the board's pooled row counts both settings; the
-    # key is dropped here, not in `same_options`, whose other caller (a round's
-    # in-flight hold) compares what a launch runs.
+    # key is dropped here, not in `same_options`, whose other callers (a round's
+    # hold and its start check) compare what a launch runs.
     mine, theirs = (
         _as_text({k: v for k, v in each.items() if k != TASK_CONTINUATION_KEY})
         for each in (options, recorded or {})
     )
     # A campaign runs no overlay, so a trial recording one is another setup.
-    return same_options(harness, mine, "", theirs)
+    run = {"agent_options": mine}
+    return same_options(harness, run, "", theirs, task_decides=True)
 
 
 def _as_text(options: Mapping[str, Any]) -> dict[str, str]:
@@ -900,8 +901,8 @@ def _locked_options(setup: Mapping[str, Any]) -> dict[str, Any]:
     options = dict(setup["options"])
     if setup["reasoning_effort"] is not None:
         options[reasoning_effort_kwarg(setup["harness"])] = setup["reasoning_effort"]
-    if setup["continue_until_budget"] is True:
-        options[TASK_CONTINUATION_KEY] = True
+    if setup["continue_until_budget"] is not None:
+        options[TASK_CONTINUATION_KEY] = setup["continue_until_budget"]
     return options
 
 
@@ -1190,6 +1191,10 @@ async def start_campaign(
         if source.custom_benchmark_id is not None:
             join = await _pinned(session, join, source.custom_benchmark_id)
         picked_options = launch_options(launched)
+        # A launch that forces continuation names it; one that does not leaves it to
+        # each task, so its setup names none.
+        if launched.get("continue_until_budget") is not None:
+            picked_options[TASK_CONTINUATION_KEY] = launched["continue_until_budget"]
         if effort is not None:
             picked_options.setdefault(reasoning_effort_kwarg(harness), effort)
         picked_judge = body.run.env.as_mapping()

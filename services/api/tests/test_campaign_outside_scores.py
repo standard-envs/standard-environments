@@ -245,26 +245,32 @@ async def test_a_score_of_another_setup_or_place_leaves_the_task_open(
     assert tiles[3].state == "finished"
 
 
-@pytest.mark.parametrize("locked", [True, False])
+@pytest.mark.parametrize(
+    ("named", "continued"),
+    [(True, False), (None, True), (False, True)],
+    ids=["on", "none", "off"],
+)
 async def test_a_score_run_with_other_continuation_finishes_the_task(
-    client, session, users, fake_catalogs, locked
+    client, session, users, fake_catalogs, named, continued
 ) -> None:
-    """Continue-until-budget is not part of the match: a campaign started with it on
-    takes a score run with it off, and one started without it takes one run with it."""
+    """Continue-until-budget is not part of the match: a campaign forcing it on takes a
+    score that did not continue; one naming none or forcing it off takes one that did.
+    """
     benchmark_id, run, tasks = await _community(client, session, fake_catalogs)
-    mine = {**run, "continue_until_budget": True} if locked else run
+    mine = run if named is None else {**run, "continue_until_budget": named}
     started = await _start(client, benchmark_id, mine)
     campaign = await _fresh_campaign(session, started)
-    assert (campaign.setup["continue_until_budget"] is True) is locked
+    assert campaign.setup["continue_until_budget"] is named
     source = {"custom_benchmark_id": benchmark_id}
     [job] = await _outside(client, session, source, run, [tasks[2]])
     trial = await _land(session, job, reward=0.5)
     scored, options = trial.trial_id, trial.evaluation_config["agent_options"]
     assert "continue_until_budget" not in options
-    if not locked:
+    if continued:
         # The landing fixture records no continuation, so write it as a trial does.
-        continued = {**options, "continue_until_budget": True}
-        await _recorded(session, trial, agent_options=continued)
+        await _recorded(
+            session, trial, agent_options={**options, "continue_until_budget": True}
+        )
 
     await reconcile_campaigns(session)
 
