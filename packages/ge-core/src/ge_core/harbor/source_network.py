@@ -9,6 +9,7 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
+from urllib.parse import urlsplit
 
 from ge_core.gcp_batch.egress import sidecar_local_name
 from ge_core.harbor.host_companions import with_companions, with_platform_hosts
@@ -342,6 +343,40 @@ class BuildNetwork:
             name: url or self.proxy_url or ""
             for name in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy")
         } | {"NO_PROXY": "", "no_proxy": "", "ALL_PROXY": "", "all_proxy": ""}
+
+    def jvm_proxy_options(self, proxy: str | None = None) -> str | None:
+        """`JAVA_TOOL_OPTIONS` naming *proxy* (the RUN steps' by default): the JVM
+        ignores HTTP(S)_PROXY; Maven 3.9 reads these only with useSystemProperties."""
+        url = urlsplit(proxy or self.run_proxy_url or self.proxy_url or "")
+        if not (url.hostname and url.port):
+            return None
+        return " ".join(
+            [
+                *(
+                    f"-D{scheme}.proxy{key}={value}"
+                    for scheme in ("http", "https")
+                    for key, value in (("Host", url.hostname), ("Port", url.port))
+                ),
+                "-Daether.connector.http.useSystemProperties=true",
+            ]
+        )
+
+    def tool_proxy_variables(self, proxy: str | None = None) -> dict[str, str]:
+        """The proxy for tools that ignore HTTP(S)_PROXY, naming *proxy* (the RUN steps'
+        by default): the JVM's options, Node's fetch switch, Yarn 2+'s own variables."""
+        url = proxy or self.run_proxy_url or self.proxy_url or ""
+        if (options := self.jvm_proxy_options(url)) is None:
+            return {}
+        return {
+            "JAVA_TOOL_OPTIONS": options,
+            "NODE_USE_ENV_PROXY": "1",
+            "YARN_HTTP_PROXY": url,
+            "YARN_HTTPS_PROXY": url,
+        }
+
+    def container_environment(self) -> dict[str, str]:
+        """Variables for a container behind the daemon's proxy, for every tool."""
+        return self.proxy_environment() | self.tool_proxy_variables(self.proxy_url)
 
     def build_args(self) -> list[str]:
         """RUN steps' proxy variables, naming their own port when they have one."""

@@ -347,6 +347,9 @@ def _offered_credentials(
     runnable: Sequence[UserCredential], preferred: UserCredential | None
 ) -> list[UserCredential]:
     """Every runnable credential: preferred, then most recently used, then newest."""
+    # Review 1780 (raised twice): no cap here. The owner removed the cap of eight on
+    # 2026-11-12; production holds 15 credentials at most for one provider, and
+    # bounding the per-credential work without limiting a pick is issue #1784.
     floor = datetime.min.replace(tzinfo=UTC)
     return sorted(
         runnable,

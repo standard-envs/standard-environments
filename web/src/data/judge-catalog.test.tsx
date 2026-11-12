@@ -141,6 +141,16 @@ it.each(["credential_unusable", "provider_unavailable", "listing_timed_out"])("o
   expect(judgeConfigurationRefusal([source], "claude-code", "claude-sonnet-5-5", "", "key-1")).toBe("The judge catalog is unavailable.");
 });
 
+it("shows a campaign's fixed judge model though this viewer's catalog cannot list it", () => {
+  const source = { ...pending, reason: "credential_unusable" };
+  render(<JudgeControls judgeCredentialId="" onPickJudgeCredential={vi.fn()} judgeBackend="claude-code"
+    onPickJudgeBackend={vi.fn()} judgeModel="claude-sonnet-5-5" onPickJudgeModel={vi.fn()}
+    judgeEffort="" onPickJudgeEffort={vi.fn()} judgeChoices={[]} judgeSources={[source]} judgeLocked />);
+  const model = screen.getByRole("combobox", { name: /judge model/ });
+  expect(model).toHaveValue("claude-sonnet-5-5");
+  expect(model).toBeDisabled();
+});
+
 const levelled: JudgeSourceCatalog = { ...live, ...JUDGE_SOURCE_LEVELS["claude-code"] };
 
 it("admits a claude-code level its model lists none of, and refuses one its row lacks", () => {

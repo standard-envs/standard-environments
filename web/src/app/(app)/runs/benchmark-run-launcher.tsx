@@ -487,8 +487,8 @@ function BenchmarkRunLauncherIntent({
     };
   }, []);
 
-  // A join starts on the starter's judge and a free launch on its kept one, read once the catalog
-  // loads; either may pick another. Review finding shown invalid: `/judges/models` sends one row per
+  // A join takes the campaign's judge, which its form then fixes, and a free launch its kept one,
+  // read once the catalog loads. Review finding shown invalid: `/judges/models` sends one row per
   // judge provider, so a loaded list is never empty, and a loading or failed one already blocks the launch.
   const judgeSeeded = useRef(false);
   const keptJudge = draft?.judge.backend ? draft.judge : null;
@@ -966,6 +966,7 @@ function BenchmarkRunLauncherIntent({
               judgeCredentialsError={judge.judgeCredentialsError}
               onRetryJudgeCredentials={() => void judge.retryJudgeCredentials()}
               disabled={isSubmitting}
+              judgeLocked={Boolean(locked)}
             />
 
             {(() => {

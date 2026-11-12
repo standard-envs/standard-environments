@@ -97,6 +97,7 @@ from ge_api.services.endpoints import (
 from ge_api.services.evaluation_config import (
     campaign_judge_refusal,
     reasoning_effort_kwarg,
+    same_judge_selectors,
 )
 from ge_api.services.harness_releases import HarnessVersionRefused, release_digests
 from ge_api.services.job_env import JobEnvRefused, build_job_env
@@ -256,6 +257,9 @@ OWN_KEY_JUDGE_REFUSAL = (
 OWNER_REGRADES_THE_RUN = "only the run's owner regrades it; add another judge instead"
 #: Why a counted regrade cannot leave the setup of a campaign that has not published.
 CAMPAIGN_REGRADE_LOCKED = "a campaign keeps its lane until it publishes"
+CAMPAIGN_REGRADE_JUDGE_LOCKED = (
+    "a campaign keeps its judge and reasoning level until it publishes"
+)
 OTHERS_RUN_OWN_VERSION = (
     "a judge added to another user's run grades its own task version on its own lane"
 )
@@ -1801,7 +1805,7 @@ async def campaign_regrade_refusal(
     lane: str | None,
 ) -> str | None:
     """Why a counted regrade of *agent_job_id* under *judge* on *lane* cannot run while
-    its campaign can still publish: another lane, or a judge with no named model."""
+    its campaign can still publish: another lane, or a judge it did not lock."""
     setup = await session.scalar(
         sa.select(Campaign.setup)
         .join(CampaignTask, CampaignTask.campaign_id == Campaign.campaign_id)
@@ -1828,7 +1832,13 @@ async def campaign_regrade_refusal(
         return None
     if lane != setup["lane"]:
         return CAMPAIGN_REGRADE_LOCKED
-    return campaign_judge_refusal(judge)
+    if (unusable := campaign_judge_refusal(judge)) is not None:
+        return unusable
+    # Review finding shown invalid: no live campaign holds a pledged tile graded off
+    # its setup's judge (production, 2026-11-12), and a join can no longer make one.
+    if not same_judge_selectors(judge, setup["judge"]):
+        return CAMPAIGN_REGRADE_JUDGE_LOCKED
+    return None
 
 
 async def retry_grading_job(

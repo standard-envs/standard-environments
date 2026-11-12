@@ -311,7 +311,7 @@ async def run_phase(job_id: UUID, phase: str) -> None:
                 "--security-opt",
                 "no-new-privileges",
             ]
-            for name, value in network.proxy_environment().items():
+            for name, value in network.container_environment().items():
                 flags.extend(["--env", name + "=" + value])
             loop = asyncio.get_running_loop()
 
