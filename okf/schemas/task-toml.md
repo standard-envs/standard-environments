@@ -112,8 +112,11 @@ review_state = "draft"
 continue_until_budget = true   # optional; true or false
 ```
 
-Whether a supporting agent keeps working on this task until its time budget. Absent,
-GE turns it on when `[agent].timeout_sec` is at least 8 h and off otherwise. This
+Whether a supporting agent keeps working on this task until its time budget. Absent
+or `false`, the task runs one turn, however long `[agent].timeout_sec` is. Until
+2026-11-12 an absent key turned it on for a task allowing 8 h or more; production then
+held 1,090 current tasks that continued on codex that way and 35 that state `true`
+(34 `proximal-evals`, one `dev-admin` fork). This
 file is the only place it is set: no launch, round completion or campaign can turn
 it on or off (2026-11-12). When `[environment.env]` sets `TASK_BUDGET_SECS`, codex
 reads the remaining time from `sandbox-timer remaining`; otherwise its budget is

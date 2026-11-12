@@ -28,10 +28,12 @@ from ge_core.models.market import CredentialSource
 from ge_core.ports.identity import Principal, Role
 
 CONTRIBUTOR = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
-#: FrontierSWE's generated shape: a 20 h agent budget and an injected timer.
+#: FrontierSWE's generated shape: a 20 h agent budget, an injected timer, and its
+#: own `continue_until_budget = true` (production's 34 proximal-evals tasks state it).
 LONG_HORIZON = (
     "\n[agent]\ntimeout_sec = 72000.0\n"
     '\n[environment.env]\nTASK_BUDGET_SECS = "72000"\n'
+    "\n[metadata.ge]\ncontinue_until_budget = true\n"
 )
 TIMER_KWARGS = {
     "continue_min_remaining_sec": 600,
@@ -261,6 +263,23 @@ async def test_a_stored_task_toml_gives_the_launch_its_facts(
     assert await read_task_continuation(bundle_storage, missing) == TaskContinuation(
         default=False
     )
+
+
+async def test_a_long_budget_without_the_tasks_flag_launches_one_turn(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """An 8 h agent budget that states nothing no longer continues on codex, as 1,090
+    production tasks did until 2026-11-12."""
+    silent = await ingest_bundle(
+        session,
+        bundle_storage,
+        CONTRIBUTOR,
+        _bundle(tmp_path / "silent", "\n[agent]\ntimeout_sec = 28800.0\n"),
+    )
+    facts = await read_task_continuation(bundle_storage, silent.task.archive_digest)
+
+    assert facts.default is False
+    assert plan_continuation(facts, ["codex"]).kwargs == {}
 
 
 async def test_a_long_horizon_codex_launch_continues_and_no_launch_field_changes_it(

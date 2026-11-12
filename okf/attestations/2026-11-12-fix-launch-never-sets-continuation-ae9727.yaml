@@ -131,3 +131,38 @@
   status: unknown
   method: "Dependency-only: Named because custom-benchmarks.md, which it depends on, gained the exact-row plan sentences. Searched the note for continue_until_budget, continuation, same_options, launch_options, run setup, run panel, time budget, complete this round and round completion; no hits. Not read otherwise."
   details: "custom-benchmarks.md now says an exact row's completion plan leaves out a missing task whose own continuation differs from the row's; nothing this note states changes."
+- note: "okf/schemas/task-toml.md"
+  by: "claude/fix-launch-never-sets-continuation"
+  at: "2026-11-12T15:32:59Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'Continue until budget' section against task_continuation in packages/ge-core/src/ge_core/harbor/continuation.py (default is declared is True) and the production count script output of 2026-11-12; the rest of the note was not re-read."
+  details: "An absent key no longer continues a task allowing 8 h or more; states the 1,090 and 35 production counts."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/fix-launch-never-sets-continuation"
+  at: "2026-11-12T15:33:00Z"
+  kind: reread
+  status: pass
+  method: "Re-read the first paragraph of 'Continue until budget' against task_continuation and plan_continuation; the rest of the note was not re-read."
+  details: "Continuation is on only when task.toml states true; an agent budget turns nothing on since 2026-11-12."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/fix-launch-never-sets-continuation"
+  at: "2026-11-12T15:33:02Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'Converting a round' sentence on what a trial records against task_continuation; the rest of the note was not re-read."
+  details: "A trial records continuation only for its task's own task.toml setting; the long-horizon default is gone."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/fix-launch-never-sets-continuation"
+  at: "2026-11-12T15:33:03Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'Long-horizon threshold' section against LONG_HORIZON_AGENT_TIMEOUT_SEC and _is_long_horizon in services/api/src/ge_api/services/dataset_admission.py, and searched packages and services for other readers of the constant (none); the rest of the note was not re-read."
+  details: "The constant moved from ge_core.harbor.continuation to dataset_admission.py; a launch no longer reads it."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/fix-launch-never-sets-continuation"
+  at: "2026-11-12T15:33:03Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because dataset-loading-pipeline.md changed. Searched the note for continuation, long-horizon, LONG_HORIZON and timeout_sec thresholds: no claim about continue-until-budget or the admission threshold. The note was not read."
+  details: "No claim here moves."

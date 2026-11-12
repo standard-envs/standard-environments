@@ -34,7 +34,6 @@ from ge_api.services.harbor_dataset_import import (
     verifier_environment_mode,
 )
 from ge_core.dataset_pipeline import DatasetPipelineDefinition
-from ge_core.harbor.continuation import LONG_HORIZON_AGENT_TIMEOUT_SEC
 from ge_core.harbor.task_instruction import (
     ROOT_INSTRUCTION,
     STEPS_DIR,
@@ -124,6 +123,8 @@ _APPROVED_ORACLE_CALIBRATIONS: dict[tuple[str, str], _OracleCalibrationApproval]
 }
 
 
+#: A task allowing an agent at least this long ([agent].timeout_sec) is long-horizon.
+LONG_HORIZON_AGENT_TIMEOUT_SEC = 8 * 60 * 60.0
 # A dataset whose every cited real-agent task is long-horizon (task.toml [agent]
 # timeout_sec at least LONG_HORIZON_AGENT_TIMEOUT_SEC) is admitted by one real run.
 _REAL_AGENT_RUNS = range(3, 11)

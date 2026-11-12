@@ -397,6 +397,7 @@ async def test_a_round_with_a_level_is_not_planned_as_a_default(
 LONG_HORIZON = (
     "\n[agent]\ntimeout_sec = 72000.0\n"
     '\n[environment.env]\nTASK_BUDGET_SECS = "72000"\n'
+    "\n[metadata.ge]\ncontinue_until_budget = true\n"
 )
 
 

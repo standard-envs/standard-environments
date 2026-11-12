@@ -3194,10 +3194,12 @@ Owners can populate the selected benchmark through [exact owned-version append](
 ## Continue until budget (2026-10-02)
 
 Whether an agent keeps working until its time budget is the task's own setting, read
-from its task.toml and nothing else: `[metadata.ge] continue_until_budget` when the
-task sets it, otherwise on for a long-horizon task (`[agent].timeout_sec` at least
-8 h, the same `LONG_HORIZON_AGENT_TIMEOUT_SEC` dataset admission uses) and off for
-the rest. A declared value that is not a boolean refuses the launch.
+from its task.toml and nothing else: on when `[metadata.ge] continue_until_budget` is
+`true`, off when it is `false` or absent (`task_continuation` in
+`ge_core/harbor/continuation.py`), on every lane. An agent budget turns nothing on
+(2026-11-12): before then an absent key continued a task allowing 8 h or more, so a
+task that relied on that now runs one turn until its task.toml states the key. A
+declared value that is not a boolean refuses the launch.
 
 No launch sets it (2026-11-12). `POST /jobs` and a run group's `run` have no
 `continue_until_budget` field, so a body that sends one is refused with a 422 naming

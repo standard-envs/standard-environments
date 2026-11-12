@@ -950,12 +950,13 @@ Readiness can then adopt a verified runner publication before admitting the sepa
 
 Evaluation jobs complete dataset-image publication and frozen sandbox-image preflight before their separate `runner_image` hold. The new `RunnerImageWorkflow` serves a dedicated runner queue and builds the provider toolchain, not the task images or taxonomy artifacts described here.
 
-## Long-horizon threshold shared with launch (2026-10-02)
+## Long-horizon threshold (2026-10-02)
 
 The 8 h `[agent].timeout_sec` threshold that admits a long-horizon dataset on one
-real-agent run is `LONG_HORIZON_AGENT_TIMEOUT_SEC` in `ge_core.harbor.continuation`.
-The launch reads the same constant to turn continue-until-budget on by default, so
-the two rules cannot drift.
+real-agent run is `LONG_HORIZON_AGENT_TIMEOUT_SEC` in
+`ge_api/services/dataset_admission.py`. Admission is its only reader since 2026-11-12:
+until then a launch read the same constant to turn continue-until-budget on, which is
+now each task's own `[metadata.ge]` key ([task.toml](../schemas/task-toml.md)).
 
 Owner-confirmed terminal-run deletion removes stored transcript projection rows with the selected trials' rewards and criterion results. The projected-transcript route checks the owning job's purge tombstone before reading a cached document; a stale cache row cannot reopen the transcript to either its owner or public-task readers. Trial identity and audit history remain retained.
 
