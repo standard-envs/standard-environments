@@ -6,7 +6,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
@@ -16,6 +16,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.analysis_targets import PluginLaunch
 from ge_api.db.tables import (
     DraftQualityCheckRun,
     DraftRevision,
@@ -23,9 +24,12 @@ from ge_api.db.tables import (
     HarborCheckRun,
     JobCredential,
     JobSubmission,
+    PluginSettings,
+    UserCredential,
     UserPluginPick,
     ValidityGateRun,
 )
+from ge_api.services.analyze_judging import judge_label
 from ge_api.services.credentials import (
     CredentialUnusable,
     assert_usable_for_run,
@@ -49,17 +53,25 @@ from ge_api.services.job_env import JobEnvRefused, build_job_env
 from ge_api.services.jobs import (
     JobSubmissionRefused,
     _litellm_byok_intent,
+    _own_key_routing,
     gateway_option_models,
+    judge_selectors_for_jobs,
     launch_option_kwargs,
     sandbox_columns,
     source_build_environment,
 )
 from ge_api.services.plugin_runs import (
     PluginPick,
+    _effort,
+    _write_pick,
     check_pick_credential,
+    launch_refusal,
+    own_pick_refused,
+    pick_credential_refusal,
     pick_of,
     picked_model,
     picks_through_gateway,
+    refuse_keyless_own_picks,
 )
 from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.bundle import task_reference
@@ -76,6 +88,7 @@ from ge_core.harbor_checks import (
 )
 from ge_core.models.credential import CredentialRole
 from ge_core.models.job_env import with_default_judge_effort
+from ge_core.models.model_providers import own_key_judge_row
 from ge_core.models.task import GateRung
 from ge_core.pinned_clis import plugin_harnesses_for
 from ge_core.ports.gateway_route import GatewayRouteLifecycle
@@ -83,6 +96,7 @@ from ge_core.ports.identity import Principal
 from ge_core.ports.meter import CostMeter, enforce_ceiling
 from ge_core.ports.runner import RunStatus
 from ge_core.scrubber import scrub as shape_scrub
+from ge_core.task_judge import JUDGE_SELECTOR, harness_judges, pick_judge_env
 from ge_core.task_tree import ManifestPath
 
 HarborChecksState = Literal["none", "running", "failed_lines", "passed"]
@@ -99,7 +113,8 @@ class HarborChecksRefused(GateRunRefused):
 LaneAdmission = Callable[[str | None], Awaitable[tuple[dict[str, Any], dict[str, Any]]]]
 
 
-#: A person's checker pick is a `user_plugin_picks` row under this plugin and role.
+#: A person's checker pick is a `user_plugin_picks` row under this plugin and role;
+#: the switch and an admin's pick are the `plugin_settings` row of the same name.
 PICK_PLUGIN, PICK_ROLE = "harbor-checks", "checker"
 #: What a press with no saved pick hears: no platform default ever runs it.
 NO_PICK = (
@@ -109,13 +124,57 @@ NO_PICK = (
 
 
 def checker_clis() -> tuple[str, ...]:
-    """The CLIs Harbor's analyze and check can drive: each pinned vendor CLI's agent."""
-    return plugin_harnesses_for(())
+    """The CLIs Harbor's analyze and check can drive that can also judge a task's
+    grader: each pinned vendor CLI's agent with a judge row (principal, 2026-11-12)."""
+    # Review finding shown invalid: a grok-build pick saved before this rule would still
+    # press, but the shared database held only one Harbor checks pick, on claude-code
+    # (2026-11-12), and every save now refuses grok-build.
+    return tuple(cli for cli in plugin_harnesses_for(()) if harness_judges(cli))
 
 
 async def own_checker_pick(session: AsyncSession, user_id: str) -> PluginPick:
     """*user_id*'s saved checker pick; an empty one when they never saved one."""
     return pick_of(await session.get(UserPluginPick, (user_id, PICK_PLUGIN, PICK_ROLE)))
+
+
+async def checks_launch(
+    session: AsyncSession,
+) -> tuple[PluginLaunch, PluginSettings | None]:
+    """Harbor checks' switch and settings row: a deployment that never saved one
+    reads Everyone, as before the switch existed."""
+    row = await session.get(PluginSettings, PICK_PLUGIN)
+    return (PluginLaunch(row.launch) if row else PluginLaunch.EVERYONE), row
+
+
+@dataclass(frozen=True, slots=True)
+class PressPick:
+    """The pick one person's press runs on, whose account it runs as (the pick's
+    credential owner), and why they may not press, if they may not."""
+
+    pick: PluginPick
+    owner: str
+    refusal: str | None
+
+
+async def press_pick(session: AsyncSession, principal: Principal) -> PressPick:
+    """On Everyone the presser's own pick; otherwise the one an admin saved, run as its
+    credential's owner like a plugin's saved pick. Refusals use the plugins' words."""
+    launch, row = await checks_launch(session)
+    own = launch == PluginLaunch.EVERYONE
+    pick = await own_checker_pick(session, principal.user_id) if own else pick_of(row)
+    credential = (
+        await session.get(UserCredential, pick.credential_id)
+        if pick.credential_id is not None
+        else None
+    )
+    refusal = launch_refusal(launch, {PICK_ROLE: pick}, principal)
+    if refusal is None:
+        refusal = await pick_credential_refusal(session, launch, credential)
+    return PressPick(
+        pick,
+        credential.user_id if credential is not None else principal.user_id,
+        refusal,
+    )
 
 
 def checker_of(pick: PluginPick) -> tuple[str, str, UUID] | None:
@@ -129,8 +188,48 @@ def checker_of(pick: PluginPick) -> tuple[str, str, UUID] | None:
 async def save_checker_pick(
     session: AsyncSession, principal: Principal, pick: PluginPick
 ) -> None:
-    """Save *principal*'s checker pick once its CLI is one Harbor can drive and its
-    credential is their own and fits that CLI (a sign-in or a gateway-callable key)."""
+    """Save *principal*'s own checker pick, which only Everyone takes, once it passes
+    `_check_pick`."""
+    if (refused := own_pick_refused((await checks_launch(session))[0])) is not None:
+        raise refused
+    await _check_pick(session, principal, pick)
+    refuse_keyless_own_picks([pick])
+    await _write_own_pick(session, principal.user_id, pick)
+
+
+async def save_checker_settings(
+    session: AsyncSession, principal: Principal, launch: PluginLaunch, pick: PluginPick
+) -> None:
+    """Save an admin's switch as a plugin's is saved: on Everyone, or when leaving
+    Everyone for Off or with no pick, the pick is theirs and the shared one stays."""
+    await _check_pick(session, principal, pick)
+    row = await session.get(PluginSettings, PICK_PLUGIN, with_for_update=True)
+    previous = PluginLaunch(row.launch) if row is not None else PluginLaunch.EVERYONE
+    # Review finding shown invalid: like `plugin_runs.save_settings`, this keeps a
+    # keyless pick, so Off can be saved over an older one; the form blocks keyless
+    # picks, and the shared database held none on 2026-11-12.
+    own = launch == PluginLaunch.EVERYONE or (
+        previous == PluginLaunch.EVERYONE
+        and (launch == PluginLaunch.OFF or pick == PluginPick(None, None, None))
+    )
+    if row is None:
+        row = PluginSettings(plugin=PICK_PLUGIN)
+        session.add(row)
+    row.launch = launch
+    row.updated_by = principal.user_id
+    row.updated_at = datetime.now(UTC)
+    if own:
+        await _write_own_pick(session, principal.user_id, pick)
+    else:
+        _write_pick(row, pick)
+    await session.flush()
+
+
+async def _check_pick(
+    session: AsyncSession, principal: Principal, pick: PluginPick
+) -> None:
+    """Refuse a pick whose CLI Harbor cannot drive as checker and judge, or whose
+    credential is not *principal*'s own or does not fit that CLI."""
     if pick.agent is not None and pick.agent not in checker_clis():
         raise HarborChecksRefused(
             f"Harbor checks cannot run {pick.agent}; choose {', '.join(checker_clis())}"
@@ -144,6 +243,12 @@ async def save_checker_pick(
     )
     if pick.agent is not None:
         check_pick_credential(pick.agent, credential)
+
+
+async def _write_own_pick(
+    session: AsyncSession, user_id: str, pick: PluginPick
+) -> None:
+    """Save *pick* as *user_id*'s own checker pick."""
     values = {
         "agent": pick.agent,
         "model": pick.model,
@@ -154,11 +259,38 @@ async def save_checker_pick(
     }
     await session.execute(
         insert(UserPluginPick)
-        .values(user_id=principal.user_id, plugin=PICK_PLUGIN, role=PICK_ROLE, **values)
+        .values(user_id=user_id, plugin=PICK_PLUGIN, role=PICK_ROLE, **values)
         .on_conflict_do_update(
             index_elements=["user_id", "plugin", "role"], set_=values
         )
     )
+
+
+def _pick_judge(
+    agent: str,
+    model: str,
+    pick: PluginPick,
+    credential: UserCredential,
+    through_gateway: bool,
+    gateway_lifecycle: GatewayRouteLifecycle | None,
+) -> dict[str, str] | None:
+    """The judge the checker pick names on its own credential; None when it names
+    none, or names an own-key route this deployment's gateway cannot carry."""
+    judge = pick_judge_env(
+        agent,
+        model,
+        _effort(pick.agent_options),
+        credential_kind=credential.kind,
+        credential_provider=credential.provider,
+        through_gateway=through_gateway,
+    )
+    if judge is None:
+        return None
+    if own_key_judge_row(judge[JUDGE_SELECTOR]) and not _own_key_routing(
+        gateway_lifecycle
+    ):
+        return None
+    return judge
 
 
 def harbor_checks_job_config(
@@ -266,9 +398,12 @@ async def enqueue_harbor_checks(
     gateway_lifecycle: GatewayRouteLifecycle | None = None,
     registry: HarnessRegistryView | None = None,
     catalogs: ModelCatalogService | None = None,
+    judged: bool = False,
+    pressed_by: str | None = None,
 ) -> GateEnqueueResult:
-    """Queue one run for a locked subject on the presser's own checker *pick*; a run
-    already going is returned instead."""
+    """Queue one run for a locked subject on the checker *pick*, run as
+    *submitted_by*; a run already going is returned instead. A *judged* task (its
+    grader calls the launch's judge) is judged by the pick, when it can judge."""
     latest = await _latest(session, subject.task_id, subject.draft_revision_id)
     if latest is not None:
         run, _, job = latest
@@ -300,6 +435,18 @@ async def enqueue_harbor_checks(
     bindings: dict[CredentialRole, UUID] = {}
     route, channel, gateway_model = None, None, None
     through_gateway = picks_through_gateway(agent, credential)
+    # Review finding shown invalid: the owner chose (2026-11-12) never to refuse a press
+    # for lack of a judge; an unjudged run's Oracle line says why it is void.
+    if judged and judge_credential_id is None and JUDGE_SELECTOR not in (env or {}):
+        judge_env = _pick_judge(
+            agent, model, pick, credential, through_gateway, gateway_lifecycle
+        )
+        # Review finding shown invalid: the judge's credential reaches the task's
+        # verifier as any run's CLI judge does (worker `judge_credential`, scrubbed on
+        # read); the owner accepted a pick's credential in the task's throwaway VM
+        # (2026-11-12).
+        if judge_env is not None:
+            env, judge_credential_id = {**(env or {}), **judge_env}, credential_id
     try:
         if through_gateway:
             if gateway_lifecycle is None or registry is None or catalogs is None:
@@ -338,6 +485,7 @@ async def enqueue_harbor_checks(
         kwargs = await _checker_kwargs(catalogs, agent, pick, gateway_model)
     except JobSubmissionRefused as exc:
         raise HarborChecksRefused(str(exc)) from exc
+    # An own-key judge's route is frozen by the worker at launch from this binding.
     if judge_credential_id is not None:
         judge = await assert_usable_for_run(
             session, credential_id=judge_credential_id, user_id=submitted_by
@@ -357,6 +505,10 @@ async def enqueue_harbor_checks(
         raise HarborChecksRefused(str(exc)) from exc
 
     config = harbor_checks_job_config(subject.archive_digest, agent, model, kwargs)
+    config[CHECKS_CONFIG_KEY]["judge_needed"] = judged
+    # The pick's owner submits and pays (the worker scopes credentials to the
+    # submitter); under Admins only another admin may press, recorded here.
+    config[CHECKS_CONFIG_KEY]["pressed_by"] = pressed_by or submitted_by
     if (
         source := source_build_environment(environment, environment_kwargs)
     ) is not None:
@@ -460,6 +612,42 @@ class HarborChecksCard:
     report: dict[str, Any] | None
     nop_trial_id: UUID | None
     oracle_trial_id: UUID | None
+    #: The judge the run's grader used (backend, model, effort); None for none.
+    judge: str | None = None
+    #: The task's grader calls the launch's judge (its task.toml forwards it); None for
+    #: a run pressed before the press recorded that.
+    judge_needed: bool | None = None
+
+
+#: The Oracle line's result when its grader needed an AI judge the pick cannot provide.
+UNJUDGED_ORACLE = "void: the grader needs an AI judge and this pick cannot judge"
+
+
+def with_judge_reason(
+    lines: list[LineItem], *, needed: bool | None, judge: str | None
+) -> list[LineItem]:
+    """*lines*, a void Oracle line saying why when its grader needed a judge and the
+    press could name none."""
+    if not needed or judge is not None:
+        return lines
+    return [
+        replace(line, result=UNJUDGED_ORACLE)
+        if line.step == GateRung.ORACLE.value and line.result == "void"
+        else line
+        for line in lines
+    ]
+
+
+async def _job_judge(
+    session: AsyncSession, job: JobSubmission
+) -> tuple[bool | None, str | None]:
+    """Whether the press found the task judged (None for a run from before it recorded
+    that), and the judge its env rows name, in Analyze's `judge_label` form."""
+    checks = (job.harbor_job_config or {}).get(CHECKS_CONFIG_KEY)
+    recorded = checks.get("judge_needed") if isinstance(checks, dict) else None
+    needed = recorded if isinstance(recorded, bool) else None
+    found = (await judge_selectors_for_jobs(session, [job.job_id])).get(job.job_id)
+    return needed, judge_label(found) if found is not None else None
 
 
 async def harbor_checks_card(
@@ -489,6 +677,10 @@ async def harbor_checks_card(
     state: HarborChecksState = (
         "passed" if run.passed else "failed_lines" if terminal else "running"
     )
+    # Review finding shown invalid: two indexed reads per card with no measured cost; a
+    # judge stored on the run row would be a second copy of the job's env rows.
+    needed, judge = await _job_judge(session, job)
+    lines = with_judge_reason(lines, needed=needed, judge=judge)
     return HarborChecksCard(
         job_id=job.job_id,
         state=state,
@@ -503,6 +695,8 @@ async def harbor_checks_card(
         report=run.report,
         nop_trial_id=nop_trial,
         oracle_trial_id=oracle_trial,
+        judge=judge,
+        judge_needed=needed,
     )
 
 

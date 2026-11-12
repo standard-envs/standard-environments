@@ -2076,6 +2076,30 @@ def test_the_round_identity_ignores_the_judge_and_the_credential_route() -> None
         assert round_identity_digest(changed) != digest, key
 
 
+def test_the_round_identity_ignores_what_follows_the_task() -> None:
+    """One setup is one round whether a task continued and however its image was made;
+    another agent option or another lane still splits rounds."""
+    projected = resolved_config(payload())
+    assert projected is not None
+    document, digest = projected
+    options, environment = document["agent_options"], document["environment"]
+    continued = {
+        **document,
+        "agent_options": {**options, "continue_until_budget": True},
+    }
+    built = {**document, "environment": {**environment, "source_build": True}}
+    other_option = {**document, "agent_options": {**options, "max_turns": 3}}
+    other_lane = {**document, "environment": {**environment, "type": "daytona"}}
+
+    assert environment == {"type": "docker", "source_build": False}
+    assert round_identity_digest(continued) == digest
+    assert round_identity_digest(built) == digest
+    assert round_identity_digest(other_option) != digest
+    assert round_identity_digest(other_lane) != digest
+    # The stored document is untouched: a run still shows what it recorded.
+    assert continued["agent_options"]["continue_until_budget"] is True
+
+
 def test_a_native_run_on_a_harness_with_a_gateway_channel_keeps_its_provider() -> None:
     """A grok-build run on the owner's xAI sign-in names `xai/grok-4.7`, not the gateway
     channel's `openai/` prefix; it is the native provider's model, not unresolved."""

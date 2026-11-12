@@ -37,11 +37,12 @@ const ALL_PASSED = lines([[true, "0.00"], [true, "1.00"], [true, "2 trials, none
 
 /** The API's card for one state; a run is attached unless the version was never checked.
  *  A viewer who may run has a saved pick unless *hasPick* says otherwise. */
-function card(state: string, canRun: boolean, runLines = PENDING, recordedAt: string | null = null, hasPick = canRun) {
+function card(state: string, canRun: boolean, runLines = PENDING, recordedAt: string | null = null, hasPick = canRun, refusal: string | null = null) {
   return {
     state,
     can_run: canRun,
     has_pick: hasPick,
+    refusal: refusal ?? (canRun && !hasPick ? "choose your own CLI, model and credential in Settings, Plugins" : null),
     estimated_usd: 0.75,
     run: state === "none" ? null : {
       job_id: "c2b8e2d4-1f7a-4bb2-9a63-2b58f4c3e9a1",
@@ -122,12 +123,44 @@ describe("HarborChecks", () => {
     const fetch = serve([card("none", true, PENDING, null, false)]);
     renderChecks();
 
-    const settings = await screen.findByRole("link", { name: "Pick a checker" });
+    const settings = await screen.findByRole("link", { name: "Harbor checks settings" });
     expect(settings).toHaveAttribute("href", expect.stringContaining("section=plugins&plugin=harbor-checks"));
     const button = screen.getByRole("button", { name: "Harbor checks" });
     expect(button).toBeDisabled();
     expect(button).toHaveAttribute("title", expect.stringContaining("Settings, Plugins"));
     expect(fetch).not.toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ method: "POST" }));
+  });
+
+  it("names the switch's refusal when an admin limited Harbor checks to admins", async () => {
+    serve([card("none", true, PENDING, null, false, "an admin has limited this plugin to admins")]);
+    renderChecks();
+
+    const button = await screen.findByRole("button", { name: "Harbor checks" });
+    await waitFor(() => expect(button).toHaveAttribute("title", "an admin has limited this plugin to admins"));
+    expect(button).toBeDisabled();
+  });
+
+  it.each([
+    ["claude-code claude-sonnet-5-5 medium", true, "AI judge: claude-code claude-sonnet-5-5 medium"],
+    [null, true, "AI judge: none, so the grader's judged findings did not score"],
+    [null, false, "No AI judge in this task"],
+  ] as const)("names the judge %s on the card (needed: %s)", async (judge, needed, text) => {
+    const recorded = card("failed_lines", false, LINT_FAILED, "2026-11-11T10:20:00Z");
+    serve([{ ...recorded, run: { ...recorded.run, judge, judge_needed: needed } }]);
+    renderChecks();
+
+    await userEvent.click(await screen.findByRole("button", { name: /Report card/ }));
+
+    expect(within(screen.getByRole("dialog")).getByText(text)).toBeInTheDocument();
+  });
+
+  it("says nothing of a judge for a run pressed before the card recorded the task's need", async () => {
+    serve([card("failed_lines", false, LINT_FAILED, "2026-11-11T10:20:00Z")]);
+    renderChecks();
+
+    await userEvent.click(await screen.findByRole("button", { name: /Report card/ }));
+
+    expect(within(screen.getByRole("dialog")).queryByText(/AI judge/)).not.toBeInTheDocument();
   });
 
   it("lets a reader open the card but not press", async () => {

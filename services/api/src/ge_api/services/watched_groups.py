@@ -32,6 +32,7 @@ from ge_api.services.analyze_stats import (
     BoardOwner,
     Family,
     family_owners,
+    mark_family_boards,
 )
 from ge_api.services.custom_benchmarks import (
     CustomBenchmarkConflict,
@@ -111,19 +112,44 @@ async def _closed_runs(
     return {run for _, run in finished} - open_runs
 
 
-async def run_finished(session: AsyncSession, jobs: Collection[UUID]) -> bool:
-    """Whether a run of these *jobs* has nothing going. Takes no lock, so job ends never
-    queue on one another: two last jobs that miss each other cost one gap."""
-    return any(
-        run is not None for run in await _closed_runs(session, jobs, take_turns=False)
+async def runs_ended(
+    session: AsyncSession, jobs: Collection[UUID]
+) -> tuple[set[UUID], bool]:
+    """The runs of these *jobs* with nothing going, and whether every job is in a run
+    still going; taken in turns, so two last jobs committing together see it end."""
+    # Review (this lock queues a run's job ends) does not hold: a job's own commit
+    # projects it (`project_pending`), so two last jobs read each other as running and
+    # both would mark `score`, leaving the run uncompared. The lock lasts the commit's
+    # tail, where the same commits already queue on the board's mark row.
+    closed = await _closed_runs(session, jobs, take_turns=True)
+    return {run for run in closed if run is not None}, bool(jobs) and not closed
+
+
+async def run_families(session: AsyncSession, runs: Collection[UUID]) -> set[Family]:
+    """The task families of these *runs*: every board holding one compares its run
+    groups again when the run ends."""
+    if not runs:
+        return set()
+    families = await session.execute(
+        sa.select(Task.org, Task.name)
+        .join(
+            RunGroupAttemptExecution,
+            RunGroupAttemptExecution.task_id == Task.task_id,
+        )
+        .where(RunGroupAttemptExecution.group_id.in_(sorted(runs)))
+        .distinct()
     )
+    return set(families.tuples())
 
 
 async def finished_watched_owners(
-    session: AsyncSession, families: Iterable[Family], jobs: Collection[UUID]
+    session: AsyncSession,
+    families: Iterable[Family],
+    jobs: Collection[UUID],
+    ended: bool | None = None,
 ) -> list[tuple[str, UUID]]:
     """The owners of *families* with a watched group, once a run of these *jobs* has
-    nothing going; every job asks, since a run's last job may hold no trial to mark."""
+    nothing going (*ended*, read here when the caller has not); every job asks."""
     # Review (PR 1381), kept: the watch rows come first because they are the cheap gate.
     # They are only what someone switched on, and the family filter suggested instead
     # takes queries per owner kind on every drain, watched or not.
@@ -131,7 +157,9 @@ async def finished_watched_owners(
     if not watched or not jobs:
         return []
     # One run with nothing left is enough, and a job in no run waits on nothing.
-    if not await _closed_runs(session, jobs, take_turns=True):
+    if ended is None:
+        ended = bool(await _closed_runs(session, jobs, take_turns=True))
+    if not ended:
         return []
     # Review (PR 1381), kept: another owner's run on a shared task wakes this owner too.
     # The same change marked this owner's boards, and a reader opening one starts the
@@ -152,7 +180,13 @@ async def ask_after_retry_decisions(
         )
         .where(RunGroupAttemptExecution.job_id == sa.any_(uuid_array(jobs)))
     )
-    asked = await finished_watched_owners(session, set(families.tuples()), jobs)
+    # A run that ends on a retry decision has no last job to mark its boards.
+    closed, going = await runs_ended(session, jobs)
+    asked = await finished_watched_owners(
+        session, set(families.tuples()), jobs, bool(jobs) and not going
+    )
+    if ended := await run_families(session, closed):
+        asked = sorted({*asked, *await mark_family_boards(session, ended)})
     if asked:
         request_rebuilds(session, asked, run_finished=True)
 

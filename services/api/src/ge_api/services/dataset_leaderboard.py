@@ -45,7 +45,7 @@ from ge_api.services.effective_effort import (
     observed_efforts,
 )
 from ge_api.services.evaluation_config import (
-    ROUND_EXCLUDED_KEYS,
+    ROUND_EXCLUDED_PATHS,
     public_evaluation_configuration_digest,
 )
 from ge_api.services.retained_metrics import (
@@ -197,12 +197,18 @@ def _valid_evaluation_configuration(value: Any) -> sa.ColumnElement[bool]:
     )
 
 
+def round_identity_sql(document: Any) -> sa.ColumnElement[Any]:
+    """`round_identity_document` in SQL for a jsonb `document`: one `#-` per registry
+    path, so the two cannot name different keys."""
+    for path in ROUND_EXCLUDED_PATHS:
+        document = document.op("#-")(sa.cast(list(path), ARRAY(sa.Text())))
+    return document
+
+
 def _round_document() -> sa.ColumnElement[Any]:
-    """A trial's stored document without the keys outside a round's identity, the same
+    """A trial's stored document without what is outside a round's identity, the same
     for every trial of a digest, so a round can group on it."""
-    return Trial.evaluation_config.op("-")(
-        sa.cast(sorted(ROUND_EXCLUDED_KEYS), ARRAY(sa.Text()))
-    ).label("config")
+    return round_identity_sql(Trial.evaluation_config).label("config")
 
 
 @dataclass(frozen=True, slots=True)

@@ -5,7 +5,8 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Iterable, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any, cast
 from uuid import UUID
@@ -58,6 +59,14 @@ MARK = _name("stale")
 BOARD_PART = _name("board")
 #: Why a board is marked: scores or removals changed, or its group's definition did.
 DATA, DEFINITION = "data", "definition"
+#: The weakest mark: a job was scored in a run still going, so only what it changed is
+#: rebuilt. Its value lists those changes as (task org, task name, config digests).
+SCORE = "score"
+#: The boards a rebuild step found under a score mark, each with its changes: such a
+#: board is built light, recalculating only what those changes touched.
+SCORED: ContextVar[Mapping[UUID, Sequence[tuple[str, str, Sequence[str]]]] | None] = (
+    ContextVar("analyze_scored", default=None)
+)
 
 
 def _matrix(pairs: list[Any]) -> Any:
@@ -144,13 +153,9 @@ def assemble(parts: Iterable[tuple[str, Any]]) -> dict[str, Any]:
     return document
 
 
-async def store_parts(
-    session: AsyncSession, board_id: UUID, document: dict[str, Any]
-) -> int:
-    """Store *document* as *board_id*'s parts: write each part whose content changed,
-    delete the parts it no longer has; returns how many it wrote or deleted."""
-    parts = split(document)
-    stored = dict(
+async def _stored_digests(session: AsyncSession, board_id: UUID) -> dict[str, str]:
+    """A board's stored parts and their digests, the mark left out."""
+    return dict(
         (
             await session.execute(
                 sa.select(AnalyzeBoardPart.part, AnalyzeBoardPart.digest).where(
@@ -162,7 +167,17 @@ async def store_parts(
         .tuples()
         .all()
     )
-    gone = set(stored) - {p.part for p in parts}
+
+
+async def _write_parts(
+    session: AsyncSession,
+    board_id: UUID,
+    stored: Mapping[str, str],
+    parts: Sequence[Part],
+    gone: Collection[str],
+) -> int:
+    """Delete the *gone* parts and write each of *parts* whose content is not the one
+    *stored*; returns how many it wrote or deleted."""
     if gone:
         await session.execute(
             sa.delete(AnalyzeBoardPart).where(
@@ -186,6 +201,38 @@ async def store_parts(
             )
         )
     return len(changed) + len(gone)
+
+
+async def store_parts(
+    session: AsyncSession, board_id: UUID, document: dict[str, Any]
+) -> int:
+    """Store *document* as *board_id*'s parts: write each part whose content changed,
+    delete the parts it no longer has; returns how many it wrote or deleted."""
+    parts = split(document)
+    stored = await _stored_digests(session, board_id)
+    gone = set(stored) - {p.part for p in parts}
+    return await _write_parts(session, board_id, stored, parts, gone)
+
+
+async def store_light(
+    session: AsyncSession,
+    board_id: UUID,
+    document: dict[str, Any],
+    runs: Mapping[str, list[Any] | None],
+) -> int:
+    """Store a light build: *document*'s parts outside the split lists and, of those,
+    only *runs* (a part's rows, or None for one that is gone); returns the count."""
+    # A split list stays in the rest as an empty one, as a full build leaves it.
+    whole = {k: [] if k in SPLIT else v for k, v in document.items()}
+    parts = split(whole) + [Part(n, rows) for n, rows in runs.items() if rows]
+    stored = await _stored_digests(session, board_id)
+    gone = {name for name, rows in runs.items() if not rows and name in stored}
+    return await _write_parts(session, board_id, stored, parts, gone)
+
+
+def run_name(section: str, *keys: Any) -> str:
+    """The name of a split list's part: its section and the keys `SPLIT` gives it."""
+    return _name(section, *keys)
 
 
 async def read_documents(
@@ -238,16 +285,22 @@ def serves_stored_page(why: str | None) -> bool:
 
 
 async def mark_boards(
-    session: AsyncSession, board_ids: Iterable[UUID], why: str = DATA
+    session: AsyncSession,
+    board_ids: Iterable[UUID],
+    why: str = DATA,
+    changes: Iterable[tuple[str, str, Iterable[str]]] = (),
 ) -> None:
-    """Mark these boards stale; a later mark moves the digest, and a definition mark is
-    never weakened to a data one."""
+    """Mark these boards stale; a later mark moves the digest, a mark is never weakened
+    (definition, data, score), and a score mark adds its *changes* to those there."""
+    value: dict[str, Any] = {"why": why}
+    if why == SCORE:
+        value["changes"] = [[org, name, sorted(found)] for org, name, found in changes]
     rows = [
         {
             "board_id": board_id,
             "part": MARK,
             "digest": sa.cast(sa.func.clock_timestamp(), sa.Text),
-            "value": {"why": why},
+            "value": value,
         }
         for board_id in sorted(set(board_ids))
     ]
@@ -255,13 +308,23 @@ async def mark_boards(
         return
     statement = insert(cast(sa.Table, AnalyzeBoardPart.__table__)).values(rows)
     table = statement.table
+    kept, given = table.c.value["why"].astext, statement.excluded.value["why"].astext
+    gathered = sa.func.jsonb_set(
+        table.c.value,
+        sa.text("'{changes}'"),
+        sa.func.coalesce(table.c.value["changes"], sa.text("'[]'::jsonb")).op("||")(
+            statement.excluded.value["changes"]
+        ),
+    )
     await session.execute(
         statement.on_conflict_do_update(
             index_elements=["board_id", "part"],
             set_={
                 "digest": statement.excluded.digest,
                 "value": sa.case(
-                    (table.c.value["why"].astext == DEFINITION, table.c.value),
+                    (kept == DEFINITION, table.c.value),
+                    (sa.and_(given == SCORE, kept == SCORE), gathered),
+                    (given == SCORE, table.c.value),
                     else_=statement.excluded.value,
                 ),
             },
@@ -282,6 +345,26 @@ async def marks_of(
         )
     )
     return {b: (digest, (value or {}).get("why", DATA)) for b, digest, value in rows}
+
+
+async def scored_changes(
+    session: AsyncSession, board_ids: Sequence[UUID]
+) -> dict[UUID, list[tuple[str, str, list[str]]]]:
+    """The changes of each board whose mark is a score mark; any other board is left
+    out, and takes a full build."""
+    # Review (fold into `marks_of`) does not hold: a rebuild step gets its marks from
+    # an earlier session and reads the changes here, in the build's own transaction.
+    rows = await session.execute(
+        sa.select(AnalyzeBoardPart.board_id, AnalyzeBoardPart.content).where(
+            AnalyzeBoardPart.board_id.in_(list(board_ids)),
+            AnalyzeBoardPart.part == MARK,
+        )
+    )
+    return {
+        board: [(org, name, list(found)) for org, name, found in value["changes"]]
+        for board, value in rows
+        if (value or {}).get("why") == SCORE
+    }
 
 
 async def clear_mark(session: AsyncSession, board_id: UUID, seen: str) -> bool:

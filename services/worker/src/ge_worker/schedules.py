@@ -21,6 +21,9 @@ _WORKFLOW = "ReconcileWorkflow"
 #: What recurring Schedules used to start (a row each, then a tick); startup deletes
 #: them.
 _RETIRED_ACTIONS = ("HousekeepingWorkflow", _WORKFLOW)
+#: Workflow types no worker registers any longer: startup ends the executions a release
+#: left open on its queue (`AnalyzeBoardFollowWorkflow`, 2026-11-12).
+_RETIRED_WORKFLOWS = ("AnalyzeBoardFollowWorkflow",)
 #: How often a tick signals the dispatcher, which holds no timer: a lost wake costs at
 #: most this long.
 DISPATCHER_NUDGE = timedelta(seconds=30)
@@ -133,6 +136,25 @@ def reconcile_input(
     )
 
 
+async def _end_retired_workflows(client: Client, task_queue: str) -> None:
+    """Terminate this queue's open executions of a retired type: no worker can run one,
+    so a cancel would never be taken, and none holds work of its own."""
+    types = ", ".join(f"'{name}'" for name in _RETIRED_WORKFLOWS)
+    query = (
+        f"TaskQueue = '{task_queue}' AND ExecutionStatus = 'Running'"
+        f" AND WorkflowType IN ({types})"
+    )
+    async for run in client.list_workflows(query):
+        handle = client.get_workflow_handle(run.id, run_id=run.run_id)
+        try:
+            await handle.terminate(reason="workflow type retired")
+        except RPCError as error:
+            # Another worker's startup can end it between the listing and this call.
+            if error.status != RPCStatusCode.NOT_FOUND:
+                raise
+        logger.info("workflow %s ended: %s is retired", run.id, run.workflow_type)
+
+
 async def ensure_reconcile(
     client: Client,
     task_queue: str,
@@ -143,9 +165,10 @@ async def ensure_reconcile(
     identity_sync: timedelta | None = None,
 ) -> None:
     """Delete this deployment's retired recurring Schedules (or a pre-deployment,
-    unsuffixed one), then start its one reconcile loop or hand the running one the
-    current registry."""
+    unsuffixed one) and end its retired workflows, then start its one reconcile loop
+    or hand the running one the current registry."""
     rows = housekeeping(settings, identity_sync)
+    await _end_retired_workflows(client, task_queue)
     async for entry in await client.list_schedules():
         action = entry.schedule.action if entry.schedule else None
         ours = entry.id.endswith(f".{deployment}") or "." not in entry.id

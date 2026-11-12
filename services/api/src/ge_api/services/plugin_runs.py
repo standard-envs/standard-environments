@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
@@ -238,6 +238,50 @@ _REFUSALS = {
     "not_picked": "choose your own CLI, model and credential in Settings, Plugins",
     "external": "this plugin runs outside the app; nothing launches it here",
 }
+
+
+def launch_refusal(
+    launch: PluginLaunch, picks: Mapping[str, PluginPick], principal: Principal
+) -> str | None:
+    """Why *principal* may not launch under the *launch* switch and *picks*, in the
+    words every plugin uses; None when they may."""
+    code = _refusal(launch, picks, principal)
+    return _REFUSALS[code] if code is not None else None
+
+
+#: An own pick naming a CLI but no credential is the platform key's route, which runs
+#: no plugin (`_refusal` wants a credential), so the save refuses it.
+NO_OWN_CREDENTIAL = (
+    "choose a sign-in or API key of your own; plugins never run on the platform key"
+)
+
+
+async def pick_credential_refusal(
+    session: AsyncSession, launch: PluginLaunch, credential: UserCredential | None
+) -> str | None:
+    """Why a launch on a saved pick's *credential* is refused, in a plugin launch's
+    words: it is gone, or its owner is no longer an active account."""
+    own = launch == PluginLaunch.EVERYONE
+    if credential is None:
+        return _REFUSALS["not_picked" if own else "not_set_up"]
+    if not await parties_active(session, credential.user_id):
+        return _OWN_UNUSABLE if own else _UNUSABLE
+    return None
+
+
+def refuse_keyless_own_picks(picks: Iterable[PluginPick]) -> None:
+    """Refuse saving an own pick that names a CLI with no credential of its own."""
+    if any(pick.agent is not None and pick.credential_id is None for pick in picks):
+        raise PluginRunRefused(NO_OWN_CREDENTIAL, code="own_credential_required")
+
+
+def own_pick_refused(launch: PluginLaunch) -> PluginRunRefused | None:
+    """Why no one may save a pick of their own under *launch*: only Everyone takes
+    one."""
+    if launch == PluginLaunch.EVERYONE:
+        return None
+    code = "off" if launch == PluginLaunch.OFF else "admins_only"
+    return PluginRunRefused(_REFUSALS[code], code=code)
 
 
 def _effort(options: Mapping[str, Any] | None) -> str | None:
@@ -670,10 +714,10 @@ async def save_own_pick(
     takes one; each credential must be their own."""
     found = load(name)
     launch = plugin_launch(found, await session.get(PluginSettings, name))
-    if launch != PluginLaunch.EVERYONE:
-        code = "off" if launch == PluginLaunch.OFF else "admins_only"
-        raise PluginRunRefused(_REFUSALS[code], code=code)
+    if (refused := own_pick_refused(launch)) is not None:
+        raise refused
     given = await _checked_picks(session, principal, found, pick, roles)
+    refuse_keyless_own_picks(given.values())
     await _write_own_picks(session, principal.user_id, found, given)
 
 

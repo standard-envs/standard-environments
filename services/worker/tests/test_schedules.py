@@ -264,6 +264,42 @@ async def test_legacy_cli_listing_schedule_is_removed(temporal) -> None:
     )
 
 
+async def _status(client: Client, workflow_id: str) -> WorkflowExecutionStatus | None:
+    """A workflow's status by `describe`, which does not lag as listing does."""
+    return (await client.get_workflow_handle(workflow_id).describe()).status
+
+
+async def test_startup_ends_the_open_runs_of_a_retired_workflow_type(temporal) -> None:
+    """A follow left open across the release that retired its type is terminated on
+    this deployment's queue; another queue's, and a live type's, keep running."""
+    client = temporal.client
+    started = {
+        "analyze-follow-benchmark-1": ("AnalyzeBoardFollowWorkflow", "control"),
+        "analyze-follow-benchmark-2": ("AnalyzeBoardFollowWorkflow", "other-control"),
+        "catalog-search": ("CatalogSearchIndexWorkflow", "control"),
+    }
+    for workflow_id, (kind, queue) in started.items():
+        await client.start_workflow(kind, {}, id=workflow_id, task_queue=queue)
+    for _ in range(100):
+        listed = {run.id async for run in client.list_workflows("")}
+        if set(started) <= listed:
+            break
+        await asyncio.sleep(0.1)
+
+    await ensure_reconcile(
+        client, "control", WorkerSettings(), deployment=PROD, dispatcher_id=DISPATCHER
+    )
+
+    statuses = {
+        workflow_id: await _status(client, workflow_id) for workflow_id in started
+    }
+    assert statuses == {
+        "analyze-follow-benchmark-1": WorkflowExecutionStatus.TERMINATED,
+        "analyze-follow-benchmark-2": WorkflowExecutionStatus.RUNNING,
+        "catalog-search": WorkflowExecutionStatus.RUNNING,
+    }
+
+
 async def test_two_deployments_on_one_server_keep_their_own_reconcile(temporal) -> None:
     """Ten developers' stacks on one namespace each run their own reconcile; one
     stack's startup never deletes another's, and pre-deployment ones go."""

@@ -15,8 +15,8 @@ from test_leaderboard_model_membership import (
 
 from ge_api.db.tables import CanonicalDatasetTask, CustomBenchmarkTask, Dataset, Task
 from ge_api.services import leaderboard_model_groups as groups
-from ge_api.services.analyze_stats import _setup_families
 from ge_api.services.custom_benchmarks import CustomBenchmarkConflict
+from ge_api.services.leaderboard_model_refresh import setup_families
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
 
@@ -210,12 +210,12 @@ async def test_a_following_setup_is_refreshed_for_any_changed_family(
     owner = _owner(benchmark)
     following = await _save(session, owner, tasks)
     assert following.row is not None
-    assert _setup_families(following.row.definition) is None
+    assert setup_families(following.row.definition) is None
 
     other, chosen = await _benchmark(session, 2)
     fixed = await _save(session, _owner(other), chosen[:1])
     assert fixed.row is not None
-    assert _setup_families(fixed.row.definition) == _keys(chosen[:1])
+    assert setup_families(fixed.row.definition) == _keys(chosen[:1])
 
 
 async def test_a_reader_who_cannot_see_a_new_member_keeps_the_saved_tasks(

@@ -127,6 +127,23 @@ async def test_clearing_a_mark_only_clears_the_mark_it_saw(session, users):
     assert await analyze_parts.marks_of(session, [stored.board_id]) == {}
 
 
+async def test_a_score_mark_gathers_changes_and_yields_to_a_data_mark(session, users):
+    """Two scored jobs' changes add up; a data mark replaces them and stays data."""
+    _, stored = await _board(session)
+    board = stored.board_id
+    first, second = [("org", "a", ["d1"])], [("org", "b", ["d3", "d2"])]
+    await analyze_parts.mark_boards(session, [board], analyze_parts.SCORE, first)
+    await analyze_parts.mark_boards(session, [board], analyze_parts.SCORE, second)
+    assert await analyze_parts.scored_changes(session, [board]) == {
+        board: [("org", "a", ["d1"]), ("org", "b", ["d2", "d3"])]
+    }
+    assert analyze_parts.serves_stored_page(analyze_parts.SCORE)
+    await analyze_parts.mark_boards(session, [board])
+    await analyze_parts.mark_boards(session, [board], analyze_parts.SCORE, first)
+    assert (await analyze_parts.marks_of(session, [board]))[board][1] == "data"
+    assert await analyze_parts.scored_changes(session, [board]) == {}
+
+
 async def test_a_definition_mark_is_never_weakened_to_a_data_mark(session, users):
     """A job end after a group save must not make the old page servable again."""
     _, stored = await _board(session)

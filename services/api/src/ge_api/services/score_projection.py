@@ -765,7 +765,7 @@ async def skip_unscored(session: AsyncSession, queued: Sequence[Any]) -> list[An
     """*queued* without the rows of families with nothing to score, dequeued unprojected
     and their boards marked once; a later trial queues its own row in its own commit."""
     # Imported here because the board reads leaderboards, whose modules import this one.
-    from ge_api.services.analyze_rebuild import request_follows, request_rebuilds
+    from ge_api.services.analyze_rebuild import request_rebuilds
     from ge_api.services.analyze_stats import mark_family_boards
 
     try:
@@ -779,7 +779,6 @@ async def skip_unscored(session: AsyncSession, queued: Sequence[Any]) -> list[An
             )
             if owners := await mark_family_boards(session, skipped):
                 request_rebuilds(session, owners)
-                request_follows(session, owners, {family: set() for family in skipped})
     except Exception as exc:
         # A failed skip undoes only itself; every row goes on to the projection.
         logger.warning("score skip failed type=%s error=%s", type(exc).__name__, exc)
@@ -834,13 +833,15 @@ async def drain(session: AsyncSession, queued: Sequence[Any]) -> int:
     """Project *queued* rows per family, mark the boards holding them, ask for their
     rebuild after commit and move campaign cells; returns the failures."""
     # Imported here because the board reads leaderboards, whose modules import this one.
-    from ge_api.services.analyze_rebuild import request_follows, request_rebuilds
+    from ge_api.services.analyze_parts import SCORE
+    from ge_api.services.analyze_rebuild import request_rebuilds
     from ge_api.services.analyze_stats import mark_family_boards
     from ge_api.services.campaign_cells import follow_queued_jobs
     from ge_api.services.comparison_verdicts import follow_comparisons
     from ge_api.services.watched_groups import (
         finished_watched_owners,
-        run_finished,
+        run_families,
+        runs_ended,
     )
 
     # A commit that projects here (a removal, or no drain) skips its unscored families
@@ -865,16 +866,36 @@ async def drain(session: AsyncSession, queued: Sequence[Any]) -> int:
                     marks_family = await _removes(session, rows) or any(
                         row.job_id is None for row in rows
                     )
-                    owners = (
-                        await mark_family_boards(session, {(org, name)})
-                        if marks_family or await _holds_a_trial(session, rows)
-                        else []
-                    )
                     jobs = {row.job_id for row in rows if row.job_id}
+                    # Read even beside a family-wide row: a run's last job in the same
+                    # batch still ends the run for the other families it touched.
+                    closed, going = await runs_ended(session, jobs)
+                    holds = marks_family or await _holds_a_trial(session, rows)
+                    if holds and going and not marks_family:
+                        # A run still going: its boards recalculate only this change,
+                        # and compare again when the run ends.
+                        scored = sorted(digests.get((org, name), ()))
+                        # Review (name a returned fork's parent in the change) does
+                        # not hold: a board files a fork's trial under the fork's own
+                        # family (843 of 843 on the 2026-11-10 copy), and those are
+                        # the cells this recalculates.
+                        owners = await mark_family_boards(
+                            session, {(org, name)}, SCORE, [(org, name, scored)]
+                        )
+                    elif holds or closed:
+                        # A run's last job marks every board the run touched.
+                        owners = await mark_family_boards(
+                            session,
+                            {(org, name), *await run_families(session, closed)},
+                        )
+                    else:
+                        owners = []
                     watched = (
                         []
                         if marks_family
-                        else await finished_watched_owners(session, {(org, name)}, jobs)
+                        else await finished_watched_owners(
+                            session, {(org, name)}, jobs, bool(jobs) and not going
+                        )
                     )
                     # Review (PR 1381), kept: a start that fails after this commit
                     # loses the ask until the next event. Production logged none in
@@ -885,14 +906,7 @@ async def drain(session: AsyncSession, queued: Sequence[Any]) -> int:
                     # 14 saved groups, at most 6 on a benchmark (2026-11-06), and a cap
                     # needs a measured reason.
                     if asked := {*owners, *watched}:
-                        ended = not marks_family and await run_finished(session, jobs)
-                        request_rebuilds(session, asked, run_finished=ended)
-                    # A scored trial only signals: the stored cells follow after the
-                    # commit, off the scoring transaction, and may lag it.
-                    # Review finding (#1458, bound the fan-out) does not hold: one
-                    # signal per owner this commit already marked, merged per pass;
-                    # no family is in two built benchmarks (production, 2026-11-04).
-                    request_follows(session, owners, digests)
+                        request_rebuilds(session, asked, run_finished=bool(closed))
                     await _dequeue(session, ids)
                 error = None
                 projected |= {row.job_id for row in rows if row.job_id is not None}

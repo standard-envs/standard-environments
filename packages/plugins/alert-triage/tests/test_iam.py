@@ -9,6 +9,8 @@ from step_world import step_module
 
 iam = step_module("graph.alert_triage.monitoring.iam")
 
+# Recorded from the live policy in #1706: tests read its bindings' shape, not today's
+# members, so a new developers row needs no re-recording.
 POLICY = json.loads((DATA / "iam/project-policy.json").read_text())
 
 
