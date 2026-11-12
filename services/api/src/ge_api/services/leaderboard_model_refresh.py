@@ -1,8 +1,8 @@
 """Mark model setups on their owner's rebuild events; store their pages and boards."""
 
 import logging
-from collections.abc import Iterable
-from typing import cast
+from collections.abc import Collection, Iterable, Mapping, Sequence
+from typing import Any, cast
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -13,7 +13,14 @@ from ge_api.db.tables import (
     LeaderboardModelGroup,
     LeaderboardModelSettings,
 )
-from ge_api.services.analyze_parts import DATA, clear_mark, mark_boards, marks_of
+from ge_api.services.analyze_parts import (
+    DATA,
+    SCORED,
+    clear_mark,
+    mark_boards,
+    marks_of,
+    scored_changes,
+)
 from ge_api.services.leaderboard_model_groups import refresh_model_group_settings
 from ge_api.services.model_setup_tables import (
     SETUP_KINDS,
@@ -66,7 +73,11 @@ async def setup_boards(
 
 
 async def mark_setups(
-    session: AsyncSession, kind: str, settings_ids: Iterable[UUID], why: str = DATA
+    session: AsyncSession,
+    kind: str,
+    settings_ids: Iterable[UUID],
+    why: str = DATA,
+    changes: Sequence[tuple[str, str, Iterable[str]]] = (),
 ) -> None:
     """Mark these setups for their owner's rebuild, and their boards stale (a
     definition mark when the saved groups changed)."""
@@ -81,26 +92,52 @@ async def mark_setups(
     for held in list(session.identity_map.values()):
         if isinstance(held, LeaderboardModelSettings) and held.id in ids:
             await session.refresh(held, ["dirty", "updated_at"])
-    await mark_boards(session, await setup_boards(session, kind, ids), why)
+    await mark_boards(session, await setup_boards(session, kind, ids), why, changes)
+
+
+def setup_families(definition: Mapping[str, Any]) -> set[tuple[str, str]] | None:
+    """The task families a model setup saved; None when it reads its tasks as they are
+    now: it follows its members, or a saved task has no family (an older save)."""
+    if definition.get("follows_members"):
+        return None
+    families = definition.get("task_families", {})
+    held: set[tuple[str, str]] = set()
+    for task_id in definition.get("task_ids", []):
+        family = families.get(str(task_id))
+        if family is None:
+            return None
+        held.add((family[0], family[1]))
+    return held
 
 
 async def mark_model_group_settings(
-    session: AsyncSession, kind: str, owner_id: UUID, why: str = DATA
+    session: AsyncSession,
+    kind: str,
+    owner_id: UUID,
+    why: str = DATA,
+    changes: Sequence[tuple[str, str, Iterable[str]]] = (),
+    families: Collection[tuple[str, str]] | None = None,
 ) -> bool:
-    """Mark every setup of an owner, personal ones too, for its rebuild (by definition
-    when what they compare changed); True when one was marked."""
+    """Mark an owner's setups, personal ones too, for its rebuild; with *families*, only
+    those that saved one or read their tasks live; True when one was marked."""
     setup = SETUP_KINDS.get(kind)
     # A board kind with no settings owner column holds no model setups.
     if setup is None:
         return False
     column = setup.settings_column
-    ids = list(
-        await session.scalars(
-            sa.select(LeaderboardModelSettings.id).where(column == owner_id)
+    ids = [
+        setup
+        for setup, definition in await session.execute(
+            sa.select(
+                LeaderboardModelSettings.id, LeaderboardModelSettings.definition
+            ).where(column == owner_id)
         )
-    )
+        if families is None
+        or (held := setup_families(definition)) is None
+        or held & set(families)
+    ]
     if ids:
-        await mark_setups(session, kind, ids, why)
+        await mark_setups(session, kind, ids, why, changes)
     return bool(ids)
 
 
@@ -141,7 +178,11 @@ async def rebuild_model_group_settings(
                 )
                 # Read before the build: a mark set while it runs moves the digest.
                 marks = await marks_of(session, boards)
-                await refresh_model_group_settings(session, settings)
+                token = SCORED.set(await scored_changes(session, boards))
+                try:
+                    await refresh_model_group_settings(session, settings)
+                finally:
+                    SCORED.reset(token)
                 for board, (digest, _why) in marks.items():
                     await clear_mark(session, board, digest)
         except Exception as exc:

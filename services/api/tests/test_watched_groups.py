@@ -132,14 +132,19 @@ async def _row(session, group: str | UUID) -> WatchedGroup | None:  # noqa: ANN0
     )
 
 
-async def _slot(session, group, task, job) -> None:  # noqa: ANN001
-    """Give *job* its logical slot in the run, as `finalize_run_group` records it."""
-    if await session.get(RunGroupTarget, (group.group_id, 0)) is None:
+async def _slot(session, group, task, job, target=0) -> None:  # noqa: ANN001
+    """Give *job* its logical slot in the run, as `finalize_run_group` records it; a
+    second model of the run sits on its own *target*."""
+    if await session.get(RunGroupTarget, (group.group_id, target)) is None:
         session.add(
             RunGroupTarget(
-                group_id=group.group_id, ordinal=0, harness="codex", model_name="m"
+                group_id=group.group_id,
+                ordinal=target,
+                harness="codex",
+                model_name=f"m{target}" if target else "m",
             )
         )
+    if await session.get(RunGroupSampleOrdinal, (group.group_id, 0)) is None:
         session.add(
             RunGroupSampleOrdinal(
                 group_id=group.group_id, sample_ordinal=0, n_attempts=group.n_attempts
@@ -150,7 +155,7 @@ async def _slot(session, group, task, job) -> None:  # noqa: ANN001
         slot_id=uuid4(),
         group_id=group.group_id,
         task_id=task.task_id,
-        target_ordinal=0,
+        target_ordinal=target,
         sample_ordinal=0,
     )
     session.add(slot)
@@ -362,6 +367,28 @@ async def test_only_the_last_job_of_a_watched_run_asks_as_its_end(
     await session.flush()
 
     assert await _asked(session, second) == {("benchmark", benchmark.benchmark_id)}
+
+
+async def test_a_drain_reads_its_runs_end_once(client, session, users, monkeypatch):
+    """The mark and the watched ask share one read of the run's end, so one lock."""
+    from ge_api.services import watched_groups
+
+    _, tasks, launch, _ = await _watched_run(client, session)
+    job, _ = await _trial(session, launch, tasks[0], model="model-c")
+    await _slot(session, launch, tasks[0], job)
+    await session.flush()
+    reads: list[bool] = []
+    original = watched_groups._closed_runs
+
+    async def counted(active, jobs, *, take_turns):
+        """Count each read of the runs' end, then read it."""
+        reads.append(take_turns)
+        return await original(active, jobs, take_turns=take_turns)
+
+    monkeypatch.setattr(watched_groups, "_closed_runs", counted)
+    await drain_score_queue(session, rebuild=False)
+
+    assert reads == [True]
 
 
 async def test_a_run_ending_on_a_job_with_no_trial_still_asks(client, session, users):

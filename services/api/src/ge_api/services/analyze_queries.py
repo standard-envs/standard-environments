@@ -159,8 +159,8 @@ SELECT * FROM agg ORDER BY key, config
 # Review finding (PR 1174, cap configurations before pairing) does not hold: pairs grow
 # with the square of a group's configurations, but no group's cost is measured as a
 # problem, and this repo adds a cap only for a measured one.
-#: Ordered configuration pairs: shared tasks, wins, ties, losses and the mean gap;
-#: A wins a task by the metric's direction, lower for the keys in `:lower`.
+#: Ordered configuration pairs: shared tasks, wins by the metric's direction (lower for
+#: `:lower`), ties and the mean gap; a pair is joined once and its other order mirrored.
 PAIRS = (
     BASE
     + """
@@ -169,7 +169,7 @@ PAIRS = (
          CASE WHEN a.key = ANY(CAST(:lower AS text[])) THEN b.mean - a.mean
               ELSE a.mean - b.mean END AS gain
     FROM cells a JOIN cells b
-      ON a.key = b.key AND a.task = b.task AND a.config <> b.config
+      ON a.key = b.key AND a.task = b.task AND a.config < b.config
    WHERE a.key IN ('reward', 'cost_usd', 'wall_seconds')
      -- A pair inside the compared set counts its shared tasks, as its tested gap does.
      AND (a.task = ANY(CAST(:shared AS text[]))
@@ -180,8 +180,12 @@ agg AS (
          count(*) FILTER (WHERE gain > 0) AS a_wins,
          count(*) FILTER (WHERE gain = 0) AS ties,
          count(*) FILTER (WHERE gain < 0) AS b_wins
-    FROM d GROUP BY key, a, b)
-SELECT * FROM agg ORDER BY key, a, b
+    FROM d GROUP BY key, a, b),
+ordered AS (
+  SELECT key, a, b, shared, delta, sd, a_wins, ties, b_wins FROM agg
+  UNION ALL
+  SELECT key, b, a, shared, 0 - delta, sd, b_wins, ties, a_wins FROM agg)
+SELECT * FROM ordered ORDER BY key, a, b
 """
 )
 
@@ -380,6 +384,77 @@ SELECT e.config, e.task, x.metric_key AS key, sum(x.value) AS spent
  GROUP BY 1, 2, 3 ORDER BY 1, 2, 3
 """.replace("{EARLIER}", EARLIER_RECEIPT_TEXT)
 )
+
+#: A board's stored cells in a scope (its groups, and optionally tasks and measures),
+#: under the short keys a document names groups by, without the dropped grader keys.
+SCOPED_CELLS = """
+WITH names(config_key, config) AS (
+  SELECT * FROM unnest(CAST(:row_ids AS text[]), CAST(:names AS text[]))),
+cells AS (
+  SELECT n.config, c.task, c.key, c.mean, c.n, c.lo, c.hi, c.sd
+    FROM analyze_board_cells c JOIN names n ON n.config_key = c.config_key
+   WHERE c.board_id = :board
+     AND (CAST(:tasks AS text[]) IS NULL OR c.task = ANY(CAST(:tasks AS text[])))
+     AND (CAST(:keys AS text[]) IS NULL OR c.key = ANY(CAST(:keys AS text[])))
+     AND c.key <> ALL(CAST(:dropped AS text[])))
+"""
+
+
+def over_cells(query: str) -> str:
+    """A `BASE` query's own part, reading a scope of stored cells instead of trials."""
+    return SCOPED_CELLS + query[len(BASE) :]
+
+
+#: Each measure a board's stored cells hold and whether `SPANS` drops it: a grader's
+#: key on fewer than two tasks in every group, and not on every task the board covers.
+BOARD_KEYS = """
+WITH stored AS (
+  SELECT config_key, task, key FROM analyze_board_cells
+   WHERE board_id = :board AND config_key = ANY(CAST(:row_ids AS text[]))),
+per AS (
+  SELECT key, max(tasks) AS most FROM (
+    SELECT config_key, key, count(DISTINCT task) AS tasks FROM stored GROUP BY 1, 2) s
+   GROUP BY key)
+SELECT key,
+       most < LEAST(2, (SELECT count(DISTINCT task) FROM stored))
+       AND EXISTS (SELECT 1 FROM unnest(CAST(:graders AS text[])) AS g(prefix)
+                    WHERE starts_with(per.key, g.prefix)) AS dropped
+  FROM per
+"""
+
+#: The judge keys `SPANS` drops as worded apart on two tasks, over a board's stored
+#: trials: the one fact of the measure rule the cells do not hold.
+MIXED_KEYS = """
+SELECT 'judge:' || CASE WHEN r.dimension = :primary THEN '' ELSE r.dimension || '/' END
+       || r.criterion_id AS key
+  FROM analyze_board_trials m
+  JOIN trial_outcomes c ON c.trial_id = m.trial_id
+  JOIN trial_criterion_results r ON r.trial_id = c.trial_id
+ WHERE m.board_id = :board AND m.config_key = ANY(CAST(:row_ids AS text[]))
+   AND c.outcome_class = 'scored' AND r.kind = ANY(CAST(:judge_kinds AS text[]))
+   AND r.status = 'scored' AND r.score IS NOT NULL
+ GROUP BY 1
+HAVING count(DISTINCT coalesce(r.description, r.criterion_name, '')) > 1
+"""
+
+#: `OUTCOMES` over the stored trials of some of a board's groups, keyed by row id.
+STORED_OUTCOMES = _filled(RAW, MEMBERS_FROM_TABLE) + OUTCOMES[len(BASE) :]
+
+#: `DIMENSIONS` from the stored cells of a scope, before the measure rule as it is.
+STORED_DIMENSIONS = """
+SELECT task, array_agg(DISTINCT substr(key, length(:reward) + 1)) AS dimensions
+  FROM analyze_board_cells
+ WHERE board_id = :board AND config_key = ANY(CAST(:row_ids AS text[]))
+   AND (CAST(:tasks AS text[]) IS NULL OR task = ANY(CAST(:tasks AS text[])))
+   AND starts_with(key, :reward) AND mean IS NOT NULL GROUP BY task
+"""
+
+#: The stored trials of a board's groups on some tasks, for `TASKS`.
+STORED_TASK_TRIALS = """
+SELECT trial_id FROM analyze_board_trials
+ WHERE board_id = :board AND config_key = ANY(CAST(:row_ids AS text[]))
+   AND task_org || '/' || task_name = ANY(CAST(:tasks AS text[]))
+"""
 
 #: Each descriptive table of the board document and the query that fills it.
 DESCRIPTIVE = (

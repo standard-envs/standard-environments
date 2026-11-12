@@ -34,7 +34,7 @@ from ge_api.db.session import (
 )
 from ge_api.db.tables import Analysis
 from ge_api.plugin_inputs import run_reads
-from ge_api.services.analyze_rebuild import set_follow_starter, set_rebuild_starter
+from ge_api.services.analyze_rebuild import set_rebuild_starter
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.plugin_events import launch_event
 from ge_api.services.repo_sources import github_app_config
@@ -90,10 +90,7 @@ from ge_worker.settings import WorkerSettings, get_worker_settings
 from ge_worker.task_qa import TaskQaActivities
 from ge_worker.verifier_parity import assert_verifier_parity
 from ge_worker.watchdog import LoopWatchdog
-from ge_worker.workflows.analyze_rebuild import (
-    AnalyzeBoardFollowWorkflow,
-    AnalyzeBoardRebuildWorkflow,
-)
+from ge_worker.workflows.analyze_rebuild import AnalyzeBoardRebuildWorkflow
 from ge_worker.workflows.catalog_search import CatalogSearchIndexWorkflow
 from ge_worker.workflows.dispatcher import JobDispatcherWorkflow
 from ge_worker.workflows.housekeeping import HousekeepingWorkflow
@@ -188,9 +185,6 @@ async def serve(settings: WorkerSettings) -> None:
         )
         set_rebuild_starter(
             TemporalDatasetWorkflowClient(temporal, client=client).start_analyze_rebuild
-        )
-        set_follow_starter(
-            TemporalDatasetWorkflowClient(temporal, client=client).start_analyze_follow
         )
         set_score_drain_starter(
             TemporalDatasetWorkflowClient(temporal, client=client).start_score_drain
@@ -524,9 +518,6 @@ async def serve_scores(
         set_rebuild_starter(
             TemporalDatasetWorkflowClient(temporal, client=client).start_analyze_rebuild
         )
-        set_follow_starter(
-            TemporalDatasetWorkflowClient(temporal, client=client).start_analyze_follow
-        )
         logger.info("score worker starting queue=%s", queue)
         async with _score_worker(client, queue, settings, sessionmaker):
             leftovers = asyncio.create_task(project_queued(sessionmaker))
@@ -540,7 +531,6 @@ async def serve_scores(
                 )
     finally:
         set_rebuild_starter(None)
-        set_follow_starter(None)
         await dispose_engine()
         logger.info("score worker stopped")
 
@@ -667,7 +657,6 @@ def _worker(
                 JobDispatcherWorkflow,
                 AnalyzeBoardRebuildWorkflow,
                 CatalogSearchIndexWorkflow,
-                AnalyzeBoardFollowWorkflow,
                 HousekeepingWorkflow,
                 ReconcileWorkflow,
                 PreparationAwaiterWorkflow,

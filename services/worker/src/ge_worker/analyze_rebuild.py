@@ -8,17 +8,16 @@ from uuid import UUID
 
 from temporalio import activity
 
-from ge_api.services.analyze_rebuild import follow_owner_changes, rebuild_owner
+from ge_api.services.analyze_rebuild import rebuild_owner
 from ge_api.services.public_benchmarks import refresh_listed
 from ge_worker.activity_heartbeat import heartbeating
-from ge_worker.workflows.analyze_rebuild import AnalyzeFollowInput, AnalyzeRebuildInput
+from ge_worker.workflows.analyze_rebuild import AnalyzeRebuildInput
 
 
 class AnalyzeRebuildActivities:
     """One pass over an owner's boards; each board commits apart, and one that fails
     keeps its mark, so only a watched group's failed check or a listing's failed
-    refresh raises, for a retry. A follow recalculates only the stored inputs a burst
-    of scored trials touched."""
+    refresh raises, for a retry."""
 
     def __init__(
         self,
@@ -47,17 +46,6 @@ class AnalyzeRebuildActivities:
                     await refresh_listed(self.sessions, owner)
             return again
 
-    @activity.defn(name="analyze_follow_pass")
-    async def follow(self, request: AnalyzeFollowInput) -> None:
-        """Recalculate the stored inputs of the owner's boards one burst touched."""
-        async with heartbeating():
-            await follow_owner_changes(
-                self.sessions,
-                request.kind,
-                UUID(request.owner_id),
-                [(org, name, list(digests)) for org, name, digests in request.changes],
-            )
-
     def all(self) -> list[Callable[..., Any]]:
         """Every activity this class registers."""
-        return [self.rebuild, self.follow]
+        return [self.rebuild]

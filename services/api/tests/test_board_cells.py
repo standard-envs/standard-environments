@@ -1,12 +1,14 @@
 """A stored board's configurations, counted trials and cells: written by every build,
-and recalculated after a scored trial only for what it touched."""
+and recalculated for a trial scored in a run still going only where it touched."""
 
 from datetime import timedelta
+from pathlib import Path
 
 import pytest
 import sqlalchemy as sa
 from test_analyze_board import REWARDS, SAMPLED, _boards, _rebuilt, _scored
 from test_custom_benchmark_rounds_api import FINISHED, _trial
+from test_watched_groups import _slot
 
 from ge_api.db.tables import (
     AnalyzeBoardCell,
@@ -15,9 +17,10 @@ from ge_api.db.tables import (
     AnalyzeGroupStats,
     TrialOutcome,
 )
-from ge_api.services import analyze_rebuild
-from ge_api.services.analyze_stats import follow_owner
+from ge_api.services import analyze_parts
+from ge_api.services.analyze_rebuild import rebuild_owner
 from ge_api.testing import drain_score_queue, worker_sessions
+from ge_core.ports.runner import RunStatus
 
 SENTINEL = 999.0
 
@@ -69,34 +72,22 @@ async def _digest(session, trial):
     )
 
 
-async def _follow(session, benchmark, trial):
-    """Project the queued change and follow it as the signal's pass does."""
-    outcome = await session.scalar(
-        sa.select(TrialOutcome).where(TrialOutcome.trial_id == trial.trial_id)
-    )
-    await follow_owner(
-        worker_sessions(session),
-        "benchmark",
-        benchmark.benchmark_id,
-        [(outcome.task_org, outcome.task_name, [outcome.evaluation_config_digest])],
-    )
+async def _going(session, group, task):
+    """Keep *group*'s run going: one more job of it still running, on its own target."""
+    job, _ = await _trial(session, group, task, model="model-g")
+    job.status = RunStatus.RUNNING
+    await _slot(session, group, task, job, target=1)
+    await session.flush()
 
 
-async def _follow_kind(session, kind, owner, trial):
-    """Follow one trial's change through an owner of this kind."""
-    outcome = await session.scalar(
-        sa.select(TrialOutcome).where(TrialOutcome.trial_id == trial.trial_id)
-    )
-    await follow_owner(
-        worker_sessions(session),
-        kind,
-        owner,
-        [(outcome.task_org, outcome.task_name, [outcome.evaluation_config_digest])],
-    )
+async def _pass(session, kind, owner):
+    """Run the owner's rebuild pass, as the commit's ask does."""
+    await rebuild_owner(worker_sessions(session), kind, owner)
 
 
 async def _first(session, tasks, group, model, task, reward, minute):
-    """One more scored attempt of *model* on *task*, projected but not followed."""
+    """One more scored attempt of *model* on *task* in *group*'s run, projected and
+    marked but not yet passed over."""
     job, trial = await _trial(
         session,
         group,
@@ -107,6 +98,7 @@ async def _first(session, tasks, group, model, task, reward, minute):
         tokens=(1000, 400, 200),
         finished_at=FINISHED + timedelta(minutes=minute),
     )
+    await _slot(session, group, task, job)
     await drain_score_queue(session, rebuild=False)
     return trial
 
@@ -146,6 +138,23 @@ async def test_a_built_board_stores_what_its_document_counts(session, users):
     )
 
 
+def test_the_follows_narrowing_module_is_gone():
+    """Scoring reads every sample: the module that narrowed it to a follow's digests
+    went with the follow workflow, and nothing may bring it back unused."""
+    removed = "services/api/src/ge_api/services/board_follow.py"
+    assert not (Path(__file__).resolve().parents[3] / removed).exists()
+
+
+async def test_a_run_groups_trial_ids_are_stored_in_id_order(session, users):
+    """The samples' own order moves with the query plan; stored in id order, an
+    unchanged board's main part keeps its digest."""
+    benchmark, _, _ = await _scored(session, SAMPLED)
+    await drain_score_queue(session)
+    [stored] = await _boards(session, benchmark)
+    listed = [c["trial_ids"] for c in stored.document["configurations"]]
+    assert listed and all(ids == sorted(ids) for ids in listed)
+
+
 async def _places(session, table, board):
     """Each stored row's physical address, which any update or rewrite moves."""
     return set(
@@ -168,10 +177,13 @@ async def test_a_rebuild_that_changes_nothing_rewrites_no_stored_row(session, us
     assert {t: await _places(session, t, board) for t in tables} == before
 
 
-async def test_a_followed_trial_writes_only_its_configurations_new_cell(session, users):
+async def test_a_trial_in_a_going_run_writes_only_its_configurations_new_cell(
+    session, users
+):
     """A first attempt on a task a configuration had not run joins its trials and
     writes its cells there; every other configuration's rows stay as they were."""
     benchmark, tasks, group = await _scored(session, SAMPLED)
+    await _going(session, group, tasks[0])
     await drain_score_queue(session)
     board = await _board_id(session, benchmark)
     _, members, before = await _stored(session, board)
@@ -182,7 +194,7 @@ async def test_a_followed_trial_writes_only_its_configurations_new_cell(session,
     )
     # model-a never ran the last task: its first attempt there completes its row.
     trial = await _first(session, tasks, group, "model-a", tasks[3], 0.5, 90)
-    await _follow(session, benchmark, trial)
+    await _pass(session, "benchmark", benchmark.benchmark_id)
     configs, after_members, after = await _stored(session, board)
     digest = await _digest(session, trial)
     [mine] = [k for k, c in configs.items() if digest in c.digests]
@@ -198,43 +210,16 @@ async def test_a_followed_trial_writes_only_its_configurations_new_cell(session,
     assert len(after) > len(before) - 1
 
 
-async def test_a_follow_writes_nothing_over_a_rebuild_that_landed_after_its_read(
-    session, users, monkeypatch
-):
-    """A rebuild that stores the board between a follow's read and its write wins: the
-    follow's older inputs do not bring back a counted trial the rebuild left out."""
-    from ge_api.services import analyze_stats
-
-    benchmark, tasks, group = await _scored(session, SAMPLED)
-    await drain_score_queue(session)
-    board = await _board_id(session, benchmark)
-    trial = await _first(session, tasks, group, "model-a", tasks[3], 0.5, 90)
-    write = analyze_stats._store_followed
-
-    async def rebuilt_meanwhile(sessions, follow):
-        """A rebuild stamps the board and stores members without the new trial."""
-        await session.execute(
-            sa.update(AnalyzeGroupStats)
-            .where(AnalyzeGroupStats.board_id == board)
-            .values(computed_at=sa.func.clock_timestamp())
-        )
-        await write(sessions, follow)
-
-    monkeypatch.setattr(analyze_stats, "_store_followed", rebuilt_meanwhile)
-    await _follow(session, benchmark, trial)
-    _, members, _ = await _stored(session, board)
-    assert all(trial.trial_id not in held for held in members.values())
-
-
 async def test_an_attempt_that_completes_no_round_changes_nothing(session, users):
     """A second attempt on one task is not yet in any complete round: membership and
     cells stay, as the leaderboard counts them."""
     benchmark, tasks, group = await _scored(session, REWARDS)
+    await _going(session, group, tasks[0])
     await drain_score_queue(session)
     board = await _board_id(session, benchmark)
     _, members, before = await _stored(session, board)
-    trial = await _first(session, tasks, group, "model-a", tasks[0], 0.0, 90)
-    await _follow(session, benchmark, trial)
+    await _first(session, tasks, group, "model-a", tasks[0], 0.0, 90)
+    await _pass(session, "benchmark", benchmark.benchmark_id)
     _, after_members, after = await _stored(session, board)
     assert after_members == members
     assert {k: (c.mean, c.n) for k, c in after.items()} == {
@@ -248,6 +233,7 @@ async def test_a_completed_round_rewrites_that_configurations_cells_only(
     """The last task's second attempt completes model-a's second round: every one of
     its cells now holds two trials, and model-b's rows are untouched."""
     benchmark, tasks, group = await _scored(session, REWARDS)
+    await _going(session, group, tasks[0])
     await drain_score_queue(session)
     board = await _board_id(session, benchmark)
     await session.execute(
@@ -259,7 +245,7 @@ async def test_a_completed_round_rewrites_that_configurations_cells_only(
     last = None
     for index, (task, reward) in enumerate(zip(tasks, second, strict=True)):
         last = await _first(session, tasks, group, "model-a", task, reward, 90 + index)
-        await _follow(session, benchmark, last)
+        await _pass(session, "benchmark", benchmark.benchmark_id)
     configs, members, cells = await _stored(session, board)
     digest = await _digest(session, last)
     [mine] = [k for k, c in configs.items() if digest in c.digests]
@@ -286,33 +272,42 @@ async def test_deleting_a_board_deletes_its_stored_rows(session, users):
     assert not configs and not members and not cells
 
 
-async def test_a_scoring_commit_signals_the_owners_follow_with_its_digests(
+async def _marked_digests(session, board):
+    """The digests the board's score mark names."""
+    changes = await analyze_parts.scored_changes(session, [board])
+    return {digest for _, _, digests in changes.get(board, []) for digest in digests}
+
+
+async def test_a_scoring_commit_in_a_going_run_marks_the_board_with_its_digests(
     session, users
 ):
-    """The projection only signals: it asks the owner's follow, naming the family and
-    the digests it rewrote, once its outermost commit succeeds."""
+    """The projection only marks: the board's mark names the family and the digests
+    the commit rewrote, for the owner's pass to recalculate."""
     benchmark, tasks, group = await _scored(session)
+    await _going(session, group, tasks[1])
     await drain_score_queue(session)
-    session.sync_session.info.pop(analyze_rebuild.FOLLOW_KEY, None)
+    board = await _board_id(session, benchmark)
     trial = await _first(session, tasks, group, "model-a", tasks[0], 0.5, 90)
-    asked = session.sync_session.info[analyze_rebuild.FOLLOW_KEY]
-    changes = asked[("benchmark", benchmark.benchmark_id)]
-    digest = await _digest(session, trial)
-    assert any(digest in digests for _, _, digests in changes)
+    [(org, name, _)] = (await analyze_parts.scored_changes(session, [board]))[board]
+    assert (org, name) == (tasks[0].org, tasks[0].name)
+    assert await _digest(session, trial) in await _marked_digests(session, board)
 
 
-async def test_a_trial_moved_to_another_digest_signals_both_digests(session, users):
+async def test_a_trial_moved_to_another_digest_marks_both_digests(session, users):
     """A re-keyed trial (the round sweep's `_rekey_recent_trials`) leaves its old
-    configuration: the follow is asked for the digest it left as well as its new one."""
+    configuration: the mark names the digest it left as well as its new one."""
     from test_custom_benchmark_rounds_api import _digest as rekeyed
 
     from ge_api.db.tables import Trial
 
     benchmark, tasks, group = await _scored(session)
+    await _going(session, group, tasks[1])
     await drain_score_queue(session)
+    board = await _board_id(session, benchmark)
     trial = await _first(session, tasks, group, "model-a", tasks[0], 0.5, 90)
     old = await _digest(session, trial)
-    session.sync_session.info.pop(analyze_rebuild.FOLLOW_KEY, None)
+    await _pass(session, "benchmark", benchmark.benchmark_id)
+    assert not await _marked_digests(session, board)
     new = rekeyed("config-model-a-rekeyed")
     await session.execute(
         sa.update(Trial)
@@ -320,16 +315,12 @@ async def test_a_trial_moved_to_another_digest_signals_both_digests(session, use
         .values(evaluation_config_digest=new)
     )
     await drain_score_queue(session, rebuild=False)
-    asked = session.sync_session.info[analyze_rebuild.FOLLOW_KEY]
-    digests = set().union(
-        *(d for _, _, d in asked[("benchmark", benchmark.benchmark_id)])
-    )
-    assert {old, new} <= digests
+    assert {old, new} <= await _marked_digests(session, board)
 
 
-async def test_a_dataset_board_stores_and_follows_its_rows(session, users):
-    """A public dataset's group board stores its configuration's trials and cells, and a
-    later round followed from one trial's digest adds its cells, as a custom's does."""
+async def test_a_dataset_board_stores_and_recalculates_its_rows(session, users):
+    """A public dataset's group board stores its configuration's trials and cells, and
+    the pass after a later round adds that round's cells, as a custom's does."""
     from test_analyze_board_public import _dataset, _group, _round
 
     from ge_api.db.tables import AnalyzeDatasetStats
@@ -355,19 +346,8 @@ async def test_a_dataset_board_stores_and_follows_its_rows(session, users):
     # A second round completes round 2 only once every task has a second attempt.
     ids = await _round(session, members, start=10, rewards=(0.5, 0.5))
     await drain_score_queue(session, rebuild=False)
-    outcomes = list(
-        await session.scalars(
-            sa.select(TrialOutcome).where(
-                TrialOutcome.trial_id.in_([trial for trial, _ in ids])
-            )
-        )
-    )
-    await follow_owner(
-        worker_sessions(session),
-        "dataset",
-        dataset,
-        [(o.task_org, o.task_name, [o.evaluation_config_digest]) for o in outcomes],
-    )
+    assert ids
+    await _pass(session, "dataset", dataset)
     _, members_after, after = await _stored(session, board)
     assert len(next(iter(members_after.values()))) == 4
     reward = [c for k, c in after.items() if k[2] == "reward"]
@@ -375,11 +355,11 @@ async def test_a_dataset_board_stores_and_follows_its_rows(session, users):
     assert families
 
 
-async def test_a_model_board_stores_one_row_per_group_and_follows_a_trial(
+async def test_a_model_board_stores_one_row_per_group_and_recalculates_one(
     session, users
 ):
-    """A model setup's board keys its rows by model group, and a trial followed from its
-    digest changes only its group's rows."""
+    """A model setup's board keys its rows by model group, and a trial scored in a run
+    still going changes only its group's rows."""
     from uuid import uuid4
 
     from test_analyze_board import THREE
@@ -394,6 +374,7 @@ async def test_a_model_board_stores_one_row_per_group_and_follows_a_trial(
     from ge_core.ports.identity import Principal, Role
 
     benchmark, tasks, run = await _scored(session, THREE)
+    await _going(session, run, tasks[1])
     await drain_score_queue(session)
     owner = groups.ModelGroupOwner(
         benchmark.benchmark_id,
@@ -436,33 +417,35 @@ async def test_a_model_board_stores_one_row_per_group_and_follows_a_trial(
         .where(AnalyzeBoardCell.board_id == board)
     )
     held = {key: (c.covered_tasks, c.complete) for key, c in configs.items()}
-    trial = await _first(session, tasks, run, "model-a", tasks[0], 0.5, 90)
-    await _follow_kind(session, "benchmark", benchmark.benchmark_id, trial)
+    await _first(session, tasks, run, "model-a", tasks[0], 0.5, 90)
+    await _pass(session, "benchmark", benchmark.benchmark_id)
     configs, followed, after = await _stored(session, board)
-    # A follow keeps the stored rows of every group it did not rebuild.
+    # The pass keeps the stored rows of every group the trial did not touch.
     assert set(followed) == set(members) and set(after) >= set(cells)
     assert all(followed[key] >= members[key] for key in members)
     assert {key: (c.covered_tasks, c.complete) for key, c in configs.items()} == held
     mine = f"group:{ids['model-a'].hex}"
     own_task = f"{tasks[0].org}/{tasks[0].name}"
-    # Its own group's cells on the followed task are recalculated; none else is.
+    # Its own group's cells on the scored task are recalculated; none else is.
     rewritten = {k for k, c in after.items() if c.mean != SENTINEL}
     assert rewritten and all(k[0] == mine and k[1] == own_task for k in rewritten)
 
 
-async def test_a_follow_builds_only_the_setups_holding_a_changed_task(
+async def test_a_going_run_builds_only_the_setups_holding_a_changed_task(
     session, users, monkeypatch
 ):
-    """A model setup whose saved tasks hold no changed family is not rebuilt for it, as
-    a group board comparing none of them is not; one holding it is."""
+    """A model setup whose saved tasks hold no changed family is not rebuilt for a job
+    of a run still going; one holding it is."""
     from test_analyze_board import THREE
     from test_custom_benchmark_rounds_api import OWNER
 
     from ge_api.leaderboard_model_schemas import LeaderboardModelSettingsWrite
     from ge_api.services import leaderboard_model_groups as groups
+    from ge_api.services import leaderboard_model_refresh
     from ge_core.ports.identity import Principal, Role
 
     benchmark, tasks, run = await _scored(session, THREE)
+    await _going(session, run, tasks[2])
     await drain_score_queue(session)
     owner = groups.ModelGroupOwner(
         benchmark.benchmark_id,
@@ -480,19 +463,21 @@ async def test_a_follow_builds_only_the_setups_holding_a_changed_task(
     )
     await drain_score_queue(session)
     built: list = []
-    real = groups.refresh_model_group_settings
+    real = leaderboard_model_refresh.refresh_model_group_settings
 
     async def counted(session, settings, *args, **kwargs):
-        """Count each setup a follow rebuilds."""
+        """Count each setup a pass rebuilds."""
         built.append(settings.id)
         return await real(session, settings, *args, **kwargs)
 
-    monkeypatch.setattr(groups, "refresh_model_group_settings", counted)
-    outside = await _first(session, tasks, run, "model-a", tasks[0], 0.5, 90)
-    await _follow_kind(session, "benchmark", benchmark.benchmark_id, outside)
+    monkeypatch.setattr(
+        leaderboard_model_refresh, "refresh_model_group_settings", counted
+    )
+    await _first(session, tasks, run, "model-a", tasks[0], 0.5, 90)
+    await _pass(session, "benchmark", benchmark.benchmark_id)
     assert built == []
-    inside = await _first(session, tasks, run, "model-a", tasks[1], 0.5, 91)
-    await _follow_kind(session, "benchmark", benchmark.benchmark_id, inside)
+    await _first(session, tasks, run, "model-a", tasks[1], 0.5, 91)
+    await _pass(session, "benchmark", benchmark.benchmark_id)
     assert len(built) == 1
 
 
@@ -547,7 +532,7 @@ async def test_a_group_losing_its_only_sample_at_one_digest_keeps_its_others(
     session, users
 ):
     """A model group holds several digests; when the one sample at a changed digest
-    stops counting, the follow rebuilds the group from its samples at the others."""
+    stops counting, the pass rebuilds the group from its samples at the others."""
     from test_custom_benchmark_rounds_api import _digest
 
     from ge_api.db.tables import ScoreRefreshQueue, Trial, TrialReward
@@ -576,15 +561,15 @@ async def test_a_group_losing_its_only_sample_at_one_digest_keeps_its_others(
     )
     session.add(ScoreRefreshQueue(task_org=tasks[0].org, task_name=tasks[0].name))
     await drain_score_queue(session, rebuild=False)
-    await _follow_kind(session, "benchmark", benchmark.benchmark_id, newer)
+    await _pass(session, "benchmark", benchmark.benchmark_id)
     configs, members, _ = await _stored(session, board)
     assert key in configs
     assert newer.trial_id not in members[key] and len(members[key]) == 2
 
 
-async def test_a_followed_group_losing_every_sample_is_stored_empty(session, users):
-    """A group whose last counted samples went still holds the followed digest in its
-    stored row, so the follow clears its trials and cells instead of skipping it."""
+async def test_a_group_losing_every_sample_keeps_no_trial_or_cell(session, users):
+    """A group whose last counted samples went has its stored trials and cells cleared
+    by the pass that follows the removal."""
     from ge_api.db.tables import ScoreRefreshQueue, Trial, TrialReward
     from ge_api.testing import stored_setup
 
@@ -602,29 +587,25 @@ async def test_a_followed_group_losing_every_sample_is_stored_empty(session, use
     for task in tasks:
         session.add(ScoreRefreshQueue(task_org=task.org, task_name=task.name))
     await drain_score_queue(session, rebuild=False)
-    await follow_owner(
-        worker_sessions(session),
-        "benchmark",
-        benchmark.benchmark_id,
-        [(task.org, task.name, [digest]) for task in tasks],
-    )
+    await _pass(session, "benchmark", benchmark.benchmark_id)
     configs, members, cells = await _stored(session, board)
-    assert key in configs and not members.get(key)
+    assert digest and not members.get(key)
     assert not any(k[0] == key for k in cells)
 
 
-async def test_a_board_with_no_stored_inputs_is_left_for_its_rebuild(session, users):
-    """A follow stores nothing for a board built before these rows existed, so it is
-    never left half stored; its start-up rebuild writes every configuration."""
+async def test_a_board_with_no_stored_inputs_is_built_whole(session, users):
+    """A board built before these rows existed has nothing to recalculate from, so a
+    trial of a run still going builds it whole and writes every configuration."""
     benchmark, tasks, group = await _scored(session, SAMPLED)
+    await _going(session, group, tasks[0])
     await drain_score_queue(session)
     board = await _board_id(session, benchmark)
     for model in (AnalyzeBoardCell, AnalyzeBoardTrial, AnalyzeBoardConfig):
         await session.execute(sa.delete(model).where(model.board_id == board))
-    trial = await _first(session, tasks, group, "model-a", tasks[3], 0.5, 90)
-    await _follow(session, benchmark, trial)
+    await _first(session, tasks, group, "model-a", tasks[3], 0.5, 90)
+    await _pass(session, "benchmark", benchmark.benchmark_id)
     configs, members, cells = await _stored(session, board)
-    assert not configs and not members and not cells
+    assert len(configs) == len(SAMPLED) and members and cells
 
 
 async def test_a_board_built_with_no_configurations_is_not_marked_at_every_start(

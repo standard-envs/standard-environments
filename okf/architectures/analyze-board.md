@@ -31,7 +31,8 @@ covers:
   - "services/api/src/ge_api/services/analyze_sectors.py"
   - "services/api/tests/test_analyze_judging.py"
   - "services/api/tests/test_analyze_sectors.py"
-  - "services/api/src/ge_api/services/board_follow.py"
+  - "services/api/migrations/versions/20261112_drop_board_config_sampled.py"
+  - "services/api/tests/test_analyze_light_build.py"
   - "services/api/src/ge_api/services/board_inputs.py"
   - "services/api/migrations/versions/20261103_trial_failure_class.py"
   - "services/api/migrations/versions/20261103_analyze_board_cells.py"
@@ -87,7 +88,7 @@ The owner events Standard uses mark every setup of the owner, personal ones too:
 `mark_family_boards` (each score-family change), `mark_member_boards` (a member or
 settings change, by definition) and `mark_dataset_boards` (a publish, by definition) call
 `leaderboard_model_refresh.mark_model_group_settings`; a Standard dataset group save marks
-no setup, since no setup reads Standard groups. A live follow narrows to the setups saving the changed family (`_setup_families`); one that follows its benchmark's members (`follows_members`) saves no fixed set, so any changed family refreshes it. A save marks its own setup by definition. A mark sets `dirty`, inserts a row holding only the board for a setup not
+no setup, since no setup reads Standard groups. A score mark (a job of a run still going, below) reaches only the setups saving the changed family (`setup_families`); one that follows its benchmark's members (`follows_members`) saves no fixed set, so any changed family marks it. A save marks its own setup by definition. A mark sets `dirty`, inserts a row holding only the board for a setup not
 built yet, and marks the board. The owner workflow (`rebuild_model_group_settings`)
 rebuilds each marked setup in its own commit and clears only the marks it read before
 the build. A benchmark setup is built as the benchmark's current owner, never the
@@ -786,13 +787,12 @@ until a report this reader may read has read it, so two readers of one board can
 different counts. A reader who is not an admin and submitted none of the new trials sees the
 count and no button.
 
-## Stored inputs, and following a scored trial
+## Stored inputs, and a trial scored in a run still going
 
 Beside its parts a board keeps what it counted, as rows keyed by its `board_id` (dropped
 with the board row by the trigger that drops its parts): `analyze_board_configs` (one row
 per configuration, or per model group as `group:<hex>`, with the evaluation-config digests
-it admits, its complete, compared, covered and task counts, and what its own
-samples cover: `sampled_tasks` with `sampled_versions`, and `sampled_runs`), `analyze_board_trials`
+it admits and its complete, compared, covered and task counts), `analyze_board_trials`
 (each counted trial of a configuration with its task, run group and job, and whether it
 is an errored attempt the outcome tables add), and `analyze_board_cells` (a
 configuration's `n, mean, sd, lo, hi` per task and measure, before the grader-key rule,
@@ -801,7 +801,8 @@ parts (`_store_board` -> `analyze_cells.store_inputs`), for Standard, dataset an
 boards alike, and a built board that has none is marked once at start-up (one whose
 document names no configuration stores none and is skipped: 4 on production, 2026-11-04),
 like a board
-missing a section. The page still reads the document: nothing reads these rows yet. A
+missing a section. The page still reads the document; a light build (below) reads these
+rows to recalculate what a scored trial touched. A
 write touches only rows whose values moved (2026-11-04): a trial row updates when its task,
 run group, job or attempt flag changed, a cell when its `n, mean, sd, lo, hi` did, and only
 cells a recalculation left out are deleted, so a rebuild of an unchanged board writes none.
@@ -828,46 +829,63 @@ start-up pass against the same database, or the live drain), so the pass goes on
 later start-up marks, and sets a class only where it is still missing, so a class the live
 drain wrote after the backfill's read stands.
 
-A scored trial changes no board in its own transaction. The drain asks the owner's follow
-workflow (`AnalyzeBoardFollowWorkflow`, id `analyze-follow-{kind}-{owner}`, signal
-`changed` carrying (task org, name, digests) per family) once it commits; the digests are
-the new projection's and those of the outcomes it replaced, so a trial re-keyed to another
-digest (`completed_rounds._rekey_recent_trials`) leaves its old configuration; signals during a
-pass merge into the next, and the pass (`follow_owner`) runs each board's own builder
-narrowed to the configurations that hold a changed digest (`board_follow.narrowed` in
-`score_samples`, whole configurations, since a configuration's rounds need all its
-samples), in a session rolled back so nothing it touches on the page reaches the database.
-Narrowing reads `Follow.narrowing`: the changed digests plus every digest of a stored
-configuration holding one (2026-11-04), so a model group whose only sample at a changed
-digest stopped counting is rebuilt from its samples at its other digests. A model setup
-is followed only when its saved `task_families` hold a changed family, as a group board is
-only when it compares one; a setup saved without them is always followed.
-It then stores, one configuration per commit, that configuration's trials and the cells of
-the changed families and of any task a trial joined or left (a completed round brings a
-whole round of tasks in). Each of those commits first locks the board row and checks its
-`computed_at` is the one the narrowed build read: a rebuild or delete since then wins, and
-the follow stores nothing more for that board. A configuration that lost every sample is dropped.
-It stores only configurations holding a narrowed digest (`Follow.held`), in the build or in
-their stored row: a model board lists every saved group, and a group the narrowing left
-without samples was not rebuilt, so storing it would delete its trials and cells. A saved
-group with no sample yet is therefore stored by the rebuild its save starts, not by a follow.
-A row's errored attempts count on the task versions and runs any row of the board sampled, so the
-narrowed build adds what the rows it did not rebuild cover, read from those stored columns
-(`_unrebuilt`); without it a follow dropped every error that counted through another row's sample
-until the next rebuild. The other direction needs the full build: when a stored row has no
-coverage stored yet (stored before 2026-11-10), or the followed row's own coverage moved (its first
-complete round in a new run, or a new task version), or a Standard row that lost every sample is
-pruned with the coverage it held, rows the follow did not rebuild may gain or lose errors, so the
-follow marks the board (`data`) and asks for its rebuild, unless a rebuild stored the board since
-the follow read it. The rows may
-lag the scores, and a lost signal or failed pass is healed by the board's next rebuild; a
-new configuration is found by the same narrowed build, so nothing marks the board for it.
+A scored trial changes no board in its own transaction: the drain marks, and the owner's
+rebuild pass builds. While the trial's run still has a job going, the mark is a `score`
+mark, whose value gathers what each job changed as (task org, task name, digests); the
+digests are the new projection's and those of the outcomes it replaced, so a trial re-keyed
+to another digest (`completed_rounds._rekey_recent_trials`) names its old configuration
+too. The pass hands each board its changes (`analyze_parts.SCORED`), and `_document` then
+builds it light (`_light_document`), for Standard, dataset and model boards alike.
+
+A light build computes the leaderboard page and the selection as a whole build does, since
+the stored page every leaderboard read serves is rewritten by the same pass. It stores the
+inputs first (`store_inputs(whole=False, tasks, only)`): every configuration's trials, and
+the cells of the changed families for the configurations holding a changed digest, plus
+any task whose counted trials moved (a completed round brings a whole round of tasks in).
+It then reads the stored cells (`SCOPED_CELLS`, with the board's measure rule applied) and
+writes:
+
+- for the touched configurations: their `configs`, `repeats` and `outcomes` rows, their
+  `cells` and `tool_names` parts and their usage rounds; for the touched tasks: their
+  `task_field` parts and task entries;
+- for the board, from three measures of every configuration: `frontier`, the usage pair
+  sums, `metrics` and `configurations`;
+- nothing for `pairs`, `metric_field`, `sectors` and `stats`: the sections that compare
+  run groups keep their stored values until the run ends.
+
+`store_light` writes the main part and only the split parts the build recalculated; no
+other stored part is read or deleted. A light build gives way to a whole one when the
+board is not built or stores other configurations than the selection names (short keys
+are cut from the whole set, so a new run group's first trial builds whole); when the
+measures the board keeps would change, since the rule that drops a grader's measure is
+board-wide and one trial can take a measure onto two tasks for every group (`BOARD_KEYS`,
+`MIXED_KEYS`); and when the compared set or its count of shared tasks moved (compared as a
+set, since ranks shift as a run fills in). On the 2026-11-10 production copy a light pass
+took a median 1.6 s on boards whose whole pass took 9 to 11 s (18 run groups and 46,603
+cells; a model setup of 7 groups and 46,953 cells) and 1.3 s on a one-group board (whole:
+3 to 4.5 s); what is left is the page and the selection. It stored the whole build's
+document to nine places in 18 of 18 samples, each of which first spoiled everything a
+light build recalculates for one run group on one task. Two whole builds of the same
+trials already differ in the last bit of a standard deviation, which Postgres sums in row
+order (`light_parity.py`, 2026-11-12).
+
+A run's last job marks `data` on every board holding a family of that run
+(`watched_groups.runs_ended`, `run_families`), so the comparing sections are built once
+per finished run; a run that ends on a retry decision marks in `ask_after_retry_decisions`.
+A job in no run has no such end and marks `data`, as a removal and a task's own change do.
+Until 2026-11-12 a second workflow (`AnalyzeBoardFollowWorkflow`) recalculated the stored
+inputs beside a whole rebuild per job; both took the group's advisory lock, and production
+spent 24% of its statement time waiting on it (Query Insights, six hours, 2026-11-12). It
+is removed with the coverage columns only it read (`sampled_tasks`, `sampled_versions`,
+`sampled_runs`).
 
 ## Marks and the rebuild
 
 A mark is a reserved part, `["stale"]`, of the board's own `analyze_board_parts` rows. Its
-digest is the time it was set and its value says why: `data` (a score or member change) or
-`definition` (the group's own definition changed). It is excluded from the split and
+digest is the time it was set and its value says why: `score` (a job of a run still going,
+with the changes it gathered), `data` (a run's end, a removal or a member change) or
+`definition` (the group's own definition changed). A mark is never weakened: a `score`
+mark set over a `data` or `definition` one leaves it as it is. It is excluded from the split and
 assembled document, from the store's delete of vanished parts and from `read_documents`,
 and a delete trigger removes it with its board. Zero already publishes the table, so the
 open page sees the mark appear and clear.
@@ -882,10 +900,13 @@ retry for a lost start. The start is `AnalyzeBoardRebuildWorkflow` on the contro
 `analyze-rebuild-{kind}-{owner}` with `USE_EXISTING` and an `ask` signal, so any number of asks
 share one run. The first ask runs at once. After each pass the run stays open for `REBUILD_GAP`
 (30 s), so the asks of a run's job ends share the next pass, and a mark or an ask that arrived
-by then runs it. A job whose commit leaves its run with nothing going says so (`run_finished`,
-which reads `unsettled` with no lock, so job ends never queue on one another), and that ask ends
-the gap at once; two last jobs that miss each other cost one gap, and a job in no run never
-skips it. Passes for one owner never overlap: 207 production passes on RandomBench took a median
+by then runs it. A job whose commit leaves its run with nothing going says so (`runs_ended`),
+and that ask ends the gap at once; a job in no run never skips it. The read takes the
+per-run advisory lock (`watched-run:<run>`) the watched-groups check takes, held to the
+end of the job's commit: a job's own commit projects it, so without the lock two last
+jobs committing together each read the other as running, both would mark `score`, and
+the run's comparing sections would never be built. The drain reads a run's end once and
+hands it to the watched-groups ask. Passes for one owner never overlap: 207 production passes on RandomBench took a median
 36 s and at most 272 s (2026-11-06), so a trial landing just after a pass starts reaches its page
 in about 100 s there, and a median owner's in under 60 s.
 
