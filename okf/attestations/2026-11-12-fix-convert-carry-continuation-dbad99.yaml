@@ -1,0 +1,126 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/fix-convert-carry-continuation"
+  at: "2026-11-12T04:49:59Z"
+  kind: reread
+  status: pass
+  method: "Read the two edited passages (Converting a round; the Convert to Campaign paragraph under Joining) against _replayed_launch and _launches_round_model in round_completion.py, same_options in evaluation_config.py, _carry and start_campaign in campaigns.py, and CredentialListingHold in web/src/components/round-completion.tsx; the rest of the note was not re-read."
+  details: "A pooled row's plan names no continuation and its carry compares continuation only when the start forces it; the Convert and Complete panel holds its start while the planned credential's models are listed."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/fix-convert-carry-continuation"
+  at: "2026-11-12T04:50:00Z"
+  kind: reread
+  status: pass
+  method: "Read the round-completion passage (exact row versus pooled row) against _replayed_launch, _launch_configuration and _launches_round_model in round_completion.py; the rest of the note was not re-read."
+  details: "Adds that a pooled row's plan names no continuation while an exact row's plan forces the continuation its digest ran."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/fix-convert-carry-continuation"
+  at: "2026-11-12T04:50:01Z"
+  kind: reread
+  status: pass
+  method: "Read the launch-admission passage on stored CLI lists against _listed_for_admission in jobs.py and user_listed_catalog in model_catalogs.py, and the 'A launch may carry continue_until_budget' paragraph against launch_options and same_options in evaluation_config.py; the rest of the note was not re-read."
+  details: "The listing refusal names the credential by label instead of calling it a sign-in; the launch's continuation field itself is unchanged."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix-convert-carry-continuation"
+  at: "2026-11-12T04:50:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body for same_options, launch_options, continue_until_budget and continue-until-budget; its one hit says a retained trial records continuation from its agent kwargs, which this change reads and does not alter. Body not re-read."
+  details: "Attestation only: evaluation_config.same_options takes the launch's continuation as an argument; how a trial records continuation is unchanged."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-convert-carry-continuation"
+  at: "2026-11-12T04:50:03Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because custom-benchmarks.md changed; searched both bodies for round completion, Convert to Campaign, pooled row, continue_until_budget and continuation; no hit describes a completion plan. Bodies not re-read."
+  details: "Attestation only: custom-benchmarks.md gains one sentence on a completion plan's continuation."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/fix-convert-carry-continuation"
+  at: "2026-11-12T04:50:03Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because custom-benchmarks.md changed; searched both bodies for round completion, Convert to Campaign, pooled row, continue_until_budget and continuation; no hit describes a completion plan. Bodies not re-read."
+  details: "Attestation only: custom-benchmarks.md gains one sentence on a completion plan's continuation."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/fix-convert-carry-continuation"
+  at: "2026-11-12T04:50:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because jobs.py changed; searched the body for 'being listed', 'retry shortly', sign-in and _listed_for_admission; no hit. Body not re-read."
+  details: "Attestation only: one refusal string in jobs._listed_for_admission says credential instead of sign-in."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/fix-convert-carry-continuation"
+  at: "2026-11-12T04:50:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because test_jobs_api.py changed; searched the body for 'models for', 'being listed' and fresh_key; no hit. Body not re-read."
+  details: "Attestation only: two assertions in test_jobs_api.py expect the refusal's new wording."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/fix-convert-carry-continuation"
+  at: "2026-11-12T05:02:37Z"
+  kind: reread
+  status: pass
+  method: "Read the listing-hold sentences of the Convert to Campaign paragraph against CredentialListingHold in web/src/components/round-completion.tsx (reading, listing and stalled branches) and usePickerRoster in web/src/data/hooks.ts; walked the confirm on worktree servers (API 8040, web 3028) with the roster response stubbed to listing. The rest of the note was not re-read."
+  details: "Adds the checking line during the first roster read and that a failed read or stalled wait releases the start."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/fix-convert-carry-continuation"
+  at: "2026-11-12T05:02:37Z"
+  kind: reread
+  status: pass
+  method: "Read the stored-lists sentence quoting the stalled message against listingStalledMessage in web/src/lib/harness-versions.ts; the rest of the note was not re-read."
+  details: "The stalled message says this credential's models, not this sign-in's."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/fix-convert-carry-continuation"
+  at: "2026-11-12T05:08:01Z"
+  kind: reread
+  status: pass
+  method: "Re-read the listing-hold sentences of the Convert to Campaign paragraph against CredentialListingHold in web/src/components/round-completion.tsx and _listed_for_admission in jobs.py after rewording them; the rest of the note was not re-read."
+  details: "Wording only: the checking line names the harness as a placeholder, and the released start is decided by the launch's admission check."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/fix-convert-carry-continuation"
+  at: "2026-11-12T06:07:15Z"
+  kind: reread
+  status: pass
+  method: "Re-read the listing-hold sentences of the Convert to Campaign paragraph against CredentialListingHold in web/src/components/round-completion.tsx (its refetch on mount and its credentialChoices lookup), usePickerRoster in web/src/data/hooks.ts (refetchOnMount false) and _offered_credentials in services/api/src/ge_api/services/agents.py; walked the confirm twice on worktree servers. The rest of the note was not re-read."
+  details: "Each confirm re-reads the roster row; a credential the row does not carry (past its eight) is not held."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/fix-convert-carry-continuation"
+  at: "2026-11-12T06:26:01Z"
+  kind: reread
+  status: pass
+  method: "Re-read the continuation sentences of Converting a round against same_options (task_decides) in evaluation_config.py, RoundGap.launches, _launches_round_model (holds) and _tasks_in_flight in round_completion.py, and _carry and start_campaign in campaigns.py; the rest of the note was not re-read."
+  details: "An exact round's convert check and carry are strict on continuation again; only a pooled start and a running hold let the task decide."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/fix-convert-carry-continuation"
+  at: "2026-11-12T10:09:48Z"
+  kind: reread
+  status: pass
+  method: "Read the credential_choices and former credential_choice_overflow items against _offered_credentials and list_agent_roster in services/api/src/ge_api/services/agents.py, AgentRosterRead in schemas.py, the agent wire schema in web/src/data/client.ts and the launcher in web/src/components/agent-selector.tsx; the rest of the note was not re-read."
+  details: "The roster offers every runnable credential; the cap of eight, credential_choice_overflow and the launcher's count are removed."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/fix-convert-carry-continuation"
+  at: "2026-11-12T10:09:49Z"
+  kind: reread
+  status: pass
+  method: "Re-read the listing-hold sentences of the Convert to Campaign paragraph against _offered_credentials in agents.py and CredentialListingHold in round-completion.tsx; the rest of the note was not re-read."
+  details: "The roster row offers every runnable credential, so the confirm sees any offered credential's listing state."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/fix-convert-carry-continuation"
+  at: "2026-11-12T10:09:50Z"
+  kind: reread
+  status: pass
+  method: "Read item 19 against CLAUDE.md Code rule 12; the rest of the note was not re-read."
+  details: "Adds the no-cap rule (CLAUDE.md Code rule 12)."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/fix-convert-carry-continuation"
+  at: "2026-11-12T10:09:51Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because CLAUDE.md changed; searched the body for 'Code rule', 'cap' and 'MAX_'; its hits are the test runner's own lane and memory limits and Code rule 11, none of which this change touches. Body not re-read."
+  details: "Attestation only: CLAUDE.md gains Code rule 12 (no cap without a recorded incident)."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/fix-convert-carry-continuation"
+  at: "2026-11-12T10:53:24Z"
+  kind: reread
+  status: pass
+  method: "After merging main (PR 1781): read the 'A score run outside the campaign finishes its task' rule and the Converting a round paragraph against _fits, _carry, adopt_scored and _locked_options in services/api/src/ge_api/services/campaigns.py; the rest of the note was not re-read."
+  details: "A campaign's setup compares continuation only when it forces it on or off; _fits is the one matcher for the carry and for scores adopted from outside."

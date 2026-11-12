@@ -153,10 +153,10 @@ export function DraftWorkbench({
   const draft = workspace.data;
   return (
     <div className="grid h-full grid-cols-1 grid-rows-[auto_1fr_auto] min-h-0 min-w-0 overflow-clip">
-      <header className="workspace-header flex h-[45px] items-center gap-2.5 overflow-x-auto px-3.5">
-        <span className="text-[13px] text-muted">{draft.org}</span>
+      <header className="workspace-header flex min-h-[45px] shrink-0 flex-wrap items-center gap-x-2.5 gap-y-1.5 px-3.5 py-1.5">
+        <span className="whitespace-nowrap text-[13px] text-muted">{draft.org}</span>
         <span className="text-faint">/</span>
-        <b className="font-mono text-[12.5px] font-medium">{draft.name}</b>
+        <b className="whitespace-nowrap font-mono text-[12.5px] font-medium">{draft.name}</b>
         <StateChip state={draft.state} />
         <Chip title={draft.digest}>{draft.digest.slice(0, 13)}…</Chip>
         {/* Review finding shown invalid: a press runs the saved revision its card is keyed

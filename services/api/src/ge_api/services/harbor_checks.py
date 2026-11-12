@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -51,6 +51,8 @@ from ge_api.services.jobs import (
     _litellm_byok_intent,
     gateway_option_models,
     launch_option_kwargs,
+    sandbox_columns,
+    source_build_environment,
 )
 from ge_api.services.plugin_runs import (
     PluginPick,
@@ -90,6 +92,11 @@ _ACTIVE = (RunStatus.PENDING, RunStatus.RUNNING)
 
 class HarborChecksRefused(GateRunRefused):
     """The press cannot queue a run; the message says why."""
+
+
+#: The lane's admission, as a fresh run's: given the pick's gateway, it returns the
+#: lane's kwargs and the hold (an image publish) the job waits on.
+LaneAdmission = Callable[[str | None], Awaitable[tuple[dict[str, Any], dict[str, Any]]]]
 
 
 #: A person's checker pick is a `user_plugin_picks` row under this plugin and role.
@@ -251,6 +258,7 @@ async def enqueue_harbor_checks(
     submitted_by: str,
     meter: CostMeter,
     environment: str,
+    admit: LaneAdmission,
     pick: PluginPick,
     estimated_usd: float,
     judge_credential_id: UUID | None = None,
@@ -291,8 +299,9 @@ async def enqueue_harbor_checks(
     job_id = uuid4()
     bindings: dict[CredentialRole, UUID] = {}
     route, channel, gateway_model = None, None, None
+    through_gateway = picks_through_gateway(agent, credential)
     try:
-        if picks_through_gateway(agent, credential):
+        if through_gateway:
             if gateway_lifecycle is None or registry is None or catalogs is None:
                 raise HarborChecksRefused("the model gateway is unavailable")
             intent = await _litellm_byok_intent(
@@ -340,8 +349,18 @@ async def enqueue_harbor_checks(
         raise HarborChecksRefused(str(exc)) from exc
 
     await enforce_ceiling(meter, user_id=submitted_by, estimated_usd=estimated_usd)
+    # Admit last: the lane's admission may start an image publish, so every refusal
+    # (pick, key, options, judge, env, spend) comes before it.
+    try:
+        environment_kwargs, hold = await admit("litellm" if through_gateway else None)
+    except JobSubmissionRefused as exc:
+        raise HarborChecksRefused(str(exc)) from exc
 
     config = harbor_checks_job_config(subject.archive_digest, agent, model, kwargs)
+    if (
+        source := source_build_environment(environment, environment_kwargs)
+    ) is not None:
+        config["environment"] = source
     if channel is not None:
         config["gateway_channel"] = channel.as_mapping()
     job = JobSubmission(
@@ -356,9 +375,10 @@ async def enqueue_harbor_checks(
         submitted_by=submitted_by,
         status=RunStatus.PENDING,
         environment=environment,
+        **{**sandbox_columns(environment_kwargs), "sandbox_graded_in_place": True},
         harbor_job_config=config,
         estimated_usd=estimated_usd,
-        sandbox_graded_in_place=True,
+        **hold,
     )
     session.add(job)
     await session.flush()

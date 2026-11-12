@@ -716,7 +716,6 @@ describe("runTargetRefusal when the roster requires a credential choice (2026-09
     ];
     const withDefault = agent({
       credentialChoices: ambiguous.credentialChoices,
-      credentialChoiceOverflow: 1,
     });
     expect(
       runTargetRefusal(

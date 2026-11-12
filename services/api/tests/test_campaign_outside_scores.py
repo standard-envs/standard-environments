@@ -245,6 +245,32 @@ async def test_a_score_of_another_setup_or_place_leaves_the_task_open(
     assert tiles[3].state == "finished"
 
 
+@pytest.mark.parametrize(
+    ("named", "state"), [(None, "finished"), (False, "open")], ids=["none", "off"]
+)
+async def test_a_score_whose_task_continued_fits_a_setup_that_names_no_continuation(
+    client, session, users, fake_catalogs, named, state
+) -> None:
+    """A launch naming no continuation records it only on a task that continued, so a
+    campaign naming none takes that score; one forcing it off keeps the task open."""
+    benchmark_id, run, tasks = await _community(client, session, fake_catalogs)
+    forced = run if named is None else {**run, "continue_until_budget": named}
+    started = await _start(client, benchmark_id, forced)
+    [job] = await _outside(
+        client, session, {"custom_benchmark_id": benchmark_id}, run, [tasks[2]]
+    )
+    trial = await _land(session, job, reward=0.5)
+    options = {
+        **trial.evaluation_config["agent_options"],
+        "continue_until_budget": True,
+    }
+    await _recorded(session, trial, agent_options=options)
+
+    await reconcile_campaigns(session)
+
+    assert (await _cells(session, started["campaign_id"]))[2].state == state
+
+
 async def test_a_run_that_ended_with_no_score_leaves_the_task_open(
     client, session, users, fake_catalogs
 ) -> None:

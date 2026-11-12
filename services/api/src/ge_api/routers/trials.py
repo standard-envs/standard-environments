@@ -82,6 +82,7 @@ from ge_api.services.credentials import (
 from ge_api.services.human_review_results import trial_preferences, trial_review
 from ge_api.services.jobs import (
     JobSubmissionRefused,
+    image_publish_hold,
     judge_selectors_for_jobs,
     retry_grading_job,
 )
@@ -870,10 +871,7 @@ async def retry_trial_grading(
                 image_liveness=image_liveness,
             )
         except ImagePublishPending as exc:
-            return exc.environment_kwargs, {
-                "wait_reason": "image_publish",
-                "last_error": f"waiting for image publish {exc.workflow_id}",
-            }
+            return exc.environment_kwargs, image_publish_hold(exc.workflow_id)
         return kwargs, {}
 
     try:

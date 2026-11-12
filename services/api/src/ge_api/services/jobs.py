@@ -68,6 +68,7 @@ from ge_api.db.tables import (
     TaskDraft,
     Trial,
     UserCredential,
+    ValidityGateRun,
 )
 from ge_api.db.tables.gateway_routes import DEFAULT_EFFORT_MAX
 from ge_api.schemas import JudgeSelectorsRead
@@ -354,19 +355,39 @@ def _agent_entries(
 
 
 async def publish_org(session: AsyncSession, job: JobSubmission) -> str | None:
-    """The org whose images a held job waits on: its task's, or its draft's."""
-    if job.task_id is not None:
-        return await session.scalar(
-            sa.select(Task.org).where(Task.task_id == job.task_id)
-        )
-    return await session.scalar(
-        sa.select(TaskDraft.org)
-        .join(DraftRevision, DraftRevision.draft_id == TaskDraft.draft_id)
-        .join(
-            DraftRevisionRun, DraftRevisionRun.revision_id == DraftRevision.revision_id
-        )
-        .where(DraftRevisionRun.job_id == job.job_id)
+    """The org whose images a held job waits on: its task's, or its draft's; a gate
+    job (Harbor checks) names its task version or draft revision on its gate run."""
+    task_id = job.task_id
+    draft_org = sa.select(TaskDraft.org).join(
+        DraftRevision, DraftRevision.draft_id == TaskDraft.draft_id
     )
+    if task_id is None:
+        org = await session.scalar(
+            draft_org.join(
+                DraftRevisionRun,
+                DraftRevisionRun.revision_id == DraftRevision.revision_id,
+            ).where(DraftRevisionRun.job_id == job.job_id)
+        )
+        gate = None if org else await session.get(ValidityGateRun, job.job_id)
+        if gate is None:
+            return org
+        if gate.draft_revision_id is not None:
+            return await session.scalar(
+                draft_org.where(DraftRevision.revision_id == gate.draft_revision_id)
+            )
+        task_id = gate.task_id
+    return await session.scalar(sa.select(Task.org).where(Task.task_id == task_id))
+
+
+def image_publish_hold(workflow_id: str | None) -> dict[str, Any]:
+    """The columns that hold a job on the image publish *workflow_id*; the worker
+    starts or joins it and maps the task's images before launch."""
+    return {
+        "wait_reason": "image_publish",
+        "last_error": (
+            f"waiting for image publish {workflow_id}" if workflow_id else None
+        ),
+    }
 
 
 async def replacement_images(
@@ -426,12 +447,7 @@ async def publish_hold(session: AsyncSession, source: JobSubmission) -> dict[str
     from ge_api.services.temporal_control import images_workflow_id
 
     org = await publish_org(session, source)
-    return {
-        "wait_reason": "image_publish",
-        "last_error": (
-            f"waiting for image publish {images_workflow_id(org)}" if org else None
-        ),
-    }
+    return image_publish_hold(images_workflow_id(org) if org else None)
 
 
 def replacement_hold(
@@ -2969,15 +2985,15 @@ async def _listed_for_admission(
     *,
     version: str | None,
 ) -> ModelCatalog:
-    """The launching sign-in's stored list at `version`; a missing or failed list
-    is refused naming the CLI, version and sign-in (a missing one is requested)."""
+    """The launching credential's stored list at `version`; a missing or failed list
+    is refused naming the CLI, version and credential (a missing one is requested)."""
     try:
         catalog = await user_listed_catalog(session, row, credential, version=version)
     except ListingVersionRefused as exc:
         raise JobSubmissionRefused(str(exc)) from exc
     if catalog.freshness is CatalogFreshness.FRESH:
         return catalog
-    what = f"{catalog.endpoint} models for sign-in {credential.label!r}"
+    what = f"{catalog.endpoint} models for credential {credential.label!r}"
     if catalog.reason is CatalogUnavailableReason.LISTING:
         raise JobSubmissionRefused(
             f"{what} are being listed on the main VM; retry shortly"
@@ -3638,6 +3654,17 @@ def task_job_config(
     return config
 
 
+def source_build_environment(
+    environment: str, environment_kwargs: dict[str, Any] | None
+) -> dict[str, Any] | None:
+    """The config `environment` that carries a docker job's source-built images, which
+    `JobSubmission.environment_kwargs` reads back; None on every other lane."""
+    source_images = (environment_kwargs or {}).get("source_build_images")
+    if environment == "docker" and source_images is not None:
+        return {"type": "docker", "kwargs": {"source_build_images": source_images}}
+    return None
+
+
 def sandbox_columns(environment_kwargs: dict[str, Any] | None) -> dict[str, Any]:
     """The `job_submissions.sandbox_*` columns for one admitted sandbox shape, which
     `JobSubmission.environment_kwargs` turns back into the lane's kwargs."""
@@ -4290,12 +4317,10 @@ async def submit_task_job(
         ),
         skill_overlay=skill_overlay,
     )
-    source_images = (environment_kwargs or {}).get("source_build_images")
-    if environment == "docker" and source_images is not None:
-        config["environment"] = {
-            "type": "docker",
-            "kwargs": {"source_build_images": source_images},
-        }
+    if (
+        source := source_build_environment(environment, environment_kwargs)
+    ) is not None:
+        config["environment"] = source
     if active is not None:
         incompatible = _incompatible_active_fields(
             active,

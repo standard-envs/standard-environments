@@ -1203,7 +1203,9 @@ row merges every option but reasoning effort, so there the launch needs the roun
 model list for that version must include the model (a launch naming no effort holds); a
 pooled row also holds a family whose other member a running completion is on when that
 member is inside the group's task-version range, since the row counts only those. Another model's row, or an exact row at another CLI version or with
-continuation on or off, still plans those tasks; this holds for public dataset rounds too. The plan launches over this
+continuation on or off, still plans those tasks; this holds for public dataset rounds too. A pooled
+row's plan names no continuation, so each missing task keeps its own setting; an exact row's plan forces the
+continuation its digest ran (`_replayed_launch`, 2026-11-12). The plan launches over this
 benchmark (`custom_benchmark_id`) or the dataset, for each missing task's current member: the
 scored task itself, else its family's newest member, preferring one the group's task-version
 range admits when a benchmark holds several versions of one family. That lookup reads only

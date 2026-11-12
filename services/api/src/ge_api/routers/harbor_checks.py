@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Any
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -15,6 +15,8 @@ from ge_api.deps import (
     CurrentUser,
     DbSession,
     HarnessRegistry,
+    ImageLivenessDep,
+    ImagePublisher,
     ModelCatalogs,
     Storage,
 )
@@ -25,6 +27,7 @@ from ge_api.schemas import (
     HarborChecksRequest,
     HarborChecksRunRead,
     PluginPickWrite,
+    SandboxSelection,
 )
 from ge_api.services.authoring import (
     get_draft,
@@ -51,10 +54,16 @@ from ge_api.services.harbor_checks import (
     own_checker_pick,
     save_checker_pick,
 )
+from ge_api.services.jobs import DraftRunSubject, image_publish_hold
 from ge_api.services.plugin_runs import (
     PluginPick,
     PluginRunRefused,
     picks_through_gateway,
+)
+from ge_api.services.sandbox import (
+    ImagePublishPending,
+    StoredRunSubject,
+    resolve_sandbox,
 )
 from ge_api.services.task_access import may_run_task, visible_to
 from ge_api.settings import ApiSettings
@@ -143,12 +152,39 @@ async def _enqueue(
     body: HarborChecksRequest,
     registry: HarnessRegistry,
     catalogs: ModelCatalogs,
+    *,
+    stored: StoredRunSubject,
+    image_publisher: ImagePublisher,
+    image_liveness: ImageLivenessDep,
 ) -> None:
     """Queue a run on the presser's own checker pick, turning each refusal into the
     status a client can act on."""
     lane = _lane(services)
     if refusal := services.settings.runner.lane_refusal(lane):
         raise HTTPException(status.HTTP_409_CONFLICT, detail=refusal)
+
+    async def admit(gateway: str | None) -> tuple[dict[str, Any], dict[str, Any]]:
+        """Admit the subject on *lane* as a fresh run is (estate, machine shape, image
+        mappings), held on the image publish an unpublished image starts."""
+        # Review finding shown invalid: `lane` is never `gke`. No deployment sets it
+        # (the main VM allows only gcpbatch, local runs docker) and it is no execution
+        # lane (`lane_providers`), so a fresh run cannot pick it either; this selection
+        # validates as a fresh run's request body does.
+        try:
+            _, kwargs = await resolve_sandbox(
+                SandboxSelection(provider=lane),
+                settings=services.settings,
+                storage=services.storage,
+                task=stored,
+                session=session,
+                image_publisher=image_publisher if principal.is_admin else None,
+                image_liveness=image_liveness,
+                gateway=gateway,
+            )
+        except ImagePublishPending as exc:
+            return exc.environment_kwargs, image_publish_hold(exc.workflow_id)
+        return kwargs, {}
+
     try:
         await enqueue_harbor_checks(
             session,
@@ -156,6 +192,7 @@ async def _enqueue(
             submitted_by=principal.user_id,
             meter=services.meter,
             environment=lane,
+            admit=admit,
             pick=await own_checker_pick(session, principal.user_id),
             estimated_usd=_estimate(settings),
             judge_credential_id=body.judge_credential_id,
@@ -217,6 +254,8 @@ async def run_task_harbor_checks(
     settings: ApiConfig,
     registry: HarnessRegistry,
     catalogs: ModelCatalogs,
+    image_publisher: ImagePublisher,
+    image_liveness: ImageLivenessDep,
     task_id: UUID,
     body: HarborChecksRequest | None = None,
 ) -> HarborChecksRead:
@@ -244,6 +283,9 @@ async def run_task_harbor_checks(
         body or HarborChecksRequest(),
         registry,
         catalogs,
+        stored=task,
+        image_publisher=image_publisher,
+        image_liveness=image_liveness,
     )
     card = await harbor_checks_card(session, task_id=task.task_id)
     return await _read(session, principal, card, may_run=True, settings=settings)
@@ -301,6 +343,8 @@ async def run_draft_harbor_checks(
     settings: ApiConfig,
     registry: HarnessRegistry,
     catalogs: ModelCatalogs,
+    image_publisher: ImagePublisher,
+    image_liveness: ImageLivenessDep,
     draft_id: UUID,
     body: HarborChecksRequest,
 ) -> HarborChecksRead:
@@ -319,8 +363,26 @@ async def run_draft_harbor_checks(
         )
     except HarborChecksRefused as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    stored = DraftRunSubject(
+        task_id=None,
+        draft_id=draft_id,
+        draft_revision_id=body.expected_revision_id,
+        archive_digest=subject.archive_digest,
+        digest=subject.digest,
+        org=subject.org,
+    )
     await _enqueue(
-        session, services, settings, principal, subject, body, registry, catalogs
+        session,
+        services,
+        settings,
+        principal,
+        subject,
+        body,
+        registry,
+        catalogs,
+        stored=stored,
+        image_publisher=image_publisher,
+        image_liveness=image_liveness,
     )
     card = await harbor_checks_card(
         session, draft_revision_id=subject.draft_revision_id

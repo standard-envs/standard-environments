@@ -15,11 +15,16 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
 9. No band-aids: fix a rule where it lives so every task, lane, harness and provider gets it, never by reshaping one task, caller or dataset around it, and a fix only the case at hand can use is not done.
 10. Polling is forbidden in every layer, including timers, timed waits and hidden dependency behavior that repeatedly read unchanged state; a page, job, run or row waits for an event, and the only recurring state-recovery timer is one bounded batched reconcile per application deployment, shared across its jobs and rows.
 11. Failure-only backoff, lease and activity keepalives, one-shot deadlines and expiry, batching after an event, and resource sampling needed for safety are waits rather than polling when they do not repeatedly read unchanged application state; Zero's authorization timers remain only until a server-side invalidation hook passes revocation and expiry checks and durable demand plus shared recovery replaces lost lazy Analyze-board rebuild retries (`okf/architectures/live-events.md`).
+12. Never add a cap (a limit on size, count, length or rate) unless a measured or actually experienced incident needs it, named with its date beside the constant; a cap with no such record is removed, never built around.
 
 ## UI
 
 1. Anything a person clicks looks like a button with visible button styling, never a text link or styled text; navigation keeps its `<a>` element (new tab, copy link) under that styling.
 2. Actions, status and notices each get their own color, so none of them blends into the text around it.
+
+## In-app docs
+
+1. Every user-facing feature or enhancement adds or updates its section in the in-app guides (`services/api/src/ge_api/docs_seed/`) in the same PR, saying what it does and how to use it, and listing every check, rule or option it applies.
 
 ## Tests
 

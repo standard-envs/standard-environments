@@ -773,7 +773,9 @@ CLI rows (`codex`, `claude-code`, `agy`, 2026-10-02) admission reads the launchi
 sign-in's own stored list at each agent's frozen release (`_listed_for_admission`),
 and a release with no good list reads that sign-in's newest list, as the launcher does;
 a sign-in with no list yet is refused as being listed on the main VM (and a listing
-is requested), and a failed list is refused with its reason. Since 2026-11-09 a run
+is requested), and a failed list is refused with its reason; either refusal names it
+`credential '<label>'` since 2026-11-12, as an API key is listed the same way, and the
+round panels hold their start until the list is stored (`okf/architectures/campaigns.md`). Since 2026-11-09 a run
 names its reasoning level: on every lane and credential, a CLI that lists its own levels
 (Claude Code among them) or a model listed with tiers is refused without one
 (`_refuse_a_tiered_model_without_effort`, and `_refuse_a_gateway_tier_without_effort` on
@@ -2704,7 +2706,10 @@ it is part of the job's tree on every lane: shipped in the phase tree on gcpbatc
 output folder on the docker lane. The worker reads it once into `harbor_check_runs.report`, scrubbed with the job's own scrubber (its credentials' exact values, then token shapes).
 `harbor analyze` also writes an `analysis.json` into each nop and oracle trial folder. The analyze and
 check steps' own Harbor jobs run under `harbor-checks/` in the job's work folder, outside the output
-folder, and are not kept.
+folder, and are not kept. Before Harbor starts, the supervisor (`harbor_process._snapshot_task`) copies
+the task tree to `harbor-checks/task`, and check and lint read that copy (2026-11-12): Harbor builds
+on the task's own `environment/`, so a service's `${CONTEXT_DIR}` bind could otherwise rewrite the files
+they judge.
 
 Human review prepares its final documents from a run's retained files and stores each one
 as its own object in the shared CAS, named by digest columns on `human_review_samples`. Run
