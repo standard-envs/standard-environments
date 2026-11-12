@@ -1,4 +1,5 @@
-"""`run-review.sh` on a card that is Off, and with no key to ask for one."""
+"""`packages/plugins/code-review/run-review.sh` on a card that is Off, with no key to ask
+for one, and with a sign-in pick whose install and login copies must not leak."""
 
 import json
 import os
