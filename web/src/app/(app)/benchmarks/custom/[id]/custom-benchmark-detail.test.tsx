@@ -1151,6 +1151,16 @@ it("opens Tasks for a caller Task QA's launch switch keeps out, following a Task
   expect(screen.getByRole("tab", { name: /Tasks/ })).toHaveAttribute("aria-selected", "true");
 });
 
+it("shows neither Tasks nor a refusal on a Task QA link while the switch's answer is pending", async () => {
+  Object.assign(qaAccess, { known: false, shown: false });
+  serve([member(1)]);
+  renderDetail("qa");
+  await screen.findByRole("tab", { name: /Tasks/ });
+  expect(screen.getByRole("tab", { name: /Tasks/ })).toHaveAttribute("aria-selected", "false");
+  expect(screen.queryByRole("table", { name: "Benchmark tasks" })).not.toBeInTheDocument();
+  expect(screen.queryByText("Task QA opens for the owner of this benchmark.")).not.toBeInTheDocument();
+});
+
 it("gives the benchmark's owner the Task QA tab once Task QA is set to Everyone", async () => {
   serve([member(1)]);
   renderDetail();

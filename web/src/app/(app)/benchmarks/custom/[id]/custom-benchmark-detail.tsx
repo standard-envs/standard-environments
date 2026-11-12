@@ -122,9 +122,9 @@ function CustomBenchmarkDetailView({
   const [requestedView, selectView] = useUrlView(initialView, CUSTOM_BENCHMARK_VIEWS);
   const groupId = useUrlParam("group", initialGroupId);
   const issue = useUrlParam("issue", issueId);
-  // Task QA's launch switch decides who gets its tab.
+  // Task QA's launch switch decides who gets its tab; a link to it waits for that answer.
   const qaAccess = useChatAccess(TASK_QA_PLUGIN);
-  const view = requestedView === "qa" && !qaAccess.shown ? "tasks" : requestedView;
+  const view = requestedView === "qa" && qaAccess.known && !qaAccess.shown ? "tasks" : requestedView;
   const comparisonEnabled = view === "analyze" || view === "leaderboard";
   const comparisonNavigation = useLeaderboardGroupSelection(identity.userId, benchmarkId, comparisonEnabled);
   const { sort: leaderboardSort } = useLeaderboardSort();
@@ -496,7 +496,7 @@ function CustomBenchmarkDetailView({
             </p>
           ) : null}
 
-          {view === "qa" && data && !qaMine ? (
+          {view === "qa" && data && qaAccess.known && !qaMine ? (
             <p role="status" className="px-4 py-3 text-[12.5px] text-muted">Task QA opens for the owner of this benchmark.</p>
           ) : null}
           {qaOpened && qaMine ? (

@@ -235,6 +235,36 @@ async def test_a_user_reaches_no_route_of_someone_elses_conversation(
     assert listed.json()["items"] == []
 
 
+async def test_a_user_reaches_no_task_qa_route_of_someone_elses_benchmark(
+    client, session, qa
+) -> None:
+    """Task QA's benchmark routes and a chat on a benchmark answer 404 for a private
+    benchmark the caller does not own, though the switch lets them in."""
+    from test_custom_benchmarks_api import _create
+
+    benchmark = (await _create(client, user=ADMIN))["benchmark_id"]
+    await _launch(client, session, "task-qa", "everyone")
+    await _own_pick(client, OWNER, "task-qa")
+    headers = as_user(OWNER)
+    base = f"/task-qa/benchmarks/{benchmark}"
+    selection = {
+        "group_id": str(uuid4()),
+        "revision": "r1",
+        "candidate_ids": ["candidate"],
+        "evidence_digest": "a" * 64,
+    }
+
+    choices = await client.get(base + "/evidence-choices", headers=headers)
+    issue = await client.get(base + f"/issues/{uuid4()}/start", headers=headers)
+    preview = await client.post(
+        base + "/analyze-context", json=selection, headers=headers
+    )
+    started = await _start(client, OWNER, "task-qa", benchmark_id=benchmark)
+
+    for response in (choices, issue, preview, started):
+        assert response.status_code == 404, (str(response.url), response.text)
+
+
 async def test_unsharing_a_task_stops_the_chat_that_read_it(
     client, session, qa
 ) -> None:
