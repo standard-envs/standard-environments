@@ -879,7 +879,7 @@ async def test_a_judged_task_is_judged_by_the_checker_pick(
         CredentialRole.JUDGE: credential.credential_id,
     }
     assert run["judge_needed"] is True
-    assert run["judge"] == "claude-code · claude-sonnet-5-5"
+    assert run["judge"] == "claude-code claude-sonnet-5-5 medium"
 
 
 async def test_a_task_with_no_ai_judge_gets_none(

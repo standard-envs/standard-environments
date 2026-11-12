@@ -696,7 +696,7 @@ class HarborChecksRunRead(BaseModel):
     report: dict[str, Any] | None
     nop_trial_id: UUID | None
     oracle_trial_id: UUID | None
-    #: The judge the grader ran with ("claude-code · claude-sonnet-5-5"); None for none.
+    #: The judge the grader ran with ("claude-code claude-sonnet-5-5 medium"); None for none.
     judge: str | None = None
     #: The task's grader calls an AI judge, so a run with no judge cannot score it;
     #: None for a run pressed before this was recorded.

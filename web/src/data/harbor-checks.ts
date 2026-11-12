@@ -68,7 +68,7 @@ export type HarborChecksCard = {
     readonly report: Record<string, unknown> | null;
     readonly nopTrialId: string | null;
     readonly oracleTrialId: string | null;
-    /** The judge the grader ran with ("claude-code · claude-sonnet-5-5"), or null for none. */
+    /** The judge the grader ran with ("claude-code claude-sonnet-5-5 medium"), or null for none. */
     readonly judge: string | null;
     /** The task's grader calls an AI judge; null for a run from before this was recorded. */
     readonly judgeNeeded: boolean | null;

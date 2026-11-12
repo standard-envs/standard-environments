@@ -29,6 +29,7 @@ from ge_api.db.tables import (
     UserPluginPick,
     ValidityGateRun,
 )
+from ge_api.services.analyze_judging import judge_label
 from ge_api.services.credentials import (
     CredentialUnusable,
     assert_usable_for_run,
@@ -595,7 +596,7 @@ class HarborChecksCard:
     report: dict[str, Any] | None
     nop_trial_id: UUID | None
     oracle_trial_id: UUID | None
-    #: The judge the run's grader used, as `judge_label` names it; None for none.
+    #: The judge the run's grader used (backend, model, effort); None for none.
     judge: str | None = None
     #: The task's grader calls the launch's judge (its task.toml forwards it); None for
     #: a run pressed before the press recorded that.
@@ -625,14 +626,12 @@ async def _job_judge(
     session: AsyncSession, job: JobSubmission
 ) -> tuple[bool | None, str | None]:
     """Whether the press found the task judged (None for a run from before it recorded
-    that), and the judge its env rows name, as "backend · model"."""
+    that), and the judge its env rows name, labelled as Analyze labels judges."""
     checks = (job.harbor_job_config or {}).get(CHECKS_CONFIG_KEY)
     recorded = checks.get("judge_needed") if isinstance(checks, dict) else None
     needed = recorded if isinstance(recorded, bool) else None
     found = (await judge_selectors_for_jobs(session, [job.job_id])).get(job.job_id)
-    if found is None:
-        return needed, None
-    return needed, f"{found.backend} · {found.model}" if found.model else found.backend
+    return needed, judge_label(found) if found is not None else None
 
 
 async def harbor_checks_card(

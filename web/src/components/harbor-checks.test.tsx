@@ -141,7 +141,7 @@ describe("HarborChecks", () => {
   });
 
   it.each([
-    ["claude-code · claude-sonnet-5-5", true, "AI judge: claude-code · claude-sonnet-5-5"],
+    ["claude-code claude-sonnet-5-5 medium", true, "AI judge: claude-code claude-sonnet-5-5 medium"],
     [null, true, "AI judge: none, so the grader's judged findings did not score"],
     [null, false, "No AI judge in this task"],
   ] as const)("names the judge %s on the card (needed: %s)", async (judge, needed, text) => {
