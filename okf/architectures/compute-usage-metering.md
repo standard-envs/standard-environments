@@ -22,6 +22,7 @@ covers:
   - "packages/ge-core/src/ge_core/metering/shapes.py"
   - "packages/ge-core/src/ge_core/metering/usage.py"
   - "packages/ge-core/src/ge_core/adapters/billing_export.py"
+  - "services/worker/src/ge_worker/cost_jumps.py"
   - "packages/ge-core/src/ge_core/adapters/cloud_run_jobs.py"
   - "packages/ge-core/tests/fixtures/billing_export/query-first-page.json"
   - "packages/ge-core/tests/fixtures/billing_export/query-last-page.json"
@@ -194,6 +195,27 @@ that were recorded, an execution that skipped the meter would raise everyone's s
 without showing up anywhere. To catch that, `cloud_run_days` lists each day's Cloud
 Run jobs pool beside the summed estimates of the executions started that day. It moves
 no money and sets no threshold.
+
+Each pass ends by naming the bill lines that jumped in it (`ge_worker.cost_jumps`, since
+2026-11-12). A line is one service and SKU. Its usage day is a jump when the day's net
+cost is at or above `GE_WORKER_COST_JUMP_FLOOR_USD` (default 1) and at least
+`GE_WORKER_COST_JUMP_MULTIPLE` (default 3) times the line's own average over the seven
+days before, with a missing day counted as zero. Every usage day the pass imported a
+line for is judged, so a pass catching up on several days of export judges each one.
+A pass reports a jump only when it was not already true of the lines exported up to the
+pass's starting watermark, so each jump is reported once and no record of past reports
+is kept. The first import of a bill reports nothing. A pass whose pricing step fails
+still reports, because its import has already moved the watermark and no later pass
+would see those jumps as new. The pass logs one WARNING line,
+`cost lines jumped n=<count>: <day> <service> / <sku> $<cost> (7-day avg $<average>); ...`,
+which the "GE bill line jumped" alert in `alerting.tf` matches and emails. The rule names
+no service or SKU, so a line new to the bill is covered the day it reaches the floor. It
+does not see slow growth, a line that was already high, or a day under the floor.
+Replayed read-only over production's imported bill, pass by pass from 2026-11-04 to 12,
+it reports 12 jumps in 6 of 35 passes, none of them twice: Cloud NAT data processing of the 6th ($19.49 against
+$5.91) in the pass at 00:30 UTC on the 7th, and registry inter-region egress of the 10th
+($7.33 against nothing) in the pass at 12:30 UTC on the 11th. The rest were the Spot
+lines appearing on the 10th and Cloud Run job spikes on the 6th. It moves no money.
 
 ## The month close and the owner's page
 
