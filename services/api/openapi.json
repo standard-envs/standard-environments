@@ -13800,6 +13800,10 @@
             ],
             "title": "Gateway"
           },
+          "launch": {
+            "$ref": "#/components/schemas/PluginLaunch",
+            "default": "everyone"
+          },
           "model": {
             "anyOf": [
               {
@@ -13848,6 +13852,17 @@
             "default": false,
             "title": "Has Pick",
             "type": "boolean"
+          },
+          "refusal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refusal"
           },
           "run": {
             "anyOf": [
@@ -13941,6 +13956,28 @@
           "job_status": {
             "title": "Job Status",
             "type": "string"
+          },
+          "judge": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Judge"
+          },
+          "judge_needed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Judge Needed"
           },
           "lines": {
             "items": {
@@ -54040,7 +54077,7 @@
     },
     "/settings/harbor-checks": {
       "get": {
-        "description": "Any user's own pick; an empty one means their presses are refused.",
+        "description": "Any user: the switch and their own pick; an admin sees the shared pick when\nthe switch is not Everyone.",
         "operationId": "getHarborChecksPick",
         "responses": {
           "200": {
@@ -54054,13 +54091,13 @@
             "description": "Successful Response"
           }
         },
-        "summary": "The CLI, model and key the caller's Harbor checks run on",
+        "summary": "Who may press Harbor checks, and the CLI, model and key it runs on",
         "tags": [
           "harbor-checks"
         ]
       },
       "put": {
-        "description": "Any user, on a credential of their own: a sign-in or any gateway-callable key.",
+        "description": "Any user on Everyone, on a credential of their own: a sign-in or any\ngateway-callable key.",
         "operationId": "putHarborChecksPick",
         "requestBody": {
           "content": {
@@ -54095,6 +54132,48 @@
           }
         },
         "summary": "Save the CLI, model and key the caller's Harbor checks run on",
+        "tags": [
+          "harbor-checks"
+        ]
+      }
+    },
+    "/settings/harbor-checks/admin": {
+      "put": {
+        "description": "Admins only, on a credential of their own, as a plugin's settings are saved.",
+        "operationId": "putHarborChecksSettings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginSettingsWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HarborChecksPickRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set who may press Harbor checks and the pick admins' presses run on",
         "tags": [
           "harbor-checks"
         ]
@@ -58379,7 +58458,7 @@
         ]
       },
       "post": {
-        "description": "Queue nop, oracle, analyze, check and lint; the presser's credentials pay.",
+        "description": "Queue nop, oracle, analyze, check and lint on the pick the switch names.",
         "operationId": "runTaskHarborChecks",
         "parameters": [
           {
