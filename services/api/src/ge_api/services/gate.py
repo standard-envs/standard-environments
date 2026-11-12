@@ -77,9 +77,9 @@ from ge_api.db.tables import (
     GateHistory,
     GateHistoryRung,
     GateHistoryTrial,
+    HarborCheckRun,
     JobCredential,
     JobSubmission,
-    Submission,
     Task,
     TaskDraft,
     Trial,
@@ -115,7 +115,6 @@ from ge_core.harbor.scoring import NoMainScore, main_score
 from ge_core.lanes import REMOTE_PHASE_LANES
 from ge_core.models.credential import CredentialRole
 from ge_core.models.job_env import with_default_judge_effort
-from ge_core.models.review import SEALED_STATES
 from ge_core.models.task import RUNG_TARGETS as _RUNG_TARGETS
 from ge_core.models.task import GateError, GateRung
 from ge_core.models.trial import RewardStatus
@@ -251,7 +250,7 @@ async def enqueue_draft_gate_run_idempotent(
     """Queue a gate against the exact current revision the caller observed."""
     # Import locally because authoring owns the shared draft authorization
     # predicate and also imports gate helpers for materialization.
-    from ge_api.services.authoring import get_draft
+    from ge_api.services.authoring import get_draft, revision_sealed
 
     draft = await get_draft(session, principal, draft_id, for_update=True)
     if draft.current_revision_id != expected_revision_id:
@@ -264,12 +263,7 @@ async def enqueue_draft_gate_run_idempotent(
     revision = await session.get(DraftRevision, expected_revision_id)
     if revision is None or revision.draft_id != draft.draft_id:
         raise GateRunRefused(f"draft {draft_id} has no valid current revision")
-    if await session.scalar(
-        sa.select(Submission.submission_id).where(
-            Submission.draft_revision_id == revision.revision_id,
-            Submission.state.in_(SEALED_STATES),
-        )
-    ):
+    if await revision_sealed(session, revision.revision_id):
         raise GateRunRefused("submitted draft revisions are sealed from gating")
     await session.execute(
         sa.update(DraftRevisionGateResult)
@@ -862,6 +856,15 @@ async def record_gate_result(
         if clears_check:
             values["quality_check_passed"] = False
         if subject.draft_revision_id is not None:
+            # Neither check job, the ladder's or a Harbor run's, names the new verdict.
+            values["quality_check_job_id"] = None
+            values["harbor_checks_job_id"] = None
+    elif run.rung is None and await session.get(HarborCheckRun, job_id) is not None:
+        # A Harbor-checks run re-judges the check: the last verdict must not seal this
+        # run, and `record_harbor_checks` writes the new one in this transaction.
+        values["quality_check_passed"] = False
+        if subject.draft_revision_id is not None:
+            # Nor may a ladder's earlier check job stay named beside the new verdict.
             values["quality_check_job_id"] = None
 
     gate_error, gate_error_detail = _rung_failure(rungs, ran, run_status, run_error)
@@ -1143,31 +1146,40 @@ async def _record_passing_gate_history(
     immutable jobs and trials that produced that read model, so a later re-gate
     cannot silently change what an already-open submission stood on.
 
-    Only the two-job ladder is recorded here. Pre-ladder rows have ``rung``
-    NULL and do not contain an exact predecessor relation; inventing one from
-    timestamps would turn ambiguous legacy data into confident provenance.
+    The two-job ladder and a Harbor-checks run (both rungs in one job, each its own
+    trial) are recorded; other pre-ladder rows have no exact relation to prove.
     """
+    combined = run.rung is None and (
+        await session.get(HarborCheckRun, run.job_id) is not None
+    )
     if (
         not gate.passed
         or gate.checked_at is None
-        or run.rung is not GateRung.ORACLE
-        or run.predecessor_job_id is None
+        or (
+            not combined
+            and (run.rung is not GateRung.ORACLE or run.predecessor_job_id is None)
+        )
     ):
         return None
 
-    nop_run = await session.get(ValidityGateRun, run.predecessor_job_id)
-    if (
-        nop_run is None
-        or nop_run.rung is not GateRung.NOP
-        or nop_run.task_id != run.task_id
-        or nop_run.draft_revision_id != run.draft_revision_id
-        or nop_run.digest != run.digest
-    ):
-        raise GateRunRefused(
-            f"oracle gate run {run.job_id} has no exact nop predecessor"
-        )
-
-    nop_rungs, _ = await _read_rungs(session, nop_run.job_id)
+    if combined:
+        nop_run = run
+        nop_rungs = current_rungs
+    else:
+        assert run.predecessor_job_id is not None
+        found = await session.get(ValidityGateRun, run.predecessor_job_id)
+        if (
+            found is None
+            or found.rung is not GateRung.NOP
+            or found.task_id != run.task_id
+            or found.draft_revision_id != run.draft_revision_id
+            or found.digest != run.digest
+        ):
+            raise GateRunRefused(
+                f"oracle gate run {run.job_id} has no exact nop predecessor"
+            )
+        nop_run = found
+        nop_rungs, _ = await _read_rungs(session, nop_run.job_id)
     selected = (
         (nop_run, GateRung.NOP, nop_rungs[GateRung.NOP.value]),
         (run, GateRung.ORACLE, current_rungs[GateRung.ORACLE.value]),

@@ -1197,7 +1197,7 @@ function checkRung(
   oracleClean: boolean,
   climbing: boolean,
 ): GateCheck {
-  const label = "check · harbor analyze";
+  const label = "check · harbor check";
   const recorded = recordedRungCheck("check", label, gate);
   if (recorded) {
     const report = gate?.quality_report;

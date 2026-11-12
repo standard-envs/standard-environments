@@ -74,6 +74,7 @@ from ge_api.services.gate import (
 from ge_api.services.gate_read import read_task_validity_gate
 from ge_api.services.owner_trust import TrustRefused, trust_task
 from ge_api.services.submission_eligibility import read_credential_provenance
+from ge_api.services.task_access import may_run_task
 from ge_api.services.task_capabilities import read_task_capabilities
 from ge_api.services.task_reads import (
     attach_run_readiness,
@@ -588,16 +589,9 @@ async def create_gate_run(
     thing a client can actually act on by topping up.
     """
     task = await _own_task(session, principal, task_id)
-    if (
-        not principal.is_admin
-        and task.contributor_id != principal.user_id
-        # Imported benchmark tasks have no human author to ask (principal
-        # ruling, 2026-08-26: nop/oracle are options any user gets at first
-        # run). The spend still attaches to the caller pressing the button,
-        # so the 480-metered-runs concern the author-only rule guarded
-        # against remains bounded by the caller's own ceiling.
-        and task.provenance is not TaskProvenance.BENCHMARK_REFERENCE
-    ):
+    # Benchmark references are open to any user (principal ruling, 2026-08-26); the
+    # spend still attaches to the caller pressing the button.
+    if not may_run_task(principal, task):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="only the task's author or an admin may queue a gate run",

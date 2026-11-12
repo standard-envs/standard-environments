@@ -1,0 +1,640 @@
+"""Harbor checks routes: who may press, who may read the card, and what it reads."""
+
+from __future__ import annotations
+
+import importlib.util
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from uuid import UUID, uuid4
+
+import pytest
+import sqlalchemy as sa
+from test_draft_gate_api import _create_draft
+
+from ge_api.db.tables import (
+    HarborCheckRun,
+    JobCredential,
+    JobGatewayRoute,
+    JobSubmission,
+    Submission,
+    Task,
+    UserCredential,
+    UserPluginPick,
+    ValidityGateRun,
+)
+from ge_api.services.bundles import ingest_bundle
+from ge_api.services.identity import DatabasePrincipalRepository
+from ge_api.services.live_changes import readable_subjects
+from ge_api.testing import allow_only_lanes, as_user, write_bundle
+from ge_core.harbor_checks import CHECKS_CONFIG_KEY
+from ge_core.models.credential import CredentialKind, CredentialProvider
+from ge_core.models.review import ReviewState
+from ge_core.models.task import TaskVisibility
+from ge_core.ports.identity import Principal, Role
+from ge_core.ports.runner import RunStatus
+
+MIGRATION = (
+    Path(__file__).parents[1] / "migrations/versions/20261111_harbor_check_runs.py"
+)
+
+
+async def _task(session, bundle_storage, tmp_path, users) -> Task:
+    """An ingested task authored by the contributor."""
+    author = Principal(user_id=users["contributor"], role=Role.CONTRIBUTOR)
+    result = await ingest_bundle(
+        session, bundle_storage, author, write_bundle(tmp_path / "bundle")
+    )
+    return result.task
+
+
+#: A claude-code pick as Settings' picker saves it (`CODEX_PICK` in the plugin tests).
+CLAUDE_PICK = {
+    "agent": "claude-code",
+    "model": "anthropic/claude-sonnet-5-5",
+    "picked_model": "claude-sonnet-5-5",
+}
+
+
+async def _save_pick(session, user_id: str, credential_id: UUID, **pick) -> None:
+    """Save *user_id*'s Harbor checks pick on *credential_id*, claude-code
+    by default."""
+    session.add(
+        UserPluginPick(
+            user_id=user_id,
+            plugin="harbor-checks",
+            role="checker",
+            credential_id=credential_id,
+            **{"agent_options": {}, **CLAUDE_PICK, **pick},
+        )
+    )
+    await session.flush()
+
+
+async def _claude(session, user_id: str, *, pick: bool = True) -> UserCredential:
+    """A verified Claude subscription credential for *user_id*, saved as their checker
+    pick unless *pick* is false."""
+    credential = UserCredential(
+        user_id=user_id,
+        provider=CredentialProvider.ANTHROPIC,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        label="harbor-checks",
+        secret_ref=f"test:checks-{uuid4()}",
+        fingerprint=uuid4().hex,
+        hint="test credential",
+    )
+    session.add(credential)
+    await session.flush()
+    if pick:
+        await _save_pick(session, user_id, credential.credential_id)
+    return credential
+
+
+async def _finish(session, job_id: UUID, *, passed: bool) -> None:
+    """Record a run as the worker does when its job ends."""
+    job = await session.get(JobSubmission, job_id)
+    job.status = RunStatus.SUCCEEDED if passed else RunStatus.FAILED
+    run = await session.get(HarborCheckRun, job_id)
+    run.passed = passed
+    run.recorded_at = datetime.now(UTC)
+    # A later press is a later transaction; this test's presses share one `now()`.
+    run.created_at -= timedelta(minutes=1)
+    await session.flush()
+
+
+async def test_the_author_presses_once_and_the_run_lands_on_the_allowed_lane(
+    client, session, users, bundle_storage, tmp_path, api_app
+) -> None:
+    """The author presses once and the run lands on the allowed lane."""
+    allow_only_lanes(api_app, "gcpbatch")
+    task = await _task(session, bundle_storage, tmp_path, users)
+    await _claude(session, users["contributor"])
+    path = f"/tasks/{task.task_id}/harbor-checks"
+
+    first = await client.post(path, headers=as_user(users["contributor"]))
+    second = await client.post(path, headers=as_user(users["contributor"]))
+
+    assert first.status_code == 202, first.text
+    assert second.status_code == 202, second.text
+    body = first.json()
+    assert body["state"] == "running" and body["can_run"] is False
+    assert second.json()["run"]["job_id"] == body["run"]["job_id"]
+    assert [
+        (line["number"], line["label"], line["passed"]) for line in body["run"]["lines"]
+    ] == [
+        (1, "No-op", None),
+        (2, "Oracle", None),
+        (3, "Analyze", None),
+        (4, "Check", None),
+        (5, "Lint", None),
+    ]
+    job = await session.get(JobSubmission, UUID(body["run"]["job_id"]))
+    assert job.environment == "gcpbatch"
+    assert CHECKS_CONFIG_KEY in job.harbor_job_config
+    assert (await session.get(ValidityGateRun, job.job_id)).rung is None
+
+
+async def test_a_reader_sees_the_card_but_only_the_author_may_press(
+    client, session, users, bundle_storage, tmp_path
+) -> None:
+    # New tasks are public today (`default_visibility_for_new_tasks`).
+    """A reader sees the card but only the author may press."""
+    task = await _task(session, bundle_storage, tmp_path, users)
+    path = f"/tasks/{task.task_id}/harbor-checks"
+
+    reader = await client.get(path, headers=as_user(users["reviewer"]))
+    author = await client.get(path, headers=as_user(users["contributor"]))
+    pressed = await client.post(path, headers=as_user(users["reviewer"]))
+
+    assert reader.status_code == 200, reader.text
+    assert reader.json()["state"] == "none" and reader.json()["can_run"] is False
+    assert author.json()["can_run"] is True
+    assert pressed.status_code == 403
+
+
+async def test_a_private_task_is_not_found_for_anyone_else(
+    client, session, users, bundle_storage, tmp_path
+) -> None:
+    """A private task is not found for anyone else."""
+    task = await _task(session, bundle_storage, tmp_path, users)
+    task.visibility = TaskVisibility.PRIVATE
+    await session.flush()
+    path = f"/tasks/{task.task_id}/harbor-checks"
+
+    read = await client.get(path, headers=as_user(users["reviewer"]))
+    pressed = await client.post(path, headers=as_user(users["reviewer"]))
+
+    assert (read.status_code, pressed.status_code) == (404, 404)
+
+
+async def test_a_presser_with_no_saved_pick_queues_nothing(
+    client, session, users, bundle_storage, tmp_path
+) -> None:
+    """No platform default runs Harbor checks: a presser holding a usable Claude key but
+    no saved pick is sent to Settings. Before, the press ran on a configured model."""
+    task = await _task(session, bundle_storage, tmp_path, users)
+    await _claude(session, users["contributor"], pick=False)
+    path = f"/tasks/{task.task_id}/harbor-checks"
+
+    card = await client.get(path, headers=as_user(users["contributor"]))
+    response = await client.post(path, headers=as_user(users["contributor"]))
+
+    assert card.json()["can_run"] is True and card.json()["has_pick"] is False
+
+    assert response.status_code == 409, response.text
+    assert "in Settings, Plugins" in response.json()["detail"]
+    count = await session.scalar(sa.select(sa.func.count()).select_from(HarborCheckRun))
+    assert count == 0
+
+
+async def test_the_saved_pick_names_the_checkers_cli_model_and_key(
+    client, session, users, bundle_storage, tmp_path
+) -> None:
+    """The job runs the presser's own pick: its CLI, its model, and its key bound as the
+    agent credential. Before, the model came from platform config."""
+    task = await _task(session, bundle_storage, tmp_path, users)
+    credential = await _claude(session, users["contributor"])
+    path = f"/tasks/{task.task_id}/harbor-checks"
+
+    card = await client.get(path, headers=as_user(users["contributor"]))
+    response = await client.post(path, headers=as_user(users["contributor"]))
+
+    assert card.json()["has_pick"] is True
+    assert response.status_code == 202, response.text
+    job = await session.get(JobSubmission, UUID(response.json()["run"]["job_id"]))
+    checks = job.harbor_job_config[CHECKS_CONFIG_KEY]
+    assert (checks["agent"], checks["model"]) == ("claude-code", "claude-sonnet-5-5")
+    bound = await session.scalars(
+        sa.select(JobCredential.credential_id).where(JobCredential.job_id == job.job_id)
+    )
+    assert list(bound) == [credential.credential_id]
+    assert await session.get(JobGatewayRoute, job.job_id) is None
+    assert response.json()["run"]["model"] == "claude-sonnet-5-5"
+
+
+async def test_an_other_providers_key_runs_the_checker_through_the_gateway(
+    client, api_app, session, users, bundle_storage, tmp_path
+) -> None:
+    """Another provider's key freezes the job's own BYO route, so the checker holds a
+    virtual key and is the gateway entry. Before, only a Claude sign-in could run it."""
+    from test_jobs_api import _with_deepseek_byok
+
+    from ge_core.adapters.local_runner import LocalHarborRunner
+    from ge_core.ports.gateway_route import GatewayRuntime
+    from ge_core.ports.runner import JobSpec
+
+    task = await _task(session, bundle_storage, tmp_path, users)
+    key = await _with_deepseek_byok(api_app, session, tmp_path)
+    await _save_pick(
+        session,
+        key.user_id,
+        key.credential_id,
+        agent="goose",
+        model="deepseek/deepseek-flash",
+        picked_model="deepseek/deepseek-flash",
+    )
+    allow_only_lanes(api_app, "docker")
+
+    response = await client.post(
+        f"/tasks/{task.task_id}/harbor-checks", headers=as_user(key.user_id)
+    )
+
+    assert response.status_code == 202, response.text
+    job = await session.get(JobSubmission, UUID(response.json()["run"]["job_id"]))
+    route = await session.get(JobGatewayRoute, job.job_id)
+    assert route.funding_route == "byo_api_key"
+    assert route.credential_id == key.credential_id
+    bound = await session.scalars(
+        sa.select(JobCredential).where(JobCredential.job_id == job.job_id)
+    )
+    assert list(bound) == []
+    checks = job.harbor_job_config[CHECKS_CONFIG_KEY]
+    assert checks["agent"] == "goose"
+    spec = JobSpec(
+        job_id=job.job_id,
+        harbor_job_config=job.harbor_job_config,
+        gateway_runtime=GatewayRuntime(
+            key="sk-virtual", base_url="https://gw.test", protocol=route.protocol
+        ),
+    )
+    channel, gateway_model = LocalHarborRunner._gateway_delivery(spec)
+    assert channel is not None and gateway_model == route.model
+    assert checks["model"] == channel.harbor_model(route.model)
+
+
+async def test_a_gateway_pick_takes_launch_options_only_where_its_route_does(
+    client, api_app, session, users, bundle_storage, tmp_path
+) -> None:
+    """Options on a gateway pick are admitted against the key's provider, as a run's
+    are, so a DeepSeek route refuses them; before, the channel prefix was asked."""
+    from test_jobs_api import _with_deepseek_byok
+
+    task = await _task(session, bundle_storage, tmp_path, users)
+    key = await _with_deepseek_byok(api_app, session, tmp_path)
+    await _save_pick(
+        session,
+        key.user_id,
+        key.credential_id,
+        agent="goose",
+        model="deepseek/deepseek-flash",
+        picked_model="deepseek/deepseek-flash",
+        agent_options={"max_turns": 5},
+    )
+    allow_only_lanes(api_app, "docker")
+
+    response = await client.post(
+        f"/tasks/{task.task_id}/harbor-checks", headers=as_user(key.user_id)
+    )
+
+    assert response.status_code == 409, response.text
+    assert "does not accept launch options" in response.json()["detail"]
+    count = await session.scalar(sa.select(sa.func.count()).select_from(HarborCheckRun))
+    assert count == 0
+
+
+async def test_the_checker_pick_saves_only_the_callers_own_key_on_a_cli_harbor_drives(
+    client, session, users
+) -> None:
+    """Settings saves a pick on the caller's own key and a CLI Harbor's checker can
+    drive, and reads it back with that CLI list."""
+    mine = await _claude(session, users["contributor"], pick=False)
+    theirs = await _claude(session, users["reviewer"], pick=False)
+    path = "/settings/harbor-checks"
+    headers = as_user(users["contributor"])
+
+    empty = await client.get(path, headers=headers)
+    saved = await client.put(
+        path,
+        headers=headers,
+        json={**CLAUDE_PICK, "credential_id": str(mine.credential_id)},
+    )
+    foreign = await client.put(
+        path,
+        headers=headers,
+        json={**CLAUDE_PICK, "credential_id": str(theirs.credential_id)},
+    )
+    unknown_cli = await client.put(
+        path,
+        headers=headers,
+        json={
+            **CLAUDE_PICK,
+            "agent": "no-such-cli",
+            "credential_id": str(mine.credential_id),
+        },
+    )
+    read = await client.get(path, headers=headers)
+
+    assert empty.status_code == 200 and empty.json()["agent"] is None
+    assert "claude-code" in empty.json()["clis"]
+    assert saved.status_code == 200, saved.text
+    assert foreign.status_code in (403, 404)
+    assert unknown_cli.status_code == 409
+    body = read.json()
+    assert (body["agent"], body["picked_model"], body["credential_id"]) == (
+        "claude-code",
+        "claude-sonnet-5-5",
+        str(mine.credential_id),
+    )
+    assert body["gateway"] is None
+
+
+async def test_a_version_whose_every_line_passed_greys_out_and_refuses_a_rerun(
+    client, session, users, bundle_storage, tmp_path
+) -> None:
+    """A version whose every line passed greys out and refuses a rerun."""
+    task = await _task(session, bundle_storage, tmp_path, users)
+    await _claude(session, users["contributor"])
+    path = f"/tasks/{task.task_id}/harbor-checks"
+    queued = await client.post(path, headers=as_user(users["contributor"]))
+    await _finish(session, UUID(queued.json()["run"]["job_id"]), passed=True)
+
+    card = await client.get(path, headers=as_user(users["contributor"]))
+    again = await client.post(path, headers=as_user(users["contributor"]))
+
+    assert card.json()["state"] == "passed" and card.json()["can_run"] is False
+    assert again.status_code == 409
+    assert "every line already passed" in again.json()["detail"]
+
+
+async def test_a_version_with_a_failed_line_may_run_again(
+    client, session, users, bundle_storage, tmp_path
+) -> None:
+    """A version with a failed line may run again."""
+    task = await _task(session, bundle_storage, tmp_path, users)
+    await _claude(session, users["contributor"])
+    path = f"/tasks/{task.task_id}/harbor-checks"
+    queued = await client.post(path, headers=as_user(users["contributor"]))
+    await _finish(session, UUID(queued.json()["run"]["job_id"]), passed=False)
+
+    card = await client.get(path, headers=as_user(users["contributor"]))
+    again = await client.post(path, headers=as_user(users["contributor"]))
+
+    assert card.json()["state"] == "failed_lines" and card.json()["can_run"] is True
+    assert again.status_code == 202, again.text
+    assert again.json()["run"]["job_id"] != queued.json()["run"]["job_id"]
+
+
+async def test_a_draft_runs_against_the_revision_its_presser_saw(
+    client, session, users
+) -> None:
+    """A draft runs against the revision its presser saw."""
+    draft = await _create_draft(client, users, name="harbor-checks-draft")
+    await _claude(session, users["contributor"])
+    path = f"/drafts/{draft['draft_id']}/harbor-checks"
+    revision = draft["current"]["revision_id"]
+
+    stale = await client.post(
+        path,
+        headers=as_user(users["contributor"]),
+        json={"expected_revision_id": str(uuid4())},
+    )
+    queued = await client.post(
+        path,
+        headers=as_user(users["contributor"]),
+        json={"expected_revision_id": revision},
+    )
+    card = await client.get(path, headers=as_user(users["contributor"]))
+    hidden = await client.get(path, headers=as_user(users["reviewer"]))
+
+    assert stale.status_code == 409
+    assert queued.status_code == 202, queued.text
+    assert queued.json()["run"]["digest"] == draft["current"]["harbor_digest"]
+    run = await session.get(ValidityGateRun, UUID(queued.json()["run"]["job_id"]))
+    assert str(run.draft_revision_id) == revision and run.task_id is None
+    assert card.json()["state"] == "running"
+    assert hidden.status_code == 404
+
+
+def _migration():
+    """The Harbor checks migration module, loaded from its file."""
+    spec = importlib.util.spec_from_file_location(MIGRATION.stem, MIGRATION)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _subjects_query() -> str:
+    """The migration's subject query for one written `harbor_check_runs` row."""
+    return _migration()._SUBJECTS
+
+
+async def test_the_downgrade_refuses_once_a_run_exists_before_changing_anything(
+    client, session, users, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """A recorded run sealed both rungs under one job id, which the old unique
+    constraint cannot hold; dropping the table would also delete every card."""
+    task = await _task(session, bundle_storage, tmp_path, users)
+    await _claude(session, users["contributor"])
+    await client.post(
+        f"/tasks/{task.task_id}/harbor-checks", headers=as_user(users["contributor"])
+    )
+    migration = _migration()
+    connection = await session.connection()
+
+    def downgrade(sync_connection) -> None:
+        """Run the real downgrade on this transaction, failing on any schema change."""
+        monkeypatch.setattr(migration.op, "get_bind", lambda: sync_connection)
+        for name in ("f", "drop_constraint", "drop_column", "drop_table", "execute"):
+            monkeypatch.setattr(
+                migration.op, name, lambda *_a, _n=name, **_k: pytest.fail(_n)
+            )
+        migration.downgrade()
+
+    with pytest.raises(RuntimeError, match="Harbor checks run"):
+        await connection.run_sync(downgrade)
+
+
+async def test_a_card_change_is_heard_by_whoever_may_read_the_task(
+    client, session, users, bundle_storage, tmp_path
+) -> None:
+    """A card change is heard by whoever may read the task."""
+    task = await _task(session, bundle_storage, tmp_path, users)
+    task.visibility = TaskVisibility.PRIVATE
+    await _claude(session, users["contributor"])
+    queued = await client.post(
+        f"/tasks/{task.task_id}/harbor-checks", headers=as_user(users["contributor"])
+    )
+    job_id = queued.json()["run"]["job_id"]
+
+    sent = set(
+        await session.scalars(
+            sa.text(
+                "SELECT t.subject FROM (SELECT * FROM harbor_check_runs "
+                f"WHERE job_id = CAST(:job AS uuid)) AS r CROSS JOIN LATERAL "
+                f"({_subjects_query()}) AS t(subject)"
+            ),
+            {"job": job_id},
+        )
+    )
+    triggers = set(
+        await session.scalars(
+            sa.text(
+                "SELECT tgname FROM pg_trigger WHERE tgrelid = "
+                "CAST('harbor_check_runs' AS regclass) AND tgname LIKE 'live_change_%'"
+            )
+        )
+    )
+
+    subject = f"harbor_checks:{task.task_id}"
+    assert sent == {subject}
+    assert triggers == {"live_change_write", "live_change_update"}
+    for who, expected in (
+        (users["contributor"], {subject}),
+        (users["reviewer"], set()),
+        (users["admin"], {subject}),
+    ):
+        viewer = await DatabasePrincipalRepository.read_principal(session, who)
+        assert viewer is not None
+        assert await readable_subjects(session, viewer, [subject]) == expected
+
+
+async def test_a_drafts_card_subject_follows_the_draft_read_rule(
+    client, session, users
+) -> None:
+    """A drafts card subject follows the draft read rule."""
+    draft = await _create_draft(client, users, name="harbor-checks-live")
+    subject = f"harbor_checks:{draft['draft_id']}"
+
+    for who, expected in (
+        (users["contributor"], {subject}),
+        (users["reviewer"], set()),
+    ):
+        viewer = await DatabasePrincipalRepository.read_principal(session, who)
+        assert viewer is not None
+        assert await readable_subjects(session, viewer, [subject]) == expected
+
+
+async def test_ids_that_name_no_draft_cost_no_per_draft_read(
+    client, session, users, monkeypatch
+) -> None:
+    """A stream may name many unknown ids; they drop in one query, and the viewer's own
+    draft needs no per-draft read either. Before, each one ran its own `get_draft`."""
+    from ge_api.services import authoring
+
+    draft = await _create_draft(client, users, name="harbor-checks-live-many")
+    calls = _count_draft_reads(monkeypatch, authoring)
+    viewer = await DatabasePrincipalRepository.read_principal(
+        session, users["contributor"]
+    )
+    assert viewer is not None
+    subjects = [f"harbor_checks:{uuid4()}" for _ in range(40)]
+    subjects.append(f"harbor_checks:{draft['draft_id']}")
+
+    readable = await readable_subjects(session, viewer, subjects)
+
+    assert readable == {f"harbor_checks:{draft['draft_id']}"}
+    assert calls == []
+
+
+async def test_a_contributors_own_drafts_resolve_in_one_query(
+    client, session, users, monkeypatch
+) -> None:
+    """A contributor's own drafts on one stream resolve in one query; only another
+    author's draft takes the per-draft rule. Before, each owned draft ran a read."""
+    from ge_api.services import authoring
+
+    own = [
+        await _create_draft(client, users, name=f"harbor-checks-own-{n}")
+        for n in range(3)
+    ]
+    made = await client.post(
+        "/drafts",
+        headers=as_user(users["reviewer"]),
+        json={"org": "harbor-checks-others", "name": "not-mine"},
+    )
+    assert made.status_code == 200, made.text
+    other = made.json()
+    calls = _count_draft_reads(monkeypatch, authoring)
+    viewer = await DatabasePrincipalRepository.read_principal(
+        session, users["contributor"]
+    )
+    assert viewer is not None
+    subjects = [f"harbor_checks:{d['draft_id']}" for d in [*own, other]]
+
+    readable = await readable_subjects(session, viewer, subjects)
+
+    assert readable == {f"harbor_checks:{d['draft_id']}" for d in own}
+    assert calls == [UUID(other["draft_id"])]
+
+
+def _count_draft_reads(monkeypatch, authoring) -> list[UUID]:
+    """Record each per-draft read rule call the live-subject check makes."""
+    real = authoring._draft_row
+    calls: list[UUID] = []
+
+    async def counting(session, principal, draft_id, **kwargs):
+        """Count the read, then do it."""
+        calls.append(draft_id)
+        return await real(session, principal, draft_id, **kwargs)
+
+    monkeypatch.setattr(authoring, "_draft_row", counting)
+    return calls
+
+
+async def test_a_persons_own_settings_stay_out_of_shared_caches(client, users) -> None:
+    """Settings reads answer with the caller's own data, so they are private; before,
+    only `/settings/endpoints` was, so a shared cache could serve it to others."""
+    headers = as_user(users["contributor"])
+    for path in ("/settings/harbor-checks", "/settings/plugins/mine"):
+        response = await client.get(path, headers=headers)
+        assert response.status_code == 200, (path, response.text)
+        assert response.headers["cache-control"] == "private, no-store", path
+
+
+async def test_a_submitted_revision_offers_no_press(client, session, users) -> None:
+    """A sealed revision reads `can_run: false`, as its press is refused. Before, the
+    card offered a live button whose every press answered 409."""
+    draft = await _create_draft(client, users, name="harbor-checks-submitted")
+    await _claude(session, users["contributor"])
+    path = f"/drafts/{draft['draft_id']}/harbor-checks"
+    revision = draft["current"]["revision_id"]
+    session.add(
+        Submission(
+            draft_revision_id=UUID(revision),
+            contributor_id=users["contributor"],
+            state=ReviewState.SUBMITTED,
+        )
+    )
+    await session.commit()
+    headers = as_user(users["contributor"])
+
+    card = await client.get(path, headers=headers)
+    pressed = await client.post(
+        path, headers=headers, json={"expected_revision_id": revision}
+    )
+
+    assert card.json()["can_run"] is False
+    assert pressed.status_code == 409, pressed.text
+
+
+async def test_a_drafts_card_is_read_for_the_revision_asked_about(
+    client, session, users
+) -> None:
+    """A page keyed to revision R1 reads R1's card; before, the GET ignored the revision
+    and answered with the current one's, so a moved draft's card landed under R1."""
+    draft = await _create_draft(client, users, name="harbor-checks-revisions")
+    await _claude(session, users["contributor"])
+    path = f"/drafts/{draft['draft_id']}/harbor-checks"
+    first = draft["current"]["revision_id"]
+    headers = as_user(users["contributor"])
+    queued = await client.post(
+        path, headers=headers, json={"expected_revision_id": first}
+    )
+    assert queued.status_code == 202, queued.text
+    edited = await client.put(
+        f"/drafts/{draft['draft_id']}/files/instruction.md",
+        headers=headers,
+        json={"expected_revision_id": first, "content": "a newer revision\n"},
+    )
+    assert edited.status_code == 200, edited.text
+    second = edited.json()["current"]["revision_id"]
+
+    old = await client.get(path, params={"revision_id": first}, headers=headers)
+    new = await client.get(path, params={"revision_id": second}, headers=headers)
+    foreign = await client.get(
+        path, params={"revision_id": str(uuid4())}, headers=headers
+    )
+
+    assert (old.json()["state"], old.json()["can_run"]) == ("running", False)
+    assert (new.json()["state"], new.json()["can_run"]) == ("none", True)
+    assert foreign.status_code == 404

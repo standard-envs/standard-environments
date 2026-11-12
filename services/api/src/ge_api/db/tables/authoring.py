@@ -185,7 +185,8 @@ class DraftRevisionGateResult(Base):
             ondelete="RESTRICT",
         ),
         sa.CheckConstraint(
-            "NOT quality_check_passed OR quality_check_job_id IS NOT NULL",
+            "NOT quality_check_passed OR quality_check_job_id IS NOT NULL "
+            "OR harbor_checks_job_id IS NOT NULL",
             name="quality_pass_requires_job",
         ),
         sa.CheckConstraint("nop_exceptions >= 0", name="nop_exceptions_non_negative"),
@@ -213,6 +214,11 @@ class DraftRevisionGateResult(Base):
     )
     quality_check_notes: Mapped[str | None] = mapped_column(sa.Text)
     quality_check_job_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
+    #: The Harbor-checks run whose check line wrote `quality_check_passed`.
+    harbor_checks_job_id: Mapped[UUID | None] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("harbor_check_runs.job_id", ondelete="RESTRICT"),
+    )
     nop_exceptions: Mapped[int | None] = mapped_column(sa.Integer)
     oracle_exceptions: Mapped[int | None] = mapped_column(sa.Integer)
     gate_error: Mapped[GateError | None] = mapped_column(

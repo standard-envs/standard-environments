@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
@@ -44,11 +44,23 @@ afterEach(() => {
 });
 beforeEach(() => {
   vi.spyOn(pluginsApi, "fetchPluginRuns").mockResolvedValue([]);
+  vi.spyOn(pluginsApi, "fetchHarborChecksPick").mockResolvedValue(NO_CHECKER);
   identityStore.setIdentity(identityStore.PRESETS.admin);
   nav.go("/settings?section=plugins&plugin=run-analysis");
 });
 
 const CREDENTIAL_ID = "3f2a1b0c-9d8e-4f7a-8b6c-5d4e3f2a1b0c";
+
+/** A Harbor checks pick never saved, as `GET /settings/harbor-checks` answers it. */
+const NO_CHECKER: pluginsApi.HarborChecksPick = {
+  agent: null,
+  model: null,
+  credentialId: null,
+  agentOptions: {},
+  pickedModel: null,
+  clis: ["antigravity-cli"],
+  gateway: null,
+};
 const AGY_SECOND_CREDENTIAL_ID = "9b2f9c1e-3f0a-4a8e-9a55-2f4f5d0e6c11";
 
 /** The shipped run-analysis plugin with nothing saved yet. */
@@ -614,6 +626,128 @@ it("shows the tiles when the URL names a plugin the viewer cannot see", async ()
 
   expect(await screen.findByRole("button", { name: /Run analysis/ })).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Save" })).not.toBeInTheDocument();
+});
+
+it("shows the new person's Harbor checks pick after the signed-in person changes", async () => {
+  identityStore.setIdentity(identityStore.PRESETS.contributor);
+  vi.spyOn(pluginsApi, "fetchOwnPluginPicks").mockResolvedValue([]);
+  const pick = (credentialId: string) => ({
+    ...NO_CHECKER,
+    agent: "antigravity-cli",
+    model: AGY_MODEL.harborModelName,
+    credentialId,
+    agentOptions: { reasoning_effort: "medium" },
+    pickedModel: AGY_MODEL.providerModelId,
+  });
+  vi.spyOn(pluginsApi, "fetchHarborChecksPick").mockImplementation(async () =>
+    pick(identityStore.getSnapshot().role === "admin" ? AGY_SECOND_CREDENTIAL_ID : CREDENTIAL_ID),
+  );
+  vi.spyOn(api, "fetchCredentials").mockResolvedValue([AGY_CREDENTIAL, AGY_SECOND_CREDENTIAL]);
+  stubAgentRoster({ items: [AGY_ROSTER] });
+  nav.go("/settings?section=plugins&plugin=harbor-checks");
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <Plugins />
+    </QueryClientProvider>,
+  );
+  const form = await screen.findByRole("form", { name: "Harbor checks settings" });
+  expect(await within(form).findByRole("combobox", { name: "antigravity-cli route" })).toHaveValue(CREDENTIAL_ID);
+
+  act(() => identityStore.setIdentity(identityStore.PRESETS.admin));
+
+  const route = () => within(screen.getByRole("form", { name: "Harbor checks settings" })).getByRole("combobox", { name: "antigravity-cli route" });
+  await waitFor(() => expect(route()).toHaveValue(AGY_SECOND_CREDENTIAL_ID));
+  // Back to a person whose pick is cached: the data swaps in place, with no load between.
+  act(() => identityStore.setIdentity(identityStore.PRESETS.contributor));
+  await waitFor(() => expect(route()).toHaveValue(CREDENTIAL_ID));
+});
+
+it("saves a person's own Harbor checks pick from the Plugins page", async () => {
+  const user = userEvent.setup();
+  identityStore.setIdentity(identityStore.PRESETS.contributor);
+  vi.spyOn(pluginsApi, "fetchOwnPluginPicks").mockResolvedValue([]);
+  vi.spyOn(pluginsApi, "fetchHarborChecksPick").mockResolvedValue({
+    ...NO_CHECKER,
+    agent: "antigravity-cli",
+    model: AGY_MODEL.harborModelName,
+    credentialId: CREDENTIAL_ID,
+    agentOptions: { reasoning_effort: "medium" },
+    pickedModel: AGY_MODEL.providerModelId,
+  });
+  const save = vi.spyOn(pluginsApi, "saveHarborChecksPick").mockImplementation(async (pick) => ({ ...NO_CHECKER, ...pick }));
+  vi.spyOn(api, "fetchCredentials").mockResolvedValue([AGY_CREDENTIAL, AGY_SECOND_CREDENTIAL]);
+  stubAgentRoster({ items: [AGY_ROSTER] });
+  nav.go("/settings?section=plugins");
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <Plugins />
+    </QueryClientProvider>,
+  );
+
+  const tile = await screen.findByRole("link", { name: /Harbor checks/ });
+  expect(await within(tile).findByText("Set up")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Save" })).not.toBeInTheDocument();
+  // The tile is a link (new tab, copy link); following it is the router's job.
+  expect(tile).toHaveAttribute("href", "/settings?section=plugins&plugin=harbor-checks");
+  act(() => nav.go(tile.getAttribute("href") ?? ""));
+  expect(nav.search().get("plugin")).toBe("harbor-checks");
+  const form = await screen.findByRole("form", { name: "Harbor checks settings" });
+  const route = await within(form).findByRole("combobox", { name: "antigravity-cli route" });
+  expect(route).toHaveValue(CREDENTIAL_ID);
+  await user.selectOptions(route, AGY_SECOND_CREDENTIAL_ID);
+  await user.click(within(form).getByRole("button", { name: "Save" }));
+
+  expect(save).toHaveBeenCalledWith({
+    agent: "antigravity-cli",
+    model: AGY_MODEL.harborModelName,
+    credentialId: AGY_SECOND_CREDENTIAL_ID,
+    agentOptions: { reasoning_effort: "medium" },
+    pickedModel: AGY_MODEL.providerModelId,
+  });
+  expect(await within(form).findByText("Saved.")).toBeInTheDocument();
+  const back = screen.getByRole("link", { name: "← All plugins" });
+  expect(back).toHaveAttribute("href", "/settings?section=plugins");
+});
+
+it("reads a Harbor checks pick with no model as needing setup", async () => {
+  identityStore.setIdentity(identityStore.PRESETS.contributor);
+  vi.spyOn(pluginsApi, "fetchOwnPluginPicks").mockResolvedValue([]);
+  vi.spyOn(pluginsApi, "fetchHarborChecksPick").mockResolvedValue({
+    ...NO_CHECKER,
+    agent: "antigravity-cli",
+    credentialId: CREDENTIAL_ID,
+  });
+  nav.go("/settings?section=plugins");
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <Plugins />
+    </QueryClientProvider>,
+  );
+
+  const tile = await screen.findByRole("link", { name: /Harbor checks/ });
+  expect(await within(tile).findByText("Needs setup")).toBeInTheDocument();
+});
+
+it("reads the Harbor checks pick again when the signed-in person changes", async () => {
+  identityStore.setIdentity(identityStore.PRESETS.contributor);
+  vi.spyOn(pluginsApi, "fetchOwnPluginPicks").mockResolvedValue([]);
+  vi.spyOn(pluginsApi, "fetchPluginSettings").mockResolvedValue([]);
+  const picked = { ...NO_CHECKER, agent: "antigravity-cli", model: AGY_MODEL.harborModelName, credentialId: CREDENTIAL_ID };
+  vi.spyOn(pluginsApi, "fetchHarborChecksPick").mockImplementation(async () =>
+    identityStore.getSnapshot().role === "admin" ? picked : NO_CHECKER,
+  );
+  nav.go("/settings?section=plugins");
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <Plugins />
+    </QueryClientProvider>,
+  );
+
+  const tile = await screen.findByRole("link", { name: /Harbor checks/ });
+  expect(await within(tile).findByText("Needs setup")).toBeInTheDocument();
+  act(() => identityStore.setIdentity(identityStore.PRESETS.admin));
+
+  expect(await within(screen.getByRole("link", { name: /Harbor checks/ })).findByText("Set up")).toBeInTheDocument();
 });
 
 it("shows a non-admin's tile without who may launch it", async () => {

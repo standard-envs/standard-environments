@@ -44,6 +44,7 @@ LIVE_KINDS: dict[
     "trial": "sync",
     "run_group": "sync",
     "analysis": "rest",
+    "harbor_checks": "rest",
     "user": "self",
     "user_runs": "self",
     "endpoints": "self",
@@ -74,11 +75,31 @@ async def _rest_readable_analyses(
     return set((await analysis_facts(session, rows, principal)).readable)
 
 
+async def _rest_readable_harbor_checks(
+    session: AsyncSession, principal: Principal, ids: set[UUID]
+) -> set[UUID]:
+    """The task versions and drafts whose Harbor checks card the viewer may read."""
+    from ge_api.db.tables import Task
+    from ge_api.services import authoring
+    from ge_api.services.task_access import visible_to
+
+    tasks = set(
+        await session.scalars(
+            sa.select(Task.task_id).where(Task.task_id.in_(ids), visible_to(principal))
+        )
+    )
+    # Unknown ids and the viewer's own drafts resolve in one query (`readable_drafts`).
+    return tasks | await authoring.readable_drafts(session, principal, ids - tasks)
+
+
 #: Kinds a page waits on in states Zero does not serve (a queued analysis), so their
 #: subjects follow the REST read. The next such kind is one row here.
 REST_READS: dict[
     str, Callable[[AsyncSession, Principal, set[UUID]], Awaitable[set[UUID]]]
-] = {"analysis": _rest_readable_analyses}
+] = {
+    "analysis": _rest_readable_analyses,
+    "harbor_checks": _rest_readable_harbor_checks,
+}
 
 
 #: Kinds decided by another kind's read rule: `job_stage:` is readable when its job is.

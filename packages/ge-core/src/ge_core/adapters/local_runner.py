@@ -89,6 +89,7 @@ from ge_core.harbor.task_env import (
     job_required_host_vars,
     verifier_fills,
 )
+from ge_core.harbor_checks import CHECKS_CONFIG_KEY
 from ge_core.harbor_runtime import (
     LAUNCH_INTENT_TIMEOUT_SECONDS,
     abandon_launch_intent,
@@ -1141,6 +1142,10 @@ class LocalHarborRunner:
         """Resolve the one channel every gateway agent entry shares: the frozen
         ``gateway_channel`` (233b) wins; a legacy manifest re-derives and logs."""
         entries = spec.harbor_job_config.get("agents") or []
+        checks = spec.harbor_job_config.get(CHECKS_CONFIG_KEY)
+        if isinstance(checks, dict):
+            # A Harbor checks job's nop and oracle call no model; its checker does.
+            entries = [{"name": checks.get("agent"), "model_name": checks.get("model")}]
         if not isinstance(entries, list):
             raise UnsafeModelRoute("gateway job agents is not a list")
         frozen = spec.harbor_job_config.get("gateway_channel")

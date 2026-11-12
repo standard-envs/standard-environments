@@ -2699,6 +2699,13 @@ copies left unfinished and redoes ones a regrade or a version moved past;
 `ge-ingest trial-records-backfill --saved-group <group_id>` copies history. Purge and owned-run
 deletion remove the rows; the files stay the source.
 
+A Harbor checks run (2026-11-11) writes `harbor-checks.json` beside the job-level `result.json`, so
+it is part of the job's tree on every lane: shipped in the phase tree on gcpbatch, kept in the job's
+output folder on the docker lane. The worker reads it once into `harbor_check_runs.report`, scrubbed with the job's own scrubber (its credentials' exact values, then token shapes).
+`harbor analyze` also writes an `analysis.json` into each nop and oracle trial folder. The analyze and
+check steps' own Harbor jobs run under `harbor-checks/` in the job's work folder, outside the output
+folder, and are not kept.
+
 Human review prepares its final documents from a run's retained files and stores each one
 as its own object in the shared CAS, named by digest columns on `human_review_samples`. Run
 files stay where they are, unchanged, and a review only reads them.

@@ -110,6 +110,7 @@ from ge_api.services.gateway_login_models import (
     ensure_login_model,
     sweep_stale_login_models,
 )
+from ge_api.services.harbor_checks import record_harbor_checks
 from ge_api.services.harness_releases import sync_harness_releases
 from ge_api.services.identity_sync import sync_identities
 from ge_api.services.job_log_redaction import (
@@ -3650,7 +3651,8 @@ class JobService:
         *,
         status: RunStatus,
     ) -> None:
-        """Retain direct analysis cancellations before acknowledging terminal work."""
+        """Retain direct analysis and Harbor checks cancellations before acknowledging
+        terminal work."""
         # Paths that fail a job without this ack: `close_terminal_attempts` closes them.
         await close_job_attempts(
             session,
@@ -3665,6 +3667,10 @@ class JobService:
                 job.job_id,
                 run_status=status,
                 run_error=job.last_error,
+            )
+        if job.kind == GATE_KIND and status is RunStatus.CANCELLED:
+            await record_harbor_checks(
+                session, job.job_id, run_status=status, output_dir=None
             )
         await store.ack(session, job, status=status)
         await self._release_gateway_route(job)
@@ -4170,6 +4176,7 @@ class JobService:
             )
 
         gateway_usage: GatewayUsage | None = None
+        output_dir: str | ManifestPath | None = None
         try:
             runner = self._runner_for(job)
             lifecycle = lifecycle_for(job.kind)
@@ -4185,7 +4192,7 @@ class JobService:
                 await session.commit()
                 return await self._cleanup_and_ack_terminal(session, job, current, None)
             # SN-U11: a remote lane's output is read from its shipped manifests.
-            output_dir: str | ManifestPath | None = job.output_dir
+            output_dir = job.output_dir
             if job.environment in REMOTE_PHASE_LANES:
                 if not isinstance(runner, PhaseTreeSource):
                     raise TypeError(f"{job.environment} runner reads no phase tree")
@@ -4272,6 +4279,26 @@ class JobService:
                     session,
                     job,
                     f"gate bookkeeping failed: {type(exc).__name__}: {exc}",
+                    cause=exc,
+                )
+        if job.kind == GATE_KIND:
+            try:
+                await record_harbor_checks(
+                    session,
+                    job.job_id,
+                    run_status=current.status,
+                    output_dir=output_dir,
+                    scrub=scrub,
+                )
+            except Exception as exc:  # noqa: BLE001 -- retry terminal bookkeeping
+                if not is_schema_programming_error(exc):
+                    logger.exception(
+                        "Harbor checks bookkeeping failed for %s", job.job_id
+                    )
+                return await self._retry_after_terminal_error(
+                    session,
+                    job,
+                    f"Harbor checks bookkeeping failed: {type(exc).__name__}: {exc}",
                     cause=exc,
                 )
 
@@ -4899,6 +4926,9 @@ class JobService:
                     run_status=RunStatus.FAILED,
                     run_error=error,
                     meter=self._services.meter,
+                )
+                await record_harbor_checks(
+                    session, job.job_id, run_status=RunStatus.FAILED, output_dir=None
                 )
             except Exception as exc:  # noqa: BLE001 -- retry bookkeeping lane
                 logger.exception("gate failure bookkeeping failed for %s", job.job_id)

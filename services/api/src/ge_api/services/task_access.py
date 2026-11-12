@@ -15,7 +15,7 @@ from ge_api.db.tables.custom_benchmarks import (
 )
 from ge_api.db.tables.skill2env import Skill2EnvTaskOrigin
 from ge_core.models.review import ReviewState
-from ge_core.models.task import SHARE_SCOPED, TaskVisibility
+from ge_core.models.task import SHARE_SCOPED, TaskProvenance, TaskVisibility
 from ge_core.ports.identity import Principal, Role
 
 
@@ -116,6 +116,16 @@ def shared_task(
         )
         .correlate_except(CustomBenchmarkTask, CustomBenchmark)
         .exists()
+    )
+
+
+def may_run_task(principal: Principal, task: Task) -> bool:
+    """Whether *principal* may spend on a gate or Harbor checks run of *task*: its
+    author, an admin, or anyone on an imported benchmark reference (no author)."""
+    return (
+        principal.is_admin
+        or task.contributor_id == principal.user_id
+        or task.provenance is TaskProvenance.BENCHMARK_REFERENCE
     )
 
 
