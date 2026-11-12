@@ -201,6 +201,36 @@ resource "google_monitoring_alert_policy" "missed_events" {
   depends_on = [google_project_service.required]
 }
 
+# The one line a `ge-billing` pass logs when bill lines jumped in it (ge_worker.cost_jumps).
+# One line a pass: a matched-log policy notifies at most once in its rate-limit period.
+resource "google_monitoring_alert_policy" "cost_line_jump" {
+  for_each              = local.main_vm
+  display_name          = "GE bill line jumped"
+  combiner              = "OR"
+  notification_channels = local.alert_channels
+  conditions {
+    display_name = "A billing pass found bill lines far above their own average"
+    condition_matched_log {
+      filter = join(" AND ", [
+        "resource.type=\"cloud_run_job\"",
+        "resource.labels.job_name=\"${google_cloud_run_v2_job.billing[each.key].name}\"",
+        "textPayload:\"cost lines jumped n=\"",
+      ])
+    }
+  }
+  alert_strategy {
+    notification_rate_limit {
+      period = "300s"
+    }
+    auto_close = "1800s"
+  }
+  documentation {
+    content   = "A service and SKU on the bill reached the floor and the multiple of its own prior seven-day average (GE_WORKER_COST_JUMP_FLOOR_USD, GE_WORKER_COST_JUMP_MULTIPLE). The log line lists each one with its day, cost and average. Nothing is broken; read which change made the line appear. ${local.runbook}"
+    mime_type = "text/markdown"
+  }
+  depends_on = [google_project_service.required]
+}
+
 resource "google_monitoring_uptime_check_config" "public" {
   for_each     = var.main_vm_enabled ? local.uptime_paths : {}
   display_name = "GE ${each.value.name}: https://${var.public_web_host}${each.value.path}"

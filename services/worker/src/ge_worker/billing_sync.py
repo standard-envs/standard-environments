@@ -63,7 +63,7 @@ def line_key(line: ExportLine) -> str:
     return hashlib.sha256("\x1f".join(p or "" for p in parts).encode()).hexdigest()
 
 
-async def _watermark(session: AsyncSession) -> datetime | None:
+async def watermark(session: AsyncSession) -> datetime | None:
     """The newest export time any committed window imported."""
     return await session.scalar(sa.select(sa.func.max(ComputeBillLine.exported_at)))
 
@@ -76,7 +76,7 @@ async def sync_billing(
 ) -> int:
     """Import every export window up to *now* less the lag; the lines written."""
     async with sessions() as session:
-        since = await _watermark(session) or BILLING_START
+        since = await watermark(session) or BILLING_START
     end = now - EXPORT_LAG
     written = 0
     while since < end:
@@ -86,7 +86,7 @@ async def sync_billing(
             await session.execute(
                 sa.select(sa.func.pg_advisory_xact_lock(sa.func.hashtext(IMPORT_LOCK)))
             )
-            current = await _watermark(session)
+            current = await watermark(session)
             if current is not None and current > since:
                 # Another sync committed past this window's start while it was read.
                 since = current
@@ -214,4 +214,11 @@ async def _refresh_prices(
         )
 
 
-__all__ = ["BILLING_START", "Export", "import_window", "line_key", "sync_billing"]
+__all__ = [
+    "BILLING_START",
+    "Export",
+    "import_window",
+    "line_key",
+    "sync_billing",
+    "watermark",
+]

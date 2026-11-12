@@ -1,0 +1,14 @@
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/cost-line-jump-alert"
+  at: "2026-11-12T13:15:54Z"
+  kind: reread
+  status: pass
+  method: "Read 'The bill' in compute-usage-metering.md against billing_job.py, billing_sync.py, cost_jumps.py and billing_job.tf, and 'Alerts' in main-vm.md against alerting.tf. The other sections of both notes were not re-read."
+  details: "Added the cost line jump rule, its log line and its alert; replay figures are from production's compute_bill_lines for 2026-11-04 to 12."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/cost-line-jump-alert"
+  at: "2026-11-12T13:15:54Z"
+  kind: reread
+  status: pass
+  method: "Read 'The bill' in compute-usage-metering.md against billing_job.py, billing_sync.py, cost_jumps.py and billing_job.tf, and 'Alerts' in main-vm.md against alerting.tf. The other sections of both notes were not re-read."
+  details: "Added the cost line jump rule, its log line and its alert; replay figures are from production's compute_bill_lines for 2026-11-04 to 12."

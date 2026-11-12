@@ -10,7 +10,8 @@ from datetime import UTC, datetime
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_core.adapters.billing_export import BillingExport
-from ge_worker.billing_sync import Export, sync_billing
+from ge_worker.billing_sync import Export, sync_billing, watermark
+from ge_worker.cost_jumps import jump_report
 from ge_worker.usage_allocate import allocate_usage
 
 logger = logging.getLogger(__name__)
@@ -33,17 +34,29 @@ async def _main() -> None:
     )
     from ge_worker.settings import WorkerSettings  # noqa: PLC0415
 
-    table = WorkerSettings().billing_export_table
+    settings = WorkerSettings()
+    table = settings.billing_export_table
     if not table:
         raise RuntimeError("GE_WORKER_BILLING_EXPORT_TABLE names no export table")
     sessions = get_sessionmaker()
     try:
         await assert_database_schema_current(sessions)
         export = BillingExport(project=table.split(".", 1)[0], table=table)
+        async with sessions() as session:
+            held = await watermark(session)
         imported, allocated = await run_pass(sessions, export, now=datetime.now(UTC))
+        jumped = await jump_report(
+            sessions,
+            since=held,
+            floor_micros=int(settings.cost_jump_floor_usd * 1_000_000),
+            multiple=settings.cost_jump_multiple,
+        )
     finally:
         await dispose_engine()
     logger.info("billing pass imported=%d allocated=%d", imported, allocated)
+    if jumped:
+        # The `cost_line_jump` alert in alerting.tf matches this line.
+        logger.warning(jumped)
 
 
 if __name__ == "__main__":

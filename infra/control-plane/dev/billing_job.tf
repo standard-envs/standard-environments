@@ -1,6 +1,6 @@
 # The Cloud Run job that imports the bill and prices the usage books, with its own CPU and
 # connections, so accounting never shares the process that admits jobs.
-# Review note (pre-push review): no alert watches this job. The sweeps it replaced logged a
+# Review note (pre-push review): no alert watches a failed pass (alerting.tf reads its cost-jump line only). The sweeps it replaced logged a
 # failure at WARNING, which no alert reads either, and the next pass starts from the watermark.
 
 resource "google_cloud_run_v2_job" "billing" {
