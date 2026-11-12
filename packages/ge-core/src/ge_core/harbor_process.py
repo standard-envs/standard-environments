@@ -515,6 +515,9 @@ def main() -> int:
                     f"Harbor checks tail did not start: {type(exc).__name__}\n".encode()
                 )
         if tail is not None:
+            # A cancel that landed while the tail started found no handle to forward to.
+            if received_signal is not None:
+                _terminate_process_group(tail)
             # No deadline of its own, by design (review finding): Harbor's analyze and
             # check tasks carry agent (1800 s) and verifier (120 s) timeouts, lint is
             # static, and a cancel signals this process group, so the wait ends.

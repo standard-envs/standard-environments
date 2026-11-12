@@ -30,11 +30,10 @@ from ge_api.services.harbor_checks import (
     harbor_checks_card,
     locked_draft_subject,
 )
-from ge_api.services.task_access import visible_to
+from ge_api.services.task_access import may_run_task, visible_to
 from ge_api.settings import ApiSettings
 from ge_core.adapters.factory import Services
 from ge_core.harbor_checks import line_item_dicts
-from ge_core.models.task import TaskProvenance
 from ge_core.ports.identity import Principal
 from ge_core.ports.meter import SpendRefused
 
@@ -85,15 +84,6 @@ def _read(
             nop_trial_id=card.nop_trial_id,
             oracle_trial_id=card.oracle_trial_id,
         ),
-    )
-
-
-def _may_run_task(principal: Principal, task: Task) -> bool:
-    """The gate's existing rule: author, admin, or anyone on a benchmark reference."""
-    return (
-        principal.is_admin
-        or task.contributor_id == principal.user_id
-        or task.provenance is TaskProvenance.BENCHMARK_REFERENCE
     )
 
 
@@ -164,7 +154,7 @@ async def get_task_harbor_checks(
     """Anyone who can see the version can read its card."""
     task = await _visible_task(session, principal, task_id)
     card = await harbor_checks_card(session, task_id=task.task_id)
-    return _read(card, may_run=_may_run_task(principal, task), settings=settings)
+    return _read(card, may_run=may_run_task(principal, task), settings=settings)
 
 
 @router.post(
@@ -183,7 +173,7 @@ async def run_task_harbor_checks(
 ) -> HarborChecksRead:
     """Queue nop, oracle, analyze, check and lint; the presser's credentials pay."""
     task = await _visible_task(session, principal, task_id, lock=True)
-    if not _may_run_task(principal, task):
+    if not may_run_task(principal, task):
         raise HTTPException(
             status.HTTP_403_FORBIDDEN,
             detail="only the task's author or an admin may run Harbor checks",

@@ -45,6 +45,9 @@ def _scored_rung_status(
     """A recorded rung's verdict from the projection, or its job's state until then."""
     if run.result_recorded_at is None:
         return _active_status(job)
+    # Review finding shown invalid: one subject's runs never write this projection out of
+    # order. Both enqueues refuse while either kind is pending or running, and a job reads
+    # running until its bookkeeping (and any rung it chains) commits, before its ack.
     reward = gate.nop_reward if rung is GateRung.NOP else gate.oracle_reward
     exceptions = gate.nop_exceptions if rung is GateRung.NOP else gate.oracle_exceptions
     if reward is None or (exceptions or 0) > 0:

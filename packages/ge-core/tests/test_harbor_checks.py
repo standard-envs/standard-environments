@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
+import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -391,6 +394,31 @@ def test_the_checkers_credential_reaches_the_tail_and_never_harbors_agents(
     assert code == 0
     assert "tok" not in (tmp_path / "observed.json").read_text()
     assert json.loads(stdin_file.read_text())["CLAUDE_CODE_OAUTH_TOKEN"] == "tok"
+
+
+def test_a_cancel_while_the_tail_starts_stops_it_before_the_wait(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A cancel landing while the tail starts finds no handle to forward to; before,
+    the supervisor then waited out the whole tail, spending the presser's credential."""
+
+    def tail(command: list[str], real_popen: Any, **kwargs: Any) -> Any:
+        """Start a tail that would run 20 s, then cancel before the handle returns."""
+        started = real_popen(
+            [sys.executable, "-c", "import time; time.sleep(20)"], **kwargs
+        )
+        os.kill(os.getpid(), signal.SIGTERM)
+        return started
+
+    previous = signal.getsignal(signal.SIGTERM)
+    began = time.monotonic()
+    try:
+        _run_supervisor(tmp_path, monkeypatch, tail)
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+
+    assert time.monotonic() - began < 10
+    assert (tmp_path / "exit_code").read_text().strip() == str(128 + signal.SIGTERM)
 
 
 def test_the_running_tail_is_the_runtime_record_the_worker_reads(
