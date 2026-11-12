@@ -435,7 +435,6 @@ function PickSelector({
           onCredentialListingsChange={setListings}
           onLoadAgentModels={pick.agents.loadAgentModels}
           onRelist={pick.agents.relist}
-          platformRoutes={false}
         />
         {refusal && first ? (
           <span role="alert" className="font-mono text-[11px] text-warn">{refusal}</span>

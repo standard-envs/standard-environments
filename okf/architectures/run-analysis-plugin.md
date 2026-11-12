@@ -70,7 +70,7 @@ The launch switch decides this, in one function (`plugin_runs.launch_picks`), fo
 - **Admins only.** Admins and devs launch on the pick saved on the plugin's card (`plugin_settings`, `plugin_role_settings`), and everyone else is refused (`admins_only`). Conversational plugins are always in this mode.
 - **Off.** Nobody launches.
 
-No plugin runs on the platform key: every launch wants a credential on each pick (`_refusal`). So the plugin pickers in Settings → Plugins (`PickSelector`, `platformRoutes={false}` on `AgentSelector`) offer no platform-key route and block a pick with a CLI but no credential. A person's own save (`PUT /settings/plugins/mine/{name}`, and Harbor checks' `PUT /settings/harbor-checks`) refuses such a pick (`own_credential_required`, 2026-11-12). An admin's save under Access stays tolerant, so the switch can still be saved over an older keyless pick.
+No plugin runs on the platform key: every launch wants a credential on each pick (`_refusal`). So the plugin pickers in Settings → Plugins (`PickSelector`, `ownRoutesOnly` on `AgentSelector`) offer no platform-key route and block a pick with a CLI but no credential. A person's own save (`PUT /settings/plugins/mine/{name}`, and Harbor checks' `PUT /settings/harbor-checks`) refuses such a pick (`own_credential_required`, 2026-11-12). An admin's save under Access stays tolerant, so the switch can still be saved over an older keyless pick.
 
 `GET /settings/plugins/mine` lists only plugins on Everyone, each with the caller's own pick, so a non-admin never reads an admin's credential, an Admins-only plugin, the switch or the recent runs.
 

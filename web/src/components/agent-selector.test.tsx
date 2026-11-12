@@ -5304,7 +5304,7 @@ describe("AgentSelector with a native choice from another provider (grok-build, 
   });
 });
 
-describe("AgentSelector without platform routes", () => {
+describe("AgentSelector on the caller's own routes only", () => {
   const sharedModel = "inclusionai/ling-3.0-flash-fin:free";
   const claude: AgentRosterEntry = {
     name: "claude-code",
@@ -5333,7 +5333,7 @@ describe("AgentSelector without platform routes", () => {
         {...selectorRoster([claude])}
         targets={[{ harness: claude.name, providerModelId: sharedModel, credentialId: CREDENTIAL_ID, credentialSource: "byo_oauth" }]}
         onTargetsChange={vi.fn()}
-        platformRoutes={false}
+        ownRoutesOnly
       />,
     );
 
@@ -5348,7 +5348,7 @@ describe("AgentSelector without platform routes", () => {
         {...selectorRoster([claude])}
         targets={[{ harness: claude.name, providerModelId: sharedModel, gateway: "litellm" }]}
         onTargetsChange={vi.fn()}
-        platformRoutes={false}
+        ownRoutesOnly
       />,
     );
 

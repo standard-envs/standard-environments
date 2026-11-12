@@ -758,7 +758,6 @@ export function AgentSelector({
   onModelSettingsReady,
   pickHarnessVersions = false,
   ownRoutesOnly = false,
-  platformRoutes = true,
   targetLocked = false,
   onLoadAgentModels,
   onRelist,
@@ -822,12 +821,9 @@ export function AgentSelector({
   ) => void;
   /** Version picker and same-CLI A/B; only the benchmark launcher forwards picks. */
   pickHarnessVersions?: boolean;
-  /** A campaign's launch: the caller's own routes only, each with why it cannot be used. */
+  /** A campaign launch or a plugin pick: the caller's own routes only, each with why it
+   *  cannot be used; the platform key's routes are neither offered nor counted. */
   ownRoutesOnly?: boolean;
-  /** False where the platform key never runs (a plugin pick): its routes are not offered.
-   *  Review finding shown invalid: `ownRoutesOnly` also hides self-hosted servers and
-   *  compaction and lists refused routes, which plugin picks keep, so the two stay apart. */
-  platformRoutes?: boolean;
   /** A join: the card stays as its host seeded it, and only the route can change. */
   targetLocked?: boolean;
   /** Reads a picked agent in full; a target is added from the row this resolves with. */
@@ -1445,7 +1441,7 @@ export function AgentSelector({
               ? undefined
               : "";
           const sourceCount =
-            (platformRoutes ? platformProviders.length : 0) +
+            (ownRoutesOnly ? 0 : platformProviders.length) +
             selfHostedSources.length +
             byokRoutes.length +
             (offersNativeRoute ? 1 : 0);
@@ -1669,8 +1665,7 @@ export function AgentSelector({
                         );
                       }}
                     >
-                      {(ownRoutesOnly && !routeValue.startsWith("byok:") && routeValue !== target.credentialId && routeValue !== "credential") ||
-                      (!platformRoutes && routeValue.startsWith("platform:")) ? (
+                      {ownRoutesOnly && !routeValue.startsWith("byok:") && routeValue !== target.credentialId && routeValue !== "credential" ? (
                         <option value={routeValue} disabled>
                           choose your API key or sign-in…
                         </option>
@@ -1723,7 +1718,7 @@ export function AgentSelector({
                           </option>
                         );
                       })}
-                      {(ownRoutesOnly || !platformRoutes ? [] : platformProviders).map((provider) => {
+                      {(ownRoutesOnly ? [] : platformProviders).map((provider) => {
                         const refusal = platformRefusalFor(provider);
                         if (!offered(`platform:${provider}`, refusal)) return null;
                         return (

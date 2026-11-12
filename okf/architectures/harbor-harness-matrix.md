@@ -718,7 +718,7 @@ Source selection (2026-09-16 follow-on, PR 413): the Credential / route dropdown
 
 Campaigns (2026-10-31): `ownRoutesOnly` narrows this dropdown to the caller's own credentials and gateway keys, keeps a refused one listed with its reason, and links to Settings when there are none. `targetLocked` holds a join's card to the campaign's setup: the harness select and remove button go, the version and options are disabled, and the model shows as text, because a joiner's catalog may not list it.
 
-Plugin picks (2026-11-12): `platformRoutes={false}` drops only the platform-provider entries; the caller's own credentials, gateway keys and self-hosted servers stay listed. A saved target on a platform route is held on a disabled "choose your API key or sign-in…" entry. Settings → Plugins passes it for every plugin pick, Harbor checks included, because no plugin runs on the platform key ([run-analysis plugin](run-analysis-plugin.md), Whose credential a run uses).
+Plugin picks (2026-11-12): Settings → Plugins passes `ownRoutesOnly` for every plugin pick, Harbor checks included (PR 1803), because no plugin runs on the platform key ([run-analysis plugin](run-analysis-plugin.md), Whose credential a run uses). A saved target on a platform route is held on the same disabled "choose your API key or sign-in…" entry, and under `ownRoutesOnly` the platform-provider entries are not counted toward showing the dropdown either.
 
 ## Harness versions — 2026-09-23
 
