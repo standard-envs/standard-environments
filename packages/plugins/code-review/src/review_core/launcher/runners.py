@@ -15,15 +15,23 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from review_core.launcher.rollout import RolloutActivity, RunMeta, parse_codex_rollout
+from review_core.launcher.rollout import (
+    ClaudeActivity,
+    RolloutActivity,
+    RunMeta,
+    parse_claude_session,
+    parse_codex_rollout,
+)
 
 REGISTRY_PATH = Path(__file__).with_name("runners.toml")
 METADATA_PARSERS: dict[str, Callable[[list[dict], dict[str, str]], RunMeta | None]] = {
     "codex_rollout": parse_codex_rollout,
+    "claude_session": parse_claude_session,
 }
 # How to tell that a run of this kind is still doing something, keyed like the parsers.
-ACTIVITY_READERS: dict[str, Callable[[dict[str, str]], RolloutActivity]] = {
+ACTIVITY_READERS: dict[str, Callable[[dict[str, str]], RolloutActivity | ClaudeActivity]] = {
     "codex_rollout": RolloutActivity,
+    "claude_session": ClaudeActivity,
 }
 
 
@@ -67,7 +75,7 @@ class RunnerEntry:
     make_dirs: tuple[str, ...]
 
     @property
-    def activity(self) -> Callable[[dict[str, str]], RolloutActivity]:
+    def activity(self) -> Callable[[dict[str, str]], RolloutActivity | ClaudeActivity]:
         """Builds this entry's activity reader for one run's environment."""
         return ACTIVITY_READERS[self.metadata]
 
