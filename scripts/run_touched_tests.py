@@ -486,10 +486,10 @@ def _suites_naming(path: str) -> list[str]:
     return list(dict.fromkeys(found))
 
 
-def _dotted_names(path: str, tree: str) -> list[str]:
-    """Resolve src modules and scripts packages in *tree* (its plugin includes too);
-    only direct scripts have bare names."""
-    with surface_map.mapping(Path(tree)):
+def _dotted_names(path: str, tree: str | None = None) -> list[str]:
+    """Resolve src modules and scripts packages in *tree* (its plugin includes too),
+    else this script's checkout; only direct scripts have bare names."""
+    with surface_map.mapping(Path(tree) if tree else surface_map.REPO):
         return surface_map.dotted_names(path)
 
 
