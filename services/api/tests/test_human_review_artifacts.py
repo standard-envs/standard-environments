@@ -293,6 +293,7 @@ async def test_saved_native_result_and_current_harbor_collection_writer(
         )
         handler._write_manifest(
             artifact_dir,
+            [],
             [
                 ArtifactManifestEntry(
                     source=artifact.source,
@@ -304,6 +305,9 @@ async def test_saved_native_result_and_current_harbor_collection_writer(
                 )
             ],
         )
+        # Harbor stamps every row it writes with a provenance version; readers take it.
+        written = json.loads((artifact_dir / "manifest.json").read_text())
+        assert written and all(row.get("provenance") == 1 for row in written)
     shutil.copyfile(native_result, trial / "result.json")
     source = ResolvedTrialArtifacts(uuid4(), trial, trial.parent, "oracle")
     if shipped:

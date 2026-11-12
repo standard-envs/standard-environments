@@ -420,7 +420,10 @@ async def test_refused_collected_outputs_do_not_spend_member_quota(
         for config in configs
     ]
     assert all(record.status == "ok" for record in records)
-    handler._write_manifest(target, records)
+    handler._write_manifest(target, [], records)
+    # Harbor stamps every row it writes with a provenance version; readers take it.
+    written = json.loads((target / "manifest.json").read_text())
+    assert written and all(row.get("provenance") == 1 for row in written)
     tree = None
     if shipped:
         storage = LocalFileStorage(tmp_path / "cas")

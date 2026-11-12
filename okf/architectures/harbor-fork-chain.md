@@ -208,6 +208,63 @@ verifier retains its own network policy. These changes do not change the Harbor
 pin, wheel manifests or installed-commit proof rules.
 
 
+## 2026-11-12 pin move for restored rewards and artifact paths
+
+The pin moved from `27daba73` to `6eec8148`, the head of `patched/v0.25.0` after
+harbor-patches#91 and harbor-patches#93. Upstream's base did not move.
+
+- #91, patch `keep-restored-reward`: Harbor 0.25 deletes `reward.txt` and `reward.json` from
+  `/logs/verifier` before every verify (upstream #3692), after a separate verifier has had the
+  task's declared artifacts restored into that directory. A task that collects its reward on a
+  sidecar and passes it in as an artifact lost it and ended `RewardFileNotFoundError`:
+  textarena, erpnext-tasks and gitlab-tasks scored nop 0 and oracle 1 on 0.24 and were NOT
+  SCORED on 0.25. Lint's `artifact-log-overlap` also lists apex-swe, dolphinbench, hera-bench
+  and thinkingbox-bench, which carry other files under `/logs/verifier` and were never at risk.
+  The built-in verifier now keeps a reward path that a sidecar entry restored, and removes every
+  other reward file as before. A custom verifier is not handed the argument.
+- What "restored by a sidecar" rests on. The trial labels each restored path with the service
+  whose collection wrote its host copy, read from the collection record
+  `artifacts/manifest.json`, and keeps only a sidecar's path that no main-service entry restored
+  onto, into or over (`sidecar_only_paths`). The agent writes its own container, so a reward
+  from there is never kept. Every row a collection writes now carries `provenance: 1`
+  (`PROVENANCE_VERSION` in `harbor.models.trial.artifact_manifest`); a row without it says
+  nothing about who wrote the bytes, so its copy counts as the main service's and a reward in it
+  is removed, as on upstream 0.25. An unreadable manifest reads as empty with the same result.
+  The manifest is now a trust input, so no artifact may land on it: a destination that names it
+  in any spelling (`./manifest.json`, another letter case, anything below it), or a source that
+  maps onto it with no destination, is rejected when the task loads.
+- #93, patch `artifact-double-slash-escape`: a source or destination with two leading slashes
+  (`//etc/passwd`, `//manifest.json`) mapped to a host path outside the trial's artifacts
+  directory, because `PurePosixPath` keeps `//` as an anchor of its own. Any part made only of
+  slashes is a root now, a Windows host reads a backslash as a separator, and every resolver
+  that joins a task path onto the artifacts directory ends in `contained_host_path`, which
+  refuses a result outside it. With `auto_mounting` (GE's local runner sets it) the agent's
+  `/logs/artifacts` is a host bind mount, so a link it plants there can point out of the trial;
+  `contained_host_path` now resolves the path first, collection records a refused entry
+  `failed`, the verifier upload skips it with a warning, and regrade reports a coverage problem
+  or a `RegradeError`. The check runs before the access, so a process left running in the main
+  service can still swap a path component afterwards (harbor-patches#94, open).
+- The collection manifest has one name. `ARTIFACT_MANIFEST_FILENAME` lives in
+  `harbor.models.task.artifact_paths` and the handler's private `_MANIFEST_FILENAME` is gone.
+  `ArtifactHandler._write_manifest` takes the earlier rows as its second argument and stamps
+  the new ones, so two API test fixtures that called it changed. GE imports neither name.
+
+What changes for GE:
+
+- A task whose sidecar restores the reward into `/logs/verifier` scores on 0.25 again. At
+  `6eec8148` textarena (`guessthenumber-v0`) and erpnext-tasks
+  (`create-user-email-first-last-seed0`) scored nop 0 and oracle 1 on beast, and gitlab-tasks
+  (`add-followed-users-to-new-repo-seed0`) did on the two fork commits before it.
+- Regrading a trial collected before this pin loses a sidecar's restored reward, because its
+  manifest rows carry no `provenance`. That is fail-closed and matches upstream 0.25. A trial
+  collected at this pin or later regrades with its reward.
+- A task that asks `manifest.json` or a path under it as an artifact destination no longer
+  loads. A manifest row now has a `provenance` key; `human_review_artifacts` and
+  `trial_artifacts` read rows by name and ignore the key
+  (`test_saved_native_result_and_current_harbor_collection_writer` and
+  `test_refused_collected_outputs_do_not_spend_member_quota` write rows through Harbor's own
+  writer and check it).
+
 ## 2026-11-11 pin move to Harbor 0.25
 
 The pin moved from `72b84efc`, the last head of `patched/v0.24.0`, to `9aa40e3f`, the head of

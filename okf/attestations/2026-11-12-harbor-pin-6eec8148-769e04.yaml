@@ -1,0 +1,70 @@
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/harbor-pin-6eec8148"
+  at: "2026-11-12T12:04:57Z"
+  kind: reread
+  status: pass
+  method: "Re-read the new 2026-11-12 section against git log and git diff --stat of 27daba73..6eec8148 in harbor-patches (the twelve commit messages for patches keep-restored-reward and artifact-double-slash-escape; verifier.py _remove_reward_files, artifact_handler._write_manifest, artifact_paths.py, artifact_manifest.py read in the 6eec8148 tree), harbor-patches#94's body, packages/ge-core/pyproject.toml, uv.lock and the beast nop/oracle runs on 6eec8148. The older sections were not re-read."
+  details: "Pin move 27daba73 -> 6eec8148 (harbor-patches#91 keep-restored-reward, #93 artifact-double-slash-escape): a sidecar's restored reward survives Harbor 0.25's stale-reward cleanup, a manifest row vouches for it only with provenance, artifact paths stay under the artifacts directory; what changes for GE (regrade of earlier trials loses the reward, manifest-destination rejections, two test fixtures take _write_manifest's new argument)."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/harbor-pin-6eec8148"
+  at: "2026-11-12T12:04:58Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Harbor 0.25 pin section's first paragraph and its closing wheel sentence against packages/ge-core/pyproject.toml and uv.lock (pin 6eec8148), harbor-patches git log 27daba73..6eec8148, and git diff --stat 9aa40e3f 6eec8148 -- packages/rewardkit (empty: RewardKit sources unchanged). The bullets between them were not re-read; none names a pinned commit."
+  details: "Pin line moves to 6eec8148 and lists harbor-patches#91 and #93; the vendored RewardKit wheel sentence now says it was built at 9aa40e3f and the sources are identical at 6eec8148."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/harbor-pin-6eec8148"
+  at: "2026-11-12T12:04:59Z"
+  kind: reread
+  status: pass
+  method: "Re-read Final boundary and provenance against human_review_artifacts._retained_root (reads service, source, destination, type and status with .get) and the changed fixture test_saved_native_result_and_current_harbor_collection_writer, which now writes rows through Harbor 6eec8148's ArtifactHandler._write_manifest and asserts provenance is 1. The renderer, access and read sections were not re-read."
+  details: "One added sentence: manifest rows written since 6eec8148 carry provenance, and the reader ignores the key."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/harbor-pin-6eec8148"
+  at: "2026-11-12T12:05:00Z"
+  kind: reread
+  status: pass
+  method: "Re-read the regrade paragraph (recorded_trial_complete, grader-only regrade lanes) against regrade_policy.py and the fork's _producing_service and restored-reward rule in harbor-patches 6eec8148 (artifact_handler.py, verifier.py). The rest of the note was not re-read."
+  details: "One added sentence: since 2026-11-12 a regrade keeps a sidecar-collected reward only when the trial's manifest rows carry provenance, so an earlier trial of textarena, erpnext-tasks or gitlab-tasks loses it on every grader-only regrade lane."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/harbor-pin-6eec8148"
+  at: "2026-11-12T12:05:08Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because services/api/tests/test_trial_directory_work_feedback.py changed: its fixture passes an empty earlier-rows list to ArtifactHandler._write_manifest and asserts the rows Harbor writes carry provenance. Searched the note for manifest.json: the one hit, that only the root artifacts/manifest.json metadata is excluded from the output-member quota, is unaffected. The rest of the note was not read."
+  details: "Harbor fork pin move for restored rewards (2026-11-12): a test fixture follows ArtifactHandler._write_manifest's new signature."
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "claude/harbor-pin-6eec8148"
+  at: "2026-11-12T12:05:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because uv.lock changed. Read the lock diff against origin/main: ten lines, all the rev of harbor and harbor-rewardkit moving from fork commit 27daba73 to 6eec8148; no third-party package changed version. The notes were not re-read."
+  details: "Harbor fork pin move for restored rewards (2026-11-12): the lock moves the two fork packages only."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "claude/harbor-pin-6eec8148"
+  at: "2026-11-12T12:05:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because uv.lock changed. Read the lock diff against origin/main: ten lines, all the rev of harbor and harbor-rewardkit moving from fork commit 27daba73 to 6eec8148; no third-party package changed version. The notes were not re-read."
+  details: "Harbor fork pin move for restored rewards (2026-11-12): the lock moves the two fork packages only."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "claude/harbor-pin-6eec8148"
+  at: "2026-11-12T12:05:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because uv.lock changed. Read the lock diff against origin/main: ten lines, all the rev of harbor and harbor-rewardkit moving from fork commit 27daba73 to 6eec8148; no third-party package changed version. The notes were not re-read."
+  details: "Harbor fork pin move for restored rewards (2026-11-12): the lock moves the two fork packages only."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/harbor-pin-6eec8148"
+  at: "2026-11-12T12:05:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because uv.lock changed. Read the lock diff against origin/main: ten lines, all the rev of harbor and harbor-rewardkit moving from fork commit 27daba73 to 6eec8148; no third-party package changed version. The notes were not re-read."
+  details: "Harbor fork pin move for restored rewards (2026-11-12): the lock moves the two fork packages only."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "claude/harbor-pin-6eec8148"
+  at: "2026-11-12T12:05:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because uv.lock changed. Read the lock diff against origin/main: ten lines, all the rev of harbor and harbor-rewardkit moving from fork commit 27daba73 to 6eec8148; no third-party package changed version. The notes were not re-read."
+  details: "Harbor fork pin move for restored rewards (2026-11-12): the lock moves the two fork packages only."
