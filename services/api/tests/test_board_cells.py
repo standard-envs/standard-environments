@@ -3,6 +3,8 @@ and recalculated for a trial scored in a run still going only where it touched."
 
 from datetime import timedelta
 
+from pathlib import Path
+
 import pytest
 import sqlalchemy as sa
 from test_analyze_board import REWARDS, SAMPLED, _boards, _rebuilt, _scored
@@ -135,6 +137,13 @@ async def test_a_built_board_stores_what_its_document_counts(session, users):
     assert sorted(round(v[0], 9) for v in stored_cells.values()) == pytest.approx(
         sorted(round(v[0], 9) for v in shown.values())
     )
+
+
+def test_the_follows_narrowing_module_is_gone():
+    """Scoring reads every sample: the module that narrowed it to a follow's digests
+    went with the follow workflow, and nothing may bring it back unused."""
+    removed = "services/api/src/ge_api/services/board_follow.py"
+    assert not (Path(__file__).resolve().parents[3] / removed).exists()
 
 
 async def test_a_run_groups_trial_ids_are_stored_in_id_order(session, users):
