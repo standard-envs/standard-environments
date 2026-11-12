@@ -154,6 +154,9 @@ def _agent_reviewed_head(data: dict, base: str) -> tuple[str | None, str]:
         return None, "the review has no full reviewed commit SHA"
     if head == base:
         return None, "the review reviews no change: its head is the merge base"
+    # Reviewed 2026-11-11 (PR 1773): a prefix match, as the Claude receipt's model
+    # check above is, so a dated id (claude-sonnet-5-5-YYYYMMDD) counts; no lookalike
+    # model exists.
     if not model.rpartition("/")[2].startswith(REVIEW_MODELS):
         return None, f"the review did not run on {' or '.join(REVIEW_MODELS)}"
     if data.get("status") != "complete" or not isinstance(data.get("findings"), list):

@@ -250,3 +250,10 @@
   status: pass
   method: "Re-read the serves paragraph against RoleSpec and declared_roles in run_plugins.py; did not re-read the rest of the note."
   details: "Round 9: a role may not serve a serving role."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/alert-triage-executor-session"
+  at: "2026-11-12T03:32:32Z"
+  kind: reread
+  status: pass
+  method: "Re-read the attempt-key bullet against metering._close_cloud_run and plugin_runs.finish's close call; did not re-read the rest of the note."
+  details: "Round 10: a failed Batch create's attempt is closed at finish."

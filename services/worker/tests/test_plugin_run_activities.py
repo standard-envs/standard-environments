@@ -2069,6 +2069,49 @@ async def test_a_launch_records_its_usage_before_the_execution_starts(
     )
 
 
+async def test_a_batch_launch_whose_create_failed_still_closes_its_attempt(
+    sessions, store, tmp_path
+) -> None:
+    """A Batch launch records under its job id before creating the job; when the
+    create fails no handle comes back, so finish closes that attempt (PR 1773)."""
+    from ge_api.db.tables import ComputeUsageAttempt, ComputeUsageClose
+
+    analysis_id = await _seed(sessions, store)
+    jobs, secrets = FakeJobs(), FakeSecrets()
+
+    async def run(env, *, timeout_seconds, record, lane="cloud-run", resources=None):  # noqa: ANN001, ANN202
+        """Record a Batch job as BatchPluginJobs does, then fail its create call."""
+        await record(
+            JobShape(
+                "ge-plugin-batch-abc",
+                "us-east1",
+                None,
+                None,
+                lane="gcpbatch",
+                machine_type="e2-standard-4",
+                boot_disk_gib=50,
+            )  # fmt: skip
+        )
+        raise RuntimeError("batch create failed")
+
+    jobs.run = run  # type: ignore[method-assign]
+    activities = PluginRunActivities(_deps(sessions, store, tmp_path, jobs, secrets))
+    with pytest.raises(RuntimeError, match="batch create failed"):
+        await activities.launch(str(analysis_id), "cas:x/y")
+
+    await activities.finish(str(analysis_id), Seen(state=ExecutionState.FAILED))
+
+    async with sessions() as session:
+        attempt = await session.scalar(
+            sa.select(ComputeUsageAttempt).where(
+                ComputeUsageAttempt.attempt_key == "ge-plugin-batch-abc"
+            )
+        )
+        assert attempt is not None
+        close = await session.get(ComputeUsageClose, attempt.attempt_id)
+    assert close is not None and close.running_at is None
+
+
 async def test_a_finish_closes_the_attempt_from_the_executions_own_times(
     sessions, store, tmp_path
 ) -> None:

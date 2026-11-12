@@ -578,11 +578,12 @@ async def close_cloud_run(
     attempt_key: str,
     execution: str,
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
+    subject_id: str | None = None,
 ) -> None:
     """Close a Cloud Run attempt from its execution's own start and completion; a
     failure is logged, so a books error never holds back a finished run."""
     try:
-        await _close_cloud_run(sessions, jobs, attempt_key, execution, now)
+        await _close_cloud_run(sessions, jobs, attempt_key, execution, now, subject_id)
     except Exception:  # noqa: BLE001 -- the usage books never fail a finished run
         logger.warning("usage close failed for %s", attempt_key, exc_info=True)
 
@@ -593,8 +594,10 @@ async def _close_cloud_run(
     attempt_key: str,
     execution: str,
     now: Callable[[], datetime],
+    subject_id: str | None = None,
 ) -> None:
-    """Read the execution's times and write the attempt's close."""
+    """Read the execution's times and write the attempt's close; with no execution,
+    every open attempt for *subject_id*'s analysis closes as never started too."""
     view = await jobs.get(execution) if execution else None
     running_at = view.start_time if view is not None else None
     outcome = (
@@ -611,6 +614,23 @@ async def _close_cloud_run(
             outcome=outcome,
             execution_name=execution or None,
         )
+        if not execution and subject_id is not None:
+            # A Batch launch records under the job id it made before the create call,
+            # so a failed create leaves that key behind with no handle to name it.
+            stranded = await session.scalars(
+                sa.select(ComputeUsageAttempt.attempt_key).where(
+                    ComputeUsageAttempt.subject_kind == "analysis",
+                    ComputeUsageAttempt.subject_id == subject_id,
+                    ~sa.exists().where(
+                        ComputeUsageClose.attempt_id == ComputeUsageAttempt.attempt_id
+                    ),
+                )
+            )
+            for key in stranded.all():
+                await record_close(
+                    session, key, running_at=None, ended_at=now(),
+                    outcome=AttemptOutcome.NEVER_STARTED,
+                )  # fmt: skip
         await session.commit()
 
 

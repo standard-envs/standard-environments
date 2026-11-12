@@ -108,7 +108,11 @@ def publish(
     )
     if run_streamed(push, cwd=repo, env=_child_env(), out_log=log, out=Printer("push")) != 0:
         return _write(out, Outcome(state="needs_you", branch=branch, note=_tail(log, "the push failed")))
-    url = _open_pull_request(repo, target, branch, title, body)
+    try:
+        url = _open_pull_request(repo, target, branch, title, body)
+    except RuntimeError as error:
+        # The branch is pushed, so Run again continues it and opens the pull request then.
+        return _write(out, Outcome(state="needs_you", branch=branch, note=redact(str(error))))
     return _write(out, Outcome(state="opened", branch=branch, pr_url=url, note=redact(note)))
 
 

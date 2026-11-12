@@ -13,6 +13,7 @@ import alert_triage.execute.finish as finish_module
 import pytest
 from alert_triage.execute.finish import NO_SIGN_IN, Outcome, main, publish, report
 from alert_triage.execute.worktree import git
+from alert_triage.layout import OUTCOME
 from alert_triage.targets import load_target
 from at_support import GRAPH
 
@@ -308,3 +309,24 @@ def test_a_failed_republish_keeps_the_pull_request_it_opened(repo, run_dir, targ
     again = publish_in(repo, run_dir, target)
 
     assert (again.state, again.pr_url) == ("needs_you", URL)
+
+
+def test_a_failed_pr_create_after_the_push_ends_needs_you(repo, run_dir, target, gh, signed_in, monkeypatch):
+    """The branch is pushed but GitHub refuses `gh pr create`: the outcome says so and
+    names the branch, so Run again continues it (PR 1773 review)."""
+    real = gh.__call__
+
+    def refuse(repo_, *args, stdin=None):  # noqa: ANN001, ANN202
+        """Answer `pr create` with a GitHub error, everything else as before."""
+        if args[:2] == ("pr", "create"):
+            return subprocess.CompletedProcess(args, 1, "", "HTTP 502: Bad Gateway")
+        return real(repo_, *args, stdin=stdin)
+
+    monkeypatch.setattr(finish_module, "_gh", refuse)
+    (repo / "fix.txt").write_text("fixed\n")
+
+    done = publish_in(repo, run_dir, target)
+
+    assert (done.state, done.branch, done.pr_url) == ("needs_you", BRANCH, None)
+    assert "502" in (done.note or "")
+    assert Outcome.model_validate_json((run_dir / "out" / OUTCOME).read_text()).state == "needs_you"

@@ -684,6 +684,7 @@ class PluginRunActivities:
                 deps.jobs,
                 plugin_run_attempt_key(analysis_id, execution),
                 execution,
+                subject_id=analysis_id,
             )
             async with deps.sessions() as session:
                 kept = await session.scalar(
