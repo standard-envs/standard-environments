@@ -466,6 +466,52 @@ describe("RowRoundProgress", /** The panel a private or model-group page shows. 
     });
   });
 
+  it("lets a converted round's start set how many tasks run at a time", /** The field opens on the plan's cap, and a changed one posts in the run. */ async () => {
+    const user = userEvent.setup();
+    const run = { agents: ["codex"], credential_id: "cred-1", max_concurrency: 2 };
+    vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue({
+      kind: "ready", missingTaskCount: 1, regrades: [],
+      requests: [{ idempotency_key: "complete-round:private", selection: { mode: "subset", task_ids: [TASK] }, run }],
+      missingTasks: [{ taskId: TASK, name: "task-1", taskVersion: 1 }],
+    });
+    const launch = vi.spyOn(campaignsApi, "launchCampaignRange").mockResolvedValue({ campaignId: "camp-1", claimed: 1 });
+    mount(incompleteRowRounds([row()], (_row, roundNumber) => standard(roundNumber)), true);
+
+    await user.click(screen.getByRole("button", { name: "Convert to Campaign" }));
+    const confirm = await screen.findByRole("group", { name: "Convert round to campaign" });
+    const cap = within(confirm).getByRole("spinbutton", { name: "Tasks at a time" });
+    expect(cap).toHaveValue(2);
+    await user.clear(cap);
+    await user.type(cap, "0");
+    expect(within(confirm).getByRole("button", { name: "Start campaign" })).toBeDisabled();
+    await user.clear(cap);
+    await user.type(cap, "8");
+    await user.click(within(confirm).getByRole("button", { name: "Start campaign" }));
+
+    await waitFor(() => expect(launch).toHaveBeenCalled());
+    expect(launch.mock.calls[0]![0].run).toEqual({ wire: { ...run, max_concurrency: 8 } });
+  });
+
+  it("starts a converted round with no cap when its field is cleared", /** Blank means every task at once, posted as null over the plan's cap. */ async () => {
+    const user = userEvent.setup();
+    const run = { agents: ["codex"], credential_id: "cred-1", max_concurrency: 2 };
+    vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue({
+      kind: "ready", missingTaskCount: 1, regrades: [],
+      requests: [{ idempotency_key: "complete-round:private", selection: { mode: "subset", task_ids: [TASK] }, run }],
+      missingTasks: [{ taskId: TASK, name: "task-1", taskVersion: 1 }],
+    });
+    const launch = vi.spyOn(campaignsApi, "launchCampaignRange").mockResolvedValue({ campaignId: "camp-1", claimed: 1 });
+    mount(incompleteRowRounds([row()], (_row, roundNumber) => standard(roundNumber)), true);
+
+    await user.click(screen.getByRole("button", { name: "Convert to Campaign" }));
+    const confirm = await screen.findByRole("group", { name: "Convert round to campaign" });
+    await user.clear(within(confirm).getByRole("spinbutton", { name: "Tasks at a time" }));
+    await user.click(within(confirm).getByRole("button", { name: "Start campaign" }));
+
+    await waitFor(() => expect(launch).toHaveBeenCalled());
+    expect(launch.mock.calls[0]![0].run).toEqual({ wire: { ...run, max_concurrency: null } });
+  });
+
   it("pledges at most one launch, which the server fills with the round's own missing tasks", /** Ordinals cannot name a saved comparison's missing tasks, so a convert is one start. */ async () => {
     const user = userEvent.setup();
     vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue({
