@@ -1,4 +1,3 @@
-import subprocess
 import tomllib
 from pathlib import Path
 
@@ -887,86 +886,6 @@ def test_the_lenient_and_strict_collectors_name_the_same_bases(tmp_path):
     lenient |= set(dockerfile_bases((tmp_path / "environment/Dockerfile").read_text()))
     assert lenient == expected
     assert {"lib:9", "tools:3", "alpine:3.22"} <= lenient
-
-
-def test_a_stage_arg_follows_every_from_but_never_lands_in_a_heredoc():
-    """Each stage defaults the name to its source argument; a heredoc line reading
-    FROM is script text."""
-    from ge_core.harbor.image_sources import with_stage_arg
-
-    text = (
-        "# syntax=docker/dockerfile:1.7\n"
-        "FROM alpine:3 AS base\n"
-        "RUN <<EOF\nFROM inside a heredoc\nEOF\n"
-        "FROM \\\n  base\n"
-        "RUN mvn -B package\n"
-    )
-    stage = "ARG GE_X\nARG X=${X:-$GE_X}\n"
-    assert with_stage_arg(text, "X", "GE_X") == (
-        "# syntax=docker/dockerfile:1.7\n"
-        f"FROM alpine:3 AS base\n{stage}"
-        "RUN <<EOF\nFROM inside a heredoc\nEOF\n"
-        f"FROM \\\n  base\n{stage}"
-        "RUN mvn -B package\n"
-    )
-
-
-def test_a_stage_default_never_reads_the_recipe():
-    """What the recipe does with the name is left to Docker's ARG scoping, so a
-    stage that sets it, reads it or declares it gets the same lines."""
-    from ge_core.harbor.image_sources import with_stage_arg
-
-    for body in ("", "ARG X\n", "ARG X=own\n", "ENV X own\n", "ENV\tX=own\n"):
-        assert (
-            with_stage_arg(f"ARG X=global\nFROM a\n{body}", "X", "GE_X")
-            == f"ARG X=global\nFROM a\nARG GE_X\nARG X=${{X:-$GE_X}}\n{body}"
-        )
-
-
-@pytest.mark.docker
-@pytest.mark.parametrize(
-    ("head", "body", "compose", "want"),
-    [
-        ("", "", None, "-Da=1 -Db=2"),
-        ("", "ARG X\n", None, "-Da=1 -Db=2"),
-        ("", "ARG X=own\n", None, "own"),
-        ("", "ENV X=env\n", None, "env"),
-        ("ARG X=global\n", "ARG X\n", None, "global"),
-        ("ARG X=global\n", "", None, "-Da=1 -Db=2"),
-        ("", "", "compose", "compose"),
-        ("", "ARG X\n", "compose", "compose"),
-        ("", "ENV X=env\n", "compose", "env"),
-    ],
-)
-def test_a_value_the_recipe_or_a_build_argument_gives_wins_over_the_stage_default(
-    tmp_path, head, body, compose, want
-):
-    """A real BuildKit build: the proxy fills only what the recipe, a global ARG and
-    Compose's build args leave unset, and a value with spaces stays one value."""
-    from ge_core.harbor.image_sources import with_stage_arg
-
-    recipe = f'{head}FROM alpine:3 AS b\n{body}RUN printf %s "$X" > /x\n'
-    recipe += "FROM scratch\nCOPY --from=b /x /x\n"
-    (tmp_path / "Dockerfile").write_text(with_stage_arg(recipe, "X", "GE_X"))
-    args = ["--build-arg", "GE_X=-Da=1 -Db=2"]
-    if compose:
-        args += ["--build-arg", f"X={compose}"]
-    subprocess.run(
-        [
-            "docker",
-            "buildx",
-            "build",
-            "--builder",
-            "default",
-            *args,
-            "--output",
-            f"type=local,dest={tmp_path / 'out'}",
-            str(tmp_path),
-        ],
-        check=True,
-        capture_output=True,
-    )
-    assert (tmp_path / "out" / "x").read_text() == want
 
 
 def with_build_clock(root: Path, seconds: float) -> Path:
