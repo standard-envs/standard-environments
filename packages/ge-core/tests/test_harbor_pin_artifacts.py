@@ -1,6 +1,5 @@
-"""Pins for harbor-patches#91, #93, #95 and #96, read from the installed Harbor so a
-replay that loses the restored-reward, manifest, containment, verifier-dir or
-mounted-read rules fails at the pin move."""
+"""Pins for harbor-patches#91, #93, #95 and #96, read from the installed Harbor, so a
+replay that loses one of their rules fails at the pin move."""
 
 from __future__ import annotations
 
@@ -8,7 +7,8 @@ import errno
 import json
 import logging
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -205,9 +205,39 @@ def _mounted_environment(mount: Path) -> AsyncMock:
     """A mocked agent environment whose `/logs/artifacts` is a writable bind mount."""
     environment = _unmounted_environment()
     environment.auto_mounting = True
-    environment.is_path_mounted = MagicMock(return_value=True)
     environment.writable_host_mount_paths = MagicMock(return_value=[mount.resolve()])
+
+    def is_path_mounted(path: str, host_path: Path) -> bool:
+        """Only a path under `/logs/artifacts` is mounted, at the same host path."""
+        posix = PurePosixPath(path)
+        return posix.is_relative_to("/logs/artifacts") and Path(host_path) == (
+            mount.parent.parent / posix.relative_to("/")
+        )
+
+    environment.is_path_mounted = MagicMock(side_effect=is_path_mounted)
     return environment
+
+
+def _recording_target() -> tuple[AsyncMock, dict[str, object]]:
+    """A mocked verifier environment and what it was sent, by target path."""
+    uploads: dict[str, object] = {}
+
+    async def upload_file(*, source_path: Path, target_path: str) -> None:
+        """Record the text of an uploaded file."""
+        uploads[target_path] = Path(source_path).read_text()
+
+    async def upload_dir(*, source_dir: Path, target_dir: str) -> None:
+        """Record the text of every file in an uploaded directory."""
+        uploads[target_dir] = {
+            path.relative_to(source_dir).as_posix(): path.read_text()
+            for path in Path(source_dir).rglob("*")
+            if path.is_file()
+        }
+
+    target = AsyncMock()
+    target.upload_file = AsyncMock(side_effect=upload_file)
+    target.upload_dir = AsyncMock(side_effect=upload_dir)
+    return target, uploads
 
 
 @pytest.mark.parametrize("fault", [False, True], ids=["swap", "host-fault"])
@@ -246,20 +276,7 @@ async def test_the_pin_skips_a_swapped_mounted_entry_and_fails_on_a_host_fault(
         return real_open(dir_fd, name, flags)
 
     monkeypatch.setattr(tar_transfer, "_open_at", open_at)
-    uploaded: list[str] = []
-
-    async def upload_file(*, source_path: Path, target_path: str) -> None:
-        """Record the text of an uploaded file."""
-        uploaded.append(Path(source_path).read_text())
-
-    async def upload_dir(*, source_dir: Path, target_dir: str) -> None:
-        """Record the text of every file in an uploaded directory."""
-        files = (p for p in Path(source_dir).rglob("*") if p.is_file())
-        uploaded.extend(path.read_text() for path in files)
-
-    target = AsyncMock()
-    target.upload_file = AsyncMock(side_effect=upload_file)
-    target.upload_dir = AsyncMock(side_effect=upload_dir)
+    target, uploads = _recording_target()
     handler = ArtifactHandler(
         artifacts=["/logs/artifacts/report.json"], logger=logging.getLogger(__name__)
     )
@@ -280,7 +297,75 @@ async def test_the_pin_skips_a_swapped_mounted_entry_and_fails_on_a_host_fault(
             await upload
             assert "changed while it was being read" in caplog.text
     assert "report.json" in opened
-    assert "host secret" not in uploaded
+    assert "host secret" not in str(uploads)
+
+
+@pytest.mark.parametrize(
+    ("artifacts", "planted", "declared"),
+    [
+        pytest.param(
+            [
+                {"source": "/app/out.json", "destination": "logs/artifacts/sub/o.json"},
+                {"source": "/logs/artifacts"},
+            ],
+            "sub/o.json",
+            "/app/out.json",
+            id="destination-under-the-mount",
+        ),
+        pytest.param(
+            [
+                {"source": "/logs/artifacts", "destination": "agent-output"},
+                {"source": "/logs/artifacts/sub/x.json", "service": "collector"},
+            ],
+            "sub/x.json",
+            "/logs/artifacts/sub/x.json",
+            id="sidecar-source-under-the-mount",
+        ),
+    ],
+)
+async def test_the_pin_refuses_an_entry_written_inside_the_agents_mount(
+    tmp_path: Path,
+    artifacts: list[dict[str, str]],
+    planted: str,
+    declared: str,
+) -> None:
+    """An entry whose copy would land in the agent's mount is recorded failed, written
+    nothing, and never uploaded from what the agent left there; else fail."""
+    from harbor.models.trial.config import ArtifactConfig
+    from harbor.models.trial.paths import EnvironmentPaths
+    from harbor.trial.artifact_handler import ArtifactHandler
+
+    artifacts_dir = tmp_path / "artifacts"
+    mount = artifacts_dir / "logs" / "artifacts"
+    (mount / "sub").mkdir(parents=True)
+    (mount / planted).write_text("agent bytes")
+    environment = _mounted_environment(mount)
+    handler = ArtifactHandler(
+        artifacts=[ArtifactConfig(**entry) for entry in artifacts],
+        logger=logging.getLogger(__name__),
+    )
+
+    manifest = await handler.download_artifacts(
+        environment,
+        artifacts_dir,
+        source_artifacts_dir=EnvironmentPaths().artifacts_dir,
+    )
+
+    assert {e.source: e.status for e in manifest.entries}[declared] == "failed"
+    fetched = [
+        c.kwargs["source_path"]
+        for c in environment.service_download_file.await_args_list
+    ]
+    assert declared not in fetched
+    target, uploads = _recording_target()
+    await handler.upload_artifacts(
+        target,
+        artifacts_dir,
+        source_artifacts_dir=EnvironmentPaths().artifacts_dir,
+        target_artifacts_dir=EnvironmentPaths().artifacts_dir,
+        source_env=environment,
+    )
+    assert declared not in uploads
 
 
 async def test_the_pin_hands_a_mounted_verifier_dir_back_before_the_reward_is_read(
@@ -344,3 +429,67 @@ def test_the_pin_hooks_are_inherited_by_every_ge_docker_environment() -> None:
         SourceDockerEnvironment,
     ):
         assert not hooks & set(vars(environment)), environment.__name__
+
+
+def _source_environment(tmp_path: Path, **kwargs: object) -> Any:
+    """A real SE Docker environment on a trial dir; no Docker call is made."""
+    from harbor.models.task.config import EnvironmentConfig
+    from harbor.models.trial.paths import TrialPaths
+
+    from ge_core.harbor.source_environment import SourceDockerEnvironment
+
+    paths = TrialPaths(tmp_path / "trial")
+    paths.mkdir()
+    return SourceDockerEnvironment(
+        environment_dir=tmp_path,
+        environment_name="pin",
+        session_id="pin",
+        trial_paths=paths,
+        task_env_config=EnvironmentConfig(docker_image="ubuntu:24.04"),
+        **kwargs,
+    )
+
+
+def test_the_pin_lists_the_writable_bind_mounts_of_an_se_docker_environment(
+    tmp_path: Path,
+) -> None:
+    """The inherited discovery names writable bind sources and skips read-only ones."""
+    from harbor.constants import MAIN_SERVICE_NAME
+
+    data, frozen = tmp_path / "data", tmp_path / "frozen"
+    environment = _source_environment(
+        tmp_path,
+        auto_mounting=True,
+        mounts=[
+            {"type": "bind", "source": str(data), "target": "/data"},
+            {"type": "bind", "source": str(frozen), "target": "/f", "read_only": True},
+        ],
+    )
+    paths = environment.trial_paths
+
+    assert environment.writable_host_mount_paths() == [
+        paths.agent_dir.resolve(),
+        paths.verifier_dir.resolve(),
+        paths.host_artifact_path(MAIN_SERVICE_NAME, "/logs/artifacts").resolve(),
+        data.resolve(),
+    ]
+
+
+@pytest.mark.skipif(not hasattr(os, "getuid"), reason="the hand-back needs a host uid")
+@pytest.mark.parametrize("rootless", [False, True], ids=["rootful", "rootless"])
+async def test_the_pin_hands_a_path_back_through_an_se_docker_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rootless: bool
+) -> None:
+    """The inherited hand-back chowns the one path to the host user; else fail."""
+    environment = _source_environment(tmp_path)
+    environment.service_exec = AsyncMock()
+    monkeypatch.setattr(
+        environment, "_is_rootless_docker", AsyncMock(return_value=rootless)
+    )
+
+    await environment.prepare_path_for_host("/logs/verifier")
+
+    owner = "0:0" if rootless else f"{os.getuid()}:{os.getgid()}"
+    environment.service_exec.assert_awaited_once_with(
+        f"chown -R {owner} /logs/verifier", service=None, user="root"
+    )

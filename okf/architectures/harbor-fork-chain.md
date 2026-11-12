@@ -242,10 +242,13 @@ harbor-patches#95 and harbor-patches#96. Upstream's base did not move, and
     source.
   - A host without the no-follow walk (Windows) sends a separate verifier no mounted entry, at any
     step. GE's hosts run Linux.
-- `test_the_pin_skips_a_swapped_mounted_entry_and_fails_on_a_host_fault` and
-  `test_the_pin_hands_a_mounted_verifier_dir_back_before_the_reward_is_read` in
-  `packages/ge-core/tests/test_harbor_pin_artifacts.py` run the installed upload and verifier, so a
-  later replay that loses #96 or #95 fails at the pin move. Both fail on `6eec8148`.
+- In `packages/ge-core/tests/test_harbor_pin_artifacts.py`, `test_the_pin_skips_a_swapped_mounted_entry_and_fails_on_a_host_fault`,
+  `test_the_pin_refuses_an_entry_written_inside_the_agents_mount` (a destination and a sidecar source
+  under the mount) and `test_the_pin_hands_a_mounted_verifier_dir_back_before_the_reward_is_read` run
+  the installed upload, collection and verifier. Two more run the inherited `writable_host_mount_paths`
+  and `prepare_path_for_host` on a real `SourceDockerEnvironment` with the Docker calls stubbed
+  (the chown inside a container is not run). A later replay that loses #96 or #95 fails at the pin
+  move; each of these fails on `6eec8148`.
 
 What changes for GE:
 

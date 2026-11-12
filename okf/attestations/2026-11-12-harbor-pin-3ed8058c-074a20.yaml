@@ -89,3 +89,10 @@
   status: unknown
   method: "Dependency-only: Named because services/api/src/ge_api/docs_seed/task-format.json changed again, by one more sentence in the same artifacts row; no slug, parent, target key, source_refs entry, media or block id moved. The note was searched for task-format and artifacts earlier in this PR (no hit); not re-read."
   details: "Task-format guide's artifacts row also lists a swapped link, a host read fault and the Windows case."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/harbor-pin-3ed8058c"
+  at: "2026-11-12T21:32:56Z"
+  kind: reread
+  status: pass
+  method: "Re-read the tests bullet of the 2026-11-12 pin-move section against packages/ge-core/tests/test_harbor_pin_artifacts.py (20 cases): the swap and host-fault case, the placement-refusal case (destination and sidecar source under the mount), the hand-back case, and the two cases that run writable_host_mount_paths and prepare_path_for_host on a real SourceDockerEnvironment with _is_rootless_docker and service_exec stubbed. Ran the file on 3ed8058c (20 passed) and on 6eec8148 (the eight cases the bullet names fail), and under mutations of mount_placement and of the two hooks. The chown inside a container was not run. The rest of the note was not re-read."
+  details: "The tests bullet names every case the pin now holds for #95 and #96 and says what is stubbed."
