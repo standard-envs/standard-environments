@@ -59,6 +59,7 @@ from ge_api.services.dataset_leaderboard import contributor_label
 from ge_api.services.evaluation_config import (
     campaign_judge_refusal,
     launch_options,
+    reasoning_effort_kwarg,
     same_options,
 )
 from ge_api.services.harness_releases import freeze_launch_versions
@@ -951,6 +952,20 @@ async def start_campaign(
     return result
 
 
+def _kept_default(
+    campaign: Campaign, run: RunGroupLaunchRequest
+) -> RunGroupLaunchRequest:
+    """A join naming no level on a campaign locked at the CLI's default keeps that
+    default, as the round it fills ran; any other join is sent as it came."""
+    if (
+        campaign.reasoning_effort is not None
+        or run.model_effort is not None
+        or reasoning_effort_kwarg(campaign.harness) in run.agent_options
+    ):
+        return run
+    return run.model_copy(update={"keeps_default_effort": True})
+
+
 async def join_campaign(
     session: AsyncSession,
     principal: Principal,
@@ -979,7 +994,7 @@ async def join_campaign(
         version=campaign.harness_version,
         provider=campaign.provider,
         model=campaign.model,
-        run=body.run,
+        run=_kept_default(campaign, body.run),
         max_tasks=body.max_tasks,
     )
     if (replayed := await _replay(session, join, principal)) is not None:

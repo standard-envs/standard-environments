@@ -52,8 +52,20 @@ SHARED_MAKEFILE = Path(__file__).resolve().parents[1] / "Makefile"
 TOOLING = Path(__file__).resolve().parent
 TEMP_GUARD = "cli/tests/test_temp_folder_guard.py"
 TEMP_GUARD_DONE = "GE_PRE_PUSH_TEMP_GUARD_DONE"
+#: Tests that compare the installed Harbor with what GE records about it.
+HARBOR_READERS = (
+    "packages/ge-core/tests/test_harbor_pin.py",
+    "packages/ge-core/tests/test_harness_host_coverage.py",
+    "packages/ge-core/tests/test_harness_launch_snapshot.py",
+    "packages/ge-core/tests/test_harness_registry_integrity.py",
+    "packages/ge-core/tests/test_launch_options.py",
+    "services/api/tests/test_agents_roster.py",
+)
 # Slash-free guard patterns match basenames, as the repository-wide scans do.
 SHARED_GUARD_INPUTS = {
+    # The lock decides which Harbor, and which libraries it loads, are installed;
+    # a pin move changes it and no Harbor test names it.
+    **dict.fromkeys(HARBOR_READERS, ("uv.lock",)),
     # A new revision is named by no test, and the head constant is written by hand.
     "services/api/tests/test_migrations_report.py": (
         "services/api/migrations/versions/*",
@@ -413,10 +425,10 @@ def python_surface(path: str) -> str | None:
     if path.startswith("cli/"):
         return "cli/tests"
     parts = Path(path).parts
-    if len(parts) >= 4 and parts[:2] == ("packages", "plugins"):
+    if parts[:2] == ("packages", "plugins"):
         # A plugin (packages/plugins/<name>/) is not a uv package; its tests sit
-        # beside it.
-        return f"packages/plugins/{parts[2]}/tests"
+        # beside it. A file directly in the folder is in no plugin.
+        return f"packages/plugins/{parts[2]}/tests" if len(parts) >= 4 else None
     if len(parts) >= 3 and parts[0] in {"packages", "services"}:
         return f"{parts[0]}/{parts[1]}/tests"
     return None

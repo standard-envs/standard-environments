@@ -13,8 +13,10 @@ from test_campaign_cells import (
     RETRYABLE,
     _campaign,
     _cells,
+    _evaluated,
     _finish,
     _fresh_campaign,
+    _grading,
     _land,
     _plain_job,
     _trial,
@@ -560,3 +562,185 @@ async def test_one_pass_costs_the_same_over_many_campaigns(
     sa.event.remove(engine, "before_cursor_execute", record)
 
     assert len(statements) == one
+
+
+async def _hand_back(session, started: dict, ordinal: int = 0, **columns) -> None:
+    """Leave one tile as a hand-back wrote it: open, its holder cleared, one return."""
+    await session.execute(
+        sa.update(CampaignTask)
+        .where(
+            CampaignTask.campaign_id == UUID(started["campaign_id"]),
+            CampaignTask.ordinal == ordinal,
+        )
+        .values(
+            **{
+                **campaign_cells.open_cell(datetime.now(UTC)),
+                "return_count": 1,
+                "last_failure": "not_comparable",
+                **columns,
+            }
+        )
+    )
+    await session.commit()
+
+
+async def test_a_handed_back_task_its_group_scored_is_finished_by_the_sweep(
+    client, session, users, fake_catalogs
+) -> None:
+    """A score the campaign once refused is the task's result, so nobody runs or pays
+    for it again; it keeps the mark until the leaderboard can count it."""
+    started, jobs = await _campaign(client, session, fake_catalogs)
+    trial = await _land(session, jobs[0], reward=0.5, configured=False)
+    await _hand_back(session, started)
+
+    await reconcile_campaigns(session)
+
+    [first, second] = await _cells(session, started["campaign_id"])
+    assert (first.state, first.reward) == ("finished", 0.5)
+    assert (first.trial_id, first.job_id) == (trial.trial_id, jobs[0].job_id)
+    assert first.group_id == UUID(started["group_id"])
+    assert (first.contributor_user_id, first.contributor_ref) == (
+        USER,
+        second.contributor_ref,
+    )
+    assert first.claimed_at is not None
+    assert (first.last_failure, first.return_count) == ("not_comparable", 1)
+    campaign = await _fresh_campaign(session, started)
+    assert (campaign.finished_count, campaign.score_so_far) == (1, 0.5)
+
+
+async def test_a_handed_back_task_someone_took_again_stays_theirs(
+    client, session, users, fake_catalogs
+) -> None:
+    """The sweep reads open tiles only, so a new claim keeps its task."""
+    started, jobs = await _campaign(client, session, fake_catalogs)
+    await _land(session, jobs[0], reward=0.5, configured=False)
+    await _hand_back(
+        session,
+        started,
+        state="claimed",
+        contributor_user_id=USER,
+        contributor_ref="ref",
+        contributor_label="Contributor",
+        join_key="again",
+        claimed_at=datetime.now(UTC),
+    )
+
+    await reconcile_campaigns(session)
+
+    [first, _] = await _cells(session, started["campaign_id"])
+    assert (first.state, first.group_id, first.reward) == ("claimed", None, None)
+
+
+async def test_a_handed_back_task_on_a_newer_version_is_left_open(
+    client, session, users, fake_catalogs
+) -> None:
+    """A tile that moved to a newer task version has no run of that version."""
+    started, jobs = await _campaign(client, session, fake_catalogs)
+    await _land(session, jobs[0], reward=0.5, configured=False)
+    await _hand_back(session, started, task_id=uuid4())
+
+    await reconcile_campaigns(session)
+
+    [first, _] = await _cells(session, started["campaign_id"])
+    assert (first.state, first.return_count) == ("open", 1)
+
+
+async def test_a_handed_back_task_short_of_its_attempts_stays_open(
+    client, session, users, fake_catalogs
+) -> None:
+    """One score of two does not finish a task, and the sweep adds no return."""
+    started, jobs = await _campaign(client, session, fake_catalogs, attempts=2)
+    await _trial(session, jobs[0], reward=1.0)
+    await _land(session, jobs[0], reward=None, exception="RuntimeError")
+    [returned, _] = await _cells(session, started["campaign_id"])
+    assert (returned.state, returned.return_count) == ("open", 1)
+
+    await reconcile_campaigns(session)
+
+    [first, _] = await _cells(session, started["campaign_id"])
+    assert (first.state, first.return_count) == ("open", 1)
+
+
+async def test_a_campaign_with_an_uncounted_score_waits_to_publish(
+    client, session, users, fake_catalogs
+) -> None:
+    """Publishing a round short of a task would hide its score; waiting is no failed
+    publish, and the campaign publishes once the leaderboard counts every task."""
+    started, jobs = await _campaign(client, session, fake_catalogs, total=2)
+    await _land(session, jobs[0], reward=1.0)
+    uncounted = await _land(session, jobs[1], reward=1.0, configured=False)
+    assert (await _fresh_campaign(session, started)).status == "complete"
+
+    assert await reconcile_campaigns(session) == 0
+
+    campaign = await _fresh_campaign(session, started)
+    assert campaign.published_at is None
+    assert campaign.publish_error is None
+    assert await _community(session, await _dataset_id(session, started)) is None
+
+    uncounted.evaluation_config = _evaluated()
+    uncounted.evaluation_config_digest = ROUND_DIGEST
+    await session.commit()
+
+    assert await reconcile_campaigns(session) == 1
+    campaign = await _fresh_campaign(session, started)
+    assert (campaign.published_at is not None, campaign.publish_error) == (True, None)
+
+
+async def test_a_mark_the_drain_missed_clearing_is_cleared_by_the_sweep(
+    client, session, users, fake_catalogs, monkeypatch
+) -> None:
+    """A failed campaign step on the commit that made the trial count leaves the mark;
+    the sweep reads marked tiles whose trial now counts, so publishing is not held."""
+    started, jobs = await _campaign(client, session, fake_catalogs)
+    trial = await _land(session, jobs[0], reward=0.5, configured=False)
+
+    async def broken(*_args, **_kwargs):
+        """Fail the cell step inside the commit."""
+        raise RuntimeError("campaign step failed")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(campaign_cells, "recompute_cells", broken)
+        trial.evaluation_config = _evaluated()
+        trial.evaluation_config_digest = ROUND_DIGEST
+        await session.commit()
+    [missed, _] = await _cells(session, started["campaign_id"])
+    assert (missed.state, missed.last_failure) == ("finished", "not_comparable")
+
+    await reconcile_campaigns(session)
+
+    [first, _] = await _cells(session, started["campaign_id"])
+    assert (first.state, first.reward, first.last_failure) == ("finished", 0.5, None)
+
+
+async def test_a_mark_a_missed_regrade_would_clear_is_cleared_by_the_sweep(
+    client, session, users, fake_catalogs, monkeypatch
+) -> None:
+    """A regrade is another trial of the held one's family; when its campaign step
+    fails, the sweep still finds the family's counted grade and moves the tile to it."""
+    started, jobs = await _campaign(client, session, fake_catalogs)
+    original = await _land(session, jobs[0], reward=0.5, configured=False)
+    regrade = await _grading(session, jobs[0], original)
+
+    async def broken(*_args, **_kwargs):
+        """Fail the cell step inside the commit."""
+        raise RuntimeError("campaign step failed")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(campaign_cells, "recompute_cells", broken)
+        made = await _land(session, regrade, reward=0.75)
+    [missed, _] = await _cells(session, started["campaign_id"])
+    assert (missed.trial_id, missed.last_failure) == (
+        original.trial_id,
+        "not_comparable",
+    )
+
+    await reconcile_campaigns(session)
+
+    [first, _] = await _cells(session, started["campaign_id"])
+    assert (first.trial_id, first.reward, first.last_failure) == (
+        made.trial_id,
+        0.75,
+        None,
+    )

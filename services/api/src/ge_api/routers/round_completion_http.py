@@ -11,7 +11,12 @@ from fastapi import HTTPException, status
 from pydantic import ValidationError
 
 from ge_api import leaderboard_admission
-from ge_api.schemas import JobEnvSelectors, RoundCompletionRead, RoundRegradeRead
+from ge_api.schemas import (
+    JobEnvSelectors,
+    RoundAgentCredentialRead,
+    RoundCompletionRead,
+    RoundRegradeRead,
+)
 from ge_api.services.leaderboard_scoring import BenchmarkRevisionNotFound
 from ge_api.services.regrade import RegradeEligibilityUnavailable
 from ge_api.services.round_completion import (
@@ -93,6 +98,15 @@ def completion_read(completion: RoundCompletion) -> RoundCompletionRead:
         harness_versions=completion.harness_versions,
         harness_version=completion.harness_version,
         campaign_id=completion.campaign_id,
+        agent_credentials=[
+            RoundAgentCredentialRead(
+                credential_id=choice.credential_id,
+                label=choice.label,
+                provider=choice.provider,
+                kind=choice.kind,
+            )
+            for choice in completion.agent_credentials
+        ],
     )
 
 

@@ -361,6 +361,31 @@ describe("the task grid", () => {
     expect(tileAt(2)).toHaveAccessibleName("Task 3: open");
   });
 
+  it("marks a finished task the leaderboard cannot count yet, and says so", async () => {
+    renderBoard(campaign(), [
+      finished(0, 0.75, { contributorLabel: "Sam", lastFailure: "not_comparable" }),
+      finished(1, 0.5, { contributorLabel: "Sam", returnCount: 1, lastFailure: "not_comparable" }),
+      finished(2, 1, { contributorLabel: "Sam" }),
+    ]);
+    await screen.findByRole("group", { name: "Benchmark tasks" });
+
+    expect(tileAt(0)).toHaveAccessibleName("Task 1: task-0 · finished · Sam · 0.75 · not on the leaderboard yet");
+    expect(tileAt(1)).toHaveAccessibleName("Task 2: task-1 · finished · Sam · 0.50 · not on the leaderboard yet · returned 1x");
+    expect(tileAt(0).querySelector('[data-mark="not-on-leaderboard"]')).not.toBeNull();
+    expect(tileAt(2).querySelector('[data-mark="not-on-leaderboard"]')).toBeNull();
+    expect(screen.getByRole("list", { name: "Tile states" })).toHaveTextContent("Scored, not on the leaderboard yet");
+  });
+
+  it("says a complete campaign waits to publish while a score is not on the leaderboard", async () => {
+    renderBoard(
+      campaign({ status: "complete" }),
+      [finished(0, 1), finished(1, 1, { lastFailure: "not_comparable" })],
+    );
+
+    expect(await screen.findByText("Waiting to publish: 1 finished task is not on the leaderboard yet.")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
   it("draws a 10,000-task benchmark, and one row's update changes one tile", () => {
     const tiles = [tile(0, { state: "running", jobId: JOB }), finished(9_999, 1)];
     const client = new QueryClient();

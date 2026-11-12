@@ -31,7 +31,8 @@ usable.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
+from decimal import Decimal
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
@@ -139,6 +140,10 @@ class UserCredential(Base):
         sa.ForeignKey("user_credentials.credential_id", ondelete="SET NULL"),
         index=True,
     )
+    #: A balance the owner copied from the provider, in USD; set with its read day.
+    stated_balance: Mapped[Decimal | None] = mapped_column(sa.Numeric)
+    #: The day the owner read `stated_balance`; Check usage subtracts spend after it.
+    stated_balance_on: Mapped[date | None] = mapped_column(sa.Date)
 
     @property
     def is_live(self) -> bool:
@@ -165,3 +170,6 @@ class StoredCredentialUsage(Base):
     balance: Mapped[dict[str, str] | None] = mapped_column(JSONB)
     spent: Mapped[dict[str, str] | None] = mapped_column(JSONB)
     checked_at: Mapped[datetime] = mapped_column(Timestamp, nullable=False)
+    #: The entered balance the estimate used; a changed balance hides the read.
+    stated_balance: Mapped[Decimal | None] = mapped_column(sa.Numeric)
+    stated_balance_on: Mapped[date | None] = mapped_column(sa.Date)

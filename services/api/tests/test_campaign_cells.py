@@ -394,7 +394,7 @@ async def test_a_regrade_of_a_trial_its_cell_gave_back_is_not_locked(
     """A returned task no longer rests on that trial, so regrading it cannot hold the
     campaign's result, and nothing locks it, the lane included."""
     started, jobs = await _campaign(client, session, fake_catalogs)
-    await _land(session, jobs[0], reward=0.25, configured=False)
+    await _land(session, jobs[0], reward=None, exception="RuntimeError")
     [first, _] = await _cells(session, started["campaign_id"])
     assert (first.state, first.group_id) == ("open", None)
 
@@ -577,17 +577,52 @@ async def test_a_task_short_of_its_attempts_returns_whole(
     assert first.finished_at is None
 
 
-async def test_a_graded_trial_outside_the_round_returns_the_task(
+async def test_a_scored_trial_no_round_can_hold_still_finishes_its_task(
     client, session, users, fake_catalogs
 ) -> None:
-    """With no stored configuration it cannot enter a round, whatever it scored."""
+    """With no stored configuration the leaderboard cannot count it, so the task is
+    finished on its score and marked, never handed back to be run again."""
     started, jobs = await _campaign(client, session, fake_catalogs)
 
-    await _land(session, jobs[0], reward=1.0, configured=False)
+    trial = await _land(session, jobs[0], reward=1.0, configured=False)
 
     [first, _] = await _cells(session, started["campaign_id"])
-    assert (first.state, first.last_failure) == ("open", "not_comparable")
-    assert first.reward is None
+    assert (first.state, first.reward) == ("finished", 1.0)
+    assert first.trial_id == trial.trial_id
+    assert first.group_id == UUID(started["group_id"])
+    assert (first.last_failure, first.return_count) == ("not_comparable", 0)
+    campaign = await _fresh_campaign(session, started)
+    assert (campaign.finished_count, campaign.score_so_far) == (1, 1.0)
+    assert campaign.config_digest is None
+
+
+async def test_the_mark_clears_when_the_leaderboard_can_count_the_trial(
+    client, session, users, fake_catalogs
+) -> None:
+    """A backfilled record reaches the tile through the same drain as any score."""
+    started, jobs = await _campaign(client, session, fake_catalogs)
+    trial = await _land(session, jobs[0], reward=1.0, configured=False)
+
+    trial.evaluation_config = _evaluated()
+    trial.evaluation_config_digest = ROUND_DIGEST
+    await session.commit()
+
+    [first, _] = await _cells(session, started["campaign_id"])
+    assert (first.state, first.last_failure) == ("finished", None)
+    campaign = await _fresh_campaign(session, started)
+    assert campaign.config_digest == ROUND_DIGEST
+
+
+async def test_a_failed_run_still_returns_its_task(
+    client, session, users, fake_catalogs
+) -> None:
+    """Only a score fills a task: a run that ends with none comes back as before."""
+    started, jobs = await _campaign(client, session, fake_catalogs)
+
+    await _land(session, jobs[0], reward=None, exception="RuntimeError")
+
+    [first, _] = await _cells(session, started["campaign_id"])
+    assert (first.state, first.return_count, first.reward) == ("open", 1, None)
 
 
 async def test_error_text_never_reaches_the_board(

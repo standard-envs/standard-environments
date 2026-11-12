@@ -94,7 +94,10 @@ from ge_api.services.endpoints import (
     owned_alias_facts,
     self_hosted_route_refusal,
 )
-from ge_api.services.evaluation_config import campaign_judge_refusal
+from ge_api.services.evaluation_config import (
+    campaign_judge_refusal,
+    reasoning_effort_kwarg,
+)
 from ge_api.services.harness_releases import HarnessVersionRefused, release_digests
 from ge_api.services.job_env import JobEnvRefused, build_job_env
 from ge_api.services.model_catalogs import (
@@ -3062,6 +3065,18 @@ def _how_to_name_a_level(alone: bool) -> str:
     return "a level applies to one agent and one model per job, so split the launch"
 
 
+def _refuse_a_level_beside_a_kept_default(
+    agents: Sequence[str], agent_kwargs: Mapping[str, object]
+) -> None:
+    """A launch keeping a round's default effort sends no level, or it would store one
+    and miss the round it replays."""
+    for agent in agents:
+        if reasoning_effort_kwarg(agent) in agent_kwargs:
+            raise JobSubmissionRefused(
+                f"{agent} keeps the round's default effort, so it names no level"
+            )
+
+
 def _refuse_a_tiered_model_without_effort(
     catalogs: ModelCatalogService | None,
     served_by_provider: Mapping[str, ModelCatalog],
@@ -3640,6 +3655,7 @@ async def submit_task_job(
     run_group_id: UUID | None = None,
     cheaperinference_byok_enabled: bool = False,
     model_effort: str | None = None,
+    keeps_default_effort: bool = False,
     agent_options: Mapping[str, Any] | None = None,
     image_publish_workflow_id: str | None = None,
     sandbox_preflight_pending: bool = False,
@@ -3656,6 +3672,7 @@ async def submit_task_job(
     `image_publish_workflow_id` holds the job on the publish submit started
     (422); `sandbox_preflight_pending` on the worker's registry probe (427).
     `continue_until_budget` overrides `task_continuation`'s default when set.
+    `keeps_default_effort` replays a round recorded at the CLI's default: no level.
     """
     normalized_targets = tuple(targets or ())
     if normalized_targets and (agents or models):
@@ -4026,7 +4043,12 @@ async def submit_task_job(
             catalog_evidence=not normalized_targets,
         )
 
-    if gateway_model is None:
+    # Review finding shown invalid: any API caller may set the flag, as the owner chose
+    # (2026-11-11 rules box): only old default rounds need it, the launcher never sends
+    # it, and a run naming no level is what the round it fills ran.
+    if keeps_default_effort:
+        _refuse_a_level_beside_a_kept_default(effective_agents, agent_kwargs)
+    elif gateway_model is None:
         _refuse_a_tiered_model_without_effort(
             catalogs, served_by_provider, effective_agents, models or (), agent_kwargs
         )
@@ -4075,7 +4097,11 @@ async def submit_task_job(
             raise JobSubmissionRefused(
                 "OpenRouter credential became unusable during route preparation"
             )
-        missing_level = _direct_target_without_effort(prepared_route, agent_kwargs)
+        missing_level = (
+            None
+            if keeps_default_effort
+            else _direct_target_without_effort(prepared_route, agent_kwargs)
+        )
         if missing_level is not None:
             await _abandon_prepared_route(model_gateway, prepared_route)
             several = "" if len(prepared_route.targets) == 1 else ", one target per job"

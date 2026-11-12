@@ -180,3 +180,18 @@ async def test_a_gateway_tier_the_cli_cannot_take_is_nothing_to_choose() -> None
         {},
     )
     assert catalogs.read == ["openrouter"]
+
+
+@pytest.mark.parametrize("agent", TIERED_CLIS)
+def test_a_launch_keeping_a_rounds_default_names_no_level(agent: str) -> None:
+    """A fill of a round recorded at the CLI's default is admitted with no level."""
+    jobs._refuse_a_level_beside_a_kept_default([agent], {})
+
+
+@pytest.mark.parametrize("agent", TIERED_CLIS)
+def test_a_level_beside_a_kept_default_is_refused(agent: str) -> None:
+    """A level would be stored and miss the default round the launch replays."""
+    with pytest.raises(jobs.JobSubmissionRefused, match="names no level"):
+        jobs._refuse_a_level_beside_a_kept_default(
+            [agent], {reasoning_effort_kwarg(agent): "high"}
+        )

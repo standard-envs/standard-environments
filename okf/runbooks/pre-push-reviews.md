@@ -195,6 +195,10 @@ A generic guard that scans many files runs for the input patterns listed beside 
 `cli/tests/test_gateway_runtime_pin.py`, which runs for a change to the gateway facade's
 source, a workspace package's `src` or `pyproject.toml`, `images/gateway-runtime/` or
 `uv.lock`, and fails when the pinned facade image was built from different source.
+Since 2026-11-11 a `uv.lock` change also selects the six tests that compare the installed
+Harbor with what GE records about it (`HARBOR_READERS`): a Harbor pin move changes the
+lock, and no Harbor test names it. A package's `pyproject.toml` alone selects none of
+them. They are listed in "Moving this repo's pin" in `okf/runbooks/harbor-update.md`.
 A file under an `OWNED_TREES` row is owned by that row's test: the run-analysis eval
 tasks by the test that rebuilds and compares them, migrations by
 `services/api/tests/test_migrations.py`. Any other Python file a plugin's tests cannot

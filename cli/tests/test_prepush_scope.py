@@ -1738,6 +1738,13 @@ def test_a_generated_eval_task_file_is_owned_by_the_generator_test(tail: str) ->
     assert path not in unknown
 
 
+def test_a_file_beside_the_plugins_selects_no_folder_that_does_not_exist() -> None:
+    """`packages/plugins/README.md` is in no plugin; pytest cannot run a folder
+    that is not there."""
+    roots, _, _ = gate.touched_surfaces(["packages/plugins/README.md"])
+    assert "packages/plugins/tests" not in roots
+
+
 def test_another_plugin_manifest_does_not_select_the_run_analysis_tests() -> None:
     """The ge-core plugin tests load only run-analysis; task-qa's manifest skips."""
     roots, _, _ = gate.touched_surfaces(["packages/plugins/task-qa/plugin.toml"])
@@ -2101,3 +2108,27 @@ def test_zero_runs_its_lockfile_types_and_isolated_tests(
             "scripts/run_zero_tests.py",
         ],
     ]
+
+
+def test_a_lock_change_runs_every_test_that_reads_installed_harbor(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A Harbor pin move changes the lock, which no Harbor test names."""
+    monkeypatch.chdir(Path(__file__).resolve().parents[2])
+    readers = set(gate.HARBOR_READERS)
+    assert "packages/ge-core/tests/test_harness_launch_snapshot.py" in readers
+    # A renamed reader would drop out of the selection without a word.
+    assert all(Path(reader).is_file() for reader in readers)
+    assert set(gate._shared_guard_readers("uv.lock")) >= readers
+
+
+def test_a_package_manifest_alone_selects_no_harbor_reader(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Only the lock decides what is installed, so a manifest edit stays cheap."""
+    monkeypatch.chdir(Path(__file__).resolve().parents[2])
+    for manifest in (
+        "packages/ge-okf/pyproject.toml",
+        "packages/ge-core/pyproject.toml",
+    ):
+        assert not set(gate._shared_guard_readers(manifest)) & set(gate.HARBOR_READERS)
