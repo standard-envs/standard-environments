@@ -258,8 +258,9 @@ harbor-patches#91 and harbor-patches#93. Upstream's base did not move.
   rules GE's trust in a collected reward rests on, so a later replay that loses one fails at the
   pin move: a sidecar's restored reward is kept and a main-service overlap is not, a row counts
   only with `provenance`, no artifact may land on `manifest.json`, and a `//` source or a planted
-  link stays under the artifacts dir. All eleven cases fail on `27daba73`. Windows paths, regrade
-  reporting and the verifier upload's refusal warning stay with the fork's own tests.
+  link stays under the artifacts dir. Every case fails on `27daba73`. Windows paths, regrade
+  reporting and the verifier upload's refusal stay with the fork's own tests
+  (`tests/unit/test_verifier.py`, `test_regrade_artifact_symlinks.py`, `test_trial_artifact_symlinks.py`).
 
 What changes for GE:
 
