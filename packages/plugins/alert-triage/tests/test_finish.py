@@ -7,6 +7,7 @@ import json
 import os
 import subprocess
 from dataclasses import replace
+from pathlib import Path
 
 import alert_triage.execute.finish as finish_module
 import pytest
@@ -254,3 +255,17 @@ def test_start_without_an_earlier_push_branches_from_the_default_branch(repo, ru
     """A first run starts the bot branch from the default branch, as the fixer's worktree does."""
     assert main(["start", "--repo", str(repo), "--target", "ge-smoke-target", "--branch", BRANCH]) == 0
     assert git(repo, "rev-parse", "HEAD") == git(repo, "rev-parse", "origin/main")
+
+
+def test_the_gate_setup_script_finds_runuser_under_the_sandbox_path():
+    """A role's PATH is `SANDBOX_PATH` (no sbin), and Debian keeps `runuser` in /usr/sbin,
+    so start-test-postgres must add sbin itself (github-actions review, PR 1773)."""
+    from ge_core.plugin_exec import SANDBOX_PATH
+
+    script = Path(__file__).resolve().parents[4] / "images" / "plugin-run" / "start-test-postgres.sh"
+    lines = script.read_text().splitlines()
+    setup = "\n".join(lines[: next(i for i, line in enumerate(lines) if line.startswith("cluster="))])
+    done = subprocess.run(
+        ["sh", "-c", setup + '\necho "$PATH"'], env={"PATH": SANDBOX_PATH}, capture_output=True, text=True, check=True
+    )
+    assert "/usr/sbin" in done.stdout.strip().split(":")

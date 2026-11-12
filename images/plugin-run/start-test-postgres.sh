@@ -3,6 +3,9 @@
 # databases use (CLAUDE.md Database rule 2). Safe to run again: a running cluster is left alone.
 # pg_ctlcluster runs the server as `postgres`, since the role's container runs as root.
 set -eu
+# A role's PATH has no sbin, where Debian keeps runuser; this root-only setup adds it.
+PATH="/usr/local/sbin:/usr/sbin:/sbin:$PATH"
+export PATH
 cluster=$(pg_lsclusters --no-header | awk 'NR == 1 { print $1, $2 }')
 if [ -z "$cluster" ]; then
   pg_createcluster "$(ls /usr/lib/postgresql | sort -n | tail -n 1)" main

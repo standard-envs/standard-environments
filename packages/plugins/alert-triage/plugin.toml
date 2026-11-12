@@ -28,7 +28,7 @@ name = "executor"
 harnesses = ["claude-code"]
 prompt_file = "executor-prompt.md"
 # The portable part of the principal's Claude Code settings (`scripts/executor_settings.py`).
-claude_settings = "config/executor-settings.json"
+claude_settings = "src/config/executor-settings.json"
 
 # The kit the principal's own session babysits PRs with: ce-babysit-pr (its pr-snapshot
 # watcher), ce-resolve-pr-feedback and the rest, at the version used on 2026-11-11.

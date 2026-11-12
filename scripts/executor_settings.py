@@ -2,7 +2,7 @@
 `~/.claude/settings.json`, keeping only keys that work off the Mac.
 
     uv run python scripts/executor_settings.py \
-        packages/plugins/alert-triage/config/executor-settings.json
+        packages/plugins/alert-triage/src/config/executor-settings.json
 
 Hooks, plugins, LifeOS paths, UI and personal fields stay behind (Production rule 1):
 plugins ship as pinned skills (`[[roles.claude_plugins]]`), the model comes per run.
