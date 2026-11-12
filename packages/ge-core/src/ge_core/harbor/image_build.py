@@ -403,6 +403,8 @@ class TaskImageBuilder:
     def tool_proxied(self, recipe: ImageRecipe) -> tuple[Path, list[str]]:
         """The recipe and its proxy arguments for tools ignoring HTTP(S)_PROXY: a copy
         declaring each in every stage, except offline or for one the recipe sets."""
+        # Review (#1765): synchronous on purpose; a few-KB recipe read and copy, beside
+        # the synchronous save() and record() build_recipe makes before a long build.
         variables = {} if self.offline_runs else self.network.tool_proxy_variables()
         text = recipe.dockerfile.read_text(encoding="utf-8") if variables else ""
         args: list[str] = []

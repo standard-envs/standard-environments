@@ -527,8 +527,8 @@ async def _generation_rotation_probe(
             return {}
 
         def container_environment(self):
-            """The creator's variables: none, as above."""
-            return {}
+            """The creator's proxy variables for tools that ignore HTTP(S)_PROXY."""
+            return {"JAVA_TOOL_OPTIONS": "-Dhttps.proxyHost=proxy"}
 
     async def close():
         """Close the mock content-addressed storage channel."""
@@ -561,6 +561,13 @@ async def _generation_rotation_probe(
 
     def create(request, auth, work, *args, **kwargs):
         """Simulate the native creator changing only its private login file."""
+        if not real_network:
+            env = kwargs["container_args"]
+            assert "JAVA_TOOL_OPTIONS=-Dhttps.proxyHost=proxy" in env
+            assert (
+                env[env.index("JAVA_TOOL_OPTIONS=-Dhttps.proxyHost=proxy") - 1]
+                == "--env"
+            )
         if default_image:
             assert kwargs["generator_image"] == "ge-task-build-owned:environment-main"
             assert "image" not in closed

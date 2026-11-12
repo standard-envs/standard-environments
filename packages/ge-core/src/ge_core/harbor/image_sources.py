@@ -257,7 +257,8 @@ def _dockerfile_instructions(text: str, ends: list[int] | None = None) -> Iterat
 
 
 def _assigned_names(line: str) -> set[str]:
-    """The names an ARG or ENV instruction sets, exactly as written."""
+    """The names an ARG or ENV instruction gives a value, exactly as written; a bare
+    `ARG NAME` only declares, and takes the value a build argument passes."""
     command, rest = (line.split(None, 1) + ["", ""])[:2]
     if command.upper() not in ("ARG", "ENV"):
         return set()
@@ -267,6 +268,8 @@ def _assigned_names(line: str) -> set[str]:
         words = rest.split()
     if command.upper() == "ENV" and words and "=" not in words[0]:
         return {words[0]}  # the legacy `ENV NAME value` form
+    if command.upper() == "ARG":
+        words = [word for word in words if "=" in word]
     return {word.split("=", 1)[0] for word in words}
 
 

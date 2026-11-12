@@ -917,8 +917,8 @@ def test_a_recipe_setting_the_stage_arg_itself_is_left_alone():
 
 
 def test_only_a_stage_arg_or_env_setting_the_name_keeps_the_recipe_as_written():
-    """Reads, values, other casings, longer names and a global ARG leave the stage
-    arg in; a stage's own ARG or ENV (either form) keeps the recipe as written."""
+    """Reads, values, other casings, longer names, a bare stage ARG and a global ARG
+    leave the stage arg in; a stage's ARG with a value or ENV keeps it as written."""
     from ge_core.harbor.image_sources import with_stage_arg
 
     name = "JAVA_TOOL_OPTIONS"
@@ -926,6 +926,7 @@ def test_only_a_stage_arg_or_env_setting_the_name_keeps_the_recipe_as_written():
         "# JAVA_TOOL_OPTIONS unset here\nARG JAVA_TOOL_OPTIONS_EXTRA\n",
         "ENV OPTS=$JAVA_TOOL_OPTIONS\nENV OPTS2=${JAVA_TOOL_OPTIONS}\n",
         'ENV X="a JAVA_TOOL_OPTIONS b"\nENV java_tool_options=-Xmx1g\n',
+        "ARG JAVA_TOOL_OPTIONS\nRUN mvn -B package\n",
     ):
         assert with_stage_arg("FROM a\n" + body, name) == f"FROM a\nARG {name}\n" + body
     assert (
