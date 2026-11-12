@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import tomllib
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -154,17 +155,35 @@ def read_secrets(entry: RunnerEntry, env_file: Path | str | None = None) -> dict
     return found
 
 
+def read_env_file(path: Path | str | None) -> dict[str, str]:
+    """Every NAME=value line of an env file, read line by line and never sourced."""
+    if path is None:
+        return {}
+    found: dict[str, str] = {}
+    for line in Path(path).read_text(encoding="utf-8").splitlines():
+        name, eq, value = line.partition("=")
+        if eq and name.strip() and not name.lstrip().startswith("#"):
+            found[name.strip()] = value.strip()
+    return found
+
+
 def agent_env(
-    entry: RunnerEntry, ctx: Mapping[str, str], secrets: Mapping[str, str] | None = None
+    entry: RunnerEntry,
+    ctx: Mapping[str, str],
+    secrets: Mapping[str, str] | None = None,
+    home_files: Path | str | None = None,
 ) -> dict[str, str]:
     """The environment one agent process gets: a named few variables, the entry's own, its secrets.
 
-    The folders the entry asks for are made here, so they exist before the agent starts.
+    The folders the entry asks for are made here, so they exist before the agent starts, and
+    `home_files` (an order's login or settings files) is copied into the agent's own home.
 
     The agent reads untrusted code, so it inherits only what the entry lists, never the
     caller's whole environment.
     """
     for folder in entry.make_dirs:
         Path(folder.format_map(ctx)).mkdir(parents=True, exist_ok=True)
+    if home_files is not None:
+        shutil.copytree(home_files, ctx["home"], dirs_exist_ok=True)
     inherited = {k: os.environ[k] for k in entry.pass_env if k in os.environ}
     return {**inherited, **{k: v.format_map(ctx) for k, v in entry.env.items()}, **(secrets or {})}

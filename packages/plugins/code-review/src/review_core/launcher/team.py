@@ -179,6 +179,7 @@ def run_team(
     on_event: Callable[[dict], None] | None = None,
     parallel: int | None = None,
     secrets: Mapping[str, str] | None = None,
+    home_files: Path | None = None,
 ) -> TeamOutcome:
     """Start each reviewer as its own agent, then the validator when a finding needs one.
 
@@ -205,7 +206,7 @@ def run_team(
         # Its own skill and no other: the folder its host lists skills from holds one.
         shutil.copytree(skills_dir / skill, Path(entry.skills_copy_to.format_map(ctx)) / skill)
         folder.joinpath("prompt.txt").write_text(prompt, encoding="utf-8")
-        env = agent_env(entry, ctx, secrets)
+        env = agent_env(entry, ctx, secrets, home_files)
         env["PATH"] = os.pathsep.join(p for p in (str(bin_dir), env.get("PATH", "")) if p)
         argv = [a.format_map(ctx) for a in entry.argv]
         tell("agent.started", name, model=wanted)

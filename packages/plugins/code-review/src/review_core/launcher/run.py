@@ -48,6 +48,7 @@ from review_core.launcher.runners import (
     RunnerEntry,
     agent_env,
     load_registry,
+    read_env_file,
     read_secrets,
 )
 from review_core.launcher.team import (
@@ -326,6 +327,8 @@ def run_review(
     reviewers: Sequence[str] | None = None,
     models: Mapping[str, str] | None = None,
     parallel: int | None = None,
+    order_env: Path | str | None = None,
+    home_files: Path | str | None = None,
 ) -> ReviewResult:
     """Run one review of base..head in workdir and write review.json and manifest.json.
 
@@ -348,12 +351,15 @@ def run_review(
     own skill, and then the validator. A separate run may be of fewer reviewers (`reviewers`),
     may give a reviewer its own model (`models`, by reviewer name) and may limit how many run
     at once (`parallel`); it has no main agent, so it writes no summary of the change.
+    order_env is an env file whose every variable the agent is given, and home_files a folder
+    copied into each agent's own home: how a platform order's gateway address or login arrives.
     """
     registry = load_registry(registry_path)
     if runner not in registry:
         raise RegistryError(f"no runner entry named {runner!r}")
     entry = registry[runner]
-    keys = read_secrets(entry, env_file)  # a run without its key starts no agent
+    # A run without its key starts no agent; an order's variables all reach the agent.
+    keys = {**read_secrets(entry, env_file), **read_env_file(order_env)}
     if team not in TEAMS:
         raise ValueError(f"team must be one of {', '.join(TEAMS)}, not {team!r}")
     separate = team == "separate"
@@ -450,7 +456,7 @@ def run_review(
             extras.append(f"The change is also in the file `{DIFF_NAME}` in the current directory.")
         ctx["prompt"] = render_prompt(base, head, out_dir, skills_copy, extras, where=where)
         argv = [a.format_map(ctx) for a in entry.argv]
-        env = agent_env(entry, ctx, keys)
+        env = agent_env(entry, ctx, keys, home_files)
         shutil.copytree(skills_dir, skills_copy, dirs_exist_ok=True)
         script = skills_copy / "review-orchestrator" / "scripts" / "aggregate.py"
         aggregate = bin_dir / AGGREGATE_COMMAND
@@ -479,6 +485,7 @@ def run_review(
             codex_home=codex_home.resolve(), cli_version=cli_version, timeout_sec=timeout_sec,
             idle_sec=idle_sec, bin_dir=bin_dir, reader=BlobReader(trees / "head", trees / "base"),
             launch=_launch, on_event=on_event, parallel=parallel, secrets=keys,
+            home_files=Path(home_files) if home_files else None,
         )  # fmt: skip
         run_dir.joinpath("team.json").write_text(json.dumps(team_record(outcome), indent=2) + "\n")
         meta, notes = team_meta(outcome), list(outcome.reasons)

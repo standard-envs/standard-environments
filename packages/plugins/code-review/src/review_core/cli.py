@@ -84,6 +84,9 @@ def _parser() -> argparse.ArgumentParser:
         "--env-file", default=None, help="file the search command reads the key from"
     )
     review.add_argument("--idle-sec", type=int, default=600, help="stop a run silent this long")
+    review.add_argument("--team", default=None, help="one or separate (default: the row's)")
+    review.add_argument("--order-env", default=None, help="env file whose variables the agent gets")
+    review.add_argument("--home-files", default=None, help="folder copied into each agent's home")
     review.add_argument(
         "--prior-review", default=None, help="file of this pull request's earlier findings"
     )
@@ -107,7 +110,8 @@ def main(argv: list[str] | None = None) -> int:
         out_dir=args.out, runs_dir=args.runs, registry_path=args.registry,
         slice_paths=args.path, task_text=args.task_text, context_command=args.context_command,
         case=args.case, idle_sec=args.idle_sec, store=args.store, env_file=args.env_file,
-        prior_review=args.prior_review,
+        prior_review=args.prior_review, order_env=args.order_env, home_files=args.home_files,
+        **({"team": args.team} if args.team else {}),
     )  # fmt: skip
     for row in result.document["envelope"]["reviewers"]:
         print(f"{row['reviewer']}: {row['outcome']} ({row['findings_count']} findings)")
