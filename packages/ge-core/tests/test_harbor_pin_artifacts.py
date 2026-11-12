@@ -379,6 +379,52 @@ async def test_the_pin_refuses_an_entry_written_inside_the_agents_mount(
     assert [key for key in uploads if key != "/logs/artifacts"] == []
 
 
+async def test_the_pin_refuses_an_entry_written_inside_a_second_writable_bind_mount(
+    tmp_path: Path,
+) -> None:
+    """A mount besides `/logs/artifacts` that the environment lists is refused as the
+    agent's too: nothing is written into it or uploaded from it; else fail."""
+    from harbor.models.trial.config import ArtifactConfig
+    from harbor.models.trial.paths import EnvironmentPaths
+    from harbor.trial.artifact_handler import ArtifactHandler
+
+    artifacts_dir = tmp_path / "artifacts"
+    mount = artifacts_dir / "logs" / "artifacts"
+    extra = artifacts_dir / "scratch"
+    mount.mkdir(parents=True)
+    extra.mkdir()
+    (extra / "out.json").write_text("agent bytes")
+    environment = _mounted_environment(mount)
+    environment.writable_host_mount_paths = MagicMock(
+        return_value=[mount.resolve(), extra.resolve()]
+    )
+    handler = ArtifactHandler(
+        artifacts=[
+            ArtifactConfig(source="/app/out.json", destination="scratch/out.json")
+        ],
+        logger=logging.getLogger(__name__),
+    )
+
+    manifest = await handler.download_artifacts(
+        environment,
+        artifacts_dir,
+        source_artifacts_dir=EnvironmentPaths().artifacts_dir,
+    )
+
+    assert {e.source: e.status for e in manifest.entries}["/app/out.json"] == "failed"
+    environment.service_download_file.assert_not_awaited()
+    assert (extra / "out.json").read_text() == "agent bytes"
+    target, uploads = _recording_target()
+    await handler.upload_artifacts(
+        target,
+        artifacts_dir,
+        source_artifacts_dir=EnvironmentPaths().artifacts_dir,
+        target_artifacts_dir=EnvironmentPaths().artifacts_dir,
+        source_env=environment,
+    )
+    assert [key for key in uploads if key != "/logs/artifacts"] == []
+
+
 async def test_the_pin_hands_a_mounted_verifier_dir_back_before_the_reward_is_read(
     tmp_path: Path,
 ) -> None:

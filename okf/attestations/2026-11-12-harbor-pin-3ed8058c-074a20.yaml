@@ -103,3 +103,10 @@
   status: pass
   method: "Re-read the tests bullet of the 2026-11-12 section against packages/ge-core/tests/test_harbor_pin_artifacts.py (21 cases): the swap test now has a leaf, a parent and a host-fault case, with the mount declared after the entry so the entry's own walk meets the swap; the placement-refusal case now asserts no upload other than the mount's own copy. Ran the file on 3ed8058c (21 passed) and on 6eec8148 (the cases the bullet names fail), and under mutations that open the entry's parents, or its leaf, without O_NOFOLLOW, and that let the upload send a refused entry. The rest of the note was not re-read."
   details: "The tests bullet says the swap case covers a swapped parent as well as the entry."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/harbor-pin-3ed8058c"
+  at: "2026-11-12T22:14:10Z"
+  kind: reread
+  status: pass
+  method: "Re-read the tests bullet of the 2026-11-12 section against packages/ge-core/tests/test_harbor_pin_artifacts.py (22 cases): the new case gives the mocked environment a second writable mount besides /logs/artifacts, declares a destination under it, and asserts the entry is recorded failed, never downloaded, left as the agent wrote it and not uploaded; it fails under a mutation that hardcodes /logs/artifacts in place of writable_host_mount_paths() and on 6eec8148. The rest of the note was not re-read."
+  details: "The tests bullet also names the case for a second writable bind mount."
