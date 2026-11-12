@@ -40,3 +40,10 @@
   status: pass
   method: "Read open-code-review-eval.md whole against the private copy davidbzyk/open-code-review-private at 83d58ed (evals/cases.toml, evals/se.toml, evals/tasks) and this repository's code-review team tasks; read the OWNED_TREES and SHARED_GUARD_INPUTS paragraph of pre-push-reviews.md against scripts/run_touched_tests.py."
   details: "The Open Code Review eval tasks left this repository for the private copy; the note says where each part lives and adds the second real trial; pre-push-reviews.md drops the removed owned tree."
+- note: "okf/architectures/code-review-plugin.md"
+  by: "claude/ocr-evals-out"
+  at: "2026-11-12T00:05:56Z"
+  kind: reread
+  status: pass
+  method: "Read the 'Open Code Review' paragraph of code-review-plugin.md against davidbzyk/open-code-review-private at 83d58ed (evals/cases.toml) and .github/workflows/open-code-review.yml; the rest of the note was not re-read."
+  details: "The paragraph named packages/plugins/open-code-review/cases.toml, which this PR removes; it now names the private repository's evals/cases.toml and its pinned commit."
