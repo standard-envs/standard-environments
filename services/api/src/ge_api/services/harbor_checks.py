@@ -440,6 +440,10 @@ async def enqueue_harbor_checks(
         judge_env = _pick_judge(
             agent, model, pick, credential, through_gateway, gateway_lifecycle
         )
+        # Review finding shown invalid: the judge's credential reaches the task's
+        # verifier as any run's CLI judge does (worker `judge_credential`, scrubbed on
+        # read); the owner accepted a pick's credential in the task's throwaway VM
+        # (2026-11-12).
         if judge_env is not None:
             env, judge_credential_id = {**(env or {}), **judge_env}, credential_id
     try:

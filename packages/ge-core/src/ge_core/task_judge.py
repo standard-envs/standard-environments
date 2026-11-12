@@ -77,6 +77,10 @@ def pick_judge_env(
     """The judge selectors a CLI pick names on its own credential: the CLI's judge when
     it runs the credential natively, the key provider's own-key route through the
     gateway; None when the pick cannot judge."""
+    # Review finding shown invalid: a key its CLI runs natively (Anthropic on
+    # claude-code, OpenAI on codex) judges as that CLI directly, as the checker runs it
+    # (`picks_through_gateway`) and as CLI judge rows take `api_key`; only a key routed
+    # through the gateway judges on its own-key route (plan, 2026-11-12).
     if through_gateway:
         row = MODEL_PROVIDERS.get(credential_provider or "")
         routed = row is not None and row in _judges(JudgeSelector.PROVIDER_ROUTE)

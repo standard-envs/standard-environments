@@ -77,6 +77,23 @@ def test_a_sign_in_on_a_cli_with_a_judge_judges_as_that_cli() -> None:
     }
 
 
+def test_a_key_its_cli_runs_natively_judges_as_that_cli() -> None:
+    """An Anthropic key on claude-code runs direct, so it judges as the CLI."""
+    env = pick_judge_env(
+        "claude-code",
+        "claude-sonnet-5-5",
+        "high",
+        credential_kind=CredentialKind.API_KEY,
+        credential_provider="anthropic",
+        through_gateway=False,
+    )
+    assert env == {
+        "REWARDKIT_JUDGE": "claude-code",
+        "REWARDKIT_MODEL": "claude-sonnet-5-5",
+        "CLAUDE_CODE_MODEL_EFFORT": "high",
+    }
+
+
 def test_antigravity_judges_as_agy() -> None:
     env = pick_judge_env(
         "antigravity-cli",
