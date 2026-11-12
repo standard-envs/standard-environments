@@ -67,6 +67,9 @@ def _rekey_trials(conn: sa.Connection, paths: Paths) -> dict[str, set[str]]:
             "AND o.evaluation_config_digest IS DISTINCT FROM t.evaluation_config_digest"
         )
     )
+    # The flush below fires the flag trigger once per queued row, and the planner still
+    # reads the queue as empty (2026-11-12: over an hour, 17 s once it is analysed).
+    conn.execute(sa.text("ANALYZE score_refresh_queue"))
     # Flush the deferred guard, which blocks a later ALTER of `trials` in this chain.
     conn.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
     return targets
