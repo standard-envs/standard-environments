@@ -190,3 +190,25 @@ async def test_a_pass_whose_pricing_fails_still_names_its_jumps(
         )
 
     assert [r.getMessage() for r in caplog.records][-1].startswith("cost lines jumped")
+
+
+async def test_a_failed_report_does_not_hide_why_the_pass_failed(
+    sessions, monkeypatch
+) -> None:
+    """With the database gone both fail; the execution names the pass's own error."""
+
+    async def _fail(*_args, **_kw) -> int:  # noqa: ANN002, ANN003
+        """Pricing fails after the import has committed."""
+        raise RuntimeError("pricing failed")
+
+    async def _no_report(*_args, **_kw) -> str | None:  # noqa: ANN002, ANN003
+        """The report's read fails too."""
+        raise RuntimeError("report failed")
+
+    monkeypatch.setattr(billing_job, "allocate_usage", _fail)
+    monkeypatch.setattr(billing_job, "jump_report", _no_report)
+
+    with pytest.raises(RuntimeError, match="pricing failed"):
+        await run_and_report(
+            sessions, _bill(), now=NOW, floor_usd=Decimal(1), multiple=Decimal(3)
+        )

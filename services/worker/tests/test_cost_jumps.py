@@ -156,6 +156,21 @@ async def test_a_jump_already_true_is_not_reported_again(sessions) -> None:
     assert await _pass(sessions, export, late + timedelta(hours=2)) == []
 
 
+async def test_a_pass_catching_up_on_days_of_export_judges_each_day(sessions) -> None:
+    """Five days import at once after missed passes; the jump is on the oldest."""
+    first = DAY - timedelta(days=4)
+    steady = [
+        _line(day, 5_000_000, exported=_noon(day), service="Cloud SQL", sku="vCPU")
+        for day in (DAY - timedelta(days=back) for back in range(12))
+    ]
+    export = _Export(*steady, _line(first, 6_780_000, exported=_noon(first)))
+    await _pass(sessions, export, _noon(first) - timedelta(hours=2))
+
+    jumps = await _pass(sessions, export, _noon(DAY) + timedelta(hours=2))
+
+    assert jumps == [CostJump(first, "Artifact Registry", EGRESS, 6_780_000, 0)]
+
+
 async def test_the_first_import_of_a_bill_reports_nothing(sessions) -> None:
     """With no bill held before the pass, every line would be new."""
     export = _Export(_line(DAY, 6_780_000, exported=_noon(DAY)))

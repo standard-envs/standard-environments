@@ -14,12 +14,6 @@ from ge_api.db.tables import ComputeBillLine
 
 #: The days before a usage day whose average it is compared with.
 PRIOR_DAYS = 7
-#: Usage days judged, newest first; the export fills a day for about two more.
-# Review finding (a late line moves the newest day past a jump): shown not to occur.
-# Of $1,443 billed since 2026-10-01, $0.37 was exported 3 or more days after its usage
-# day, bar one $8.70 month-level line (production, read 2026-11-12).
-RECENT_DAYS = 3
-
 Line = tuple[str, str]
 
 
@@ -45,9 +39,10 @@ def _jumped(
     days: dict[date, int], day: date, floor_micros: int, multiple: Decimal
 ) -> bool:
     """Whether *day* is at or above the floor and the multiple of its prior average."""
-    # Review finding (a later credit on a prior day reports an old jump again): the
-    # largest negative line of 252,114 in production is half a cent, far under any
-    # floor, so before and after agree (read 2026-11-12).
+    # Review findings (a day can jump, stop and jump again as its prior week fills, or
+    # two overlapping passes can both report): the cost is a second email. Replayed
+    # over production's 35 passes of 2026-11-04 to 12, no day and line repeated; a
+    # record of past reports would be a table kept for that email alone.
     total = days.get(day, 0)
     return total >= floor_micros and total * PRIOR_DAYS >= multiple * _prior(days, day)
 
@@ -65,10 +60,16 @@ async def cost_jumps(
         return []
     net = ComputeBillLine.cost_micros + ComputeBillLine.credits_micros
     async with sessions() as session:
-        newest = await session.scalar(
-            sa.select(sa.func.max(ComputeBillLine.usage_date))
+        # Every usage day this pass imported a line for, so a pass catching up on
+        # several days of export judges each of them.
+        judged = sorted(
+            await session.scalars(
+                sa.select(ComputeBillLine.usage_date)
+                .where(ComputeBillLine.exported_at > since)
+                .distinct()
+            )
         )
-        if newest is None:
+        if not judged:
             return []
         rows = await session.execute(
             sa.select(
@@ -80,10 +81,7 @@ async def cost_jumps(
                     sa.func.sum(net).filter(ComputeBillLine.exported_at <= since), 0
                 ),
             )
-            .where(
-                ComputeBillLine.usage_date
-                >= newest - timedelta(days=RECENT_DAYS - 1 + PRIOR_DAYS)
-            )
+            .where(ComputeBillLine.usage_date >= judged[0] - timedelta(days=PRIOR_DAYS))
             .group_by(
                 ComputeBillLine.usage_date, ComputeBillLine.service, ComputeBillLine.sku
             )
@@ -96,7 +94,7 @@ async def cost_jumps(
     jumps = [
         CostJump(day, service, sku, days[day], _prior(days, day) // PRIOR_DAYS)
         for (service, sku), days in after.items()
-        for day in (newest - timedelta(days=back) for back in range(RECENT_DAYS))
+        for day in judged
         if _jumped(days, day, floor_micros, multiple)
         and not _jumped(before[service, sku], day, floor_micros, multiple)
     ]
@@ -129,4 +127,4 @@ async def jump_report(
     return f"cost lines jumped n={len(jumps)}: {items}"
 
 
-__all__ = ["PRIOR_DAYS", "RECENT_DAYS", "CostJump", "cost_jumps", "jump_report"]
+__all__ = ["PRIOR_DAYS", "CostJump", "cost_jumps", "jump_report"]

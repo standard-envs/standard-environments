@@ -7,6 +7,7 @@ import asyncio
 import logging
 from datetime import UTC, datetime
 from decimal import Decimal
+from functools import partial
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -38,20 +39,40 @@ async def run_and_report(
     """One pass, then the WARNING line naming the bill lines its import made jump."""
     async with sessions() as session:
         held = await watermark(session)
+    report = partial(
+        _log_jumps,
+        sessions,
+        since=held,
+        floor_micros=int(floor_usd * 1_000_000),
+        multiple=multiple,
+    )
     try:
-        return await run_pass(sessions, export, now=now)
-    finally:
-        # Also after a failed pass: its import has moved the watermark, so no later
-        # pass would see these jumps as new.
-        jumped = await jump_report(
-            sessions,
-            since=held,
-            floor_micros=int(floor_usd * 1_000_000),
-            multiple=multiple,
-        )
-        if jumped:
-            # The `cost_line_jump` alert in alerting.tf matches this line.
-            logger.warning(jumped)
+        result = await run_pass(sessions, export, now=now)
+    except BaseException:
+        # Report after a failed pass too: its import has moved the watermark, so no
+        # later pass would see these jumps as new. The pass's error is the one raised.
+        try:
+            await report()
+        except Exception:
+            logger.exception("cost jump report failed after a failed pass")
+        raise
+    await report()
+    return result
+
+
+async def _log_jumps(
+    sessions: async_sessionmaker[AsyncSession],
+    *,
+    since: datetime | None,
+    floor_micros: int,
+    multiple: Decimal,
+) -> None:
+    """Log the line the `cost_line_jump` alert in alerting.tf matches, if any jumped."""
+    jumped = await jump_report(
+        sessions, since=since, floor_micros=floor_micros, multiple=multiple
+    )
+    if jumped:
+        logger.warning(jumped)
 
 
 async def _main() -> None:
