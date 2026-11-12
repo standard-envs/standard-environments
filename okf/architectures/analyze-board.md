@@ -798,11 +798,12 @@ missing a section. The page still reads the document: nothing reads these rows y
 write touches only rows whose values moved (2026-11-04): a trial row updates when its task,
 run group, job or attempt flag changed, a cell when its `n, mean, sd, lo, hi` did, and only
 cells a recalculation left out are deleted, so a rebuild of an unchanged board writes none.
-That delete finds the cells to keep in a hash of the kept list (`(task, key) NOT IN`,
-2026-11-12). It used to join the list. A prepared statement's generic plan does not know
-the list's length, so it compared every cell with every entry. On a copy of production
-that took 4.5 s for a group of 10,930 cells and 28 of a rebuild pass's 42 s, and deleted
-nothing.
+`write_cells` reads the configuration's stored `(task, key)` pairs, leaves out the ones it
+just calculated, and deletes the rest by key through the primary key, sending no delete
+when none is gone (2026-11-12). The delete used to take the kept list and join it. A
+prepared statement's generic plan does not know the list's length, so it compared every
+cell with every entry. On a copy of production that took 4.5 s for a group of 10,930
+cells and 28 of a rebuild pass's 42 s, and deleted nothing.
 
 Three inputs the board used to derive from raw rows are projected with each trial:
 `trial_outcomes.failure_class` (`system` or `agent`, of a failed trial only, from its job's

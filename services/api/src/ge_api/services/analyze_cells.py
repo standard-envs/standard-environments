@@ -153,16 +153,20 @@ WHERE (analyze_board_trials.task_org, analyze_board_trials.task_name,
                     excluded.job_id, excluded.attempt)
 """
 
-#: The configuration's cells (on the scope's tasks) that a recalculation left out.
-#: `NOT IN` hashes the kept list, so a plan made without its length cannot join it.
-_GONE_CELLS = """
-DELETE FROM analyze_board_cells c
+#: The (task, key) of a configuration's stored cells, on the scope's tasks.
+_HELD_CELLS = """
+SELECT c.task, c.key FROM analyze_board_cells c
  WHERE c.board_id = :board AND c.config_key = :key
    AND (CAST(:tasks AS text[]) IS NULL OR c.task = ANY(CAST(:tasks AS text[])))
-   AND (c.task, c.key) NOT IN (
-     SELECT f.task, f.key
-       FROM unnest(CAST(:kept_tasks AS text[]), CAST(:kept_keys AS text[]))
-         AS f(task, key))
+"""
+
+#: Deletes a configuration's cells by (task, key), each found through the primary key.
+#: Kept cells are left out in Python: SQL joining them took 4.5 s a group (2026-11-12).
+_GONE_CELLS = """
+DELETE FROM analyze_board_cells c
+ USING unnest(CAST(:gone_tasks AS text[]), CAST(:gone_keys AS text[])) AS f(task, key)
+ WHERE c.board_id = :board AND c.config_key = :key
+   AND c.task = f.task AND c.key = f.key
 """
 
 
@@ -207,16 +211,21 @@ async def write_cells(
     """Recalculate one configuration's cells from its stored trials, on *tasks* or all:
     changed cells updated, gone ones deleted; returns the cells calculated."""
     rows = (await session.execute(sa.text(STORED), _params(board, [key], tasks))).all()
-    await session.execute(
-        sa.text(_GONE_CELLS),
-        {
-            "board": board,
-            "key": key,
-            "tasks": None if tasks is None else sorted(tasks),
-            "kept_tasks": [r.task for r in rows],
-            "kept_keys": [r.key for r in rows],
-        },
+    scope = {"board": board, "key": key}
+    held = await session.execute(
+        sa.text(_HELD_CELLS),
+        {**scope, "tasks": None if tasks is None else sorted(tasks)},
     )
+    gone = sorted({tuple(cell) for cell in held} - {(r.task, r.key) for r in rows})
+    if gone:
+        await session.execute(
+            sa.text(_GONE_CELLS),
+            {
+                **scope,
+                "gone_tasks": [task for task, _ in gone],
+                "gone_keys": [cell_key for _, cell_key in gone],
+            },
+        )
     if rows:
         upsert = insert(AnalyzeBoardCell)
         values = ("n", "mean", "sd", "lo", "hi")

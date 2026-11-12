@@ -1,7 +1,6 @@
 """A stored board's configurations, counted trials and cells: written by every build,
 and recalculated after a scored trial only for what it touched."""
 
-import re
 from datetime import timedelta
 
 import pytest
@@ -16,7 +15,7 @@ from ge_api.db.tables import (
     AnalyzeGroupStats,
     TrialOutcome,
 )
-from ge_api.services import analyze_cells, analyze_rebuild
+from ge_api.services import analyze_rebuild
 from ge_api.services.analyze_stats import follow_owner
 from ge_api.testing import drain_score_queue, worker_sessions
 
@@ -654,27 +653,56 @@ async def test_a_board_built_with_no_configurations_is_not_marked_at_every_start
     assert await backfill_board_sections(worker_sessions(session)) == 0
 
 
-async def test_the_gone_cells_delete_hashes_its_kept_list(session):
-    """Planned without the kept list's length, as a prepared statement's generic plan
-    is, the delete looks each cell up in a hash of the list and joins nothing."""
-    numbered = analyze_cells._GONE_CELLS
-    binds = ("board", "key", "tasks", "kept_tasks", "kept_keys")
-    for place, name in enumerate(binds, 1):
-        numbered = re.sub(rf":{name}\b", f"${place}", numbered)
-    await session.execute(sa.text("SET LOCAL plan_cache_mode = force_generic_plan"))
-    await session.execute(
-        sa.text(f"PREPARE gone_cells(uuid, text, text[], text[], text[]) AS {numbered}")
-    )
+async def _cell_deletes(session, run):
+    """The deletes on the stored cells that awaiting *run* sends to the database."""
+    seen = []
+
+    def capture(_conn, _cursor, statement, _parameters, _context, _many):
+        """Keep a delete on the stored cells."""
+        if statement.lstrip().startswith("DELETE FROM analyze_board_cells"):
+            seen.append(statement)
+
+    connection = await session.connection()
+    sa.event.listen(connection.sync_connection, "before_cursor_execute", capture)
     try:
-        plan = "\n".join(
-            await session.scalars(
-                sa.text(
-                    "EXPLAIN (COSTS OFF) EXECUTE gone_cells("
-                    "'00000000-0000-0000-0000-000000000000', 'k', NULL, '{}', '{}')"
-                )
-            )
-        )
+        await run()
     finally:
-        await session.execute(sa.text("DEALLOCATE gone_cells"))
-    assert "hashed SubPlan" in plan
-    assert "Join" not in plan
+        sa.event.remove(connection.sync_connection, "before_cursor_execute", capture)
+    return seen
+
+
+async def test_a_rebuild_with_no_cell_gone_sends_no_cell_delete(session, users):
+    """A whole build that keeps every stored cell sends no delete on them: the kept
+    cells are never passed back to the database to be compared with what it holds."""
+    benchmark, _, _ = await _scored(session)
+    await drain_score_queue(session)
+    assert await _cell_deletes(session, lambda: _rebuilt(session, benchmark)) == []
+
+
+async def test_a_rebuild_deletes_only_the_cell_it_no_longer_calculates(session, users):
+    """A stored cell of a measure the build does not calculate is deleted by its key,
+    in the one configuration holding it, and every other cell stays where it was."""
+    benchmark, _, _ = await _scored(session)
+    await drain_score_queue(session)
+    board = await _board_id(session, benchmark)
+    before = await _places(session, "analyze_board_cells", board)
+    held = (
+        await session.execute(
+            sa.select(AnalyzeBoardCell.config_key, AnalyzeBoardCell.task)
+            .where(AnalyzeBoardCell.board_id == board)
+            .limit(1)
+        )
+    ).one()
+    await session.execute(
+        sa.insert(AnalyzeBoardCell).values(
+            board_id=board,
+            config_key=held.config_key,
+            task=held.task,
+            key="retired_measure",
+            n=1,
+            mean=1.0,
+        )
+    )
+    deletes = await _cell_deletes(session, lambda: _rebuilt(session, benchmark))
+    assert len(deletes) == 1
+    assert await _places(session, "analyze_board_cells", board) == before
