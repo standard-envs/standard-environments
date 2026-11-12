@@ -821,7 +821,8 @@ export function AgentSelector({
   ) => void;
   /** Version picker and same-CLI A/B; only the benchmark launcher forwards picks. */
   pickHarnessVersions?: boolean;
-  /** A campaign's launch: the caller's own routes only, each with why it cannot be used. */
+  /** A campaign launch or a plugin pick: the caller's own routes only, each with why it
+   *  cannot be used; the platform key's routes are neither offered nor counted. */
   ownRoutesOnly?: boolean;
   /** A join: the card stays as its host seeded it, and only the route can change. */
   targetLocked?: boolean;
@@ -1440,7 +1441,7 @@ export function AgentSelector({
               ? undefined
               : "";
           const sourceCount =
-            platformProviders.length +
+            (ownRoutesOnly ? 0 : platformProviders.length) +
             selfHostedSources.length +
             byokRoutes.length +
             (offersNativeRoute ? 1 : 0);

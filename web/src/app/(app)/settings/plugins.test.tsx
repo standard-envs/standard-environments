@@ -61,6 +61,7 @@ const NO_CHECKER: pluginsApi.HarborChecksPick = {
   pickedModel: null,
   clis: ["antigravity-cli"],
   gateway: null,
+  launch: "everyone",
 };
 const AGY_SECOND_CREDENTIAL_ID = "9b2f9c1e-3f0a-4a8e-9a55-2f4f5d0e6c11";
 
@@ -998,6 +999,57 @@ it("shows a conversation's traces once the list has them, in a row opened before
 
   expect(await within(panel).findByRole("button", { name: atif.path })).toBeInTheDocument();
   expect(within(panel).queryByText(/Nothing kept yet/)).not.toBeInTheDocument();
+});
+
+it("lets an admin switch who may press Harbor checks, saving the switch with the pick", async () => {
+  const user = userEvent.setup();
+  vi.spyOn(pluginsApi, "fetchPluginSettings").mockResolvedValue([]);
+  const picked = {
+    ...NO_CHECKER,
+    agent: "antigravity-cli",
+    model: AGY_MODEL.harborModelName,
+    credentialId: CREDENTIAL_ID,
+    agentOptions: { reasoning_effort: "medium" },
+    pickedModel: AGY_MODEL.providerModelId,
+  };
+  vi.spyOn(pluginsApi, "fetchHarborChecksPick").mockResolvedValue(picked);
+  const save = vi.spyOn(pluginsApi, "saveHarborChecksSettings").mockImplementation(async (launch, pick) => ({ ...picked, ...pick, launch }));
+  vi.spyOn(api, "fetchCredentials").mockResolvedValue([AGY_CREDENTIAL, AGY_SECOND_CREDENTIAL]);
+  stubAgentRoster({ items: [AGY_ROSTER] });
+  nav.go("/settings?section=plugins&plugin=harbor-checks");
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <Plugins />
+    </QueryClientProvider>,
+  );
+
+  const form = await screen.findByRole("form", { name: "Harbor checks settings" });
+  await waitFor(() => expect(within(form).getByRole("combobox", { name: "antigravity-cli route" })).toHaveValue(CREDENTIAL_ID));
+  await user.selectOptions(within(form).getByLabelText("Who can press Harbor checks"), "admins");
+  await user.click(within(form).getByRole("button", { name: "Save" }));
+
+  expect(save).toHaveBeenCalledWith("admins", {
+    agent: "antigravity-cli",
+    model: AGY_MODEL.harborModelName,
+    credentialId: CREDENTIAL_ID,
+    agentOptions: { reasoning_effort: "medium" },
+    pickedModel: AGY_MODEL.providerModelId,
+  });
+});
+
+it("tells a non-admin why they have no pick to make when Harbor checks is limited to admins", async () => {
+  identityStore.setIdentity(identityStore.PRESETS.contributor);
+  vi.spyOn(pluginsApi, "fetchOwnPluginPicks").mockResolvedValue([]);
+  vi.spyOn(pluginsApi, "fetchHarborChecksPick").mockResolvedValue({ ...NO_CHECKER, launch: "admins" });
+  nav.go("/settings?section=plugins&plugin=harbor-checks");
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <Plugins />
+    </QueryClientProvider>,
+  );
+
+  expect(await screen.findByText(/limited Harbor checks to admins/)).toBeInTheDocument();
+  expect(screen.queryByRole("form", { name: "Harbor checks settings" })).not.toBeInTheDocument();
 });
 
 it("offers an external plugin only the launch levels its card names, and lists no runs", async () => {

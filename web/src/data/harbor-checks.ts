@@ -34,12 +34,15 @@ const runSchema = z.object({
   report: z.record(z.string(), z.unknown()).nullable(),
   nop_trial_id: z.string().nullable(),
   oracle_trial_id: z.string().nullable(),
+  judge: z.string().nullish(),
+  judge_needed: z.boolean().nullish(),
 });
 
 const cardSchema = z.object({
   state: z.enum(["none", "running", "failed_lines", "passed"]),
   can_run: z.boolean(),
   has_pick: z.boolean().default(false),
+  refusal: z.string().nullish(),
   estimated_usd: z.number(),
   run: runSchema.nullable().optional(),
 });
@@ -51,8 +54,9 @@ export type HarborChecksLine = z.infer<typeof lineSchema>;
 export type HarborChecksCard = {
   readonly state: "none" | "running" | "failed_lines" | "passed";
   readonly canRun: boolean;
-  /** The viewer saved the CLI, model and key a press runs on; without one a press is refused. */
+  /** The switch lets the viewer press and a pick is in place for it; otherwise `refusal` says why not. */
   readonly hasPick: boolean;
+  readonly refusal: string | null;
   readonly estimatedUsd: number;
   readonly run: {
     readonly jobId: string;
@@ -64,6 +68,10 @@ export type HarborChecksCard = {
     readonly report: Record<string, unknown> | null;
     readonly nopTrialId: string | null;
     readonly oracleTrialId: string | null;
+    /** The judge the grader ran with ("claude-code claude-sonnet-5-5 medium"), or null for none. */
+    readonly judge: string | null;
+    /** The task's grader calls an AI judge; null for a run from before this was recorded. */
+    readonly judgeNeeded: boolean | null;
   } | null;
 };
 
@@ -80,6 +88,7 @@ function fromWire(payload: unknown): HarborChecksCard {
     state: card.state,
     canRun: card.can_run,
     hasPick: card.has_pick,
+    refusal: card.refusal ?? null,
     estimatedUsd: card.estimated_usd,
     run: run && {
       jobId: run.job_id,
@@ -91,6 +100,8 @@ function fromWire(payload: unknown): HarborChecksCard {
       report: run.report,
       nopTrialId: run.nop_trial_id,
       oracleTrialId: run.oracle_trial_id,
+      judge: run.judge ?? null,
+      judgeNeeded: run.judge_needed ?? null,
     },
   };
 }
@@ -105,7 +116,7 @@ export async function fetchHarborChecks(subject: HarborChecksSubject, signal?: A
   return fromWire(payload);
 }
 
-/** Queue nop, oracle, analyze, check and lint on the presser's own checker pick. */
+/** Queue nop, oracle, analyze, check and lint on the pick the switch names; the server finds the task's judge. */
 export async function runHarborChecks(subject: HarborChecksSubject): Promise<HarborChecksCard> {
   const response = await fetch(path(subject), {
     method: "POST",

@@ -1,0 +1,38 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/harbor-checks-access"
+  at: "2026-11-12T17:08:31Z"
+  kind: reread
+  status: pass
+  method: "Read Initial guides against this diff: workbench.json and settings-plugins.json change only paragraph text and add one paragraph block (workbench-harbor-checks-judge-p, a fresh id), one compact JSON line per block, no target, media, manifest or parent change; test_docs_seed.py passed (27)."
+  details: "Guide text for Harbor checks' switch, judge and plugin picks; no change to how guides are seeded or updated."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/harbor-checks-access"
+  at: "2026-11-12T17:08:32Z"
+  kind: reread
+  status: pass
+  method: "Read Conversational plugins and Who may chat, and searched the note for platform, OpenRouter, route and pick: it names no platform-key route and every chat freezes a pick with a credential, which the plugins.tsx and plugin-settings-client.ts changes (no platform route in plugin pickers, a keyless own pick refused) leave true."
+  details: "Plugin pickers stop offering the platform key and refuse a keyless own pick; Task QA's chat rules are unchanged."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/harbor-checks-access"
+  at: "2026-11-12T17:08:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because schemas.py changed: the diff adds HarborChecksRead.refusal, HarborChecksRunRead.judge and judge_needed, and HarborChecksPickRead.launch. Searched each note for HarborChecks, harbor-checks, refusal and judge_needed: only run-submission.md names Harbor checks (where its run files live, unchanged). The notes were not re-read in full."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/harbor-checks-access"
+  at: "2026-11-12T17:08:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because schemas.py changed: the diff adds HarborChecksRead.refusal, HarborChecksRunRead.judge and judge_needed, and HarborChecksPickRead.launch. Searched each note for HarborChecks, harbor-checks, refusal and judge_needed: only run-submission.md names Harbor checks (where its run files live, unchanged). The notes were not re-read in full."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/harbor-checks-access"
+  at: "2026-11-12T17:08:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because schemas.py changed: the diff adds HarborChecksRead.refusal, HarborChecksRunRead.judge and judge_needed, and HarborChecksPickRead.launch. Searched each note for HarborChecks, harbor-checks, refusal and judge_needed: only run-submission.md names Harbor checks (where its run files live, unchanged). The notes were not re-read in full."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/harbor-checks-access"
+  at: "2026-11-12T17:08:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because schemas.py changed: the diff adds HarborChecksRead.refusal, HarborChecksRunRead.judge and judge_needed, and HarborChecksPickRead.launch. Searched each note for HarborChecks, harbor-checks, refusal and judge_needed: only run-submission.md names Harbor checks (where its run files live, unchanged). The notes were not re-read in full."

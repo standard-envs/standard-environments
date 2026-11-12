@@ -5303,3 +5303,57 @@ describe("AgentSelector with a native choice from another provider (grok-build, 
     ]);
   });
 });
+
+describe("AgentSelector on the caller's own routes only", () => {
+  const sharedModel = "inclusionai/ling-3.0-flash-fin:free";
+  const claude: AgentRosterEntry = {
+    name: "claude-code",
+    state: "available",
+    credentialProvider: "anthropic",
+    credentialKinds: ["oauth_subscription", "api_key"],
+    satisfyingCredentialId: CREDENTIAL_ID,
+    satisfyingCredentialSource: "byo_oauth",
+    routing: {
+      classification: "subscription-cli",
+      routingMechanism: "external_cli",
+      acceptedProviders: ["anthropic"],
+      modelNameSeparator: "/",
+      credentialChannel: "model_connection",
+      sourceSha256: "claude-proof",
+      gatewaySmokeProven: true,
+      gatewaySmokeModel: `openrouter/${sharedModel}`,
+      evidenceFreshness: "fresh",
+    },
+    modelCatalog: { state: "credential_derived", choices: [sharedModel] },
+  };
+
+  it("offers the viewer's own sign-in but never the platform key, as a plugin pick needs", () => {
+    render(
+      <AgentSelector
+        {...selectorRoster([claude])}
+        targets={[{ harness: claude.name, providerModelId: sharedModel, credentialId: CREDENTIAL_ID, credentialSource: "byo_oauth" }]}
+        onTargetsChange={vi.fn()}
+        ownRoutesOnly
+      />,
+    );
+
+    const route = screen.getByRole("combobox", { name: "claude-code route" });
+    expect(within(route).getByRole("option", { name: "Anthropic OAuth subscription" })).toBeVisible();
+    expect(within(route).queryByRole("option", { name: /platform key/ })).toBeNull();
+  });
+
+  it("holds a saved platform-key pick on a disabled prompt to choose the viewer's own", () => {
+    render(
+      <AgentSelector
+        {...selectorRoster([claude])}
+        targets={[{ harness: claude.name, providerModelId: sharedModel, gateway: "litellm" }]}
+        onTargetsChange={vi.fn()}
+        ownRoutesOnly
+      />,
+    );
+
+    const route = screen.getByRole("combobox", { name: "claude-code route" });
+    expect(within(route).getByRole("option", { name: "choose your API key or sign-in…" })).toBeDisabled();
+    expect(within(route).queryByRole("option", { name: /platform key/ })).toBeNull();
+  });
+});

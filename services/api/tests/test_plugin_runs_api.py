@@ -1976,3 +1976,20 @@ async def test_an_api_key_launch_with_no_gateway_is_refused_not_run_direct(
     assert launched.json()["detail"]["code"] == "gateway_required"
     assert "through the gateway" in launched.json()["detail"]["message"]
     assert await _counts(session) == before
+
+
+async def test_an_own_pick_on_the_platform_key_is_refused_at_the_save(
+    client, session, users
+) -> None:
+    """A person's own pick runs on a credential of theirs: the platform key's route, a
+    CLI with no credential, is refused at the save. Before, it saved and never ran."""
+    await _set_up(client, launcher=None)
+
+    saved = await client.put(
+        "/settings/plugins/mine/run-analysis",
+        json={**CODEX_PICK, "credential_id": None},
+        headers=as_user(OWNER),
+    )
+
+    assert saved.status_code == 422, saved.text
+    assert saved.json()["detail"] == plugin_runs.NO_OWN_CREDENTIAL
