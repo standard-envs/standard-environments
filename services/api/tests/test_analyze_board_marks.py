@@ -689,6 +689,32 @@ async def test_two_commits_share_a_new_groups_placeholder(isolated_engine):
         assert await racing == board
 
 
+async def test_a_score_committing_as_a_whole_build_clears_is_kept(isolated_engine):
+    """A job's score commits while the build's clear waits on the mark row: the clear
+    reads the row again and leaves the score, where the digest alone deleted it."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        seed.add(User(user_id=OWNER, role=Role.CONTRIBUTOR, display_name="Owner"))
+        await seed.flush()
+        benchmark, _ = await _benchmark(seed, 1)
+        [board] = await analyze_stats._group_boards(
+            seed, benchmark.benchmark_id, [uuid4()]
+        )
+        await analyze_parts.mark_boards(seed, [board])
+        await seed.commit()
+    scored = [("org", "a", ["d1"])]
+    async with factory() as build, factory() as job:
+        seen, _ = await _mark(build, board)
+        await analyze_parts.mark_boards(job, [board], analyze_parts.SCORE, scored)
+        clearing = asyncio.create_task(analyze_parts.clear_mark(build, board, seen))
+        await asyncio.sleep(0.3)
+        await job.commit()
+        assert not await clearing
+        await build.commit()
+    async with factory() as after:
+        assert await analyze_parts.scored_changes(after, [board]) == {board: scored}
+
+
 async def test_a_partition_no_rebuild_stored_yet_reads_as_building(session, users):
     """A page names its group's partition before the rebuild stores it: the read waits
     on the group's marked row, since a refusal would strand the page until a reload."""

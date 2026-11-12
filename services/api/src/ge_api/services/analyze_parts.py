@@ -379,34 +379,31 @@ async def clear_mark(session: AsyncSession, board_id: UUID, seen: str) -> bool:
         AnalyzeBoardPart.part == MARK,
         AnalyzeBoardPart.digest == seen,
     )
+    why = AnalyzeBoardPart.content["why"].astext
     changes = sa.func.coalesce(
         AnalyzeBoardPart.content["changes"], sa.text("'[]'::jsonb")
     )
+    # Delete first: a score landing between the two statements fails the delete's test
+    # and the update takes it, where the other order deleted it (PR 1815 review).
+    cleared = await session.execute(
+        sa.delete(AnalyzeBoardPart).where(
+            *mine, sa.or_(why == SCORE, sa.func.jsonb_array_length(changes) == 0)
+        )
+    )
+    if cleared.rowcount:  # type: ignore[attr-defined]
+        return True
     # Review (tell scores before the build from those during it; bound the list) does
     # not hold: the list lives only as long as the stronger mark, and one already built
     # costs a light pass (about 1 s on the 2026-11-10 copy) beside a whole build.
-    left = await session.execute(
+    await session.execute(
         sa.update(AnalyzeBoardPart)
-        .where(
-            *mine,
-            AnalyzeBoardPart.content["why"].astext != SCORE,
-            sa.func.jsonb_array_length(changes) > 0,
-        )
+        .where(*mine, why != SCORE, sa.func.jsonb_array_length(changes) > 0)
         .values(
             digest=sa.cast(sa.func.clock_timestamp(), sa.Text),
             content=sa.func.jsonb_build_object("why", SCORE, "changes", changes),
         )
     )
-    if left.rowcount:  # type: ignore[attr-defined]
-        return False
-    cleared = await session.execute(
-        sa.delete(AnalyzeBoardPart).where(
-            AnalyzeBoardPart.board_id == board_id,
-            AnalyzeBoardPart.part == MARK,
-            AnalyzeBoardPart.digest == seen,
-        )
-    )
-    return cleared.rowcount > 0  # type: ignore[attr-defined]
+    return False
 
 
 async def built_boards(session: AsyncSession, board_ids: Sequence[UUID]) -> set[UUID]:

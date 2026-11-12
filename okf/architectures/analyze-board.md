@@ -885,18 +885,23 @@ is removed with the coverage columns only it read (`sampled_tasks`, `sampled_ver
 A mark is a reserved part, `["stale"]`, of the board's own `analyze_board_parts` rows. Its
 digest is the time it was set and its value says why: `score` (a job of a run still going,
 with the changes it gathered), `data` (a run's end, a removal or a member change) or
-`definition` (the group's own definition changed). A mark is never weakened: a `score`
-mark set over a `data` or `definition` one leaves its reason and its digest as they are and
-adds its changes to the mark's value. The whole build that mark asks for can then still
-clear it, and when it does, `clear_mark` leaves the gathered changes as a `score` mark with
-a new digest, so the next pass recalculates only those. Before this (2026-11-12), a job
-scored while a whole build ran moved the digest, the build could not clear the mark, and it
-stayed `data`: in a four-minute production trace two of three busy boards never left whole
-builds. A `data` or `definition` mark set during a build still moves the digest and asks
-for another whole build. It is excluded from the split and
-assembled document, from the store's delete of vanished parts and from `read_documents`,
-and a delete trigger removes it with its board. Zero already publishes the table, so the
-open page sees the mark appear and clear.
+`definition` (the group's own definition changed). A mark is never weakened: a `score` mark
+set over a `data` or `definition` one leaves its reason and its digest as they are and adds
+its changes to the mark's value. The whole build that mark asks for can then still clear it,
+and when it does, `clear_mark` leaves the gathered changes as a `score` mark with a new
+digest, so the next pass recalculates only those. Before this (2026-11-12), a job scored
+while a whole build ran moved the digest, the build could not clear the mark, and it stayed
+`data`: in a four-minute production trace two of three busy boards never left whole builds.
+A `data` or `definition` mark set during a build still moves the digest and asks for another
+whole build. `clear_mark` deletes first, and only a mark with no gathered changes (or a
+`score` mark), then turns what is left into the `score` mark: a score that commits between
+the two statements fails the delete's test and the update takes it. A model setup's pass
+stores only dirty setups and its build clears `dirty`, so `rebuild_model_group_settings`
+sets `dirty` again when the clear leaves a mark, and the pass after takes it
+(`leaderboard_model_refresh.py`). It is excluded from the split and assembled document, from
+the store's delete of vanished parts and from `read_documents`, and a delete trigger removes
+it with its board. Zero already publishes the table, so the open page sees the mark appear
+and clear.
 
 A job end that marks a board asks for its owner's rebuild after the commit (`drain`,
 `request_rebuilds`), so a board moves with nobody viewing it, and a job with no trial asks
