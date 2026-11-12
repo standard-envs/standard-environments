@@ -274,9 +274,9 @@ async def test_a_due_refresh_commits_before_the_provider_read(
         order.append("refresh")
         return None
 
-    async def read(provider, kind, secret, *, http):
+    async def read(provider, kind, secret, *, http, stated=None):
         """Record that the allowance read ran, without calling a provider."""
-        del provider, kind, secret, http
+        del provider, kind, secret, http, stated
         order.append("read")
         from ge_core.credentials.usage import UsageRead, UsageStatus
 
@@ -332,9 +332,9 @@ async def test_a_fresh_sign_in_is_rechecked_when_the_click_reaches_it(
         seen.append(kwargs["within"])
         return None
 
-    async def read(provider, kind, secret, *, http):
+    async def read(provider, kind, secret, *, http, stated=None):
         """The allowance read still runs after the recheck."""
-        del provider, kind, secret, http
+        del provider, kind, secret, http, stated
         from ge_core.credentials.usage import UsageRead, UsageStatus
 
         return UsageRead(UsageStatus.OK, "")
@@ -382,9 +382,9 @@ async def test_a_sign_in_is_rechecked_inside_its_read_slot(
             release.set()
         return None
 
-    async def read(provider, kind, secret, *, http):
+    async def read(provider, kind, secret, *, http, stated=None):
         """Hold the first read open until the other sign-in has been rechecked."""
-        del provider, kind, secret, http
+        del provider, kind, secret, http, stated
         order.append("read")
         if order.count("read") == 1:
             await release.wait()
@@ -457,9 +457,9 @@ async def test_an_api_key_commits_the_list_before_its_read(
         session.commit = committed
         return rows
 
-    async def read(provider, kind, secret, *, http):
+    async def read(provider, kind, secret, *, http, stated=None):
         """Record that the allowance read ran."""
-        del provider, kind, secret, http
+        del provider, kind, secret, http, stated
         order.append("read")
         from ge_core.credentials.usage import UsageRead, UsageStatus
 
@@ -520,9 +520,9 @@ async def test_a_refresh_failure_leaves_the_other_row(
         del session, store, kwargs
         raise raised
 
-    async def read(provider, kind, secret, *, http):
+    async def read(provider, kind, secret, *, http, stated=None):
         """The other credential still has an allowance."""
-        del provider, kind, secret, http
+        del provider, kind, secret, http, stated
         from ge_core.credentials.usage import UsageRead, UsageStatus
 
         return UsageRead(UsageStatus.OK, "")
@@ -597,9 +597,9 @@ async def test_a_refresh_someone_else_finished_reads_the_new_secret(
         )
         return None
 
-    async def read(provider, kind, secret, *, http):
+    async def read(provider, kind, secret, *, http, stated=None):
         """Record the secret the allowance read actually received."""
-        del provider, kind, http
+        del provider, kind, http, stated
         seen.append(secret)
         from ge_core.credentials.usage import UsageRead, UsageStatus
 
@@ -658,9 +658,9 @@ async def test_one_secret_store_failure_leaves_the_other_row(
             raise RuntimeError("vault object failed authentication")
         return await real_get(ref)
 
-    async def read(provider, kind, secret, *, http):
+    async def read(provider, kind, secret, *, http, stated=None):
         """The surviving credential still has an allowance."""
-        del provider, kind, secret, http
+        del provider, kind, secret, http, stated
         from ge_core.credentials.usage import UsageRead, UsageStatus
 
         return UsageRead(UsageStatus.OK, "")
@@ -703,9 +703,9 @@ async def test_one_reader_failing_leaves_the_other_rows(
     """An unexpected reader error is one unavailable row, not a failed click."""
     del no_provider_validation
 
-    async def read(provider, kind, secret, *, http):
+    async def read(provider, kind, secret, *, http, stated=None):
         """Raise the header error a non-ASCII account id produces."""
-        del provider, kind, secret, http
+        del provider, kind, secret, http, stated
         raise UnicodeEncodeError("ascii", "café", 3, 4, "ordinal not in range")
 
     monkeypatch.setattr("ge_api.services.credential_usage.read_usage", read)
@@ -1196,3 +1196,222 @@ async def test_assignment_takes_the_name_lock_before_the_row(
                     .where(UserCredential.credential_id == key.credential_id)
                     .with_for_update()
                 )
+
+
+async def test_an_admin_key_balance_is_estimated_less_the_spend_since(
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+    no_provider_validation: None,
+    admin_transport: list[httpx.Request],
+) -> None:
+    """A balance entered on an admin key comes back, and the click estimates it."""
+    del no_provider_validation
+    owner = as_user(users["contributor"])
+    admin = await _store(
+        client,
+        owner,
+        provider="openai",
+        kind="admin_key",
+        label="oai_admin",
+        secret=ADMIN,
+        stated_balance="100",
+        stated_balance_on="2026-11-01",
+    )
+    assert (admin["stated_balance"], admin["stated_balance_on"]) == (
+        "100",
+        "2026-11-01",
+    )
+
+    response = await client.post("/settings/credentials/usage", headers=owner)
+
+    assert response.status_code == 200, response.text
+    row = next(
+        r for r in response.json() if r["credential_id"] == admin["credential_id"]
+    )
+    assert row["balance"] == {
+        "amount": "45.85",
+        "currency": "USD",
+        "label": "estimated left",
+    }
+    assert (
+        "Estimate: 100 USD entered for Nov 1, less 54.14 USD spent since Nov 2."
+        in (row["detail"])
+    )
+    since = [r for r in admin_transport if r.url.params.get("limit") == "180"]
+    assert [r.url.params["start_time"] for r in since] == ["1793577600"]
+
+
+async def test_a_balance_is_refused_off_an_admin_key_and_without_its_day(
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+    no_provider_validation: None,
+) -> None:
+    """Only an admin key holds an entered balance, and only with the day it was read."""
+    del no_provider_validation
+    owner = as_user(users["contributor"])
+    api_key = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "openai",
+            "kind": "api_key",
+            "label": "agent_key",
+            "secret": AGENT_KEY,
+            "stated_balance": "10",
+            "stated_balance_on": "2026-11-01",
+        },
+        headers=owner,
+    )
+    assert api_key.status_code == 422
+    assert "only an admin key can carry an entered balance" in api_key.text
+    no_day = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "openai",
+            "kind": "admin_key",
+            "label": "oai_admin",
+            "secret": ADMIN,
+            "stated_balance": "10",
+        },
+        headers=owner,
+    )
+    assert no_day.status_code == 422
+    admin = await _store(
+        client,
+        owner,
+        provider="openai",
+        kind="admin_key",
+        label="oai_admin",
+        secret=ADMIN,
+    )
+    for patch in (
+        {"stated_balance_on": "2026-11-01"},
+        {"stated_balance": "-1", "stated_balance_on": "2026-11-01"},
+        {"stated_balance": None, "stated_balance_on": "2026-11-01"},
+    ):
+        refused = await client.patch(
+            f"/settings/credentials/{admin['credential_id']}", json=patch, headers=owner
+        )
+        assert refused.status_code == 422, patch
+
+
+async def test_a_new_balance_drops_the_saved_answer_and_null_clears_it(
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+    no_provider_validation: None,
+    admin_transport: list[httpx.Request],
+) -> None:
+    """No estimate from the old figure is shown; both nulls remove the balance."""
+    del no_provider_validation, admin_transport
+    owner = as_user(users["contributor"])
+    admin = await _store(
+        client,
+        owner,
+        provider="openai",
+        kind="admin_key",
+        label="oai_admin",
+        secret=ADMIN,
+        stated_balance="100",
+        stated_balance_on="2026-11-01",
+    )
+    url = f"/settings/credentials/{admin['credential_id']}"
+    await client.post("/settings/credentials/usage", headers=owner)
+    same = await client.patch(
+        url,
+        json={"stated_balance": "100", "stated_balance_on": "2026-11-01"},
+        headers=owner,
+    )
+    assert same.status_code == 200, same.text
+    assert (
+        len((await client.get("/settings/credentials/usage", headers=owner)).json())
+        == 1
+    )
+
+    changed = await client.patch(
+        url,
+        json={"stated_balance": "80.5", "stated_balance_on": "2026-11-05"},
+        headers=owner,
+    )
+
+    assert changed.status_code == 200, changed.text
+    assert (changed.json()["stated_balance"], changed.json()["stated_balance_on"]) == (
+        "80.5",
+        "2026-11-05",
+    )
+    assert (await client.get("/settings/credentials/usage", headers=owner)).json() == []
+    cleared = await client.patch(
+        url, json={"stated_balance": None, "stated_balance_on": None}, headers=owner
+    )
+    assert cleared.status_code == 200, cleared.text
+    assert cleared.json()["stated_balance"] is None
+    assert cleared.json()["stated_balance_on"] is None
+
+
+async def test_a_balance_too_large_for_a_chip_is_refused(
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+    no_provider_validation: None,
+) -> None:
+    """An amount the row cannot print to the cent is a 422, not a misleading row."""
+    del no_provider_validation
+    owner = as_user(users["contributor"])
+    response = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "openai",
+            "kind": "admin_key",
+            "label": "oai_admin",
+            "secret": ADMIN,
+            "stated_balance": "1" + "0" * 25,
+            "stated_balance_on": "2026-11-01",
+        },
+        headers=owner,
+    )
+    assert response.status_code == 422, response.text
+
+
+async def test_a_check_in_flight_does_not_restore_an_estimate_from_an_old_balance(
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+    no_provider_validation: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A balance edited while the click reads hides the answer from the old one."""
+    del no_provider_validation
+    owner = as_user(users["contributor"])
+    admin = await _store(
+        client,
+        owner,
+        provider="openai",
+        kind="admin_key",
+        label="oai_admin",
+        secret=ADMIN,
+        stated_balance="100",
+        stated_balance_on="2026-11-01",
+    )
+    url = f"/settings/credentials/{admin['credential_id']}"
+    edited: list[int] = []
+
+    async def read(provider, kind, secret, *, http, stated=None):
+        """Change the balance mid-read, then answer from the one the click took."""
+        del provider, kind, secret, http
+        from ge_core.credentials.usage import UsageBalance, UsageRead, UsageStatus
+
+        patched = await client.patch(
+            url,
+            json={"stated_balance": "80", "stated_balance_on": "2026-11-05"},
+            headers=owner,
+        )
+        edited.append(patched.status_code)
+        return UsageRead(
+            UsageStatus.OK,
+            f"Estimate: {stated.amount} USD entered.",
+            balance=UsageBalance("45.85", "USD", "estimated left"),
+        )
+
+    monkeypatch.setattr("ge_api.services.credential_usage.read_usage", read)
+
+    checked = await client.post("/settings/credentials/usage", headers=owner)
+
+    assert checked.status_code == 200, checked.text
+    assert edited == [200]
+    assert (await client.get("/settings/credentials/usage", headers=owner)).json() == []

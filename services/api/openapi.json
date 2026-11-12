@@ -33472,6 +33472,35 @@
             "minLength": 1,
             "title": "Secret",
             "type": "string"
+          },
+          "stated_balance": {
+            "anyOf": [
+              {
+                "exclusiveMaximum": 10000000000000.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stated Balance"
+          },
+          "stated_balance_on": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stated Balance On"
           }
         },
         "required": [
@@ -33596,6 +33625,30 @@
             ],
             "title": "Revoked At"
           },
+          "stated_balance": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stated Balance"
+          },
+          "stated_balance_on": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stated Balance On"
+          },
           "unusable_reason": {
             "anyOf": [
               {
@@ -33659,6 +33712,35 @@
             "minLength": 1,
             "title": "Secret",
             "type": "string"
+          },
+          "stated_balance": {
+            "anyOf": [
+              {
+                "exclusiveMaximum": 10000000000000.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stated Balance"
+          },
+          "stated_balance_on": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stated Balance On"
           }
         },
         "title": "UserCredentialUpdate",

@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 from typing import TypedDict, cast
 from uuid import UUID
 
@@ -27,6 +28,7 @@ from ge_core.credentials.oauth_refresh import (
 )
 from ge_core.credentials.usage import (
     USAGE_READERS,
+    StatedBalance,
     UsageBalance,
     UsageRead,
     UsageStatus,
@@ -52,6 +54,8 @@ class CredentialUsageReport:
     checked_at: datetime
     #: The credential's fingerprint when read; a later secret does not inherit it.
     fingerprint: str
+    #: The entered balance the estimate used; a later balance does not inherit it.
+    stated: StatedBalance | None = None
 
 
 def usage_http_client() -> httpx.AsyncClient:
@@ -126,6 +130,11 @@ async def check_credential_usage(
     every = list(await list_credentials(session, user_id=user_id, include_revoked=True))
     credentials = [credential for credential in every if credential.revoked_at is None]
     fingerprints = {c.credential_id: c.fingerprint for c in credentials}
+    stated = {
+        c.credential_id: StatedBalance(c.stated_balance, c.stated_balance_on)
+        for c in credentials
+        if c.stated_balance is not None and c.stated_balance_on is not None
+    }
     links = _admin_links(every)
     subjects = [
         (
@@ -225,16 +234,30 @@ async def check_credential_usage(
                         )
                     if isinstance(loaded, UsageRead):
                         return CredentialUsageReport(
-                            credential_id, loaded, moment, fingerprints[credential_id]
+                            credential_id,
+                            loaded,
+                            moment,
+                            fingerprints[credential_id],
+                            stated.get(credential_id),
                         )
                     secret = loaded
                 assert secret is not None
                 try:
-                    read = await read_usage(provider, kind, secret, http=http)
+                    read = await read_usage(
+                        provider,
+                        kind,
+                        secret,
+                        http=http,
+                        stated=stated.get(credential_id),
+                    )
                 except Exception:
                     read = _unavailable("The provider did not answer.")
         return CredentialUsageReport(
-            credential_id, read, moment, fingerprints[credential_id]
+            credential_id,
+            read,
+            moment,
+            fingerprints[credential_id],
+            stated.get(credential_id),
         )
 
     reports = list(await asyncio.gather(*(one(item) for item in prepared)))
@@ -354,6 +377,8 @@ async def store_usage_reports(
             "balance": _money_json(report.read.balance),
             "spent": _money_json(report.read.spent),
             "checked_at": report.checked_at,
+            "stated_balance": report.stated.amount if report.stated else None,
+            "stated_balance_on": report.stated.on if report.stated else None,
         }
         for report in reports
     ]
@@ -371,6 +396,8 @@ async def store_usage_reports(
                     "balance",
                     "spent",
                     "checked_at",
+                    "stated_balance",
+                    "stated_balance_on",
                 )
             },
         )
@@ -380,7 +407,8 @@ async def store_usage_reports(
 async def stored_usage_reports(
     session: AsyncSession, *, user_id: str
 ) -> list[CredentialUsageReport]:
-    """The owner's last reads for live credentials whose secret has not changed."""
+    """The owner's last reads for live credentials whose secret and entered balance
+    have not changed since."""
     # Review: a changed admin-key assignment or a replaced admin-key secret keeps the
     # read. It is the timestamped last check of this same key's own spend, which the
     # owner asked to keep until the next click.
@@ -394,6 +422,12 @@ async def stored_usage_reports(
             UserCredential.user_id == user_id,
             UserCredential.revoked_at.is_(None),
             UserCredential.fingerprint == StoredCredentialUsage.fingerprint,
+            UserCredential.stated_balance.is_not_distinct_from(
+                StoredCredentialUsage.stated_balance
+            ),
+            UserCredential.stated_balance_on.is_not_distinct_from(
+                StoredCredentialUsage.stated_balance_on
+            ),
         )
     )
     return [
@@ -411,6 +445,12 @@ async def stored_usage_reports(
             ),
             row.checked_at,
             row.fingerprint,
+            _stated_from(row.stated_balance, row.stated_balance_on),
         )
         for row in rows
     ]
+
+
+def _stated_from(amount: Decimal | None, on: date | None) -> StatedBalance | None:
+    """The entered balance a stored read used, when it used one."""
+    return None if amount is None or on is None else StatedBalance(amount, on)

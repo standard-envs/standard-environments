@@ -4088,6 +4088,50 @@ describe("admin key assignment on the wire", () => {
     expect(JSON.parse(String(fetch.mock.calls[1]?.[1]?.body))).toEqual({ label: "renamed" });
   });
 
+  it("sends an entered balance in snake case and reads it back", async () => {
+    const adminWire = {
+      ...credentialWire,
+      kind: "admin_key",
+      admin_credential_id: null,
+      stated_balance: "50",
+      stated_balance_on: "2026-11-01",
+    };
+    const fetch = vi
+      .fn()
+      .mockResolvedValue(new Response(JSON.stringify(adminWire), { status: 201 }));
+    vi.stubGlobal("fetch", fetch);
+
+    const created = await client.addCredential({
+      provider: "openai",
+      kind: "admin_key",
+      secret: "sk-admin-long-enough-key",
+      statedBalance: { amount: "50", on: "2026-11-01" },
+    });
+
+    expect(JSON.parse(String(fetch.mock.calls[0]?.[1]?.body))).toEqual({
+      provider: "openai",
+      kind: "admin_key",
+      secret: "sk-admin-long-enough-key",
+      stated_balance: "50",
+      stated_balance_on: "2026-11-01",
+    });
+    expect(created.statedBalance).toEqual({ amount: "50", on: "2026-11-01" });
+  });
+
+  it("sends both balance fields as null to clear the balance", async () => {
+    const fetch = vi
+      .fn()
+      .mockImplementation(async () => new Response(JSON.stringify(credentialWire), { status: 200 }));
+    vi.stubGlobal("fetch", fetch);
+
+    await client.updateCredential(credentialWire.credential_id, { statedBalance: null });
+
+    expect(JSON.parse(String(fetch.mock.calls[0]?.[1]?.body))).toEqual({
+      stated_balance: null,
+      stated_balance_on: null,
+    });
+  });
+
   it("reads the stored check with GET, past the browser cache like the credential list", async () => {
     const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify([]), { status: 200 }));
     vi.stubGlobal("fetch", fetch);
