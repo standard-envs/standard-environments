@@ -519,11 +519,11 @@ async def test_a_campaign_of_two_digests_publishes_nothing(
 async def test_a_benchmark_of_two_task_kinds_still_publishes(
     client, session, users, fake_catalogs, task_fact
 ) -> None:
-    """Both values follow the task, so one setup can hold two digests with nobody
-    having changed it."""
+    """Both values follow the task and are outside a round's identity, so its tiles
+    share one digest whichever kind each task is (`ROUND_EXCLUDED_PATHS`)."""
     started, jobs = await _campaign(client, session, fake_catalogs, total=2)
     await _land(session, jobs[0], digest=ROUND_DIGEST)
-    await _land(session, jobs[1], digest=OTHER_DIGEST, **task_fact)
+    await _land(session, jobs[1], digest=ROUND_DIGEST, **task_fact)
 
     assert await reconcile_campaigns(session) == 1
 

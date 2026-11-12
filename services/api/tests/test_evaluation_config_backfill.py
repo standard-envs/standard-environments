@@ -1327,7 +1327,7 @@ async def test_backfill_reproves_a_regrade_stamped_with_its_judges_source(
     assert trial.trial_id in report.projected_trial_ids
     assert trial.evaluation_config is not None
     assert trial.evaluation_config["credential_source"] == "byo_api_key"
-    # The digest leaves credential_source out (ROUND_EXCLUDED_KEYS), so no round moves.
+    # The digest leaves credential_source out (ROUND_EXCLUDED_PATHS), so no round moves.
     assert trial.evaluation_config_digest == stale[1]
 
 

@@ -255,14 +255,10 @@ async def _publish(session: AsyncSession, now: datetime) -> int:
         )
     )
     config = Trial.evaluation_config
-    identities: dict[
-        UUID, set[tuple[str, tuple[str | None, str | None], tuple[str, str, str, str]]]
-    ] = {}
+    identities: dict[UUID, set[tuple[str, tuple[str, str, str, str]]]] = {}
     for (
         campaign_id,
         digest,
-        build,
-        continues,
         harness,
         version,
         provider,
@@ -271,8 +267,6 @@ async def _publish(session: AsyncSession, now: datetime) -> int:
         sa.select(
             CampaignTask.campaign_id,
             Trial.evaluation_config_digest,
-            config["environment"]["source_build"].astext,
-            config["agent_options"]["continue_until_budget"].astext,
             config["harness"].astext,
             config["harness_version"].astext,
             config["model_provider"].astext,
@@ -283,7 +277,7 @@ async def _publish(session: AsyncSession, now: datetime) -> int:
         .distinct()
     ):
         identities.setdefault(campaign_id, set()).add(
-            (digest, (build, continues), (harness, version, provider, model_name))
+            (digest, (harness, version, provider, model_name))
         )
     published = 0
     for campaign in due:
@@ -295,12 +289,10 @@ async def _publish(session: AsyncSession, now: datetime) -> int:
                 await session.commit()
             continue
         seen = identities.get(campaign.campaign_id, set())
-        models = {model for _, _, model in seen}
-        # Image kind and continuation follow each task, so each pair holds one digest.
-        # Review finding shown invalid: tiles of both continuation settings add pairs,
-        # not digests per pair; the one live campaign that would mix them holds four
-        # pairs with one digest each (production, read-only, 2026-11-12).
-        if len(models) != 1 or len({kind for _, kind, _ in seen}) != len(seen):
+        models = {model for _, model in seen}
+        # One setup is one digest: image kind and continuation follow each task and
+        # are outside a round's identity (`ROUND_EXCLUDED_PATHS`, 2026-11-12).
+        if len(models) != 1 or len({digest for digest, _ in seen}) != 1:
             campaign.publish_error = _NOT_PUBLISHED
             await session.commit()
             continue

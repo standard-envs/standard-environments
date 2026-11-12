@@ -1,0 +1,77 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix-one-setup-one-row"
+  at: "2026-11-12T16:39:09Z"
+  kind: reread
+  status: pass
+  method: "Re-read the round identity paragraph and 'Continuation runs' against ROUND_EXCLUDED_PATHS, round_identity_document and round_identity_digest in evaluation_config.py, round_identity_sql in dataset_leaderboard.py, migration e7b2c9d4a1f6 and migrations/round_identity_rekey.py, and the production survey of 2026-11-12 (189 to 169 identities, 13 tasks); the rest of the note was not re-read."
+  details: "A round's identity leaves out four paths, continuation and image kind added; names the re-key helper and the migration."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/fix-one-setup-one-row"
+  at: "2026-11-12T16:39:10Z"
+  kind: reread
+  status: pass
+  method: "Re-read the campaign publishing sentence against _publish in campaign_reconcile.py and the continuation paragraph against round_completion.py after _lands_in_row was removed; the rest of the note was not re-read."
+  details: "Publishing needs one digest; a completion plan offers every missing task and opens no bundle."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/fix-one-setup-one-row"
+  at: "2026-11-12T16:39:12Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'Converting a round' sentence and the round digest mention against round_completion.py and ROUND_EXCLUDED_PATHS; the rest of the note was not re-read."
+  details: "No plan filter; the registry's new name."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/fix-one-setup-one-row"
+  at: "2026-11-12T16:39:14Z"
+  kind: reread
+  status: pass
+  method: "Re-read the completion plan paragraph against complete-round planning in round_completion.py (no _lands_in_row) and ROUND_EXCLUDED_PATHS; the rest of the note was not re-read."
+  details: "Every row kind plans every missing task; the plan opens no task bundle."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/fix-one-setup-one-row"
+  at: "2026-11-12T16:39:15Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Complete this round passage against round_completion.py and ROUND_EXCLUDED_PATHS; the rest of the note was not re-read."
+  details: "The plan offers every missing task; the exact-round filter is gone."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/fix-one-setup-one-row"
+  at: "2026-11-12T16:39:16Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-outcome-classification.md changed. Searched for continue_until_budget, source_build, image kind, round_identity, ROUND_EXCLUDED and one setup: no match. The note was not read."
+  details: "No claim here moves."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-one-setup-one-row"
+  at: "2026-11-12T16:39:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because custom-benchmarks.md changed. Searched for continue_until_budget, source_build, image kind, round_identity, ROUND_EXCLUDED and _lands_in_row: no match. The note was not read."
+  details: "No claim here moves."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/fix-one-setup-one-row"
+  at: "2026-11-12T16:39:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because custom-benchmarks.md changed. Searched for continue_until_budget, source_build, image kind, round_identity, ROUND_EXCLUDED and _lands_in_row: no match. The note was not read."
+  details: "No claim here moves."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/fix-one-setup-one-row"
+  at: "2026-11-12T16:39:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because docs_seed/benchmarks.json changed. Searched for the benchmarks guide's block ids and for leaderboard row wording: no claim about that guide's text. The note was not read."
+  details: "No claim here moves."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix-one-setup-one-row"
+  at: "2026-11-12T17:46:11Z"
+  kind: reread
+  status: pass
+  method: "Re-read the round identity paragraph against completed_rounds._rekey_recent_trials after it began moving campaigns with a re-keyed trial (test_the_sweep_moves_a_campaign_that_took_a_rekeyed_trials_digest); the rest of the note was not re-read."
+  details: "The sweep moves a campaign holding a re-keyed trial's old digest."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix-one-setup-one-row"
+  at: "2026-11-12T17:56:35Z"
+  kind: reread
+  status: pass
+  method: "Re-read the round identity paragraph against completed_rounds._rekey_recent_trials, which now moves a campaign and logs effort levels with a re-keyed trial (test_the_sweep_moves_a_campaign_that_took_a_rekeyed_trials_digest, test_the_sweep_logs_a_rekeyed_trials_levels_under_its_new_digest); the rest of the note was not re-read."
+  details: "The sweep carries a campaign's digest and a trial's logged effort levels to the new digest."
