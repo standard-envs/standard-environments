@@ -3,7 +3,7 @@ run group's figures move, the tests that compare run groups wait for the run's e
 
 import math
 
-from test_analyze_board import THREE, _boards, _scored
+from test_analyze_board import THREE, _boards, _copied, _metric_rows, _scored
 from test_custom_benchmark_rounds_api import _trial
 from test_watched_groups import _slot
 
@@ -14,6 +14,8 @@ from ge_core.ports.runner import RunStatus
 
 #: The model whose run group is still filling in.
 LATE = "model-d"
+#: Token counts for its trials, so each stores a metric row a test can copy.
+TOKENS = (1000, 400, 200)
 
 
 async def _going_run(session):
@@ -23,7 +25,9 @@ async def _going_run(session):
     going, _ = await _trial(session, launch, tasks[2], model="model-g")
     going.status = RunStatus.RUNNING
     await _slot(session, launch, tasks[2], going)
-    first, _ = await _trial(session, launch, tasks[0], model=LATE, reward=0.5)
+    first, _ = await _trial(
+        session, launch, tasks[0], model=LATE, reward=0.5, tokens=TOKENS
+    )
     await _slot(session, launch, tasks[0], first)
     await session.flush()
     await drain_score_queue(session)
@@ -169,3 +173,33 @@ async def test_a_light_build_gives_the_whole_builds_descriptive_sections(
         "configurations",
     ):
         assert _same(light.document[section], whole.document[section]), section
+
+
+async def test_a_measure_the_job_brings_onto_the_board_builds_it_whole(session, users):
+    """A grader's measure is kept once one run group has it on two tasks, and then for
+    every group: the job that takes it there rebuilds the other groups' cells too."""
+    benchmark, tasks, launch, _ = await _going_run(session)
+    [first, *_] = await _metric_rows(session, "model-a", "input_tokens")
+    [late] = await _metric_rows(session, LATE, "input_tokens")
+    session.add_all(
+        [_copied(first, "reward:late", 0.5), _copied(late, "reward:late", 0.5)]
+    )
+    await session.flush()
+    [board] = await _boards(session, benchmark)
+    await analyze_parts.mark_boards(session, [board.board_id])
+    await rebuild_all_marked(worker_sessions(session))
+    [before] = await _boards(session, benchmark)
+    assert not [c for c in before.document["cells"] if c["key"] == "reward:late"]
+    job, _ = await _trial(
+        session, launch, tasks[1], model=LATE, reward=0.25, tokens=TOKENS
+    )
+    await _slot(session, launch, tasks[1], job)
+    await session.flush()
+    await drain_score_queue(session, rebuild=False)
+    [_, second] = await _metric_rows(session, LATE, "input_tokens")
+    session.add(_copied(second, "reward:late", 0.5))
+    await session.flush()
+    assert await analyze_parts.scored_changes(session, [board.board_id])
+    await rebuild_all_marked(worker_sessions(session))
+    [after] = await _boards(session, benchmark)
+    assert len([c for c in after.document["cells"] if c["key"] == "reward:late"]) == 3

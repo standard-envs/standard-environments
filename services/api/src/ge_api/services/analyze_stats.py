@@ -614,9 +614,22 @@ _GROUP_ROWS: dict[str, Callable[[dict[str, Any]], Any]] = {
         str(r["no_answer"]),
     ),
 }
-#: The measures the frontier reads, and the one every counted trial records, so a run
-#: group whose trials all failed still has its row.
-_FRONTIER_KEYS = ["reward", "cost_usd", "wall_seconds", "agent_failure"]
+#: The measures `FRONTIER` reads; a light build scans only these of every run group.
+_FRONTIER_KEYS = ["reward", "cost_usd", "wall_seconds"]
+
+
+def _unmeasured(config: str, complete: bool) -> dict[str, Any]:
+    """The `FRONTIER` row of a run group with no reward, cost or time cell."""
+    return {
+        "config": config,
+        "reward": None,
+        "cost": None,
+        "wall": None,
+        "complete": complete,
+        "cost_per_tenth": None,
+        "cost_frontier": False,
+        "time_frontier": False,
+    }
 
 
 def _with_intervals(rows: list[dict[str, Any]], medians: Collection[str]) -> None:
@@ -726,17 +739,26 @@ async def _light_document(
     short = {row_id: key for key, row_id in row_ids.items()}
     touched = {short[row]: found for row, found in recalculated.items() if found}
     everyone = {"board": board, "row_ids": [row_ids[k] for k in ids], "names": ids}
-    dropped = [
-        *await session.scalars(
-            sa.text(q.DROPPED_KEYS), everyone | {"graders": params["graders"]}
-        ),
-        *await session.scalars(
+    held_keys = dict(
+        (
+            await session.execute(
+                sa.text(q.BOARD_KEYS), everyone | {"graders": params["graders"]}
+            )
+        )
+        .tuples()
+        .all()
+    )
+    dropped = {key for key, gone in held_keys.items() if gone} | set(
+        await session.scalars(
             sa.text(q.MIXED_KEYS),
             everyone
             | {"primary": params["primary"], "judge_kinds": params["judge_kinds"]},
-        ),
-    ]
-    scope = everyone | {"tasks": None, "keys": None, "dropped": dropped}
+        )
+    )
+    # The measure rule is the board's: a measure it gains or loses moves every group.
+    if set(held_keys) - dropped != {row["key"] for row in rest["configs"]}:
+        return None
+    scope = everyone | {"tasks": None, "keys": None, "dropped": sorted(dropped)}
     compared, shared = _compared(
         await _rows(
             session,
@@ -800,9 +822,15 @@ async def _light_document(
         )
         for task in moved:
             runs[run_name("task_field", task)] = [r for r in field if r["task"] == task]
-    document["frontier"] = await _rows(
+    frontier = await _rows(
         session, q.over_cells(q.FRONTIER), scope | binds | {"keys": _FRONTIER_KEYS}
     )
+    drawn = {row["config"] for row in frontier}
+    # `FRONTIER` gives a row to every group with a cell, whichever measure it is of.
+    document["frontier"] = frontier + [
+        _unmeasured(key, key in params["finished"])
+        for key in sorted({row["config"] for row in document["configs"]} - drawn)
+    ]
     usage = usage_totals(
         await _rows(
             session,
@@ -825,7 +853,7 @@ async def _light_document(
     document["tasks"] = await _light_tasks(
         session, everyone, tasks, moved, chosen["trials"], params["reward"]
     )
-    inputs.light = runs
+    inputs.light = {name: clean(found) for name, found in runs.items()}
     return clean(document)
 
 

@@ -840,10 +840,9 @@ async def drain(session: AsyncSession, queued: Sequence[Any]) -> int:
     from ge_api.services.campaign_cells import follow_queued_jobs
     from ge_api.services.comparison_verdicts import follow_comparisons
     from ge_api.services.watched_groups import (
-        closed_runs,
         finished_watched_owners,
         run_families,
-        runs_going,
+        runs_ended,
     )
 
     # A commit that projects here (a removal, or no drain) skips its unscored families
@@ -869,17 +868,16 @@ async def drain(session: AsyncSession, queued: Sequence[Any]) -> int:
                         row.job_id is None for row in rows
                     )
                     jobs = {row.job_id for row in rows if row.job_id}
-                    closed = set() if marks_family else await closed_runs(session, jobs)
-                    scored = sorted(digests.get((org, name), ()))
+                    closed, going = (
+                        (set(), False)
+                        if marks_family
+                        else await runs_ended(session, jobs)
+                    )
                     holds = marks_family or await _holds_a_trial(session, rows)
-                    if (
-                        holds
-                        and scored
-                        and not marks_family
-                        and await runs_going(session, jobs)
-                    ):
+                    if holds and going:
                         # A run still going: its boards recalculate only this change,
                         # and compare again when the run ends.
+                        scored = sorted(digests.get((org, name), ()))
                         owners = await mark_family_boards(
                             session, {(org, name)}, SCORE, [(org, name, scored)]
                         )

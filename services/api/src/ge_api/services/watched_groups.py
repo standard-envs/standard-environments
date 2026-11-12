@@ -112,18 +112,15 @@ async def _closed_runs(
     return {run for _, run in finished} - open_runs
 
 
-async def closed_runs(session: AsyncSession, jobs: Collection[UUID]) -> set[UUID]:
-    """The runs of these *jobs* with nothing going, a job in no run left out. Takes no
+async def runs_ended(
+    session: AsyncSession, jobs: Collection[UUID]
+) -> tuple[set[UUID], bool]:
+    """The runs of these *jobs* with nothing going, and whether every job is in a run
+    still going, whose end marks again (a job in no run has no such end). Takes no
     lock, so job ends never queue on one another: two last jobs that miss each other
     cost one gap."""
     closed = await _closed_runs(session, jobs, take_turns=False)
-    return {run for run in closed if run is not None}
-
-
-async def runs_going(session: AsyncSession, jobs: Collection[UUID]) -> bool:
-    """Whether every finished one of these *jobs* is in a run with something still
-    going, so that run's end asks again; a job in no run has no such end."""
-    return bool(jobs) and not await _closed_runs(session, jobs, take_turns=False)
+    return {run for run in closed if run is not None}, bool(jobs) and not closed
 
 
 async def run_families(session: AsyncSession, runs: Collection[UUID]) -> set[Family]:
@@ -178,7 +175,8 @@ async def ask_after_retry_decisions(
     )
     asked = await finished_watched_owners(session, set(families.tuples()), jobs)
     # A run that ends on a retry decision has no last job to mark its boards.
-    if ended := await run_families(session, await closed_runs(session, jobs)):
+    closed, _ = await runs_ended(session, jobs)
+    if ended := await run_families(session, closed):
         asked = sorted({*asked, *await mark_family_boards(session, ended)})
     if asked:
         request_rebuilds(session, asked, run_finished=True)

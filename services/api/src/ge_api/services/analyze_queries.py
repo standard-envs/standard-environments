@@ -401,22 +401,21 @@ def over_cells(query: str) -> str:
     return SCOPED_CELLS + query[len(BASE) :]
 
 
-#: The grader keys `SPANS` drops, from stored cells: on fewer than two tasks in every
-#: group, and not on every task the board covers.
-DROPPED_KEYS = """
+#: Each measure a board's stored cells hold and whether `SPANS` drops it: a grader's
+#: key on fewer than two tasks in every group, and not on every task the board covers.
+BOARD_KEYS = """
 WITH stored AS (
   SELECT config_key, task, key FROM analyze_board_cells
    WHERE board_id = :board AND config_key = ANY(CAST(:row_ids AS text[]))),
-graded AS (
-  SELECT * FROM stored s
-   WHERE EXISTS (SELECT 1 FROM unnest(CAST(:graders AS text[])) AS g(prefix)
-                  WHERE starts_with(s.key, g.prefix))),
-spans AS (
-  SELECT key FROM (
-    SELECT config_key, key, count(DISTINCT task) AS tasks FROM graded GROUP BY 1, 2) s
-   GROUP BY key
-  HAVING max(tasks) >= LEAST(2, (SELECT count(DISTINCT task) FROM stored)))
-SELECT DISTINCT key FROM graded WHERE key NOT IN (SELECT key FROM spans)
+per AS (
+  SELECT key, max(tasks) AS most FROM (
+    SELECT config_key, key, count(DISTINCT task) AS tasks FROM stored GROUP BY 1, 2) s
+   GROUP BY key)
+SELECT key,
+       most < LEAST(2, (SELECT count(DISTINCT task) FROM stored))
+       AND EXISTS (SELECT 1 FROM unnest(CAST(:graders AS text[])) AS g(prefix)
+                    WHERE starts_with(per.key, g.prefix)) AS dropped
+  FROM per
 """
 
 #: The judge keys `SPANS` drops as worded apart on two tasks, over a board's stored
