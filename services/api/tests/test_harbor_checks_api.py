@@ -1072,3 +1072,24 @@ async def test_leaving_everyone_with_a_partial_pick_makes_it_the_shared_one(
     saved = await _set_switch(client, users, "admins", agent="claude-code")
 
     assert (saved["launch"], saved["agent"]) == ("admins", "claude-code")
+
+
+async def test_an_admins_only_press_records_who_pressed_beside_the_paying_owner(
+    client, session, users, bundle_storage, tmp_path
+) -> None:
+    """Another admin's press runs as the shared pick's owner, who pays, and the job's
+    checks block names the presser. Before, the presser was recorded nowhere."""
+    task = await _task(session, bundle_storage, tmp_path, users)
+    shared = await _claude(session, users["admin"], pick=False)
+    await _set_switch(
+        client, users, "admins", **CLAUDE_PICK, credential_id=str(shared.credential_id)
+    )
+
+    pressed = await client.post(
+        f"/tasks/{task.task_id}/harbor-checks", headers=as_user(users["dev"])
+    )
+
+    assert pressed.status_code == 202, pressed.text
+    job = await session.get(JobSubmission, UUID(pressed.json()["run"]["job_id"]))
+    assert job.submitted_by == users["admin"]
+    assert job.harbor_job_config[CHECKS_CONFIG_KEY]["pressed_by"] == users["dev"]

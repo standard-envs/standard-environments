@@ -252,6 +252,7 @@ async def _enqueue(
             session,
             subject,
             submitted_by=press.owner,
+            pressed_by=principal.user_id,
             meter=services.meter,
             environment=lane,
             admit=admit,

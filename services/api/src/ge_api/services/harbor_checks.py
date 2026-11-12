@@ -399,6 +399,7 @@ async def enqueue_harbor_checks(
     registry: HarnessRegistryView | None = None,
     catalogs: ModelCatalogService | None = None,
     judged: bool = False,
+    pressed_by: str | None = None,
 ) -> GateEnqueueResult:
     """Queue one run for a locked subject on the checker *pick*, run as
     *submitted_by*; a run already going is returned instead. A *judged* task (its
@@ -505,6 +506,9 @@ async def enqueue_harbor_checks(
 
     config = harbor_checks_job_config(subject.archive_digest, agent, model, kwargs)
     config[CHECKS_CONFIG_KEY]["judge_needed"] = judged
+    # The pick's owner submits and pays (the worker scopes credentials to the
+    # submitter); under Admins only another admin may press, recorded here.
+    config[CHECKS_CONFIG_KEY]["pressed_by"] = pressed_by or submitted_by
     if (
         source := source_build_environment(environment, environment_kwargs)
     ) is not None:
