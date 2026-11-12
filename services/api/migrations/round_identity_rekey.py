@@ -152,14 +152,17 @@ def _rekey_campaigns(conn: sa.Connection, targets: dict[str, set[str]]) -> None:
 
 def _rekey_efforts(conn: sa.Connection, targets: dict[str, set[str]]) -> None:
     """Carry each digest's observed effort levels to the digests it became, merged."""
+    # One statement reads and removes, so a level a worker commits meanwhile is kept.
     rows = conn.execute(
-        sa.text("SELECT config_digest, efforts FROM configuration_observed_efforts")
+        sa.text(
+            "DELETE FROM configuration_observed_efforts "
+            "RETURNING config_digest, efforts"
+        )
     ).all()
     merged: dict[str, set[str]] = {}
     for digest, efforts in rows:
         for target in targets.get(digest, {digest}):
             merged.setdefault(target, set()).update(efforts)
-    conn.execute(sa.text("DELETE FROM configuration_observed_efforts"))
     for digest, efforts in merged.items():
         conn.execute(
             sa.text(

@@ -1235,7 +1235,8 @@ continuation setting and image kind: production's 189 stored identities became 1
 13 tasks that had run under both image kinds count both runs as attempts of one row.
 A trial the old worker ingests between migrate and deploy is re-keyed by the round sweep
 (`completed_rounds._rekey_recent_trials`), which also moves a campaign that took that
-trial's old digest, so a completion still sees the campaign's claims.
+trial's old digest, so a completion still sees the campaign's claims, and logs the
+trial's own effort levels under its new digest, so a default-effort row keeps its label.
 A new path is one registry row and a migration calling
 `services/api/migrations/round_identity_rekey.py`, which re-keys trials, outcomes,
 completed rounds, campaigns and observed-effort rows;

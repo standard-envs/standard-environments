@@ -68,3 +68,10 @@
   status: pass
   method: "Re-read the round identity paragraph against completed_rounds._rekey_recent_trials after it began moving campaigns with a re-keyed trial (test_the_sweep_moves_a_campaign_that_took_a_rekeyed_trials_digest); the rest of the note was not re-read."
   details: "The sweep moves a campaign holding a re-keyed trial's old digest."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix-one-setup-one-row"
+  at: "2026-11-12T17:56:35Z"
+  kind: reread
+  status: pass
+  method: "Re-read the round identity paragraph against completed_rounds._rekey_recent_trials, which now moves a campaign and logs effort levels with a re-keyed trial (test_the_sweep_moves_a_campaign_that_took_a_rekeyed_trials_digest, test_the_sweep_logs_a_rekeyed_trials_levels_under_its_new_digest); the rest of the note was not re-read."
+  details: "The sweep carries a campaign's digest and a trial's logged effort levels to the new digest."

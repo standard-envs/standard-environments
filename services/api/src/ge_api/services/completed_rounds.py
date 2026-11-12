@@ -24,7 +24,11 @@ from ge_api.db.tables import (
 )
 from ge_api.schemas import CompletedRoundMemberRead
 from ge_api.services.dataset_leaderboard import community_scope, eligible_round_trials
-from ge_api.services.evaluation_config import round_identity_digest
+from ge_api.services.effective_effort import record_observed_efforts
+from ge_api.services.evaluation_config import (
+    RETAINED_REASONING_EFFORTS_KEY,
+    round_identity_digest,
+)
 from ge_api.services.run_group_membership import group_job_membership
 from ge_api.services.run_visibility import job_visible_to
 from ge_core.ports.identity import Principal
@@ -69,19 +73,22 @@ async def register_completed_rounds(session: AsyncSession) -> int:
 
 
 async def _rekey_recent_trials(session: AsyncSession) -> None:
-    """Move trials finished in the last day, and campaigns holding their old digest,
-    to the key the stored document gives now, as after a digest rule changed."""
+    """Move trials finished in the last day, with the campaigns and logged effort
+    levels under their old digest, to the key the stored document gives now."""
     since = await database_now(session) - REKEY_LOOKBACK
     rows = await session.execute(
         sa.select(
-            Trial.trial_id, Trial.evaluation_config, Trial.evaluation_config_digest
+            Trial.trial_id,
+            Trial.evaluation_config,
+            Trial.evaluation_config_digest,
+            Trial.harbor_payload[RETAINED_REASONING_EFFORTS_KEY],
         ).where(Trial.evaluation_config.is_not(None), Trial.finished_at >= since)
     )
     # Trials only, not `completed_rounds` (Codex on #784): the migration re-keys every
     # older member, so an old worker can only complete a round under an old digest if
     # every task of it was ingested inside the minutes between migrate and deploy; the
     # sweep then registers that round under the new key and the old row goes incomplete.
-    for trial_id, document, digest in rows.tuples():
+    for trial_id, document, digest, levels in rows.tuples():
         current = round_identity_digest(document)
         if current is not None and current != digest:
             await session.execute(
@@ -103,6 +110,9 @@ async def _rekey_recent_trials(session: AsyncSession) -> None:
                 )
                 .values(config_digest=current)
             )
+            # So did the levels its log named, which label a default-effort row.
+            if isinstance(levels, list):
+                await record_observed_efforts(session, current, levels)
     await session.commit()
 
 

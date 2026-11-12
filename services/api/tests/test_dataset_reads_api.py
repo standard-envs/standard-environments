@@ -68,7 +68,9 @@ from ge_api.services.completed_rounds import (
     register_completed_rounds,
 )
 from ge_api.services.dataset_leaderboard import contributor_label
+from ge_api.services.effective_effort import observed_efforts
 from ge_api.services.evaluation_config import (
+    RETAINED_REASONING_EFFORTS_KEY,
     public_evaluation_configuration_digest,
     round_identity_digest,
 )
@@ -1975,6 +1977,43 @@ async def test_the_sweep_moves_a_campaign_that_took_a_rekeyed_trials_digest(
         {"id": campaign_id},
     )
     assert held == round_identity_digest(trial.evaluation_config) != stale
+
+
+async def test_the_sweep_logs_a_rekeyed_trials_levels_under_its_new_digest(
+    session, two_publications
+) -> None:
+    """Review 2026-11-12: the old worker logs a default-effort trial's level under its
+    old digest between migrate and deploy; the sweep logs it under the new one."""
+    member = (
+        await session.scalars(
+            sa.select(CanonicalDatasetTask).where(
+                CanonicalDatasetTask.dataset_id == two_publications["alpha"]
+            )
+        )
+    ).first()
+    assert member is not None
+    task = await session.get(Task, member.task_id)
+    assert task is not None
+    trial = await _score(
+        session,
+        await _run(session, task, status=RunStatus.SUCCEEDED),
+        task,
+        seed="effort-window",
+        config_version="1.0.0",
+        finished_at=datetime.now(UTC),
+    )
+    assert trial.evaluation_config is not None
+    trial.harbor_payload = {
+        **trial.harbor_payload,
+        RETAINED_REASONING_EFFORTS_KEY: ["high"],
+    }
+    await session.commit()
+
+    await _register(session)
+
+    current = round_identity_digest(trial.evaluation_config)
+    assert current is not None
+    assert await observed_efforts(session, [current]) == {current: ("high",)}
 
 
 async def test_a_round_whose_members_change_keeps_its_id(
