@@ -249,6 +249,15 @@ harbor-patches#91 and harbor-patches#93. Upstream's base did not move.
   `harbor.models.task.artifact_paths` and the handler's private `_MANIFEST_FILENAME` is gone.
   `ArtifactHandler._write_manifest` takes the earlier rows as its second argument and stamps
   the new ones, so two API test fixtures that called it changed. GE imports neither name.
+- Where the manifest lives. The host writes `artifacts/manifest.json` after each collection pass
+  and reads it before any copy. With `auto_mounting` the main service sees only the bind mounts
+  of `artifacts/logs/artifacts` and `verifier/`, so its code cannot write the manifest or a
+  `provenance` key through them. The routes to it that the fork knows of are a link the agent
+  plants (refused by `contained_host_path`) and the swap race of harbor-patches#94 (open).
+- `test_the_pin_keeps_a_reward_only_a_sidecar_restored` and
+  `test_the_pin_refuses_collection_through_a_link_the_agent_planted` in
+  `packages/ge-core/tests/test_harbor_pin.py` run the installed verifier cleanup and collector, so a
+  later replay that loses #91 or #93 fails at the pin move. Both fail on `27daba73`.
 
 What changes for GE:
 
