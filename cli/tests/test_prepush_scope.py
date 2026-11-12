@@ -1745,6 +1745,14 @@ def test_a_file_beside_the_plugins_selects_no_folder_that_does_not_exist() -> No
     assert "packages/plugins/tests" not in roots
 
 
+def test_a_plugin_with_no_suite_selects_no_folder_that_does_not_exist() -> None:
+    """A plugin folder may hold a card and no tests; pytest cannot run a folder that is
+    not there, and exits 4 on one."""
+    roots, _, _ = gate.touched_surfaces(["packages/plugins/no-suite-card/README.md"])
+
+    assert "packages/plugins/no-suite-card/tests" not in roots
+
+
 def test_another_plugin_manifest_does_not_select_the_run_analysis_tests() -> None:
     """The ge-core plugin tests load only run-analysis; task-qa's manifest skips."""
     roots, _, _ = gate.touched_surfaces(["packages/plugins/task-qa/plugin.toml"])

@@ -77,3 +77,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named because scripts/build_hosted_image.py's _plugin_paths now ships an external plugin's manifest without its src/. Searched each note for _plugin_paths, packages/plugins, plugin.toml and in-app plugin: the only hits are earlier attestation records; no sentence says what the image holds of a plugin. Not re-read otherwise."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/review-plugin-cards"
+  at: "2026-11-12T17:09:33Z"
+  kind: reread
+  status: pass
+  method: "Read the selection paragraph (OWNED_TREES, plugin suites) against scripts/run_touched_tests.py _touched_surfaces' Markdown branch; test_a_plugin_with_no_suite_selects_no_folder_that_does_not_exist failed on the script as committed and passes on the change. The rest of the runbook was not re-read."
+  details: "Plugin Markdown with no suite (2026-11-12): the selection paragraph says a Markdown file in a plugin folder runs that plugin's suite only when it has a tests folder."
