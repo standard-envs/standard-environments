@@ -614,7 +614,11 @@ platform run (CLI imports only), a deployment that cannot pin versions, a versio
 `freeze_launch_versions` no longer admits, or a missing credential route. Tasks the
 caller's earlier completions still run (initial attempt or a retry, read from each
 slot's current execution) are left out of the plan; when none remain it refuses and
-names the running group. Gaps over
+names the running group. Since 2026-11-12 the plan names no continue-until-budget, since
+each task's task.toml decides it. For a CLI that can continue (codex) it also leaves out a
+missing task whose own setting would land its trial in the setup's other round, and when
+none is left it refuses with that reason (`_lands_in_row`, on every lane;
+[run submission](../architectures/run-submission.md)). Gaps over
 `RUN_GROUP_SUBSET_LIMIT` tasks split into several requests; each idempotency key hashes
 caller, round, task set and the whole launch plus an attempt count, so a double click
 replays one group and a finished attempt that left tasks missing gets a fresh key. The

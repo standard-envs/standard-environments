@@ -75,3 +75,59 @@
   status: pass
   method: "Read the 'Continue until budget' paragraph against _canonical_run_intent in run_groups.py and RunGroupLaunchRequest in schemas.py; the rest of the ADR was not re-read."
   details: "Dated note: since 2026-11-12 no launch carries continue_until_budget, so the run intent digest never holds the key."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/fix-launch-never-sets-continuation"
+  at: "2026-11-12T13:42:24Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentences in the 'Complete this round' passage against complete_gap, _lands_in_row and _replayed_launch in services/api/src/ge_api/services/round_completion.py, and searched the note for continue_until_budget, continuation, same_options, launch_options, run setup, run panel, time budget, complete this round and round completion; the rest of the note was not re-read."
+  details: "Since 2026-11-12 a Library round's plan names no continue-until-budget and, for a CLI that can continue (codex), leaves out a missing task whose own setting would land in the setup's other round, refusing when none is left."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix-launch-never-sets-continuation"
+  at: "2026-11-12T13:42:25Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for evaluation_config.py, the task workbench and hooks.ts. Searched the note for continue_until_budget, continuation, same_options, launch_options, run setup, run panel, time budget, complete this round and round completion; read 'Continuation runs' and the completed-runs sentence against evaluation_config.py: they describe how a trial's recorded kwargs project and show, which this branch does not change, and no sentence says a launch chooses continuation. The rest was not read."
+  details: "The branch removes the launch field and the forms' control, and same_options no longer compares continuation; no sentence in this note changes."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/fix-launch-never-sets-continuation"
+  at: "2026-11-12T13:42:26Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for the task workbench, client.ts and hooks.ts. Searched the note for continue_until_budget, continuation, same_options, launch_options, run setup, run panel, time budget, complete this round and round completion; the hits are a Dockerfile line-continuation sentence and the source list. Not read otherwise."
+  details: "The branch removes the continue-until-budget control and its client field; nothing this note states changes."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/fix-launch-never-sets-continuation"
+  at: "2026-11-12T13:42:28Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for the task workbench. Searched the note for continue_until_budget, continuation, same_options, launch_options, run setup, run panel, time budget, complete this round and round completion; the two hits are about loading further pages of a list. Not read otherwise."
+  details: "The branch removes the run panel's continue-until-budget checkbox; nothing this note states changes."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/fix-launch-never-sets-continuation"
+  at: "2026-11-12T13:42:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for client.ts. Searched the note for continue_until_budget, continuation, same_options, launch_options, run setup, run panel, time budget, complete this round and round completion; the one hit says round completion decides a self-hosted route from its roster entry, which this branch does not change. Not read otherwise."
+  details: "The branch removes the continue-until-budget field from the launch clients; nothing this note states changes."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/fix-launch-never-sets-continuation"
+  at: "2026-11-12T13:42:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for client.ts. Searched the note for continue_until_budget, continuation, same_options, launch_options, run setup, run panel, time budget, complete this round and round completion; no hits. Not read otherwise."
+  details: "The branch removes the continue-until-budget field from the launch clients; nothing this note states changes."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-launch-never-sets-continuation"
+  at: "2026-11-12T13:42:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because custom-benchmarks.md, which it depends on, gained the exact-row plan sentences. Searched the note for continue_until_budget, continuation, same_options, launch_options, run setup, run panel, time budget, complete this round and round completion; no hits. Not read otherwise."
+  details: "custom-benchmarks.md now says an exact row's completion plan leaves out a missing task whose own continuation differs from the row's; nothing this note states changes."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/fix-launch-never-sets-continuation"
+  at: "2026-11-12T13:42:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because custom-benchmarks.md, which it depends on, gained the exact-row plan sentences. Searched the note for continue_until_budget, continuation, same_options, launch_options, run setup, run panel, time budget, complete this round and round completion; no hits. Not read otherwise."
+  details: "custom-benchmarks.md now says an exact row's completion plan leaves out a missing task whose own continuation differs from the row's; nothing this note states changes."
