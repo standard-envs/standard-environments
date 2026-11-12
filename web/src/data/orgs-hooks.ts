@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { addOrgMember, createOrg, fetchOrgs, linkOrgGithub, removeOrgMember } from "./orgs-client";
+import { addOrgMember, createOrg, deleteOrg, fetchOrgs, linkOrgGithub, removeOrgMember } from "./orgs-client";
 
 export const orgKeys = {
   own: (userId: string) => ["orgs", userId] as const,
@@ -35,6 +35,10 @@ export function useOrgChanges(userId: string) {
     linkGithub: useMutation({
       mutationFn: ({ org, githubLogin }: { org: string; githubLogin: string | null }) =>
         linkOrgGithub(org, githubLogin),
+      onSuccess: refresh,
+    }),
+    deleteOrg: useMutation({
+      mutationFn: ({ org }: { org: string }) => deleteOrg(org),
       onSuccess: refresh,
     }),
   };

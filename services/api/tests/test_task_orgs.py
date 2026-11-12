@@ -87,6 +87,46 @@ async def test_a_first_push_claims_its_org(
     assert owner is not None and owner.role == "owner"
 
 
+async def test_an_admins_first_push_claims_nothing(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    """An admin publishes anywhere, so their push makes no org; their tasks still keep
+    contributors from adding a name there or claiming it."""
+    await ingest_bundle(
+        session, bundle_storage, ADMIN, write_bundle(tmp_path / "a", name="bench/a")
+    )
+
+    assert await session.get(Org, "bench") is None
+    with pytest.raises(TaskIdentityInAuthoring, match="other authors"):
+        await ingest_bundle(
+            session,
+            bundle_storage,
+            AUTHOR,
+            write_bundle(tmp_path / "b", name="bench/b"),
+        )
+    with pytest.raises(OrgRefused, match="other authors"):
+        await create_org(session, AUTHOR.user_id, "bench", None)
+
+
+async def test_a_first_push_under_ones_own_id_claims_nothing(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    """A user's id is already theirs alone, so publishing under it makes no org."""
+    mine = AUTHOR.user_id
+    await ingest_bundle(
+        session, bundle_storage, AUTHOR, write_bundle(tmp_path / "a", name=f"{mine}/a")
+    )
+
+    assert await session.get(Org, mine) is None
+    with pytest.raises(TaskIdentityInAuthoring, match="another user"):
+        await ingest_bundle(
+            session,
+            bundle_storage,
+            STRANGER,
+            write_bundle(tmp_path / "b", name=f"{mine}/b"),
+        )
+
+
 async def test_a_new_name_in_someone_elses_org_is_refused(
     session, users, bundle_storage, tmp_path: Path
 ) -> None:
@@ -367,7 +407,8 @@ async def test_a_fork_does_not_make_its_author_a_claimant_of_the_org(
 async def test_another_users_id_is_never_claimable_as_an_org(
     session, users, bundle_storage
 ) -> None:
-    """Every draft and fork defaults to `org = user_id`, so a user's id is theirs."""
+    """Every draft and fork defaults to `org = user_id`, so a user's id is theirs;
+    the guard reserves it, so their own draft there makes no org."""
     with pytest.raises(AuthoringConflict, match="another user"):
         await create_or_resume_new_draft(
             session, bundle_storage, STRANGER, org=AUTHOR.user_id, name="squat"
@@ -376,7 +417,7 @@ async def test_another_users_id_is_never_claimable_as_an_org(
         session, bundle_storage, AUTHOR, org=AUTHOR.user_id, name="mine"
     )
 
-    assert (await session.get(Org, AUTHOR.user_id)).created_by == AUTHOR.user_id
+    assert await session.get(Org, AUTHOR.user_id) is None
 
 
 async def _canonical(session, bundle_storage, root: Path):

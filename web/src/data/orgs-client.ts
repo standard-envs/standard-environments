@@ -117,6 +117,11 @@ export async function removeOrgMember(org: string, userId: string): Promise<Org>
   return fromWire(orgWireSchema.parse(await orgsRequest(path, { method: "DELETE" })));
 }
 
+/** Deletes an org and its member list; tasks published under its name stay. */
+export async function deleteOrg(org: string): Promise<void> {
+  await orgsRequest(`/${encodeURIComponent(org)}`, { method: "DELETE" });
+}
+
 /** Links the org to a GitHub Organization, or unlinks it with null. */
 export async function linkOrgGithub(org: string, githubLogin: string | null): Promise<Org> {
   const path = `/${encodeURIComponent(org)}/github`;

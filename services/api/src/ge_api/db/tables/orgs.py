@@ -11,7 +11,7 @@ from ge_api.db.base import Base, created_at
 
 
 class Org(Base):
-    """An org name, claimed by whoever first published or drafted under it."""
+    """An org name, claimed by Create org or a contributor's first task under it."""
 
     __tablename__ = "orgs"
     __table_args__ = (sa.CheckConstraint("char_length(name) > 0", name="name_present"),)

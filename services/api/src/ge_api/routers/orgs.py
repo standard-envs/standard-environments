@@ -19,6 +19,7 @@ from ge_api.services.orgs import (
     OrgView,
     add_member,
     create_org,
+    delete_org,
     github_organizations,
     link_github,
     list_orgs,
@@ -101,6 +102,21 @@ async def remove_org_member(
         raise _refused(exc) from exc
     await session.commit()
     return _read(view)
+
+
+@router.delete("/{org}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_owned_org(
+    org: str,
+    session: DbSession,
+    principal: Contributor,
+    _session: SessionUser,
+) -> None:
+    """Delete the org and its members; an owner's act. Its tasks stay published."""
+    try:
+        await delete_org(session, principal.user_id, org)
+    except (OrgNotFound, OrgRefused) as exc:
+        raise _refused(exc) from exc
+    await session.commit()
 
 
 @router.put("/{org}/github")

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -119,6 +119,24 @@ describe("Organizations", () => {
     expect(within(card).getByText("linked to GitHub acme-inc")).toBeInTheDocument();
     expect(within(card).queryByRole("button", { name: "Add member" })).toBeNull();
     expect(within(card).queryByRole("button", { name: /Remove/ })).toBeNull();
+    expect(within(card).queryByRole("button", { name: /Delete org/ })).toBeNull();
+  });
+
+  it("lets an owner delete an org, and its card goes", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(response({ orgs: [org()], github_organizations: [] }))
+      .mockResolvedValueOnce(response(null, 204))
+      .mockResolvedValue(response({ orgs: [], github_organizations: [] }));
+    vi.stubGlobal("fetch", fetchMock);
+    const user = userEvent.setup();
+    mount();
+
+    const card = await screen.findByRole("article", { name: "Org general-environments" });
+    await user.click(within(card).getByRole("button", { name: "Delete org general-environments" }));
+
+    expect(fetchMock.mock.calls[1]).toEqual([apiUrl("/orgs/general-environments"), { method: "DELETE" }]);
+    await waitFor(() => expect(screen.queryByRole("article", { name: "Org general-environments" })).toBeNull());
   });
 
   it("labels a member with no saved name Unnamed, never by their account id", async () => {

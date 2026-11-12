@@ -1,7 +1,7 @@
 ---
 type: architecture
 title: "Task orgs: who may publish under an `org/name`"
-description: "Orgs own the `org` of task identities: the first publisher claims an unused org, owners add members by email or link a GitHub Organization, and one guard refuses versions that would take over another author's task."
+description: "Orgs own the `org` of task identities: a contributor's first publish claims an unused org, owners add members by email, link a GitHub Organization or delete the org, and one guard refuses versions that would take over another author's task."
 status: draft
 tags: [authoring, identity, security, repo-sources]
 sources:
@@ -49,6 +49,8 @@ covers:
   - "services/api/src/ge_api/routers/orgs.py"
   - "services/api/src/ge_api/db/tables/orgs.py"
   - "services/api/migrations/versions/20261010_orgs.py"
+  - "services/api/migrations/versions/20261112_drop_automatic_orgs.py"
+  - "services/api/tests/test_drop_automatic_orgs_migration.py"
   - "services/api/tests/test_task_orgs.py"
   - "services/api/tests/test_orgs_api.py"
   - "web/src/app/(app)/settings/organizations.tsx"
@@ -81,7 +83,7 @@ For a new name:
 
 - A fork that names no org lands in its parent's org when the caller may publish there (unclaimed, member or admin), and otherwise in the caller's own org, their user id (`fork_org`). Nobody chooses an org to fork, and no fork squats a name in a claimed org.
 - A fork kept in an unclaimed parent org is never refused and claims nothing, since forks already refuse an occupied name. A fork into any other org follows the new-name rules below. `fork_task` passes the org reason through as `ForkRefused`.
-- In an org with no `orgs` row, the writer claims it and becomes its owner. Every claim path, `POST /orgs` and an automatic claim alike, applies one name rule (`org_name_problem`): a task identifier without `..`, so every claimed org can hold new-task and fork drafts. A non-admin cannot claim an org where another author has a task or an open new-task draft that is not a fork, even if the claimant has tasks there too, because the owner may version every task in the org. Forks never block a claim, since they cannot supersede. A name is a fork when any of its versions carries `forked_from_digest`. Orgs used by several authors before this guard stay unclaimed until an admin claims them, so no backfill is needed. Another user's id is never claimable, by admins either: every draft and fork defaults to `org = user_id`, and ids are visible as `contributor_id`, so only that user claims it.
+- In an org with no `orgs` row, the writer claims it and becomes its owner, unless the writer is an admin or the org is the writer's own user id. A claim there would protect nothing. Admins publish under any name, the other-authors check below already refuses contributors a name an admin's tasks hold, and the user-id rule below already reserves a user's id. Every claim path, `POST /orgs` and an automatic claim alike, applies one name rule (`org_name_problem`): a task identifier without `..`, so every claimed org can hold new-task and fork drafts. A non-admin cannot claim an org where another author has a task or an open new-task draft that is not a fork, even if the claimant has tasks there too, because the owner may version every task in the org. Forks never block a claim, since they cannot supersede. A name is a fork when any of its versions carries `forked_from_digest`. Orgs used by several authors before this guard stay unclaimed until an admin claims them, so no backfill is needed. Another user's id is never claimable, by admins either: every draft and fork defaults to `org = user_id`, and ids are visible as `contributor_id`, so only that user claims it.
 - In a claimed org, an admin or a member may publish.
 
 Edit drafts of an existing task keep their own rule (`may_edit`): an edit share still lets a collaborator who is not an org member edit that one task. Every file an edit writes goes through the upload credential check, with no `allow` globs, so a finding refuses the write. Each decision takes an advisory lock on the org name, so two concurrent claims of one name end with one owner, and the second claimant gets a refusal rather than a key error.
@@ -103,6 +105,9 @@ GitHub's `/user/installations` lists every installation the user can reach: the 
 - `POST /orgs` claims an unused name under the same name rule. A taken name is a 409.
 - `POST /orgs/{org}/members` adds a member by the email they signed in with, in any case. An email two accounts share is refused by name rather than picking one. Its refusal says when no account has that email, so an owner can tell whether an address has signed in. This is accepted because owners are invited contributors (ADR-0010) and an added member is listed anyway.
 - `DELETE /orgs/{org}/members/{user_id}` removes a named member. The last owner cannot leave. There is no owner promotion and no admin override yet, so an org whose only owner is gone is fixed by hand. A removed member's open draft still reserves its name, as any abandoned draft does.
+- `DELETE /orgs/{org}` deletes the org (204): its `orgs` row, every `org_members` row (by cascade) and its GitHub link. Tasks and drafts under the name stay with their authors. The name becomes unclaimed and follows the unclaimed-org rules above. There is no confirmation, since Create org makes it again.
 - `PUT /orgs/{org}/github` links a GitHub Organization from the owner's own recent grants, storing its login for display and its installation id, or unlinks with null.
 
-The section lists each connected GitHub Organization not yet linked, with a "Create org from <login>" button that claims the lower-cased login and links it in one step. If the link step fails, the org exists, the button goes away, and the owner links it from the org card. Each action clears the previous refusal, and editing a field clears its own. The new-task form suggests the user's orgs, and its default stays the user id, which a first draft claims.
+The section lists each connected GitHub Organization not yet linked, with a "Create org from <login>" button that claims the lower-cased login and links it in one step. If the link step fails, the org exists, the button goes away, and the owner links it from the org card. Each action clears the previous refusal, and editing a field clears its own. The new-task form suggests the user's orgs, and its default stays the user id, which no draft claims.
+
+Migration `20261112_drop_automatic_orgs` removed every org that the automatic claims had made before admins and user ids stopped claiming: no display name, no GitHub link, no member besides its creator, and a creator with an admin role (`admin` or `dev`) or a name equal to the creator's id. On 2026-11-12 that was all 46 production rows, 45 of them one per benchmark an admin had imported.

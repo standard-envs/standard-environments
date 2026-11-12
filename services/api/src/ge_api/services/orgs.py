@@ -30,6 +30,7 @@ __all__ = [
     "OrgView",
     "add_member",
     "create_org",
+    "delete_org",
     "fork_org",
     "org_name_problem",
     "github_organizations",
@@ -190,8 +191,8 @@ async def _claim(
 async def org_refusal(
     session: AsyncSession, user_id: str, org: str, name: str, *, fork: bool = False
 ) -> str | None:
-    """Why the user may not add a version of `org/name`, or None; a new name in an
-    unclaimed org claims it, and a fork kept in its parent's org is never refused."""
+    """Why the user may not add a version of `org/name`, or None; a contributor's new
+    name in an unclaimed org claims it, and a fork kept in its parent's org passes."""
     admin = await _is_admin(session, user_id)
     await _lock_org(session, org)
     newest = (
@@ -234,8 +235,11 @@ async def org_refusal(
         )
     claimed = await session.get(Org, org) is not None
     if not claimed:
-        # A fork kept in its parent's org lands without claiming it.
-        return None if fork else await _claim(session, user_id, org, admin)
+        # A fork kept in its parent's org lands without claiming it. An admin publishes
+        # anywhere and a user's id is theirs alone, so a claim would protect nothing.
+        if fork or admin or org == user_id:
+            return None
+        return await _claim(session, user_id, org, admin)
     if admin or await is_member(session, user_id, org):
         return None
     return (
@@ -422,6 +426,14 @@ async def remove_member(
     )
     await session.flush()
     return await _view(session, row, user_id)
+
+
+async def delete_org(session: AsyncSession, user_id: str, org: str) -> None:
+    """Delete the org, its members and its GitHub link; an owner's act. Tasks and drafts
+    under the name are their authors', so they stay and the name is unclaimed again."""
+    row = await _owned(session, user_id, org)
+    await session.delete(row)
+    await session.flush()
 
 
 async def link_github(

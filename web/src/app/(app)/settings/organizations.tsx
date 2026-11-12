@@ -14,7 +14,7 @@ const ORG_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 
 /** Clears every org change's last error, so a refusal never outlives the next action. */
 function resetChanges(changes: ReturnType<typeof useOrgChanges>) {
-  for (const change of [changes.create, changes.addMember, changes.removeMember, changes.linkGithub]) change.reset();
+  for (const change of [changes.create, changes.addMember, changes.removeMember, changes.linkGithub, changes.deleteOrg]) change.reset();
 }
 
 /** The orgs the user publishes tasks under: claim one, manage members, link GitHub. */
@@ -31,7 +31,7 @@ export function Organizations() {
   const unlinked = (orgs.data?.githubOrganizations ?? []).filter(
     (login) => !linked.has(login.toLowerCase()) && !named.has(login.toLowerCase()),
   );
-  const failure = [changes.create.error, changes.addMember.error, changes.removeMember.error, changes.linkGithub.error, orgs.error]
+  const failure = [changes.create.error, changes.addMember.error, changes.removeMember.error, changes.linkGithub.error, changes.deleteOrg.error, orgs.error]
     .filter((error) => error)
     .map((error) => error?.message)
     .join(" · ");
@@ -47,8 +47,9 @@ export function Organizations() {
     <div className="mx-auto max-w-6xl space-y-4 p-4">
       <p className="max-w-3xl text-[13px] leading-relaxed text-muted">
         A task published as <code>org/name</code> belongs to its org, and only the org&apos;s members
-        may publish under it. The first person to publish under an unused org name owns it. Owners add
-        members here, or link a GitHub organization so everyone in it is a member.
+        may publish under it. Create one here; a contributor&apos;s first task published under an unused org
+        name also creates one. Owners add members here, or link a GitHub organization so everyone in it is a
+        member.
       </p>
 
       {canWrite ? (
@@ -111,7 +112,7 @@ export function Organizations() {
         {orgs.isLoading ? <p className="text-[11.5px] text-faint">Loading…</p> : null}
         {orgs.data && orgs.data.orgs.length === 0 ? (
           <p className="text-[11.5px] text-faint">
-            You belong to no orgs yet. Publishing your first task under an unused org name creates one.
+            You belong to no orgs yet. Create one above.
           </p>
         ) : null}
         {orgs.data?.orgs.map((org) => (
@@ -146,6 +147,18 @@ function OrgCard({
         <code className="text-[11.5px] text-muted">{org.name}</code>
         <span className="text-[11px] text-faint">{owner ? "owner" : "member"}</span>
         {org.githubLogin ? <span className="text-[11px] text-faint">linked to GitHub {org.githubLogin}</span> : null}
+        {owner ? (
+          <Button
+            variant="danger"
+            size="sm"
+            className="ml-auto"
+            disabled={changes.deleteOrg.isPending}
+            onClick={() => { resetChanges(changes); changes.deleteOrg.mutate({ org: org.name }); }}
+            aria-label={`Delete org ${org.name}`}
+          >
+            Delete org
+          </Button>
+        ) : null}
       </header>
 
       <ul className="divide-y divide-border text-[12px]">

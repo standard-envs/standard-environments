@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 import sqlalchemy as sa
 
-from ge_api.db.tables import GithubInstallationGrant, User
+from ge_api.db.tables import GithubInstallationGrant, OrgMember, Task, User
 from ge_api.services.bundles import archive_dir
 from ge_api.testing import as_user, write_bundle
 
@@ -190,6 +190,56 @@ async def test_a_removed_member_loses_the_org(client, session, users) -> None:
     assert theirs.json()["orgs"] == []
 
 
+async def test_an_owner_deletes_their_org(
+    client, session, users, tmp_path: Path
+) -> None:
+    """Deleting takes the org and its members; tasks under the name stay published."""
+    await _emails(session)
+    root = write_bundle(tmp_path / "t", name="acme/widget")
+    pushed = await client.post(
+        "/bundles",
+        files={"bundle": ("b.tar.gz", archive_dir(root), "application/gzip")},
+        headers=as_user(OWNER),
+    )
+    await client.post(
+        "/orgs/acme/members",
+        json={"email": "other@example.com"},
+        headers=as_user(OWNER),
+    )
+
+    deleted = await client.delete("/orgs/acme", headers=as_user(OWNER))
+    mine = await client.get("/orgs", headers=as_user(OWNER))
+    theirs = await client.get("/orgs", headers=as_user(OTHER))
+
+    assert pushed.status_code == 201, pushed.text
+    assert deleted.status_code == 204, deleted.text
+    assert mine.json()["orgs"] == [] and theirs.json()["orgs"] == []
+    members = sa.select(sa.func.count()).where(OrgMember.org == "acme")
+    tasks = sa.select(sa.func.count()).where(Task.org == "acme")
+    assert await session.scalar(members) == 0
+    assert await session.scalar(tasks) == 1
+
+
+async def test_only_an_owner_deletes_an_org(client, session, users) -> None:
+    """A member may not delete the org; a stranger does not see it at all."""
+    await _emails(session)
+    await client.post("/orgs", json={"name": "acme"}, headers=as_user(OWNER))
+    stranger = await client.delete("/orgs/acme", headers=as_user(OTHER))
+    await client.post(
+        "/orgs/acme/members",
+        json={"email": "other@example.com"},
+        headers=as_user(OWNER),
+    )
+
+    member = await client.delete("/orgs/acme", headers=as_user(OTHER))
+    kept = await client.get("/orgs", headers=as_user(OWNER))
+
+    assert stranger.status_code == 404
+    assert member.status_code == 409
+    assert "only an owner" in member.json()["detail"]
+    assert [org["name"] for org in kept.json()["orgs"]] == ["acme"]
+
+
 async def test_members_see_only_their_own_email(client, session, users) -> None:
     """Emails reach only the account itself (ADR-0010), owners included."""
     await _emails(session)
@@ -279,6 +329,7 @@ async def test_unlinking_github_drops_github_members(client, session, users) -> 
         ("post", "/orgs", {"name": "keyed"}),
         ("post", "/orgs/acme/members", {"email": "other@example.com"}),
         ("delete", "/orgs/acme/members/dev-reviewer", None),
+        ("delete", "/orgs/acme", None),
         ("put", "/orgs/acme/github", {"github_login": None}),
     ],
 )
