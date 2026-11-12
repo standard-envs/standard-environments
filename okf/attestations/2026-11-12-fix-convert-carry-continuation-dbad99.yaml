@@ -117,3 +117,10 @@
   status: unknown
   method: "Dependency-only: named because CLAUDE.md changed; searched the body for 'Code rule', 'cap' and 'MAX_'; its hits are the test runner's own lane and memory limits and Code rule 11, none of which this change touches. Body not re-read."
   details: "Attestation only: CLAUDE.md gains Code rule 12 (no cap without a recorded incident)."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/fix-convert-carry-continuation"
+  at: "2026-11-12T10:53:24Z"
+  kind: reread
+  status: pass
+  method: "After merging main (PR 1781): read the 'A score run outside the campaign finishes its task' rule and the Converting a round paragraph against _fits, _carry, adopt_scored and _locked_options in services/api/src/ge_api/services/campaigns.py; the rest of the note was not re-read."
+  details: "A campaign's setup compares continuation only when it forces it on or off; _fits is the one matcher for the carry and for scores adopted from outside."
