@@ -65,6 +65,9 @@ class BoardInputs:
     members: list[tuple[str, str, str | None, str | None, bool]] = field(
         default_factory=list
     )
+    #: Set by a light build, which has already stored these inputs: the split parts it
+    #: recalculated, each name with its rows, or None for a part that is gone.
+    light: dict[str, list[Any] | None] | None = None
 
 
 def board_inputs(chosen: Mapping[str, Any], samples: int, runs: bool) -> BoardInputs:
@@ -103,7 +106,9 @@ def board_inputs(chosen: Mapping[str, Any], samples: int, runs: bool) -> BoardIn
     return BoardInputs(configs, members)
 
 
-def _params(board: UUID, keys: Collection[str], tasks: Collection[str] | None) -> dict:
+def stored_params(
+    board: UUID, keys: Collection[str], tasks: Collection[str] | None
+) -> dict:
     """The binds of `STORED`: which board, configurations and (optionally) tasks."""
     return {
         "board": board,
@@ -210,7 +215,9 @@ async def write_cells(
 ) -> int:
     """Recalculate one configuration's cells from its stored trials, on *tasks* or all:
     changed cells updated, gone ones deleted; returns the cells calculated."""
-    rows = (await session.execute(sa.text(STORED), _params(board, [key], tasks))).all()
+    rows = (
+        await session.execute(sa.text(STORED), stored_params(board, [key], tasks))
+    ).all()
     scope = {"board": board, "key": key}
     held = await session.execute(
         sa.text(_HELD_CELLS),
@@ -320,11 +327,13 @@ async def store_inputs(
     tasks: Collection[str] | None = None,
     follow: Follow | None = None,
     prune: bool = True,
-) -> None:
+    only: Collection[str] | None = None,
+) -> dict[str, set[str] | None]:
     """Replace the stored rows of the configurations *inputs* names, recalculate their
     cells. *whole* is a full build: the board's other configurations go and every cell
-    is recalculated. Otherwise only the cells on *tasks* and on the tasks whose counted
-    trials changed are."""
+    is recalculated. Otherwise only the cells on *tasks* (of the configurations in
+    *only*, when given) and on the tasks whose counted trials changed are. Returns each
+    configuration's recalculated tasks, None for all of them."""
     held = set(
         await session.scalars(
             sa.select(AnalyzeBoardConfig.config_key).where(
@@ -336,13 +345,19 @@ async def store_inputs(
         await prune_inputs(
             session, board, {c.key for c in inputs.configs}, whole=whole, follow=follow
         )
+    recalculated: dict[str, set[str] | None] = {}
     for config in inputs.configs:
         members = [m for m in inputs.members if m[0] == config.key]
         changed = await _store_members(session, board, config.key, members)
         await _store_config(session, board, config)
+        named = only is None or config.key in only
         scope = (
             None
             if whole or config.key not in held or tasks is None
-            else set(tasks) | changed
+            else (set(tasks) if named else set()) | changed
         )
-        await write_cells(session, board, config.key, scope)
+        recalculated[config.key] = scope
+        # A configuration no change touched has no cell to recalculate.
+        if scope is None or scope or only is None:
+            await write_cells(session, board, config.key, scope)
+    return recalculated

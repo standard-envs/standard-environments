@@ -1,7 +1,7 @@
 """Mark model setups on their owner's rebuild events; store their pages and boards."""
 
 import logging
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from typing import cast
 from uuid import UUID
 
@@ -13,7 +13,14 @@ from ge_api.db.tables import (
     LeaderboardModelGroup,
     LeaderboardModelSettings,
 )
-from ge_api.services.analyze_parts import DATA, clear_mark, mark_boards, marks_of
+from ge_api.services.analyze_parts import (
+    DATA,
+    SCORED,
+    clear_mark,
+    mark_boards,
+    marks_of,
+    scored_changes,
+)
 from ge_api.services.leaderboard_model_groups import refresh_model_group_settings
 from ge_api.services.model_setup_tables import (
     SETUP_KINDS,
@@ -66,7 +73,11 @@ async def setup_boards(
 
 
 async def mark_setups(
-    session: AsyncSession, kind: str, settings_ids: Iterable[UUID], why: str = DATA
+    session: AsyncSession,
+    kind: str,
+    settings_ids: Iterable[UUID],
+    why: str = DATA,
+    changes: Sequence[tuple[str, str, Iterable[str]]] = (),
 ) -> None:
     """Mark these setups for their owner's rebuild, and their boards stale (a
     definition mark when the saved groups changed)."""
@@ -81,11 +92,15 @@ async def mark_setups(
     for held in list(session.identity_map.values()):
         if isinstance(held, LeaderboardModelSettings) and held.id in ids:
             await session.refresh(held, ["dirty", "updated_at"])
-    await mark_boards(session, await setup_boards(session, kind, ids), why)
+    await mark_boards(session, await setup_boards(session, kind, ids), why, changes)
 
 
 async def mark_model_group_settings(
-    session: AsyncSession, kind: str, owner_id: UUID, why: str = DATA
+    session: AsyncSession,
+    kind: str,
+    owner_id: UUID,
+    why: str = DATA,
+    changes: Sequence[tuple[str, str, Iterable[str]]] = (),
 ) -> bool:
     """Mark every setup of an owner, personal ones too, for its rebuild (by definition
     when what they compare changed); True when one was marked."""
@@ -100,7 +115,7 @@ async def mark_model_group_settings(
         )
     )
     if ids:
-        await mark_setups(session, kind, ids, why)
+        await mark_setups(session, kind, ids, why, changes)
     return bool(ids)
 
 
@@ -141,7 +156,11 @@ async def rebuild_model_group_settings(
                 )
                 # Read before the build: a mark set while it runs moves the digest.
                 marks = await marks_of(session, boards)
-                await refresh_model_group_settings(session, settings)
+                token = SCORED.set(await scored_changes(session, boards))
+                try:
+                    await refresh_model_group_settings(session, settings)
+                finally:
+                    SCORED.reset(token)
                 for board, (digest, _why) in marks.items():
                     await clear_mark(session, board, digest)
         except Exception as exc:

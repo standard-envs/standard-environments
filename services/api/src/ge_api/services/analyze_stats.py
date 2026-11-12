@@ -59,6 +59,7 @@ from ge_api.services.analyze_cells import (
     config_keys,
     prune_inputs,
     store_inputs,
+    stored_params,
 )
 from ge_api.services.analyze_judging import board_judging
 from ge_api.services.analyze_new_trials import new_trials
@@ -67,12 +68,16 @@ from ge_api.services.analyze_parts import (
     DATA,
     DEFINITION,
     MARK,
+    SCORED,
     built_boards,
     clear_mark,
     mark_boards,
     marks_of,
     read_documents,
     read_groups,
+    run_name,
+    scored_changes,
+    store_light,
     store_parts,
 )
 from ge_api.services.analyze_rebuild import request_rebuilds, start_rebuilds
@@ -597,6 +602,273 @@ async def _unrebuilt(
     ]
 
 
+#: The sections holding rows per run group, and the order both builds give them, so a
+#: light and a full build agree whatever the database's collation.
+_GROUP_ROWS: dict[str, Callable[[dict[str, Any]], Any]] = {
+    "configs": lambda r: (r["key"], r["config"]),
+    "repeats": lambda r: (r["key"], r["config"]),
+    "outcomes": lambda r: (
+        r["config"],
+        r["outcome_class"],
+        r["fclass"],
+        str(r["no_answer"]),
+    ),
+}
+#: The measures the frontier reads, and the one every counted trial records, so a run
+#: group whose trials all failed still has its row.
+_FRONTIER_KEYS = ["reward", "cost_usd", "wall_seconds", "agent_failure"]
+
+
+def _with_intervals(rows: list[dict[str, Any]], medians: Collection[str]) -> None:
+    """Give each configuration row its mean's t interval; a median-aggregated metric's
+    value is no mean, so it has none."""
+    for row in rows:
+        median = row["key"] in medians
+        interval = (
+            (None, None) if median else mean_interval(row["mean"], row["sd"], row["n"])
+        )
+        row["ci_low"], row["ci_high"] = interval
+
+
+def _metrics(configs: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The board's measures: the stored ones, then the graders' own reward and criteria
+    dimensions its configuration rows carry, described by their registry rows."""
+    # `judge:*` keys get no row on purpose (PR 1174 review): each case names its own
+    # criteria, so a row apiece would offer every per-case criterion as a measure, and
+    # the page already reads a `judge:` key as a higher-is-better fraction by prefix.
+    named = {m.key for m in STORED_METRICS}
+    return [_described(m) for m in STORED_METRICS] + [
+        _described(row)
+        for key in sorted({r["key"] for r in configs} - named)
+        if (row := metric_row(key)) is not None
+    ]
+
+
+def _task_rows(
+    rows: Iterable[Any], dimensions: Mapping[str, Sequence[str]]
+) -> list[dict[str, Any]]:
+    """`TASKS` rows as the document's task entries, each case's with its dimensions."""
+    return [
+        {
+            "task": task,
+            "org": org,
+            "name": name,
+            "case": case,
+            # Only a case's tasks are paired, so only theirs name their graders. Review
+            # finding (PR 1251, a hidden task's dimensions leak) does not hold: the
+            # trial-set read gives this viewer every covered trial's reward dimensions
+            # under the same `authorize_trial_set` check, masking only the task's name.
+            "dimensions": sorted(dimensions.get(task, ())) if case else [],
+        }
+        for task, org, name, case in rows
+    ]
+
+
+async def _rows(
+    session: AsyncSession, sql: str, binds: Mapping[str, Any]
+) -> list[dict[str, Any]]:
+    """A query's rows as dicts."""
+    return [dict(row._mapping) for row in await session.execute(sa.text(sql), binds)]
+
+
+async def _light_document(
+    session: AsyncSession,
+    board: UUID,
+    chosen: dict[str, Any],
+    inputs: BoardInputs,
+    params: dict[str, Any],
+    head: dict[str, Any],
+    changes: Sequence[tuple[str, str, Sequence[str]]],
+) -> dict[str, Any] | None:
+    """The board's stored document with only what *changes* touched recalculated, from
+    stored cells; None when it must be built whole (not built yet, or its run groups or
+    compared set moved). Stores the inputs and names the parts it recalculated."""
+    stored = dict(
+        (
+            await session.execute(
+                sa.select(AnalyzeBoardPart.part, AnalyzeBoardPart.content).where(
+                    AnalyzeBoardPart.board_id == board,
+                    AnalyzeBoardPart.part.in_([BOARD_PART, run_name("tasks")]),
+                )
+            )
+        )
+        .tuples()
+        .all()
+    )
+    rest, tasks = stored.get(BOARD_PART), stored.get(run_name("tasks"))
+    ids = [meta["key"] for meta in chosen["meta"]]
+    row_ids: dict[str, str] = chosen["row_ids"]
+    held = set(
+        await session.scalars(
+            sa.select(AnalyzeBoardConfig.config_key).where(
+                AnalyzeBoardConfig.board_id == board
+            )
+        )
+    )
+    # Short keys are cut from the whole set of run groups: a set that moved renames.
+    if (
+        rest is None
+        or tasks is None
+        or held != set(row_ids.values())
+        or {c["key"] for c in rest["configurations"]} != set(ids)
+    ):
+        return None
+    digests = {digest for _, _, found in changes for digest in found}
+    recalculated = await store_inputs(
+        session,
+        board,
+        inputs,
+        whole=False,
+        tasks={f"{org}/{name}" for org, name, _ in changes},
+        prune=False,
+        only={c.key for c in inputs.configs if digests & set(c.digests)},
+    )
+    short = {row_id: key for key, row_id in row_ids.items()}
+    touched = {short[row]: found for row, found in recalculated.items() if found}
+    everyone = {"board": board, "row_ids": [row_ids[k] for k in ids], "names": ids}
+    dropped = [
+        *await session.scalars(
+            sa.text(q.DROPPED_KEYS), everyone | {"graders": params["graders"]}
+        ),
+        *await session.scalars(
+            sa.text(q.MIXED_KEYS),
+            everyone
+            | {"primary": params["primary"], "judge_kinds": params["judge_kinds"]},
+        ),
+    ]
+    scope = everyone | {"tasks": None, "keys": None, "dropped": dropped}
+    compared, shared = _compared(
+        await _rows(
+            session,
+            q.SCOPED_CELLS + "SELECT config, task, key FROM cells",
+            scope | {"keys": ["reward"]},
+        ),
+        chosen["complete"],
+    )
+    if rest.get("compared") != {"configs": compared, "tasks": len(shared)}:
+        return None
+    document = {**rest, **head}
+    binds = {
+        "medians": params["medians"],
+        "lower": params["lower"],
+        "finished": params["finished"],
+        "compared": compared,
+        "shared": shared,
+    }
+    runs: dict[str, list[Any] | None] = {}
+    rows = [row_ids[key] for key in touched]
+    mine = scope | {"row_ids": rows, "names": list(touched)}
+    fresh = {
+        "configs": await _rows(session, q.over_cells(q.CONFIGS), mine | binds),
+        "repeats": await _rows(session, q.over_cells(q.REPEATS), mine | binds),
+        "outcomes": [
+            row | {"config": short[row["config"]]}
+            for row in await _rows(
+                session,
+                q.STORED_OUTCOMES,
+                stored_params(board, rows, None),
+            )
+        ],
+    }
+    _with_intervals(fresh["configs"], params["medians"])
+    for name, order in _GROUP_ROWS.items():
+        kept = [row for row in rest[name] if row["config"] not in touched]
+        document[name] = sorted(kept + fresh[name], key=order)
+    document["metrics"] = _metrics(document["configs"])
+    # A run group's own trials, for what its cells do not hold: tools and retries.
+    own = [
+        (key, trial)
+        for key, trial in zip(chosen["configs"], chosen["trials"], strict=True)
+        if key in touched
+    ]
+    theirs = {"configs": [key for key, _ in own], "trials": [t for _, t in own]}
+    used = tool_names(await session.execute(sa.text(q.TOOL_NAMES), params | theirs))
+    for key, found in touched.items():
+        runs[run_name("tool_names", key)] = [r for r in used if r["config"] == key]
+        cells = await _rows(
+            session,
+            q.over_cells(q.CELLS),
+            mine | {"row_ids": [row_ids[key]], "names": [key], "tasks": sorted(found)},
+        )
+        for task in found:
+            name = run_name("cells", key, task)
+            runs[name] = [cell for cell in cells if cell["task"] == task]
+    moved = sorted(set().union(*touched.values())) if touched else []
+    if moved and set(touched) & set(compared):
+        field = await _rows(
+            session, q.over_cells(q.TASK_FIELD), scope | binds | {"tasks": moved}
+        )
+        for task in moved:
+            runs[run_name("task_field", task)] = [r for r in field if r["task"] == task]
+    document["frontier"] = await _rows(
+        session, q.over_cells(q.FRONTIER), scope | binds | {"keys": _FRONTIER_KEYS}
+    )
+    usage = usage_totals(
+        await _rows(
+            session,
+            q.SCOPED_CELLS + "SELECT config, task, key, mean, n FROM cells",
+            scope | {"keys": list(USAGE_KEYS)},
+        ),
+        ids,
+        await _rows(session, q.RETRIED, params | theirs | {"usage": list(USAGE_KEYS)}),
+    )
+    before = {(r["config"], r["key"]): r for r in rest["usage"]["rounds"]}
+    document["usage"] = {
+        "rounds": [
+            row
+            if row["config"] in touched
+            else before.get((row["config"], row["key"]), row)
+            for row in usage["rounds"]
+        ],
+        "shared": usage["shared"],
+    }
+    document["tasks"] = await _light_tasks(
+        session, everyone, tasks, moved, chosen["trials"], params["reward"]
+    )
+    inputs.light = runs
+    return clean(document)
+
+
+async def _light_tasks(
+    session: AsyncSession,
+    everyone: dict[str, Any],
+    stored: Sequence[dict[str, Any]],
+    moved: Sequence[str],
+    trials: Sequence[str],
+    reward: str,
+) -> list[dict[str, Any]]:
+    """The board's task entries with those of the *moved* tasks read again; all of them
+    when one is new, since the database orders the list."""
+    known = {entry["task"] for entry in stored}
+    whole = not set(moved) <= known
+    scoped = everyone | {"tasks": None if whole else list(moved)}
+    dimensions = dict(
+        (
+            await session.execute(
+                sa.text(q.STORED_DIMENSIONS), scoped | {"reward": reward}
+            )
+        )
+        .tuples()
+        .all()
+    )
+    listed = (
+        list(trials)
+        if whole
+        else list(await session.scalars(sa.text(q.STORED_TASK_TRIALS), scoped))
+    )
+    fresh = _task_rows(
+        await session.execute(sa.text(q.TASKS), {"trials": listed}), dimensions
+    )
+    if whole:
+        return fresh
+    again = {entry["task"]: entry for entry in fresh}
+    return [
+        again.get(entry["task"], entry)
+        for entry in stored
+        if entry["task"] not in moved or entry["task"] in again
+    ]
+
+
 async def _document(
     session: AsyncSession,
     source: BoardSource,
@@ -645,6 +917,14 @@ async def _document(
         "configurations": chosen["meta"],
         "metrics": [_described(m) for m in STORED_METRICS],
     }
+    runs = chosen["runs"] if source.runs else []
+    changes = (SCORED.get() or {}).get(board) if board is not None else None
+    if board is not None and changes is not None:
+        light = await _light_document(
+            session, board, chosen, inputs, params, document, changes
+        )
+        if light is not None:
+            return [UUID(t) for t in trials], runs, light, inputs
     for name, sql in q.DESCRIPTIVE:
         result = await session.execute(sa.text(sql), params)
         document[name] = [dict(row._mapping) for row in result]
@@ -653,23 +933,10 @@ async def _document(
             compared, shared = _compared(document["cells"], chosen["complete"])
             params |= {"compared": compared, "shared": shared}
             document["compared"] = {"configs": compared, "tasks": len(shared)}
-    for row in document["configs"]:
-        # A t interval is of a mean, so a median-aggregated metric's value has none.
-        median = row["key"] in params["medians"]
-        interval = (
-            (None, None) if median else mean_interval(row["mean"], row["sd"], row["n"])
-        )
-        row["ci_low"], row["ci_high"] = interval
-    # The graders' own reward and criteria dimensions, described by their registry rows.
-    # `judge:*` keys get no row on purpose (PR 1174 review): each case names its own
-    # criteria, so a row apiece would offer every per-case criterion as a measure, and
-    # the page already reads a `judge:` key as a higher-is-better fraction by prefix.
-    named = {m.key for m in STORED_METRICS}
-    document["metrics"] += [
-        _described(row)
-        for key in sorted({r["key"] for r in document["configs"]} - named)
-        if (row := metric_row(key)) is not None
-    ]
+    _with_intervals(document["configs"], params["medians"])
+    for name, order in _GROUP_ROWS.items():
+        document[name].sort(key=order)
+    document["metrics"] = _metrics(document["configs"])
     values = [
         TrialValue(row.config, row.task, row.key, row.value, row.trial)
         for row in await session.execute(sa.text(q.TRIALS), params)
@@ -678,22 +945,9 @@ async def _document(
         task: found
         for task, found in await session.execute(sa.text(q.DIMENSIONS), params)
     }
-    document["tasks"] = [
-        {
-            "task": task,
-            "org": org,
-            "name": name,
-            "case": case,
-            # Only a case's tasks are paired, so only theirs name their graders. Review
-            # finding (PR 1251, a hidden task's dimensions leak) does not hold: the
-            # trial-set read gives this viewer every covered trial's reward dimensions
-            # under the same `authorize_trial_set` check, masking only the task's name.
-            "dimensions": sorted(dimensions.get(task, ())) if case else [],
-        }
-        for task, org, name, case in await session.execute(
-            sa.text(q.TASKS), {"trials": trials}
-        )
-    ]
+    document["tasks"] = _task_rows(
+        await session.execute(sa.text(q.TASKS), {"trials": trials}), dimensions
+    )
     ids = [c["key"] for c in chosen["meta"]]
     retried = await session.execute(
         sa.text(q.RETRIED), params | {"usage": list(USAGE_KEYS)}
@@ -725,7 +979,6 @@ async def _document(
         params["shared"],
     )
     document["stats"] = stats
-    runs = chosen["runs"] if source.runs else []
     return [UUID(t) for t in trials], runs, clean(document), inputs
 
 
@@ -762,9 +1015,13 @@ async def _store_board(
     if moved:
         row.computed_at = datetime.now(UTC)
     await session.flush()
-    rewritten = await store_parts(session, row.board_id, document)
-    if inputs is not None:
-        await store_inputs(session, row.board_id, inputs, whole=True)
+    if inputs is not None and inputs.light is not None:
+        # A light build stored its inputs itself, before it read the cells back.
+        rewritten = await store_light(session, row.board_id, document, inputs.light)
+    else:
+        rewritten = await store_parts(session, row.board_id, document)
+        if inputs is not None:
+            await store_inputs(session, row.board_id, inputs, whole=True)
     if rewritten and not moved:
         row.computed_at = datetime.now(UTC)
         await session.flush()
@@ -1831,10 +2088,15 @@ async def _rebuild_step(
 ) -> None:
     """Run one rebuild step in its own commit, clearing the marks it saw only if their
     digest is still there; a failure is logged and keeps them for the next ask."""
+    held = list(boards)
     try:
         async with sessions() as session, session.begin():
-            await refresh(session)
-            for board in boards:
+            token = SCORED.set(await scored_changes(session, held))
+            try:
+                await refresh(session)
+            finally:
+                SCORED.reset(token)
+            for board in held:
                 if board in marks:
                     await clear_mark(session, board, marks[board][0])
     except Exception as exc:
@@ -2436,18 +2698,24 @@ async def _with_returned_parents(
 
 
 async def mark_family_boards(
-    session: AsyncSession, families: Iterable[Family], why: str = DATA
+    session: AsyncSession,
+    families: Iterable[Family],
+    why: str = DATA,
+    changes: Sequence[tuple[str, str, Iterable[str]]] = (),
 ) -> list[tuple[str, UUID]]:
     """Mark stale every stored board holding one of these families or the parent of a
-    returned fork among them; returns each owner marked. Nothing is rebuilt."""
+    returned fork among them (a score mark with its *changes*); returns each owner
+    marked. Nothing is rebuilt."""
     changed = await _with_returned_parents(session, families)
     owners: list[tuple[str, UUID]] = []
     for kind in BOARD_OWNERS:
         for owner_id in await kind.holdings(session, changed, None):
             boards = await kind.affected(session, owner_id, changed)
-            models = await mark_model_group_settings(session, kind.kind, owner_id)
+            models = await mark_model_group_settings(
+                session, kind.kind, owner_id, why, changes
+            )
             if boards:
-                await mark_boards(session, boards, why)
+                await mark_boards(session, boards, why, changes)
             if boards or models:
                 owners.append((kind.kind, owner_id))
     return owners

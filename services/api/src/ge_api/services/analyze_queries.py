@@ -381,6 +381,78 @@ SELECT e.config, e.task, x.metric_key AS key, sum(x.value) AS spent
 """.replace("{EARLIER}", EARLIER_RECEIPT_TEXT)
 )
 
+#: A board's stored cells in a scope (its groups, and optionally tasks and measures),
+#: under the short keys a document names groups by, without the dropped grader keys.
+SCOPED_CELLS = """
+WITH names(config_key, config) AS (
+  SELECT * FROM unnest(CAST(:row_ids AS text[]), CAST(:names AS text[]))),
+cells AS (
+  SELECT n.config, c.task, c.key, c.mean, c.n, c.lo, c.hi, c.sd
+    FROM analyze_board_cells c JOIN names n ON n.config_key = c.config_key
+   WHERE c.board_id = :board
+     AND (CAST(:tasks AS text[]) IS NULL OR c.task = ANY(CAST(:tasks AS text[])))
+     AND (CAST(:keys AS text[]) IS NULL OR c.key = ANY(CAST(:keys AS text[])))
+     AND c.key <> ALL(CAST(:dropped AS text[])))
+"""
+
+
+def over_cells(query: str) -> str:
+    """A `BASE` query's own part, reading a scope of stored cells instead of trials."""
+    return SCOPED_CELLS + query[len(BASE) :]
+
+
+#: The grader keys `SPANS` drops, from stored cells: on fewer than two tasks in every
+#: group, and not on every task the board covers.
+DROPPED_KEYS = """
+WITH stored AS (
+  SELECT config_key, task, key FROM analyze_board_cells
+   WHERE board_id = :board AND config_key = ANY(CAST(:row_ids AS text[]))),
+graded AS (
+  SELECT * FROM stored s
+   WHERE EXISTS (SELECT 1 FROM unnest(CAST(:graders AS text[])) AS g(prefix)
+                  WHERE starts_with(s.key, g.prefix))),
+spans AS (
+  SELECT key FROM (
+    SELECT config_key, key, count(DISTINCT task) AS tasks FROM graded GROUP BY 1, 2) s
+   GROUP BY key
+  HAVING max(tasks) >= LEAST(2, (SELECT count(DISTINCT task) FROM stored)))
+SELECT DISTINCT key FROM graded WHERE key NOT IN (SELECT key FROM spans)
+"""
+
+#: The judge keys `SPANS` drops as worded apart on two tasks, over a board's stored
+#: trials: the one fact of the measure rule the cells do not hold.
+MIXED_KEYS = """
+SELECT 'judge:' || CASE WHEN r.dimension = :primary THEN '' ELSE r.dimension || '/' END
+       || r.criterion_id AS key
+  FROM analyze_board_trials m
+  JOIN trial_outcomes c ON c.trial_id = m.trial_id
+  JOIN trial_criterion_results r ON r.trial_id = c.trial_id
+ WHERE m.board_id = :board AND m.config_key = ANY(CAST(:row_ids AS text[]))
+   AND c.outcome_class = 'scored' AND r.kind = ANY(CAST(:judge_kinds AS text[]))
+   AND r.status = 'scored' AND r.score IS NOT NULL
+ GROUP BY 1
+HAVING count(DISTINCT coalesce(r.description, r.criterion_name, '')) > 1
+"""
+
+#: `OUTCOMES` over the stored trials of some of a board's groups, keyed by row id.
+STORED_OUTCOMES = _filled(RAW, MEMBERS_FROM_TABLE) + OUTCOMES[len(BASE) :]
+
+#: `DIMENSIONS` from the stored cells of a scope, before the measure rule as it is.
+STORED_DIMENSIONS = """
+SELECT task, array_agg(DISTINCT substr(key, length(:reward) + 1)) AS dimensions
+  FROM analyze_board_cells
+ WHERE board_id = :board AND config_key = ANY(CAST(:row_ids AS text[]))
+   AND (CAST(:tasks AS text[]) IS NULL OR task = ANY(CAST(:tasks AS text[])))
+   AND starts_with(key, :reward) AND mean IS NOT NULL GROUP BY task
+"""
+
+#: The stored trials of a board's groups on some tasks, for `TASKS`.
+STORED_TASK_TRIALS = """
+SELECT trial_id FROM analyze_board_trials
+ WHERE board_id = :board AND config_key = ANY(CAST(:row_ids AS text[]))
+   AND task_org || '/' || task_name = ANY(CAST(:tasks AS text[]))
+"""
+
 #: Each descriptive table of the board document and the query that fills it.
 DESCRIPTIVE = (
     ("cells", CELLS),
