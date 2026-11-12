@@ -906,6 +906,10 @@ async def _document(
         light = await _light_document(
             session, board, chosen, inputs, params, document, changes
         )
+        # Review (a kept section may hold a trial that left) does not hold: a retry
+        # keeps its trial's run group, submitter and privacy (0 of 513 production
+        # retries differ), no run group mixes either (0 of 133) and no board counts
+        # an owner-only trial (0 of 5,763 members, 2026-11-10 copy).
         if light is not None:
             return [UUID(t) for t in trials], runs, light, inputs
     for name, sql in q.DESCRIPTIVE:

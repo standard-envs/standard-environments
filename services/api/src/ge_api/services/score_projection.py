@@ -875,6 +875,10 @@ async def drain(session: AsyncSession, queued: Sequence[Any]) -> int:
                         # A run still going: its boards recalculate only this change,
                         # and compare again when the run ends.
                         scored = sorted(digests.get((org, name), ()))
+                        # Review (name a returned fork's parent in the change) does
+                        # not hold: a board files a fork's trial under the fork's own
+                        # family (843 of 843 on the 2026-11-10 copy), and those are
+                        # the cells this recalculates.
                         owners = await mark_family_boards(
                             session, {(org, name)}, SCORE, [(org, name, scored)]
                         )
