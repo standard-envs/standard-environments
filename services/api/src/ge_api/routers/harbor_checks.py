@@ -94,9 +94,9 @@ async def _read(
         state=state,
         has_pick=may_run
         and checker_of(await own_checker_pick(session, principal.user_id)) is not None,
-        # Review finding shown invalid: the press's own refusal (a live gate ladder, a
-        # sealed revision) shows on the card; gate runs and submissions publish no live
-        # change, so folding them in here would leave the button stuck after they end.
+        # Review finding shown invalid (twice): a live gate ladder shows as the press's
+        # 409 with its reason. Gate runs publish no change to this card, so folding one
+        # in would leave the button stuck once it ends. Sealed revisions are in may_run.
         can_run=may_run and state not in ("running", "passed"),
         estimated_usd=_estimate(settings),
         run=None

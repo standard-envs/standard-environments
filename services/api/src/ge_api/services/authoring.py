@@ -402,6 +402,9 @@ async def readable_drafts(
         )
     ).all()
     readable = {draft for draft, owner in rows if _reads_outright(principal, owner)}
+    # Review finding shown invalid: a stream names the drafts its pages show, and
+    # another author's draft reaches here only when the viewer edits its base task, so
+    # no measured batch pays this per-draft check; batching it is unmeasured (PR 1779).
     for draft_id, _ in rows:
         if draft_id in readable:
             continue

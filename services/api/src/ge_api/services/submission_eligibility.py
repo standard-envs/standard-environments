@@ -212,7 +212,9 @@ async def resolve_frozen_gate_evidence(
     nop = by_rung[GateRung.NOP]
     oracle = by_rung[GateRung.ORACLE]
     # A Harbor-checks run proves both rungs in one job (`rung` NULL); the seal's
-    # trigger admits that shape only for a job with a `harbor_check_runs` row.
+    # trigger admits that shape only for a job with a `harbor_check_runs` row. Review
+    # finding shown invalid: no older history has it, as production held no sealed
+    # gate history at all on 2026-11-12 (PR 1779).
     combined = (
         nop.GateHistoryRung.job_id == oracle.GateHistoryRung.job_id
         and oracle.ValidityGateRun.rung is None

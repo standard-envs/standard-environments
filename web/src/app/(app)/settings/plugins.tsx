@@ -216,6 +216,9 @@ function HarborChecksPickForm() {
   const queryClient = useQueryClient();
   const { identity } = useIdentity();
   const saved = useQuery({ queryKey: harborChecksPickKey(identity.userId), queryFn: ({ signal }) => fetchHarborChecksPick(signal) });
+  // Review findings shown invalid: React flushes a click's or change's effects before
+  // the next event, so Save sends the current report; an emptied selection blocks Save
+  // in every plugin form through the shared PickSelector, and this form keeps that.
   const [report, setReport] = useState<RoleReport | null>(null);
   const save = useMutation({
     mutationFn: () => saveHarborChecksPick(report?.pick ?? UNSET),
