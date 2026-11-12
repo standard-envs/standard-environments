@@ -52,8 +52,20 @@ SHARED_MAKEFILE = Path(__file__).resolve().parents[1] / "Makefile"
 TOOLING = Path(__file__).resolve().parent
 TEMP_GUARD = "cli/tests/test_temp_folder_guard.py"
 TEMP_GUARD_DONE = "GE_PRE_PUSH_TEMP_GUARD_DONE"
+#: Tests that compare the installed Harbor with what GE records about it.
+HARBOR_READERS = (
+    "packages/ge-core/tests/test_harbor_pin.py",
+    "packages/ge-core/tests/test_harness_host_coverage.py",
+    "packages/ge-core/tests/test_harness_launch_snapshot.py",
+    "packages/ge-core/tests/test_harness_registry_integrity.py",
+    "packages/ge-core/tests/test_launch_options.py",
+    "services/api/tests/test_agents_roster.py",
+)
 # Slash-free guard patterns match basenames, as the repository-wide scans do.
 SHARED_GUARD_INPUTS = {
+    # The lock decides which Harbor, and which libraries it loads, are installed;
+    # a pin move changes it and no Harbor test names it.
+    **dict.fromkeys(HARBOR_READERS, ("uv.lock",)),
     # A new revision is named by no test, and the head constant is written by hand.
     "services/api/tests/test_migrations_report.py": (
         "services/api/migrations/versions/*",

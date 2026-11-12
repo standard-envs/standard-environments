@@ -2130,3 +2130,27 @@ def test_zero_runs_its_lockfile_types_and_isolated_tests(
             "scripts/run_zero_tests.py",
         ],
     ]
+
+
+def test_a_lock_change_runs_every_test_that_reads_installed_harbor(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A Harbor pin move changes the lock, which no Harbor test names."""
+    monkeypatch.chdir(Path(__file__).resolve().parents[2])
+    readers = set(gate.HARBOR_READERS)
+    assert "packages/ge-core/tests/test_harness_launch_snapshot.py" in readers
+    # A renamed reader would drop out of the selection without a word.
+    assert all(Path(reader).is_file() for reader in readers)
+    assert set(gate._shared_guard_readers("uv.lock")) >= readers
+
+
+def test_a_package_manifest_alone_selects_no_harbor_reader(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Only the lock decides what is installed, so a manifest edit stays cheap."""
+    monkeypatch.chdir(Path(__file__).resolve().parents[2])
+    for manifest in (
+        "packages/ge-okf/pyproject.toml",
+        "packages/ge-core/pyproject.toml",
+    ):
+        assert not set(gate._shared_guard_readers(manifest)) & set(gate.HARBOR_READERS)

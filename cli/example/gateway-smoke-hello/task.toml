@@ -1,0 +1,14 @@
+version = "1.0"
+
+[task]
+name = "smoke/gateway-smoke-hello"
+description = "Gateway smoke: write one file"
+
+[agent]
+timeout_sec = 600.0
+
+[verifier]
+timeout_sec = 120.0
+
+[environment]
+cpus = 1
