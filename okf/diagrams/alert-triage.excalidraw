@@ -744,10 +744,10 @@
       "type": "text",
       "x": 60,
       "y": 490,
-      "width": 768,
-      "height": 25.0,
-      "text": "SANDBOX  a GCP Batch VM; actor pushes as you, no workflow scope",
-      "originalText": "SANDBOX  a GCP Batch VM; actor pushes as you, no workflow scope",
+      "width": 573,
+      "height": 50.0,
+      "text": "SANDBOX  a container per role on a Batch VM\n         actor pushes as you, no workflow scope",
+      "originalText": "SANDBOX  a container per role on a Batch VM\n         actor pushes as you, no workflow scope",
       "fontSize": 20,
       "fontFamily": 3,
       "textAlign": "left",
@@ -760,7 +760,7 @@
       "opacity": 100,
       "seed": 170003,
       "lineHeight": 1.25,
-      "version": 3
+      "version": 4
     },
     {
       "id": "clone_label",
