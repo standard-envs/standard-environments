@@ -695,7 +695,10 @@ credential; with no pick saved the start answers 409 and the web shows Set up, a
 plugin's Settings page. On Admins only the card's shared pick serves admins and devs, and
 anyone else is refused (403). Off refuses everyone. A plugin no admin has saved counts as
 Admins only. Narrowing Everyone to Admins only refuses another user's next message and
-their runtime's next claim.
+their runtime's next claim. Widening to Everyone stops a conversation frozen on a credential
+its owner does not hold (one started on the card's shared pick while Admins only): its next
+runtime claim answers 409, as `queued_run_refusal` does for a one-shot run, and the owner
+starts a new one on their own pick.
 
 The chat routes take any signed-in user: the session-bound writes check the owner
 (`session_for`) and then the switch (`ChatUser` in `routers/task_qa_sessions.py`), and Task

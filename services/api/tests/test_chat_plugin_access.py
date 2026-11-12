@@ -8,7 +8,7 @@ from uuid import UUID, uuid4
 import pytest
 import sqlalchemy as sa
 from test_analyses_api import OWNER
-from test_plugin_runs_api import ADMIN, CODEX_PICK, _credential
+from test_plugin_runs_api import ADMIN, CODEX_PICK, DEV, _credential
 from test_task_qa_api import chat as chat  # noqa: F401 -- fixture
 from test_task_qa_api import qa as qa  # noqa: F401 -- fixture
 from test_task_qa_api import runtime
@@ -142,6 +142,25 @@ async def test_narrowing_the_switch_stops_a_users_running_chat(
     assert sent.status_code == 403, sent.text
     assert claimed.status_code == 403, claimed.text
     assert stopped.status_code == 200, stopped.text
+
+
+async def test_on_everyone_a_chat_frozen_on_someone_elses_credential_stops(
+    client, session, chat
+) -> None:
+    """A chat a dev started on the card's shared credential stops once the plugin is on
+    Everyone, as a queued run does; the credential's own owner's chat goes on."""
+    shared = (await _start(client, DEV)).json()
+    own = (await _start(client, ADMIN)).json()
+    await _launch(client, session, CHAT, "everyone")
+
+    path, headers = await runtime(session, shared)
+    refused = await client.post(path + "/next", headers=headers)
+    path, headers = await runtime(session, own)
+    allowed = await client.post(path + "/next", headers=headers)
+
+    assert refused.status_code == 409, refused.text
+    assert "someone else's credential" in refused.json()["detail"]
+    assert allowed.status_code == 200, allowed.text
 
 
 async def test_a_users_chat_survives_the_card_losing_its_credential(

@@ -614,6 +614,12 @@ async def runtime_allowed(
     ):
         title = conversational_plugin(row.plugin).manifest.title
         raise HTTPException(409, f"The {title} credential is no longer available")
+    # On Everyone a chat spends its starter's own credential, as a queued run does; one
+    # frozen on the card's shared credential while Admins only stops here.
+    if settings.launch == PluginLaunch.EVERYONE and credential.user_id != row.owner_id:
+        raise HTTPException(
+            409, "This conversation runs on someone else's credential; start a new one"
+        )
     if not await parties_active(db, row.owner_id, credential.user_id):
         raise HTTPException(
             403, "The conversation owner or credential owner is inactive"
