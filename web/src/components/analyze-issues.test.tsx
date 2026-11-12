@@ -12,9 +12,8 @@ import { emitChange, installFakeEventSource, LiveQueryProvider, streamSubjects }
 import { AnalyzeIssues } from "./analyze-issues";
 
 const zero = vi.hoisted(() => ({ rows: undefined as unknown, asked: [] as string[][] }));
-const navigation = vi.hoisted(() => ({ replace: vi.fn(), isAdmin: true }));
+const navigation = vi.hoisted(() => ({ replace: vi.fn(), isAdmin: true, canRefine: true }));
 vi.mock("@/lib/identity", () => ({ useIdentity: () => ({ identity: { userId: "me" }, capabilities: { isAdmin: navigation.isAdmin } }) }));
-vi.mock("@/data/chat-access", () => ({ useChatAccess: () => ({ known: true, shown: navigation.isAdmin, needsPick: false }) }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: navigation.replace }) }));
 vi.mock("@/lib/zero-reads", () => ({
   useZeroImprovementIssues: (ids: string[]) => { zero.asked.push(ids); return zero.rows; },
@@ -60,10 +59,10 @@ function serve(...issues: unknown[]) {
 
 /** The panel inside a query client, fresh unless a rerender passes the same one. */
 function panel(client = new QueryClient({ defaultOptions: { queries: { retry: false } } })): ReactNode {
-  return <LiveQueryProvider client={client}><AnalyzeIssues source={customBenchmarkSource(BENCHMARK)} reports={[{ analysisId: "a1", status: "ready" }]} /></LiveQueryProvider>;
+  return <LiveQueryProvider client={client}><AnalyzeIssues source={customBenchmarkSource(BENCHMARK)} canRefine={navigation.canRefine} reports={[{ analysisId: "a1", status: "ready" }]} /></LiveQueryProvider>;
 }
 
-beforeEach(() => { installFakeEventSource(); zero.rows = undefined; zero.asked = []; navigation.isAdmin = true; navigation.replace.mockClear(); });
+beforeEach(() => { installFakeEventSource(); zero.rows = undefined; zero.asked = []; navigation.isAdmin = true; navigation.canRefine = true; navigation.replace.mockClear(); });
 afterEach(() => { vi.unstubAllGlobals(); });
 
 it("shows what was measured on an issue", async () => {
@@ -120,7 +119,7 @@ it("offers no refinement of a task's own files, or to a reader without Task QA",
   await screen.findByText("Test the failing edge before reporting");
   expect(screen.queryByRole("button", { name: "Refine in Task QA" })).toBeNull();
   unmount();
-  navigation.isAdmin = false;
+  navigation.canRefine = false;
   serve(wire());
   render(panel());
   await screen.findByText("Test the failing edge before reporting");

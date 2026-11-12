@@ -54,6 +54,7 @@ from ge_api.services.task_qa import (
     failed_turn_errors,
     owned_session,
     session_for,
+    session_switch,
     submit_message,
     validate_execution_capacity,
 )
@@ -105,7 +106,7 @@ async def _chat_user(
         )
     ).one_or_none()
     if found is not None and found.owner_id == principal.user_id:
-        await chat_allowed(db, found.plugin, principal)
+        await session_switch(db, found.plugin, principal)
     return principal
 
 
@@ -262,6 +263,8 @@ async def start_session(
         with_prompt_paths,
     )
 
+    # The switch first: a refused caller starts no evidence work and learns no task.
+    allowed = await chat_allowed(db, body.plugin, principal)
     await validate_execution_capacity(
         db, body.context.model_dump(mode="json"), principal
     )
@@ -288,7 +291,7 @@ async def start_session(
         discovery=discovery,
     )
     row = await create_session(
-        db, principal, body, services=services, catalogs=catalogs
+        db, principal, body, allowed=allowed, services=services, catalogs=catalogs
     )
     row.context = with_prompt_paths(row.context, projected)
     await db.commit()

@@ -11,6 +11,8 @@ export interface ChatAccess {
   readonly shown: boolean;
   /** The plugin is open to everyone and the caller has not saved a pick of their own. */
   readonly needsPick: boolean;
+  /** The answer could not be read, so the entry point says so instead of staying empty. */
+  readonly failed: boolean;
 }
 
 /** Whether the caller may chat with *plugin*, from its launch switch and their picks:
@@ -27,5 +29,6 @@ export function useChatAccess(plugin: string): ChatAccess {
     known: options.isSuccess,
     shown: options.isSuccess && refusal !== "off" && refusal !== "admins_only",
     needsPick: refusal === "not_picked",
+    failed: options.isError,
   };
 }

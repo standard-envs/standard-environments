@@ -20,6 +20,9 @@ export function TaskQa(props: TaskQaProps) {
   const name = props.plugin?.name ?? TASK_QA_PLUGIN;
   const access = useChatAccess(name);
   const hydrated = useSyncExternalStore(noSubscription, () => true, () => false);
+  if (access.failed) {
+    return <p role="alert" className="p-4 text-[13px] text-err">Could not check who may use {props.plugin?.title ?? "Task QA"}. Reload the page to try again.</p>;
+  }
   if (!access.shown || !(hydrated || !props.inline)) return null;
   if (access.needsPick) {
     return (

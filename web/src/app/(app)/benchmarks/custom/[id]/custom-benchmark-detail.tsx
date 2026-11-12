@@ -499,7 +499,7 @@ function CustomBenchmarkDetailView({
           {view === "qa" && data && qaAccess.known && !qaMine ? (
             <p role="status" className="px-4 py-3 text-[12.5px] text-muted">Task QA opens for the owner of this benchmark.</p>
           ) : null}
-          {qaOpened && qaMine ? (
+          {qaOpened && (qaMine || qaAccess.failed) ? (
             <div ref={qaWorkspace} hidden={view !== "qa" || rechecking} data-view="qa" className={view === "qa" && !rechecking ? "min-h-0 flex-1" : undefined}>
               <TaskQa
                 inline
@@ -540,7 +540,7 @@ function CustomBenchmarkDetailView({
           {view === "scores" && !rechecking ? (
             <CustomBenchmarkRounds benchmarkId={benchmarkId} devUserId={identity.userId} />
           ) : null}
-          {view === "analyze" && !rechecking ? <BenchmarkAnalyze source={source} hasPrompts={hasPrompts} canEdit={settingsEditable} /> : null}
+          {view === "analyze" && !rechecking ? <BenchmarkAnalyze source={source} hasPrompts={hasPrompts} canEdit={settingsEditable} canRefine={qaMine} /> : null}
       {view === "runs" && !rechecking ? (
             <BenchmarkRuns key={groupId ?? ""} source={source} initialGroupId={groupId} />
           ) : null}

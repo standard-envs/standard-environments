@@ -684,7 +684,10 @@ whose cascade removes the chat.
 ### Who may chat (2026-11-12)
 
 A conversational plugin answers to the same launch switch as a one-shot one
-(`plugin_settings.launch`), read by one function, `task_qa.chat_allowed`. On Everyone any
+(`plugin_settings.launch`). `task_qa.chat_allowed` reads it for a new conversation, before any
+evidence is read, and `task_qa.session_switch` for an existing one (each write, each runtime
+claim, and a prompt comparison's admission in `validate_experiment`); both use
+`plugin_runs.switch_refusal`. On Everyone any
 signed-in user may start a conversation, which freezes their own saved pick (harness, model,
 effort and credential, `user_plugin_picks` through `plugin_runs.launch_picks`) and spends that
 credential; with no pick saved the start answers 409 and the web shows Set up, a button to the
@@ -1114,8 +1117,7 @@ Evaluation setup remains in the refinement card.
 ### Refining from an issue (2026-11-01)
 
 The Analyze panel offers Refine on an issue whose `where` is `agent_setup`, on a custom benchmark,
-to a reader Task QA's launch switch lets in, unless the issue is dismissed. A reader the benchmark
-is only shared with sees a note that Task QA opens for its owner. Other kinds and public datasets show no button: the loop
+to its owner or an admin whom Task QA's launch switch lets in, unless the issue is dismissed. Other kinds and public datasets show no button: the loop
 tunes the agent's setup, and a refinement target is a benchmark's Prompts. Production held 525
 `agent_setup` issues of 846 on 2026-11-01.
 

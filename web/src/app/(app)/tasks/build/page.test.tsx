@@ -8,7 +8,7 @@ import * as qa from "@/data/task-qa-client";
 import BuildBenchmarkPage from "./page";
 
 const capabilities = vi.hoisted(() => ({ isAdmin: true, canWrite: true }));
-const access = vi.hoisted(() => ({ known: true, shown: true, needsPick: false }));
+const access = vi.hoisted(() => ({ known: true, shown: true, needsPick: false, failed: false }));
 
 vi.mock("@/lib/identity", () => ({
   useIdentity: () => ({ identity: { userId: "admin" }, capabilities }),
@@ -75,7 +75,7 @@ beforeEach(() => {
   localStorage.clear();
   capabilities.isAdmin = true;
   capabilities.canWrite = true;
-  Object.assign(access, { known: true, shown: true, needsPick: false });
+  Object.assign(access, { known: true, shown: true, needsPick: false, failed: false });
   vi.mocked(qa.qaRequest).mockReset();
   vi.mocked(qa.qaRequest).mockImplementation(async (path, method) => {
     if (path === "/sessions" && method === "POST") return row;
@@ -120,6 +120,15 @@ describe("the builder page", () => {
     mount();
 
     expect(await screen.findByRole("link", { name: "Set up" })).toHaveAttribute("href", "/settings?section=plugins&plugin=benchmark-builder");
+    expect(qa.qaRequest).not.toHaveBeenCalled();
+  });
+
+  it("says so when the builder's access could not be checked", async () => {
+    Object.assign(access, { known: false, shown: false, failed: true });
+
+    mount();
+
+    expect(screen.getByRole("alert")).toHaveTextContent("Could not check who may use Benchmark builder");
     expect(qa.qaRequest).not.toHaveBeenCalled();
   });
 

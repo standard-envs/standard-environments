@@ -573,16 +573,25 @@ async def chat_allowed(
     return settings, launch
 
 
+async def session_switch(
+    db: AsyncSession, plugin: str, principal: Principal
+) -> PluginSettings:
+    """The saved settings of an existing conversation's *plugin*, refused when its
+    launch switch keeps *principal* out; every write and runtime claim repeats it."""
+    # Read from the saved row alone: a conversation exists only once its plugin was
+    # saved, and this runs on every claim, so the manifest is loaded only to refuse.
+    settings = await db.get(PluginSettings, plugin)
+    if settings is None or switch_refusal(PluginLaunch(settings.launch), principal):
+        title = conversational_plugin(plugin).manifest.title
+        raise HTTPException(403, f"{title} is disabled or restricted to admins")
+    return settings
+
+
 async def runtime_allowed(
     db: AsyncSession, row: TaskQaSession, principal: Principal
 ) -> None:
     """Revocation stops queued and resumed work without changing its frozen model."""
-    # Read from the saved row alone: a conversation exists only once its plugin was
-    # saved, and this runs on every claim, so the manifest is loaded only to refuse.
-    settings = await db.get(PluginSettings, row.plugin)
-    if settings is None or switch_refusal(PluginLaunch(settings.launch), principal):
-        title = conversational_plugin(row.plugin).manifest.title
-        raise HTTPException(403, f"{title} is disabled or restricted to admins")
+    settings = await session_switch(db, row.plugin, principal)
     credential = (
         await db.get(UserCredential, row.credential_id) if row.credential_id else None
     )
@@ -710,17 +719,18 @@ async def create_session(
     principal: Principal,
     request: QaCreate,
     *,
+    allowed: tuple[PluginSettings | None, PluginLaunch],
     services: Services,
     catalogs: ModelCatalogService | None = None,
 ) -> TaskQaSession:
     """Freeze the pick a launch by *principal* runs on (their own on Everyone, the
-    card's otherwise) for a new private conversation, queued so its runtime launches
-    now, not on the first message; API keys get a gateway route."""
+    card's otherwise; *allowed* is `chat_allowed`'s answer) for a new private
+    conversation, queued so its runtime launches now; API keys get a gateway route."""
     found = conversational_plugin(request.plugin)
     await validate_execution_capacity(
         db, request.context.model_dump(mode="json"), principal
     )
-    settings, launch = await chat_allowed(db, found.name, principal)
+    settings, launch = allowed
     own = launch == PluginLaunch.EVERYONE
     saved = (await launch_picks(db, found, settings, principal))[DEFAULT_ROLE]
     if (

@@ -581,7 +581,7 @@ async def validate_experiment(
 ) -> TaskQaProposal:
     """A QA comparison changes only frozen prompt arms, with all other settings
     equal."""
-    from ge_api.services.task_qa import session_for
+    from ge_api.services.task_qa import session_for, session_switch
 
     proposal = await db.get(TaskQaProposal, proposal_id)
     if proposal is None:
@@ -603,9 +603,9 @@ async def validate_experiment(
     if proposal is None:
         raise HTTPException(404, "Proposal not found")
     row = await session_for(db, principal, proposal.session_id)
+    await session_switch(db, row.plugin, principal)
     if (
-        not principal.is_admin
-        or proposal.status not in {"approved", "evaluation_ready"}
+        proposal.status not in {"approved", "evaluation_ready"}
         or not proposal.experiment
     ):
         raise HTTPException(409, "Prepare the approved proposal's experiment first")

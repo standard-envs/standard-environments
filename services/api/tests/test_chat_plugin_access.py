@@ -265,6 +265,66 @@ async def test_a_user_reaches_no_task_qa_route_of_someone_elses_benchmark(
         assert response.status_code == 404, (str(response.url), response.text)
 
 
+async def test_the_switch_refuses_before_any_evidence_is_read(
+    client, session, qa
+) -> None:
+    """Admins only answers a contributor 403 even over a task they could not read, so a
+    refused caller starts no evidence work and learns nothing about the task."""
+    await session.execute(
+        sa.update(Task)
+        .where(Task.task_id == UUID(qa[1]["task_ids"][0]))
+        .values(visibility=TaskVisibility.PRIVATE)
+    )
+    await session.commit()
+    await _launch(client, session, "task-qa", "admins")
+
+    refused = await _start(client, OWNER, "task-qa", context=qa[1])
+
+    assert refused.status_code == 403, refused.text
+
+
+async def test_a_prompt_comparison_answers_to_the_switch_not_the_admin_role(
+    client, session, qa
+) -> None:
+    """The owner's prepared comparison is admitted without the admin role on Everyone,
+    and refused by the switch, in its own words, on Admins only."""
+    from fastapi import HTTPException
+    from test_task_qa_api import candidate
+
+    from ge_api.schemas import RunGroupComparisonSubmitRequest
+    from ge_api.services.task_qa_proposals import validate_experiment
+    from ge_core.ports.identity import Principal, Role
+
+    route = await candidate(client, session, qa)
+    approved = await client.post(route + "/approve", headers=as_user(ADMIN))
+    assert approved.status_code == 200, approved.text
+    prepared = await client.post(route + "/experiment", headers=as_user(ADMIN))
+    assert prepared.status_code == 200, prepared.text
+    task_id = qa[1]["task_ids"][0]
+    arm = {"agents": ["nop"], "sandbox": {"provider": "docker"}}
+    body = RunGroupComparisonSubmitRequest.model_validate(
+        {
+            "custom_benchmark_id": str(uuid4()),
+            "idempotency_key": "qa-comparison",
+            "selection": {"mode": "subset", "task_ids": [task_id]},
+            "runs": [arm, {**arm, "task_drafts": prepared.json()["task_drafts"]}],
+        }
+    )
+    proposal_id = UUID(route.rsplit("/", 1)[1])
+    # The conversation's owner, holding no admin role.
+    owner = Principal(user_id=ADMIN, role=Role.CONTRIBUTOR)
+    await _launch(client, session, "task-qa", "everyone")
+
+    admitted = await validate_experiment(session, owner, proposal_id, body)
+
+    assert admitted.experiment["approved_request"]["runs"][1]["task_drafts"]
+    await _launch(client, session, "task-qa", "admins")
+    with pytest.raises(HTTPException) as refused:
+        await validate_experiment(session, owner, proposal_id, body)
+    assert refused.value.status_code == 403
+    assert "restricted to admins" in refused.value.detail
+
+
 async def test_unsharing_a_task_stops_the_chat_that_read_it(
     client, session, qa
 ) -> None:

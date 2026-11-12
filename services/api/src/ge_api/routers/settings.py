@@ -1684,6 +1684,9 @@ async def download_plugin_conversation_archive(
     await session.close()
     if not items:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "nothing kept yet")
+    # Review note: the reader opens lazily, so a missing or corrupt object fails inside
+    # a member already begun, where nothing can be skipped; the download aborts, as the
+    # owner's single-file route does. A checkpoint lists only digests it stored.
     members = (
         (
             item["path"],
