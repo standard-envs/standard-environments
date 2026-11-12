@@ -427,8 +427,7 @@ async def test_a_going_run_builds_only_the_setups_holding_a_changed_task(
     session, users, monkeypatch
 ):
     """A model setup whose saved tasks hold no changed family is not rebuilt for a job
-    of a run still going, as a group board comparing none of them is not; one holding
-    it is."""
+    of a run still going; one holding it is."""
     from test_analyze_board import THREE
     from test_custom_benchmark_rounds_api import OWNER
 

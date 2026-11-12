@@ -159,9 +159,8 @@ SELECT * FROM agg ORDER BY key, config
 # Review finding (PR 1174, cap configurations before pairing) does not hold: pairs grow
 # with the square of a group's configurations, but no group's cost is measured as a
 # problem, and this repo adds a cap only for a measured one.
-#: Ordered configuration pairs: shared tasks, wins, ties, losses and the mean gap;
-#: A wins a task by the metric's direction, lower for the keys in `:lower`. Each pair is
-#: joined once and its other order written from it (0 - delta, so a tie stays 0).
+#: Ordered configuration pairs: shared tasks, wins by the metric's direction (lower for
+#: `:lower`), ties and the mean gap; a pair is joined once and its other order mirrored.
 PAIRS = (
     BASE
     + """

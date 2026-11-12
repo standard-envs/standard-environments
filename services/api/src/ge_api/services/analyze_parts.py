@@ -220,9 +220,8 @@ async def store_light(
     document: dict[str, Any],
     runs: Mapping[str, list[Any] | None],
 ) -> int:
-    """Store a light build: the parts *document* splits into outside the split lists,
-    and of those lists only *runs* (a part's rows, or None when it is gone). Every
-    other stored part stays as it is; returns how many it wrote or deleted."""
+    """Store a light build: *document*'s parts outside the split lists and, of those,
+    only *runs* (a part's rows, or None for one that is gone); returns the count."""
     # A split list stays in the rest as an empty one, as a full build leaves it.
     whole = {k: [] if k in SPLIT else v for k, v in document.items()}
     parts = split(whole) + [Part(n, rows) for n, rows in runs.items() if rows]

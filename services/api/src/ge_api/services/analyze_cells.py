@@ -316,11 +316,8 @@ async def store_inputs(
     tasks: Collection[str] | None = None,
     only: Collection[str] | None = None,
 ) -> dict[str, set[str] | None]:
-    """Replace the stored rows of the configurations *inputs* names, recalculate their
-    cells. *whole* is a full build: the board's other configurations go and every cell
-    is recalculated. Otherwise only the cells on *tasks* of the configurations in
-    *only*, and on the tasks whose counted trials changed, are. Returns each
-    configuration's recalculated tasks, None for all of them."""
+    """Store *inputs* and recalculate cells: all on a *whole* build, else *tasks* of the
+    *only* configurations and any task whose trials moved; returns each one's tasks."""
     held = set(
         await session.scalars(
             sa.select(AnalyzeBoardConfig.config_key).where(

@@ -118,9 +118,8 @@ async def mark_model_group_settings(
     changes: Sequence[tuple[str, str, Iterable[str]]] = (),
     families: Collection[tuple[str, str]] | None = None,
 ) -> bool:
-    """Mark an owner's setups, personal ones too, for its rebuild (by definition when
-    what they compare changed); with *families*, only those that saved one of them or
-    read their tasks as they are now. True when one was marked."""
+    """Mark an owner's setups, personal ones too, for its rebuild; with *families*, only
+    those that saved one or read their tasks live; True when one was marked."""
     setup = SETUP_KINDS.get(kind)
     # A board kind with no settings owner column holds no model setups.
     if setup is None:

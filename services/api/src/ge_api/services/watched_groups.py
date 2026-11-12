@@ -116,10 +116,8 @@ async def runs_ended(
     session: AsyncSession, jobs: Collection[UUID]
 ) -> tuple[set[UUID], bool]:
     """The runs of these *jobs* with nothing going, and whether every job is in a run
-    still going, whose end marks again (a job in no run has no such end). Takes no
-    lock, so job ends never queue on one another: two last jobs that miss each other
-    cost one gap."""
-    closed = await _closed_runs(session, jobs, take_turns=False)
+    still going; taken in turns, so two last jobs committing together see it end."""
+    closed = await _closed_runs(session, jobs, take_turns=True)
     return {run for run in closed if run is not None}, bool(jobs) and not closed
 
 

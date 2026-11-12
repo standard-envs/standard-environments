@@ -1,0 +1,54 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/analyze-per-trial-parts"
+  at: "2026-11-12T17:56:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md changed (a score mark and a light build replace the follow workflow). Searched the note for follow workflow, score mark, stored inputs, board rebuild and mark_family_boards: it describes campaign tiles (follow_queued_jobs, unchanged and still called by the drain), not how a board is rebuilt. Not re-read beyond those passages."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/analyze-per-trial-parts"
+  at: "2026-11-12T17:56:42Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because temporal-orchestration.md changed (AnalyzeBoardFollowWorkflow removed). Searched the note for follow, analyze, rebuild and control queue: one sentence says the measured peaks predate board rebuilds leaving job commits; it states no count or cost of the follow workflow. Its measurements were not re-taken."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/analyze-per-trial-parts"
+  at: "2026-11-12T17:56:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because docs_seed/analyze.json gained one paragraph (analyze-metrics-run). Searched the note for analyze, block ids and per-guide block lists: it describes how guides are authored and seeded, not their text. Not re-read beyond those passages."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/analyze-per-trial-parts"
+  at: "2026-11-12T17:56:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/main.py no longer sets a follow starter in its lifespan. Searched each note for follow starter, analyze follow, set_rebuild_starter and lifespan starters: none names the removed starter or the follow workflow; the matches for starter and narrowed are about other things (a session's starter, narrowed selections). Not re-read beyond those passages."
+- note: "okf/architectures/live-events.md"
+  by: "claude/analyze-per-trial-parts"
+  at: "2026-11-12T17:56:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/main.py no longer sets a follow starter in its lifespan. Searched each note for follow starter, analyze follow, set_rebuild_starter and lifespan starters: none names the removed starter or the follow workflow; the matches for starter and narrowed are about other things (a session's starter, narrowed selections). Not re-read beyond those passages."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/analyze-per-trial-parts"
+  at: "2026-11-12T17:56:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/main.py no longer sets a follow starter in its lifespan. Searched each note for follow starter, analyze follow, set_rebuild_starter and lifespan starters: none names the removed starter or the follow workflow; the matches for starter and narrowed are about other things (a session's starter, narrowed selections). Not re-read beyond those passages."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/analyze-per-trial-parts"
+  at: "2026-11-12T17:56:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/main.py no longer sets a follow starter in its lifespan. Searched each note for follow starter, analyze follow, set_rebuild_starter and lifespan starters: none names the removed starter or the follow workflow; the matches for starter and narrowed are about other things (a session's starter, narrowed selections). Not re-read beyond those passages."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/analyze-per-trial-parts"
+  at: "2026-11-12T17:56:46Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because leaderboard_scoring.score_samples no longer narrows its samples under a follow (board_follow.narrowed removed). Read the note's sentence on score_samples (rounds, means, coverage and per-task values): it never described the narrowing, and scoring without a follow is unchanged. Not re-read beyond the passages matching score_samples, follow and narrowed."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/analyze-per-trial-parts"
+  at: "2026-11-12T17:56:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because temporal_control.py lost start_analyze_follow. Searched the note for analyze, follow, workflow start and TemporalDatasetWorkflowClient: it lists the file as a resource and its threats name no board workflow. Not re-read beyond those passages."

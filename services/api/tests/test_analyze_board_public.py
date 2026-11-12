@@ -672,12 +672,9 @@ async def test_a_new_kind_of_board_is_one_registry_row(session, monkeypatch):
         rebuilt.append(board_owner_id)
         return False
 
-    async def record(session, boards, why="data"):
+    async def record(session, boards, why="data", changes=()):
         """Record the mark instead of storing it."""
         marked.extend(boards)
-
-    async def follow(sessions, board_owner_id, change):
-        """Store no inputs: this kind keeps only a document."""
 
     monkeypatch.setattr(
         analyze_stats,
@@ -685,7 +682,7 @@ async def test_a_new_kind_of_board_is_one_registry_row(session, monkeypatch):
         (
             *analyze_stats.BOARD_OWNERS,
             analyze_stats.BoardOwner(
-                "third", holdings, affected, rebuild, follow, (), "owner_id", "owner_id"
+                "third", holdings, affected, rebuild, (), "owner_id", "owner_id"
             ),
         ),
     )

@@ -638,9 +638,8 @@ async def _light_document(
     head: dict[str, Any],
     changes: Sequence[tuple[str, str, Sequence[str]]],
 ) -> dict[str, Any] | None:
-    """The board's stored document with only what *changes* touched recalculated, from
-    stored cells; None when it must be built whole (not built yet, or its run groups or
-    compared set moved). Stores the inputs and names the parts it recalculated."""
+    """The board's stored document with what *changes* touched recalculated from stored
+    cells; None when its run groups, measures or compared set moved: build it whole."""
     stored = dict(
         (
             await session.execute(

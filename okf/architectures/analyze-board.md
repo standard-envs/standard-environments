@@ -854,11 +854,13 @@ measures the board keeps would change, since the rule that drops a grader's meas
 board-wide and one trial can take a measure onto two tasks for every group (`BOARD_KEYS`,
 `MIXED_KEYS`); and when the compared set or its count of shared tasks moved (compared as a
 set, since ranks shift as a run fills in). On the 2026-11-10 production copy a light pass
-took 1.3 s on boards whose whole pass took 9 to 10 s (18 run groups and 46,603 cells; a
-model setup of 7 groups and 46,953 cells), and stored the whole build's document to nine
-places in every sample taken there; two whole builds of the same trials already differ in
-the last bit of a standard deviation, which Postgres sums in row order (`light_parity.py`,
-2026-11-12).
+took a median 1.6 s on boards whose whole pass took 9 to 11 s (18 run groups and 46,603
+cells; a model setup of 7 groups and 46,953 cells) and 1.3 s on a one-group board (whole:
+3 to 4.5 s); what is left is the page and the selection. It stored the whole build's
+document to nine places in 18 of 18 samples, each of which first spoiled everything a
+light build recalculates for one run group on one task. Two whole builds of the same
+trials already differ in the last bit of a standard deviation, which Postgres sums in row
+order (`light_parity.py`, 2026-11-12).
 
 A run's last job marks `data` on every board holding a family of that run
 (`watched_groups.runs_ended`, `run_families`), so the comparing sections are built once
