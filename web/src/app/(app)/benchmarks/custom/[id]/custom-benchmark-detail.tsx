@@ -3,6 +3,7 @@
 import { BenchmarkDetails } from "@/components/benchmark-details";
 import { BenchmarkSharing, canShareBenchmark } from "@/components/benchmark-sharing";
 import { TaskQa } from "@/components/task-qa";
+import { TASK_QA_PLUGIN } from "@/components/task-qa/types";
 
 import { useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
@@ -50,6 +51,7 @@ import {
 import { rereadAfterDelete } from "@/data/delete-reread";
 import type { CorpusTask } from "@/data/dataset-client";
 import { customBenchmarkSource } from "@/data/run-groups-client";
+import { useChatAccess } from "@/data/chat-access";
 import { useIdentity } from "@/lib/identity";
 import { CUSTOM_BENCHMARK_VIEWS } from "@/lib/benchmark-views";
 import { type BenchmarkView as View, replaceUrl, useUrlParam, useUrlView } from "@/lib/url-view";
@@ -120,7 +122,9 @@ function CustomBenchmarkDetailView({
   const [requestedView, selectView] = useUrlView(initialView, CUSTOM_BENCHMARK_VIEWS);
   const groupId = useUrlParam("group", initialGroupId);
   const issue = useUrlParam("issue", issueId);
-  const view = requestedView === "qa" && !capabilities.isAdmin ? "tasks" : requestedView;
+  // Task QA's launch switch decides who gets its tab; a link to it waits for that answer.
+  const qaAccess = useChatAccess(TASK_QA_PLUGIN, benchmarkId);
+  const view = requestedView === "qa" && qaAccess.known && !qaAccess.shown ? "tasks" : requestedView;
   const comparisonEnabled = view === "analyze" || view === "leaderboard";
   const comparisonNavigation = useLeaderboardGroupSelection(identity.userId, benchmarkId, comparisonEnabled);
   const { sort: leaderboardSort } = useLeaderboardSort();
@@ -256,6 +260,10 @@ function CustomBenchmarkDetailView({
   const published = data?.visibility === "public";
   const owned = data?.ownerId === identity.userId;
   const mayManage = !!data && (data.canShare ?? (capabilities.isAdmin || data.ownerId === identity.userId));
+  // A chat reads a benchmark as its owner does, so a person it is only shared with gets no tab.
+  // Review note: Refine reads `qaMine`, which already requires `qaAccess.shown`, so it is
+  // never offered to a caller the Task QA tab is hidden from.
+  const qaMine = qaAccess.shown && !!data && (capabilities.isAdmin || data.ownerId === identity.userId);
   const mayShare = !!data && canShareBenchmark(data, identity.userId, capabilities.isAdmin);
   const mayPublish = data?.canPublish === true;
   // Leaderboard, Analyze and Prompts settings follow Edit access; publishing does not freeze them.
@@ -464,7 +472,7 @@ function CustomBenchmarkDetailView({
             ["analyze", "Analyze"],
                 ["scores", "Run scores"],
                 ...(hasPrompts ? ([["prompts", "Prompts"]] as const) : []),
-                ...(capabilities.isAdmin ? ([["qa", "Task QA"]] as const) : []),
+                ...(qaMine ? ([["qa", "Task QA"]] as const) : []),
               ] as const
             ).map(([id, text]) => (
               <ViewTab
@@ -490,7 +498,10 @@ function CustomBenchmarkDetailView({
             </p>
           ) : null}
 
-          {qaOpened && capabilities.isAdmin ? (
+          {view === "qa" && data && qaAccess.known && !qaMine ? (
+            <p role="status" className="px-4 py-3 text-[12.5px] text-muted">Task QA opens for the owner of this benchmark.</p>
+          ) : null}
+          {qaOpened && (qaMine || qaAccess.failed) ? (
             <div ref={qaWorkspace} hidden={view !== "qa" || rechecking} data-view="qa" className={view === "qa" && !rechecking ? "min-h-0 flex-1" : undefined}>
               <TaskQa
                 inline
@@ -531,7 +542,7 @@ function CustomBenchmarkDetailView({
           {view === "scores" && !rechecking ? (
             <CustomBenchmarkRounds benchmarkId={benchmarkId} devUserId={identity.userId} />
           ) : null}
-          {view === "analyze" && !rechecking ? <BenchmarkAnalyze source={source} hasPrompts={hasPrompts} canEdit={settingsEditable} /> : null}
+          {view === "analyze" && !rechecking ? <BenchmarkAnalyze source={source} hasPrompts={hasPrompts} canEdit={settingsEditable} canRefine={qaMine && !qaAccess.closed} /> : null}
       {view === "runs" && !rechecking ? (
             <BenchmarkRuns key={groupId ?? ""} source={source} initialGroupId={groupId} />
           ) : null}

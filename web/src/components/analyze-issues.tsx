@@ -105,9 +105,10 @@ export type IssuesReport = { readonly analysisId?: string; readonly status?: Ana
 
 /** What analyses found on *source*'s benchmark across runs, known to each new analysis.
  *  *reports* (each analysis id and status) moves when one is filed, so its issues appear without a reload. */
-export function AnalyzeIssues({ source, reports }: { source: BenchmarkSource; reports: readonly IssuesReport[] }) {
-  const { identity, capabilities } = useIdentity();
-  const refinable = capabilities.isAdmin && source.kind === "custom";
+export function AnalyzeIssues({ source, reports, canRefine = false }: { source: BenchmarkSource; reports: readonly IssuesReport[]; canRefine?: boolean }) {
+  const { identity } = useIdentity();
+  // *canRefine*: this viewer may open Task QA on the benchmark, as its owner or an admin.
+  const refinable = canRefine && source.kind === "custom";
   const issuesOptions = issuesQuery(identity.userId, source, reports.map((report) => `${report.analysisId}:${report.status}`).join());
   const listed = useQuery(issuesOptions);
   // A report's findings are recorded after it reads ready, and that write notifies its `analysis:` subject.

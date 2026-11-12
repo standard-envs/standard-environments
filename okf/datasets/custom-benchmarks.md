@@ -981,13 +981,13 @@ run, so it has no caller.
 
 ## Task QA
 
-Admins can discuss selected tasks, terminal runs and ready analyses in the private
-benchmark's Task QA tab, after Prompts. Opening it loads member choices and shows
+The benchmark's owner, or an admin, can discuss selected tasks, terminal runs and ready analyses in the private
+benchmark's Task QA tab, after Prompts, when Task QA's launch switch lets them in (Admins only until an admin sets it to Everyone, 2026-11-12). Opening it loads member choices and shows
 the chat inline with their loading or retry state; task-based conversation creation waits for that read
 instead of freezing an unresolved empty member list. Oversized run evidence stays
 staged in a pre-create picker until an explicit selection fits the published limits.
 The workspace stays mounted when switching tabs, preserving the
-conversation; `?view=qa` opens it directly for admins and falls back to Tasks for other users, and `&issue=<id>` opens it on [a refinement of that issue](../architectures/task-qa.md), which the page drops from the URL once the conversation exists or the admin cancels. On this tab the page masthead shrinks to one line
+conversation; `?view=qa` opens it directly for them, falls back to Tasks for a user the switch keeps out, and shows a note that Task QA opens for the owner to someone the benchmark is only shared with, and `&issue=<id>` opens it on [a refinement of that issue](../architectures/task-qa.md), which the page drops from the URL once the conversation exists or the caller cancels. On this tab the page masthead shrinks to one line
 and the collapsed details band shares the tab strip's right end, so the conversation keeps
 the page's height. Selected prompt proposals require
 exact-diff approval; comparisons use the existing launcher with fixed model and

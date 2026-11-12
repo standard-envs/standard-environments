@@ -44,6 +44,7 @@ afterEach(() => {
 });
 beforeEach(() => {
   vi.spyOn(pluginsApi, "fetchPluginRuns").mockResolvedValue([]);
+  vi.spyOn(pluginsApi, "fetchPluginConversations").mockResolvedValue([]);
   vi.spyOn(pluginsApi, "fetchHarborChecksPick").mockResolvedValue(NO_CHECKER);
   identityStore.setIdentity(identityStore.PRESETS.admin);
   nav.go("/settings?section=plugins&plugin=run-analysis");
@@ -208,7 +209,7 @@ it("saves who may launch a plugin, and an unpicked plugin as waiting", async () 
 });
 
 it.each([
-  { conversational: true, launch: "everyone", expected: "admins" },
+  { conversational: true, launch: "everyone", expected: "everyone" },
   { conversational: true, launch: "off", expected: "off" },
   { conversational: false, launch: "everyone", expected: "everyone" },
   { conversational: false, launch: "off", expected: "off" },
@@ -463,6 +464,47 @@ it("lists a plugin's recent runs and downloads a kept trace", async () => {
 
   expect(fetchAll).toHaveBeenCalledWith(analysisId);
   expect(saved).toHaveBeenCalledWith("run.zip", zip);
+});
+
+/** A chat plugin's card offers Everyone and lists every user's conversations with their traces. */
+it("offers Everyone for a chat plugin and downloads a conversation's ATIF", async () => {
+  const user = userEvent.setup();
+  const sessionId = "0f6e5c1a-2b7d-4c3e-9a41-6d2f8b7c9e10";
+  const builder: pluginsApi.PluginSettings = { ...UNSET, plugin: "benchmark-builder", title: "Benchmark builder", conversational: true, launch: "admins" };
+  const native = { index: 0, path: ".claude/projects/-work/0b9d7c1e.jsonl", format: "native", atifStatus: "converted", sizeBytes: 812 };
+  const atif = { index: 1, path: ".claude/projects/-work/0b9d7c1e.jsonl.atif.json", format: "atif", atifStatus: null, sizeBytes: 640 };
+  vi.spyOn(pluginsApi, "fetchPluginSettings").mockResolvedValue([builder]);
+  vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
+  const listed = vi.spyOn(pluginsApi, "fetchPluginConversations").mockResolvedValue([
+    { sessionId, ownerId: "dev-contributor", status: "idle", agent: "claude-code", model: "claude-sonnet-5-5", error: null, createdAt: "2026-11-11T16:09:30Z", files: [native, atif] },
+    { sessionId: "5a1d0c2e-7f3b-4e6a-8c9d-1b2a3c4d5e6f", ownerId: "dev-admin", status: "failed", agent: "codex", model: "gpt-6-luna", error: null, createdAt: "2026-11-10T10:00:00Z",
+      files: [{ index: 0, path: ".codex/sessions/rollout-b.jsonl", format: "native", atifStatus: "failed", sizeBytes: 90 }] },
+  ]);
+  const blob = new Blob(["{}"]);
+  const fetchFile = vi.spyOn(pluginsApi, "fetchPluginConversationFile").mockResolvedValue({ filename: "trace.json", blob });
+  const saved = vi.spyOn(download, "saveBlob").mockImplementation(() => {});
+  nav.go("/settings?section=plugins&plugin=benchmark-builder");
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <Plugins />
+    </QueryClientProvider>,
+  );
+
+  const select = await screen.findByLabelText("Who can launch it");
+  expect(within(select).getAllByRole("option").map((option) => option.textContent)).toEqual(["Everyone", "Admins only", "Off"]);
+  const panel = await screen.findByRole("region", { name: "Recent conversations" });
+  expect(listed).toHaveBeenCalledWith("benchmark-builder", expect.anything());
+  expect(pluginsApi.fetchPluginRuns).not.toHaveBeenCalled();
+
+  await user.click(await within(panel).findByRole("button", { name: /dev-contributor.*claude-sonnet-5-5.*idle/ }));
+  expect(await within(panel).findByText("ATIF")).toBeInTheDocument();
+  expect(within(panel).queryByRole("link", { name: "open the report" })).not.toBeInTheDocument();
+  await user.click(within(panel).getByRole("button", { name: atif.path }));
+  expect(fetchFile).toHaveBeenCalledWith(sessionId, atif);
+  expect(saved).toHaveBeenCalledWith("trace.json", blob);
+
+  await user.click(within(panel).getByRole("button", { name: /dev-admin.*gpt-6-luna.*failed/ }));
+  expect(await within(panel).findByText("ATIF conversion failed")).toBeInTheDocument();
 });
 
 it("gives an admin one sign-in button per sign-in the plugin declares", async () => {
@@ -775,4 +817,27 @@ it("tells a non-admin when no plugin is open to everyone", async () => {
   );
 
   expect(await screen.findByText("No plugins are open to everyone right now.")).toBeInTheDocument();
+});
+
+/** A row opened before the first answer shows the files a later read of the list brings. */
+it("shows a conversation's traces once the list has them, in a row opened before any were kept", async () => {
+  const user = userEvent.setup();
+  const builder: pluginsApi.PluginSettings = { ...UNSET, plugin: "benchmark-builder", title: "Benchmark builder", conversational: true, launch: "everyone" };
+  const row = { sessionId: "0f6e5c1a-2b7d-4c3e-9a41-6d2f8b7c9e10", ownerId: "dev-contributor", status: "running", agent: "codex", model: "gpt-6-luna", error: null, createdAt: "2026-11-11T16:09:30Z" };
+  const atif = { index: 1, path: ".codex/sessions/rollout-a.jsonl.atif.json", format: "atif", atifStatus: null, sizeBytes: 640 };
+  vi.spyOn(pluginsApi, "fetchPluginSettings").mockResolvedValue([builder]);
+  vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
+  const listed = vi.spyOn(pluginsApi, "fetchPluginConversations").mockResolvedValue([{ ...row, files: [] }]);
+  nav.go("/settings?section=plugins&plugin=benchmark-builder");
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><Plugins /></QueryClientProvider>);
+  const panel = await screen.findByRole("region", { name: "Recent conversations" });
+  await user.click(await within(panel).findByRole("button", { name: /dev-contributor.*gpt-6-luna.*running/ }));
+  expect(await within(panel).findByText(/Nothing kept yet/)).toBeInTheDocument();
+
+  listed.mockResolvedValue([{ ...row, status: "idle", files: [atif] }]);
+  await client.invalidateQueries({ queryKey: ["settings", "plugins", "benchmark-builder", "conversations"] });
+
+  expect(await within(panel).findByRole("button", { name: atif.path })).toBeInTheDocument();
+  expect(within(panel).queryByText(/Nothing kept yet/)).not.toBeInTheDocument();
 });

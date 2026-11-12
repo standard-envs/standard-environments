@@ -271,11 +271,18 @@ export function launchOptionsKey(userId: string | undefined, role: string) {
   return ["analyses", "launch-options", userId, role] as const;
 }
 
+/** One named plugin's launch options, under the caller's key so a saved pick refreshes it. */
+export function pluginLaunchOptionsKey(userId: string | undefined, role: string, plugin: string) {
+  return [...launchOptionsKey(userId, role), plugin] as const;
+}
+
 /** Whether the caller may run the analysis plugin, and on which targets. */
 export async function fetchAnalysisLaunchOptions(
   signal?: AbortSignal,
+  plugin?: string,
 ): Promise<AnalysisLaunchOptions> {
-  const wire = launchOptionsWireSchema.parse(await datasetJson("/analyses/launch-options", signal));
+  const query = plugin ? `?${new URLSearchParams({ plugin })}` : "";
+  const wire = launchOptionsWireSchema.parse(await datasetJson(`/analyses/launch-options${query}`, signal));
   return { plugin: wire.plugin, version: wire.version, targets: wire.targets, refusal: wire.refusal };
 }
 
