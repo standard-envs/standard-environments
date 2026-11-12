@@ -74,7 +74,9 @@ refusing `UPDATE` and `DELETE` through `compute_usage_append_only()`, with soft
 references only, so a deleted job, analysis or user keeps its usage (R20):
 
 - `compute_usage_attempts`, written before the machine starts; one per Batch job
-  (`batch_job_id`, `ge-<job>-<phase>[-rN]`), per plugin run (`plugin_run:<id>`) and per
+  (`batch_job_id`, `ge-<job>-<phase>[-rN]`), per plugin run (`plugin_run:<id>` on Cloud Run;
+  a Batch plugin run's own job id, `ge-plugin-batch-<hex>`, since Batch labels its VM
+  `batch-job-id` with it and its bill lines match on that, `plugin_run_attempt_key`) and per
   conversation generation (`task_qa:<session>:<generation>`), whose feature is the session's
   plugin (`conversation_feature`), so Task QA stays `task_qa`.
 - `compute_usage_closes`, written once when the attempt stops, carrying the outcome,

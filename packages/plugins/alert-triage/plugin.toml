@@ -39,6 +39,13 @@ name = "compound-engineering"
 repo = "https://github.com/EveryInc/compound-engineering-plugin.git"
 commit = "173bd337fa639aac19ce7363d288836a074231a5"
 
+# The model triage's fixer reviews its change with once before its first push, as a session's
+# Sonnet 5.5 subagent does; it never runs on its own (`serves`), and its key reaches only triage.
+[[roles]]
+name = "reviewer"
+harnesses = ["langgraph"]
+serves = "triage"
+
 [trigger]
 subscription = "alert-triage-gmail"
 intake = "src/intake:ingest"

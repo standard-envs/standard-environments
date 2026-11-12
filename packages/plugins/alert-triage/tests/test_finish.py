@@ -269,3 +269,28 @@ def test_the_gate_setup_script_finds_runuser_under_the_sandbox_path():
         ["sh", "-c", setup + '\necho "$PATH"'], env={"PATH": SANDBOX_PATH}, capture_output=True, text=True, check=True
     )
     assert "/usr/sbin" in done.stdout.strip().split(":")
+
+
+def test_a_recorded_subagent_review_passes_the_targets_receipt_check(repo, run_dir):
+    """`finish review` writes the receipt general-environments' hook reads, so an actor's
+    Sonnet 5.5 subagent review counts as rule 6's review (PR 1773)."""
+    import importlib.util
+
+    git(repo, "checkout", "-q", "-B", BRANCH)
+    (repo / "fix.txt").write_text("fixed\n")
+    git(repo, "add", "fix.txt")
+    git(repo, "-c", "user.name=t", "-c", "user.email=t@e", "commit", "-qm", "fix")
+    findings = run_dir / "findings.json"
+    findings.write_text('[{"file": "fix.txt", "summary": "fine"}]')
+
+    args = ["review", "--repo", str(repo), "--target", "ge-smoke-target", "--model", "claude-sonnet-5-5"]
+    assert main([*args, "--findings-file", str(findings)]) == 0
+
+    checker = Path(__file__).resolve().parents[4] / "scripts" / "review_receipt.py"
+    spec = importlib.util.spec_from_file_location("review_receipt", checker)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    (receipt,) = (repo / ".review").glob("*.json")
+    base = git(repo, "merge-base", "HEAD", "origin/main")
+    assert module.reviewed_head(receipt, base) == (git(repo, "rev-parse", "HEAD"), "")

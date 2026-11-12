@@ -77,3 +77,60 @@ def test_the_real_fixer_offers_the_kit_as_skills_and_ends_with_report_rounds(tmp
     )  # fmt: skip
     agent.invoke({"messages": [{"role": "user", "content": "hi"}]}, config={"recursion_limit": 20})
     assert "report_rounds" in bound and "/kit/ce-babysit-pr/SKILL.md" in prompts[0]
+
+
+def test_the_reviewer_is_built_from_the_runs_reviewer_role(tmp_path):
+    """The run hands triage the `reviewer` role's model, gateway and key file; the fixer's
+    reviewer runs on that model and no env means no reviewer (PR 1773)."""
+    from alert_triage.execute.fixer import reviewer_model
+
+    key = tmp_path / ".ge-subagent-reviewer-key"
+    key.write_text("gw-key-reviewer\n")
+    env = {
+        "GE_SUBAGENT_REVIEWER_MODEL": "anthropic/claude-sonnet-5-5",
+        "GE_SUBAGENT_REVIEWER_PROVIDER": "anthropic",
+        "GE_SUBAGENT_REVIEWER_BASE_URL": "https://gw.example",
+        "GE_SUBAGENT_REVIEWER_API_KEY_FILE": str(key),
+    }
+
+    built = reviewer_model(env)
+
+    assert built is not None
+    name, model = built
+    assert name == "claude-sonnet-5-5"
+    assert (model.model, str(model.anthropic_api_url)) == ("claude-sonnet-5-5", "https://gw.example")
+    assert model.anthropic_api_key.get_secret_value() == "gw-key-reviewer"
+    assert reviewer_model({}) is None
+
+
+def test_the_real_fixer_offers_the_reviewer_subagent_and_records_its_review(tmp_path):
+    """With a reviewer model the fixer can hand the review to the `reviewer` subagent, and
+    record_review writes through the bound `finish.review`."""
+    from alert_triage.execute.fixer import build_fixer_agent, review_tool
+    from at_support import GRAPH
+    from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+    from langchain_core.messages import AIMessage
+
+    (tmp_path / "wt").mkdir()
+    described: list[str] = []
+
+    class Model(GenericFakeChatModel):
+        """A scripted model that records the tools bound to it."""
+
+        def bind_tools(self, tools, **kwargs):  # noqa: ANN001, ANN201
+            """Record each bound tool's name and description."""
+            described.extend(f"{getattr(t, 'name', '')}: {getattr(t, 'description', '')}" for t in tools)
+            return self
+
+    recorded: list[list] = []
+    tool = review_tool(lambda findings: recorded.append(findings) or tmp_path / "r.json")
+    agent = build_fixer_agent(
+        model=Model(messages=iter([AIMessage("done")])), worktree=tmp_path / "wt", artifacts_dir=tmp_path / "a",
+        agent_dir=GRAPH, kit=tmp_path / "kit", system_prompt="s", tools=[tool],
+        reviewer=Model(messages=iter([AIMessage("[]")])),
+    )  # fmt: skip
+    agent.invoke({"messages": [{"role": "user", "content": "hi"}]}, config={"recursion_limit": 20})
+
+    assert any(line.startswith("task:") and "reviewer" in line for line in described)
+    assert tool.invoke({"findings": [{"file": "a.py", "summary": "x"}]}) == str(tmp_path / "r.json")
+    assert recorded == [[{"file": "a.py", "summary": "x"}]]

@@ -14,9 +14,10 @@ while true; do
   state=${head##* }
   short=${sha:0:7}
   if [[ -n "$state" && "$state" != "OPEN" ]]; then echo "CODEX_WATCH_STOP pr_state=$state"; exit 0; fi
-  # Out of Codex quota after this head was committed: the reviews will not run.
+  # Out of Codex quota after this head was committed: the reviews will not run. Every
+  # wording Codex posts (scripts/watch_pr.py's QUOTA_NOTICE_PREFIXES too) names its usage limits.
   pushed=$(gh pr view "$pr" -R "$repo" --json commits --jq '.commits[-1].committedDate' 2>/dev/null)
-  quota=$(gh pr view "$pr" -R "$repo" --json comments --jq '[.comments[] | select('"$codex"' and (.body | contains("reached your Codex usage limits")))] | last | .createdAt // ""' 2>/dev/null)
+  quota=$(gh pr view "$pr" -R "$repo" --json comments --jq '[.comments[] | select('"$codex"' and (.body | contains("Codex usage limits")))] | last | .createdAt // ""' 2>/dev/null)
   if [[ "$quota" == 20* && -n "$pushed" && "$quota" > "$pushed" ]]; then
     echo "CODEX_QUOTA head=$short at=$quota"
     exit 0

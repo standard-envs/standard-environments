@@ -19,7 +19,14 @@ The commands run from your home folder, with this skill's folder as `<skill>`. T
    `PYTHONPATH=<skill>/graph python3 -m alert_triage.execute.finish start --repo repo --target <target> --branch <branch>`
 
    Then carry out the plan and run the tests your change touches. Do what the repository's CLAUDE.md asks
-   before a branch's first push; commit first when that needs a clean tree (its headless review does).
+   before a branch's first push, except its headless review command. Instead, commit, have a subagent on
+   Sonnet 5.5 review the change once (`git diff origin/<default branch>...HEAD`) and answer with its
+   findings as a JSON array, save the array to `<report>/review.json`, and record it as the review
+   receipt the repository's pre-push hook reads:
+
+   `PYTHONPATH=<skill>/graph python3 -m alert_triage.execute.finish review --repo repo --target <target> --model claude-sonnet-5-5 --findings-file <report>/review.json`
+
+   Then fix the valid findings.
 3. Publish. This commits what is left on the branch as the signed-in account, pushes it through the
    target's pre-push hook, and opens the pull request with your body (or finds the one already open):
 

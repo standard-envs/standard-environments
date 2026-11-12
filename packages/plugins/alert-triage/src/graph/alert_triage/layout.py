@@ -6,6 +6,8 @@ PASSED_TO_CHILD = ("PATH", "HOME", "LANG", "SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS
 #: The plugin's roles, in the order its manifest runs them.
 ROLE_TRIAGE = "triage"
 ROLE_EXECUTOR = "executor"
+#: Never runs on its own: its model reviews the fixer's change as triage's subagent.
+ROLE_REVIEWER = "reviewer"
 
 #: In a role's HOME, put there by `before`: the target's clone, and triage's run file.
 REPO = "repo"

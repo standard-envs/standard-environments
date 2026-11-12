@@ -224,6 +224,9 @@ class RoleSpec(_Strict):
     claude_plugins: tuple[ClaudePluginPin, ...] = ()
     #: A file in the plugin folder placed as the session's `~/.claude/settings.json`.
     claude_settings: str | None = None
+    #: The role whose agent uses this pick as a subagent's model; such a role never
+    #: runs on its own, and its model, gateway and key reach that role's env.
+    serves: str | None = None
 
     @model_validator(mode="after")
     def prompt_inside_report(self) -> RoleSpec:
@@ -438,6 +441,13 @@ class PluginManifest(_Strict):
             raise ValueError("a conversational plugin has one pick, not roles")
         if self.roles and self.roles[0].prompt_file is not None:
             raise ValueError("the first role starts the run, so it has no prompt_file")
+        for role in self.roles:
+            if role.serves is None:
+                continue
+            if role.serves == role.name or role.serves not in names:
+                raise ValueError(f"role {role.name!r} serves no other role here")
+            if role is self.roles[0] or role.prompt_file is not None:
+                raise ValueError(f"role {role.name!r} serves a role: it never starts")
         return self
 
     @model_validator(mode="after")

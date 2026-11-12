@@ -2,13 +2,14 @@
 publishes its change through code (a tool), then works the pull request's review rounds with the pinned kit."""
 
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, Literal
 
-from deepagents import FilesystemPermission, create_deep_agent
+from deepagents import FilesystemPermission, SubAgent, create_deep_agent
 from deepagents.backends import CompositeBackend, FilesystemBackend, LocalShellBackend
 from langchain.agents.middleware import ModelCallLimitMiddleware
+from langchain.chat_models import init_chat_model
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage
 from langchain_core.tools import BaseTool, tool
@@ -21,8 +22,10 @@ from .finish import Outcome, report
 
 SYSTEM_PROMPT = """Carry out the plan in the user message in this repository, which is your \
 working directory. Follow its CLAUDE.md and {runbook}. Run the tests your change touches, and do \
-what its CLAUDE.md asks before a branch's first push (commit first if that needs a clean tree). If \
-the plan cannot be carried out, say so and stop.
+what its CLAUDE.md asks before a branch's first push, except its review command: when you have a \
+reviewer subagent, commit, ask it once to review `git diff origin/{default}...HEAD` and return its \
+findings as a JSON array, call record_review with them, and fix the valid ones. If the plan cannot be \
+carried out, say so and stop.
 
 Then call publish: it commits what is left as the signed-in account, pushes through the target's \
 gate and opens the pull request. When it answers needs_you because the gate or the review refused \
@@ -38,9 +41,42 @@ once both Codex reviews finished on the head and no thread is open, or `needs_yo
 could not do."""
 
 
-def fixer_prompt(*, runbook: str, repo: str, kit: Path, watcher: Path) -> str:
-    """The fixer's standing instructions: the change, its publication, and its review rounds."""
-    return SYSTEM_PROMPT.format(runbook=runbook, repo=repo, kit=kit, watcher=watcher)
+#: What the reviewer subagent is told: review the branch once, as a person's headless review does.
+REVIEWER_PROMPT = """Review the change on this branch against the default branch, as a careful \
+senior reviewer of this repository would: read its CLAUDE.md, run `git diff origin/<default>...HEAD`, \
+and read the changed files whole. Report only real defects (a wrong result, a crash, a security hole, \
+a broken rule of CLAUDE.md). Answer with a JSON array, one object per finding with `file`, `line`, \
+`severity` and `summary`; `[]` when you found none. Change nothing."""
+#: The env a run gives the role a `reviewer` role serves (`plugin_exec.subagent_env`).
+REVIEWER_ENV = "GE_SUBAGENT_REVIEWER_"
+
+
+def fixer_prompt(*, runbook: str, repo: str, kit: Path, watcher: Path, default: str = "main") -> str:
+    """The fixer's standing instructions: the change, its review, its publication and its review rounds."""
+    return SYSTEM_PROMPT.format(runbook=runbook, repo=repo, kit=kit, watcher=watcher, default=default)
+
+
+def reviewer_model(env: Mapping[str, str] = os.environ) -> tuple[str, BaseChatModel] | None:
+    """The reviewer role's model name and chat model from the run's env; None when the run has none."""
+    model, provider = env.get(f"{REVIEWER_ENV}MODEL"), env.get(f"{REVIEWER_ENV}PROVIDER")
+    base_url, key_file = env.get(f"{REVIEWER_ENV}BASE_URL"), env.get(f"{REVIEWER_ENV}API_KEY_FILE")
+    if not (model and provider and base_url and key_file):
+        return None
+    name = model.removeprefix(f"{provider}/")
+    key = Path(key_file).read_text().strip()
+    return name, init_chat_model(name, model_provider=provider, base_url=base_url, api_key=key)
+
+
+def review_tool(record: Callable[[list[Any]], Path]) -> BaseTool:
+    """The tool the fixer records its reviewer's findings with; `record` is `finish.review` bound to this run."""
+
+    @tool
+    def record_review(findings: list[dict[str, Any]]) -> str:
+        """Record the reviewer subagent's findings (its JSON array) as the review receipt the target's pre-push
+        hook reads before the first push. Fix the valid findings after recording them."""
+        return str(record(findings))
+
+    return record_review
 
 
 def publish_tool(publish: Callable[[str], Outcome]) -> BaseTool:
@@ -80,6 +116,7 @@ def build_fixer_agent(
     tools: list[BaseTool],
     max_turns: int = 80,
     checkpointer: BaseCheckpointSaver[Any] | None = None,
+    reviewer: BaseChatModel | None = None,
 ) -> Any:
     """Build the fixer: the worktree is writable, its shell holds HOME's `gh` login, and `kit` (the pinned skills)
     is read-only at /kit/. `tools` publish and report; what it saves on its own goes to `artifacts_dir`."""
@@ -109,9 +146,24 @@ def build_fixer_agent(
         backend=backend,
         permissions=[deny_writes],
         middleware=middleware,
-        subagents=masked_subagents(),
+        subagents=[*masked_subagents(), *_reviewer(reviewer)],
         checkpointer=checkpointer,
     )
+
+
+def _reviewer(model: BaseChatModel | None) -> list[SubAgent]:
+    """The reviewer subagent on the reviewer role's model, masked like the general one; none without a model."""
+    if model is None:
+        return []
+    return [
+        {
+            "name": "reviewer",
+            "description": "Reviews this branch's change once before its first push and returns findings.",
+            "system_prompt": REVIEWER_PROMPT,
+            "model": model,
+            "middleware": [MaskToolResults()],
+        }
+    ]
 
 
 def run_fixer(fixer: Any, plan: str) -> tuple[str, list[Any]]:

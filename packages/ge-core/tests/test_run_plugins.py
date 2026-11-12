@@ -174,8 +174,28 @@ def test_a_plugin_without_roles_has_the_one_implicit_role(tmp_path: Path) -> Non
         ('[[roles]]\nname = "a"\nharnesses = ["nope"]\n', "unknown harnesses"),
         ('[[roles]]\nname = "A b"\n', "should match pattern"),
         ('[[roles]]\nname = "a"\nharness = ["codex"]\n', "Extra inputs"),
+        (
+            '[[roles]]\nname = "a"\n[[roles]]\nname = "b"\nserves = "nope"\n',
+            "serves no other role",
+        ),
+        (
+            '[[roles]]\nname = "a"\n[[roles]]\nname = "b"\nserves = "b"\n',
+            "serves no other role",
+        ),
+        (
+            '[[roles]]\nname = "a"\nserves = "b"\n[[roles]]\nname = "b"\n',
+            "it never starts",
+        ),
     ],
-    ids=["duplicate", "unknown-harness", "bad-name", "typo"],
+    ids=[
+        "duplicate",
+        "unknown-harness",
+        "bad-name",
+        "typo",
+        "serves-unknown",
+        "serves-itself",
+        "first-serves",
+    ],  # fmt: skip
 )
 def test_a_role_the_loader_cannot_use_is_refused_at_load(
     tmp_path: Path, extra: str, message: str

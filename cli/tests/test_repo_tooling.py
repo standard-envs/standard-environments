@@ -4824,3 +4824,48 @@ def test_a_self_update_probe_whose_run_fails_reports_nothing_tested(
     )
 
     assert result.returncode == code, result.stdout + result.stderr
+
+
+def _agent_receipt(path: Path, **changes: object) -> Path:
+    """An alert-triage actor's subagent review, as `finish review` writes it."""
+    data = {
+        "format": "agent-review-v1",
+        "model": "claude-sonnet-5-5",
+        "head_sha": HEAD,
+        "base_sha": BASE,
+        "status": "complete",
+        "findings": [],
+        **changes,
+    }
+    path.write_text(json.dumps(data))
+    return path
+
+
+def test_review_receipt_accepts_an_actors_subagent_review(tmp_path: Path) -> None:
+    """An alert-triage actor reviews through a Sonnet 5.5 subagent, as a session's
+    delegated agent does, and its receipt counts (PR 1773)."""
+    receipt = _agent_receipt(tmp_path / "receipt.json")
+
+    assert _load_review_receipt().reviewed_head(receipt, BASE) == (HEAD, "")
+
+
+@pytest.mark.parametrize(
+    ("changes", "refused"),
+    [
+        ({"model": "claude-haiku-5-5"}, "did not run on"),
+        ({"head_sha": "abc123"}, "full reviewed commit"),
+        ({"head_sha": BASE}, "no change"),
+        ({"status": "partial"}, "did not complete"),
+    ],
+    ids=["haiku", "short-sha", "no-change", "incomplete"],
+)
+def test_review_receipt_refuses_an_actor_review_it_cannot_count(
+    tmp_path: Path, changes: dict[str, object], refused: str
+) -> None:
+    """The subagent receipt keeps rule 6's bar: Sonnet or Opus 5.5, a whole commit with
+    a change, and a finished review."""
+    receipt = _agent_receipt(tmp_path / "receipt.json", **changes)
+
+    head, why = _load_review_receipt().reviewed_head(receipt, BASE)
+
+    assert head is None and refused in why

@@ -25,6 +25,7 @@ from ge_api.db.tables import (
     ComputeUsageMeasurement,
     JobSubmission,
 )
+from ge_core.adapters.batch_plugin_jobs import JOB_PREFIX as BATCH_JOB_PREFIX
 from ge_core.adapters.cloud_run_jobs import (
     ExecutionState,
     ExecutionView,
@@ -537,7 +538,10 @@ def cloud_run_recorder(
             await record_launch(
                 session,
                 Launch(
-                    attempt_key=attempt_key,
+                    # A Batch VM goes under its job id (`plugin_run_attempt_key`).
+                    attempt_key=plugin_run_attempt_key("", shape.job)
+                    if shape.lane and shape.lane != CLOUD_RUN_LANE
+                    else attempt_key,
                     user_id=user_id,
                     feature=feature,
                     lane=shape.lane or CLOUD_RUN_LANE,
@@ -607,9 +611,11 @@ async def _close_cloud_run(
         await session.commit()
 
 
-def plugin_run_attempt_key(analysis_id: str) -> str:
-    """The attempt key of one plugin run's execution."""
-    return f"plugin_run:{analysis_id}"
+def plugin_run_attempt_key(analysis_id: str, execution: str | None = None) -> str:
+    """The attempt key of one plugin run's execution: a Batch job's id, as a trial's is,
+    since Batch labels its VM `batch-job-id` with it and bill lines match on that."""
+    job = (execution or "").rpartition("/jobs/")[2]
+    return job if job.startswith(BATCH_JOB_PREFIX) else f"plugin_run:{analysis_id}"
 
 
 def conversation_feature(plugin: str) -> str:

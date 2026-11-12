@@ -17,8 +17,16 @@ from langgraph.checkpoint.memory import InMemorySaver
 from .advisories import OSVClient
 from .alert import alert_for
 from .evidence import emit
-from .execute.finish import Outcome, publish
-from .execute.fixer import build_fixer_agent, fixer_prompt, publish_tool, rounds_tool, run_fixer
+from .execute.finish import Outcome, publish, review
+from .execute.fixer import (
+    build_fixer_agent,
+    fixer_prompt,
+    publish_tool,
+    review_tool,
+    reviewer_model,
+    rounds_tool,
+    run_fixer,
+)
 from .execute.pr_body import FIXER_VERDICT, VERDICT_HERE, pr_body
 from .execute.prompt import executor_prompt
 from .execute.worktree import create_worktree
@@ -141,14 +149,24 @@ class TriageRun:
             """`finish.publish` bound to this run's worktree, branch, title and body."""
             return publish(worktree, out, target=target, branch=branch, title=title, body=body, note=note, log=log)
 
+        reviewing = reviewer_model()
+
+        def record_now(findings: list[Any]) -> Path:
+            """`finish.review` bound to this worktree, with the reviewer's own model name."""
+            assert reviewing is not None
+            return review(worktree, target, model=reviewing[0], findings=findings)
+
         fixer = build_fixer_agent(
             model=self.model,
             worktree=worktree,
             artifacts_dir=work / "fixer-artifacts",
             agent_dir=AGENT_DIR,
             kit=KIT,
-            system_prompt=fixer_prompt(runbook=target.runbook, repo=target.repo, kit=KIT, watcher=CODEX_WATCHER),
-            tools=[publish_tool(publish_now), rounds_tool(out)],
+            system_prompt=fixer_prompt(
+                runbook=target.runbook, repo=target.repo, kit=KIT, watcher=CODEX_WATCHER, default=target.default_branch
+            ),
+            tools=[publish_tool(publish_now), rounds_tool(out), *([review_tool(record_now)] if reviewing else [])],
+            reviewer=reviewing[1] if reviewing else None,
         )
         reply, messages = run_fixer(fixer, plan)
         # A fixer that stopped without publishing still answers: what it left is published, or it changed nothing.

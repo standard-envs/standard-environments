@@ -2,11 +2,12 @@
 ended. Run as `python -m alert_triage.execute.finish publish|report` by the executor; the fixer calls both."""
 
 import argparse
+import json
 import os
 import subprocess
 import sys
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel
 
@@ -116,6 +117,25 @@ def report(out: Path, *, state: Literal["ready", "needs_you"], rounds: int, note
     return _write(out, last.model_copy(update={"state": state, "rounds": rounds, "note": redact(note)}))
 
 
+#: The receipt format a target's pre-push hook reads for an actor's subagent review.
+REVIEW_FORMAT = "agent-review-v1"
+
+
+def review(repo: Path, target: Target, *, model: str, findings: list[Any]) -> Path:
+    """Record the actor's one subagent review of HEAD against the default branch as the
+    receipt the target's hook reads before a first push; its valid findings are fixed next."""
+    head = git(repo, "rev-parse", "HEAD")
+    base = git(repo, "merge-base", "HEAD", f"origin/{target.default_branch}")
+    receipt = {
+        "format": REVIEW_FORMAT, "model": model, "head_sha": head, "base_sha": base,
+        "status": "complete", "findings": findings,
+    }  # fmt: skip
+    path = repo / ".review" / f"{head}.json"
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(json.dumps(receipt, indent=1))
+    return path
+
+
 def _target(name: str) -> Target:
     """The target row `name` under the graph's targets/ folder."""
     return load_target(Path(__file__).resolve().parents[2] / "targets" / f"{name}.toml")
@@ -136,6 +156,11 @@ def main(argv: list[str] | None = None) -> int:
     pub.add_argument("--title", required=True)
     pub.add_argument("--body-file", type=Path, required=True)
     pub.add_argument("--note", default="")
+    look = commands.add_parser("review", help="record the subagent review before the first push")
+    look.add_argument("--repo", type=Path, required=True)
+    look.add_argument("--target", required=True, help="the target row's name under targets/")
+    look.add_argument("--model", required=True, help="the model the review subagent ran on")
+    look.add_argument("--findings-file", type=Path, required=True, help="its findings, a JSON array")
     end = commands.add_parser("report", help="record how the review rounds ended")
     end.add_argument("--state", choices=("ready", "needs-you"), required=True)
     end.add_argument("--rounds", type=int, default=0)
@@ -145,6 +170,13 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.command == "start":
         start_branch(args.repo, args.branch, _target(args.target))
+        return 0
+    if args.command == "review":
+        findings = json.loads(args.findings_file.read_text())
+        if not isinstance(findings, list):
+            print("the findings file must hold a JSON array", file=sys.stderr)
+            return 2
+        print(review(args.repo, _target(args.target), model=args.model, findings=findings))
         return 0
     if args.command == "report":
         try:

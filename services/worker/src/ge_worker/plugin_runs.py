@@ -680,7 +680,10 @@ class PluginRunActivities:
             await release_gateway(deps, analysis_id)
             # Closed before any delete path below: usage outlives the analysis (R20).
             await close_cloud_run(
-                deps.sessions, deps.jobs, plugin_run_attempt_key(analysis_id), execution
+                deps.sessions,
+                deps.jobs,
+                plugin_run_attempt_key(analysis_id, execution),
+                execution,
             )
             async with deps.sessions() as session:
                 kept = await session.scalar(

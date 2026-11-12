@@ -78,3 +78,49 @@ def test_a_summary_someone_else_posted_does_not_end_the_round(tmp_path: Path) ->
     env = fake_gh(tmp_path, summary=DONE.replace("Done", "Running"), forged=DONE)
     with pytest.raises(subprocess.TimeoutExpired):
         watch(env)
+
+
+def jq_gh(tmp_path: Path, comments: list[dict]) -> dict[str, str]:
+    """PATH with a `gh` that answers the head and commit reads, and runs the watcher's own
+    `--jq` over *comments* with the real `jq`, so its comment predicates are what is tested."""
+    import json
+    import sys
+
+    fixture = tmp_path / "comments.json"
+    fixture.write_text(json.dumps({"comments": comments}))
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    gh = bin_dir / "gh"
+    gh.write_text(
+        f"#!{sys.executable}\n"
+        "import subprocess, sys\n"
+        "args = sys.argv[1:]\n"
+        "fields = args[args.index('--json') + 1]\n"
+        f"if fields == 'headRefOid,state': print('{HEAD} OPEN')\n"
+        "elif fields == 'commits': print('2026-11-11T10:00:00Z')\n"
+        "else:\n"
+        "    expr = args[args.index('--jq') + 1]\n"
+        f"    done = subprocess.run(['jq', '-r', expr, {str(fixture)!r}], capture_output=True, text=True)\n"
+        "    sys.stdout.write(done.stdout)\n"
+    )
+    gh.chmod(0o755)
+    return {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"}
+
+
+@pytest.mark.parametrize(
+    "notice",
+    [
+        "You have reached your Codex usage limits for code reviews.",
+        "Codex usage limits have been reached for code reviews.",
+        "The account paying for this security review has reached its Codex usage limits.",
+    ],
+    ids=["reached-your", "have-been-reached", "account-paying"],
+)
+def test_each_codex_quota_notice_ends_the_round(tmp_path: Path, notice: str) -> None:
+    """Every notice wording `scripts/watch_pr.py` recognizes ends the round, posted by
+    Codex after the head (PR 1773 review)."""
+    comments = [{"author": {"login": "chatgpt-codex-connector"}, "createdAt": "2026-11-11T11:00:00Z", "body": notice}]
+
+    done = watch(jq_gh(tmp_path, comments))
+
+    assert done.stdout.strip() == "CODEX_QUOTA head=abcdef1 at=2026-11-11T11:00:00Z"

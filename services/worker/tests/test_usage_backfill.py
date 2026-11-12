@@ -707,7 +707,7 @@ async def test_a_batch_plugin_launch_is_recorded_on_its_lane_with_its_machine(
     sessions,
 ) -> None:
     """A Batch plugin run is recorded on its lane with its machine and disk, so pricing
-    and the Compute Engine allocation read it (PR 1773: it had no estimate)."""
+    reads it, under its Batch job id, so its bill lines match (PR 1773 review)."""
     from ge_core.adapters.cloud_run_jobs import JobShape
     from ge_worker.metering import cloud_run_recorder
 
@@ -734,7 +734,7 @@ async def test_a_batch_plugin_launch_is_recorded_on_its_lane_with_its_machine(
         row = (
             await session.execute(
                 sa.select(ComputeUsageAttempt).where(
-                    ComputeUsageAttempt.attempt_key == "plugin_run:batch-1"
+                    ComputeUsageAttempt.attempt_key == "ge-plugin-batch-1"
                 )
             )
         ).scalar_one()
@@ -744,3 +744,63 @@ async def test_a_batch_plugin_launch_is_recorded_on_its_lane_with_its_machine(
         100,
     )
     assert row.vcpus == 8 and row.memory_mib == 32768
+
+
+@pytest.mark.parametrize(
+    ("execution", "key"),
+    [
+        (
+            "projects/p/locations/us-east1/jobs/ge-plugin-batch-abc",
+            "ge-plugin-batch-abc",
+        ),
+        ("ge-plugin-batch-abc", "ge-plugin-batch-abc"),
+        (
+            "projects/p/locations/us-east1/jobs/ge-plugin-run/executions/x-1",
+            "plugin_run:a1",
+        ),
+        (None, "plugin_run:a1"),
+    ],
+    ids=["batch-name", "batch-id", "cloud-run", "none"],
+)
+def test_a_batch_plugin_run_is_keyed_by_its_batch_job(execution, key) -> None:
+    """Batch labels its VM `batch-job-id` with the job's id, which bill lines match on,
+    as a trial's are; a Cloud Run execution keeps its run's key (PR 1773 review)."""
+    from ge_worker.metering import plugin_run_attempt_key
+
+    assert plugin_run_attempt_key("a1", execution) == key
+
+
+async def test_a_batch_plugin_run_backfills_on_its_lane_under_its_job(sessions) -> None:
+    """A Batch run missing its record is backfilled under its Batch job id, on the
+    lane's current machine, never priced as Cloud Run (PR 1773 review)."""
+    from ge_api.analysis_targets import AnalysisStatus, AnalysisTarget
+    from ge_api.db.tables import Analysis
+
+    async with sessions() as session, session.begin():
+        session.add(
+            Analysis(
+                target_kind=AnalysisTarget.EVENT,
+                producer="alert-triage@0.1.5",
+                submitted_by="dev-contributor",
+                status=AnalysisStatus.FAILED,
+                started_at=SEPT,
+                ended_at=SEPT + timedelta(minutes=30),
+                execution="projects/p/locations/us-east1/jobs/ge-plugin-batch-abc",
+            )
+        )
+    batch = JobShape(
+        "", "us-east1", None, None, lane="gcpbatch", machine_type="e2-standard-4",
+        boot_disk_gib=50,
+    )  # fmt: skip
+
+    await backfill(sessions, now=NOW, shape=SHAPE, batch=batch)
+
+    async with sessions() as session:
+        row = (await session.execute(sa.select(ComputeUsageAttempt))).scalar_one()
+    assert (row.attempt_key, row.lane, row.machine_type, row.vcpus) == (
+        "ge-plugin-batch-abc",
+        "gcpbatch",
+        "e2-standard-4",
+        Decimal(4),
+    )
+    assert "current_lane_shape" in row.approximations

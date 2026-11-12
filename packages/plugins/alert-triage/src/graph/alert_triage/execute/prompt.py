@@ -17,7 +17,11 @@ follow), `reasons` and `plan` each one string. On `reject` stop here and change 
 2. Before editing anything, run the skill's `start` command: `--target {name} --branch {branch}`. It \
 puts your copy on the branch, continuing the pull request an earlier run opened. Then carry out the \
 plan, run the tests your change touches, and do what the repository's CLAUDE.md asks before a \
-branch's first push (its headless review needs your change committed first).
+branch's first push, except its headless review command: commit, have a subagent on Sonnet 5.5 (the \
+Agent tool, `model: sonnet`) review `git diff origin/<default branch>...HEAD` once and answer with \
+its findings as a JSON array (`file`, `line`, `severity`, `summary`), save that array to \
+`{report}/review.json`, run the skill's `review` command (`--target {name} --model claude-sonnet-5-5 \
+--findings-file {report}/review.json`), and fix the valid findings.
 3. Write the pull request body below to `{report}/pr-body.md`, replacing `{verdict_here}` with your \
 verdict and reasons.
 4. Publish with the skill's `publish` command: `--out {report} --target {name} --branch {branch} \

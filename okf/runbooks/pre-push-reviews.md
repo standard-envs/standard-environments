@@ -66,6 +66,13 @@ Codex invocation receipt with the command, model, effort, commit scope, exit cod
 transcript path and SHA256 hash. A failed or interrupted run retains its transcript
 without issuing a receipt.
 
+An alert-triage actor (2026-11-11, PR 1773) does not run either command. The fixer hands
+the diff to its `reviewer` subagent, and the executor hands it to a Sonnet 5.5 Agent
+subagent. Each then records the findings with its skill's `finish review` as an
+`agent-review-v1` receipt in `.review/<head>.json`. The receipt holds the model, the head
+and base SHAs, `status` and the `findings` array. `review_receipt.py` accepts it on the
+same Sonnet or Opus 5.5 models, for a full head SHA that is not the merge base.
+
 The hook judges a receipt with `scripts/review_receipt.py` from the pushing checkout,
 because that checkout's `CLAUDE.md` decides what its session writes. A branch with no
 copy of the script gets the one beside the hook.
