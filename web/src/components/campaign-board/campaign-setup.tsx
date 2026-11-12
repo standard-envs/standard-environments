@@ -49,6 +49,9 @@ export function CampaignSetupFields({
       {fields.map(([label, value, href]) => (
         <div key={label} className={cn("min-w-0", compact && "flex items-baseline gap-2")}>
           <dt className="shrink-0 font-mono text-[10px] uppercase tracking-[0.06em] text-faint">{label}</dt>
+          {/* Review finding shown invalid: a long name ellipsizes inside the button (measured
+              2026-11-12: a 345px button in a 345px cell, no page overflow), and the button keeps
+              its own size and weight beside the plain values so it reads as a control (UI rule 1). */}
           <dd title={value} className={cn("font-mono text-text", !href && "truncate", compact ? "text-[11.5px]" : "mt-0.5 text-[14px]")}>
             {href ? (
               <Link href={href} className={cn(buttonVariants({ size: "sm" }), "max-w-full")}>
