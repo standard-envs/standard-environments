@@ -203,7 +203,9 @@ cost is at or above `GE_WORKER_COST_JUMP_FLOOR_USD` (default 1) and at least
 days before, with a missing day counted as zero; the newest three usage days are judged.
 A pass reports a jump only when it was not already true of the lines exported up to the
 pass's starting watermark, so each jump is reported once and no record of past reports
-is kept. The first import of a bill reports nothing. The pass logs one WARNING line,
+is kept. The first import of a bill reports nothing. A pass whose pricing step fails
+still reports, because its import has already moved the watermark and no later pass
+would see those jumps as new. The pass logs one WARNING line,
 `cost lines jumped n=<count>: <day> <service> / <sku> $<cost> (7-day avg $<average>); ...`,
 which the "GE bill line jumped" alert in `alerting.tf` matches and emails. The rule names
 no service or SKU, so a line new to the bill is covered the day it reaches the floor. It

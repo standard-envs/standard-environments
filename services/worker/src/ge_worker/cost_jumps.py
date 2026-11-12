@@ -15,6 +15,9 @@ from ge_api.db.tables import ComputeBillLine
 #: The days before a usage day whose average it is compared with.
 PRIOR_DAYS = 7
 #: Usage days judged, newest first; the export fills a day for about two more.
+# Review finding (a late line moves the newest day past a jump): shown not to occur.
+# Of $1,443 billed since 2026-10-01, $0.37 was exported 3 or more days after its usage
+# day, bar one $8.70 month-level line (production, read 2026-11-12).
 RECENT_DAYS = 3
 
 Line = tuple[str, str]
@@ -42,6 +45,9 @@ def _jumped(
     days: dict[date, int], day: date, floor_micros: int, multiple: Decimal
 ) -> bool:
     """Whether *day* is at or above the floor and the multiple of its prior average."""
+    # Review finding (a later credit on a prior day reports an old jump again): the
+    # largest negative line of 252,114 in production is half a cent, far under any
+    # floor, so before and after agree (read 2026-11-12).
     total = days.get(day, 0)
     return total >= floor_micros and total * PRIOR_DAYS >= multiple * _prior(days, day)
 

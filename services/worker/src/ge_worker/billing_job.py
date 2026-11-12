@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from datetime import UTC, datetime
+from decimal import Decimal
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -26,6 +27,33 @@ async def run_pass(
     return imported, allocated
 
 
+async def run_and_report(
+    sessions: async_sessionmaker[AsyncSession],
+    export: Export,
+    *,
+    now: datetime,
+    floor_usd: Decimal,
+    multiple: Decimal,
+) -> tuple[int, int]:
+    """One pass, then the WARNING line naming the bill lines its import made jump."""
+    async with sessions() as session:
+        held = await watermark(session)
+    try:
+        return await run_pass(sessions, export, now=now)
+    finally:
+        # Also after a failed pass: its import has moved the watermark, so no later
+        # pass would see these jumps as new.
+        jumped = await jump_report(
+            sessions,
+            since=held,
+            floor_micros=int(floor_usd * 1_000_000),
+            multiple=multiple,
+        )
+        if jumped:
+            # The `cost_line_jump` alert in alerting.tf matches this line.
+            logger.warning(jumped)
+
+
 async def _main() -> None:
     """Run one pass from the job's environment; a failure fails the execution."""
     from ge_api.db.session import dispose_engine, get_sessionmaker  # noqa: PLC0415
@@ -42,21 +70,16 @@ async def _main() -> None:
     try:
         await assert_database_schema_current(sessions)
         export = BillingExport(project=table.split(".", 1)[0], table=table)
-        async with sessions() as session:
-            held = await watermark(session)
-        imported, allocated = await run_pass(sessions, export, now=datetime.now(UTC))
-        jumped = await jump_report(
+        imported, allocated = await run_and_report(
             sessions,
-            since=held,
-            floor_micros=int(settings.cost_jump_floor_usd * 1_000_000),
+            export,
+            now=datetime.now(UTC),
+            floor_usd=settings.cost_jump_floor_usd,
             multiple=settings.cost_jump_multiple,
         )
     finally:
         await dispose_engine()
     logger.info("billing pass imported=%d allocated=%d", imported, allocated)
-    if jumped:
-        # The `cost_line_jump` alert in alerting.tf matches this line.
-        logger.warning(jumped)
 
 
 if __name__ == "__main__":
