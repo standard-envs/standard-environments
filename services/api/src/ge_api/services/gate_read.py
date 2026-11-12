@@ -141,6 +141,9 @@ async def read_task_validity_gate(
     # Review finding shown invalid: only a nop's own terminal bookkeeping queues its
     # paired oracle, while that ladder still reads active, so no paired oracle postdates
     # a Harbor checks run newer than its nop; an unpaired oracle is no rung either way.
+    # Review finding shown invalid: a tie cannot occur, as a ladder press and a Harbor
+    # checks press on one task each refuse while the other runs (`_ladder_active`), and
+    # a job_id tie-break would order random UUIDs, which say nothing of recency.
     if checks_row is not None and (
         nop_pair is None or checks_row[0].requested_at >= nop_pair[0].requested_at
     ):

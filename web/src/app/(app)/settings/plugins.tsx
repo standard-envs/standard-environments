@@ -1,13 +1,14 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 
 import { AgentSelector } from "@/components/agent-selector";
 import { FourRowScroll, listedHeight, rowGapBefore } from "@/components/four-row-scroll";
 import { useTargetPick } from "@/components/run-setup";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { paletteForEntity } from "@/components/ui/entity-chip";
 import type { RunTargetSelection } from "@/contracts";
@@ -93,9 +94,9 @@ export function Plugins() {
   if (params.get("plugin") === HARBOR_CHECKS.plugin) {
     return (
       <div className="mx-auto max-w-6xl space-y-4 p-4">
-        <button type="button" className="font-mono text-[11px] text-accent hover:underline" onClick={() => router.push(pluginSettingsHref())}>
+        <Link href={pluginSettingsHref()} className={buttonVariants({ size: "sm" })}>
           ← All plugins
-        </button>
+        </Link>
         <header className="flex items-start gap-3">
           <PluginBadge plugin={HARBOR_CHECKS} large />
           <div className="min-w-0 space-y-1">
@@ -180,7 +181,7 @@ const HARBOR_CHECKS = {
 /** The tile that opens the Harbor checks pick, marked by whether the viewer saved one. */
 function HarborChecksTile({ onOpen }: { onOpen: () => void }) {
   const saved = useQuery({ queryKey: HARBOR_CHECKS_PICK_KEY, queryFn: ({ signal }) => fetchHarborChecksPick(signal) });
-  const setUp = Boolean(saved.data?.agent && saved.data.credentialId);
+  const setUp = saved.data ? isSet(saved.data) : false;
   return (
     <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
       <li className="min-w-0">

@@ -648,6 +648,27 @@ it("saves a person's own Harbor checks pick from the Plugins page", async () => 
     pickedModel: AGY_MODEL.providerModelId,
   });
   expect(await within(form).findByText("Saved.")).toBeInTheDocument();
+  const back = screen.getByRole("link", { name: "← All plugins" });
+  expect(back).toHaveAttribute("href", "/settings?section=plugins");
+});
+
+it("reads a Harbor checks pick with no model as needing setup", async () => {
+  identityStore.setIdentity(identityStore.PRESETS.contributor);
+  vi.spyOn(pluginsApi, "fetchOwnPluginPicks").mockResolvedValue([]);
+  vi.spyOn(pluginsApi, "fetchHarborChecksPick").mockResolvedValue({
+    ...NO_CHECKER,
+    agent: "antigravity-cli",
+    credentialId: CREDENTIAL_ID,
+  });
+  nav.go("/settings?section=plugins");
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <Plugins />
+    </QueryClientProvider>,
+  );
+
+  const tile = await screen.findByRole("button", { name: /Harbor checks/ });
+  expect(await within(tile).findByText("Needs setup")).toBeInTheDocument();
 });
 
 it("shows a non-admin's tile without who may launch it", async () => {
