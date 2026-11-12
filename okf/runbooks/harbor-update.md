@@ -142,15 +142,17 @@ git -C <fork checkout> log --oneline <current pin>..origin/patched/<tag>
 ```
 
 A pin move changes only the pin lines and `uv.lock`, which no Harbor test names. The
-push hook runs these six on any `uv.lock` change (`HARBOR_READERS` in
+push hook runs these seven on any `uv.lock` change (`HARBOR_READERS` in
 `scripts/run_touched_tests.py`). Measured 2026-11-11 on two workers: 326 tests in
-22 s for the five in ge-core, 84 tests in 39 s for the roster.
+22 s for the first five in ge-core (`test_harbor_pin_artifacts.py` adds four, under a
+second), 84 tests in 39 s for the roster.
 
 | Test | What a red result means |
 |---|---|
 | `test_harness_launch_snapshot.py` | a CLI is started with a different command, env or config for a model name or key GE sends |
 | `test_harness_registry_integrity.py` | a harness row's facts no longer match Harbor's source (a quoted line moved), so discovery would refuse the pin |
 | `test_harbor_pin.py` | the pin lines, the lock and the installed Harbor disagree |
+| `test_harbor_pin_artifacts.py` | the installed Harbor drops a sidecar's restored reward or no longer holds artifact paths inside the artifacts dir |
 | `test_harness_host_coverage.py` | a harness GE offers has no host coverage behind an allowlist |
 | `test_launch_options.py` | the launch options Harbor declares no longer fit GE's policy |
 | `test_agents_roster.py` | the launcher's roster no longer matches Harbor's agents and routes |

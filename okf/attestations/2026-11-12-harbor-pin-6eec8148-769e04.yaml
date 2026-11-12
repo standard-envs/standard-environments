@@ -82,3 +82,17 @@
   status: pass
   method: "Re-read the two bullets added after the manifest-name bullet in the 2026-11-12 section after the two pin tests moved from test_harbor_pin.py to test_harbor_pin_artifacts.py: the bullet's test path now names the new module, checked with git grep, and both tests were rerun there (4 passed on 6eec8148, 4 failed on 27daba73). Nothing else in the section changed since the previous record, and the rest of the note was not re-read."
   details: "The 2026-11-12 pin-tests bullet names packages/ge-core/tests/test_harbor_pin_artifacts.py."
+- note: "okf/runbooks/harbor-update.md"
+  by: "claude/harbor-pin-6eec8148"
+  at: "2026-11-12T15:05:53Z"
+  kind: reread
+  status: pass
+  method: "Re-read 'Moving this repo's pin' (the paragraph that says the push hook runs the Harbor readers on a uv.lock change, and the table under it) against HARBOR_READERS in scripts/run_touched_tests.py, which now lists seven files, and against cli/tests/test_prepush_scope.py::test_a_lock_change_runs_every_test_that_reads_installed_harbor (fails with the new row removed, passes with it). Timed test_harbor_pin_artifacts.py at 0.29 s for 4 tests; the 326-test and 84-test timings of 2026-11-11 were not re-measured. The rest of the note was not re-read."
+  details: "The pin-move section says seven readers and adds the test_harbor_pin_artifacts.py row."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/harbor-pin-6eec8148"
+  at: "2026-11-12T15:05:54Z"
+  kind: reread
+  status: pass
+  method: "Re-read the paragraph that lists what a uv.lock change selects (HARBOR_READERS) against scripts/run_touched_tests.py, which now holds seven entries; the count in that sentence moved from six to seven. The rest of the note was not re-read."
+  details: "A uv.lock change selects seven installed-Harbor tests, not six."
