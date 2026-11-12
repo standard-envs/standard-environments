@@ -165,7 +165,7 @@ async def _run_phase(root: Path, phase: str, control: dict) -> None:
                 "--security-opt",
                 "no-new-privileges",
             ]
-            for name, value in network.proxy_environment().items():
+            for name, value in network.container_environment().items():
                 flags.extend(["--env", name + "=" + value])
             async with creator_image(
                 work,

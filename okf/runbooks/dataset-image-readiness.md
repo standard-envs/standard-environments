@@ -375,6 +375,11 @@ there is no mutable-tag fallback.
 The readiness sweep inspects each bundle once and retains discovered source builds
 even when its runtime index has not yet been populated. Build failures remain
 per-task errors.
+A Java build that fails only on the platform with `Could not transfer artifact` for an allowed
+host, or a `corepack`/`yarn` step that times out connecting straight to its registry, is not getting
+the tool proxy variables: check whether its Dockerfile (a stage, or a global `ARG` a stage redeclares)
+or its Compose `build.args` set `JAVA_TOOL_OPTIONS`, `NODE_USE_ENV_PROXY` or `YARN_HTTP(S)_PROXY`; any of
+those wins over the default `TaskImageBuilder.tool_proxied` gives each stage.
 A verifier whose recipes rebuild the task's environment (a `tests/Dockerfile` built `FROM` the
 task image) repeats that build first, so its clock is its own `build_timeout_sec` plus the task
 environment's (`source_environment.source_build_clock`); the Batch grader budget counts the same sum.

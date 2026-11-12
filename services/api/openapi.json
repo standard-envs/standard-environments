@@ -13710,6 +13710,331 @@
         "title": "HTTPValidationError",
         "type": "object"
       },
+      "HarborChecksLineRead": {
+        "description": "One numbered line of the report card; `passed` is null until it ran.",
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          },
+          "passed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Passed"
+          },
+          "result": {
+            "title": "Result",
+            "type": "string"
+          },
+          "step": {
+            "title": "Step",
+            "type": "string"
+          }
+        },
+        "required": [
+          "number",
+          "step",
+          "label",
+          "passed",
+          "result"
+        ],
+        "title": "HarborChecksLineRead",
+        "type": "object"
+      },
+      "HarborChecksPickRead": {
+        "description": "A person's own pick for Harbor checks' analyze and check steps: with none, a\npress is refused; nothing runs on a platform default.",
+        "properties": {
+          "agent": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent"
+          },
+          "agent_options": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "boolean"
+                }
+              ]
+            },
+            "maxProperties": 16,
+            "title": "Agent Options",
+            "type": "object"
+          },
+          "clis": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Clis",
+            "type": "array"
+          },
+          "credential_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credential Id"
+          },
+          "gateway": {
+            "anyOf": [
+              {
+                "const": "litellm",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gateway"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "picked_model": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Picked Model"
+          }
+        },
+        "required": [
+          "clis"
+        ],
+        "title": "HarborChecksPickRead",
+        "type": "object"
+      },
+      "HarborChecksRead": {
+        "description": "A version's report card, readable by anyone who can see the version.",
+        "properties": {
+          "can_run": {
+            "title": "Can Run",
+            "type": "boolean"
+          },
+          "estimated_usd": {
+            "title": "Estimated Usd",
+            "type": "number"
+          },
+          "has_pick": {
+            "default": false,
+            "title": "Has Pick",
+            "type": "boolean"
+          },
+          "run": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HarborChecksRunRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state": {
+            "enum": [
+              "none",
+              "running",
+              "failed_lines",
+              "passed"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "can_run",
+          "estimated_usd"
+        ],
+        "title": "HarborChecksRead",
+        "type": "object"
+      },
+      "HarborChecksRequest": {
+        "additionalProperties": false,
+        "description": "Press Harbor checks: nop, oracle, analyze, check and lint, in order.",
+        "properties": {
+          "env": {
+            "$ref": "#/components/schemas/JobEnvSelectors"
+          },
+          "expected_revision_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Revision Id"
+          },
+          "judge_credential_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Judge Credential Id"
+          }
+        },
+        "title": "HarborChecksRequest",
+        "type": "object"
+      },
+      "HarborChecksRunRead": {
+        "description": "The latest run behind a card: its lines and the evidence each one read.",
+        "properties": {
+          "agent": {
+            "title": "Agent",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "digest": {
+            "title": "Digest",
+            "type": "string"
+          },
+          "harbor_version": {
+            "title": "Harbor Version",
+            "type": "string"
+          },
+          "job_id": {
+            "format": "uuid",
+            "title": "Job Id",
+            "type": "string"
+          },
+          "job_status": {
+            "title": "Job Status",
+            "type": "string"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/HarborChecksLineRead"
+            },
+            "title": "Lines",
+            "type": "array"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "nop_trial_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nop Trial Id"
+          },
+          "oracle_trial_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oracle Trial Id"
+          },
+          "recorded_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recorded At"
+          },
+          "report": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Report"
+          }
+        },
+        "required": [
+          "job_id",
+          "digest",
+          "agent",
+          "model",
+          "harbor_version",
+          "job_status",
+          "created_at",
+          "recorded_at",
+          "lines",
+          "report",
+          "nop_trial_id",
+          "oracle_trial_id"
+        ],
+        "title": "HarborChecksRunRead",
+        "type": "object"
+      },
       "HarnessRoutingClass": {
         "description": "How the pinned harness receives model routing and credentials.",
         "enum": [
@@ -46574,6 +46899,119 @@
         ]
       }
     },
+    "/drafts/{draft_id}/harbor-checks": {
+      "get": {
+        "description": "The card of *revision_id* (the page's own key), else of the current revision;\neach revision has its own card, and only the current one may run.",
+        "operationId": "getDraftHarborChecks",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "draft_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Draft Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "revision_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Revision Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HarborChecksRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "The current draft revision's Harbor checks report card",
+        "tags": [
+          "harbor-checks"
+        ]
+      },
+      "post": {
+        "description": "Queue the run against the exact revision the presser saw.",
+        "operationId": "runDraftHarborChecks",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "draft_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Draft Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HarborChecksRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HarborChecksRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Run Harbor checks on the draft's current revision",
+        "tags": [
+          "harbor-checks"
+        ]
+      }
+    },
     "/drafts/{draft_id}/preview": {
       "post": {
         "operationId": "previewAuthoringCompile",
@@ -53660,6 +54098,68 @@
         ]
       }
     },
+    "/settings/harbor-checks": {
+      "get": {
+        "description": "Any user's own pick; an empty one means their presses are refused.",
+        "operationId": "getHarborChecksPick",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HarborChecksPickRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "The CLI, model and key the caller's Harbor checks run on",
+        "tags": [
+          "harbor-checks"
+        ]
+      },
+      "put": {
+        "description": "Any user, on a credential of their own: a sign-in or any gateway-callable key.",
+        "operationId": "putHarborChecksPick",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginPickWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HarborChecksPickRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Save the CLI, model and key the caller's Harbor checks run on",
+        "tags": [
+          "harbor-checks"
+        ]
+      }
+    },
     "/settings/plugins": {
       "get": {
         "description": "Admins only: who may launch each plugin, and its agent, model and credential.",
@@ -57892,6 +58392,109 @@
         "summary": "Run the validity gate on a task, server-side",
         "tags": [
           "tasks"
+        ]
+      }
+    },
+    "/tasks/{task_id}/harbor-checks": {
+      "get": {
+        "description": "Anyone who can see the version can read its card.",
+        "operationId": "getTaskHarborChecks",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HarborChecksRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "A task version's Harbor checks report card",
+        "tags": [
+          "harbor-checks"
+        ]
+      },
+      "post": {
+        "description": "Queue nop, oracle, analyze, check and lint; the presser's credentials pay.",
+        "operationId": "runTaskHarborChecks",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/HarborChecksRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HarborChecksRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Run Harbor checks on a task version",
+        "tags": [
+          "harbor-checks"
         ]
       }
     },

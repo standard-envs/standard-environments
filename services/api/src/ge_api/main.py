@@ -56,6 +56,7 @@ from ge_api.routers import (
     docs,
     draft_deletion,
     forks,
+    harbor_checks,
     harnesses,
     health,
     human_reviews,
@@ -542,8 +543,9 @@ def _apply_private_cache_boundary(request: Request, response: Response) -> Respo
         # one of them.
         or path == "/datasets"
         or path.startswith("/datasets/")
-        # One user's servers and certified judges (ticket 144).
-        or path.startswith("/settings/endpoints")
+        # Every settings read is the caller's own: servers and certified judges (ticket
+        # 144), credentials, keys, profile and plugin picks, so a prefix, not a list.
+        or path.startswith("/settings/")
         or path == "/judges/models"
     )
     if (
@@ -707,6 +709,7 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
     app.include_router(forks.router)
     app.include_router(dataset_pipelines.router)
     app.include_router(authoring.router)
+    app.include_router(harbor_checks.router)
     app.include_router(diagnostics.router)
     app.include_router(trials.router)
     app.include_router(observability.router)

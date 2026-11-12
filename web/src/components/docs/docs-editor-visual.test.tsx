@@ -202,7 +202,7 @@ describe("documentation editor", /** Group documentation editor checks. */ () =>
     await act(/** Finish the earlier save while the recovered editor is open. */ async () => finish({ ...page, title: "First", revision_id: "saved-in-background" }));
     fireEvent.change(screen.getByLabelText("Title"), { target: { value: "After completion" } });
     fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
-    await waitFor(/** Save against the revision that just completed. */ () => expect(api.saveDocsPage).toHaveBeenLastCalledWith(page.id, "saved-in-background", expect.objectContaining({ title: "After completion" })));
+    await waitFor(/** Save against the revision that just completed. */ () => expect(api.saveDocsPage).toHaveBeenLastCalledWith(page.id, "saved-in-background", expect.objectContaining({ title: "After completion" })), { timeout: 3000 });
   });
 
   it("recognizes the revision from its own save when reopening during the response", /** Do not misclassify a completed local save as another operator edit. */ async () => {

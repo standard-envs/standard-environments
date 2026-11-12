@@ -16,7 +16,12 @@ from collections.abc import Callable
 from pathlib import Path
 from uuid import uuid4
 
-from ge_core.harbor.image_sources import ImageRecipe, ImageSourceError, ImageSources
+from ge_core.harbor.image_sources import (
+    ImageRecipe,
+    ImageSourceError,
+    ImageSources,
+    with_stage_arg,
+)
 from ge_core.harbor.local_image_staging import (
     ImagePlatformUnavailable,
     choose_platform,
@@ -52,6 +57,8 @@ BUILDKIT_IMAGE = (
     "moby/buildkit@sha256:"
     "28a898719c18a33f4e8000685287fa36fd0dd9560c6440227d3a732d79bb41d8"
 )
+#: Prefix of the build arguments carrying tool proxy values, never a name a recipe uses.
+TOOL_PROXY_ARG = "GE_BUILD_PROXY_"
 
 
 class TaskImageBuildError(RuntimeError):
@@ -395,12 +402,37 @@ class TaskImageBuilder:
         _LOG.warning(emulation_notice(recipe.key, platform, host))
         return platform
 
+    def tool_proxied(self, recipe: ImageRecipe) -> tuple[Path, list[str]]:
+        """The recipe and its proxy arguments for tools ignoring HTTP(S)_PROXY: a copy
+        whose stages default each to its TOOL_PROXY_ARG argument; none offline."""
+        # Synchronous on purpose: a few-KB recipe read and copy, beside the synchronous
+        # save() and record() build_recipe makes before a build that runs for minutes.
+        variables = {} if self.offline_runs else self.network.tool_proxy_variables()
+        if not variables:
+            return recipe.dockerfile, []
+        text = recipe.dockerfile.read_text(encoding="utf-8")
+        args: list[str] = []
+        for name, value in variables.items():
+            text = with_stage_arg(text, name, TOOL_PROXY_ARG + name)
+            # TOOL_PROXY_ARG is reserved: a task's own build arg by that name is
+            # replaced, and the prefix is new with this builder, so no task names it.
+            args += ["--build-arg", f"{TOOL_PROXY_ARG}{name}={value}"]
+        path = self.root / f"{recipe.key.replace('/', '-')}.Dockerfile"
+        path.write_text(text, encoding="utf-8")
+        ignore = recipe.dockerfile.with_name(f"{recipe.dockerfile.name}.dockerignore")
+        if ignore.is_file():
+            shutil.copyfile(ignore, path.with_name(f"{path.name}.dockerignore"))
+        return path, args
+
     async def build_recipe(self, recipe: ImageRecipe, timeout: float) -> None:
+        """Build *recipe* to its tag and OCI layout within *timeout*, behind the build
+        network, from tool_proxied's copy when its tools need the proxy passed."""
         tag = f"{self.name}:{recipe.key.replace('/', '-')}"
         layout = self.root / recipe.key.replace("/", "-")
         self.images[recipe.key] = tag
         self.save()
         started = time.monotonic()
+        dockerfile, proxy_args = self.tool_proxied(recipe)
         self.record(recipe=recipe.key, status="building", image=tag)
         args = [
             "buildx",
@@ -410,7 +442,7 @@ class TaskImageBuilder:
             "--progress",
             "plain",
             "--file",
-            str(recipe.dockerfile),
+            str(dockerfile),
             "--tag",
             tag,
             "--output",
@@ -464,7 +496,7 @@ class TaskImageBuilder:
         if self.offline_runs:
             args.extend(["--network", "none"])
         else:
-            args.extend(self.network.build_args())
+            args.extend([*self.network.build_args(), *proxy_args])
         args.append(str(recipe.context))
         try:
             await self.command(*args, timeout=timeout)

@@ -680,6 +680,7 @@ export function requestErrorDetail(
     | "Credential"
     | "Endpoint"
     | "Gate run"
+    | "Harbor checks"
     | "Run group"
     | "Task QA"
     | "Custom benchmark"

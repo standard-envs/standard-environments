@@ -112,6 +112,10 @@ def phase_probe(tmp_path, monkeypatch):
             """Keep fake creator proxy state free of ambient credentials."""
             return {}
 
+        def container_environment(self):
+            """The creator's variables: none, as above."""
+            return {}
+
     async def close_storage():
         """Close the fake content-addressed channel."""
 

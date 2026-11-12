@@ -7,6 +7,7 @@ import pytest
 from test_image_sources import source_task
 
 from ge_core.harbor.image_build import (
+    TOOL_PROXY_ARG,
     TaskImageBuilder,
     TaskImageBuildError,
     TaskImageBuildSetupError,
@@ -819,6 +820,7 @@ async def test_offline_runs_keep_approved_registry_fetches_separate(
                 for value in call
             )
             assert "--allow" not in call
+            assert not any(v.startswith(TOOL_PROXY_ARG) for v in call)
     finally:
         await builder.close()
 

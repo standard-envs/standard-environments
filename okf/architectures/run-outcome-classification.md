@@ -593,7 +593,7 @@ effort is recorded explicitly as `provider_default`, while an absent judge is
 (`judge_effort_env`), so claude-code (`CLAUDE_CODE_MODEL_EFFORT`) and routed judges
 (`REWARDKIT_JUDGE_EFFORT`) record theirs as codex and agy do. Since 2026-11-10 a launch gives
 every judge that takes a level one, so `provider_default` remains only on earlier runs and on
-a judge with no levels (a self-hosted endpoint, an agy Claude slug). Credential identifiers, worker lane, paths, registry coordinates,
+a judge with no levels (a self-hosted endpoint, an agy Claude slug). A campaign compares judges through `judge_identity` (the same backend, model and level this record holds) and reads a record with no level as the level a judge naming none runs at now (`_judge_key` in `evaluation_config.py`, [campaigns](campaigns.md)). Credential identifiers, worker lane, paths, registry coordinates,
 and rejected option values are never part of this public identity.
 
 A run's model identity comes from its route. A gateway-routed run must name the
@@ -1307,7 +1307,9 @@ directly under the round's progress line; its confirm takes an "At most N at a t
 cap, pre-filled with the subscription default when the round rides one.
 The confirm (2026-10-08) shows the round's model locked, lists each missing task as a
 re-run or a regrade, and keeps the round's judge or takes another from the launcher's
-judge picker. `GET .../leaderboard/completion` takes that judge as `judge=NAME=value`
+judge picker. A round graded by several judges keeps the one that graded most of it
+(2026-11-12: `plan_round_completion` passes `_source_job` the first of the round's judges,
+which come most-used first), so a campaign converted from the round carries the most tasks. `GET .../leaderboard/completion` takes that judge as `judge=NAME=value`
 selectors and `judge_credential_id` (validated like a launch's `env`; a credential that
 is not the caller's live one is a 409) and returns `regrades`: missing tasks whose
 caller-owned trial in this configuration recorded an agent result but no complete grade (`complete_grade`), ran the

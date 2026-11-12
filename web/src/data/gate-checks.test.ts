@@ -51,6 +51,11 @@ describe("gateChecks", () => {
     ]);
   });
 
+  it("names the check rung after `harbor check`, which both the ladder and Harbor checks run", () => {
+    // Before: "harbor analyze", which Harbor checks' card shows as its own line 3.
+    expect(gateChecks(wire()).find((check) => check.id === "check")?.label).toBe("check · harbor check");
+  });
+
   it("treats canary as provenance, never as a verdict", () => {
     // An imported bundle: valid schema, no canary of ours. That is not a
     // failure of anything (principal, 2026-08-26).

@@ -1,0 +1,240 @@
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/harbor-checks"
+  at: "2026-11-11T23:02:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because a source it depends on changed (settings.py, tasks.py, hooks.ts, client.ts, the verifier panel, workbench.json, live_changes.py, run files). Searched each note for the gate routes and actions, the fork gate, gate history keys, the draft quality constraint, Harbor checks and the verifier panel's run button; the only hits (run-outcome-classification, skill2env-authoring) describe score display, which this change leaves alone. The notes were not re-read."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/harbor-checks"
+  at: "2026-11-11T23:02:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because a source it depends on changed (settings.py, tasks.py, hooks.ts, client.ts, the verifier panel, workbench.json, live_changes.py, run files). Searched each note for the gate routes and actions, the fork gate, gate history keys, the draft quality constraint, Harbor checks and the verifier panel's run button; the only hits (run-outcome-classification, skill2env-authoring) describe score display, which this change leaves alone. The notes were not re-read."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/harbor-checks"
+  at: "2026-11-11T23:02:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because a source it depends on changed (settings.py, tasks.py, hooks.ts, client.ts, the verifier panel, workbench.json, live_changes.py, run files). Searched each note for the gate routes and actions, the fork gate, gate history keys, the draft quality constraint, Harbor checks and the verifier panel's run button; the only hits (run-outcome-classification, skill2env-authoring) describe score display, which this change leaves alone. The notes were not re-read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/harbor-checks"
+  at: "2026-11-11T23:02:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because a source it depends on changed (settings.py, tasks.py, hooks.ts, client.ts, the verifier panel, workbench.json, live_changes.py, run files). Searched each note for the gate routes and actions, the fork gate, gate history keys, the draft quality constraint, Harbor checks and the verifier panel's run button; the only hits (run-outcome-classification, skill2env-authoring) describe score display, which this change leaves alone. The notes were not re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/harbor-checks"
+  at: "2026-11-11T23:02:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because a source it depends on changed (settings.py, tasks.py, hooks.ts, client.ts, the verifier panel, workbench.json, live_changes.py, run files). Searched each note for the gate routes and actions, the fork gate, gate history keys, the draft quality constraint, Harbor checks and the verifier panel's run button; the only hits (run-outcome-classification, skill2env-authoring) describe score display, which this change leaves alone. The notes were not re-read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/harbor-checks"
+  at: "2026-11-11T23:02:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because a source it depends on changed (settings.py, tasks.py, hooks.ts, client.ts, the verifier panel, workbench.json, live_changes.py, run files). Searched each note for the gate routes and actions, the fork gate, gate history keys, the draft quality constraint, Harbor checks and the verifier panel's run button; the only hits (run-outcome-classification, skill2env-authoring) describe score display, which this change leaves alone. The notes were not re-read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/harbor-checks"
+  at: "2026-11-11T23:02:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because a source it depends on changed (settings.py, tasks.py, hooks.ts, client.ts, the verifier panel, workbench.json, live_changes.py, run files). Searched each note for the gate routes and actions, the fork gate, gate history keys, the draft quality constraint, Harbor checks and the verifier panel's run button; the only hits (run-outcome-classification, skill2env-authoring) describe score display, which this change leaves alone. The notes were not re-read."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/harbor-checks"
+  at: "2026-11-11T23:02:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because a source it depends on changed (settings.py, tasks.py, hooks.ts, client.ts, the verifier panel, workbench.json, live_changes.py, run files). Searched each note for the gate routes and actions, the fork gate, gate history keys, the draft quality constraint, Harbor checks and the verifier panel's run button; the only hits (run-outcome-classification, skill2env-authoring) describe score display, which this change leaves alone. The notes were not re-read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/harbor-checks"
+  at: "2026-11-11T23:02:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because a source it depends on changed (settings.py, tasks.py, hooks.ts, client.ts, the verifier panel, workbench.json, live_changes.py, run files). Searched each note for the gate routes and actions, the fork gate, gate history keys, the draft quality constraint, Harbor checks and the verifier panel's run button; the only hits (run-outcome-classification, skill2env-authoring) describe score display, which this change leaves alone. The notes were not re-read."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/harbor-checks"
+  at: "2026-11-11T23:02:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because a source it depends on changed (settings.py, tasks.py, hooks.ts, client.ts, the verifier panel, workbench.json, live_changes.py, run files). Searched each note for the gate routes and actions, the fork gate, gate history keys, the draft quality constraint, Harbor checks and the verifier panel's run button; the only hits (run-outcome-classification, skill2env-authoring) describe score display, which this change leaves alone. The notes were not re-read."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/harbor-checks"
+  at: "2026-11-11T23:02:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because a source it depends on changed (settings.py, tasks.py, hooks.ts, client.ts, the verifier panel, workbench.json, live_changes.py, run files). Searched each note for the gate routes and actions, the fork gate, gate history keys, the draft quality constraint, Harbor checks and the verifier panel's run button; the only hits (run-outcome-classification, skill2env-authoring) describe score display, which this change leaves alone. The notes were not re-read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/harbor-checks"
+  at: "2026-11-11T23:02:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because a source it depends on changed (settings.py, tasks.py, hooks.ts, client.ts, the verifier panel, workbench.json, live_changes.py, run files). Searched each note for the gate routes and actions, the fork gate, gate history keys, the draft quality constraint, Harbor checks and the verifier panel's run button; the only hits (run-outcome-classification, skill2env-authoring) describe score display, which this change leaves alone. The notes were not re-read."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/harbor-checks"
+  at: "2026-11-11T23:02:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because a source it depends on changed (settings.py, tasks.py, hooks.ts, client.ts, the verifier panel, workbench.json, live_changes.py, run files). Searched each note for the gate routes and actions, the fork gate, gate history keys, the draft quality constraint, Harbor checks and the verifier panel's run button; the only hits (run-outcome-classification, skill2env-authoring) describe score display, which this change leaves alone. The notes were not re-read."
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "claude/harbor-checks"
+  at: "2026-11-11T23:02:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because a source it depends on changed (settings.py, tasks.py, hooks.ts, client.ts, the verifier panel, workbench.json, live_changes.py, run files). Searched each note for the gate routes and actions, the fork gate, gate history keys, the draft quality constraint, Harbor checks and the verifier panel's run button; the only hits (run-outcome-classification, skill2env-authoring) describe score display, which this change leaves alone. The notes were not re-read."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/harbor-checks"
+  at: "2026-11-11T23:02:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because a source it depends on changed (settings.py, tasks.py, hooks.ts, client.ts, the verifier panel, workbench.json, live_changes.py, run files). Searched each note for the gate routes and actions, the fork gate, gate history keys, the draft quality constraint, Harbor checks and the verifier panel's run button; the only hits (run-outcome-classification, skill2env-authoring) describe score display, which this change leaves alone. The notes were not re-read."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/harbor-checks"
+  at: "2026-11-11T23:02:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because a source it depends on changed (settings.py, tasks.py, hooks.ts, client.ts, the verifier panel, workbench.json, live_changes.py, run files). Searched each note for the gate routes and actions, the fork gate, gate history keys, the draft quality constraint, Harbor checks and the verifier panel's run button; the only hits (run-outcome-classification, skill2env-authoring) describe score display, which this change leaves alone. The notes were not re-read."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/harbor-checks"
+  at: "2026-11-11T23:02:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because a source it depends on changed (settings.py, tasks.py, hooks.ts, client.ts, the verifier panel, workbench.json, live_changes.py, run files). Searched each note for the gate routes and actions, the fork gate, gate history keys, the draft quality constraint, Harbor checks and the verifier panel's run button; the only hits (run-outcome-classification, skill2env-authoring) describe score display, which this change leaves alone. The notes were not re-read."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/harbor-checks"
+  at: "2026-11-11T23:02:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because a source it depends on changed (settings.py, tasks.py, hooks.ts, client.ts, the verifier panel, workbench.json, live_changes.py, run files). Searched each note for the gate routes and actions, the fork gate, gate history keys, the draft quality constraint, Harbor checks and the verifier panel's run button; the only hits (run-outcome-classification, skill2env-authoring) describe score display, which this change leaves alone. The notes were not re-read."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/harbor-checks"
+  at: "2026-11-11T23:02:44Z"
+  kind: reread
+  status: pass
+  method: "Read only the passages this PR edits against the code: ui-lab-consoles 'Harbor checks' and the footer and Task sections sentences against routers/harbor_checks.py, services/harbor_checks.py, ge_core/harbor_checks.py (line_items), harbor_process.py and components/harbor-checks.tsx; run-submission 'Where run files live' against harbor_process._launch_checks_tail and LocalHarborRunner.job_dir; live-events' kind row against the migration's _SUBJECTS and live_changes.REST_READS; main-vm's 'does not run' against routers/harbor_checks._lane; lane-contract against harbor_process.main and gcp_batch/runner.resolve_job_config. Tests: test_harbor_checks (ge-core), test_harbor_checks_runs (worker), test_harbor_checks_api (API). The rest of each note was not re-read."
+  details: "Harbor checks: one button runs nop, oracle, analyze, check and lint as one gate job; the card's five lines, who reads, presses and pays, the live subject, the report file and the lane choice."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/harbor-checks"
+  at: "2026-11-11T23:02:44Z"
+  kind: reread
+  status: pass
+  method: "Read only the passages this PR edits against the code: ui-lab-consoles 'Harbor checks' and the footer and Task sections sentences against routers/harbor_checks.py, services/harbor_checks.py, ge_core/harbor_checks.py (line_items), harbor_process.py and components/harbor-checks.tsx; run-submission 'Where run files live' against harbor_process._launch_checks_tail and LocalHarborRunner.job_dir; live-events' kind row against the migration's _SUBJECTS and live_changes.REST_READS; main-vm's 'does not run' against routers/harbor_checks._lane; lane-contract against harbor_process.main and gcp_batch/runner.resolve_job_config. Tests: test_harbor_checks (ge-core), test_harbor_checks_runs (worker), test_harbor_checks_api (API). The rest of each note was not re-read."
+  details: "Harbor checks: one button runs nop, oracle, analyze, check and lint as one gate job; the card's five lines, who reads, presses and pays, the live subject, the report file and the lane choice."
+- note: "okf/architectures/live-events.md"
+  by: "claude/harbor-checks"
+  at: "2026-11-11T23:02:44Z"
+  kind: reread
+  status: pass
+  method: "Read only the passages this PR edits against the code: ui-lab-consoles 'Harbor checks' and the footer and Task sections sentences against routers/harbor_checks.py, services/harbor_checks.py, ge_core/harbor_checks.py (line_items), harbor_process.py and components/harbor-checks.tsx; run-submission 'Where run files live' against harbor_process._launch_checks_tail and LocalHarborRunner.job_dir; live-events' kind row against the migration's _SUBJECTS and live_changes.REST_READS; main-vm's 'does not run' against routers/harbor_checks._lane; lane-contract against harbor_process.main and gcp_batch/runner.resolve_job_config. Tests: test_harbor_checks (ge-core), test_harbor_checks_runs (worker), test_harbor_checks_api (API). The rest of each note was not re-read."
+  details: "Harbor checks: one button runs nop, oracle, analyze, check and lint as one gate job; the card's five lines, who reads, presses and pays, the live subject, the report file and the lane choice."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/harbor-checks"
+  at: "2026-11-11T23:02:44Z"
+  kind: reread
+  status: pass
+  method: "Read only the passages this PR edits against the code: ui-lab-consoles 'Harbor checks' and the footer and Task sections sentences against routers/harbor_checks.py, services/harbor_checks.py, ge_core/harbor_checks.py (line_items), harbor_process.py and components/harbor-checks.tsx; run-submission 'Where run files live' against harbor_process._launch_checks_tail and LocalHarborRunner.job_dir; live-events' kind row against the migration's _SUBJECTS and live_changes.REST_READS; main-vm's 'does not run' against routers/harbor_checks._lane; lane-contract against harbor_process.main and gcp_batch/runner.resolve_job_config. Tests: test_harbor_checks (ge-core), test_harbor_checks_runs (worker), test_harbor_checks_api (API). The rest of each note was not re-read."
+  details: "Harbor checks: one button runs nop, oracle, analyze, check and lint as one gate job; the card's five lines, who reads, presses and pays, the live subject, the report file and the lane choice."
+- note: "okf/architectures/lane-contract.md"
+  by: "claude/harbor-checks"
+  at: "2026-11-11T23:02:44Z"
+  kind: reread
+  status: pass
+  method: "Read only the passages this PR edits against the code: ui-lab-consoles 'Harbor checks' and the footer and Task sections sentences against routers/harbor_checks.py, services/harbor_checks.py, ge_core/harbor_checks.py (line_items), harbor_process.py and components/harbor-checks.tsx; run-submission 'Where run files live' against harbor_process._launch_checks_tail and LocalHarborRunner.job_dir; live-events' kind row against the migration's _SUBJECTS and live_changes.REST_READS; main-vm's 'does not run' against routers/harbor_checks._lane; lane-contract against harbor_process.main and gcp_batch/runner.resolve_job_config. Tests: test_harbor_checks (ge-core), test_harbor_checks_runs (worker), test_harbor_checks_api (API). The rest of each note was not re-read."
+  details: "Harbor checks: one button runs nop, oracle, analyze, check and lint as one gate job; the card's five lines, who reads, presses and pays, the live subject, the report file and the lane choice."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/harbor-checks"
+  at: "2026-11-11T23:43:21Z"
+  kind: reread
+  status: pass
+  method: "Read only the passages this commit edits: harbor-fork-chain.md's new '2026-11-11 pin move for Harbor checks' against harbor-patches#90 (commit 64be98147: checker.py passes str(PurePosixPath(workdir) / RESULT_FILENAME); check-task-template/task.toml workdir /app and artifact /app/check-result.json) and the run 3 trajectory; harbor-harness-matrix.md's 'Harbor 0.25 pin' first paragraph against packages/ge-core/pyproject.toml and uv.lock (64be9814). The rest of each note was not re-read."
+  details: "Pin moved 526f8804 -> 64be9814 for harbor-patches#90, check's absolute result path."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/harbor-checks"
+  at: "2026-11-11T23:43:21Z"
+  kind: reread
+  status: pass
+  method: "Read only the passages this commit edits: harbor-fork-chain.md's new '2026-11-11 pin move for Harbor checks' against harbor-patches#90 (commit 64be98147: checker.py passes str(PurePosixPath(workdir) / RESULT_FILENAME); check-task-template/task.toml workdir /app and artifact /app/check-result.json) and the run 3 trajectory; harbor-harness-matrix.md's 'Harbor 0.25 pin' first paragraph against packages/ge-core/pyproject.toml and uv.lock (64be9814). The rest of each note was not re-read."
+  details: "Pin moved 526f8804 -> 64be9814 for harbor-patches#90, check's absolute result path."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/harbor-checks"
+  at: "2026-11-12T00:04:00Z"
+  kind: reread
+  status: pass
+  method: "Re-read only the passages this commit edits, against the code: ui-lab-consoles.md 'Harbor checks (2026-11-11)' bullet on the check row (services/api/src/ge_api/services/gate.py record_gate_result clears quality_check_passed for a Harbor-checks run; harbor_checks.py record_harbor_checks writes no projection when cancelled; enqueue_harbor_checks no longer clears it); lane-contract.md Harbor checks paragraph (packages/ge-core/src/ge_core/harbor_process.py main catches OSError from _launch_checks_tail and still writes the exit code). The rest of each note was not re-read."
+  details: "Review fixes: check verdict cleared at record time, tail start failure leaves the exit code."
+- note: "okf/architectures/lane-contract.md"
+  by: "claude/harbor-checks"
+  at: "2026-11-12T00:04:00Z"
+  kind: reread
+  status: pass
+  method: "Re-read only the passages this commit edits, against the code: ui-lab-consoles.md 'Harbor checks (2026-11-11)' bullet on the check row (services/api/src/ge_api/services/gate.py record_gate_result clears quality_check_passed for a Harbor-checks run; harbor_checks.py record_harbor_checks writes no projection when cancelled; enqueue_harbor_checks no longer clears it); lane-contract.md Harbor checks paragraph (packages/ge-core/src/ge_core/harbor_process.py main catches OSError from _launch_checks_tail and still writes the exit code). The rest of each note was not re-read."
+  details: "Review fixes: check verdict cleared at record time, tail start failure leaves the exit code."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/harbor-checks"
+  at: "2026-11-12T01:54:07Z"
+  kind: reread
+  status: pass
+  method: "Read the new section and the matrix pin paragraph against the merged fork commits e9ee17f30 and 27daba738 (harbor/lint/task.py EXTENSION_TABLES and the invalid-task-config branch), packages/ge-core/pyproject.toml, packages/ge-criteria/pyproject.toml and uv.lock at 27daba73; harbor:pin reported upstream unmoved (fdba28fc411e). Linting GE's scaffold with the new pin returned no unknown-config-field. The rest of both notes was not re-read."
+  details: "Pin 64be9814 -> 27daba73 (harbor-patches#92, patch lint-ge-table): lint knows the [ge] table; a misspelt one stays unknown-config-field, a non-table ge is invalid-task-config."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/harbor-checks"
+  at: "2026-11-12T01:54:07Z"
+  kind: reread
+  status: pass
+  method: "Read the new section and the matrix pin paragraph against the merged fork commits e9ee17f30 and 27daba738 (harbor/lint/task.py EXTENSION_TABLES and the invalid-task-config branch), packages/ge-core/pyproject.toml, packages/ge-criteria/pyproject.toml and uv.lock at 27daba73; harbor:pin reported upstream unmoved (fdba28fc411e). Linting GE's scaffold with the new pin returned no unknown-config-field. The rest of both notes was not re-read."
+  details: "Pin 64be9814 -> 27daba73 (harbor-patches#92, patch lint-ge-table): lint knows the [ge] table; a misspelt one stays unknown-config-field, a non-table ge is invalid-task-config."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/harbor-checks"
+  at: "2026-11-12T01:54:08Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentences against the restored web files (tasks/[id]/workbench.tsx GatePanel and task.runGate, verifier-panel manifest writes task.runGate, fork-comparison manifest writes draft.runGate, compare/surface.tsx with HarborChecks beside ModuleHost) and routers/harbor_checks.py _lane. The rest of both notes was not re-read."
+  details: "Harbor checks is an addition: the gate strip, the verifier panel's Run gate, the fork comparison's gate run and the CLI sweeps still start the nop -> oracle ladder; the gate routes' 409 sentence says Harbor checks, beside them, picks an allowed lane."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/harbor-checks"
+  at: "2026-11-12T01:54:08Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentences against the restored web files (tasks/[id]/workbench.tsx GatePanel and task.runGate, verifier-panel manifest writes task.runGate, fork-comparison manifest writes draft.runGate, compare/surface.tsx with HarborChecks beside ModuleHost) and routers/harbor_checks.py _lane. The rest of both notes was not re-read."
+  details: "Harbor checks is an addition: the gate strip, the verifier panel's Run gate, the fork comparison's gate run and the CLI sweeps still start the nop -> oracle ladder; the gate routes' 409 sentence says Harbor checks, beside them, picks an allowed lane."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/harbor-checks"
+  at: "2026-11-12T02:00:50Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentences against gate_read.read_task_validity_gate and _harbor_checks_rungs, authoring-client.ts recordedRungCheck and checkRung (rungs first, projection fallback) and DraftValidityGateRead (no rungs field); test_the_task_reads_gate_rungs_name_the_run_while_queued_and_once_recorded failed before and passes after; on the worktree page the strip read nop/oracle/check pass after the API restart. The rest of the note was not re-read."
+  details: "The task strip's rungs come from the newer of the latest ladder run and the latest Harbor checks run; a draft's gate has no rungs and reads the projection."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/harbor-checks"
+  at: "2026-11-12T03:11:16Z"
+  kind: reread
+  status: pass
+  method: "Read the Harbor checks submission sentence against services/review.py (_draft_check_proven, called by _open_draft_submission and _seal_draft_submission) and harbor_checks.record_harbor_checks; test_a_listed_tasks_draft_passed_by_harbor_checks_is_submitted_and_approved covers it. The rest of the note was not re-read."
+  details: "Draft review takes the Harbor-checks job as check evidence"
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/harbor-checks"
+  at: "2026-11-12T03:28:44Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentences against harbor_checks.py (_ladder_active, record_harbor_checks scrub), gate_read._harbor_checks_rungs, harbor_process._launch_checks_tail and web components/harbor-checks.tsx; each has a red-then-green test in test_harbor_checks_runs.py, test_harbor_checks.py or harbor-checks.test.tsx. The rest of each note was not re-read."
+  details: "Review round 2: ladder overlap refusal, void check on cancel, job scrubber on the report, tail under the runtime record, can_run alone"
+- note: "okf/architectures/lane-contract.md"
+  by: "claude/harbor-checks"
+  at: "2026-11-12T03:28:44Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentences against harbor_checks.py (_ladder_active, record_harbor_checks scrub), gate_read._harbor_checks_rungs, harbor_process._launch_checks_tail and web components/harbor-checks.tsx; each has a red-then-green test in test_harbor_checks_runs.py, test_harbor_checks.py or harbor-checks.test.tsx. The rest of each note was not re-read."
+  details: "Review round 2: ladder overlap refusal, void check on cancel, job scrubber on the report, tail under the runtime record, can_run alone"
+- note: "okf/architectures/run-submission.md"
+  by: "claude/harbor-checks"
+  at: "2026-11-12T03:28:44Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentences against harbor_checks.py (_ladder_active, record_harbor_checks scrub), gate_read._harbor_checks_rungs, harbor_process._launch_checks_tail and web components/harbor-checks.tsx; each has a red-then-green test in test_harbor_checks_runs.py, test_harbor_checks.py or harbor-checks.test.tsx. The rest of each note was not re-read."
+  details: "Review round 2: ladder overlap refusal, void check on cancel, job scrubber on the report, tail under the runtime record, can_run alone"
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/harbor-checks"
+  at: "2026-11-12T05:38:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because task_access.py gained may_run_task (author, admin or benchmark reference may spend on a gate or Harbor checks run). Searched the note for task_access, runnable_to, may run, Run gate and benchmark reference; it describes read and run grants (visible_to, runnable_to, public_member, returned_fork), none of which changed. The rest of the note was not re-read."

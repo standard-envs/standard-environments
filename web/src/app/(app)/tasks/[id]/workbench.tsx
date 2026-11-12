@@ -42,6 +42,7 @@ import {
 } from "@/data/authoring-client";
 import { laneLabel, useExecutionLanes } from "@/data/run-groups-hooks";
 import { Button } from "@/components/ui/button";
+import { HarborChecks } from "@/components/harbor-checks";
 import { Chip } from "@/components/ui/chip";
 import { EntityChip } from "@/components/ui/entity-chip";
 import type { AuthorRunStatus, GateCheck } from "@/contracts";
@@ -357,6 +358,10 @@ export function Workbench({
         {showAuthorRunStatus(task.authorRunStatus) ? (
           <Chip>authored run: {task.authorRunStatus.replaceAll("_", " ")}</Chip>
         ) : null}
+        <HarborChecks
+          devUserId={identity.userId}
+          subject={{ kind: "task", id: task.id }}
+        />
         <div className="flex-1" />
         {/* Run configuration lives in the Set-up-a-run panel (principal,
             2026-08-26) -- the header shows a compact summary of the picks. */}

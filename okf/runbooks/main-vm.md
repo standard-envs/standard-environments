@@ -889,9 +889,11 @@ the signer to disable them. VM trust installation sets no daily build ceiling.
 
 ## What the main VM does not run
 
-The VM has no docker worker, so task and draft gates and draft image builds answer 409
-there; run them on a local stack. Dataset pipelines and image builds run on beast's
-orchestrator.
+The VM has no docker worker, so the `POST .../gate` routes and draft image builds answer
+409 there; run them on a local stack. Harbor checks (2026-11-11) does run on the VM's deployment:
+it picks an allowed lane, gcpbatch, and runs nop, oracle and its analyze, check and lint steps on
+the Batch machine (`ui-lab-consoles.md`, "Harbor checks"). Dataset pipelines and image builds run
+on beast's orchestrator.
 
 ## Runner preparation (2026-10-01)
 

@@ -37,8 +37,10 @@ from ge_core.models.credential import (
 )
 from ge_core.models.job_env import (
     JOB_ENV_SELECTOR_NAMES,
+    effort_selector,
     judge_provider_for_selector,
     safe_job_env_selectors,
+    with_default_judge_effort,
 )
 from ge_core.models.load_settings import LOAD_SETTINGS
 from ge_core.models.market import CredentialSource
@@ -251,6 +253,56 @@ def judge_model_unnamed(env: Mapping[str, str]) -> bool:
         provider is not None
         and provider.judge_selector is JudgeSelector.CLI_NAME
         and env.get("REWARDKIT_MODEL", TASK_DEFAULT) == TASK_DEFAULT
+    )
+
+
+def judge_identity(env: Mapping[str, str]) -> dict[str, str]:
+    """The judge these selectors name, as a trial records it: backend, model and
+    reasoning level, each at its default when no selector sets it."""
+    backend = env.get("REWARDKIT_JUDGE", TASK_DEFAULT)
+    provider = judge_provider_for_selector(backend)
+    effort_env = provider.judge_effort_env if provider is not None else None
+    return {
+        "backend": backend,
+        "model": env.get("REWARDKIT_MODEL", TASK_DEFAULT),
+        "effort": env.get(effort_env, PROVIDER_DEFAULT)
+        if effort_env is not None
+        else PROVIDER_DEFAULT,
+    }
+
+
+def _judge_key(judge: Mapping[str, object]) -> tuple[object, object, object]:
+    """A recorded judge as campaigns compare it: backend, model and level, where a
+    record with no level reads as the level a judge naming none runs at now."""
+    backend, model, effort = (
+        judge.get(name) for name in ("backend", "model", "effort")
+    )
+    selector = effort_selector(backend) if isinstance(backend, str) else None
+    # Review finding shown invalid: no judge record lacks `effort`; all 9,029 trials
+    # on production with a judge record carry a string there (read 2026-11-12).
+    if effort == PROVIDER_DEFAULT and selector is not None and isinstance(model, str):
+        # Runs before 2026-11-10 named no judge level; every launch since fills one.
+        named = {"REWARDKIT_JUDGE": str(backend), "REWARDKIT_MODEL": model}
+        effort = (with_default_judge_effort(named) or {}).get(selector, effort)
+    return backend, model, effort
+
+
+def same_judge(env: Mapping[str, str], recorded: object) -> bool:
+    """Whether a trial's `recorded` judge is the one `env` selects, level included."""
+    return isinstance(recorded, Mapping) and _judge_key(recorded) == _judge_key(
+        judge_identity(env)
+    )
+
+
+def same_judge_selectors(left: Mapping[str, str], right: Mapping[str, str]) -> bool:
+    """Whether two sets of selectors name one judge at one reasoning level."""
+    return _judge_key(judge_identity(left)) == _judge_key(judge_identity(right))
+
+
+def is_round_model(model: str | None, model_name: str) -> bool:
+    """Whether a launch model id such as `openai/gpt-6.1-sol` names the round's."""
+    return model is not None and (
+        model == model_name or model.endswith(f"/{model_name}")
     )
 
 
@@ -1253,18 +1305,9 @@ def evaluation_config(
         CredentialSource.UNKNOWN,
     ):
         return None
-    judge_effort = (
-        env.get(judge_provider.judge_effort_env, PROVIDER_DEFAULT)
-        if judge_provider is not None and judge_provider.judge_effort_env is not None
-        else PROVIDER_DEFAULT
-    )
     model_quantization = _text(model_quantization)
     judge_model_quantization = _text(judge_model_quantization)
-    judge: dict[str, object] = {
-        "backend": judge_backend,
-        "model": judge_model,
-        "effort": judge_effort,
-    }
+    judge: dict[str, object] = {**judge_identity(env)}
     if (
         judge_credential_source is not None
         and judge_credential_source is not CredentialSource.UNKNOWN
