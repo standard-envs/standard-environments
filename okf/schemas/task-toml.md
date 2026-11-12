@@ -87,7 +87,7 @@ review_state = "draft"
 ## Field Notes
 
 - `[task].name` is `org/name`, letters, digits, hyphens, underscores and dots, with no `..`.
-- `artifacts` is a top-level key and comes before the first table header; written after one, it belongs to that table and is not the task's artifact list. The scaffold writes each entry as `{ source = "/path" }`; Harbor also accepts a plain path string and the optional `destination`, `exclude` and `service` keys (`ArtifactConfig`). A separate verifier grades only these copied files.
+- `artifacts` is a top-level key and comes before the first table header; written after one, it belongs to that table and is not the task's artifact list. The scaffold writes each entry as `{ source = "/path" }`; Harbor also accepts a plain path string and the optional `destination`, `exclude` and `service` keys (`ArtifactConfig`). A separate verifier grades only these copied files. On every Docker run GE's local runner launches (it sets `auto_mounting`), the agent's `/logs/artifacts` is a host bind mount, so since the 2026-11-12 pin an entry whose copy would be written inside it, a `destination` under `logs/artifacts` or a `service` entry whose `source` is under `/logs/artifacts`, is recorded `failed` in the collection manifest and a separate verifier is not sent it ([harbor-fork-chain.md](../architectures/harbor-fork-chain.md)).
 - Timeouts are `[agent].timeout_sec`, `[verifier].timeout_sec` and `[environment].build_timeout_sec`, all in seconds.
 - Resources are `[environment].cpus`, `memory_mb` and `storage_mb`, set only when needed.
 - `[[environment.mcp_servers]]` entries carry `name`, `transport`, `command` and `args` (see `cli/example/demo-mcp/task.toml`).

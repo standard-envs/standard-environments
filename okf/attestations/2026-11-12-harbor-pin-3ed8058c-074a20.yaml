@@ -54,3 +54,24 @@
   status: unknown
   method: "Dependency-only: Named because uv.lock changed. Read the lock diff against origin/main: ten lines, all the rev of harbor and harbor-rewardkit moving from fork commit 6eec8148 to 3ed8058c; no third-party package changed version. The notes were not re-read."
   details: "Harbor fork pin move (2026-11-12) for the mounted-read race and the verifier hand-back: the lock moves the two fork packages only."
+- note: "okf/schemas/task-toml.md"
+  by: "claude/harbor-pin-3ed8058c"
+  at: "2026-11-12T18:48:13Z"
+  kind: reread
+  status: pass
+  method: "Re-read the artifacts bullet in the field notes against harbor-patches 3ed8058c: mount_placement and touches_sandbox_mount in artifact_handler.py (a destination under logs/artifacts and a sidecar source under /logs/artifacts are recorded failed and skipped at the upload), the two matching tests in tests/unit/test_artifact_mount_race.py, and local_runner.py:756 (auto_mounting set on every Docker environment the runner names). Checked that the relative link to harbor-fork-chain.md resolves with ge-okf validate (no new finding; the 43 errors are the existing dangling .notes links). The rest of the note was not re-read."
+  details: "The artifacts bullet states the 2026-11-12 refusal: an entry whose copy would land inside the agent's mounted /logs/artifacts ends failed in the manifest and a separate verifier is not sent it, on Docker runs the local runner launches."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/harbor-pin-3ed8058c"
+  at: "2026-11-12T18:48:14Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 2026-11-12 pin-move section again after the review round: the tests bullet now names only the 6eec8148 failure (the claim about 26687e56 is gone), the lane sentence says auto_mounting is set on every Docker environment the local runner names (local_runner.py:756, worker-loop.md), and the two inheritance sentences match the new test test_the_pin_hooks_are_inherited_by_every_ge_docker_environment. Ran test_harbor_pin_artifacts.py on 3ed8058c (15 passed) and on 6eec8148 (the swap, host-fault and hand-back cases fail). The rest of the note was not re-read."
+  details: "Tests bullet narrowed to what the file shows; lane wording matches the code."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/harbor-pin-3ed8058c"
+  at: "2026-11-12T18:48:48Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because services/api/src/ge_api/docs_seed/task-format.json changed. The diff is one sentence appended to the artifacts row of the guide's key table: no slug, parent, target key, source_refs entry, media or block id moved. Searched the note for task-format and artifacts (no hit) and read its Initial guides section, which describes the manifest, import and update paths and none of a guide's text. The rest of the note was not read."
+  details: "Task-format guide's artifacts row states the 2026-11-12 refusal of entries written inside the agent's mounted /logs/artifacts."

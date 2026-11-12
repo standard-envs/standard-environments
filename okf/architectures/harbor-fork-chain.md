@@ -245,8 +245,7 @@ harbor-patches#95 and harbor-patches#96. Upstream's base did not move, and
 - `test_the_pin_skips_a_swapped_mounted_entry_and_fails_on_a_host_fault` and
   `test_the_pin_hands_a_mounted_verifier_dir_back_before_the_reward_is_read` in
   `packages/ge-core/tests/test_harbor_pin_artifacts.py` run the installed upload and verifier, so a
-  later replay that loses #96 or #95 fails at the pin move. Both fail on `6eec8148`; the first
-  also fails on `26687e56`, the head after #95.
+  later replay that loses #96 or #95 fails at the pin move. Both fail on `6eec8148`.
 
 What changes for GE:
 

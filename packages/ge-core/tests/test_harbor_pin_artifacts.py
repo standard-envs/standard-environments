@@ -212,17 +212,20 @@ def _mounted_environment(mount: Path) -> AsyncMock:
 
 @pytest.mark.parametrize("fault", [False, True], ids=["swap", "host-fault"])
 async def test_the_pin_skips_a_swapped_mounted_entry_and_fails_on_a_host_fault(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fault: bool
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    fault: bool,
 ) -> None:
-    """A link swapped in for a mounted entry after its check made the upload read
-    outside the trial, and a full disk was skipped as if it were a swap, so the
-    verifier graded without its input; fail on the pin move instead."""
+    """A swapped link skips a mounted entry and a full disk fails the upload, and the
+    walk must have opened the entry, so an unrelated skip cannot pass; else fail."""
     from harbor.environments import tar_transfer
     from harbor.models.trial.paths import EnvironmentPaths
     from harbor.trial.artifact_handler import ArtifactHandler
 
-    if not tar_transfer.SUPPORTS_NOFOLLOW_WALK:
-        pytest.skip("the host cannot read a path without following links")
+    if os.name == "nt":
+        pytest.skip("Windows cannot read a path without following links")
+    assert tar_transfer.SUPPORTS_NOFOLLOW_WALK
     artifacts_dir = tmp_path / "artifacts"
     mount = artifacts_dir / "logs" / "artifacts"
     mount.mkdir(parents=True)
@@ -230,8 +233,11 @@ async def test_the_pin_skips_a_swapped_mounted_entry_and_fails_on_a_host_fault(
     secret = tmp_path / "secret.json"
     secret.write_text("host secret")
     real_open = tar_transfer._open_at
+    opened: list[str] = []
 
     def open_at(dir_fd: int, name: str, flags: int) -> int:
+        """Record each open, then swap the entry for a link or fail it with ENOSPC."""
+        opened.append(name)
         if name == "report.json" and fault:
             raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
         if name == "report.json" and not (mount / name).is_symlink():
@@ -243,9 +249,11 @@ async def test_the_pin_skips_a_swapped_mounted_entry_and_fails_on_a_host_fault(
     uploaded: list[str] = []
 
     async def upload_file(*, source_path: Path, target_path: str) -> None:
+        """Record the text of an uploaded file."""
         uploaded.append(Path(source_path).read_text())
 
     async def upload_dir(*, source_dir: Path, target_dir: str) -> None:
+        """Record the text of every file in an uploaded directory."""
         files = (p for p in Path(source_dir).rglob("*") if p.is_file())
         uploaded.extend(path.read_text() for path in files)
 
@@ -263,12 +271,15 @@ async def test_the_pin_skips_a_swapped_mounted_entry_and_fails_on_a_host_fault(
         source_env=_mounted_environment(mount),
     )
 
-    if fault:
-        with pytest.raises(OSError) as raised:
+    with caplog.at_level(logging.WARNING):
+        if fault:
+            with pytest.raises(OSError) as raised:
+                await upload
+            assert raised.value.errno == errno.ENOSPC
+        else:
             await upload
-        assert raised.value.errno == errno.ENOSPC
-    else:
-        await upload
+            assert "changed while it was being read" in caplog.text
+    assert "report.json" in opened
     assert "host secret" not in uploaded
 
 
@@ -276,7 +287,7 @@ async def test_the_pin_hands_a_mounted_verifier_dir_back_before_the_reward_is_re
     tmp_path: Path,
 ) -> None:
     """A test script can leave `/logs/verifier` root-owned and mode 700 (Terminal-Bench
-    4.1), so a non-root host could not read the reward; fail on the pin move instead."""
+    4.1), so the hand-back must follow the script and precede the reward read."""
     from harbor.environments.base import ExecResult
     from harbor.models.task.config import TaskOS
     from harbor.models.task.task import Task
@@ -285,16 +296,25 @@ async def test_the_pin_hands_a_mounted_verifier_dir_back_before_the_reward_is_re
 
     paths = TrialPaths(trial_dir=tmp_path / "trial")
     paths.mkdir()
+    order: list[str] = []
+
+    async def run(*args: str, **kwargs: str) -> ExecResult:
+        """Record the run of the test script."""
+        command = kwargs["command"] if "command" in kwargs else args[0]
+        if "chmod" not in command and "/tests/test.sh" in command:
+            order.append("script")
+        return ExecResult(return_code=0)
 
     async def hand_back(path: str) -> None:
-        # Only after the hand-back can the host read what the script wrote.
+        """Record the hand-back; only then can the host read what the script wrote."""
+        order.append(f"hand-back:{path}")
         paths.reward_text_path.write_text("1.0")
 
     environment = MagicMock()
     environment.os = TaskOS.LINUX
     environment.auto_mounting = True
     environment.is_path_mounted = MagicMock(return_value=True)
-    environment.exec = AsyncMock(return_value=ExecResult(return_code=0))
+    environment.exec = AsyncMock(side_effect=run)
     environment.upload_dir = AsyncMock()
     environment.prepare_path_for_host = AsyncMock(side_effect=hand_back)
 
@@ -303,4 +323,24 @@ async def test_the_pin_hands_a_mounted_verifier_dir_back_before_the_reward_is_re
     ).verify()
 
     assert result.rewards == {"reward": 1.0}
-    environment.prepare_path_for_host.assert_awaited_once_with("/logs/verifier")
+    assert order == ["script", "hand-back:/logs/verifier"]
+
+
+def test_the_pin_hooks_are_inherited_by_every_ge_docker_environment() -> None:
+    """A GE Docker environment that overrides a hook #95 or #96 rely on bypasses it."""
+    from ge_core.harbor.guarded_environment import GuardedDockerEnvironment
+    from ge_core.harbor.pinned_environment import PinnedDockerEnvironment
+    from ge_core.harbor.source_environment import SourceDockerEnvironment
+
+    hooks = {
+        "is_path_mounted",
+        "prepare_logs_for_host",
+        "prepare_path_for_host",
+        "writable_host_mount_paths",
+    }
+    for environment in (
+        GuardedDockerEnvironment,
+        PinnedDockerEnvironment,
+        SourceDockerEnvironment,
+    ):
+        assert not hooks & set(vars(environment)), environment.__name__
