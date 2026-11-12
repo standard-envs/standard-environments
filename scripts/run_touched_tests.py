@@ -1124,9 +1124,15 @@ NODE_PACKAGES: dict[str, tuple[tuple[str, ...], ...]] = {
 
 
 # Files outside a package's prefix that its checks read: the landing favicon is
-# generated from the app's brand mark.
+# generated from the app's brand mark, and Motion type-checks the web files it imports.
 NODE_PACKAGE_INPUTS: dict[str, tuple[str, ...]] = {
     "landing/": ("web/src/components/brand-mark.tsx",),
+    "motion/": (
+        "web/src/components/campaign-board/campaign-setup.tsx",
+        "web/src/components/campaign-board/scoreboard.tsx",
+        "web/src/components/campaign-board/task-grid.tsx",
+        "web/src/data/campaigns-client.ts",
+    ),
 }
 
 
