@@ -403,9 +403,16 @@ LONG_HORIZON = (
 async def _long_horizon(session, bundle_storage, tmp_path, task_id: UUID) -> None:
     """Give the task a stored bundle whose task.toml allows its agent 20 hours, so
     codex continues on it by the task's own default."""
-    bundle = write_bundle(tmp_path / "long")
+    await _declares(session, bundle_storage, tmp_path, task_id, LONG_HORIZON)
+
+
+async def _declares(
+    session, bundle_storage, tmp_path, task_id: UUID, declared: str
+) -> None:
+    """Give the task a stored bundle whose task.toml ends with `declared`."""
+    bundle = write_bundle(tmp_path / "declared")
     toml = bundle / "task.toml"
-    toml.write_text(toml.read_text() + LONG_HORIZON)
+    toml.write_text(toml.read_text() + declared)
     contributor = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
     stored = (await ingest_bundle(session, bundle_storage, contributor, bundle)).task
     task = await session.get(Task, task_id)
@@ -468,6 +475,24 @@ async def test_an_exact_rounds_plan_offers_only_tasks_whose_own_setting_lands_in
         assert preview.status_code == 409, preview.text
         holds = "do" if row_continued else "do not"
         assert f"this row holds the tasks that {holds}" in preview.json()["detail"]
+
+
+async def test_an_exact_rounds_plan_refuses_a_task_setting_that_is_not_true_or_false(
+    client, session, users, fake_catalogs, bundle_storage, tmp_path
+) -> None:
+    """A missing task whose `[metadata.ge] continue_until_budget` is no boolean refuses
+    the plan with that reason, as it refuses a launch."""
+    dataset_id, children, _ = await _round_source(client, session, fake_catalogs)
+    await _own_api_key(client, session, OTHER)
+    declared = '\n[metadata.ge]\ncontinue_until_budget = "yes"\n'
+    missing = children[1].task_id
+    await _declares(session, bundle_storage, tmp_path, missing, declared)
+    await session.commit()
+
+    preview = await client.get(_completion_url(dataset_id), headers=as_user(OTHER))
+
+    assert preview.status_code == 409, preview.text
+    assert "continue_until_budget must be true or false" in preview.json()["detail"]
 
 
 async def _own_sign_in(session, user: str, *, label: str) -> str:
