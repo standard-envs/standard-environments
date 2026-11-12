@@ -87,6 +87,10 @@ async def read_campaign_comparison(
         # A slot holds the task version its group ran, counted on a tile at that version
         # or newer; a regrade's score is of the version it graded, one row per version.
         slot, tile = aliased(Task, name="slot_task"), aliased(Task, name="tile_task")
+        # Review finding shown invalid: a regrade on a version newer than the tile's
+        # stays in, as it did when the slot is the tile's version: it is that group's
+        # counted score for the task, and dropping it unranks the group. A filter on
+        # it changes no mean on production's 9 Community campaigns (2026-11-12).
         graded = TrialOutcome.task_version
         means = (
             means.add_columns(graded.label("graded"))
