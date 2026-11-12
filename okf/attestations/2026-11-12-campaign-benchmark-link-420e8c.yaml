@@ -1,0 +1,6 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/campaign-benchmark-link"
+  at: "2026-11-12T16:45:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/docs_seed/campaigns.json gained one paragraph block (campaigns-reading-the-board-p-3) saying the Benchmark button on a campaign page opens the benchmark. Searched the note for campaign, Reading the board and per-guide block lists: it names the campaigns slug only in the split-target retirement list and the Benchmarks guide's Start a campaign media, and describes seed mechanics, not this guide's prose; no target, slug or media changed. Not re-read otherwise."

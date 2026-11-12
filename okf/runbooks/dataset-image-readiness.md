@@ -382,7 +382,8 @@ or its Compose `build.args` set `JAVA_TOOL_OPTIONS`, `NODE_USE_ENV_PROXY` or `YA
 those wins over the default `TaskImageBuilder.tool_proxied` gives each stage.
 A verifier whose recipes rebuild the task's environment (a `tests/Dockerfile` built `FROM` the
 task image) repeats that build first, so its clock is its own `build_timeout_sec` plus the task
-environment's (`source_environment.source_build_clock`); the Batch grader budget counts the same sum.
+environment's (`source_environment.source_build_clock`). The Batch budget reserves that sum for every
+separate verify pass of an on-demand task, since task.toml cannot show which recipes build `FROM` it.
 
 Principal decision (2026-10-14): configured Docker and GCP Batch submissions freeze
 approved task dependencies under `GE_RUNNER__SOURCE_IMAGE_MIRRORS`, retaining the

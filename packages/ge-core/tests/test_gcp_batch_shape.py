@@ -408,6 +408,8 @@ async def test_a_regrade_only_submit_sizes_its_grader_like_a_fresh_run(
 
 #: ra-be80aadf (run-analysis evals): three helper steps and a master, each 6 h.
 RUN_ANALYSIS = b"""
+[metadata.ge]
+image_policy = "on_demand"
 [agent]
 timeout_sec = 21600.0
 [verifier]
@@ -450,7 +452,7 @@ def test_a_multi_step_task_counts_every_step_in_turn():
     assert task.verifier_sec == 3 * 600 + 3600
     assert run_seconds("agent", task, floor=FOUR_HOURS) > 4 * 21600
     assert (task.cpus, task.memory_mib, task.build_sec) == (4, 8192, 1200)
-    # the step verifier's 1,200 s, plus the task image it may rebuild first
+    # on demand (as the eval task is): the step verifier's 1,200 s plus the task image
     assert task.verifier_build_sec == 1200 + 1200
 
 
@@ -1245,13 +1247,16 @@ async def test_a_peak_at_or_above_the_declaration_keeps_it(tmp_path, monkeypatch
     assert _limit_env(h.batch.requests[1]) == {}
 
 
+ON_DEMAND = b'[metadata.ge]\nimage_policy = "on_demand"\n'
+
+
 def test_a_verifier_built_from_the_task_image_counts_the_task_build_clock():
     """A verifier rebuilding a 3,600 s task image adds that clock to its own 900 s
     (`source_build_clock`), in place and in its own phase."""
     from ge_core.gcp_batch.shape import PHASE_OVERHEAD_SECONDS, phase_seconds
 
     task = declared_task(
-        b"[environment]\nbuild_timeout_sec = 3600.0\n"
+        ON_DEMAND + b"[environment]\nbuild_timeout_sec = 3600.0\n"
         b'[verifier]\nenvironment_mode = "separate"\ntimeout_sec = 600.0\n'
         b"[verifier.environment]\nbuild_timeout_sec = 900.0\n"
         b"[agent]\ntimeout_sec = 1800.0\n"
@@ -1266,10 +1271,71 @@ def test_a_verifier_built_from_the_task_image_counts_the_task_build_clock():
 def test_each_step_verifier_counts_its_own_task_image_rebuild():
     """Two step verifiers built in turn each rebuild the 3,600 s task image."""
     task = declared_task(
-        b"[environment]\nbuild_timeout_sec = 3600.0\n"
+        ON_DEMAND + b"[environment]\nbuild_timeout_sec = 3600.0\n"
         b'[[steps]]\nname = "one"\n'
         b"[steps.verifier.environment]\nbuild_timeout_sec = 600.0\n"
         b'[[steps]]\nname = "two"\n'
         b"[steps.verifier.environment]\nbuild_timeout_sec = 600.0\n"
     )
     assert task.builds_verifier and task.verifier_build_sec == 600 + 600 + 2 * 3600
+
+
+def test_an_inherited_verifier_clock_counts_beside_the_rebuild():
+    """No [verifier.environment]: the pass builds under the task's 3,600 s, after
+    rebuilding the task image, even when the task keeps a docker_image alias."""
+    for alias in (b"", b'docker_image = "task-main:0.1.0"\n'):
+        task = declared_task(
+            ON_DEMAND
+            + b"[environment]\nbuild_timeout_sec = 3600.0\n"
+            + alias
+            + b'[verifier]\nenvironment_mode = "separate"\n'
+        )
+        assert task.verifier_build_sec == 3600 + 3600
+
+
+def test_a_prebuilt_task_image_adds_no_rebuild_to_the_verifier():
+    """Without on-demand builds the verifier pulls the task image, never rebuilds it."""
+    task = declared_task(
+        b"[environment]\nbuild_timeout_sec = 3600.0\n"
+        b'[verifier]\nenvironment_mode = "separate"\n'
+        b"[verifier.environment]\nbuild_timeout_sec = 600.0\n"
+    )
+    assert task.verifier_build_sec == 600
+
+
+def test_on_demand_an_aliased_verifier_builds_and_shared_passes_never_do():
+    """On demand a verifier docker_image is its tests/Dockerfile build's alias, so its
+    clock counts; a prebuilt one is pulled, and shared passes never build."""
+    verifier = (
+        b'[verifier]\nenvironment_mode = "separate"\n'
+        b'[verifier.environment]\ndocker_image = "grader:1"\n'
+        b"build_timeout_sec = 21600.0\n"
+    )
+    task_env = b"[environment]\nbuild_timeout_sec = 600.0\n"
+    aliased = declared_task(ON_DEMAND + task_env + verifier)
+    pulled = declared_task(task_env + verifier)
+    shared = declared_task(
+        ON_DEMAND + b"[environment]\nbuild_timeout_sec = 3600.0\n"
+        b'[verifier]\nenvironment_mode = "shared"\n'
+        b'[[steps]]\nname = "one"\n[steps.verifier]\nenvironment_mode = "shared"\n'
+        b"[steps.verifier.environment]\nbuild_timeout_sec = 600.0\n"
+    )
+    assert aliased.verifier_build_sec == 21600 + 600
+    assert pulled.verifier_build_sec == 0 and shared.verifier_build_sec == 0
+    # the built alias's grader disk takes the built-verifier factor, the pulled one not
+    assert aliased.builds_verifier and not pulled.builds_verifier
+    assert boot_disk_gb(aliased, 20 * GIB, default=50, cap=500) > boot_disk_gb(
+        pulled, 20 * GIB, default=50, cap=500
+    )
+
+
+def test_steps_inheriting_the_root_verifier_each_count_its_build():
+    """Steps without verifier tables each run the root separate verifier, building
+    its 900 s recipe after the 3,600 s task image."""
+    task = declared_task(
+        ON_DEMAND + b"[environment]\nbuild_timeout_sec = 3600.0\n"
+        b'[verifier]\nenvironment_mode = "separate"\n'
+        b"[verifier.environment]\nbuild_timeout_sec = 900.0\n"
+        b'[[steps]]\nname = "one"\n[[steps]]\nname = "two"\n'
+    )
+    assert task.builds_verifier and task.verifier_build_sec == 2 * (900 + 3600)
