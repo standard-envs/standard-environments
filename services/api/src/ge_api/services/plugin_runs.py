@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
@@ -228,6 +228,19 @@ def launch_refusal(
     words every plugin uses; None when they may."""
     code = _refusal(launch, picks, principal)
     return _REFUSALS[code] if code is not None else None
+
+
+#: A person's own pick names a CLI but no credential: the platform key's route, which
+#: runs no plugin (`_refusal` wants a credential), so it is refused at the save.
+NO_OWN_CREDENTIAL = (
+    "choose a sign-in or API key of your own; plugins never run on the platform key"
+)
+
+
+def refuse_keyless_own_picks(picks: Iterable[PluginPick]) -> None:
+    """Refuse saving an own pick that names a CLI with no credential of its own."""
+    if any(pick.agent is not None and pick.credential_id is None for pick in picks):
+        raise PluginRunRefused(NO_OWN_CREDENTIAL, code="own_credential_required")
 
 
 def own_pick_refused(launch: PluginLaunch) -> PluginRunRefused | None:
@@ -655,6 +668,7 @@ async def save_own_pick(
     if (refused := own_pick_refused(launch)) is not None:
         raise refused
     given = await _checked_picks(session, principal, found, pick, roles)
+    refuse_keyless_own_picks(given.values())
     await _write_own_picks(session, principal.user_id, found, given)
 
 

@@ -989,3 +989,19 @@ async def test_harbor_checks_offers_only_clis_that_can_also_judge(
     assert "grok-build" not in clis
     assert {"claude-code", "codex", "antigravity-cli"} <= clis
     assert response.json()["launch"] == "everyone"
+
+
+async def test_an_own_checker_pick_on_the_platform_key_is_refused_at_the_save(
+    client, users
+) -> None:
+    """Harbor checks takes the same rule: an own pick names a credential of the
+    presser's own, never the platform key's route."""
+    from ge_api.services.plugin_runs import NO_OWN_CREDENTIAL
+
+    saved = await client.put(
+        "/settings/harbor-checks",
+        json={**CLAUDE_PICK, "credential_id": None},
+        headers=as_user(users["contributor"]),
+    )
+
+    assert saved.status_code == 409 and saved.json()["detail"] == NO_OWN_CREDENTIAL

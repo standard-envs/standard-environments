@@ -301,6 +301,7 @@ async def test_one_press_queues_one_job_with_both_agents_and_the_tail(
         "agent": "claude-code",
         "model": "claude-sonnet-5-5",
         "kwargs": {},
+        "judge_needed": False,
     }
     assert job.kind == GATE_KIND and job.sandbox_graded_in_place
     assert job.credential_for(CredentialRole.AGENT) is not None

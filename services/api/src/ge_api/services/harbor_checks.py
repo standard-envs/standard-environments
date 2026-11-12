@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -54,6 +54,7 @@ from ge_api.services.jobs import (
     _litellm_byok_intent,
     _own_key_routing,
     gateway_option_models,
+    judge_selectors_for_jobs,
     launch_option_kwargs,
     sandbox_columns,
     source_build_environment,
@@ -68,6 +69,7 @@ from ge_api.services.plugin_runs import (
     pick_of,
     picked_model,
     picks_through_gateway,
+    refuse_keyless_own_picks,
 )
 from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.bundle import task_reference
@@ -183,6 +185,7 @@ async def save_checker_pick(
     if (refused := own_pick_refused((await checks_launch(session))[0])) is not None:
         raise refused
     await _check_pick(session, principal, pick)
+    refuse_keyless_own_picks([pick])
     await _write_own_pick(session, principal.user_id, pick)
 
 
@@ -250,13 +253,6 @@ async def _write_own_pick(
             index_elements=["user_id", "plugin", "role"], set_=values
         )
     )
-
-
-def judge_label(env: Mapping[str, str] | None) -> str | None:
-    """The judge a job's env names, as its card shows it: backend and model."""
-    selector = (env or {}).get(JUDGE_SELECTOR)
-    model = (env or {}).get("REWARDKIT_MODEL")
-    return f"{selector} · {model}" if selector and model else selector
 
 
 def _pick_judge(
@@ -491,7 +487,7 @@ async def enqueue_harbor_checks(
         raise HarborChecksRefused(str(exc)) from exc
 
     config = harbor_checks_job_config(subject.archive_digest, agent, model, kwargs)
-    config[CHECKS_CONFIG_KEY]["judge"] = {"needed": judged, "used": judge_label(env)}
+    config[CHECKS_CONFIG_KEY]["judge_needed"] = judged
     if (
         source := source_build_environment(environment, environment_kwargs)
     ) is not None:
@@ -620,15 +616,17 @@ def with_judge_reason(
     ]
 
 
-def _job_judge(job: JobSubmission) -> tuple[bool, str | None]:
-    """Whether the press found the task judged, and the judge it sent; a run from
-    before the press recorded either reads neither."""
+async def _job_judge(
+    session: AsyncSession, job: JobSubmission
+) -> tuple[bool, str | None]:
+    """Whether the press found the task judged (a run from before it recorded that
+    reads no), and the judge its env rows name, as "backend · model"."""
     checks = (job.harbor_job_config or {}).get(CHECKS_CONFIG_KEY)
-    judge = checks.get("judge") if isinstance(checks, dict) else None
-    if not isinstance(judge, dict):
-        return False, None
-    used = judge.get("used")
-    return bool(judge.get("needed")), used if isinstance(used, str) else None
+    needed = isinstance(checks, dict) and checks.get("judge_needed") is True
+    found = (await judge_selectors_for_jobs(session, [job.job_id])).get(job.job_id)
+    if found is None:
+        return needed, None
+    return needed, f"{found.backend} · {found.model}" if found.model else found.backend
 
 
 async def harbor_checks_card(
@@ -658,7 +656,7 @@ async def harbor_checks_card(
     state: HarborChecksState = (
         "passed" if run.passed else "failed_lines" if terminal else "running"
     )
-    needed, judge = _job_judge(job)
+    needed, judge = await _job_judge(session, job)
     lines = with_judge_reason(lines, needed=needed, judge=judge)
     return HarborChecksCard(
         job_id=job.job_id,
