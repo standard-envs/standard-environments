@@ -12,3 +12,45 @@
   status: pass
   method: "Read the claim bullet, the Settings routes list and the new-task form sentence against services/orgs.py (org_refusal, _claim, delete_org, _owned), routers/orgs.py (DELETE /orgs/{org}) and migration 20261112_drop_automatic_orgs; each sentence changed here has a test in test_task_orgs.py, test_orgs_api.py or test_drop_automatic_orgs_migration.py. The GitHub membership and fork sections were not re-read."
   details: "Admins and own-id pushes no longer claim an org; owners delete an org (members cascade, tasks stay); the migration removed 46 automatic production orgs."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/org-delete"
+  at: "2026-11-12T09:58:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because services/api/openapi.json changed: it gained only DELETE /orgs/{org} (204). Searched each note for /orgs, org_members, delete_org and organizations; the only hits are earlier attestation records, and no note body describes org routes. The notes were not re-read."
+  details: "openapi.json gained DELETE /orgs/{org}; nothing these notes describe changed."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/org-delete"
+  at: "2026-11-12T09:58:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because services/api/openapi.json changed: it gained only DELETE /orgs/{org} (204). Searched each note for /orgs, org_members, delete_org and organizations; the only hits are earlier attestation records, and no note body describes org routes. The notes were not re-read."
+  details: "openapi.json gained DELETE /orgs/{org}; nothing these notes describe changed."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/org-delete"
+  at: "2026-11-12T09:58:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because services/api/openapi.json changed: it gained only DELETE /orgs/{org} (204). Searched each note for /orgs, org_members, delete_org and organizations; the only hits are earlier attestation records, and no note body describes org routes. The notes were not re-read."
+  details: "openapi.json gained DELETE /orgs/{org}; nothing these notes describe changed."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/org-delete"
+  at: "2026-11-12T09:58:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because services/api/openapi.json changed: it gained only DELETE /orgs/{org} (204). Searched each note for /orgs, org_members, delete_org and organizations; the only hits are earlier attestation records, and no note body describes org routes. The notes were not re-read."
+  details: "openapi.json gained DELETE /orgs/{org}; nothing these notes describe changed."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/org-delete"
+  at: "2026-11-12T09:58:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because services/api/openapi.json changed: it gained only DELETE /orgs/{org} (204). Searched each note for /orgs, org_members, delete_org and organizations; the only hits are earlier attestation records, and no note body describes org routes. The notes were not re-read."
+  details: "openapi.json gained DELETE /orgs/{org}; nothing these notes describe changed."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/org-delete"
+  at: "2026-11-12T09:58:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because services/api/openapi.json changed: it gained only DELETE /orgs/{org} (204). Searched each note for /orgs, org_members, delete_org and organizations; the only hits are earlier attestation records, and no note body describes org routes. The notes were not re-read."
+  details: "openapi.json gained DELETE /orgs/{org}; nothing these notes describe changed."
