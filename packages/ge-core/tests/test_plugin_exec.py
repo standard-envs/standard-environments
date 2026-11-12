@@ -971,7 +971,11 @@ async def test_an_agent_past_its_timeout_is_stopped_and_files_no_report(
 
     def short(data, *args, **kwargs):  # noqa: ANN001, ANN002, ANN003, ANN202
         """The shipped manifest with a short agent timeout."""
-        return real({**data, "agent_timeout_sec": STOP_SEC}, *args, **kwargs)
+        # An external plugin has no run, so its manifest takes no time limit.
+        timed = (
+            data if data.get("external") else {**data, "agent_timeout_sec": STOP_SEC}
+        )
+        return real(timed, *args, **kwargs)
 
     monkeypatch.setattr(PluginManifest, "model_validate", short)
 
@@ -1686,7 +1690,11 @@ async def test_a_timed_out_run_still_keeps_its_traces(
 
     def short(data, *args, **kwargs):  # noqa: ANN001, ANN002, ANN003, ANN202
         """The shipped manifest with a short agent timeout."""
-        return real({**data, "agent_timeout_sec": STOP_SEC}, *args, **kwargs)
+        # An external plugin has no run, so its manifest takes no time limit.
+        timed = (
+            data if data.get("external") else {**data, "agent_timeout_sec": STOP_SEC}
+        )
+        return real(timed, *args, **kwargs)
 
     monkeypatch.setattr(PluginManifest, "model_validate", short)
     store = LocalNamedObjectStore(tmp_path / "bucket")

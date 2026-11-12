@@ -1,7 +1,6 @@
 # In-app plugins
 
-Each folder here with a `plugin.toml` is one plugin the app ships; `code-review/` has none, because it is
-the pull-request review action and its evals, which the app never loads. A run plugin runs as one Cloud Run job execution
+Each folder here with a `plugin.toml` is one plugin the app ships. A run plugin runs as one Cloud Run job execution
 (`ge_core.adapters.cloud_run_jobs`, started by `services/worker/src/ge_worker/plugin_runs.py`), and a
 conversational one holds chats instead (2026-11-02: `task-qa` and `benchmark-builder` are the
 conversational plugins, `conversational = true` in their `plugin.toml`). The app reads
@@ -13,6 +12,12 @@ conversational plugins, `conversational = true` in their `plugin.toml`). The app
   description, skill and timeout; its `[conversation]` table lists the broker operations its
   agent may call (`ge_core.conversation_tools.OPERATIONS`), describes them, and says whether it
   shows evidence; `task-qa/` and `benchmark-builder/` are the two examples.
+- `external = true`: the plugin runs outside the app, and the app only holds its card. It needs its
+  name, title, version, description and exactly one `[[roles]]` row, and names nothing a run in the
+  app reads (no skill, targets, inputs, report, step or trigger). Its card offers Admins only and Off,
+  and `POST /settings/plugins/<name>/order` hands the saved pick to its runner
+  (`okf/architectures/run-analysis-plugin.md`, External plugins). `code-review/` and
+  `open-code-review/` are the two: the pull-request reviews GitHub Actions runs.
 - `[[roles]]` rows (optional, one-shot plugins only): each is a name and the `harnesses` it allows (none
   listed means any harness that runs plugins). Each role is picked separately in Settings → Plugins and
   gets its own gateway key in a run, and a run runs the roles in order, each in a HOME of its own. A

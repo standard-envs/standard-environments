@@ -841,3 +841,33 @@ it("shows a conversation's traces once the list has them, in a row opened before
   expect(await within(panel).findByRole("button", { name: atif.path })).toBeInTheDocument();
   expect(within(panel).queryByText(/Nothing kept yet/)).not.toBeInTheDocument();
 });
+
+it("offers an external plugin only the launch levels its card names, and lists no runs", async () => {
+  const external: pluginsApi.PluginSettings = {
+    ...UNSET,
+    plugin: "outside-review",
+    title: "Outside review",
+    launch: "admins",
+    external: true,
+    launchLevels: ["admins", "off"],
+    roles: [{ role: "reviewer", clis: ["codex"], agent: null, model: null, credentialId: null, agentOptions: {}, pickedModel: null }],
+  };
+  nav.go("/settings?section=plugins&plugin=outside-review");
+  vi.spyOn(pluginsApi, "fetchPluginSettings").mockResolvedValue([external]);
+  vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
+  const runs = vi.spyOn(pluginsApi, "fetchPluginRuns");
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <Plugins />
+    </QueryClientProvider>,
+  );
+
+  const access = await screen.findByLabelText("Who its runner may ask as");
+  expect(within(access).getAllByRole("option").map((option) => option.textContent)).toEqual(["Admins only", "Off"]);
+  expect(screen.getByText(/runs outside the app/)).toBeInTheDocument();
+  expect(screen.getByText("Its runner is refused until a CLI, model and credential are picked.")).toBeInTheDocument();
+  expect(screen.queryByText(/Launches wait/)).not.toBeInTheDocument();
+  expect(screen.getByRole("group", { name: "How the reviewer role runs" })).toBeInTheDocument();
+  expect(screen.queryByText("Recent runs")).not.toBeInTheDocument();
+  expect(runs).not.toHaveBeenCalled();
+});

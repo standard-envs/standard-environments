@@ -394,6 +394,9 @@ def test_pre_push_code_review_plugin_markdown_still_runs_cli_tests(
         tmp_path,
         "packages/plugins/code-review/src/plugin/skills/review-tests/SKILL.md",
         capture_all=True,
+        # The plugin's suite is in the repository, as it is in this one: a plugin
+        # folder with no `tests/` selects none.
+        extra_base_paths=("packages/plugins/code-review/tests/test_generator.py",),
     )
     assert "<cli/tests/test_temp_folder_guard.py>" in calls[-1]
     assert "<packages/plugins/code-review/tests>" in calls[-1]

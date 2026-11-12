@@ -5433,6 +5433,12 @@ class PluginSettingsRead(PluginPickWrite):
 
     plugin: str
     conversational: bool = False
+    #: The plugin runs outside the app (a workflow asks for this card's pick).
+    external: bool = False
+    #: The `launch` values this card offers; an external plugin is never Everyone.
+    launch_levels: list[PluginLaunch] = Field(
+        default_factory=lambda: list(PluginLaunch)
+    )
     title: str
     version: str
     description: str
@@ -5445,6 +5451,29 @@ class PluginSettingsRead(PluginPickWrite):
     #: The plugin's `[sources]` table, when it declares one.
     sources: PluginSourcesRead | None = None
     sign_ins: list[PluginSignInRead] = []
+
+
+class PluginOrderRequest(BaseModel):
+    """What an external plugin's runner says of the run it asks for; logged only."""
+
+    repository: str | None = None
+    pull_request: str | None = None
+
+
+class PluginOrderRead(BaseModel):
+    """An external plugin's pick as its runner needs it: the CLI, model and effort,
+    and how that CLI is given the picked credential."""
+
+    harness: str
+    model: str
+    effort: str | None = None
+    credential: Literal["sign_in", "api_key"]
+    #: Variables the CLI runs with: a sign-in's token, or the gateway's address.
+    env: dict[str, str]
+    #: Files the CLI reads, by path in its HOME: a sign-in's file, or gateway settings.
+    files: dict[str, str]
+    #: The variable the runner fills with its own SE key; absent for a sign-in.
+    key_env: str | None = None
 
 
 class AnalysisDetailRead(AnalysisRead):

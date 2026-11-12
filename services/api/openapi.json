@@ -19926,6 +19926,101 @@
         "title": "PluginLaunchOptionsRead",
         "type": "object"
       },
+      "PluginOrderRead": {
+        "description": "An external plugin's pick as its runner needs it: the CLI, model and effort,\nand how that CLI is given the picked credential.",
+        "properties": {
+          "credential": {
+            "enum": [
+              "sign_in",
+              "api_key"
+            ],
+            "title": "Credential",
+            "type": "string"
+          },
+          "effort": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effort"
+          },
+          "env": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Env",
+            "type": "object"
+          },
+          "files": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Files",
+            "type": "object"
+          },
+          "harness": {
+            "title": "Harness",
+            "type": "string"
+          },
+          "key_env": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key Env"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          }
+        },
+        "required": [
+          "harness",
+          "model",
+          "credential",
+          "env",
+          "files"
+        ],
+        "title": "PluginOrderRead",
+        "type": "object"
+      },
+      "PluginOrderRequest": {
+        "description": "What an external plugin's runner says of the run it asks for; logged only.",
+        "properties": {
+          "pull_request": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pull Request"
+          },
+          "repository": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repository"
+          }
+        },
+        "title": "PluginOrderRequest",
+        "type": "object"
+      },
       "PluginOwnPickWrite": {
         "additionalProperties": false,
         "description": "A person's own pick for one plugin open to everyone.",
@@ -20396,6 +20491,11 @@
             "title": "Description",
             "type": "string"
           },
+          "external": {
+            "default": false,
+            "title": "External",
+            "type": "boolean"
+          },
           "gateway": {
             "anyOf": [
               {
@@ -20411,6 +20511,13 @@
           "launch": {
             "$ref": "#/components/schemas/PluginLaunch",
             "default": "everyone"
+          },
+          "launch_levels": {
+            "items": {
+              "$ref": "#/components/schemas/PluginLaunch"
+            },
+            "title": "Launch Levels",
+            "type": "array"
           },
           "model": {
             "anyOf": [
@@ -54526,6 +54633,66 @@
           }
         },
         "summary": "A chat plugin's recent conversations and the traces each kept",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/settings/plugins/{name}/order": {
+      "post": {
+        "description": "Admins only, by session or SE key: the card's CLI, model and effort, and its\ncredential as that CLI reads it; refused unless the credential is the caller's.",
+        "operationId": "postPluginOrder",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/PluginOrderRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginOrderRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Hand an external plugin's saved pick to its runner",
         "tags": [
           "settings"
         ]

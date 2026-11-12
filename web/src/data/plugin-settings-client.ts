@@ -16,6 +16,10 @@ export type PluginLaunch = "everyone" | "admins" | "off";
 
 export interface PluginSettings extends PluginPick {
   readonly conversational?: boolean;
+  /** The plugin runs outside the app: a workflow asks for this card's pick. */
+  readonly external?: boolean;
+  /** The launch values this card offers; all three when the API names none. */
+  readonly launchLevels?: readonly PluginLaunch[];
   readonly plugin: string;
   readonly title: string;
   readonly version: string;
@@ -131,14 +135,18 @@ const roleWireSchema = z.object({
   ...pickWire,
 });
 
+const launchWire = z.enum(["everyone", "admins", "off"]);
+
 const pluginWireSchema = z.object({
   conversational: z.boolean().default(false),
+  external: z.boolean().default(false),
+  launch_levels: z.array(launchWire).default(["everyone", "admins", "off"]),
   plugin: z.string(),
   title: z.string(),
   version: z.string(),
   description: z.string(),
   targets: z.array(z.string()),
-  launch: z.enum(["everyone", "admins", "off"]),
+  launch: launchWire,
   ...pickWire,
   clis: z.array(z.string()),
   updated_at: z.string().nullable(),
@@ -167,6 +175,8 @@ function fromWire(wire: z.infer<typeof pluginWireSchema>): PluginSettings {
   return {
     plugin: wire.plugin,
     conversational: wire.conversational,
+    external: wire.external,
+    launchLevels: wire.launch_levels,
     title: wire.title,
     version: wire.version,
     description: wire.description,

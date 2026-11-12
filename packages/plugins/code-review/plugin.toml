@@ -1,0 +1,12 @@
+# The card in Settings, Plugins for this pull-request review. The app never runs it: it
+# keeps the pick and answers a runner's order (`POST /settings/plugins/code-review/order`).
+name = "code-review"
+title = "Code review"
+version = "0.1.0"
+description = "The review team that reads every pull request here: seven reviewers and a validator on a GitHub runner. This card keeps the CLI, model and credential its runner asks for."
+external = true
+
+# The CLIs the card offers.
+[[roles]]
+name = "reviewer"
+harnesses = ["codex", "claude-code", "antigravity-cli"]
