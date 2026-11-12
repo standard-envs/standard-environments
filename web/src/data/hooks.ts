@@ -791,6 +791,8 @@ function agentRosterQuery(devUserId: string, pluginPicks = false) {
   };
 }
 
+/** Every agent's verdict, kept a minute; `pluginPicks` reads the verdicts a plugin's
+ *  pick is judged by, under its own cache entry. */
 export function useAgentRoster(devUserId: string, pluginPicks = false) {
   return useQuery({ ...agentRosterQuery(devUserId, pluginPicks), staleTime: 60_000 });
 }

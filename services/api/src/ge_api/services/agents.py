@@ -894,13 +894,19 @@ async def list_agent_roster(
             state = AgentAvailability.AVAILABLE
             reason = None
 
-        # Reviewed 2026-11-12: the verdict follows the keys, not their model lists. A
-        # key whose list is not fresh adds no route under either rule, the deferred
-        # read loads no list, and a save or launch is admitted by the key pair alone
-        # (`own_key_gateway_pair`), so requiring a route would refuse a pick they take.
+        # The verdict list loads no model list, so it goes by the keys; the picked row
+        # needs one key that lists its models, or there is nothing to pick.
+        key_routed = any(route.funding_route == "byo_api_key" for route in model_routes)
         if plugin_keys and state is AgentAvailability.UNAVAILABLE:
-            state = AgentAvailability.AVAILABLE
-            reason = None
+            if key_routed or not include_models:
+                state = AgentAvailability.AVAILABLE
+                reason = None
+            else:
+                reason = (
+                    "None of your API keys lists its models right now, so "
+                    f"{definition.name} has nothing to pick; check them in "
+                    "Settings › Credentials."
+                )
         elif (
             plugin_picks
             and state is AgentAvailability.UNAVAILABLE

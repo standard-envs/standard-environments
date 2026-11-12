@@ -162,8 +162,12 @@ natively is left to its credential path. With the flag those are the row's only 
 a trial's gateway proof adds none, so a harness a plugin runs on a sign-in only (`grok-build`,
 no gateway channel) lists no key route a save would refuse. A harness with a gateway channel, no native credential path and no such key stays
 `unavailable` with the reason "<name> runs plugins on an API key the gateway can call; add one
-in Settings › Credentials." The deferred read gives the same verdict from the credentials alone,
-since it loads no catalog. `langgraph` is the case this was built for: its trial row is
+in Settings › Credentials." The deferred read loads no catalog, so it gives that verdict from the
+credentials alone. The full row needs one such key whose catalog is fresh: with none, it stays
+`unavailable` with the reason "None of your API keys lists its models right now, so <name> has
+nothing to pick; check them in Settings › Credentials." A key its provider refuses can still read
+usable (three of the owner's did on 2026-11-12), and the picker shows that reason when the row is
+picked instead of an empty model list. `langgraph` is the case this was built for: its trial row is
 unavailable, and a plugin runs it on any own key.
 
 ## Lazy Picker Reads (2026-09-29)
