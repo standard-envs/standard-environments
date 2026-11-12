@@ -324,7 +324,7 @@ function QualityReport({ check }: { check: GateCheck | undefined }) {
 /** The rung's display name. */
 function gateFactName(check: GateCheck) {
   if (check.id === "nop") return "NOP";
-  if (check.id === "check") return "Analyze";
+  if (check.id === "check") return "Check";
   return check.id[0].toUpperCase() + check.id.slice(1);
 }
 

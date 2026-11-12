@@ -1,8 +1,9 @@
 import { QueryClient } from "@tanstack/react-query";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { harborChecksKey, type HarborChecksSubject, useHarborChecks } from "@/data/harbor-checks";
 import { queryKeys } from "@/data/hooks";
 import { emitChange, installFakeEventSource, LiveQueryProvider, streamSubjects } from "@/lib/live-events.test-support";
 
@@ -209,5 +210,33 @@ describe("HarborChecks", () => {
     expect(fetch.mock.calls.filter(([, init]) => init?.method !== "POST")).toHaveLength(2);
     await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.task(TASK_ID) }));
     expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.previewWorkspace(TASK_ID, "dev-contributor") });
+  });
+});
+
+describe("useHarborChecks", () => {
+  it("files a press's answer under the revision it pressed, even after the draft moves", async () => {
+    // Before: the press wrote with the latest render's key, so R1's run landed under R2.
+    const draftId = "6c0b0e2a-4a1e-4c5e-9f1a-0d2b3c4d5e6f";
+    const first: HarborChecksSubject = { kind: "draft", id: draftId, revisionId: "11111111-1111-4111-8111-111111111111" };
+    const moved: HarborChecksSubject = { ...first, revisionId: "22222222-2222-4222-8222-222222222222" };
+    let answer: ((body: unknown) => void) | null = null;
+    vi.stubGlobal("fetch", vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const body = init?.method === "POST" ? await new Promise((resolve) => { answer = resolve; }) : card("none", true);
+      return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+    }));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
+    installFakeEventSource();
+    const { result, rerender } = renderHook(({ subject }) => useHarborChecks("dev-contributor", subject), {
+      initialProps: { subject: first },
+      wrapper: ({ children }) => <LiveQueryProvider client={client}>{children}</LiveQueryProvider>,
+    });
+
+    act(() => result.current.run.mutate(first));
+    await waitFor(() => expect(answer).not.toBeNull());
+    rerender({ subject: moved });
+    await act(async () => answer?.(card("running", false)));
+
+    await waitFor(() => expect(client.getQueryData<{ state: string }>(harborChecksKey("dev-contributor", first))?.state).toBe("running"));
+    expect(client.getQueryData<{ state: string }>(harborChecksKey("dev-contributor", moved))?.state).not.toBe("running");
   });
 });

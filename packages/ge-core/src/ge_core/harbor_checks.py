@@ -182,7 +182,11 @@ def _rung_line(rung: GateRung, score: RungScore | None) -> tuple[bool | None, st
     if score.reward is None:
         return False, "void" if score.exceptions else "did not run"
     passed = score.exceptions == 0 and score.reward == RUNG_TARGETS[rung]
-    return passed, f"{score.reward:.2f}"
+    shown = f"{score.reward:.2f}"
+    # Two places unless they would round a miss onto the target (0.996 is not 1.00).
+    if score.reward != RUNG_TARGETS[rung] and float(shown) == RUNG_TARGETS[rung]:
+        shown = f"{score.reward:.6g}"
+    return passed, shown
 
 
 def _outcomes(checks: Mapping[str, Any]) -> list[str]:
@@ -198,6 +202,9 @@ def _outcomes(checks: Mapping[str, Any]) -> list[str]:
 
 def _analyze_line(step: Mapping[str, Any]) -> tuple[bool, str]:
     """Pass when every trial was analyzed and none failed a criterion."""
+    # Review finding shown invalid: Harbor validates each analysis against a model
+    # whose criteria are all required, so `checks` is empty only beside an `error`, and
+    # a trial that never ran fails its own nop or oracle line before this one counts.
     results = step.get("results") or []
     if not results:
         return False, "no trial analyzed"

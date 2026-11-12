@@ -93,7 +93,9 @@ function fromWire(payload: unknown): HarborChecksCard {
 
 /** Read a version's card; anyone who can see the version may. */
 export async function fetchHarborChecks(subject: HarborChecksSubject, signal?: AbortSignal): Promise<HarborChecksCard> {
-  const response = await fetch(path(subject), { signal });
+  // A draft's card is read for the revision its cache key names, not whichever is current.
+  const url = subject.kind === "draft" ? `${path(subject)}?revision_id=${encodeURIComponent(subject.revisionId)}` : path(subject);
+  const response = await fetch(url, { signal });
   const payload: unknown = await response.json().catch(() => null);
   if (!response.ok) throw new Error(requestErrorDetail(payload, response.status, "Harbor checks"));
   return fromWire(payload);
@@ -142,9 +144,10 @@ export function useHarborChecks(devUserId: string, subject: HarborChecksSubject)
     if (before === undefined || recordedAt === null || recordedAt === before) return;
     for (const key of JSON.parse(views) as unknown[][]) void queryClient.invalidateQueries({ queryKey: key });
   }, [queryClient, recordedAt, views]);
+  // The pressed subject rides as the variables, so a draft that moves mid-press keeps its answer.
   const run = useMutation({
-    mutationFn: () => runHarborChecks(subject),
-    onSuccess: (next) => queryClient.setQueryData(queryKey, next),
+    mutationFn: (pressed: HarborChecksSubject) => runHarborChecks(pressed),
+    onSuccess: (next, pressed) => queryClient.setQueryData(harborChecksKey(devUserId, pressed), next),
   });
   return { card, run };
 }

@@ -46671,7 +46671,7 @@
     },
     "/drafts/{draft_id}/harbor-checks": {
       "get": {
-        "description": "Each revision has its own card; a new revision starts with none.",
+        "description": "The card of *revision_id* (the page's own key), else of the current revision;\neach revision has its own card, and only the current one may run.",
         "operationId": "getDraftHarborChecks",
         "parameters": [
           {
@@ -46682,6 +46682,23 @@
               "format": "uuid",
               "title": "Draft Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "revision_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Revision Id"
             }
           }
         ],

@@ -40,7 +40,7 @@ export function HarborChecks({ devUserId, subject }: { devUserId: string; subjec
         size="sm"
         disabled={!data || !data.canRun || running}
         title={title}
-        onClick={() => run.mutate()}
+        onClick={() => run.mutate(subject)}
       >
         {running ? "Harbor checks running…" : "Harbor checks"}
       </Button>

@@ -322,6 +322,14 @@ describe("TaskFiles", () => {
 });
 
 describe("TaskGateEvidence", () => {
+  it("names the check rung after harbor check, whose verdict it shows", () => {
+    // Before: "Analyze", while Harbor checks gives analyze a line of its own.
+    show(<TaskGateEvidence task={task()} />);
+
+    expect(screen.getByText("Check").parentElement).toHaveTextContent("Passed");
+    expect(screen.queryByText("Analyze")).not.toBeInTheDocument();
+  });
+
   it("shows retained gate facts and analysis without a singular verdict", () => {
     show(<TaskGateEvidence task={task()} />);
 

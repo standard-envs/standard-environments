@@ -346,3 +346,32 @@ async def test_ids_that_name_no_draft_cost_no_per_draft_read(
 
     assert readable == {f"harbor_checks:{draft['draft_id']}"}
     assert calls == [UUID(draft["draft_id"])]
+
+
+async def test_a_drafts_card_is_read_for_the_revision_asked_about(
+    client, session, users
+) -> None:
+    """A page keyed to revision R1 reads R1's card; before, the GET ignored the revision
+    and answered with the current one's, so a moved draft's card landed under R1."""
+    draft = await _create_draft(client, users, name="harbor-checks-revisions")
+    await _claude(session, users["contributor"])
+    path = f"/drafts/{draft['draft_id']}/harbor-checks"
+    first = draft["current"]["revision_id"]
+    headers = as_user(users["contributor"])
+    queued = await client.post(path, headers=headers, json={"expected_revision_id": first})
+    assert queued.status_code == 202, queued.text
+    edited = await client.put(
+        f"/drafts/{draft['draft_id']}/files/instruction.md",
+        headers=headers,
+        json={"expected_revision_id": first, "content": "a newer revision\n"},
+    )
+    assert edited.status_code == 200, edited.text
+    second = edited.json()["current"]["revision_id"]
+
+    old = await client.get(path, params={"revision_id": first}, headers=headers)
+    new = await client.get(path, params={"revision_id": second}, headers=headers)
+    foreign = await client.get(path, params={"revision_id": str(uuid4())}, headers=headers)
+
+    assert (old.json()["state"], old.json()["can_run"]) == ("running", False)
+    assert (new.json()["state"], new.json()["can_run"]) == ("none", True)
+    assert foreign.status_code == 404

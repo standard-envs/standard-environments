@@ -116,6 +116,17 @@ def test_a_clean_run_passes_every_numbered_line() -> None:
     assert all_passed(items)
 
 
+def test_a_missed_target_never_reads_as_the_target() -> None:
+    """Rewards are means, so an oracle at 0.996 fails; before, it read "1.00" beside its ✗."""
+    from ge_core.harbor_checks import RungScore, _rung_line
+    from ge_core.models.task import GateRung
+
+    assert _rung_line(GateRung.ORACLE, RungScore(0.996, 0)) == (False, "0.996")
+    assert _rung_line(GateRung.NOP, RungScore(0.004, 0)) == (False, "0.004")
+    assert _rung_line(GateRung.ORACLE, RungScore(1.0, 0)) == (True, "1.00")
+    assert _rung_line(GateRung.ORACLE, RungScore(0.5, 0)) == (False, "0.50")
+
+
 def test_each_line_fails_on_its_own_rule() -> None:
     """Each line fails on its own rule."""
     report = _report(

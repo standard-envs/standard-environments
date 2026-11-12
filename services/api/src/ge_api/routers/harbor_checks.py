@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+from typing import Annotated
 from uuid import UUID
 
 import sqlalchemy as sa
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, HTTPException, Query, status
 
-from ge_api.db.tables import Task
+from ge_api.db.tables import DraftRevision, Task
 from ge_api.deps import ApiConfig, CoreServices, CurrentUser, DbSession, Storage
 from ge_api.schemas import (
     HarborChecksLineRead,
@@ -61,6 +62,9 @@ def _read(
     state = card.state if card is not None else "none"
     return HarborChecksRead(
         state=state,
+        # Review finding shown invalid: the press's own refusal (a live gate ladder, a
+        # sealed revision) shows on the card; gate runs and submissions publish no live
+        # change, so folding them in here would leave the button stuck after they end.
         can_run=may_run and state not in ("running", "passed"),
         estimated_usd=_estimate(settings),
         run=None
@@ -199,16 +203,28 @@ async def run_task_harbor_checks(
     summary="The current draft revision's Harbor checks report card",
 )
 async def get_draft_harbor_checks(
-    principal: CurrentUser, session: DbSession, settings: ApiConfig, draft_id: UUID
+    principal: CurrentUser,
+    session: DbSession,
+    settings: ApiConfig,
+    draft_id: UUID,
+    revision_id: Annotated[UUID | None, Query()] = None,
 ) -> HarborChecksRead:
-    """Each revision has its own card; a new revision starts with none."""
+    """The card of *revision_id* (the page's own key), else of the current revision;
+    each revision has its own card, and only the current one may run."""
     draft = await get_draft(session, principal, draft_id)
+    wanted = revision_id or draft.current_revision_id
+    if wanted is not None and wanted != draft.current_revision_id:
+        revision = await session.get(DraftRevision, wanted)
+        if revision is None or revision.draft_id != draft.draft_id:
+            raise HTTPException(
+                status.HTTP_404_NOT_FOUND, detail=f"no revision {wanted} of this draft"
+            )
     card = (
-        await harbor_checks_card(session, draft_revision_id=draft.current_revision_id)
-        if draft.current_revision_id is not None
+        await harbor_checks_card(session, draft_revision_id=wanted)
+        if wanted is not None
         else None
     )
-    return _read(card, may_run=True, settings=settings)
+    return _read(card, may_run=wanted == draft.current_revision_id, settings=settings)
 
 
 @router.post(

@@ -351,6 +351,9 @@ def _read_report(
     path = root / REPORT_FILE
     if not path.is_file():
         return None
+    # Review finding shown invalid: provider tokens are ASCII, which `json.dumps` writes
+    # verbatim, so the exact-value forms match them in this text, analysis and
+    # exception text included; an encoded echo is beyond any scrub (PR 1779, ds0M).
     try:
         value = json.loads(scrub(path.read_text()))
     except json.JSONDecodeError:

@@ -138,6 +138,9 @@ def _launch_checks_tail(
     ):
         return None
     trials = Path(str(config["jobs_dir"])) / str(config["job_name"])
+    # Review finding shown invalid: `unset` clears names from a job's agent config,
+    # which the tail never reads, and this process inherits `_child_env`'s allowlist
+    # (PATH, Docker, two RewardKit selectors, HOME, HF_TOKEN), with no ANTHROPIC_* name.
     env = {**agent_env.env, **UPDATE_OFF.get(checks["agent"], {})}
     command = [
         sys.executable,
