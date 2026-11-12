@@ -2969,15 +2969,15 @@ async def _listed_for_admission(
     *,
     version: str | None,
 ) -> ModelCatalog:
-    """The launching sign-in's stored list at `version`; a missing or failed list
-    is refused naming the CLI, version and sign-in (a missing one is requested)."""
+    """The launching credential's stored list at `version`; a missing or failed list
+    is refused naming the CLI, version and credential (a missing one is requested)."""
     try:
         catalog = await user_listed_catalog(session, row, credential, version=version)
     except ListingVersionRefused as exc:
         raise JobSubmissionRefused(str(exc)) from exc
     if catalog.freshness is CatalogFreshness.FRESH:
         return catalog
-    what = f"{catalog.endpoint} models for sign-in {credential.label!r}"
+    what = f"{catalog.endpoint} models for credential {credential.label!r}"
     if catalog.reason is CatalogUnavailableReason.LISTING:
         raise JobSubmissionRefused(
             f"{what} are being listed on the main VM; retry shortly"

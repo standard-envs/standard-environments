@@ -394,6 +394,33 @@ async def test_a_round_with_a_level_is_not_planned_as_a_default(
     assert run["agent_options"]["reasoning_effort"] == "high"
 
 
+@pytest.mark.parametrize("continued", [True, False], ids=("continued", "plain"))
+async def test_an_exact_round_replays_the_continuation_its_digest_ran(
+    client, session, users, fake_catalogs, continued: bool
+) -> None:
+    """One stored digest holds one continuation, so its completion forces that value
+    on every missing task and the new trials land in the same round."""
+    dataset_id, children, _ = await _round_source(client, session, fake_catalogs)
+    await _own_api_key(client, session, OTHER)
+    if continued:
+        scored_job = children[0].job_id
+        trial = await session.scalar(sa.select(Trial).where(Trial.job_id == scored_job))
+        trial.evaluation_config = {
+            **trial.evaluation_config,
+            "agent_options": {
+                **trial.evaluation_config["agent_options"],
+                "continue_until_budget": True,
+            },
+        }
+        await session.commit()
+
+    preview = await client.get(_completion_url(dataset_id), headers=as_user(OTHER))
+
+    assert preview.status_code == 200, preview.text
+    run = preview.json()["requests"][0]["run"]
+    assert run["continue_until_budget"] is continued
+
+
 async def _own_sign_in(session, user: str, *, label: str) -> str:
     """A codex sign-in of `user`'s, listed at the round's release."""
     credential = UserCredential(

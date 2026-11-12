@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import * as campaignsApi from "@/data/campaigns-client";
 import * as clientApi from "@/data/client";
@@ -9,6 +9,7 @@ import * as datasetApi from "@/data/dataset-client";
 import * as runGroupsApi from "@/data/run-groups-client";
 import { leaderboardConfigurationFromWire, leaderboardConfigurationWireSchema, type RoundCompletion } from "@/data/dataset-client";
 import { roundWire } from "@/data/custom-benchmark-rounds.test-support";
+import type { AgentRosterEntry } from "@/contracts";
 
 import { CONVERT_OWN_ROUTE } from "@/lib/campaign-copy";
 
@@ -61,8 +62,26 @@ function mount(rounds: readonly RowRound[], convertible = false) {
     </QueryClientProvider>
   );
   const { rerender } = render(panel(rounds));
-  return { rerender: (next: readonly RowRound[]) => rerender(panel(next)) };
+  return { client, rerender: (next: readonly RowRound[]) => rerender(panel(next)) };
 }
+
+/** A picked agent's roster row at `version`; `listing` names a credential whose
+ *  model list the main VM is still producing. */
+function rosterRow(name: string, version?: string, listing?: string): AgentRosterEntry {
+  return {
+    name,
+    listedVersion: version,
+    modelCatalog: { choices: [] },
+    credentialChoices: listing
+      ? [{ credentialId: listing, modelCatalog: { choices: [], userListed: true, freshness: "unavailable", reason: "listing" } }]
+      : [],
+  } as unknown as AgentRosterEntry;
+}
+
+beforeEach(/** Every confirm reads its agent's roster row; a listed one holds nothing. */ () => {
+  vi.spyOn(clientApi, "fetchAgentVerdicts").mockResolvedValue({ verdicts: [], unreadable: [] });
+  vi.spyOn(clientApi, "fetchAgentModels").mockImplementation(async (name, _signal, version) => rosterRow(name, version));
+});
 
 afterEach(/** Unmount the panel and restore every spied API. */ () => {
   cleanup();
@@ -464,6 +483,124 @@ describe("RowRoundProgress", /** The panel a private or model-group page shows. 
       run: { wire: run },
       runImmediately: true,
     });
+  });
+
+  it("holds the start while the picked credential's models are being listed", /** 2026-11-11: a new key's first press was refused; the read at pick time asks for the list. */ async () => {
+    const user = userEvent.setup();
+    const run = { agents: ["codex"], credential_id: "cred-1", harness_versions: { codex: "0.155.0" } };
+    vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue({
+      kind: "ready", missingTaskCount: 1, regrades: [], harnessVersion: "0.155.0",
+      requests: [{ idempotency_key: "complete-round:private", selection: { mode: "subset", task_ids: [TASK] }, run }],
+    });
+    const models = vi.spyOn(clientApi, "fetchAgentModels").mockImplementation(
+      async (name, _signal, version) => rosterRow(name, version, "cred-1"),
+    );
+    const launch = vi.spyOn(campaignsApi, "launchCampaignRange").mockResolvedValue({ campaignId: "camp-1", claimed: 1 });
+    const { client } = mount(incompleteRowRounds([row()], (_row, roundNumber) => standard(roundNumber)), true);
+
+    await user.click(screen.getByRole("button", { name: "Convert to Campaign" }));
+    const confirm = await screen.findByRole("group", { name: "Convert round to campaign" });
+    expect(await within(confirm).findByText(/models for this credential are being listed/)).toHaveAttribute("role", "status");
+    expect(models).toHaveBeenCalledWith(CONFIGURATION.harness, expect.anything(), "0.155.0");
+    expect(within(confirm).getByRole("button", { name: "Start campaign" })).toBeDisabled();
+
+    // The stored listing's live event re-reads the row; here the cache is re-read by hand.
+    models.mockImplementation(async (name, _signal, version) => rosterRow(name, version));
+    await act(() => client.invalidateQueries());
+
+    await waitFor(() => expect(within(confirm).getByRole("button", { name: "Start campaign" })).toBeEnabled());
+    expect(within(confirm).queryByRole("status")).not.toBeInTheDocument();
+    await user.click(within(confirm).getByRole("button", { name: "Start campaign" }));
+    await waitFor(() => expect(launch).toHaveBeenCalled());
+  });
+
+  it("releases the start once the listing wait has run out", /** Review 2026-11-12: nothing re-reads a stalled wait, so holding it would lock the confirm. */ async () => {
+    const user = userEvent.setup();
+    const run = { agents: ["codex"], credential_id: "cred-1", harness_versions: { codex: "0.155.0" } };
+    vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue({
+      kind: "ready", missingTaskCount: 1, regrades: [], harnessVersion: "0.155.0",
+      requests: [{ idempotency_key: "complete-round:private", selection: { mode: "subset", task_ids: [TASK] }, run }],
+    });
+    vi.spyOn(clientApi, "fetchAgentModels").mockImplementation(
+      async (name, _signal, version) => rosterRow(name, version, "cred-1"),
+    );
+    const { client } = mount(incompleteRowRounds([row()], (_row, roundNumber) => standard(roundNumber)), true);
+
+    await user.click(screen.getByRole("button", { name: "Convert to Campaign" }));
+    const confirm = await screen.findByRole("group", { name: "Convert round to campaign" });
+    expect(await within(confirm).findByText(/are being listed/)).toBeVisible();
+    expect(within(confirm).getByRole("button", { name: "Start campaign" })).toBeDisabled();
+
+    // A re-read past the deadline still says listing: the wait is stalled.
+    const later = Date.now() + 60 * 60_000;
+    vi.spyOn(Date, "now").mockReturnValue(later);
+    await act(() => client.invalidateQueries());
+
+    await waitFor(() => expect(within(confirm).getByRole("status")).toHaveTextContent(
+      "The main VM has not listed this credential's codex models yet.",
+    ));
+    expect(within(confirm).getByRole("button", { name: "Start campaign" })).toBeEnabled();
+  });
+
+  it("reads the roster again each time the confirm opens", /** A row cached before the key was added says nothing about that key. */ async () => {
+    const user = userEvent.setup();
+    const run = { agents: ["codex"], credential_id: "cred-1", harness_versions: { codex: "0.155.0" } };
+    vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue({
+      kind: "ready", missingTaskCount: 1, regrades: [], harnessVersion: "0.155.0",
+      requests: [{ idempotency_key: "complete-round:private", selection: { mode: "subset", task_ids: [TASK] }, run }],
+    });
+    const models = vi.spyOn(clientApi, "fetchAgentModels");
+    mount(incompleteRowRounds([row()], (_row, roundNumber) => standard(roundNumber)), true);
+
+    await user.click(screen.getByRole("button", { name: "Convert to Campaign" }));
+    const first = await screen.findByRole("group", { name: "Convert round to campaign" });
+    await waitFor(() => expect(within(first).getByRole("button", { name: "Start campaign" })).toBeEnabled());
+    await user.click(within(first).getByRole("button", { name: "Cancel" }));
+
+    models.mockImplementation(async (name, _signal, version) => rosterRow(name, version, "cred-1"));
+    await user.click(screen.getByRole("button", { name: "Convert to Campaign" }));
+    const confirm = await screen.findByRole("group", { name: "Convert round to campaign" });
+
+    expect(await within(confirm).findByText(/are being listed/)).toBeVisible();
+    expect(within(confirm).getByRole("button", { name: "Start campaign" })).toBeDisabled();
+  });
+
+  it("holds nothing for a credential the roster row does not carry", /** A row answers for the credentials it offers; another one's listing says nothing about the pick. */ async () => {
+    const user = userEvent.setup();
+    const run = { agents: ["codex"], credential_id: "cred-9", harness_versions: { codex: "0.155.0" } };
+    vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue({
+      kind: "ready", missingTaskCount: 1, regrades: [], harnessVersion: "0.155.0",
+      requests: [{ idempotency_key: "complete-round:private", selection: { mode: "subset", task_ids: [TASK] }, run }],
+    });
+    const listing = { choices: [], userListed: true, freshness: "unavailable", reason: "listing" };
+    vi.spyOn(clientApi, "fetchAgentModels").mockImplementation(
+      async (name, _signal, version) =>
+        ({ ...rosterRow(name, version, "cred-1"), modelCatalog: listing }) as unknown as AgentRosterEntry,
+    );
+    mount(incompleteRowRounds([row()], (_row, roundNumber) => standard(roundNumber)), true);
+
+    await user.click(screen.getByRole("button", { name: "Convert to Campaign" }));
+    const confirm = await screen.findByRole("group", { name: "Convert round to campaign" });
+
+    await waitFor(() => expect(within(confirm).getByRole("button", { name: "Start campaign" })).toBeEnabled());
+    expect(within(confirm).queryByRole("status")).not.toBeInTheDocument();
+  });
+
+  it("releases the start when the roster read fails", /** The launch's own check then admits or refuses the press. */ async () => {
+    const user = userEvent.setup();
+    const run = { agents: ["codex"], credential_id: "cred-1", harness_versions: { codex: "0.155.0" } };
+    vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue({
+      kind: "ready", missingTaskCount: 1, regrades: [], harnessVersion: "0.155.0",
+      requests: [{ idempotency_key: "complete-round:private", selection: { mode: "subset", task_ids: [TASK] }, run }],
+    });
+    vi.spyOn(clientApi, "fetchAgentModels").mockRejectedValue(new Error("roster unavailable"));
+    mount(incompleteRowRounds([row()], (_row, roundNumber) => standard(roundNumber)), true);
+
+    await user.click(screen.getByRole("button", { name: "Convert to Campaign" }));
+    const confirm = await screen.findByRole("group", { name: "Convert round to campaign" });
+
+    await waitFor(() => expect(within(confirm).getByRole("button", { name: "Start campaign" })).toBeEnabled());
+    expect(within(confirm).queryByRole("status")).not.toBeInTheDocument();
   });
 
   it("lets a converted round's start set how many tasks run at a time", /** The field opens on the plan's cap, and a changed one posts in the run. */ async () => {

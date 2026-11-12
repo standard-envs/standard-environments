@@ -820,11 +820,7 @@ async def _carry(
         graded_by,
     ) in outcomes:
         task_id = trial_tasks[trial_id]
-        # A campaign runs no overlay, so a trial recording one is another setup; a
-        # stored setup keeps each option as text, so both sides compare as text.
-        fits = same_options(
-            harness, _as_text(options), "", _as_text(recorded or {})
-        ) and same_judge(judge, graded_by)
+        fits = _fits(harness, options, recorded) and same_judge(judge, graded_by)
         if task_id not in listed or task_id in tiles or not fits:
             continue
         ordinal, name = listed[task_id]
@@ -874,6 +870,27 @@ async def _carry(
     return filled
 
 
+def _fits(
+    harness: str, options: Mapping[str, Any], recorded: Mapping[str, Any] | None
+) -> bool:
+    """Whether a trial's `recorded` options are this setup's `options`, as text; a
+    setup naming no continuation leaves it to each task, so either record fits."""
+    recorded = recorded or {}
+    named = options.get(TASK_CONTINUATION_KEY)
+    run = {
+        "agent_options": _as_text(
+            {k: v for k, v in options.items() if k != TASK_CONTINUATION_KEY}
+        ),
+        "continue_until_budget": named,
+    }
+    # A campaign runs no overlay, so a trial recording one is another setup.
+    trial = {
+        **_as_text(recorded),
+        TASK_CONTINUATION_KEY: recorded.get(TASK_CONTINUATION_KEY),
+    }
+    return same_options(harness, run, "", trial, task_decides=named is None)
+
+
 def _as_text(options: Mapping[str, Any]) -> dict[str, str]:
     """Option values as text, the form a stored setup keeps them in."""
     # Review finding shown invalid: a launch option is a str, int, bool or enum
@@ -887,8 +904,8 @@ def _locked_options(setup: Mapping[str, Any]) -> dict[str, Any]:
     options = dict(setup["options"])
     if setup["reasoning_effort"] is not None:
         options[reasoning_effort_kwarg(setup["harness"])] = setup["reasoning_effort"]
-    if setup["continue_until_budget"] is True:
-        options[TASK_CONTINUATION_KEY] = True
+    if setup["continue_until_budget"] is not None:
+        options[TASK_CONTINUATION_KEY] = setup["continue_until_budget"]
     return options
 
 
@@ -1066,9 +1083,7 @@ async def adopt_scored(
             and task_id not in picked
             and is_round_model(f"{campaign.provider}/{campaign.model}", model_name)
             and same_judge(judge, graded_by)
-            and same_options(
-                campaign.harness, _as_text(options), "", _as_text(recorded or {})
-            )
+            and _fits(campaign.harness, options, recorded)
         ):
             picked[task_id] = trial_id
     filled: set[UUID] = set()
@@ -1179,6 +1194,10 @@ async def start_campaign(
         if source.custom_benchmark_id is not None:
             join = await _pinned(session, join, source.custom_benchmark_id)
         picked_options = launch_options(launched)
+        # A launch that forces continuation names it; one that does not leaves it to
+        # each task, so its setup names none.
+        if launched.get("continue_until_budget") is not None:
+            picked_options[TASK_CONTINUATION_KEY] = launched["continue_until_budget"]
         if effort is not None:
             picked_options.setdefault(reasoning_effort_kwarg(harness), effort)
         picked_judge = body.run.env.as_mapping()

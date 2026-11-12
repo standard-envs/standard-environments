@@ -109,6 +109,9 @@ The rules are in `CLAUDE.md`:
 18. Start from what already runs: the first design offered is the smallest change to existing
     code and infrastructure, and a new component (proxy, service, platform, sidecar) is
     proposed only with the reason the existing pieces cannot do the job (`CLAUDE.md` Plans rule 2).
+19. Never add a cap (a limit on size, count, length or rate) unless a measured or actually
+    experienced incident needs it, named with its date beside the constant; a cap with no
+    such record is removed, never built around (`CLAUDE.md` Code rule 12, 2026-11-12).
 
 ## Verifier Invocation Protocol
 

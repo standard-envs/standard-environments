@@ -1750,12 +1750,6 @@ export function AgentSelector({
                     <Link href="/settings" className="text-accent hover:underline">Add one in Settings</Link>.
                   </span>
                 ) : null}
-                {agent.credentialChoiceOverflow ? (
-                  <span className="font-mono text-[9px] text-faint">
-                    {agent.credentialChoiceOverflow} more usable credential(s)
-                    not listed; mark one default in Settings.
-                  </span>
-                ) : null}
                 {target.credentialId ? (
                   <span
                     className="font-mono text-[9px] text-faint"
