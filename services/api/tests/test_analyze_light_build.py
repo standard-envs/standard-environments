@@ -8,7 +8,8 @@ from test_analyze_board import THREE, _boards, _copied, _metric_rows, _scored
 from test_custom_benchmark_rounds_api import FINISHED, _trial
 from test_watched_groups import _slot
 
-from ge_api.services import analyze_parts
+from ge_api.db.tables import ScoreRefreshQueue
+from ge_api.services import analyze_parts, analyze_stats
 from ge_api.services.analyze_rebuild import rebuild_all_marked
 from ge_api.testing import drain_score_queue, statement_log, worker_sessions
 from ge_core.ports.runner import RunStatus
@@ -124,6 +125,30 @@ async def test_the_runs_last_job_compares_the_run_groups_again(session, users):
 
     assert shared(light.document) == 1
     assert shared(whole.document) == 2
+
+
+async def test_a_runs_last_job_beside_the_tasks_own_change_ends_the_run(
+    session, users, monkeypatch
+):
+    """A batch holding a task's own change and its run's last job marks the run's
+    other families too, so boards without that task still compare again."""
+    _, tasks, _, going = await _going_run(session)
+    marked: list[set[tuple[str, str]]] = []
+    original = analyze_stats.mark_family_boards
+
+    async def spy(active, families, *args, **kwargs):
+        """Record the families a drain marks, then mark them."""
+        marked.append(set(families))
+        return await original(active, families, *args, **kwargs)
+
+    monkeypatch.setattr(analyze_stats, "mark_family_boards", spy)
+    going.status = RunStatus.SUCCEEDED
+    last = tasks[2]
+    session.add(ScoreRefreshQueue(task_org=last.org, task_name=last.name, xact_id=0))
+    await session.flush()
+    await drain_score_queue(session, rebuild=False)
+
+    assert (tasks[0].org, tasks[0].name) in set().union(*marked)
 
 
 async def test_a_light_build_gives_the_whole_builds_descriptive_sections(

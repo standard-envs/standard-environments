@@ -867,13 +867,11 @@ async def drain(session: AsyncSession, queued: Sequence[Any]) -> int:
                         row.job_id is None for row in rows
                     )
                     jobs = {row.job_id for row in rows if row.job_id}
-                    closed, going = (
-                        (set(), False)
-                        if marks_family
-                        else await runs_ended(session, jobs)
-                    )
+                    # Read even beside a family-wide row: a run's last job in the same
+                    # batch still ends the run for the other families it touched.
+                    closed, going = await runs_ended(session, jobs)
                     holds = marks_family or await _holds_a_trial(session, rows)
-                    if holds and going:
+                    if holds and going and not marks_family:
                         # A run still going: its boards recalculate only this change,
                         # and compare again when the run ends.
                         scored = sorted(digests.get((org, name), ()))
