@@ -290,8 +290,8 @@ async def mark_boards(
     why: str = DATA,
     changes: Iterable[tuple[str, str, Iterable[str]]] = (),
 ) -> None:
-    """Mark these boards stale; a later mark moves the digest, a mark is never weakened
-    (definition, data, score), and a score mark adds its *changes* to those there."""
+    """Mark these boards stale; a mark is never weakened (definition, data, score), and
+    a score mark adds its *changes* to those there and moves only a score digest."""
     value: dict[str, Any] = {"why": why}
     if why == SCORE:
         value["changes"] = [[org, name, sorted(found)] for org, name, found in changes]
@@ -316,15 +316,19 @@ async def mark_boards(
             statement.excluded.value["changes"]
         ),
     )
+    # A score under a stronger mark keeps its digest, so the whole build that mark asks
+    # for can still clear it (2026-11-12: two busy boards never left whole builds).
+    under_stronger = sa.and_(given == SCORE, kept != SCORE)
     await session.execute(
         statement.on_conflict_do_update(
             index_elements=["board_id", "part"],
             set_={
-                "digest": statement.excluded.digest,
+                "digest": sa.case(
+                    (under_stronger, table.c.digest), else_=statement.excluded.digest
+                ),
                 "value": sa.case(
+                    (given == SCORE, gathered),
                     (kept == DEFINITION, table.c.value),
-                    (sa.and_(given == SCORE, kept == SCORE), gathered),
-                    (given == SCORE, table.c.value),
                     else_=statement.excluded.value,
                 ),
             },
@@ -368,8 +372,29 @@ async def scored_changes(
 
 
 async def clear_mark(session: AsyncSession, board_id: UUID, seen: str) -> bool:
-    """Clear a board's mark only if it still carries the digest the rebuild saw, so a
-    mark set during the rebuild survives; returns whether it cleared."""
+    """Clear a board's mark only if it still carries the digest the rebuild saw; scores
+    gathered under a stronger mark stay as a score mark. Returns whether it cleared."""
+    mine = (
+        AnalyzeBoardPart.board_id == board_id,
+        AnalyzeBoardPart.part == MARK,
+        AnalyzeBoardPart.digest == seen,
+    )
+    changes = sa.func.coalesce(AnalyzeBoardPart.content["changes"], sa.text("'[]'"))
+    # They may have landed while the build ran: the next pass recalculates only them.
+    left = await session.execute(
+        sa.update(AnalyzeBoardPart)
+        .where(
+            *mine,
+            AnalyzeBoardPart.content["why"].astext != SCORE,
+            sa.func.jsonb_array_length(changes) > 0,
+        )
+        .values(
+            digest=sa.cast(sa.func.clock_timestamp(), sa.Text),
+            content=sa.func.jsonb_build_object("why", SCORE, "changes", changes),
+        )
+    )
+    if left.rowcount:  # type: ignore[attr-defined]
+        return False
     cleared = await session.execute(
         sa.delete(AnalyzeBoardPart).where(
             AnalyzeBoardPart.board_id == board_id,

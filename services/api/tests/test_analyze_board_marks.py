@@ -144,6 +144,47 @@ async def test_a_score_mark_gathers_changes_and_yields_to_a_data_mark(session, u
     assert await analyze_parts.scored_changes(session, [board]) == {}
 
 
+async def _mark(session, board) -> tuple[str, str]:
+    """A board's mark as (digest, why)."""
+    return (await analyze_parts.marks_of(session, [board]))[board]
+
+
+async def test_scores_under_a_data_mark_outlive_its_whole_build_as_a_score_mark(
+    session, users
+):
+    """A job scored under a data mark keeps the digest, so the whole build clears the
+    data mark; what was scored stays as a score mark for a light pass."""
+    _, stored = await _board(session)
+    board = stored.board_id
+    await analyze_parts.mark_boards(session, [board])
+    seen, _ = await _mark(session, board)
+    scored = [("org", "a", ["d1"])]
+    await analyze_parts.mark_boards(session, [board], analyze_parts.SCORE, scored)
+    assert await _mark(session, board) == (seen, "data")
+    assert await analyze_parts.scored_changes(session, [board]) == {}
+    assert not await analyze_parts.clear_mark(session, board, seen)
+    left, why = await _mark(session, board)
+    assert (why, left != seen) == ("score", True)
+    assert await analyze_parts.scored_changes(session, [board]) == {board: scored}
+    assert await analyze_parts.clear_mark(session, board, left)
+    assert await analyze_parts.marks_of(session, [board]) == {}
+
+
+async def test_a_data_mark_during_a_whole_build_still_asks_for_another(session, users):
+    """Data changing while a whole build runs moves the digest: the mark stays data."""
+    _, stored = await _board(session)
+    board = stored.board_id
+    await analyze_parts.mark_boards(session, [board])
+    seen, _ = await _mark(session, board)
+    scored = [("org", "a", ["d1"])]
+    await analyze_parts.mark_boards(session, [board], analyze_parts.SCORE, scored)
+    await analyze_parts.mark_boards(session, [board])
+    assert not await analyze_parts.clear_mark(session, board, seen)
+    digest, why = await _mark(session, board)
+    assert (why, digest != seen) == ("data", True)
+    assert await analyze_parts.scored_changes(session, [board]) == {}
+
+
 async def test_a_definition_mark_is_never_weakened_to_a_data_mark(session, users):
     """A job end after a group save must not make the old page servable again."""
     _, stored = await _board(session)
