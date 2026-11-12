@@ -115,10 +115,13 @@ the `RUN` port (the task's hosts); BuildKit then runs `RUN` workers on its bridg
 network (`--oci-worker-net=bridge`), so their traffic crosses FORWARD rather than
 sharing the daemon's OUTPUT path. Proxy variables make supported downloads work; removing or
 replacing those variables does not grant a direct route. The JVM, corepack's fetch and Yarn 2+
-ignore them, so each recipe is built from a copy that declares their variables after every `FROM`
-(heredoc text skipped) and the build passes the `RUN` proxy in each: `JAVA_TOOL_OPTIONS` as
-`-Dhttp(s).proxyHost`/`-Dhttp(s).proxyPort`, `NODE_USE_ENV_PROXY=1`, and `YARN_HTTP(S)_PROXY`; a variable
-the recipe sets itself is left as written (`BuildNetwork.tool_proxy_variables`, `TaskImageBuilder.tool_proxied`). For `none`, the builder
+ignore them, so each recipe is built from a copy whose every stage (heredoc text skipped) declares
+`ARG GE_BUILD_PROXY_<NAME>` and `ARG <NAME>=${<NAME>:-$GE_BUILD_PROXY_<NAME>}`, and the build passes the
+`RUN` proxy only under those private names: `JAVA_TOOL_OPTIONS` as `-Dhttp(s).proxyHost`/`-Dhttp(s).proxyPort`
+plus `-Daether.connector.http.useSystemProperties=true` (Maven 3.9's resolver reads the JVM proxy only with
+it), `NODE_USE_ENV_PROXY=1`, and `YARN_HTTP(S)_PROXY`. A value the recipe gives a name (a stage `ARG` or
+`ENV`, a global `ARG` a stage redeclares) or a Compose build arg wins by Docker's ARG scoping
+(`BuildNetwork.tool_proxy_variables`, `TaskImageBuilder.tool_proxied`). For `none`, the builder
 also supplies `--network none` to every recipe and image-only import and withholds
 the daemon proxy from `RUN`. The pinned base fetch remains online while task
 commands have no external routes. No client grants host-network or insecure

@@ -57,6 +57,8 @@ BUILDKIT_IMAGE = (
     "moby/buildkit@sha256:"
     "28a898719c18a33f4e8000685287fa36fd0dd9560c6440227d3a732d79bb41d8"
 )
+#: Prefix of the build arguments carrying tool proxy values, never a name a recipe uses.
+TOOL_PROXY_ARG = "GE_BUILD_PROXY_"
 
 
 class TaskImageBuildError(RuntimeError):
@@ -402,18 +404,17 @@ class TaskImageBuilder:
 
     def tool_proxied(self, recipe: ImageRecipe) -> tuple[Path, list[str]]:
         """The recipe and its proxy arguments for tools ignoring HTTP(S)_PROXY: a copy
-        declaring each in every stage, except offline or for one the recipe sets."""
-        # Review (#1765): synchronous on purpose; a few-KB recipe read and copy, beside
-        # the synchronous save() and record() build_recipe makes before a long build.
+        whose stages default each to its TOOL_PROXY_ARG argument; none offline."""
+        # Synchronous on purpose: a few-KB recipe read and copy, beside the synchronous
+        # save() and record() build_recipe makes before a build that runs for minutes.
         variables = {} if self.offline_runs else self.network.tool_proxy_variables()
-        text = recipe.dockerfile.read_text(encoding="utf-8") if variables else ""
+        if not variables:
+            return recipe.dockerfile, []
+        text = recipe.dockerfile.read_text(encoding="utf-8")
         args: list[str] = []
         for name, value in variables.items():
-            if (copy := with_stage_arg(text, name)) is not None:
-                text = copy
-                args += ["--build-arg", f"{name}={value}"]
-        if not args:
-            return recipe.dockerfile, []
+            text = with_stage_arg(text, name, TOOL_PROXY_ARG + name)
+            args += ["--build-arg", f"{TOOL_PROXY_ARG}{name}={value}"]
         path = self.root / f"{recipe.key.replace('/', '-')}.Dockerfile"
         path.write_text(text, encoding="utf-8")
         ignore = recipe.dockerfile.with_name(f"{recipe.dockerfile.name}.dockerignore")
@@ -422,6 +423,8 @@ class TaskImageBuilder:
         return path, args
 
     async def build_recipe(self, recipe: ImageRecipe, timeout: float) -> None:
+        """Build *recipe* to its tag and OCI layout within *timeout*, behind the build
+        network, from tool_proxied's copy when its tools need the proxy passed."""
         tag = f"{self.name}:{recipe.key.replace('/', '-')}"
         layout = self.root / recipe.key.replace("/", "-")
         self.images[recipe.key] = tag

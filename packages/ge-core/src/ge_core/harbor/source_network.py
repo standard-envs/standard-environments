@@ -346,14 +346,19 @@ class BuildNetwork:
 
     def jvm_proxy_options(self, proxy: str | None = None) -> str | None:
         """`JAVA_TOOL_OPTIONS` naming *proxy* (the RUN steps' by default): the JVM
-        ignores HTTP(S)_PROXY, so Maven, Gradle and sbt reach nothing without these."""
+        ignores HTTP(S)_PROXY; Maven 3.9 reads these only with useSystemProperties."""
         url = urlsplit(proxy or self.run_proxy_url or self.proxy_url or "")
         if not (url.hostname and url.port):
             return None
         return " ".join(
-            f"-D{scheme}.proxy{key}={value}"
-            for scheme in ("http", "https")
-            for key, value in (("Host", url.hostname), ("Port", url.port))
+            [
+                *(
+                    f"-D{scheme}.proxy{key}={value}"
+                    for scheme in ("http", "https")
+                    for key, value in (("Host", url.hostname), ("Port", url.port))
+                ),
+                "-Daether.connector.http.useSystemProperties=true",
+            ]
         )
 
     def tool_proxy_variables(self, proxy: str | None = None) -> dict[str, str]:

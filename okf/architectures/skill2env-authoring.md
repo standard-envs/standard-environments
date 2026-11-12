@@ -758,7 +758,8 @@ The ordinary GE runner hosts generation and credential-free packaging on separat
 disposable phase VMs. The task defines independent agent/world and grader recipes;
 those are built on the execution host, rather than pre-published as platform images.
 Their Maven, Gradle, sbt, corepack and Yarn 2+ steps reach the build proxy through the variables
-`BuildNetwork.tool_proxy_variables` names, which the builder declares in each stage of the copy it builds.
+`BuildNetwork.tool_proxy_variables` names, which every stage of the copy the builder builds defaults to a
+private `GE_BUILD_PROXY_<NAME>` build argument.
 A grader recipe built `FROM` the agent/world image repeats that build and gets both build clocks
 added together.
 Both phases reuse one owned reservation and launch attempt. Only the trusted host

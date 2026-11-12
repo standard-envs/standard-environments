@@ -174,7 +174,8 @@ async def test_run_steps_get_their_own_port_and_hosts(tmp_path):
     environment = network.container_environment()
     assert environment["JAVA_TOOL_OPTIONS"] == (
         "-Dhttp.proxyHost=172.18.0.2 -Dhttp.proxyPort=3128 "
-        "-Dhttps.proxyHost=172.18.0.2 -Dhttps.proxyPort=3128"
+        "-Dhttps.proxyHost=172.18.0.2 -Dhttps.proxyPort=3128 "
+        "-Daether.connector.http.useSystemProperties=true"
     )
     assert environment["NODE_USE_ENV_PROXY"] == "1"
     assert environment["YARN_HTTPS_PROXY"] == "http://172.18.0.2:3128"

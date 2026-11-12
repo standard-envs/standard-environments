@@ -256,38 +256,19 @@ def _dockerfile_instructions(text: str, ends: list[int] | None = None) -> Iterat
         yield line
 
 
-def _assigned_names(line: str) -> set[str]:
-    """The names an ARG or ENV instruction gives a value, exactly as written; a bare
-    `ARG NAME` only declares, and takes the value a build argument passes."""
-    command, rest = (line.split(None, 1) + ["", ""])[:2]
-    if command.upper() not in ("ARG", "ENV"):
-        return set()
-    try:
-        words = shlex.split(rest)
-    except ValueError:
-        words = rest.split()
-    if command.upper() == "ENV" and words and "=" not in words[0]:
-        return {words[0]}  # the legacy `ENV NAME value` form
-    if command.upper() == "ARG":
-        words = [word for word in words if "=" in word]
-    return {word.split("=", 1)[0] for word in words}
-
-
-def with_stage_arg(text: str, name: str) -> str | None:
-    """*text* with `ARG name` declared after every FROM, so its RUN steps see that
-    build argument; None when a stage's own ARG or ENV sets *name*."""
+def with_stage_arg(text: str, name: str, source: str) -> str:
+    """*text* with every stage defaulting *name* to build argument *source*; by ARG
+    scoping, a value the recipe, a global ARG or a build argument gives *name* wins."""
     ends: list[int] = []
     after = set()
     for line in _dockerfile_instructions(text, ends):
         if _FROM.match(line):
             after.add(ends[-1])
-        elif after and name in _assigned_names(line):
-            return None
     out = []
     for number, line in enumerate(io.StringIO(text.lstrip("\ufeff"), newline=None), 1):
         out.append(line if line.endswith("\n") else line + "\n")
         if number in after:
-            out.append(f"ARG {name}\n")
+            out.append(f"ARG {source}\nARG {name}=${{{name}:-${source}}}\n")
     return "".join(out)
 
 
