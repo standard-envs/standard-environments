@@ -7,6 +7,9 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+#: The `[metadata.ge] image_policy` that builds each image from its recipe per trial.
+IMAGE_POLICY_ON_DEMAND = "on_demand"
+
 STEPS_DIR = "steps"
 #: The most entries an upload may hold, the per-task limit dataset import applies;
 #: every step ships its own instruction.md, so no valid task declares more steps.
