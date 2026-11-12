@@ -383,6 +383,36 @@ def _prune_empty_parent_directories(
     return updated
 
 
+def _reads_outright(principal: Principal, contributor_id: str) -> bool:
+    """Whether *principal* reads a draft by *contributor_id* without asking its base
+    task: an operator, or the draft's own author."""
+    return principal.is_admin or contributor_id == principal.user_id
+
+
+async def readable_drafts(
+    session: AsyncSession, principal: Principal, ids: set[UUID]
+) -> set[UUID]:
+    """The drafts among *ids* that *principal* may read: their own (any, for operators)
+    in one query, and another author's only through `_draft_row`'s base-task rule."""
+    rows = (
+        await session.execute(
+            sa.select(TaskDraft.draft_id, TaskDraft.contributor_id).where(
+                TaskDraft.draft_id.in_(ids)
+            )
+        )
+    ).all()
+    readable = {draft for draft, owner in rows if _reads_outright(principal, owner)}
+    for draft_id, _ in rows:
+        if draft_id in readable:
+            continue
+        try:
+            await _draft_row(session, principal, draft_id)
+        except AuthoringNotFound:
+            continue
+        readable.add(draft_id)
+    return readable
+
+
 async def _draft_row(
     session: AsyncSession,
     principal: Principal,
@@ -403,7 +433,7 @@ async def _draft_row(
 
     async def visible(draft: TaskDraft, task: Task | None) -> bool:
         """Admit draft owners, operators or callers authorized to edit its base task."""
-        if principal.is_admin or draft.contributor_id == principal.user_id:
+        if _reads_outright(principal, draft.contributor_id):
             return True
         if task is None:
             return False

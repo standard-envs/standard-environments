@@ -79,7 +79,7 @@ async def _rest_readable_harbor_checks(
     session: AsyncSession, principal: Principal, ids: set[UUID]
 ) -> set[UUID]:
     """The task versions and drafts whose Harbor checks card the viewer may read."""
-    from ge_api.db.tables import Task, TaskDraft
+    from ge_api.db.tables import Task
     from ge_api.services import authoring
     from ge_api.services.task_access import visible_to
 
@@ -88,20 +88,8 @@ async def _rest_readable_harbor_checks(
             sa.select(Task.task_id).where(Task.task_id.in_(ids), visible_to(principal))
         )
     )
-    # Ids naming no draft drop in one query; only real drafts take the draft read rule.
-    existing = set(
-        await session.scalars(
-            sa.select(TaskDraft.draft_id).where(TaskDraft.draft_id.in_(ids - tasks))
-        )
-    )
-    drafts: set[UUID] = set()
-    for draft_id in existing:
-        try:
-            await authoring.get_draft(session, principal, draft_id)
-        except authoring.AuthoringNotFound:
-            continue
-        drafts.add(draft_id)
-    return tasks | drafts
+    # Unknown ids and the viewer's own drafts resolve in one query (`readable_drafts`).
+    return tasks | await authoring.readable_drafts(session, principal, ids - tasks)
 
 
 #: Kinds a page waits on in states Zero does not serve (a queued analysis), so their

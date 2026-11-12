@@ -506,20 +506,12 @@ async def test_a_drafts_card_subject_follows_the_draft_read_rule(
 async def test_ids_that_name_no_draft_cost_no_per_draft_read(
     client, session, users, monkeypatch
 ) -> None:
-    """A stream may name many unknown ids; they drop in one query, and only real drafts
-    take the draft read rule. Before, each one ran its own `get_draft`."""
+    """A stream may name many unknown ids; they drop in one query, and the viewer's own
+    draft needs no per-draft read either. Before, each one ran its own `get_draft`."""
     from ge_api.services import authoring
 
     draft = await _create_draft(client, users, name="harbor-checks-live-many")
-    real = authoring.get_draft
-    calls: list[UUID] = []
-
-    async def counting_get_draft(session, principal, draft_id, **kwargs):
-        """Count each per-draft read, then do it."""
-        calls.append(draft_id)
-        return await real(session, principal, draft_id, **kwargs)
-
-    monkeypatch.setattr(authoring, "get_draft", counting_get_draft)
+    calls = _count_draft_reads(monkeypatch, authoring)
     viewer = await DatabasePrincipalRepository.read_principal(
         session, users["contributor"]
     )
@@ -530,7 +522,52 @@ async def test_ids_that_name_no_draft_cost_no_per_draft_read(
     readable = await readable_subjects(session, viewer, subjects)
 
     assert readable == {f"harbor_checks:{draft['draft_id']}"}
-    assert calls == [UUID(draft["draft_id"])]
+    assert calls == []
+
+
+async def test_a_contributors_own_drafts_resolve_in_one_query(
+    client, session, users, monkeypatch
+) -> None:
+    """A contributor's own drafts on one stream resolve in one query; only another
+    author's draft takes the per-draft rule. Before, each owned draft ran a read."""
+    from ge_api.services import authoring
+
+    own = [
+        await _create_draft(client, users, name=f"harbor-checks-own-{n}")
+        for n in range(3)
+    ]
+    made = await client.post(
+        "/drafts",
+        headers=as_user(users["reviewer"]),
+        json={"org": "harbor-checks-others", "name": "not-mine"},
+    )
+    assert made.status_code == 200, made.text
+    other = made.json()
+    calls = _count_draft_reads(monkeypatch, authoring)
+    viewer = await DatabasePrincipalRepository.read_principal(
+        session, users["contributor"]
+    )
+    assert viewer is not None
+    subjects = [f"harbor_checks:{d['draft_id']}" for d in [*own, other]]
+
+    readable = await readable_subjects(session, viewer, subjects)
+
+    assert readable == {f"harbor_checks:{d['draft_id']}" for d in own}
+    assert calls == [UUID(other["draft_id"])]
+
+
+def _count_draft_reads(monkeypatch, authoring) -> list[UUID]:
+    """Record each per-draft read rule call the live-subject check makes."""
+    real = authoring._draft_row
+    calls: list[UUID] = []
+
+    async def counting(session, principal, draft_id, **kwargs):
+        """Count the read, then do it."""
+        calls.append(draft_id)
+        return await real(session, principal, draft_id, **kwargs)
+
+    monkeypatch.setattr(authoring, "_draft_row", counting)
+    return calls
 
 
 async def test_a_drafts_card_is_read_for_the_revision_asked_about(
