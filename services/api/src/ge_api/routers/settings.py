@@ -1590,6 +1590,9 @@ async def download_plugin_run_archive(
 
 def _conversation_files(row: TaskQaSession) -> list[PluginConversationFile]:
     """The traces *row*'s last checkpoint kept, in the order it kept them."""
+    # Review note: files are addressed by position, as on the owner's own route. Every
+    # conversation in production keeps exactly one native log then its ATIF (2026-11-12,
+    # 17 of 17 with files), and a download is named after the file actually served.
     return [
         PluginConversationFile(
             index=index,

@@ -684,3 +684,26 @@ it("tells a non-admin when no plugin is open to everyone", async () => {
 
   expect(await screen.findByText("No plugins are open to everyone right now.")).toBeInTheDocument();
 });
+
+/** A row opened before the first answer shows the files a later read of the list brings. */
+it("shows a conversation's traces once the list has them, in a row opened before any were kept", async () => {
+  const user = userEvent.setup();
+  const builder: pluginsApi.PluginSettings = { ...UNSET, plugin: "benchmark-builder", title: "Benchmark builder", conversational: true, launch: "everyone" };
+  const row = { sessionId: "0f6e5c1a-2b7d-4c3e-9a41-6d2f8b7c9e10", ownerId: "dev-contributor", status: "running", agent: "codex", model: "gpt-6-luna", error: null, createdAt: "2026-11-11T16:09:30Z" };
+  const atif = { index: 1, path: ".codex/sessions/rollout-a.jsonl.atif.json", format: "atif", atifStatus: null, sizeBytes: 640 };
+  vi.spyOn(pluginsApi, "fetchPluginSettings").mockResolvedValue([builder]);
+  vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
+  const listed = vi.spyOn(pluginsApi, "fetchPluginConversations").mockResolvedValue([{ ...row, files: [] }]);
+  nav.go("/settings?section=plugins&plugin=benchmark-builder");
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><Plugins /></QueryClientProvider>);
+  const panel = await screen.findByRole("region", { name: "Recent conversations" });
+  await user.click(await within(panel).findByRole("button", { name: /dev-contributor.*gpt-6-luna.*running/ }));
+  expect(await within(panel).findByText(/Nothing kept yet/)).toBeInTheDocument();
+
+  listed.mockResolvedValue([{ ...row, status: "idle", files: [atif] }]);
+  await client.invalidateQueries({ queryKey: ["settings", "plugins", "benchmark-builder", "conversations"] });
+
+  expect(await within(panel).findByRole("button", { name: atif.path })).toBeInTheDocument();
+  expect(within(panel).queryByText(/Nothing kept yet/)).not.toBeInTheDocument();
+});

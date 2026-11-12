@@ -412,8 +412,8 @@ interface KeptFile {
   readonly note?: string;
 }
 
-/** One row of a plugin's recent work, a run or a conversation: its line, where its
- *  files come from, and how one of them (or all, for null) is downloaded. */
+/** One row of a plugin's recent work, a run or a conversation: its line, its files (listed
+ *  on opening, or already in hand), and how one of them (or all, for null) is downloaded. */
 interface KeptRow {
   readonly id: string;
   readonly createdAt: string;
@@ -422,7 +422,7 @@ interface KeptRow {
   readonly status: string;
   readonly reportHref?: string;
   readonly empty: string;
-  readonly files: (signal: AbortSignal) => Promise<readonly KeptFile[]>;
+  readonly files: readonly KeptFile[] | ((signal: AbortSignal) => Promise<readonly KeptFile[]>);
   readonly download: (key: string | null) => Promise<{ readonly filename: string; readonly blob: Blob }>;
 }
 
@@ -449,7 +449,7 @@ function atifNote(file: PluginConversationFile): string | undefined {
   return undefined;
 }
 
-/** A conversation as a row: its traces came with it, so opening it reads nothing more. */
+/** A conversation as a row: its traces came with it, so opening it reads nothing more and caches none. */
 function conversationRow(row: PluginConversation): KeptRow {
   return {
     id: row.sessionId,
@@ -458,7 +458,7 @@ function conversationRow(row: PluginConversation): KeptRow {
     detail: displayModelName(row.model) ?? row.agent,
     status: row.status,
     empty: "Nothing kept yet; traces appear after the first answer.",
-    files: async () => row.files.map((file) => ({ key: String(file.index), label: file.path, note: atifNote(file) })),
+    files: row.files.map((file) => ({ key: String(file.index), label: file.path, note: atifNote(file) })),
     download: (key) => {
       const file = row.files.find((item) => String(item.index) === key);
       return file ? fetchPluginConversationFile(row.sessionId, file) : fetchPluginConversationArchive(row.sessionId);
@@ -499,11 +499,14 @@ function PluginRuns({ plugin, conversational }: { plugin: string; conversational
 function RunFiles({ row }: { row: KeptRow }) {
   const [open, setOpen] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
-  const files = useQuery({
+  const listed = typeof row.files === "function" ? row.files : undefined;
+  const read = useQuery({
     queryKey: [...PLUGINS_KEY, "run-files", row.id],
-    queryFn: ({ signal }) => row.files(signal),
-    enabled: open,
+    queryFn: ({ signal }) => listed!(signal),
+    enabled: open && listed !== undefined,
   });
+  // Files that came with the row are shown as they are, so a newer list is never hidden by a cached copy.
+  const kept = listed ? read.data : (row.files as readonly KeptFile[]);
   /** Save one kept file, or everything as a `.zip` when *key* is null. */
   const download = async (key: string | null) => {
     setFailed(null);
@@ -530,17 +533,17 @@ function RunFiles({ row }: { row: KeptRow }) {
                 open the report
               </a>
             ) : null}
-            {files.data?.length ? (
+            {kept?.length ? (
               <button type="button" className="font-mono text-[11px] text-accent hover:underline" onClick={() => void download(null)}>
                 download all (.zip)
               </button>
             ) : null}
           </div>
-          {files.isPending ? <p className="font-mono text-[11px] text-faint">Reading files…</p> : null}
-          {files.isError ? <p role="alert" className="text-err">Could not list the files.</p> : null}
-          {files.data?.length === 0 ? <p className="font-mono text-[11px] text-faint">{row.empty}</p> : null}
+          {listed && read.isPending ? <p className="font-mono text-[11px] text-faint">Reading files…</p> : null}
+          {listed && read.isError ? <p role="alert" className="text-err">Could not list the files.</p> : null}
+          {kept?.length === 0 ? <p className="font-mono text-[11px] text-faint">{row.empty}</p> : null}
           <ul className="space-y-0.5">
-            {files.data?.map((file) => (
+            {kept?.map((file) => (
               <li key={file.key} className="flex flex-wrap items-baseline gap-2">
                 <button type="button" className="break-all text-left font-mono text-[11px] text-accent hover:underline" onClick={() => void download(file.key)}>
                   {file.label}
