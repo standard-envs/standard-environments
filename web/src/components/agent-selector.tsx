@@ -758,6 +758,7 @@ export function AgentSelector({
   onModelSettingsReady,
   pickHarnessVersions = false,
   ownRoutesOnly = false,
+  platformRoutes = true,
   targetLocked = false,
   onLoadAgentModels,
   onRelist,
@@ -823,6 +824,8 @@ export function AgentSelector({
   pickHarnessVersions?: boolean;
   /** A campaign's launch: the caller's own routes only, each with why it cannot be used. */
   ownRoutesOnly?: boolean;
+  /** False where the platform key never runs (a plugin pick): its routes are not offered. */
+  platformRoutes?: boolean;
   /** A join: the card stays as its host seeded it, and only the route can change. */
   targetLocked?: boolean;
   /** Reads a picked agent in full; a target is added from the row this resolves with. */
@@ -1440,7 +1443,7 @@ export function AgentSelector({
               ? undefined
               : "";
           const sourceCount =
-            platformProviders.length +
+            (platformRoutes ? platformProviders.length : 0) +
             selfHostedSources.length +
             byokRoutes.length +
             (offersNativeRoute ? 1 : 0);
@@ -1660,7 +1663,8 @@ export function AgentSelector({
                         );
                       }}
                     >
-                      {ownRoutesOnly && !routeValue.startsWith("byok:") && routeValue !== target.credentialId && routeValue !== "credential" ? (
+                      {(ownRoutesOnly && !routeValue.startsWith("byok:") && routeValue !== target.credentialId && routeValue !== "credential") ||
+                      (!platformRoutes && routeValue.startsWith("platform:")) ? (
                         <option value={routeValue} disabled>
                           choose your API key or sign-in…
                         </option>
@@ -1713,7 +1717,7 @@ export function AgentSelector({
                           </option>
                         );
                       })}
-                      {(ownRoutesOnly ? [] : platformProviders).map((provider) => {
+                      {(ownRoutesOnly || !platformRoutes ? [] : platformProviders).map((provider) => {
                         const refusal = platformRefusalFor(provider);
                         if (!offered(`platform:${provider}`, refusal)) return null;
                         return (

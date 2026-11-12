@@ -593,8 +593,9 @@ class HarborChecksCard:
     oracle_trial_id: UUID | None
     #: The judge the run's grader used, as `judge_label` names it; None for none.
     judge: str | None = None
-    #: The task's grader calls the launch's judge (its task.toml forwards it).
-    judge_needed: bool = False
+    #: The task's grader calls the launch's judge (its task.toml forwards it); None for
+    #: a run pressed before the press recorded that.
+    judge_needed: bool | None = None
 
 
 #: The Oracle line's result when its grader needed a judge the pick could not be.
@@ -602,7 +603,7 @@ UNJUDGED_ORACLE = "void: the grader needs an AI judge and this pick cannot judge
 
 
 def with_judge_reason(
-    lines: list[LineItem], *, needed: bool, judge: str | None
+    lines: list[LineItem], *, needed: bool | None, judge: str | None
 ) -> list[LineItem]:
     """*lines*, a void Oracle line saying why when its grader needed a judge and the
     press could name none."""
@@ -618,11 +619,12 @@ def with_judge_reason(
 
 async def _job_judge(
     session: AsyncSession, job: JobSubmission
-) -> tuple[bool, str | None]:
-    """Whether the press found the task judged (a run from before it recorded that
-    reads no), and the judge its env rows name, as "backend · model"."""
+) -> tuple[bool | None, str | None]:
+    """Whether the press found the task judged (None for a run from before it recorded
+    that), and the judge its env rows name, as "backend · model"."""
     checks = (job.harbor_job_config or {}).get(CHECKS_CONFIG_KEY)
-    needed = isinstance(checks, dict) and checks.get("judge_needed") is True
+    recorded = checks.get("judge_needed") if isinstance(checks, dict) else None
+    needed = recorded if isinstance(recorded, bool) else None
     found = (await judge_selectors_for_jobs(session, [job.job_id])).get(job.job_id)
     if found is None:
         return needed, None
