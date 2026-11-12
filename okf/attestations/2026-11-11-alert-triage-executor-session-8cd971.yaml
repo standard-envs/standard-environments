@@ -257,3 +257,10 @@
   status: pass
   method: "Re-read the attempt-key bullet against metering._close_cloud_run and plugin_runs.finish's close call; did not re-read the rest of the note."
   details: "Round 10: a failed Batch create's attempt is closed at finish."
+- note: "okf/architectures/alert-triage.md"
+  by: "claude/alert-triage-executor-session"
+  at: "2026-11-12T03:39:17Z"
+  kind: reread
+  status: pass
+  method: "Re-read the outcome bullet against finish.publish, finish.report, _write and the fixer prompt; did not re-read the rest of the note."
+  details: "Round 10: ready refused after a failed publish; blocked plans end needs_you."

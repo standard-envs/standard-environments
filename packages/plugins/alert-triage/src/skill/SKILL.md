@@ -26,7 +26,8 @@ The commands run from your home folder, with this skill's folder as `<skill>`. T
 
    `PYTHONPATH=<skill>/graph python3 -m alert_triage.execute.finish review --repo repo --target <target> --model claude-sonnet-5-5 --findings-file <report>/review.json`
 
-   Then fix the valid findings.
+   Then fix the valid findings. If the plan cannot be carried out, skip publishing and run step 5's
+   `report` with `--state needs-you --rounds 0 --note "<what blocks it>"`.
 3. Publish. This commits what is left on the branch as the signed-in account, pushes it through the
    target's pre-push hook, and opens the pull request with your body (or finds the one already open):
 

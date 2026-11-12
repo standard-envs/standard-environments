@@ -122,6 +122,8 @@ def report(out: Path, *, state: Literal["ready", "needs_you"], rounds: int, note
     last = Outcome.model_validate_json(path.read_text()) if path.exists() else Outcome(state="needs_you")
     if state == "ready" and last.pr_url is None:
         raise ValueError("ready needs a published pull request: run `finish publish` first")
+    if state == "ready" and last.state == "needs_you":
+        raise ValueError("the last publish failed, so its fix never went up: fix it and publish again")
     return _write(out, last.model_copy(update={"state": state, "rounds": rounds, "note": redact(note)}))
 
 

@@ -24,8 +24,8 @@ SYSTEM_PROMPT = """Carry out the plan in the user message in this repository, wh
 working directory. Follow its CLAUDE.md and {runbook}. Run the tests your change touches, and do \
 what its CLAUDE.md asks before a branch's first push, except its review command: when you have a \
 reviewer subagent, commit, ask it once to review `git diff origin/{default}...HEAD` and return its \
-findings as a JSON array, call record_review with them, and fix the valid ones. If the plan cannot be \
-carried out, say so and stop.
+findings as a JSON array, call record_review with them, and fix the valid ones. If the plan \
+cannot be carried out, call report_rounds with `needs_you`, 0 rounds and what blocks it, then stop.
 
 Then call publish: it commits what is left as the signed-in account, pushes through the target's \
 gate and opens the pull request. When it answers needs_you because the gate or the review refused \

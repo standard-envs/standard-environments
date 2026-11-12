@@ -330,3 +330,17 @@ def test_a_failed_pr_create_after_the_push_ends_needs_you(repo, run_dir, target,
     assert (done.state, done.branch, done.pr_url) == ("needs_you", BRANCH, None)
     assert "502" in (done.note or "")
     assert Outcome.model_validate_json((run_dir / "out" / OUTCOME).read_text()).state == "needs_you"
+
+
+def test_ready_is_refused_after_a_failed_publish(repo, run_dir, target, gh, signed_in):
+    """A republish that failed keeps the earlier PR's link, but the fix it carried never
+    went up, so `ready` is refused until a publish succeeds (PR 1773 review)."""
+    (repo / "fix.txt").write_text("fixed\n")
+    assert publish_in(repo, run_dir, target).state == "opened"
+    gh.open_url = URL
+    Path(target.pre_push_hook).write_text("#!/bin/sh\nexit 1\n")
+    (repo / "fix.txt").write_text("fixed again\n")
+    assert publish_in(repo, run_dir, target).state == "needs_you"
+
+    with pytest.raises(ValueError, match="publish again"):
+        report(run_dir / "out", state="ready", rounds=1, note="")

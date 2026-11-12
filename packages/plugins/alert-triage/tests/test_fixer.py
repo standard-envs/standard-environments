@@ -136,3 +136,12 @@ def test_the_real_fixer_offers_the_reviewer_subagent_and_records_its_review(tmp_
     assert any(line.startswith("task:") and "reviewer" in line for line in described)
     assert tool.invoke({"findings": [{"file": "a.py", "summary": "x"}]}) == str(tmp_path / "r.json")
     assert recorded == [[{"file": "a.py", "summary": "x"}]]
+
+
+def test_a_blocked_plan_is_reported_as_needs_you():
+    """A plan the fixer cannot carry out ends needs-you through report_rounds, so the
+    fallback publish never turns it into no-change (PR 1773 review)."""
+    from alert_triage.execute.fixer import fixer_prompt
+
+    text = fixer_prompt(runbook="r.md", repo="davidbzyk/ge-smoke-target", kit=Path("/k"), watcher=Path("/w.sh"))
+    assert "cannot be carried out, call report_rounds with `needs_you`" in text
