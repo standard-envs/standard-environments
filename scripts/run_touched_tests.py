@@ -52,8 +52,21 @@ SHARED_MAKEFILE = Path(__file__).resolve().parents[1] / "Makefile"
 TOOLING = Path(__file__).resolve().parent
 TEMP_GUARD = "cli/tests/test_temp_folder_guard.py"
 TEMP_GUARD_DONE = "GE_PRE_PUSH_TEMP_GUARD_DONE"
+#: Tests that compare the installed Harbor with what GE records about it.
+HARBOR_READERS = (
+    "packages/ge-core/tests/test_harbor_pin.py",
+    "packages/ge-core/tests/test_harbor_pin_artifacts.py",
+    "packages/ge-core/tests/test_harness_host_coverage.py",
+    "packages/ge-core/tests/test_harness_launch_snapshot.py",
+    "packages/ge-core/tests/test_harness_registry_integrity.py",
+    "packages/ge-core/tests/test_launch_options.py",
+    "services/api/tests/test_agents_roster.py",
+)
 # Slash-free guard patterns match basenames, as the repository-wide scans do.
 SHARED_GUARD_INPUTS = {
+    # The lock decides which Harbor, and which libraries it loads, are installed;
+    # a pin move changes it and no Harbor test names it.
+    **dict.fromkeys(HARBOR_READERS, ("uv.lock",)),
     # A new revision is named by no test, and the head constant is written by hand.
     "services/api/tests/test_migrations_report.py": (
         "services/api/migrations/versions/*",
@@ -413,10 +426,10 @@ def python_surface(path: str) -> str | None:
     if path.startswith("cli/"):
         return "cli/tests"
     parts = Path(path).parts
-    if len(parts) >= 4 and parts[:2] == ("packages", "plugins"):
+    if parts[:2] == ("packages", "plugins"):
         # A plugin (packages/plugins/<name>/) is not a uv package; its tests sit
-        # beside it.
-        return f"packages/plugins/{parts[2]}/tests"
+        # beside it. A file directly in the folder is in no plugin.
+        return f"packages/plugins/{parts[2]}/tests" if len(parts) >= 4 else None
     if len(parts) >= 3 and parts[0] in {"packages", "services"}:
         return f"{parts[0]}/{parts[1]}/tests"
     return None
@@ -482,9 +495,11 @@ def _suites_naming(path: str) -> list[str]:
     return list(dict.fromkeys(found))
 
 
-def _dotted_names(path: str) -> list[str]:
-    """Resolve src modules and scripts packages; only direct scripts have bare names."""
-    return surface_map.dotted_names(path)
+def _dotted_names(path: str, tree: str | None = None) -> list[str]:
+    """Resolve src modules and scripts packages in *tree* (its plugin includes too),
+    else this script's checkout; only direct scripts have bare names."""
+    with surface_map.mapping(Path(tree) if tree else surface_map.REPO):
+        return surface_map.dotted_names(path)
 
 
 @functools.cache
@@ -502,7 +517,7 @@ def _module_files(tree: str) -> dict[str, tuple[str, ...]]:
     """Map tracked dotted modules and direct scripts' bare aliases to their files."""
     modules: dict[str, list[str]] = {}
     for path in _tracked_python_files(tree):
-        for name in _dotted_names(path):
+        for name in _dotted_names(path, tree):
             modules.setdefault(name, []).append(path)
     return {name: tuple(paths) for name, paths in modules.items()}
 
@@ -958,7 +973,7 @@ def _pytest_plugin_importers(tree: str) -> dict[str, frozenset[str]]:
 def _pytest_plugin_readers(path: str) -> list[str]:
     """Find explicit plugin readers even when the source file is gone."""
     tree = str(Path.cwd())
-    names = set(_dotted_names(path))
+    names = set(_dotted_names(path, tree))
     test_root = python_test_root(path) if python_test_role(path) == "runnable" else None
     if test_root:
         names.add(Path(path).stem)
@@ -992,7 +1007,7 @@ def _pytest_plugin_readers(path: str) -> list[str]:
 
 def _importers_of_deleted(tree: str, path: str) -> set[str]:
     """The files still importing a module *path* deleted, by the name it had."""
-    gone = _dotted_names(path)
+    gone = _dotted_names(path, tree)
     return {
         file
         for file, imported in _import_names(tree).items()

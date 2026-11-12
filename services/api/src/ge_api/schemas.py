@@ -70,7 +70,7 @@ from ge_api.services.effective_effort import effective_effort
 from ge_api.services.orgs import org_name_problem
 from ge_api.services.sandbox_stage import SandboxPhase, SandboxStage
 from ge_api.services.trial_analysis import BlockedCode
-from ge_core.credentials.usage import UsageStatus
+from ge_core.credentials.usage import MAX_STATED_BALANCE, UsageStatus
 from ge_core.harbor.harness_releases import VersionCheck
 from ge_core.harbor.launch_options import GATEWAY_OPTION_PROVIDERS
 from ge_core.harbor.provider_support import KeyResolution
@@ -130,7 +130,11 @@ from ge_core.models.trial import (
     validate_reward_outcome,
 )
 from ge_core.ports.identity import Capability, Role
-from ge_core.ports.model_gateway import CatalogFreshness, CatalogUnavailableReason
+from ge_core.ports.model_gateway import (
+    CatalogFreshness,
+    CatalogUnavailableReason,
+    ModelTarget,
+)
 from ge_core.ports.runner import RunStatus
 from ge_core.repo_manifest import MAX_MANIFEST_PATH, manifest_path
 from ge_core.retry_policy import SystemErrorKind
@@ -655,6 +659,57 @@ class GateRunRead(BaseModel):
     env: JobEnvSelectors = Field(default_factory=JobEnvSelectors)
 
 
+class HarborChecksRequest(BaseModel):
+    """Press Harbor checks: nop, oracle, analyze, check and lint, in order."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    #: The draft revision the presser saw; required for a draft, unused for a task.
+    expected_revision_id: UUID | None = None
+    judge_credential_id: UUID | None = None
+    env: JobEnvSelectors = Field(default_factory=JobEnvSelectors)
+
+
+class HarborChecksLineRead(BaseModel):
+    """One numbered line of the report card; `passed` is null until it ran."""
+
+    number: int
+    step: str
+    label: str
+    passed: bool | None
+    result: str
+
+
+class HarborChecksRunRead(BaseModel):
+    """The latest run behind a card: its lines and the evidence each one read."""
+
+    job_id: UUID
+    digest: str
+    agent: str
+    model: str
+    harbor_version: str
+    job_status: str
+    created_at: datetime
+    recorded_at: datetime | None
+    lines: list[HarborChecksLineRead]
+    #: The tail's report: analyze per trial, check per criterion, lint findings.
+    report: dict[str, Any] | None
+    nop_trial_id: UUID | None
+    oracle_trial_id: UUID | None
+
+
+class HarborChecksRead(BaseModel):
+    """A version's report card, readable by anyone who can see the version."""
+
+    state: Literal["none", "running", "failed_lines", "passed"]
+    #: The caller may press now: allowed to run, nothing running, not all passed.
+    can_run: bool
+    #: The caller has saved the CLI, model and key a press runs on (Settings, Plugins).
+    has_pick: bool = False
+    estimated_usd: float
+    run: HarborChecksRunRead | None = None
+
+
 HarnessVersionPicks = dict[
     Annotated[str, StringConstraints(min_length=1, max_length=200)],
     Annotated[str, StringConstraints(min_length=1, max_length=64)],
@@ -669,10 +724,22 @@ CompactionChoices = dict[
 
 
 class ModelTargetRequest(BaseModel):
+    """An exact target a launch names, parsed into the id ModelTarget holds."""
+
     model_config = ConfigDict(extra="forbid")
 
     harness: str = Field(min_length=1, max_length=200)
     provider_model_id: str = Field(min_length=1, max_length=200)
+
+    @model_validator(mode="after")
+    def _as_model_target(self) -> Self:
+        """Refuse what ModelTarget refuses here, as a 422; store the id it keeps."""
+        # Round completion rebuilds stored targets, which their launch already built
+        # as ModelTargets; no client sends both `x` and `openrouter/x` in one launch.
+        self.provider_model_id = ModelTarget(
+            self.harness, self.provider_model_id
+        ).provider_model_id
+        return self
 
 
 def _lane_provider_schema(schema: dict[str, Any]) -> None:
@@ -1162,6 +1229,11 @@ class RunGroupLaunchRequest(BaseModel):
         default_factory=dict, max_length=16
     )
     model_effort: str | None = Field(default=None, min_length=1, max_length=32)
+    #: Names no level, as a round recorded at the CLI's default ran; round fills set it.
+    # Review finding shown invalid (PR 1762): any API caller may set it, as the approved
+    # plan's rules box chose; it only reproduces a pre-#1686 default round, is refused
+    # beside a level, and only server-built round plans set it, never the launcher.
+    keeps_default_effort: bool = False
     #: Same as `JobSubmitRequest`; None takes each task's own default.
     continue_until_budget: bool | None = None
     #: Same as `JobSubmitRequest`, applied to every child job.
@@ -3486,6 +3558,16 @@ class UserCredentialCreate(BaseModel):
     expires_at: datetime | None = None
     #: The owner's admin key this API key reads its spend through, if any.
     admin_credential_id: UUID | None = None
+    #: An admin key's balance copied from the provider (USD), with the day read.
+    stated_balance: Annotated[Decimal, Field(ge=0, lt=MAX_STATED_BALANCE)] | None = None
+    stated_balance_on: date | None = None
+
+    @model_validator(mode="after")
+    def balance_comes_with_its_day(self) -> UserCredentialCreate:
+        """Refuse a balance without the day it was read, or a day without a balance."""
+        if (self.stated_balance is None) != (self.stated_balance_on is None):
+            raise ValueError("send the balance and the day it was read together")
+        return self
 
     @model_validator(mode="after")
     def api_key_only_providers(self) -> UserCredentialCreate:
@@ -3557,6 +3639,9 @@ class UserCredentialRead(ORMModel):
     gateway_env: dict[str, str] | None = None
     #: The admin key this API key reads its spend through, when one is assigned.
     admin_credential_id: UUID | None = None
+    #: An admin key's entered balance (USD) and the day it was read, when set.
+    stated_balance: Decimal | None = None
+    stated_balance_on: date | None = None
 
 
 class UsageWindowRead(BaseModel):
@@ -3604,11 +3689,20 @@ class UserCredentialUpdate(BaseModel):
     secret: CredentialSecret | SkipJsonSchema[None] = None
     #: An admin key to read this API key's spend through; null removes it.
     admin_credential_id: UUID | None = None
+    #: An admin key's entered balance and its day, sent together; both null clear it.
+    stated_balance: Annotated[Decimal, Field(ge=0, lt=MAX_STATED_BALANCE)] | None = None
+    stated_balance_on: date | None = None
 
     @model_validator(mode="after")
     def some_field_was_set(self) -> UserCredentialUpdate:
         if not self.model_fields_set:
             raise ValueError("nothing to change")
+        balance = {"stated_balance", "stated_balance_on"} & self.model_fields_set
+        if balance and (
+            len(balance) == 1
+            or (self.stated_balance is None) != (self.stated_balance_on is None)
+        ):
+            raise ValueError("send a balance with its day, or both as null to clear")
         if "label" in self.model_fields_set and self.label is None:
             raise ValueError("label cannot be cleared")
         if "secret" in self.model_fields_set and self.secret is None:
@@ -3809,8 +3903,6 @@ class AgentRosterRead(BaseModel):
     #: preferred one or None, and `credential_choice_required` = the caller picks.
     credential_choices: list[AgentCredentialChoiceRead] = Field(default_factory=list)
     credential_choice_required: bool = False
-    #: Runnable credentials beyond the roster's per-agent cap (bounded expansion).
-    credential_choice_overflow: int = 0
     #: The pinned agent's user-facing tunables (launch-options layer 2).
     launch_options: list[LaunchOptionRead] = Field(default_factory=list)
     #: Alias flag for `model_effort`: a `launch_options` row is bound to `efforts`.
@@ -4532,6 +4624,15 @@ class RoundRegradeRead(BaseModel):
     trial_id: UUID
 
 
+class RoundAgentCredentialRead(BaseModel):
+    """One of the caller's credentials a completion's agent may run on."""
+
+    credential_id: UUID
+    label: str
+    provider: CredentialProvider
+    kind: CredentialKind
+
+
 class RoundCompletionRead(BaseModel):
     """An incomplete round, the run-group requests that re-run its missing tasks
     (post each unchanged), and the tasks that only need grading again."""
@@ -4550,6 +4651,11 @@ class RoundCompletionRead(BaseModel):
         default=None,
         description="A live campaign holding some of the round's missing tasks, which"
         " these requests leave out.",
+    )
+    agent_credentials: list[RoundAgentCredentialRead] = Field(
+        default_factory=list,
+        description="The caller's credentials the agent may run on"
+        " (`agent_credential_id`); the requests name the picked one.",
     )
 
     @model_validator(mode="after")
@@ -5190,6 +5296,30 @@ class PluginRunRead(BaseModel):
     created_at: datetime
 
 
+class PluginConversationFile(BaseModel):
+    """One trace a conversation kept: its masked native log or the ATIF made from it."""
+
+    index: int
+    path: str
+    format: str
+    #: On a native log: whether its ATIF was `converted`, `failed` or is `unavailable`.
+    atif_status: str | None = None
+    size_bytes: int
+
+
+class PluginConversationRead(BaseModel):
+    """One conversation of a chat plugin, for the admin's list of its recent ones."""
+
+    session_id: UUID
+    owner_id: str
+    status: str
+    agent: str
+    model: str
+    error: str | None = None
+    created_at: datetime
+    files: list[PluginConversationFile]
+
+
 class PluginRunLaunch(BaseModel):
     """Run an in-app plugin over exactly one target."""
 
@@ -5232,6 +5362,18 @@ class PluginPickWrite(BaseModel):
     agent_options: dict[str, LaunchOptionValue] = Field(
         default_factory=dict, max_length=16
     )
+
+
+class HarborChecksPickRead(PluginPickWrite):
+    """A person's own pick for Harbor checks' analyze and check steps: with none, a
+    press is refused; nothing runs on a platform default."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    #: The CLIs Harbor's checker can drive (pinned rows with run instructions).
+    clis: list[str]
+    #: Set when the saved pick is a gateway route, so the picker reopens on it.
+    gateway: Literal["litellm"] | None = None
 
 
 class PluginOwnPickWrite(PluginPickWrite):
@@ -5278,6 +5420,13 @@ class PluginSourcesRead(BaseModel):
     fields: list[PluginSourceFieldRead]
 
 
+class PluginSignInRead(BaseModel):
+    """One sign-in an admin makes or replaces from the card: path name and button."""
+
+    name: str
+    title: str
+
+
 class PluginSettingsRead(PluginPickWrite):
     """One shipped plugin with its admin settings."""
 
@@ -5300,6 +5449,7 @@ class PluginSettingsRead(PluginPickWrite):
     gateway: Literal["litellm"] | None = None
     #: The plugin's `[sources]` table, when it declares one.
     sources: PluginSourcesRead | None = None
+    sign_ins: list[PluginSignInRead] = []
 
 
 class AnalysisDetailRead(AnalysisRead):

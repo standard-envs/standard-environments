@@ -278,40 +278,28 @@ describe("a join's locked launcher", () => {
     expect(await screen.findByRole("link", { name: "Add one in Settings" })).toHaveAttribute("href", "/settings");
   });
 
-  it("opens a join on the starter's judge and lets the joiner pick their own", async () => {
-    const claude: JudgeSourceCatalog = {
-      id: "claude-code",
-      ...JUDGE_SOURCE_LEVELS["claude-code"],
-      state: "live",
-      models: [{ slug: "claude-haiku-5-5", efforts: [], defaultEffort: "low" }],
-      label: "claude-code — Claude Code",
-      credentialProvider: "anthropic",
-      credentialKinds: ["oauth_subscription", "api_key"],
-      credentialRequired: true,
-    };
-    vi.spyOn(api, "fetchJudgeCatalog").mockResolvedValue([CODEX_JUDGE, claude]);
+  it("fixes a join on the campaign's judge and level, on the joiner's own judge credential", async () => {
     vi.spyOn(api, "fetchCredentials").mockResolvedValue([
       credential(CREDENTIAL_ID, "openrouter"),
-      credential(JUDGE_CREDENTIAL_ID, "anthropic", { isDefault: false }),
+      credential(JUDGE_CREDENTIAL_ID, "openai", { kind: "oauth_subscription", credentialSource: "byo_oauth", isDefault: false }),
     ]);
     stubAgentRoster({ items: [rosterRow()], total: 1, limit: 100, offset: 0 });
-    const submit = renderCampaign({ ...SETUP, judge: { REWARDKIT_JUDGE: "codex", REWARDKIT_MODEL: "gpt-5.6-sol" } });
+    const judgeEnv = { REWARDKIT_JUDGE: "codex", REWARDKIT_MODEL: "gpt-5.6-sol" };
+    const submit = renderCampaign({ ...SETUP, judge: judgeEnv });
     const user = userEvent.setup();
 
     const judge = await screen.findByRole("combobox", { name: /^judge$/ });
     await waitFor(() => expect(judge).toHaveValue("codex"));
-    expect(judge).toBeEnabled();
-    await user.selectOptions(judge, "claude-code");
-    await user.selectOptions(screen.getByRole("combobox", { name: /judge model/ }), "claude-haiku-5-5");
+    expect(judge).toBeDisabled();
+    expect(screen.getByRole("combobox", { name: /judge model/ })).toBeDisabled();
+    expect(screen.getByRole("combobox", { name: /judge effort/ })).toBeDisabled();
+    expect(screen.getByText(/The judge and its level are the campaign's/)).toBeInTheDocument();
     const join = screen.getByRole("button", { name: "Join campaign" });
     await waitFor(() => expect(join).toBeEnabled());
     await user.click(join);
 
     await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
-    expect(submit.mock.calls[0]?.[0 as never]).toMatchObject({
-      env: { REWARDKIT_JUDGE: "claude-code", REWARDKIT_MODEL: "claude-haiku-5-5" },
-      judgeCredentialId: JUDGE_CREDENTIAL_ID,
-    });
+    expect(submit.mock.calls[0]?.[0 as never]).toMatchObject({ env: judgeEnv, judgeCredentialId: JUDGE_CREDENTIAL_ID });
   });
 
   it("lets a joiner with the starter's judge credential launch on that judge", async () => {

@@ -107,7 +107,7 @@ async def test_deleted_collection_step_read_propose_and_restore(
             f"/task-qa/sessions/{row['session_id']}/prompts",
             headers=as_user("dev-contributor"),
         )
-    ).status_code == 403
+    ).status_code == 404
     opened = await tool("read_prompt", {"path": path})
     assert opened.status_code == 200, opened.text
     assert opened.json()["content"] == ""

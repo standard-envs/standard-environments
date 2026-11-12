@@ -13,6 +13,7 @@ from ge_api.services.evaluation_config import (
     public_reasoning_effort,
     retained_reasoning_effort,
     round_identity_digest,
+    same_options,
 )
 from ge_core.harbor.launch_options import LaunchOptionRefused
 from ge_core.harbor.provider_support import (
@@ -20,6 +21,7 @@ from ge_core.harbor.provider_support import (
 )
 from ge_core.models.credential import CredentialProvider
 from ge_core.models.market import CredentialSource
+from ge_core.models.model_providers import MODEL_PROVIDERS
 from ge_core.ports.gateway_route import GatewayProtocol, gateway_protocol_definition
 
 evaluation_config_module = import_module("ge_api.services.evaluation_config")
@@ -35,6 +37,33 @@ def resolved_config(trial: dict, **kwargs):
 
 def test_unresolved_configuration_uses_database_null() -> None:
     assert Trial.__table__.c.evaluation_config.type.none_as_null is True
+
+
+@pytest.mark.parametrize(
+    ("continues", "plain", "continued"),
+    [(None, True, True), (True, False, True), (False, True, False)],
+    ids=("task-decides", "forced-on", "forced-off"),
+)
+def test_a_launch_that_leaves_continuation_to_the_task_matches_either_record(
+    continues: bool | None, plain: bool, continued: bool
+) -> None:
+    """A trial records continuation only when its task continued, so a launch naming
+    none matches both records, and a forced one only the record it would write."""
+    options = {"reasoning_effort": "high"}
+    ran_on = {**options, "continue_until_budget": True}
+
+    run: dict[str, object] = {"agent_options": options}
+    if continues is not None:
+        run["continue_until_budget"] = continues
+
+    assert same_options("codex", run, "", options, task_decides=True) is plain
+    assert same_options("codex", run, "", ran_on, task_decides=True) is continued
+    other = {"agent_options": {"reasoning_effort": "low"}}
+    assert not same_options("codex", other, "", options, task_decides=True)
+    # A start that converts one digest names its continuation; none reads as off.
+    exact = same_options("codex", run, "", ran_on, task_decides=False)
+    assert exact is (continues is True)
+    assert same_options("codex", run, "", options, task_decides=False) is plain
 
 
 def test_retained_reasoning_uses_the_reviewed_cross_provider_vocabulary() -> None:
@@ -1171,6 +1200,101 @@ def test_direct_cli_identity_uses_the_provider_registry() -> None:
     assert projected is not None
     assert projected[0]["model_provider"] == "antigravity"
     assert projected[0]["model_name"] == "gemini-3.8-flash-high"
+
+
+def _agy_trial(provider: str, name: str, **agent: object) -> dict:
+    """An antigravity-cli trial as Harbor records it, under the given model record."""
+    return {
+        "agent_info": {
+            "name": "antigravity-cli",
+            "version": "1.5.5",
+            "model_info": {"provider": provider, "name": name},
+        },
+        "config": {
+            "agent": {
+                "name": "antigravity-cli",
+                "model_name": "antigravity/gemini-4-carbon",
+                "kwargs": {"reasoning_effort": "high"},
+                **agent,
+            }
+        },
+    }
+
+
+def test_a_model_name_harbor_recorded_whole_keeps_its_round() -> None:
+    """Harbor 0.25 keeps a name whole when LiteLLM cannot place its prefix, beside its
+    adapter's default provider; the run is the same model in the same round."""
+    split = evaluation_config(
+        _agy_trial("antigravity", "gemini-4-carbon"),
+        credential_source=CredentialSource.BYO_OAUTH,
+    )
+    whole = evaluation_config(
+        _agy_trial(
+            "gemini",
+            "antigravity/gemini-4-carbon",
+            base_url=None,
+            model_api_format=None,
+            model_api_key_name=None,
+            skip_model_parsing=False,
+        ),
+        credential_source=CredentialSource.BYO_OAUTH,
+    )
+
+    assert split is not None and whole is not None
+    assert (whole[0]["model_provider"], whole[0]["model_name"]) == (
+        "antigravity",
+        "gemini-4-carbon",
+    )
+    assert whole[1] == split[1]
+
+
+def test_a_whole_name_of_another_model_is_not_this_run() -> None:
+    """The whole name must be the one the launch asked for."""
+    trial = _agy_trial("gemini", "antigravity/gemini-3.8-flash")
+
+    assert (
+        evaluation_config(trial, credential_source=CredentialSource.BYO_OAUTH) is None
+    )
+
+
+#: One model each provider row admits, for the record its harness writes of it.
+_ROW_MODELS = {
+    "codex": "gpt-5.5",
+    "claude-code": "claude-haiku-5-5",
+    "agy": "gemini-4-carbon",
+    "grok": "grok-4.7",
+}
+
+
+def test_every_harness_row_has_a_model_for_the_record_check() -> None:
+    """A new provider row with a harness joins the check below."""
+    assert _ROW_MODELS.keys() == {
+        row.id for row in MODEL_PROVIDERS.values() if row.harness
+    }
+
+
+@pytest.mark.parametrize("row_id", sorted(_ROW_MODELS))
+def test_the_record_the_pinned_harbor_writes_is_this_rows_model(
+    row_id: str, tmp_path
+) -> None:
+    """A pin move that changes what Harbor records for a native run fails here, not as
+    scored runs that count nowhere."""
+    from harbor.agents.factory import AgentFactory
+
+    row = MODEL_PROVIDERS[row_id]
+    slug = f"{row.harbor_model_prefix}/{_ROW_MODELS[row_id]}"
+    recorded = AgentFactory.create_agent_from_name(
+        row.harness, logs_dir=tmp_path, model_name=slug
+    ).to_agent_info()
+
+    identity = evaluation_config_module._model_identity(
+        row.harness,
+        {"agent": {"name": row.harness, "model_name": slug}},
+        recorded.model_info.model_dump(mode="json"),
+        None,
+    )
+
+    assert identity == (row.harbor_model_prefix, _ROW_MODELS[row_id])
 
 
 def test_funding_source_is_recorded_but_is_not_the_round_identity() -> None:

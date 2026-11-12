@@ -2,6 +2,7 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
+import type { HarborChecksSubject } from "@/data/harbor-checks";
 import type { ModuleHostProps } from "@/modules/host";
 
 import { ForkComparisonSurface } from "./surface";
@@ -24,9 +25,15 @@ vi.mock("@/data/hooks", () => ({
   useForkComparison: () => ({
     isLoading: false,
     error: null,
-    resources: { forkComparison: {} },
+    resources: { forkComparison: { gateRun: { revisionId: "revision-1" } } },
     actions: { "draft.runGate": runGate },
   }),
+}));
+
+vi.mock("@/components/harbor-checks", () => ({
+  HarborChecks: ({ subject }: { subject: HarborChecksSubject }) => (
+    <p data-testid="harbor-checks">{JSON.stringify(subject)}</p>
+  ),
 }));
 
 vi.mock("@/modules/host", () => ({
@@ -52,5 +59,14 @@ describe("ForkComparisonSurface", () => {
 
     await user.click(screen.getByRole("button", { name: "Exercise wired editor" }));
     expect(routerPush).toHaveBeenCalledWith("/tasks/drafts/draft-1");
+  });
+
+  it("adds Harbor checks on the fork's current revision beside the gate", () => {
+    render(<ForkComparisonSurface draftId="draft-1" />);
+
+    expect(screen.getByTestId("harbor-checks")).toHaveTextContent(
+      '{"kind":"draft","id":"draft-1","revisionId":"revision-1"}',
+    );
+    expect(screen.getByRole("button", { name: "Exercise wired gate" })).toBeInTheDocument();
   });
 });

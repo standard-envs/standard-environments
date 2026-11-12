@@ -37,8 +37,10 @@ from ge_core.models.credential import (
 )
 from ge_core.models.job_env import (
     JOB_ENV_SELECTOR_NAMES,
+    effort_selector,
     judge_provider_for_selector,
     safe_job_env_selectors,
+    with_default_judge_effort,
 )
 from ge_core.models.load_settings import LOAD_SETTINGS
 from ge_core.models.market import CredentialSource
@@ -251,6 +253,56 @@ def judge_model_unnamed(env: Mapping[str, str]) -> bool:
         provider is not None
         and provider.judge_selector is JudgeSelector.CLI_NAME
         and env.get("REWARDKIT_MODEL", TASK_DEFAULT) == TASK_DEFAULT
+    )
+
+
+def judge_identity(env: Mapping[str, str]) -> dict[str, str]:
+    """The judge these selectors name, as a trial records it: backend, model and
+    reasoning level, each at its default when no selector sets it."""
+    backend = env.get("REWARDKIT_JUDGE", TASK_DEFAULT)
+    provider = judge_provider_for_selector(backend)
+    effort_env = provider.judge_effort_env if provider is not None else None
+    return {
+        "backend": backend,
+        "model": env.get("REWARDKIT_MODEL", TASK_DEFAULT),
+        "effort": env.get(effort_env, PROVIDER_DEFAULT)
+        if effort_env is not None
+        else PROVIDER_DEFAULT,
+    }
+
+
+def _judge_key(judge: Mapping[str, object]) -> tuple[object, object, object]:
+    """A recorded judge as campaigns compare it: backend, model and level, where a
+    record with no level reads as the level a judge naming none runs at now."""
+    backend, model, effort = (
+        judge.get(name) for name in ("backend", "model", "effort")
+    )
+    selector = effort_selector(backend) if isinstance(backend, str) else None
+    # Review finding shown invalid: no judge record lacks `effort`; all 9,029 trials
+    # on production with a judge record carry a string there (read 2026-11-12).
+    if effort == PROVIDER_DEFAULT and selector is not None and isinstance(model, str):
+        # Runs before 2026-11-10 named no judge level; every launch since fills one.
+        named = {"REWARDKIT_JUDGE": str(backend), "REWARDKIT_MODEL": model}
+        effort = (with_default_judge_effort(named) or {}).get(selector, effort)
+    return backend, model, effort
+
+
+def same_judge(env: Mapping[str, str], recorded: object) -> bool:
+    """Whether a trial's `recorded` judge is the one `env` selects, level included."""
+    return isinstance(recorded, Mapping) and _judge_key(recorded) == _judge_key(
+        judge_identity(env)
+    )
+
+
+def same_judge_selectors(left: Mapping[str, str], right: Mapping[str, str]) -> bool:
+    """Whether two sets of selectors name one judge at one reasoning level."""
+    return _judge_key(judge_identity(left)) == _judge_key(judge_identity(right))
+
+
+def is_round_model(model: str | None, model_name: str) -> bool:
+    """Whether a launch model id such as `openai/gpt-6.1-sol` names the round's."""
+    return model is not None and (
+        model == model_name or model.endswith(f"/{model_name}")
     )
 
 
@@ -939,19 +991,26 @@ def _native_identity(
     provider = provider_row_for_harness(harness)
     if provider is None:
         return None
+    # Harbor 0.25 records a name LiteLLM cannot place whole, beside its adapter's
+    # default provider. Review finding shown invalid: the split form's provider is
+    # Harbor's split of this same requested name, so neither form says who served
+    # the run, and a routed run never reaches this function.
+    whole = observed_name == requested
     # A run launched under an earlier prefix is the same provider's model.
     prefix = next(
         (
             name
             for name in (provider.harbor_model_prefix, *provider.earlier_prefixes)
-            if requested.startswith(f"{name}/") and observed_provider == name
+            if requested.startswith(f"{name}/") and (whole or observed_provider == name)
         ),
         None,
     )
     if prefix is None:
         return None
     model_name = requested.removeprefix(f"{prefix}/")
-    if not provider.admits_model(model_name) or observed_name != model_name:
+    if not provider.admits_model(model_name) or not (
+        whole or observed_name == model_name
+    ):
         return None
     resolved = _provider_model_name(prefix, resolved_model_name, model_name)
     if resolved is None:
@@ -1246,18 +1305,9 @@ def evaluation_config(
         CredentialSource.UNKNOWN,
     ):
         return None
-    judge_effort = (
-        env.get(judge_provider.judge_effort_env, PROVIDER_DEFAULT)
-        if judge_provider is not None and judge_provider.judge_effort_env is not None
-        else PROVIDER_DEFAULT
-    )
     model_quantization = _text(model_quantization)
     judge_model_quantization = _text(judge_model_quantization)
-    judge: dict[str, object] = {
-        "backend": judge_backend,
-        "model": judge_model,
-        "effort": judge_effort,
-    }
+    judge: dict[str, object] = {**judge_identity(env)}
     if (
         judge_credential_source is not None
         and judge_credential_source is not CredentialSource.UNKNOWN
@@ -1375,23 +1425,29 @@ def retained_reasoning_effort(trial_payload: Mapping[str, Any]) -> str | None:
 
 
 def launch_options(run: Mapping[str, Any]) -> dict[str, Any]:
-    """The agent options a launch body records on its trials, continuation included."""
-    options = dict(run.get("agent_options") or {})
-    if run.get("continue_until_budget") is True:
-        options[TASK_CONTINUATION_KEY] = True
-    return options
+    """The agent options a launch body names; `same_options` reads its continuation."""
+    return dict(run.get("agent_options") or {})
 
 
 def same_options(
-    harness: str, options: Mapping[str, Any], overlay: str, recorded: Mapping[str, Any]
+    harness: str,
+    run: Mapping[str, Any],
+    overlay: str,
+    recorded: Mapping[str, Any],
+    *,
+    task_decides: bool,
 ) -> bool:
-    """Whether a launch's `options` and `overlay` are the setup `recorded` options name:
-    its user-facing options, continuation and overlay."""
+    """Whether launch body `run`'s options, continuation and `overlay` are the setup
+    `recorded` names; `task_decides` lets a run naming no continuation match either."""
     # Review 1444: compaction is not compared; production (2026-11-03) has no model
     # and CLI version scored both with and without `compact_at`, and a false match
     # only waits for the running completion to end, never pays twice.
     names = {option.name for option in user_facing_launch_options(harness)}
-    names.add(TASK_CONTINUATION_KEY)
-    return overlay == (recorded.get(SKILL_OVERLAY_OPTION) or "") and {
-        key: value for key, value in options.items() if key in names
-    } == {key: value for key, value in recorded.items() if key in names}
+    named = run.get("continue_until_budget")
+    continued = recorded.get(TASK_CONTINUATION_KEY) is True
+    return (
+        overlay == (recorded.get(SKILL_OVERLAY_OPTION) or "")
+        and ((task_decides and named is None) or (named is True) == continued)
+        and {key: value for key, value in launch_options(run).items() if key in names}
+        == {key: value for key, value in recorded.items() if key in names}
+    )

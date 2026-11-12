@@ -6,11 +6,14 @@ from __future__ import annotations
 import asyncio
 import logging
 from datetime import UTC, datetime
+from decimal import Decimal
+from functools import partial
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_core.adapters.billing_export import BillingExport
-from ge_worker.billing_sync import Export, sync_billing
+from ge_worker.billing_sync import Export, sync_billing, watermark
+from ge_worker.cost_jumps import jump_report
 from ge_worker.usage_allocate import allocate_usage
 
 logger = logging.getLogger(__name__)
@@ -25,6 +28,53 @@ async def run_pass(
     return imported, allocated
 
 
+async def run_and_report(
+    sessions: async_sessionmaker[AsyncSession],
+    export: Export,
+    *,
+    now: datetime,
+    floor_usd: Decimal,
+    multiple: Decimal,
+) -> tuple[int, int]:
+    """One pass, then the WARNING line naming the bill lines its import made jump."""
+    async with sessions() as session:
+        held = await watermark(session)
+    report = partial(
+        _log_jumps,
+        sessions,
+        since=held,
+        floor_micros=int(floor_usd * 1_000_000),
+        multiple=multiple,
+    )
+    try:
+        result = await run_pass(sessions, export, now=now)
+    except BaseException:
+        # Report after a failed pass too: its import has moved the watermark, so no
+        # later pass would see these jumps as new. The pass's error is the one raised.
+        try:
+            await report()
+        except Exception:
+            logger.exception("cost jump report failed after a failed pass")
+        raise
+    await report()
+    return result
+
+
+async def _log_jumps(
+    sessions: async_sessionmaker[AsyncSession],
+    *,
+    since: datetime | None,
+    floor_micros: int,
+    multiple: Decimal,
+) -> None:
+    """Log the line the `cost_line_jump` alert in alerting.tf matches, if any jumped."""
+    jumped = await jump_report(
+        sessions, since=since, floor_micros=floor_micros, multiple=multiple
+    )
+    if jumped:
+        logger.warning(jumped)
+
+
 async def _main() -> None:
     """Run one pass from the job's environment; a failure fails the execution."""
     from ge_api.db.session import dispose_engine, get_sessionmaker  # noqa: PLC0415
@@ -33,14 +83,21 @@ async def _main() -> None:
     )
     from ge_worker.settings import WorkerSettings  # noqa: PLC0415
 
-    table = WorkerSettings().billing_export_table
+    settings = WorkerSettings()
+    table = settings.billing_export_table
     if not table:
         raise RuntimeError("GE_WORKER_BILLING_EXPORT_TABLE names no export table")
     sessions = get_sessionmaker()
     try:
         await assert_database_schema_current(sessions)
         export = BillingExport(project=table.split(".", 1)[0], table=table)
-        imported, allocated = await run_pass(sessions, export, now=datetime.now(UTC))
+        imported, allocated = await run_and_report(
+            sessions,
+            export,
+            now=datetime.now(UTC),
+            floor_usd=settings.cost_jump_floor_usd,
+            multiple=settings.cost_jump_multiple,
+        )
     finally:
         await dispose_engine()
     logger.info("billing pass imported=%d allocated=%d", imported, allocated)

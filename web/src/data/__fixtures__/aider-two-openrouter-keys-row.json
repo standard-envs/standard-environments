@@ -93,7 +93,6 @@
     }
   ],
   "credential_choice_required": true,
-  "credential_choice_overflow": 0,
   "launch_options": [
     {
       "name": "thinking_tokens",

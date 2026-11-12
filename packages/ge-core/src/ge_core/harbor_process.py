@@ -26,6 +26,7 @@ import argparse
 import contextlib
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -40,9 +41,12 @@ import yaml
 from ge_core.credential_channel import (
     RoleCredentialChannel,
 )
+from ge_core.harbor_checks import CHECKS_CONFIG_KEY, CHECKS_JOBS_DIR, REPORT_FILE
 from ge_core.harbor_runtime import (
+    abandon_launch_intent,
     claim_launch_intent,
     write_child_exit_proof,
+    write_launch_intent,
     write_recovery_handle,
 )
 from ge_core.ports.runner import RunHandle, RunStatus
@@ -111,6 +115,108 @@ def _inject_channels(
         # env key (all 258 tasks of group b0407d05, one per reference benchmark, read
         # 2026-10-29), so this order cannot unpin a judge CLI.
         existing_verifier_env.update(dict.fromkeys(verifier_channel.blank, ""))
+
+
+def _snapshot_task(config: dict[str, Any]) -> str | None:
+    """Copy the job's task tree beside the tail's own Harbor jobs before Harbor starts,
+    so check and lint read the bytes the digest names; None when there is no task."""
+    tasks = config.get("tasks") or []
+    if not tasks or not isinstance(tasks[0], dict) or "path" not in tasks[0]:
+        return None
+    target = Path(CHECKS_JOBS_DIR, "task").resolve()
+    shutil.rmtree(target, ignore_errors=True)
+    # Review findings shown invalid: copytree makes the missing harbor-checks/ parent
+    # (os.makedirs; the snapshot test starts with none), and a privileged task's service
+    # could rewrite this copy but already controls its VM and grader (TM-27, accepted in
+    # run-submission.md), so its nop and oracle results already rest on the same trust.
+    shutil.copytree(Path(str(tasks[0]["path"])), target, symlinks=True)
+    return str(target)
+
+
+def _launch_checks_tail(
+    config: dict[str, Any],
+    checks: Any,
+    agent_env: RoleCredentialChannel,
+    log: Path,
+    runtime: tuple[Path, str] | None,
+) -> subprocess.Popen[bytes] | None:
+    """Start analyze, check and lint on Harbor's finished job in a session of its own,
+    named by the runtime record when there is one, so the worker sees and cancels it."""
+    from ge_core.pinned_clis import UPDATE_OFF
+
+    tasks = config.get("tasks") or []
+    if (
+        not isinstance(checks, dict)
+        or not all(isinstance(checks.get(k), str) for k in ("agent", "model", "task"))
+        or not tasks
+        or not isinstance(tasks[0], dict)
+        or "jobs_dir" not in config
+        or "job_name" not in config
+    ):
+        return None
+    trials = Path(str(config["jobs_dir"])) / str(config["job_name"])
+    # Review finding shown invalid: `unset` clears names from a job's agent config,
+    # which the tail never reads, and this process inherits `_child_env`'s allowlist
+    # (PATH, Docker, two RewardKit selectors, HOME, HF_TOKEN), with no ANTHROPIC_* name.
+    env = {**agent_env.env, **UPDATE_OFF.get(checks["agent"], {})}
+    command = [
+        sys.executable,
+        "-m",
+        "ge_core.harbor_checks",
+        "--task",
+        checks["task"],
+        "--trials",
+        str(trials.resolve()),
+        "--jobs-dir",
+        str(Path(CHECKS_JOBS_DIR).resolve()),
+        "--report",
+        str((trials / REPORT_FILE).resolve()),
+        "--agent",
+        checks["agent"],
+        "--model",
+        checks["model"],
+        "--agent-kwargs",
+        # The pick's admitted options, then what a gateway channel needs (its base URL).
+        json.dumps({**(checks.get("kwargs") or {}), **agent_env.kwargs}),
+    ]
+    if runtime is not None:
+        # Harbor's record now names an exited group; the tail spends, so it takes over.
+        state, run_id = runtime
+        write_launch_intent(state, run_id)
+        command = [
+            sys.executable,
+            "-m",
+            "ge_core.harbor_runtime",
+            "--runtime-state",
+            str(state),
+            "--run-id",
+            run_id,
+            "--harbor-bin",
+            sys.executable,
+            "--",
+            *command[1:],
+        ]
+    with log.open("ab") as stream:
+        try:
+            tail = subprocess.Popen(
+                command,
+                stdin=subprocess.PIPE,
+                stdout=stream,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+                umask=_harbor_umask(),
+            )
+        except OSError:
+            if runtime is not None:
+                abandon_launch_intent(*runtime)
+            raise
+    assert tail.stdin is not None
+    try:
+        with tail.stdin:
+            tail.stdin.write(json.dumps(env).encode())
+    except BrokenPipeError:
+        pass  # The tail exited before reading its env; the caller's wait() reaps it.
+    return tail
 
 
 def _write_exit_code(path: Path, code: int) -> None:
@@ -245,6 +351,10 @@ def main() -> int:
     received_signal: int | None = None
     child_exit_observed = False
     launch_failure_type: str | None = None
+    config: dict[str, Any] = {}
+    checks: Any = None
+    agent_env = RoleCredentialChannel()
+    tail: subprocess.Popen[bytes] | None = None
 
     def forward_signal(signum: int, _frame: object) -> None:
         nonlocal received_signal
@@ -252,6 +362,8 @@ def main() -> int:
             received_signal = signum
         if process is not None:
             _signal_process_group(process, signum)
+        if tail is not None:
+            _signal_process_group(tail, signum)
 
     for forwarded in _FORWARDED_SIGNALS:
         signal.signal(forwarded, forward_signal)
@@ -260,9 +372,21 @@ def main() -> int:
         config = yaml.safe_load(args.config.read_text())
         if not isinstance(config, dict):
             raise ValueError("job config is not a mapping")
+        # GE's own step list; Harbor's JobConfig would refuse the unknown key.
+        checks = config.pop(CHECKS_CONFIG_KEY, None)
+        if isinstance(checks, dict):
+            # Trial services may write into the task's environment dir through
+            # `${CONTEXT_DIR}` binds, so the tail reads a copy taken before Harbor runs.
+            checks = {**checks, "task": _snapshot_task(config)}
         agent_env = _load_channel(args.agent_channel)
         verifier_env = _load_channel(args.verifier_channel)
-        _inject_channels(config, agent_env, verifier_env)
+        # A checks job's agent credential is the tail's: nop and oracle need none, and
+        # the oracle runs the task author's own solution.
+        _inject_channels(
+            config,
+            RoleCredentialChannel() if checks is not None else agent_env,
+            verifier_env,
+        )
         payload = yaml.safe_dump(config, sort_keys=True).encode()
 
         read_fd, write_fd = os.pipe()
@@ -396,6 +520,39 @@ def main() -> int:
             args.verifier_channel.unlink(missing_ok=True)
         if args.service_channel is not None:
             args.service_channel.unlink(missing_ok=True)
+
+    if (
+        checks is not None
+        and child_exit_observed
+        and received_signal is None
+        and launch_failure_type is None
+    ):
+        try:
+            tail = _launch_checks_tail(
+                config,
+                checks,
+                agent_env,
+                args.log,
+                None if args.ephemeral else (args.runtime_state, args.runtime_id),
+            )
+        except OSError as exc:
+            tail = None
+            with args.log.open("ab") as log:
+                log.write(
+                    f"Harbor checks tail did not start: {type(exc).__name__}\n".encode()
+                )
+        if tail is not None:
+            # A cancel that landed while the tail started found no handle to forward to.
+            if received_signal is not None:
+                _terminate_process_group(tail)
+            # No deadline of its own, by design (review finding): Harbor's analyze and
+            # check tasks carry agent (1800 s) and verifier (120 s) timeouts, lint is
+            # static, and a cancel signals this process group, so the wait ends.
+            tail.wait()
+            if received_signal is not None:
+                # Cancelled during the tail: Harbor's exit no longer describes the job.
+                _terminate_process_group(tail)
+                code = 128 + received_signal
 
     if launch_failure_type is not None:
         with args.log.open("ab") as log:

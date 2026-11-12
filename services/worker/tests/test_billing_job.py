@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import logging
+import re
 from collections.abc import AsyncIterator
-from datetime import UTC, datetime
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
 import sqlalchemy as sa
@@ -14,7 +18,8 @@ from test_usage_allocate import JOB, T0, _attempt
 from ge_api.db.tables import ComputeBillLine, ComputeUsageAmount
 from ge_core.adapters.billing_export import ExportLine
 from ge_core.metering.usage import AmountKind
-from ge_worker.billing_job import run_pass
+from ge_worker import billing_job
+from ge_worker.billing_job import run_and_report, run_pass
 
 NOW = datetime(2026, 8, 3, 12, tzinfo=UTC)
 KEY = f"ge-{JOB}-agent"
@@ -99,4 +104,111 @@ async def test_a_failed_import_stops_the_pass(sessions) -> None:
         assert (
             await read.scalar(sa.select(sa.func.count(ComputeUsageAmount.amount_id)))
             == 0
+        )
+
+
+ALERTS = Path(__file__).parents[3] / "infra/control-plane/dev/alerting.tf"
+
+
+class _Bill:
+    """Serves each held line in the window its export time falls in."""
+
+    def __init__(self, *lines: ExportLine) -> None:
+        """Hold *lines* for the passes that read them."""
+        self.lines = lines
+
+    async def pages(self, since: datetime, until: datetime) -> AsyncIterator[list]:
+        """One page of the lines exported in (*since*, *until*]."""
+        yield [line for line in self.lines if since < line.exported_at <= until]
+
+
+def _bill() -> _Bill:
+    """The attempt's line, then the same line a day later at 100 times the cost."""
+    first = _line()
+    later = replace(
+        first,
+        usage_date=first.usage_date + timedelta(days=1),
+        cost_micros=126_000_000,
+        exported_at=first.exported_at + timedelta(days=1),
+    )
+    return _Bill(first, later)
+
+
+async def _report(sessions, caplog, **kw) -> list[str]:  # noqa: ANN001, ANN003
+    """Import the first line, then run the pass that imports the jump; its warnings."""
+    args = {"floor_usd": Decimal(1), "multiple": Decimal(3)} | kw
+    await run_and_report(sessions, _bill(), now=NOW - timedelta(days=1), **args)
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger=billing_job.__name__):
+        await run_and_report(sessions, _bill(), now=NOW, **args)
+    return [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+
+
+async def test_a_pass_warns_once_with_the_lines_that_jumped(sessions, caplog) -> None:
+    """The line is a WARNING holding the phrase the cost alert's filter matches."""
+    await _attempt(sessions, KEY, 60)
+
+    (warning,) = await _report(sessions, caplog)
+
+    phrase = re.search(r'textPayload:\\"([^"\\]+)\\"', ALERTS.read_text())
+    assert phrase is not None
+    assert warning.startswith(phrase.group(1) + "1: ")
+    assert "$126.00 (7-day avg $0.18)" in warning
+
+
+async def test_the_floor_setting_is_dollars(sessions, caplog) -> None:
+    """A $126 day is under a $200 floor, so the pass stays quiet."""
+    await _attempt(sessions, KEY, 60)
+
+    assert await _report(sessions, caplog, floor_usd=Decimal(200)) == []
+
+
+async def test_a_pass_whose_pricing_fails_still_names_its_jumps(
+    sessions, caplog, monkeypatch
+) -> None:
+    """The import committed and moved the watermark, so no later pass would report."""
+    await _attempt(sessions, KEY, 60)
+    await run_and_report(
+        sessions,
+        _bill(),
+        now=NOW - timedelta(days=1),
+        floor_usd=Decimal(1),
+        multiple=Decimal(3),
+    )
+
+    async def _fail(*_args, **_kw) -> int:  # noqa: ANN002, ANN003
+        """Pricing fails after the import has committed."""
+        raise RuntimeError("pricing failed")
+
+    monkeypatch.setattr(billing_job, "allocate_usage", _fail)
+    with (
+        caplog.at_level(logging.WARNING, logger=billing_job.__name__),
+        pytest.raises(RuntimeError, match="pricing failed"),
+    ):
+        await run_and_report(
+            sessions, _bill(), now=NOW, floor_usd=Decimal(1), multiple=Decimal(3)
+        )
+
+    assert [r.getMessage() for r in caplog.records][-1].startswith("cost lines jumped")
+
+
+async def test_a_failed_report_does_not_hide_why_the_pass_failed(
+    sessions, monkeypatch
+) -> None:
+    """With the database gone both fail; the execution names the pass's own error."""
+
+    async def _fail(*_args, **_kw) -> int:  # noqa: ANN002, ANN003
+        """Pricing fails after the import has committed."""
+        raise RuntimeError("pricing failed")
+
+    async def _no_report(*_args, **_kw) -> str | None:  # noqa: ANN002, ANN003
+        """The report's read fails too."""
+        raise RuntimeError("report failed")
+
+    monkeypatch.setattr(billing_job, "allocate_usage", _fail)
+    monkeypatch.setattr(billing_job, "jump_report", _no_report)
+
+    with pytest.raises(RuntimeError, match="pricing failed"):
+        await run_and_report(
+            sessions, _bill(), now=NOW, floor_usd=Decimal(1), multiple=Decimal(3)
         )

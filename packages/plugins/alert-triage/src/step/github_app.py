@@ -4,9 +4,9 @@ from collections.abc import Mapping
 
 from ..graph.alert_triage.redact import remember
 from ..intake import github_app
-from ..intake.github_app import DEFAULT_BASE_URL, READ, WRITE, GithubAppError
+from ..intake.github_app import DEFAULT_BASE_URL, READ, GithubAppError
 
-__all__ = ["DEFAULT_BASE_URL", "READ", "WRITE", "GithubApp", "GithubAppError"]
+__all__ = ["DEFAULT_BASE_URL", "READ", "GithubApp", "GithubAppError"]
 
 
 class GithubApp(github_app.GithubApp):

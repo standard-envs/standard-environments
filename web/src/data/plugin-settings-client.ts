@@ -30,6 +30,14 @@ export interface PluginSettings extends PluginPick {
   readonly roles?: readonly PluginRole[];
   /** The plugin's editable sources, when its manifest declares them. */
   readonly sources?: PluginSources | null;
+  /** Sign-ins an admin makes or replaces from the card (`[[sign_ins]]`). */
+  readonly signIns?: readonly PluginSignIn[];
+}
+
+/** One sign-in: its path name and the button's words. */
+export interface PluginSignIn {
+  readonly name: string;
+  readonly title: string;
 }
 
 /** One field of a source as the Settings form shows it. */
@@ -136,6 +144,7 @@ const pluginWireSchema = z.object({
   updated_at: z.string().nullable(),
   gateway: z.literal("litellm").nullish(),
   roles: z.array(roleWireSchema).default([]),
+  sign_ins: z.array(z.object({ name: z.string(), title: z.string() })).default([]),
   sources: z
     .object({
       title: z.string(),
@@ -181,6 +190,7 @@ function fromWire(wire: z.infer<typeof pluginWireSchema>): PluginSettings {
       gateway: role.gateway,
     })),
     sources: wire.sources ?? null,
+    signIns: wire.sign_ins,
   };
 }
 
@@ -245,6 +255,45 @@ export async function saveOwnPluginPick(plugin: string, write: PluginPickWrite):
     body: JSON.stringify(picksWrite(write)),
   });
   return fromWire(pluginWireSchema.parse(await parsed(response)));
+}
+
+/** The caller's own Harbor checks pick and the CLIs Harbor's checker can drive; with no
+ *  pick, a press is refused (nothing runs on a platform default). */
+export type HarborChecksPick = PluginPick & Pick<PluginSettings, "clis" | "gateway">;
+
+const harborChecksPickWire = z.object({
+  ...pickWire,
+  clis: z.array(z.string()),
+  gateway: z.literal("litellm").nullish(),
+});
+
+/** A Harbor checks pick from its wire shape. */
+function harborChecksPickFromWire(wire: z.infer<typeof harborChecksPickWire>): HarborChecksPick {
+  return {
+    agent: wire.agent,
+    model: wire.model,
+    credentialId: wire.credential_id,
+    agentOptions: wire.agent_options,
+    pickedModel: wire.picked_model,
+    clis: wire.clis,
+    gateway: wire.gateway,
+  };
+}
+
+/** The caller's own Harbor checks pick. */
+export async function fetchHarborChecksPick(signal?: AbortSignal): Promise<HarborChecksPick> {
+  const response = await fetch(`${API_BASE_URL}/settings/harbor-checks`, { cache: "no-store", signal });
+  return harborChecksPickFromWire(harborChecksPickWire.parse(await parsed(response)));
+}
+
+/** Save the caller's own Harbor checks pick. */
+export async function saveHarborChecksPick(pick: PluginPick): Promise<HarborChecksPick> {
+  const response = await fetch(`${API_BASE_URL}/settings/harbor-checks`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(pickWrite(pick)),
+  });
+  return harborChecksPickFromWire(harborChecksPickWire.parse(await parsed(response)));
 }
 
 /** One launched run of a plugin, as the admin's list of recent runs shows it. */
@@ -322,4 +371,94 @@ export async function fetchPluginRunArchive(
   });
   if (!response.ok) throw new Error(`Download failed (${response.status}).`);
   return { filename: `plugin-run-${analysisId}.zip`, blob: await response.blob() };
+}
+
+/** One trace a conversation kept: its masked native log, or the ATIF made from it. */
+export interface PluginConversationFile {
+  readonly index: number;
+  readonly path: string;
+  readonly format: string;
+  /** On a native log: whether its ATIF was converted, failed, or is unavailable. */
+  readonly atifStatus: string | null;
+  readonly sizeBytes: number;
+}
+
+/** One conversation of a chat plugin, as the admin's list of recent ones shows it. */
+export interface PluginConversation {
+  readonly sessionId: string;
+  readonly ownerId: string;
+  readonly status: string;
+  readonly agent: string;
+  readonly model: string;
+  readonly error: string | null;
+  readonly createdAt: string;
+  readonly files: readonly PluginConversationFile[];
+}
+
+const pluginConversationWireSchema = z.object({
+  session_id: z.string(),
+  owner_id: z.string(),
+  status: z.string(),
+  agent: z.string(),
+  model: z.string(),
+  error: z.string().nullable(),
+  created_at: z.string(),
+  files: z.array(z.object({
+    index: z.number(),
+    path: z.string(),
+    format: z.string(),
+    atif_status: z.string().nullable(),
+    size_bytes: z.number(),
+  })),
+});
+
+/** The API path of one conversation's kept traces. */
+function conversationPath(sessionId: string): string {
+  return `${API_BASE_URL}/settings/plugins/conversations/${encodeURIComponent(sessionId)}`;
+}
+
+/** A chat plugin's recent conversations, every user's, newest first; admins only. */
+export async function fetchPluginConversations(plugin: string, signal?: AbortSignal): Promise<PluginConversation[]> {
+  const response = await fetch(`${API_BASE_URL}/settings/plugins/${encodeURIComponent(plugin)}/conversations`, {
+    cache: "no-store",
+    signal,
+  });
+  return z
+    .array(pluginConversationWireSchema)
+    .parse(await parsed(response))
+    .map((row) => ({
+      sessionId: row.session_id,
+      ownerId: row.owner_id,
+      status: row.status,
+      agent: row.agent,
+      model: row.model,
+      error: row.error,
+      createdAt: row.created_at,
+      files: row.files.map((file) => ({
+        index: file.index,
+        path: file.path,
+        format: file.format,
+        atifStatus: file.atif_status,
+        sizeBytes: file.size_bytes,
+      })),
+    }));
+}
+
+/** One kept trace's bytes and the name to save it under; fetched like a run's file. */
+export async function fetchPluginConversationFile(
+  sessionId: string,
+  file: PluginConversationFile,
+): Promise<{ readonly filename: string; readonly blob: Blob }> {
+  const response = await fetch(`${conversationPath(sessionId)}/files/${file.index}`, { cache: "no-store" });
+  if (!response.ok) throw new Error(`Download failed (${response.status}).`);
+  return { filename: `${sessionId}-${file.path.split("/").pop() ?? "trace"}`, blob: await response.blob() };
+}
+
+/** Every trace the conversation kept, as one `.zip` named for it. */
+export async function fetchPluginConversationArchive(
+  sessionId: string,
+): Promise<{ readonly filename: string; readonly blob: Blob }> {
+  const response = await fetch(`${conversationPath(sessionId)}/archive`, { cache: "no-store" });
+  if (!response.ok) throw new Error(`Download failed (${response.status}).`);
+  return { filename: `conversation-${sessionId}.zip`, blob: await response.blob() };
 }

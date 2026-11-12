@@ -271,6 +271,7 @@ from ge_api.db.tables.task_taxonomy import (
 from ge_api.db.tables.tasks import (
     LISTING_PROVENANCE_TRIGGER,
     TASK_VISIBILITY_TRIGGER,
+    HarborCheckRun,
     Task,
     TaskOwnerTrust,
     TaskShare,
@@ -295,6 +296,7 @@ __all__ = [
     "Campaign",
     "CampaignTask",
     "ADDITIONAL_GRADING",
+    "HarborCheckRun",
     "REPLACE_GRADING",
     "AnalyzeDatasetJudgeStats",
     "AnalyzeBoardCell",

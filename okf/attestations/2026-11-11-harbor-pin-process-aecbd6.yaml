@@ -1,0 +1,7 @@
+- note: "okf/agents/qualification-2026-09-10.md"
+  by: "claude/harbor-pin-process"
+  at: "2026-11-11T23:15:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because cli/tests/test_gateway_smoke.py changed. Searched the note for test_gateway_smoke, smoke-gateway and the old default model name: it lists the test file as a source, names inclusionai/ling-3.0-flash-fin:free as a model the 2026-09-10 qualification ran (a dated fact this change does not alter) and describes two submit-timeout tests this change does not edit. The change adds one test about the checked-in smoke task. The note was not re-read in full."
+  details: "Harbor pin process (2026-11-11): one added test in cli/tests/test_gateway_smoke.py."

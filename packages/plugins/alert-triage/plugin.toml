@@ -7,17 +7,44 @@ description = "Triage an Aikido or Google Cloud alert email: decide whether it i
 targets = ["event"]
 # One hour for each role; an admin cancels a stuck run by hand.
 agent_timeout_sec = 3600
+# A whole VM: the executor works as a person's session does, gating each push with the
+# repo's pre-push hook (Postgres, Node, pnpm) and babysitting its PR through review.
+lane = "gcpbatch"
 
-# Triage reads the alert with read-only tokens and, for a small fix, makes it in its own copy of the clone.
+# Triage reads the alert with read-only tokens and, for a small fix, makes it in its own copy of the clone;
+# that fixer then works its pull request's review rounds with the same kit as the executor (below).
 [[roles]]
 name = "triage"
 harnesses = ["langgraph"]
 
-# The executor runs only when triage wrote its prompt, and holds no token at all.
+# Reviewed 2026-11-11 (PR 1773): the 14-day age rule is for PyPI/npm libraries. This is the
+# principal's own installed skills kit (v3.36.1), pinned by commit so the actors use exactly theirs.
+[[roles.claude_plugins]]
+name = "compound-engineering"
+repo = "https://github.com/EveryInc/compound-engineering-plugin.git"
+commit = "173bd337fa639aac19ce7363d288836a074231a5"
+
+# The executor runs only when triage wrote its prompt; it pushes and reviews with the card's GitHub sign-in.
 [[roles]]
 name = "executor"
 harnesses = ["claude-code"]
 prompt_file = "executor-prompt.md"
+# The portable part of the principal's Claude Code settings (`scripts/executor_settings.py`).
+claude_settings = "src/config/executor-settings.json"
+
+# The kit the principal's own session babysits PRs with: ce-babysit-pr (its pr-snapshot
+# watcher), ce-resolve-pr-feedback and the rest, at the version used on 2026-11-11.
+[[roles.claude_plugins]]
+name = "compound-engineering"
+repo = "https://github.com/EveryInc/compound-engineering-plugin.git"
+commit = "173bd337fa639aac19ce7363d288836a074231a5"
+
+# The model triage's fixer reviews its change with once before its first push, as a session's
+# Sonnet 5.5 subagent does; it never runs on its own (`serves`), and its key reaches only triage.
+[[roles]]
+name = "reviewer"
+harnesses = ["langgraph"]
+serves = "triage"
 
 [trigger]
 subscription = "alert-triage-gmail"
@@ -30,10 +57,21 @@ renew = "src/intake:renew"
 allowed_users = ["U0CFBL2LMLP"]
 action = "src/intake:on_slack"
 
-# The "Sign in again" link a failed renewal posts: Google's consent page and back.
-[sign_in]
+# Each sign-in is a button on the card and a link the plugin may post: the provider's
+# consent page and back. Gmail's is first, so it keeps the `/sign-in` path Google has
+# registered; GitHub's gives the executor and fixer a token that never expires.
+[[sign_ins]]
+name = "gmail"
+title = "Sign in to Gmail"
 start = "src/intake:sign_in_url"
 finish = "src/intake:finish_sign_in"
+renews = true
+
+[[sign_ins]]
+name = "github"
+title = "Sign in to GitHub"
+start = "src/intake:github_sign_in_url"
+finish = "src/intake:finish_github_sign_in"
 
 # The senders whose mail starts runs, edited in Settings › Plugins and stored as plugin state
 # (`senders.toml` seeds it). Saving makes each sender's Gmail label and filter and renews the watch.
@@ -107,7 +145,7 @@ omit_suffixes_from = "src/config/fetch-rules.toml"
 
 [report]
 folder = "alert-triage"
-files = ["SUMMARY.md", "decision.json", "grades.json", "executor-prompt.md", "validation.json", "outcome.json", "patch.diff"]
+files = ["SUMMARY.md", "decision.json", "grades.json", "executor-prompt.md", "validation.json", "outcome.json", "pr-body.md"]
 dirs = ["evidence"]
 
 [instruction]

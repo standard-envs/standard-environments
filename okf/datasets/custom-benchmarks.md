@@ -981,13 +981,13 @@ run, so it has no caller.
 
 ## Task QA
 
-Admins can discuss selected tasks, terminal runs and ready analyses in the private
-benchmark's Task QA tab, after Prompts. Opening it loads member choices and shows
+The benchmark's owner, or an admin, can discuss selected tasks, terminal runs and ready analyses in the private
+benchmark's Task QA tab, after Prompts, when Task QA's launch switch lets them in (Admins only until an admin sets it to Everyone, 2026-11-12). Opening it loads member choices and shows
 the chat inline with their loading or retry state; task-based conversation creation waits for that read
 instead of freezing an unresolved empty member list. Oversized run evidence stays
 staged in a pre-create picker until an explicit selection fits the published limits.
 The workspace stays mounted when switching tabs, preserving the
-conversation; `?view=qa` opens it directly for admins and falls back to Tasks for other users, and `&issue=<id>` opens it on [a refinement of that issue](../architectures/task-qa.md), which the page drops from the URL once the conversation exists or the admin cancels. On this tab the page masthead shrinks to one line
+conversation; `?view=qa` opens it directly for them, falls back to Tasks for a user the switch keeps out, and shows a note that Task QA opens for the owner to someone the benchmark is only shared with, and `&issue=<id>` opens it on [a refinement of that issue](../architectures/task-qa.md), which the page drops from the URL once the conversation exists or the caller cancels. On this tab the page masthead shrinks to one line
 and the collapsed details band shares the tab strip's right end, so the conversation keeps
 the page's height. Selected prompt proposals require
 exact-diff approval; comparisons use the existing launcher with fixed model and
@@ -1203,13 +1203,17 @@ row merges every option but reasoning effort, so there the launch needs the roun
 model list for that version must include the model (a launch naming no effort holds); a
 pooled row also holds a family whose other member a running completion is on when that
 member is inside the group's task-version range, since the row counts only those. Another model's row, or an exact row at another CLI version or with
-continuation on or off, still plans those tasks; this holds for public dataset rounds too. The plan launches over this
+continuation on or off, still plans those tasks; this holds for public dataset rounds too. A pooled
+row's plan names no continuation, so each missing task keeps its own setting; an exact row's plan forces the
+continuation its digest ran (`_replayed_launch`, 2026-11-12). The plan launches over this
 benchmark (`custom_benchmark_id`) or the dataset, for each missing task's current member: the
 scored task itself, else its family's newest member, preferring one the group's task-version
 range admits when a benchmark holds several versions of one family. That lookup reads only
 members visible to the caller (`visible_to`), so a share reader's missing-task list and plan
 never name a member hidden from them, such as an unapproved skill2env task.
-The model, reasoning, harness and options stay locked; the judge may change. An exact
+The model, reasoning, harness and options stay locked; the judge may change, and since
+2026-11-11 so may the agent's credential (`agent_credential_id`, on both routes, as on the
+public completion). A round recorded at the CLI's default replays with no level. An exact
 Standard row keeps its CLI version. A pooled row (a model group, or a saved comparison
 that pools across runs) lists the versions its group admits for the source run's harness,
 newest release first (`harness_versions`), pre-set to the source run's (`harness_version`),

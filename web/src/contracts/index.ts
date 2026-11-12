@@ -178,10 +178,19 @@ export interface Credential {
   readonly gatewayEnv?: Readonly<Record<string, string>>;
   /** The admin key this API key reads its spend through, when one is assigned. */
   readonly adminCredentialId?: string;
+  /** An admin key's balance its owner entered, which Check usage estimates from. */
+  readonly statedBalance?: CredentialStatedBalance;
   readonly createdAt: string;
   readonly lastUsedAt?: string;
   readonly expiresAt?: string;
   readonly revokedAt?: string;
+}
+
+/** A balance copied from the provider's billing page (USD), and the day read. */
+export interface CredentialStatedBalance {
+  readonly amount: string;
+  /** The day it was read, as YYYY-MM-DD. */
+  readonly on: string;
 }
 
 /** One plan window from a usage check. `usedPercent` is consumed. */
@@ -222,6 +231,8 @@ export interface CredentialDraft {
   readonly secret: string;
   /** An API key's admin key, read for its spend; left out, none is assigned. */
   readonly adminCredentialId?: string;
+  /** An admin key's entered balance; left out, none is set. */
+  readonly statedBalance?: CredentialStatedBalance;
 }
 
 /** What the edit form sends. A field left out is kept; a `secret` replaces
@@ -231,6 +242,8 @@ export interface CredentialPatch {
   readonly secret?: string;
   /** A new admin key for an API key; `null` removes the assignment. */
   readonly adminCredentialId?: string | null;
+  /** A new entered balance for an admin key; `null` removes it. */
+  readonly statedBalance?: CredentialStatedBalance | null;
 }
 
 /**
@@ -565,6 +578,8 @@ export interface RunTargetSelection {
   readonly harnessVersion?: string;
   /** False switches compaction off for this card's agent alone; absent is on. */
   readonly compaction?: boolean;
+  /** A join to a campaign locked at the CLI's default effort: it names no level. */
+  readonly keepsDefaultEffort?: boolean;
 }
 
 /** The releases a harness card may pick, newest first (roster `harness_versions`). */
@@ -642,8 +657,6 @@ export interface AgentVerdict {
    *  preferred and the contributor picks one before a native run can start. */
   readonly credentialChoices?: readonly AgentCredentialOption[];
   readonly credentialChoiceRequired?: boolean;
-  /** Runnable credentials the server left off `credentialChoices` (per-agent cap). */
-  readonly credentialChoiceOverflow?: number;
   /** The pinned agent's user-facing tunables from Harbor's own declarations;
    *  the launcher renders one control per row (launch-options layer 3). */
   readonly launchOptions?: readonly LaunchOption[];

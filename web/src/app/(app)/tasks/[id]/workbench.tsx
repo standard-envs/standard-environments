@@ -42,6 +42,7 @@ import {
 } from "@/data/authoring-client";
 import { laneLabel, useExecutionLanes } from "@/data/run-groups-hooks";
 import { Button } from "@/components/ui/button";
+import { HarborChecks } from "@/components/harbor-checks";
 import { Chip } from "@/components/ui/chip";
 import { EntityChip } from "@/components/ui/entity-chip";
 import type { AuthorRunStatus, GateCheck } from "@/contracts";
@@ -343,10 +344,10 @@ export function Workbench({
 
   return (
     <div className="grid h-full grid-cols-1 grid-rows-[auto_1fr_auto] min-h-0 min-w-0 overflow-clip">
-      <div className="workspace-header flex h-[45px] shrink-0 items-center gap-2.5 overflow-x-auto px-3.5">
-        <span className="text-[13px] text-muted">{task.org}</span>
+      <div className="workspace-header flex min-h-[45px] shrink-0 flex-wrap items-center gap-x-2.5 gap-y-1.5 px-3.5 py-1.5">
+        <span className="whitespace-nowrap text-[13px] text-muted">{task.org}</span>
         <span className="text-faint">/</span>
-        <b className="font-mono text-[12.5px] font-medium">{task.name}</b>
+        <b className="whitespace-nowrap font-mono text-[12.5px] font-medium">{task.name}</b>
         {task.title && task.title !== task.name ? <span className="truncate text-[13px] text-muted" title={task.title}>{task.title}</span> : null}
         <Chip title="task version">v{task.version}</Chip>
         <StateChip state={task.state} provenance={task.provenance} />
@@ -357,11 +358,15 @@ export function Workbench({
         {showAuthorRunStatus(task.authorRunStatus) ? (
           <Chip>authored run: {task.authorRunStatus.replaceAll("_", " ")}</Chip>
         ) : null}
+        <HarborChecks
+          devUserId={identity.userId}
+          subject={{ kind: "task", id: task.id }}
+        />
         <div className="flex-1" />
         {/* Run configuration lives in the Set-up-a-run panel (principal,
             2026-08-26) -- the header shows a compact summary of the picks. */}
         {chosenTargets?.[0] ? (
-          <div className="flex items-center gap-1.5">
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
             <EntityChip kind="harness" value={chosenTargets[0].harness} />
             {chosenTargets[0].providerModelId ? (
               <EntityChip kind="model" value={chosenTargets[0].providerModelId} />

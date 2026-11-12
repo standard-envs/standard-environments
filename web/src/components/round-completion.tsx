@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { JudgeControls, useJudgeSetup } from "@/components/run-setup";
@@ -16,12 +17,14 @@ import {
   type DatasetLeaderboardProgress,
   type DatasetLeaderboardProgressConfiguration,
   type LeaderboardConfiguration,
+  type RoundAgentCredential,
   type RoundCompletion,
   type RoundRegrade,
   type RoundTarget,
   fetchRoundCompletion,
   fetchRoundGap,
 } from "@/data/dataset-client";
+import { queryKeys, usePickerRoster } from "@/data/hooks";
 import { customBenchmarkSource, datasetSource, submitRunGroupBody } from "@/data/run-groups-client";
 import { judgeConfigurationRefusal, judgeSelectionEnvironment } from "@/data/run-setup";
 import { retryTrialGrading } from "@/data/trial-stream";
@@ -33,6 +36,8 @@ import {
   PUBLIC_NAME_NOTE,
   RUN_NOW_NOTE,
 } from "@/lib/campaign-copy";
+import { KIND_LABEL } from "@/lib/credential-catalog";
+import { cardRowKey, listingStalledMessage } from "@/lib/harness-versions";
 import { useIdentity } from "@/lib/identity";
 import { frozenSuffix, judgesText, optionsText } from "@/lib/leaderboard-format";
 import { configurationModelLabel } from "@/lib/self-hosted";
@@ -55,6 +60,7 @@ type CompletionPlan = {
   readonly campaignId?: string;
   readonly configuration?: DatasetLeaderboardProgressConfiguration;
   readonly missingTasks?: readonly DatasetLeaderboardMissingTask[];
+  readonly agentCredentials?: readonly RoundAgentCredential[];
 };
 
 type CompleteRoundState =
@@ -104,6 +110,14 @@ function planCap(plan: CompletionPlan): string {
   return typeof run?.max_concurrency === "number" ? String(run.max_concurrency) : "";
 }
 
+/** The credential the plan's agent runs on, or "" for platform funding. */
+// Review finding shown invalid: the server names a credential exactly when it offers
+// choices (`_agent_credential`), so "" never sits beside a select it would mislabel.
+function planCredential(plan: CompletionPlan): string {
+  const run = plan.requests[0]?.run as Record<string, unknown> | undefined;
+  return typeof run?.credential_id === "string" ? run.credential_id : "";
+}
+
 /** Whether a plan spends platform money: a gateway run naming no credential. */
 function planOnPlatform(plan: CompletionPlan): boolean {
   const run = plan.requests[0]?.run as Record<string, unknown> | undefined;
@@ -115,12 +129,88 @@ function fieldNumber(text: string): number | null {
   return text.trim() === "" ? null : Number(text);
 }
 
+/** Why a typed cap cannot be a run's limit; blank means every task at once. */
+function capRefusalFor(limit: number | null): string | null {
+  return limit !== null && (!Number.isSafeInteger(limit) || limit < 1)
+    ? "Enter a positive whole number, or leave it blank to run every task at once."
+    : null;
+}
+
 /** A server-built request with the run fields the confirm changed. */
 function withRunFields(
   request: Record<string, unknown>,
   changed: Record<string, number | null>,
 ): Record<string, unknown> {
   return { ...request, run: { ...(request.run as Record<string, unknown>), ...changed } };
+}
+
+/** Holds a launch while the plan's credential has no model list at the plan's CLI release:
+ *  reading the card row asks the main VM for the list and re-reads when it is stored. */
+function CredentialListingHold({
+  id,
+  devUserId,
+  harness,
+  harnessVersion,
+  credentialId,
+  onCleared,
+}: {
+  /** This confirm's harness, release and credential, as the parent names them. */
+  id: string;
+  devUserId: string;
+  harness: string;
+  harnessVersion: string;
+  credentialId: string;
+  /** Told `id` once the launch need not wait, and null while it must or once this closes. */
+  onCleared: (id: string | null) => void;
+}) {
+  const picks = useMemo(() => [{ harness, harnessVersion }], [harness, harnessVersion]);
+  const { rows, rowErrors } = usePickerRoster(devUserId, picks);
+  const queryClient = useQueryClient();
+  // A row cached before this confirm opened may predate the credential or its listing,
+  // and the roster hook does not re-read a cached row, so each confirm reads it once.
+  const [fresh, setFresh] = useState(false);
+  useEffect(() => {
+    let open = true;
+    const queryKey = queryKeys.agentModels(devUserId, harness, harnessVersion);
+    void queryClient
+      .refetchQueries({ queryKey, exact: true }, { cancelRefetch: false })
+      .finally(() => {
+        if (open) setFresh(true);
+      });
+    return () => {
+      open = false;
+    };
+  }, [queryClient, devUserId, harness, harnessVersion]);
+  const key = cardRowKey({ harness, harnessVersion });
+  const row = rows.get(key);
+  const choices = row?.credentialChoices ?? [];
+  // A row offering one credential carries its list on the row; one offering several
+  // carries each on its choice and says nothing about a credential it does not offer.
+  const catalog =
+    choices.length > 0
+      ? choices.find((choice) => choice.credentialId === credentialId)?.modelCatalog
+      : row?.modelCatalog;
+  const listing = Boolean(catalog?.userListed) && catalog?.reason === "listing";
+  const stalled = listing && Boolean(row?.listingWait?.stalled);
+  // The first read is what asks for the list, so the launch waits for it; a failed
+  // read or a stalled wait holds nothing, since the launch's own check still answers.
+  // Review 1780: no deadline bounds this read; a request settles or the browser ends
+  // it, and either way the hold lifts (the failed-read test), so no timer is added.
+  const reading = !fresh || (row === undefined && !rowErrors.has(key));
+  const held = (listing && !stalled) || reading;
+  useEffect(() => {
+    onCleared(held ? null : id);
+    return () => onCleared(null);
+  }, [held, id, onCleared]);
+  if (reading) return <p role="status" className="text-faint">{`Checking this credential's ${harness} models…`}</p>;
+  if (!listing) return null;
+  return (
+    <p role="status" className="text-warn">
+      {stalled
+        ? listingStalledMessage(harness)
+        : `${harness} ${harnessVersion} models for this credential are being listed; the launch unlocks when the list arrives.`}
+    </p>
+  );
 }
 
 /** Complete a round's missing tasks with its model locked; the judge may change (it is
@@ -152,15 +242,23 @@ function CompleteRoundAction({
   const [judge, setJudge] = useState<CompletionJudge | null>(null);
   const [judgeRefusal, setJudgeRefusal] = useState<string | null>(null);
   const [harnessVersion, setHarnessVersion] = useState<string | null>(null);
+  // The agent's picked credential; null takes the one the server picks.
+  const [agentCredential, setAgentCredential] = useState<string | null>(null);
   // Which fields the caller typed in; an untouched one shows each plan's default.
   const edited = useRef({ cap: false });
   const [replanning, setReplanning] = useState(false);
+  // The confirm whose planned credential's list is stored (`CredentialListingHold`);
+  // any other confirm holds its launch, from its first render.
+  const [cleared, setCleared] = useState<string | null>(null);
   // Counts plan reads; only the newest re-plan may write, and a launch or Cancel drops it.
   const planRead = useRef(0);
   const { identity } = useIdentity();
-  /** The plan under `chosen` and `version`, the picked CLI version unless one is given. */
-  const fetchPlan = (chosen: CompletionJudge | null, version: string | null = harnessVersion) =>
-    fetchRoundCompletion(target, chosen, version);
+  /** The plan under `chosen`, `version` and `credential`, the current picks unless given. */
+  const fetchPlan = (
+    chosen: CompletionJudge | null,
+    version: string | null = harnessVersion,
+    credential: string | null = agentCredential,
+  ) => fetchRoundCompletion(target, chosen, version, credential);
   /** The step a plan opens; a refusal only the round's judge route causes keeps the
    * confirm open, so the caller can pick a judge they can run. */
   const planned = (completion: RoundCompletion): CompleteRoundState => {
@@ -173,11 +271,12 @@ function CompleteRoundAction({
     if (completion.kind !== "ready") return;
     if (all || !edited.current.cap) setCap(planCap(completion));
   };
-  /** Drop the judge and version picks after a refusal another judge cannot fix: they
-   * would refuse every later plan, so the next asks anew. */
+  /** Drop the judge, version and credential picks after a refusal another judge cannot
+   * fix: they would refuse every later plan, so the next asks anew. */
   const dropPicks = (completion: RoundCompletion) => {
     if (completion.kind !== "refused" || completion.judgeReplaceable) return;
     setHarnessVersion(null);
+    setAgentCredential(null);
     setJudge(null);
     setChoosingJudge(false);
   };
@@ -188,8 +287,9 @@ function CompleteRoundAction({
     setState({ step: "preparing" });
     edited.current = { cap: false };
     setHarnessVersion(null);
+    setAgentCredential(null);
     try {
-      const completion = await fetchPlan(chosen, null);
+      const completion = await fetchPlan(chosen, null, null);
       prefill(completion);
       dropPicks(completion);
       if (completion.kind === "refused" && completion.judgeReplaceable) setChoosingJudge(true);
@@ -198,13 +298,17 @@ function CompleteRoundAction({
       setState({ step: "failed", message: errorMessage(error) });
     }
   };
-  /** Re-plan inside the open confirm on a judge or version change; leaving the
-   * confirm would unmount the picker and drop the pick. */
-  const replan = async (chosen: CompletionJudge | null, version: string | null = harnessVersion) => {
+  /** Re-plan inside the open confirm on a judge, version or credential change; leaving
+   * the confirm would unmount the picker and drop the pick. */
+  const replan = async (
+    chosen: CompletionJudge | null,
+    version: string | null = harnessVersion,
+    credential: string | null = agentCredential,
+  ) => {
     const read = (planRead.current += 1);
     setReplanning(true);
     try {
-      const completion = await fetchPlan(chosen, version);
+      const completion = await fetchPlan(chosen, version, credential);
       if (read !== planRead.current) return;
       prefill(completion, state.step === "confirm" && state.plan === null);
       // A refusal that only asks for another judge keeps the pick.
@@ -213,6 +317,7 @@ function CompleteRoundAction({
     } catch (error) {
       if (read !== planRead.current) return;
       setHarnessVersion(null);
+      setAgentCredential(null);
       setState({ step: "failed", message: errorMessage(error) });
     } finally {
       if (read === planRead.current) setReplanning(false);
@@ -271,11 +376,13 @@ function CompleteRoundAction({
       setState({ step: "failed", message: `${errorMessage(error)}${launched}` });
     }
   };
-  /** Close the confirm, dropping any re-plan still answering and the version pick. */
+  /** Close the confirm, dropping any re-plan still answering and the version and
+   * credential picks. */
   const cancel = () => {
     planRead.current += 1;
     setReplanning(false);
     setHarnessVersion(null);
+    setAgentCredential(null);
     setState({ step: "idle" });
   };
   if (state.step === "confirm") {
@@ -284,12 +391,14 @@ function CompleteRoundAction({
     const tasks = taskCount(plan?.missingTaskCount ?? missingTaskTotal);
     const listed = missingTasks ?? plan?.missingTasks ?? [];
     const versions = plan?.harnessVersions ?? [];
+    const agentChoices = plan?.agentCredentials ?? [];
     const limit = fieldNumber(cap);
-    const capRefusal =
-      limit !== null && (!Number.isSafeInteger(limit) || limit < 1)
-        ? "Enter a positive whole number, or leave it blank to run every task at once."
-        : null;
+    const capRefusal = capRefusalFor(limit);
     const regraded = new Set(plan?.regrades.map((regrade) => regrade.taskId));
+    const credentialId = plan ? planCredential(plan) : "";
+    const release = plan?.harnessVersion ?? shown.harnessVersion;
+    const holdId = credentialId && release ? `${shown.harness}@${release}:${credentialId}` : null;
+    const listing = holdId !== null && cleared !== holdId;
     return (
       <section
         role="group"
@@ -333,6 +442,39 @@ function CompleteRoundAction({
             </select>
             <span className="text-faint">Any version this group admits fills the round.</span>
           </label>
+        ) : null}
+        {agentChoices.length > 1 && plan ? (
+          <label className="flex flex-wrap items-center gap-2">
+            agent credential
+            <select
+              aria-label="Agent credential"
+              className="input"
+              value={planCredential(plan)}
+              disabled={replanning}
+              onChange={/** Re-plan the round's work on this key or sign-in. */ (event) => {
+                setAgentCredential(event.target.value);
+                void replan(judge, harnessVersion, event.target.value);
+              }}
+            >
+              {agentChoices.map((choice) => (
+                <option key={choice.id} value={choice.id}>
+                  {`${choice.label} (${choice.provider} · ${KIND_LABEL[choice.kind]})`}
+                </option>
+              ))}
+            </select>
+            <span className="text-faint">The agent runs on this key or sign-in; any of them fills the round.</span>
+          </label>
+        ) : null}
+        {holdId !== null && release ? (
+          <CredentialListingHold
+            key={holdId}
+            id={holdId}
+            devUserId={identity.userId}
+            harness={shown.harness}
+            harnessVersion={release}
+            credentialId={credentialId}
+            onCleared={setCleared}
+          />
         ) : null}
         {plan?.campaignId ? (
           <p>
@@ -398,7 +540,7 @@ function CompleteRoundAction({
           <ConvertRound
             target={converting}
             plan={plan}
-            blocked={replanning || (choosingJudge && (judge === null || judgeRefusal !== null))}
+            blocked={replanning || listing || (choosingJudge && (judge === null || judgeRefusal !== null))}
             onCancel={cancel}
           />
         ) : (
@@ -428,6 +570,7 @@ function CompleteRoundAction({
             disabled={
               plan === null ||
               replanning ||
+              listing ||
               capRefusal !== null ||
               (choosingJudge && (judge === null || judgeRefusal !== null))
             }
@@ -519,12 +662,18 @@ function ConvertRound({
   const most = Math.min(missing, CAMPAIGN_LAUNCH_TASKS);
   const [count, setCount] = useState<string | null>(null);
   const [runNow, setRunNow] = useState(false);
+  // Untouched, the field follows the plan's cap, so a re-plan's new default shows.
+  const [cap, setCap] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
   const [stopped, setStopped] = useState<{ readonly message: string; readonly campaignId?: string } | null>(null);
   // One key per open confirm, so a second click replays the first start.
   const key = useRef(`convert:${crypto.randomUUID()}`);
   const run = plan?.requests[0]?.run as Record<string, unknown> | undefined;
   const pledged = fieldNumber(count ?? String(most));
+  const plannedCap = plan ? planCap(plan) : "";
+  const limit = fieldNumber(cap ?? plannedCap);
+  const capChanged = limit !== fieldNumber(plannedCap);
+  const capRefusal = capRefusalFor(limit);
   const refusal = plan === null
     ? null
     : plan.campaignId
@@ -557,7 +706,13 @@ function ConvertRound({
         maxTasks: pledged,
         round: target,
         idempotencyKey: key.current,
-        run: { wire: run },
+        // An unchanged cap posts the plan's run byte for byte; blank posts null, which
+        // `RunGroupLaunchRequest` reads as no cap, as Complete this round sends it.
+        run: {
+          wire: capChanged
+            ? (withRunFields(plan.requests[0]!, { max_concurrency: limit }).run as Record<string, unknown>)
+            : run,
+        },
         ...(runNow ? { runImmediately: true } : {}),
       });
       if (stop) setStopped({ message: stop.message, campaignId: stop.campaignId });
@@ -589,6 +744,23 @@ function ConvertRound({
             />
             {`of the ${taskCount(missing)} this round is missing`}
           </label>
+          {/* Review finding shown invalid: a typed cap outlives a re-plan here as it does on
+              Complete this round (`edited.current.cap`), since it is the user's own choice;
+              both forms word and name the field the same ("At most … at a time"). */}
+          <label className="flex items-center gap-1">
+            At most
+            <input
+              type="number"
+              min={1}
+              step={1}
+              value={cap ?? plannedCap}
+              placeholder="all"
+              aria-label="Tasks at a time"
+              className="input w-16"
+              onChange={/** Keep the typed cap; `capRefusal` judges it. */ (event) => setCap(event.target.value)}
+            />
+            at a time
+          </label>
           <label className="flex items-center gap-2">
             <input
               type="checkbox"
@@ -604,7 +776,9 @@ function ConvertRound({
         <Button
           variant="primary"
           size="sm"
-          disabled={plan === null || refusal !== null || countRefusal !== null || blocked || starting}
+          disabled={
+            plan === null || refusal !== null || countRefusal !== null || capRefusal !== null || blocked || starting
+          }
           onClick={/** Start the converted campaign with this pledge. */ () => void start()}
         >
           {starting ? "Starting…" : "Start campaign"}
@@ -612,6 +786,7 @@ function ConvertRound({
         <Button size="sm" disabled={starting} onClick={onCancel}>Cancel</Button>
       </div>
       {plan && !refusal && countRefusal ? <p role="alert" className="text-err">{countRefusal}</p> : null}
+      {plan && !refusal && capRefusal ? <p role="alert" className="text-err">{capRefusal}</p> : null}
       {stopped ? (
         <p role="alert" className="text-err">
           {stopped.message}

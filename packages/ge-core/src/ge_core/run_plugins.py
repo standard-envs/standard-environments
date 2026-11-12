@@ -193,6 +193,24 @@ class FindingsSpec(_Strict):
     suggestions: str | None = None
 
 
+class ClaudePluginPin(_Strict):
+    """A Claude Code plugin a role's session gets, as Harbor ships one: its skills
+    flattened into `~/.claude/skills/` from one pinned commit the image fetched."""
+
+    name: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,62}$")
+    repo: str = Field(pattern=r"^https://github\.com/[\w.-]+/[\w.-]+\.git$")
+    commit: str = Field(pattern=r"^[0-9a-f]{40}$")
+    #: The plugin's skills folder inside the repository.
+    skills: str = "skills"
+
+    @model_validator(mode="after")
+    def skills_inside_repo(self) -> ClaudePluginPin:
+        """The skills folder is a normalized path inside the fetched repository."""
+        if not is_normalized_relative(self.skills):
+            raise ValueError(f"plugin {self.name!r}: skills must be a relative path")
+        return self
+
+
 class RoleSpec(_Strict):
     """One pick a run makes beside its others: a name, and the harnesses it may run on
     (none listed means any harness that runs plugins)."""
@@ -202,6 +220,13 @@ class RoleSpec(_Strict):
     #: A path in the previous role's report folder: this role runs only if that role
     #: wrote it, and its text is this role's prompt. None runs after one that ran.
     prompt_file: str | None = None
+    #: Claude Code plugins whose skills this role's session gets, on any harness.
+    claude_plugins: tuple[ClaudePluginPin, ...] = ()
+    #: A file in the plugin folder placed as the session's `~/.claude/settings.json`.
+    claude_settings: str | None = None
+    #: The role whose agent uses this pick as a subagent's model; such a role never
+    #: runs on its own, and its model, gateway and key reach that role's env.
+    serves: str | None = None
 
     @model_validator(mode="after")
     def prompt_inside_report(self) -> RoleSpec:
@@ -212,6 +237,13 @@ class RoleSpec(_Strict):
         ):
             raise ValueError(
                 f"role {self.name!r}: prompt_file must be a normalized relative path"
+            )
+        if self.claude_settings is not None and not is_normalized_relative(
+            self.claude_settings
+        ):
+            raise ValueError(
+                f"role {self.name!r}: claude_settings must be a normalized "
+                "relative path"
             )
         return self
 
@@ -291,11 +323,24 @@ class SlackSpec(_Strict):
 
 
 class SignInSpec(_Strict):
-    """A source whose sign-in can lapse: `start` builds the provider's consent link and
-    `finish` stores what the provider returns (`ge_core.plugin_trigger`)."""
+    """One sign-in an admin makes or replaces from the card (`[[sign_ins]]`): `start`
+    builds the provider's consent link, `finish` stores what it returns."""
 
+    #: The path segment (`/sign-in/<name>`); the first row also keeps `/sign-in`.
+    name: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,30}$")
+    #: The button's words on the card, such as "Sign in to GitHub".
+    title: str = Field(min_length=1, max_length=60)
     start: str = Field(pattern=ENTRY_PATTERN)
     finish: str = Field(pattern=ENTRY_PATTERN)
+    #: Renew the trigger's watch after this sign-in (a mailbox sign-in does).
+    renews: bool = False
+
+    @model_validator(mode="after")
+    def not_the_callback(self) -> SignInSpec:
+        """`callback` is the first row's return path, so no row may be named it."""
+        if self.name == "callback":
+            raise ValueError("a sign-in may not be named 'callback'")
+        return self
 
 
 class SourceField(_Strict):
@@ -347,6 +392,14 @@ class StepSpec(_Strict):
         return self
 
 
+class ResourcesSpec(_Strict):
+    """What a `gcpbatch` plugin's VM must hold, named as Harbor's `[environment]`; the
+    lane picks its family's cheapest type that holds it, as for a task (`sized_for`)."""
+
+    cpus: int = Field(default=0, ge=0)
+    memory_mb: int = Field(default=0, ge=0)
+
+
 class PluginManifest(_Strict):
     """One `plugin.toml`; a conversational plugin carries no run contract."""
 
@@ -358,6 +411,11 @@ class PluginManifest(_Strict):
     conversation: ConversationSpec = ConversationSpec()
     targets: tuple[TargetKind, ...] = ()
     agent_timeout_sec: int = Field(gt=0)
+    #: Where a run's job runs: the Cloud Run job, or a whole Batch VM (`gcpbatch`) for a
+    #: role that needs Docker, a database or hours (`adapters/batch_plugin_jobs.py`).
+    lane: Literal["cloud-run", "gcpbatch"] = "cloud-run"
+    #: The Batch VM's need; none runs on the lane's own type and boot disk.
+    resources: ResourcesSpec | None = None
     skill: SkillSpec
     inputs: InputSpec | None = None
     report: ReportSpec | None = None
@@ -368,7 +426,7 @@ class PluginManifest(_Strict):
     roles: tuple[RoleSpec, ...] = ()
     trigger: TriggerSpec | None = None
     slack: SlackSpec | None = None
-    sign_in: SignInSpec | None = None
+    sign_ins: tuple[SignInSpec, ...] = ()
     sources: SourcesSpec | None = None
     step: StepSpec | None = None
 
@@ -383,6 +441,22 @@ class PluginManifest(_Strict):
             raise ValueError("a conversational plugin has one pick, not roles")
         if self.roles and self.roles[0].prompt_file is not None:
             raise ValueError("the first role starts the run, so it has no prompt_file")
+        for role in self.roles:
+            if role.serves is None:
+                continue
+            if role.serves == role.name or role.serves not in names:
+                raise ValueError(f"role {role.name!r} serves no other role here")
+            if role is self.roles[0] or role.prompt_file is not None:
+                raise ValueError(f"role {role.name!r} serves a role: it never starts")
+            if next(r for r in self.roles if r.name == role.serves).serves is not None:
+                raise ValueError(f"role {role.name!r} serves a role that never starts")
+        return self
+
+    @model_validator(mode="after")
+    def resources_size_a_vm(self) -> PluginManifest:
+        """Only a Batch VM is sized from `[resources]`; Cloud Run keeps its template."""
+        if self.resources is not None and self.lane != "gcpbatch":
+            raise ValueError('[resources] sizes a VM, so it needs lane = "gcpbatch"')
         return self
 
     @model_validator(mode="after")
@@ -438,10 +512,13 @@ class PluginManifest(_Strict):
             raise ValueError(
                 "Slack buttons act on a triggered run, so they need a trigger"
             )
-        if self.sign_in is not None and self.trigger is None:
+        if self.sign_ins and self.trigger is None:
             raise ValueError(
-                "a sign-in serves a trigger's source, so it needs a trigger"
+                "a sign-in keeps its state with the trigger, so it needs a trigger"
             )
+        names = [row.name for row in self.sign_ins]
+        if len(names) != len(set(names)):
+            raise ValueError("two sign-ins share a name")
         if self.sources is not None and self.trigger is None:
             raise ValueError("sources feed a trigger, so they need a trigger")
         return self
@@ -592,9 +669,9 @@ def _load(folder: Path) -> Plugin:
         entries = {"intake": manifest.trigger.intake, "renew": manifest.trigger.renew}
         if manifest.slack is not None:
             entries["slack action"] = manifest.slack.action
-        if manifest.sign_in is not None:
-            entries["sign-in start"] = manifest.sign_in.start
-            entries["sign-in finish"] = manifest.sign_in.finish
+        for row in manifest.sign_ins:
+            entries[f"sign-in {row.name} start"] = row.start
+            entries[f"sign-in {row.name} finish"] = row.finish
         if manifest.sources is not None:
             entries["sources read"] = manifest.sources.read
             entries["sources save"] = manifest.sources.save

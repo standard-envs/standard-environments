@@ -7,7 +7,7 @@ import json
 import tempfile
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Mapping
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal, InvalidOperation
 from enum import StrEnum
 from types import MappingProxyType
@@ -45,6 +45,11 @@ _OPENAI_PROJECTS_PATH = "/organization/projects"
 OPENAI_NO_BALANCE = "OpenAI reports no balance to API keys."
 #: Daily cost buckets; a calendar month has at most this many.
 _DAYS_IN_LONGEST_MONTH = 31
+#: Daily buckets per page of a spend-since read; 76 days came back on one page at 180.
+_OPENAI_COST_PAGE = 180
+#: OpenAI serves costs for the past year only: on 2026-11-11 a start before 2025-11-11
+#: answered 400 "Usage and cost data are available for the past year".
+_OPENAI_COST_HISTORY = timedelta(days=365)
 _CENT = Decimal("0.01")
 
 _SDK_WINDOW_LABELS = MappingProxyType(
@@ -121,6 +126,14 @@ class UsageRead:
     http_status: int | None = None
     #: An admin key's per-key spend, for the API keys assigned to it.
     key_spend: tuple[KeySpend, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class StatedBalance:
+    """A balance the owner copied from the provider's billing page, and the day read."""
+
+    amount: Decimal
+    on: date
 
 
 def _unsupported(detail: str) -> UsageRead:
@@ -222,6 +235,8 @@ def _window(label: str, used: object, resets: object) -> UsageWindow | None:
 _MAX_AMOUNT_EXPONENT = 12
 _MIN_AMOUNT_EXPONENT = -6
 _MAX_AMOUNT_DIGITS = 16
+#: An entered balance must print as a chip; past this, `_money` raised from 1e26 up.
+MAX_STATED_BALANCE = Decimal(10) ** (_MAX_AMOUNT_EXPONENT + 1)
 
 
 def _displayable(amount: Decimal) -> Decimal | None:
@@ -461,6 +476,13 @@ def parse_openai_costs(body: object) -> dict[str | None, Decimal] | None:
     # `limit=31`, and the live 11-day read was 11 buckets with `has_more` false.
     if body.get("has_more") is True:
         return None
+    return _cost_totals(body)
+
+
+def _cost_totals(body: object) -> dict[str | None, Decimal] | None:
+    """USD spend per `api_key_id` over one page of costs buckets."""
+    if not isinstance(body, Mapping) or not isinstance(body.get("data"), list):
+        return None
     totals: dict[str | None, Decimal] = {}
     for bucket in body["data"]:
         results = bucket.get("results") if isinstance(bucket, Mapping) else None
@@ -516,6 +538,33 @@ def openai_admin_read(
         "OpenAI reports spend, not a balance.",
         spent=_month_spend(sum(totals.values(), Decimal(0))),
         key_spend=key_spend,
+    )
+
+
+def _day(day: date) -> str:
+    """A calendar day as a row prints it, e.g. Nov 11."""
+    return f"{day:%b} {day.day}"
+
+
+def stated_balance_read(
+    read: UsageRead, stated: StatedBalance, spent: Decimal
+) -> UsageRead:
+    """The read with an estimated balance: the stated amount less the spend since the
+    day after it was read, never below zero."""
+    left = max(stated.amount - spent, Decimal(0))
+    since = stated.on + timedelta(days=1)
+    sentence = (
+        f"Estimate: {_money(stated.amount)} USD entered for {_day(stated.on)}, less "
+        f"{_money(spent, ROUND_HALF_UP)} USD spent since {_day(since)}."
+    )
+    if spent >= stated.amount:
+        sentence += (
+            " That balance is used up. If you topped up, enter the new one in Edit."
+        )
+    return replace(
+        read,
+        detail=f"{read.detail} {sentence}".strip(),
+        balance=UsageBalance(_money(left), "USD", "estimated left"),
     )
 
 
@@ -1381,6 +1430,45 @@ async def _openai_admin(secret: str, http: httpx.AsyncClient) -> UsageRead:
     return openai_admin_read(totals, tails)
 
 
+async def _openai_spend_since(
+    secret: str, http: httpx.AsyncClient, since: date
+) -> Decimal | UsageRead:
+    """The org's USD spend from the start of `since` (UTC) to now, over every page."""
+    earliest = datetime.now(UTC).date() - _OPENAI_COST_HISTORY
+    if since < earliest:
+        return _unavailable(
+            "OpenAI keeps costs for the past year only, so enter a balance read since "
+            f"{earliest:%b} {earliest.day}, {earliest.year} in Edit."
+        )
+    headers = {"Authorization": f"Bearer {_token(secret)}"}
+    url = _upstream(CredentialProvider.OPENAI, _OPENAI_COSTS_PATH)
+    start = int(datetime(since.year, since.month, since.day, tzinfo=UTC).timestamp())
+    total = Decimal(0)
+    page: str | None = None
+    followed: set[str] = set()
+    while True:
+        params: dict[str, str | int] = {"start_time": start, "limit": _OPENAI_COST_PAGE}
+        if page is not None:
+            params["page"] = page
+        body = await _fetch_json(http, url, headers, params)
+        if isinstance(body, UsageRead):
+            return body
+        totals = _cost_totals(body)
+        if totals is None or not isinstance(body, Mapping):
+            return _unavailable("unexpected usage response")
+        total += sum(totals.values(), Decimal(0))
+        if body.get("has_more") is not True:
+            return total
+        cursor = body.get("next_page")
+        # Review: no page cap. OpenAI refuses a start more than a year back (above), so
+        # at 180 days a page a read is at most three pages, each bounded (10 s, 1 MiB);
+        # a cursor already followed stops a provider that loops.
+        if not isinstance(cursor, str) or not cursor or cursor in followed:
+            return _unavailable("unexpected usage response")
+        followed.add(cursor)
+        page = cursor
+
+
 def _readers() -> dict[tuple[CredentialProvider, CredentialKind], UsageReader]:
     """The shipped readers. The next provider is a row, not a branch at the call."""
     return {
@@ -1409,6 +1497,17 @@ ADMIN_KEY_PROVIDERS: frozenset[CredentialProvider] = frozenset(
     provider for provider, kind in USAGE_READERS if kind is CredentialKind.ADMIN_KEY
 )
 
+#: Spend since a day, for a credential that can carry a balance its owner entered.
+SpendSinceReader = Callable[
+    [str, httpx.AsyncClient, date], Awaitable[Decimal | UsageRead]
+]
+
+SPEND_SINCE_READERS: Mapping[
+    tuple[CredentialProvider, CredentialKind], SpendSinceReader
+] = MappingProxyType(
+    {(CredentialProvider.OPENAI, CredentialKind.ADMIN_KEY): _openai_spend_since}
+)
+
 
 async def read_usage(
     provider: CredentialProvider,
@@ -1416,9 +1515,32 @@ async def read_usage(
     secret: str,
     *,
     http: httpx.AsyncClient,
+    stated: StatedBalance | None = None,
 ) -> UsageRead:
-    """This credential's allowance, or the named reason it cannot be read."""
+    """This credential's allowance, or the named reason it cannot be read. A stated
+    balance adds an estimate where the credential can read its spend since a day."""
     reader = USAGE_READERS.get((provider, kind))
     if reader is None:
         return unsupported_usage(provider, kind)
-    return await reader(secret, http)
+    read = await reader(secret, http)
+    since_reader = SPEND_SINCE_READERS.get((provider, kind))
+    # Review: the spend read follows an OK read, so a refused key is not called twice;
+    # when it alone fails, the row keeps its month spend and says the estimate failed.
+    if stated is None or since_reader is None or read.status is not UsageStatus.OK:
+        return read
+    today = datetime.now(UTC).date()
+    # The form sends the owner's local date, which east of UTC is a day ahead, so one
+    # day past UTC today is accepted; a later day is a mistyped date, not a balance.
+    if stated.on > today + timedelta(days=1):
+        return replace(
+            read,
+            detail=f"{read.detail} The estimate failed: {_day(stated.on)} has not come "
+            "yet, so enter the day you read the balance in Edit.".strip(),
+        )
+    since = stated.on + timedelta(days=1)
+    spent = Decimal(0) if since > today else await since_reader(secret, http, since)
+    if isinstance(spent, UsageRead):
+        return replace(
+            read, detail=f"{read.detail} The estimate failed: {spent.detail}".strip()
+        )
+    return stated_balance_read(read, stated, spent)

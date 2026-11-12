@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
@@ -44,11 +44,24 @@ afterEach(() => {
 });
 beforeEach(() => {
   vi.spyOn(pluginsApi, "fetchPluginRuns").mockResolvedValue([]);
+  vi.spyOn(pluginsApi, "fetchPluginConversations").mockResolvedValue([]);
+  vi.spyOn(pluginsApi, "fetchHarborChecksPick").mockResolvedValue(NO_CHECKER);
   identityStore.setIdentity(identityStore.PRESETS.admin);
   nav.go("/settings?section=plugins&plugin=run-analysis");
 });
 
 const CREDENTIAL_ID = "3f2a1b0c-9d8e-4f7a-8b6c-5d4e3f2a1b0c";
+
+/** A Harbor checks pick never saved, as `GET /settings/harbor-checks` answers it. */
+const NO_CHECKER: pluginsApi.HarborChecksPick = {
+  agent: null,
+  model: null,
+  credentialId: null,
+  agentOptions: {},
+  pickedModel: null,
+  clis: ["antigravity-cli"],
+  gateway: null,
+};
 const AGY_SECOND_CREDENTIAL_ID = "9b2f9c1e-3f0a-4a8e-9a55-2f4f5d0e6c11";
 
 /** The shipped run-analysis plugin with nothing saved yet. */
@@ -196,7 +209,7 @@ it("saves who may launch a plugin, and an unpicked plugin as waiting", async () 
 });
 
 it.each([
-  { conversational: true, launch: "everyone", expected: "admins" },
+  { conversational: true, launch: "everyone", expected: "everyone" },
   { conversational: true, launch: "off", expected: "off" },
   { conversational: false, launch: "everyone", expected: "everyone" },
   { conversational: false, launch: "off", expected: "off" },
@@ -453,6 +466,68 @@ it("lists a plugin's recent runs and downloads a kept trace", async () => {
   expect(saved).toHaveBeenCalledWith("run.zip", zip);
 });
 
+/** A chat plugin's card offers Everyone and lists every user's conversations with their traces. */
+it("offers Everyone for a chat plugin and downloads a conversation's ATIF", async () => {
+  const user = userEvent.setup();
+  const sessionId = "0f6e5c1a-2b7d-4c3e-9a41-6d2f8b7c9e10";
+  const builder: pluginsApi.PluginSettings = { ...UNSET, plugin: "benchmark-builder", title: "Benchmark builder", conversational: true, launch: "admins" };
+  const native = { index: 0, path: ".claude/projects/-work/0b9d7c1e.jsonl", format: "native", atifStatus: "converted", sizeBytes: 812 };
+  const atif = { index: 1, path: ".claude/projects/-work/0b9d7c1e.jsonl.atif.json", format: "atif", atifStatus: null, sizeBytes: 640 };
+  vi.spyOn(pluginsApi, "fetchPluginSettings").mockResolvedValue([builder]);
+  vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
+  const listed = vi.spyOn(pluginsApi, "fetchPluginConversations").mockResolvedValue([
+    { sessionId, ownerId: "dev-contributor", status: "idle", agent: "claude-code", model: "claude-sonnet-5-5", error: null, createdAt: "2026-11-11T16:09:30Z", files: [native, atif] },
+    { sessionId: "5a1d0c2e-7f3b-4e6a-8c9d-1b2a3c4d5e6f", ownerId: "dev-admin", status: "failed", agent: "codex", model: "gpt-6-luna", error: null, createdAt: "2026-11-10T10:00:00Z",
+      files: [{ index: 0, path: ".codex/sessions/rollout-b.jsonl", format: "native", atifStatus: "failed", sizeBytes: 90 }] },
+  ]);
+  const blob = new Blob(["{}"]);
+  const fetchFile = vi.spyOn(pluginsApi, "fetchPluginConversationFile").mockResolvedValue({ filename: "trace.json", blob });
+  const saved = vi.spyOn(download, "saveBlob").mockImplementation(() => {});
+  nav.go("/settings?section=plugins&plugin=benchmark-builder");
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <Plugins />
+    </QueryClientProvider>,
+  );
+
+  const select = await screen.findByLabelText("Who can launch it");
+  expect(within(select).getAllByRole("option").map((option) => option.textContent)).toEqual(["Everyone", "Admins only", "Off"]);
+  const panel = await screen.findByRole("region", { name: "Recent conversations" });
+  expect(listed).toHaveBeenCalledWith("benchmark-builder", expect.anything());
+  expect(pluginsApi.fetchPluginRuns).not.toHaveBeenCalled();
+
+  await user.click(await within(panel).findByRole("button", { name: /dev-contributor.*claude-sonnet-5-5.*idle/ }));
+  expect(await within(panel).findByText("ATIF")).toBeInTheDocument();
+  expect(within(panel).queryByRole("link", { name: "open the report" })).not.toBeInTheDocument();
+  await user.click(within(panel).getByRole("button", { name: atif.path }));
+  expect(fetchFile).toHaveBeenCalledWith(sessionId, atif);
+  expect(saved).toHaveBeenCalledWith("trace.json", blob);
+
+  await user.click(within(panel).getByRole("button", { name: /dev-admin.*gpt-6-luna.*failed/ }));
+  expect(await within(panel).findByText("ATIF conversion failed")).toBeInTheDocument();
+});
+
+it("gives an admin one sign-in button per sign-in the plugin declares", async () => {
+  vi.spyOn(pluginsApi, "fetchPluginSettings").mockResolvedValue([
+    { ...UNSET, signIns: [{ name: "gmail", title: "Sign in to Gmail" }, { name: "github", title: "Sign in to GitHub" }] },
+  ]);
+  vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
+  vi.spyOn(pluginsApi, "fetchPluginRuns").mockResolvedValue([]);
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <Plugins />
+    </QueryClientProvider>,
+  );
+
+  const github = await screen.findByRole("link", { name: "Sign in to GitHub" });
+  expect(github).toHaveAttribute("href", expect.stringMatching(/\/plugin-events\/[^/]+\/sign-in\/github$/));
+  expect(github.className).toMatch(/inline-flex/);
+  expect(screen.getByRole("link", { name: "Sign in to Gmail" })).toHaveAttribute(
+    "href",
+    expect.stringMatching(/\/sign-in\/gmail$/),
+  );
+});
+
 /** Recent runs keep four wrapped summaries visible and expanded files inside the viewport. */
 it("keeps recent runs in a four-row scroll viewport when a run is expanded", async () => {
   const user = userEvent.setup();
@@ -595,6 +670,128 @@ it("shows the tiles when the URL names a plugin the viewer cannot see", async ()
   expect(screen.queryByRole("button", { name: "Save" })).not.toBeInTheDocument();
 });
 
+it("shows the new person's Harbor checks pick after the signed-in person changes", async () => {
+  identityStore.setIdentity(identityStore.PRESETS.contributor);
+  vi.spyOn(pluginsApi, "fetchOwnPluginPicks").mockResolvedValue([]);
+  const pick = (credentialId: string) => ({
+    ...NO_CHECKER,
+    agent: "antigravity-cli",
+    model: AGY_MODEL.harborModelName,
+    credentialId,
+    agentOptions: { reasoning_effort: "medium" },
+    pickedModel: AGY_MODEL.providerModelId,
+  });
+  vi.spyOn(pluginsApi, "fetchHarborChecksPick").mockImplementation(async () =>
+    pick(identityStore.getSnapshot().role === "admin" ? AGY_SECOND_CREDENTIAL_ID : CREDENTIAL_ID),
+  );
+  vi.spyOn(api, "fetchCredentials").mockResolvedValue([AGY_CREDENTIAL, AGY_SECOND_CREDENTIAL]);
+  stubAgentRoster({ items: [AGY_ROSTER] });
+  nav.go("/settings?section=plugins&plugin=harbor-checks");
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <Plugins />
+    </QueryClientProvider>,
+  );
+  const form = await screen.findByRole("form", { name: "Harbor checks settings" });
+  expect(await within(form).findByRole("combobox", { name: "antigravity-cli route" })).toHaveValue(CREDENTIAL_ID);
+
+  act(() => identityStore.setIdentity(identityStore.PRESETS.admin));
+
+  const route = () => within(screen.getByRole("form", { name: "Harbor checks settings" })).getByRole("combobox", { name: "antigravity-cli route" });
+  await waitFor(() => expect(route()).toHaveValue(AGY_SECOND_CREDENTIAL_ID));
+  // Back to a person whose pick is cached: the data swaps in place, with no load between.
+  act(() => identityStore.setIdentity(identityStore.PRESETS.contributor));
+  await waitFor(() => expect(route()).toHaveValue(CREDENTIAL_ID));
+});
+
+it("saves a person's own Harbor checks pick from the Plugins page", async () => {
+  const user = userEvent.setup();
+  identityStore.setIdentity(identityStore.PRESETS.contributor);
+  vi.spyOn(pluginsApi, "fetchOwnPluginPicks").mockResolvedValue([]);
+  vi.spyOn(pluginsApi, "fetchHarborChecksPick").mockResolvedValue({
+    ...NO_CHECKER,
+    agent: "antigravity-cli",
+    model: AGY_MODEL.harborModelName,
+    credentialId: CREDENTIAL_ID,
+    agentOptions: { reasoning_effort: "medium" },
+    pickedModel: AGY_MODEL.providerModelId,
+  });
+  const save = vi.spyOn(pluginsApi, "saveHarborChecksPick").mockImplementation(async (pick) => ({ ...NO_CHECKER, ...pick }));
+  vi.spyOn(api, "fetchCredentials").mockResolvedValue([AGY_CREDENTIAL, AGY_SECOND_CREDENTIAL]);
+  stubAgentRoster({ items: [AGY_ROSTER] });
+  nav.go("/settings?section=plugins");
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <Plugins />
+    </QueryClientProvider>,
+  );
+
+  const tile = await screen.findByRole("link", { name: /Harbor checks/ });
+  expect(await within(tile).findByText("Set up")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Save" })).not.toBeInTheDocument();
+  // The tile is a link (new tab, copy link); following it is the router's job.
+  expect(tile).toHaveAttribute("href", "/settings?section=plugins&plugin=harbor-checks");
+  act(() => nav.go(tile.getAttribute("href") ?? ""));
+  expect(nav.search().get("plugin")).toBe("harbor-checks");
+  const form = await screen.findByRole("form", { name: "Harbor checks settings" });
+  const route = await within(form).findByRole("combobox", { name: "antigravity-cli route" });
+  expect(route).toHaveValue(CREDENTIAL_ID);
+  await user.selectOptions(route, AGY_SECOND_CREDENTIAL_ID);
+  await user.click(within(form).getByRole("button", { name: "Save" }));
+
+  expect(save).toHaveBeenCalledWith({
+    agent: "antigravity-cli",
+    model: AGY_MODEL.harborModelName,
+    credentialId: AGY_SECOND_CREDENTIAL_ID,
+    agentOptions: { reasoning_effort: "medium" },
+    pickedModel: AGY_MODEL.providerModelId,
+  });
+  expect(await within(form).findByText("Saved.")).toBeInTheDocument();
+  const back = screen.getByRole("link", { name: "← All plugins" });
+  expect(back).toHaveAttribute("href", "/settings?section=plugins");
+});
+
+it("reads a Harbor checks pick with no model as needing setup", async () => {
+  identityStore.setIdentity(identityStore.PRESETS.contributor);
+  vi.spyOn(pluginsApi, "fetchOwnPluginPicks").mockResolvedValue([]);
+  vi.spyOn(pluginsApi, "fetchHarborChecksPick").mockResolvedValue({
+    ...NO_CHECKER,
+    agent: "antigravity-cli",
+    credentialId: CREDENTIAL_ID,
+  });
+  nav.go("/settings?section=plugins");
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <Plugins />
+    </QueryClientProvider>,
+  );
+
+  const tile = await screen.findByRole("link", { name: /Harbor checks/ });
+  expect(await within(tile).findByText("Needs setup")).toBeInTheDocument();
+});
+
+it("reads the Harbor checks pick again when the signed-in person changes", async () => {
+  identityStore.setIdentity(identityStore.PRESETS.contributor);
+  vi.spyOn(pluginsApi, "fetchOwnPluginPicks").mockResolvedValue([]);
+  vi.spyOn(pluginsApi, "fetchPluginSettings").mockResolvedValue([]);
+  const picked = { ...NO_CHECKER, agent: "antigravity-cli", model: AGY_MODEL.harborModelName, credentialId: CREDENTIAL_ID };
+  vi.spyOn(pluginsApi, "fetchHarborChecksPick").mockImplementation(async () =>
+    identityStore.getSnapshot().role === "admin" ? picked : NO_CHECKER,
+  );
+  nav.go("/settings?section=plugins");
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <Plugins />
+    </QueryClientProvider>,
+  );
+
+  const tile = await screen.findByRole("link", { name: /Harbor checks/ });
+  expect(await within(tile).findByText("Needs setup")).toBeInTheDocument();
+  act(() => identityStore.setIdentity(identityStore.PRESETS.admin));
+
+  expect(await within(screen.getByRole("link", { name: /Harbor checks/ })).findByText("Set up")).toBeInTheDocument();
+});
+
 it("shows a non-admin's tile without who may launch it", async () => {
   identityStore.setIdentity(identityStore.PRESETS.contributor);
   vi.spyOn(pluginsApi, "fetchOwnPluginPicks").mockResolvedValue([UNSET]);
@@ -620,4 +817,27 @@ it("tells a non-admin when no plugin is open to everyone", async () => {
   );
 
   expect(await screen.findByText("No plugins are open to everyone right now.")).toBeInTheDocument();
+});
+
+/** A row opened before the first answer shows the files a later read of the list brings. */
+it("shows a conversation's traces once the list has them, in a row opened before any were kept", async () => {
+  const user = userEvent.setup();
+  const builder: pluginsApi.PluginSettings = { ...UNSET, plugin: "benchmark-builder", title: "Benchmark builder", conversational: true, launch: "everyone" };
+  const row = { sessionId: "0f6e5c1a-2b7d-4c3e-9a41-6d2f8b7c9e10", ownerId: "dev-contributor", status: "running", agent: "codex", model: "gpt-6-luna", error: null, createdAt: "2026-11-11T16:09:30Z" };
+  const atif = { index: 1, path: ".codex/sessions/rollout-a.jsonl.atif.json", format: "atif", atifStatus: null, sizeBytes: 640 };
+  vi.spyOn(pluginsApi, "fetchPluginSettings").mockResolvedValue([builder]);
+  vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
+  const listed = vi.spyOn(pluginsApi, "fetchPluginConversations").mockResolvedValue([{ ...row, files: [] }]);
+  nav.go("/settings?section=plugins&plugin=benchmark-builder");
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><Plugins /></QueryClientProvider>);
+  const panel = await screen.findByRole("region", { name: "Recent conversations" });
+  await user.click(await within(panel).findByRole("button", { name: /dev-contributor.*gpt-6-luna.*running/ }));
+  expect(await within(panel).findByText(/Nothing kept yet/)).toBeInTheDocument();
+
+  listed.mockResolvedValue([{ ...row, status: "idle", files: [atif] }]);
+  await client.invalidateQueries({ queryKey: ["settings", "plugins", "benchmark-builder", "conversations"] });
+
+  expect(await within(panel).findByRole("button", { name: atif.path })).toBeInTheDocument();
+  expect(within(panel).queryByText(/Nothing kept yet/)).not.toBeInTheDocument();
 });

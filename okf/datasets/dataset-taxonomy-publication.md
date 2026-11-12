@@ -587,11 +587,24 @@ its judge) and run on the credential route the round shows (when all its trials 
 since the digest leaves both out (since 2026-11-03; only among jobs of the first funding tier
 below, so it never outranks a job the caller's key can fund, and otherwise the closest match,
 newest first). It pins `harness_versions` to the round's observed CLI version, and
-binds the caller's own usable credential with the source's provider and kind per role. A
+binds the caller's own usable judge credential with the source's provider and kind. A
 round can hold several agent routes, so the source is the newest job whose agent route the
-caller holds a credential for (a job credential, or the key on an own-key gateway route), then
-the newest job naming no credential; with neither, the newest job's refusal names the route
-to add, on every lane.
+caller holds a credential for (a job credential, or the key on an own-key gateway route; since
+2026-11-11 any kind that job's own CLI takes counts, read from its trials' `harness`, as a pooled
+row can mix CLIs, while a gateway route's key counts only for its own kind, as the gateway the
+replay keeps takes nothing else; `_usable`), then the newest job naming no credential; with neither, the newest job's refusal names the route
+to add, on every lane. Since 2026-11-11 the agent runs on any of the caller's live
+credentials of the source's provider in a kind the CLI's registry row takes
+(`_agent_credential`; an own-key gateway key keeps its own kind), the source's kind first, so a
+sign-in completes an API-key round and the reverse, and the refusal names both kinds.
+`agent_credential_id` picks one of them; another user's or another provider's is refused with
+409. The response's `agent_credentials` lists them, and the pre-filled cap follows the pick.
+The confirm shows an "agent credential" select when there are two or more and re-plans on a
+change. Convert to Campaign starts on the same plan, so it runs on the pick too.
+A round recorded at the CLI's default (`reasoning_effort` `provider_default`, from a launch
+before every launch had to name a level) is planned with `keeps_default_effort`, so the
+replay sends no level, as the round's runs did, and its trials land in that round
+(`okf/architectures/run-submission.md`).
 A gateway run's target is rebuilt from its `job_gateway_routes` model through
 `gateway_selection_id`, the id the launcher sends: its Harbor model name is the gateway's
 wrapped one (`openai/openrouter/...`), which `POST /run-groups` refuses, so until
@@ -625,7 +638,8 @@ those tasks leave the run-group requests, and the confirm posts each to
 `POST /trials/{trial_id}/retry-grading` with the same judge; the launched line counts
 the re-runs and accepted regrades, not the plan's task count, and a task whose regrade
 is already queued or running is left out of both lists (2026-10-10). The confirm shows the
-model locked, each task as a re-run or a regrade, and the round's judge or the
+model locked, each task as a re-run or a regrade, and the round's judge (with several,
+the one that graded most of the round, since 2026-11-12) or the
 launcher's judge picker; a judge change re-plans inside the open confirm. A refusal only
 the round's judge route causes (the caller holds no credential of its provider and kind)
 answers 409 with `{"reason", "judge_replaceable": true}` instead of a string, and the

@@ -89,7 +89,7 @@ def _read(found: Plugin, view: SourcesView) -> SourcesRead:
             for row in view.rows
         ],
         needs_sign_in=view.needs_sign_in,
-        sign_in=found.manifest.sign_in is not None,
+        sign_in=bool(found.manifest.sign_ins),
     )
 
 

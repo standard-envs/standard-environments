@@ -55,6 +55,10 @@ instead of recovering an earlier cumulative snapshot. Single-step results use th
 root. Container artifact directories resolve only through successful main-service
 Harbor collection manifest `source` and `destination` records, and missing or
 conflicting mappings fail. The same rule applies to every lane and retained CLI import.
+Rows Harbor writes since fork commit `6eec8148` also carry an integer `provenance`; the
+reader decides from `service`, `source`, `destination`, `type` and `status` only, so the key
+changes no mapping. `test_saved_native_result_and_current_harbor_collection_writer` writes
+its rows through Harbor's own writer and asserts the key is there.
 
 A trial with no sealed `result.json` is still publishing. A lane ships a job folder as
 one CAS tree, and a tree that is not there yet resolves to nothing, so a readable

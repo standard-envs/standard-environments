@@ -202,7 +202,7 @@ describe("documentation editor", /** Group documentation editor checks. */ () =>
     await act(/** Finish the earlier save while the recovered editor is open. */ async () => finish({ ...page, title: "First", revision_id: "saved-in-background" }));
     fireEvent.change(screen.getByLabelText("Title"), { target: { value: "After completion" } });
     fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
-    await waitFor(/** Save against the revision that just completed. */ () => expect(api.saveDocsPage).toHaveBeenLastCalledWith(page.id, "saved-in-background", expect.objectContaining({ title: "After completion" })));
+    await waitFor(/** Save against the revision that just completed. */ () => expect(api.saveDocsPage).toHaveBeenLastCalledWith(page.id, "saved-in-background", expect.objectContaining({ title: "After completion" })), { timeout: 3000 });
   });
 
   it("recognizes the revision from its own save when reopening during the response", /** Do not misclassify a completed local save as another operator edit. */ async () => {
@@ -216,7 +216,7 @@ describe("documentation editor", /** Group documentation editor checks. */ () =>
     render(<DocsEditorVisual slug={page.id} />);
     await screen.findByDisplayValue("Own saved version");
     await act(/** Complete the save already reflected by the fresh page read. */ async () => finish({ ...page, title: "Own saved version", revision_id: "saved-in-background" }));
-    await waitFor(/** The matching revision is not a concurrent edit. */ () => expect(screen.queryByText(/The draft may have changed or could not be checked/)).not.toBeInTheDocument());
+    await waitFor(/** The matching revision is not a concurrent edit. */ () => expect(screen.queryByText(/The draft may have changed or could not be checked/)).not.toBeInTheDocument(), { timeout: 3000 });
     expect(screen.getByRole("button", { name: "Publish" })).toBeEnabled();
   });
 

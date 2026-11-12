@@ -26,6 +26,8 @@ def test_every_secret_the_step_and_intake_read_is_granted():
         credentials.SLACK_TOKEN_SECRET,
         store.GMAIL_CLIENT_SECRET,
         store.GMAIL_TOKEN_SECRET,
+        # `before` signs the executor in with the card's GitHub sign-in.
+        store.GITHUB_TOKEN_SECRET,
     }
     assert read == _granted_secrets()
 

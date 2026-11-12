@@ -3302,7 +3302,9 @@ async def test_trial_provenance_and_submission_target_schema_contract(session) -
             )
         )
     )
-    assert "uq_gate_history_rungs_job_id" in history_uniques
+    # A Harbor checks job seals nop and oracle under one job id, each rung once.
+    assert "uq_gate_history_rungs_job_id_rung" in history_uniques
+    assert "uq_gate_history_rungs_job_id" not in history_uniques
     assert "uq_gate_history_digest_checked_at" not in history_uniques
 
 

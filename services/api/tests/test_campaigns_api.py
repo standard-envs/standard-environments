@@ -59,7 +59,7 @@ from ge_core.ports.runner import RunStatus
 
 race_database = concurrency.race_database
 ADMIN = "dev-admin"
-#: A named judge other than the task default the starter's launch keeps.
+#: A named judge other than the task default a plain launch keeps.
 OWN_JUDGE = {
     "REWARDKIT_JUDGE": "claude-code",
     "REWARDKIT_MODEL": "claude-haiku-4-5-20251001",
@@ -84,10 +84,12 @@ LOCKED_LAUNCH_FIELDS = {
     "targets",
     "agent_options",
     "model_effort",
+    "keeps_default_effort",
     "continue_until_budget",
     "n_attempts",
     "sandbox",
     "harness_versions",
+    "env",
 }
 REFUSED_LAUNCH_FIELDS = {"skill_overlay_id", "use_active_skill", "task_drafts"}
 # A contributor's own credential, route and spend; `compaction` lands only on a
@@ -96,7 +98,6 @@ OWN_LAUNCH_FIELDS = {
     "automatic_retry",
     "compaction",
     "credential_id",
-    "env",
     "estimated_usd",
     "gateway",
     "judge_credential_id",
@@ -231,12 +232,12 @@ async def test_a_start_that_runs_immediately_fires_as_it_starts(
     assert campaign.claimed_count == 2 < campaign.task_total
 
 
-async def test_a_join_brings_its_own_named_judge(
+async def test_a_join_runs_on_the_campaigns_named_judge(
     client, session, users, fake_catalogs
 ) -> None:
-    """Each pledge picks its judge, which the round leaves out of its identity."""
+    """A join names the judge the campaign locked, and its jobs grade with it."""
     dataset_id, run = await _bench(client, session, fake_catalogs)
-    started = await _start(client, dataset_id, run)
+    started = await _start(client, dataset_id, {**run, "env": OWN_JUDGE})
     judged = {**await _other_run(client, session, run), "env": OWN_JUDGE}
 
     joined = await client.post(
@@ -256,11 +257,11 @@ async def test_a_join_brings_its_own_named_judge(
     assert dict(rows.all()) == {**OWN_JUDGE, "CLAUDE_CODE_MODEL_EFFORT": "medium"}
 
 
-async def test_a_duplicate_start_on_another_judge_differs_in_nothing(
+async def test_a_duplicate_start_on_another_judge_names_the_judge(
     client, session, users, fake_catalogs
 ) -> None:
-    """A judge is the pledger's own, so a second start on another lands with no
-    difference to name."""
+    """The judge is locked like the model, so a second start on another is told the
+    judge is what differs."""
     dataset_id, run = await _bench(client, session, fake_catalogs)
     started = await _start(client, dataset_id, run)
 
@@ -273,7 +274,7 @@ async def test_a_duplicate_start_on_another_judge_differs_in_nothing(
     assert duplicate.status_code == 409, duplicate.text
     detail = duplicate.json()["detail"]
     assert detail["campaign_id"] == started["campaign_id"]
-    assert detail["differences"] == []
+    assert detail["differences"] == ["judge"]
 
 
 async def test_a_holder_gone_by_the_lookup_is_a_refusal_not_a_crash(
@@ -378,6 +379,38 @@ async def test_a_start_names_its_effort_before_it_launches(
     )
 
     assert seen == ["high"]
+
+
+async def test_a_join_on_a_campaign_locked_at_the_default_names_no_level(
+    client, session, users, fake_catalogs
+) -> None:
+    """A campaign converted from a default round locks no level, so a join sends none,
+    as that round ran; the lock, not the joiner, decides it."""
+    from ge_api.services.run_groups import execution_snapshot
+
+    dataset_id, run = await _bench(client, session, fake_catalogs)
+    started = await _start(client, dataset_id, run)
+    campaign = await session.get(Campaign, UUID(started["campaign_id"]))
+    assert campaign is not None
+    campaign.reasoning_effort = None
+    campaign.setup = {**campaign.setup, "reasoning_effort": None}
+    await session.commit()
+    other = {**await _other_run(client, session, run), "agent_options": {}}
+
+    joined = await client.post(
+        f"/campaigns/{started['campaign_id']}/joins",
+        json=_range(other, 2, 3, "join"),
+        headers=as_user(OTHER),
+    )
+
+    assert joined.status_code == 202, joined.text
+    jobs = await session.scalars(
+        sa.select(JobSubmission)
+        .join(RunGroupJob, RunGroupJob.job_id == JobSubmission.job_id)
+        .where(RunGroupJob.group_id == UUID(joined.json()["group_id"]))
+    )
+    kwargs = [dict(execution_snapshot(job).agent_kwargs) for job in jobs]
+    assert kwargs and all("reasoning_effort" not in named for named in kwargs)
 
 
 def test_every_launch_field_is_locked_refused_or_the_contributors_own() -> None:

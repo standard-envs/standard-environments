@@ -910,6 +910,7 @@ export function JudgeControls({
   judgeCredentialsError = null,
   onRetryJudgeCredentials,
   disabled = false,
+  judgeLocked = false,
 }: {
   judgeCredentialId: string;
   onPickJudgeCredential: (id: string) => void;
@@ -928,6 +929,8 @@ export function JudgeControls({
   judgeCredentialsError?: Error | null;
   onRetryJudgeCredentials?: () => void;
   disabled?: boolean;
+  /** A campaign's judge, model and level are fixed; the credential stays the pledger's. */
+  judgeLocked?: boolean;
 }) {
   const judgeSource = judgeSources.find((source) => source.id === judgeBackend);
   const judgeModelChoices = judgeSource?.models ?? [];
@@ -947,7 +950,9 @@ export function JudgeControls({
         judge
         <select
           className="input"
-          disabled={judgeCatalogLoading || Boolean(judgeCatalogError)}
+          // Review finding shown invalid: `/judges/models` sends a row for every judge
+          // provider, so a campaign's locked judge always has its option here.
+          disabled={judgeLocked || judgeCatalogLoading || Boolean(judgeCatalogError)}
           value={judgeBackend}
           onChange={(event) => onPickJudgeBackend(event.target.value)}
         >
@@ -992,10 +997,17 @@ export function JudgeControls({
           judge model
           <select
             className="input"
+            disabled={judgeLocked}
             value={judgeModel}
             onChange={(event) => onPickJudgeModel(event.target.value)}
           >
             <option value="">choose a judge model…</option>
+            {/* A campaign's model stays shown to a viewer whose own catalog cannot list it. */}
+            {/* Review finding shown invalid: the form still refuses a joiner whose judge
+                credential cannot list this model, since that credential cannot run it. */}
+            {judgeLocked && judgeModel && !judgeModelChoices.some((model) => model.slug === judgeModel) ? (
+              <option value={judgeModel}>{judgeModel}</option>
+            ) : null}
             {judgeModelChoices.map((model) => (
               <option key={model.slug} value={model.slug}>
                 {model.slug}
@@ -1034,6 +1046,7 @@ export function JudgeControls({
           judge effort
           <select
             className="input"
+            disabled={judgeLocked}
             value={judgeEffort || defaultJudgeLevel(judgeSource, judgeModel)}
             onChange={(event) => onPickJudgeEffort(event.target.value)}
           >
@@ -1050,6 +1063,11 @@ export function JudgeControls({
             ))}
           </select>
         </label>
+      ) : null}
+      {judgeLocked ? (
+        <span className="font-mono text-[10px] text-faint">
+          The judge and its level are the campaign&apos;s, the same for every pledge.
+        </span>
       ) : null}
       {judgeBackend && showJudgeCredentialSelector ? (
         <label className="grid gap-1 font-mono text-[10.5px] text-faint">

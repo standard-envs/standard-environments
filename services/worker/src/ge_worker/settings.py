@@ -9,6 +9,7 @@ disagree the first time someone changed one.
 
 from __future__ import annotations
 
+from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
@@ -118,6 +119,10 @@ class WorkerSettings(BaseSettings):
     usage_close_enabled: bool = False
     #: The `ge-billing` job's export table, `project.dataset.table`; bills that project.
     billing_export_table: str = ""
+    #: A bill line's usage day is reported as a jump at or above this many dollars...
+    cost_jump_floor_usd: Decimal = Field(default=Decimal(1), gt=0)
+    #: ...and this multiple of the line's own prior seven-day average (`cost_jumps`).
+    cost_jump_multiple: Decimal = Field(default=Decimal(3), gt=0)
     #: CLI model listings one sweep runs at once on the main VM (KTD3).
     cli_model_listing_concurrency: int = Field(default=2, ge=1, le=8)
     #: Rotate a stored subscription token this long before it expires (166).
@@ -130,12 +135,16 @@ class WorkerSettings(BaseSettings):
     plugin_run_job: str = "ge-plugin-run"
     #: The job's account, the one reader each run's `ge-plugin-<id>` secret names.
     plugin_run_service_account: str | None = None
+    #: The topic Batch plugin jobs publish state changes to (`ge-plugin-batch-events`).
+    plugin_batch_events_topic: str | None = None
 
     #: Pull subscriptions this deployment reads: Batch job state changes, Cloud Run
     #: execution ends and live-relay object writes. Unset, the provider reconcile finds
     #: every change, and an open trial stream updates only on job events.
     batch_events_subscription: str | None = None
     run_events_subscription: str | None = None
+    #: State changes of plugin runs on the Batch lane (`ge-plugin-batch-events`).
+    plugin_batch_events_subscription: str | None = None
     relay_events_subscription: str | None = None
     #: Call-record object writes (`infra/litellm/gcp/call_records.tf`); unset, records
     #: are kept in GCS but not indexed.
@@ -152,6 +161,7 @@ class WorkerSettings(BaseSettings):
     @field_validator(
         "batch_events_subscription",
         "run_events_subscription",
+        "plugin_batch_events_subscription",
         "relay_events_subscription",
         "gateway_calls_subscription",
         "plugin_trigger_project",

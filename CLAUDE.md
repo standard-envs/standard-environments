@@ -15,11 +15,16 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
 9. No band-aids: fix a rule where it lives so every task, lane, harness and provider gets it, never by reshaping one task, caller or dataset around it, and a fix only the case at hand can use is not done.
 10. Polling is forbidden in every layer, including timers, timed waits and hidden dependency behavior that repeatedly read unchanged state; a page, job, run or row waits for an event, and the only recurring state-recovery timer is one bounded batched reconcile per application deployment, shared across its jobs and rows.
 11. Failure-only backoff, lease and activity keepalives, one-shot deadlines and expiry, batching after an event, and resource sampling needed for safety are waits rather than polling when they do not repeatedly read unchanged application state; Zero's authorization timers remain only until a server-side invalidation hook passes revocation and expiry checks and durable demand plus shared recovery replaces lost lazy Analyze-board rebuild retries (`okf/architectures/live-events.md`).
+12. Never add a cap (a limit on size, count, length or rate) unless a measured or actually experienced incident needs it, named with its date beside the constant; a cap with no such record is removed, never built around.
 
 ## UI
 
 1. Anything a person clicks looks like a button with visible button styling, never a text link or styled text; navigation keeps its `<a>` element (new tab, copy link) under that styling.
 2. Actions, status and notices each get their own color, so none of them blends into the text around it.
+
+## In-app docs
+
+1. Every user-facing feature or enhancement adds or updates its section in the in-app guides (`services/api/src/ge_api/docs_seed/`) in the same PR, saying what it does and how to use it, and listing every check, rule or option it applies.
 
 ## Tests
 
@@ -94,9 +99,10 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
    ```
    test -z "$(git status --porcelain)" && mkdir -p .review && claude -p "/review high" --model claude-sonnet-5-5 --disallowedTools Agent --setting-sources project --strict-mcp-config --dangerously-skip-permissions --output-format json --verbose --no-session-persistence < /dev/null > .review/$(git rev-parse --short HEAD).json
    ```
+   An alert-triage actor (the fixer or the executor) reviews instead through one Sonnet 5.5 subagent and records it with its skill's `finish review`, an `agent-review-v1` receipt the hook accepts on the same models.
    A Claude report is the `/review` findings array, or an earlier review's JSON object, in the `result` field of the last event whose `type` is `result` (bare or in a ```json fence, prose around it allowed; without `scope.head_sha` the receipt's file name is its commit), or the session's own last JSON report message when that field is prose, else the `review.json` in the run folder the session's own tool calls name when its `scope.head_sha` is the receipt's commit; a dirty tree gets no receipt.
 
-7. That review is its own headless session in the CLI named by rule 6, not a delegated agent, so Agents rule 1 does not bind it; after fixing its findings the session pings the principal only for a suggestion worth their time, then completes the affected-surface verification in rule 11, pushes, opens the PR and follows the monitoring rules required by rule 4.
+7. That review is its own headless session in the CLI named by rule 6, not a delegated agent, so Agents rule 1 does not bind it (an alert-triage actor's subagent review in rule 6 is the one exception); after fixing its findings the session pings the principal only for a suggestion worth their time, then completes the affected-surface verification in rule 11, pushes, opens the PR and follows the monitoring rules required by rule 4.
 8. Validate every review finding against the code first: a valid one is fixed in the PR that raised it with a test that fails before the fix and passes after, an invalid one is answered with the evidence, gets that note at the flagged code so later reviews read it instead of raising it again, and is resolved; nothing is parked in an unapplied-findings list.
 9. GitHub Actions runs no tests: the recorded affected-surface verification is the test record, CI on `main` only marks the merge that `build-images.yml` follows, and every merge then runs `migrate-database.yml` and `deploy.yml` in turn.
 10. Run a check only where it has something to judge: a code review, gate or suite is skipped for a change it cannot assess (prompt, skill or brief text, docs, rules files like this one, a version bump), the push goes up with `--no-verify` when the hook would demand it, and the PR body names what was skipped and why.

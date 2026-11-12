@@ -207,7 +207,7 @@ Since 422 an admin submission whose *only* refusal is local-only images is not
 refused when the publish workflow starts: the job (or that task's children in a
 run group) is created `PENDING` with `wait_reason = 'image_publish'` and
 `last_error = "waiting for image publish <workflow id>"`. Its job workflow waits in
-the prepare step, reading the latest run of `images_workflow_id(<org>)` (the task's or the draft's, `jobs.publish_org`)
+the prepare step, reading the latest run of `images_workflow_id(<org>)` (the task's or the draft's, `jobs.publish_org`; a Harbor checks job's, from the task version or draft revision on its gate run)
 (`poll_images`, one RPC), remaps the bundle's images from `environment_images` once
 it completes and then waits for capacity. It fails the job with the resubmit text
 after `IMAGE_PUBLISH_WAIT_CEILING` (45 minutes from submit) only while the publish is
@@ -375,6 +375,11 @@ there is no mutable-tag fallback.
 The readiness sweep inspects each bundle once and retains discovered source builds
 even when its runtime index has not yet been populated. Build failures remain
 per-task errors.
+A Java build that fails only on the platform with `Could not transfer artifact` for an allowed
+host, or a `corepack`/`yarn` step that times out connecting straight to its registry, is not getting
+the tool proxy variables: check whether its Dockerfile (a stage, or a global `ARG` a stage redeclares)
+or its Compose `build.args` set `JAVA_TOOL_OPTIONS`, `NODE_USE_ENV_PROXY` or `YARN_HTTP(S)_PROXY`; any of
+those wins over the default `TaskImageBuilder.tool_proxied` gives each stage.
 A verifier whose recipes rebuild the task's environment (a `tests/Dockerfile` built `FROM` the
 task image) repeats that build first, so its clock is its own `build_timeout_sec` plus the task
 environment's (`source_environment.source_build_clock`). The Batch budget reserves that sum for every

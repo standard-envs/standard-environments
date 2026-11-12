@@ -111,7 +111,7 @@ it.each([false, true])("shows a queued judge as waiting with retry, preserving i
     onPickJudgeBackend={vi.fn()} judgeModel="claude-sonnet-5-5" onPickJudgeModel={vi.fn()}
     judgeEffort="" onPickJudgeEffort={vi.fn()} judgeChoices={[]} judgeSources={[source]} onRetryJudgeCatalog={retry} />);
   expect(screen.queryByText(/catalog unavailable/)).not.toBeInTheDocument();
-  expect(screen.getByText(stalled ? /has not listed this sign-in/ : /Listing judge models/)).toBeVisible();
+  expect(screen.getByText(stalled ? /has not listed this credential/ : /Listing judge models/)).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Retry judge catalog" }));
   expect(retry).toHaveBeenCalledOnce();
   expect(judgeConfigurationRefusal([source], "claude-code", "claude-sonnet-5-5", "", "key-1")).toMatch(stalled ? /Retry the judge catalog/ : /Wait for the judge models/);
@@ -139,6 +139,16 @@ it.each(["credential_unusable", "provider_unavailable", "listing_timed_out"])("o
   expect(screen.getByText(`catalog unavailable — ${reason}`)).toBeVisible();
   expect(screen.queryByRole("button", { name: "Retry judge catalog" })).not.toBeInTheDocument();
   expect(judgeConfigurationRefusal([source], "claude-code", "claude-sonnet-5-5", "", "key-1")).toBe("The judge catalog is unavailable.");
+});
+
+it("shows a campaign's fixed judge model though this viewer's catalog cannot list it", () => {
+  const source = { ...pending, reason: "credential_unusable" };
+  render(<JudgeControls judgeCredentialId="" onPickJudgeCredential={vi.fn()} judgeBackend="claude-code"
+    onPickJudgeBackend={vi.fn()} judgeModel="claude-sonnet-5-5" onPickJudgeModel={vi.fn()}
+    judgeEffort="" onPickJudgeEffort={vi.fn()} judgeChoices={[]} judgeSources={[source]} judgeLocked />);
+  const model = screen.getByRole("combobox", { name: /judge model/ });
+  expect(model).toHaveValue("claude-sonnet-5-5");
+  expect(model).toBeDisabled();
 });
 
 const levelled: JudgeSourceCatalog = { ...live, ...JUDGE_SOURCE_LEVELS["claude-code"] };

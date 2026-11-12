@@ -4,13 +4,20 @@ import { SITE_SHORT_NAME } from "@/lib/site";
 export const MAX_BUNDLE_BYTES = 256 * 1024 * 1024;
 
 const requestHeaders = ["accept", "content-type", "range", "if-none-match", "if-modified-since", "last-event-id", "idempotency-key"];
-/** The API redirects passed on to the browser: a three-part route and the one destination shape it may send. */
-const PASSED_REDIRECTS = [
+/** The API redirects passed on to the browser: a route and the destination shapes it may send. */
+const PASSED_REDIRECTS: readonly { route: (path: readonly string[]) => boolean; location: RegExp }[] = [
   // A pinned harness source archive on GitHub.
-  { first: "harnesses", last: "archive", location: /^https:\/\/github\.com\/[A-Za-z0-9_-]+\/[A-Za-z0-9_-][A-Za-z0-9_.-]*\/archive\/[a-f0-9]{40}\.tar\.gz$/ },
-  // A triggered plugin's "Sign in again" link, sent to Google's consent page.
-  { first: "plugin-events", last: "sign-in", location: /^https:\/\/accounts\.google\.com\/o\/oauth2\/v2\/auth\?[^#\s]*$/ },
-] as const;
+  {
+    route: (path) => path.length === 3 && path[0] === "harnesses" && path[2] === "archive",
+    location: /^https:\/\/github\.com\/[A-Za-z0-9_-]+\/[A-Za-z0-9_-][A-Za-z0-9_.-]*\/archive\/[a-f0-9]{40}\.tar\.gz$/,
+  },
+  // A plugin sign-in (`/sign-in`, or `/sign-in/<name>` from the card's buttons), sent to Google's or GitHub's consent page.
+  {
+    route: (path) => path[0] === "plugin-events" && path[2] === "sign-in"
+      && (path.length === 3 || (path.length === 4 && path[3] !== "callback")),
+    location: /^https:\/\/(accounts\.google\.com\/o\/oauth2\/v2\/auth|github\.com\/login\/oauth\/authorize)\?[^#\s]*$/,
+  },
+];
 
 const responseHeaders = ["content-type", "content-disposition", "x-content-type-options", "content-range", "accept-ranges", "etag", "last-modified", "retry-after", "x-next-cursor", "link", "server-timing"];
 
@@ -103,7 +110,7 @@ async function forwardIdentifiedRequest(
       const location = upstream.headers.get("location") ?? "";
       if (
         upstream.status === 303 && ["GET", "HEAD"].includes(request.method) &&
-        PASSED_REDIRECTS.some((rule) => path.length === 3 && path[0] === rule.first && path[2] === rule.last && rule.location.test(location))
+        PASSED_REDIRECTS.some((rule) => rule.route(path) && rule.location.test(location))
       ) {
         return new Response(null, { status: 303, headers: {
           Location: location, "Cache-Control": "no-store", Vary: "Cookie",

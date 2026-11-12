@@ -196,6 +196,22 @@ DEPLOYMENT_SWITCHES: tuple[DeploymentSwitch, ...] = (
     ),
     DeploymentSwitch(
         "worker",
+        "plugin_batch_events_topic",
+        "plugin runs on the Batch lane publishing their state changes to Pub/Sub",
+        SwitchIntent.PROD_ONLY,
+        reason="only a stack with its own subscription names the topic; unset, "
+        "the reconcile finds every plugin Batch job end",
+    ),
+    DeploymentSwitch(
+        "worker",
+        "plugin_batch_events_subscription",
+        "waking plugin runs on the Batch lane from their state-change messages",
+        SwitchIntent.PROD_ONLY,
+        reason="a laptop pulling production's subscription would take its "
+        "messages; unset, the reconcile finds every plugin Batch job end",
+    ),
+    DeploymentSwitch(
+        "worker",
         "gateway_calls_subscription",
         "indexing gateway call records from the call-records bucket's object writes",
         SwitchIntent.PROD_ONLY,

@@ -34,4 +34,6 @@ conversational plugins, `conversational = true` in their `plugin.toml`). The app
 - `tests/`: the plugin's tests.
 - `evals/`: eval tasks for the plugin.
 
-Agent, model, credential and who may launch are admin settings stored in the app, not here.
+Who may launch is an admin setting stored in the app, not here, for run and conversational plugins
+alike (2026-11-12): on Everyone each user saves their own agent, model and credential, and on Admins
+only the card's shared pick is used.

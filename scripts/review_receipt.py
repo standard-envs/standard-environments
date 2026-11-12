@@ -15,6 +15,8 @@ from uuid import uuid4
 
 #: Claude sessions use Sonnet 5.5; prior Opus receipts remain valid.
 REVIEW_MODELS = ("claude-sonnet-5-5", "claude-opus-5-5")
+#: An alert-triage actor's review through its own Sonnet 5.5 subagent (PR 1773).
+AGENT_FORMAT = "agent-review-v1"
 # The review writes "<sha> (merge-base ...)" or "<ref> (merge-base <sha>)".
 _REF_BASE = re.compile(r"[^\s0-9a-f][^\s]* \(merge-base ([0-9a-f]{40})\)")
 _NOT_JSON = object()
@@ -38,6 +40,8 @@ def reviewed_head(receipt: Path, base: str) -> tuple[str | None, str]:
         return None, f"no readable review receipt at {receipt}"
     if isinstance(data, dict) and data.get("format") == "codex-exec-review-v1":
         return _codex_reviewed_head(receipt, data, base)
+    if isinstance(data, dict) and data.get("format") == AGENT_FORMAT:
+        return _agent_reviewed_head(data, base)
     events = data if isinstance(data, list) else [data]
     results = [e for e in events if isinstance(e, dict) and e.get("type") == "result"]
     if not results:
@@ -140,6 +144,24 @@ def _codex_completed(events: list[dict]) -> bool:
             for item in messages
         )
     )
+
+
+def _agent_reviewed_head(data: dict, base: str) -> tuple[str | None, str]:
+    """An alert-triage actor's subagent review (`finish review`): rule 6's bar, read
+    from the actor's own record of which model reviewed which commit."""
+    head, model = data.get("head_sha"), str(data.get("model") or "")
+    if not isinstance(head, str) or not re.fullmatch(r"[0-9a-f]{40}", head):
+        return None, "the review has no full reviewed commit SHA"
+    if head == base:
+        return None, "the review reviews no change: its head is the merge base"
+    # Reviewed 2026-11-11 (PR 1773): a prefix match, as the Claude receipt's model
+    # check above is, so a dated id (claude-sonnet-5-5-YYYYMMDD) counts; no lookalike
+    # model exists.
+    if not model.rpartition("/")[2].startswith(REVIEW_MODELS):
+        return None, f"the review did not run on {' or '.join(REVIEW_MODELS)}"
+    if data.get("status") != "complete" or not isinstance(data.get("findings"), list):
+        return None, "the review did not complete"
+    return head, ""
 
 
 def _codex_reviewed_head(

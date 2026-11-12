@@ -87,6 +87,23 @@ If a runtime handoff shares that wake, the phase still observes the new group un
 Existing receipt and process-identity authority is unchanged; adopted processes
 and other provider lanes have separate completion paths.
 
+A Harbor checks job (2026-11-11) needs nothing more from a lane than a run does: the press admits it
+on the lane through the same `resolve_sandbox` a fresh run uses (2026-11-12), so a Batch job carries
+its project, region and image mappings. Its config carries a
+`ge_harbor_checks` key that the supervisor removes before Harbor reads it; after Harbor exits,
+the supervisor runs the analyze, check and lint steps on the same machine with the agent's
+credential from the channel on stdin and the pick's agent kwargs, plus the channel's own kwargs
+(a gateway route's base URL), in `--agent-kwargs`, then writes the exit code. On a gateway route
+the runner checks the `ge_harbor_checks` entry against the frozen channel (`_gateway_delivery`),
+since nop and oracle name no model. That credential goes to the
+steps alone: Harbor's nop and oracle entries get no agent channel, since the oracle runs the
+task author's own solution and could send a presser's token out of the sandbox. The run reads as running until
+then, so the shipped tree holds `harbor-checks.json`. The steps run in a session of their own,
+and under a durable runtime record (the docker lane's) the supervisor first hands that record to
+them, so the worker sees their spend as live and a cancel during analyze or check reaches them. A cancel that lands while the tail is starting is held until the handle exists, and the supervisor then stops the tail's group before it waits. A tail that cannot start is logged and the
+exit code is still written, so the run ends and its analyze, check and lint lines read as not run. Any lane whose runner starts the common
+supervisor gets this, gcpbatch's VM and the docker lane's worker host alike.
+
 The full design of that lane is in [Two-VM GCP Batch](two-vm-gcp-batch.md).
 
 ## What the EC2 lane did instead

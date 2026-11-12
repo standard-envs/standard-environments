@@ -418,6 +418,18 @@ the env secret: `main_vm.tf` puts the job's account, name and region in VM metad
 them into `deploy.env`, which compose hands to the worker (`GE_WORKER_PLUGIN_RUN_JOB` and
 `_REGION` too). An empty job or region keeps the worker's default.
 
+A plugin whose manifest says `lane = "gcpbatch"` (alert triage, 2026-11-11) runs as a GCP Batch job
+on the same image, which the worker reads from the Cloud Run job's template, so a release needs no
+new step. Its VM starts on the trial lane's own `GE_GCPBATCH__MACHINE_TYPE` and
+`GE_GCPBATCH__BOOT_DISK_GB`; a manifest `[resources]` table (`cpus`, `memory_mb`) picks that family's
+cheapest type holding the need, with the same `sized_for` a task's declaration uses (which may be
+smaller than the lane's type), and a need the family cannot hold is refused. The loader refuses
+`[resources]` on the `cloud-run` lane, whose job keeps its template's size. Each role runs in its own `docker run` container. (Until review round 2 of PR 1773 it had
+its own fixed `e2-standard-8` row; the principal pointed out the lanes size dynamically.) Batch publishes the job's end to `ge-plugin-batch-events`
+(`GE_WORKER_PLUGIN_BATCH_EVENTS_TOPIC`), and the worker pulls
+`GE_WORKER_PLUGIN_BATCH_EVENTS_SUBSCRIPTION` (`infra/control-plane/dev/plugin_batch.tf`; both values are
+in `infra/main-vm/env.example` and go in the env secret).
+
 It also carries `codex` and `agy` in `/usr/local/bin`, root-owned so they never
 self-update, each at its newest release when the image was built. `build_hosted_image.py`
 resolves those releases from npm and GitHub (`ge_core/baked_clis.py`, the harness
@@ -877,9 +889,11 @@ the signer to disable them. VM trust installation sets no daily build ceiling.
 
 ## What the main VM does not run
 
-The VM has no docker worker, so task and draft gates and draft image builds answer 409
-there; run them on a local stack. Dataset pipelines and image builds run on beast's
-orchestrator.
+The VM has no docker worker, so the `POST .../gate` routes and draft image builds answer
+409 there; run them on a local stack. Harbor checks (2026-11-11) does run on the VM's deployment:
+it picks an allowed lane, gcpbatch, and runs nop, oracle and its analyze, check and lint steps on
+the Batch machine (`ui-lab-consoles.md`, "Harbor checks"). Dataset pipelines and image builds run
+on beast's orchestrator.
 
 ## Runner preparation (2026-10-01)
 
@@ -987,6 +1001,7 @@ Every alert in `infra/control-plane/dev` emails the "GE dev alerts" channel, who
 - **GE site down** and **GE API not ready**: uptime checks every 60 s on `https://dev.standardenvs.com/health` (the web) and `/health/api` (the web asking the API's `/health/ready`), alerting after two minutes of failure in two or more regions. When both fail, the tunnel or web is down. When only `/health/api` fails, the API, its database or its object storage is down or hung: the probe gives up after 8 s, under the check's 10 s timeout, answers 503, and the web log names which. Changing `public_web_host` replaces both checks, and changing one path in `uptime_paths` replaces only that path's check; either way they are `create_before_destroy`, because Monitoring refuses to delete a check an alert policy still names.
 - **ge-dev-pg memory above 90%** (2026-10-28): Cloud SQL's `memory/utilization` above 90% for 10 minutes. It replaced the 300-connection alert, which could not fire before memory ran out near 200 backends. See [Memory](#memory).
 - **ge-dev-pg sessions waiting on locks** (2026-10-28): 10 or more client sessions waiting on a lock for 10 minutes, from Cloud SQL's `backends_in_wait` metric. See [Lock pile-ups](#lock-pile-ups).
+- **GE bill line jumped** (2026-11-12): a `ge-billing` pass logged `cost lines jumped n=...`, one line listing each service and SKU whose usage day reached $1 and 3 times its own prior seven-day average, with the day, the cost and the average. Nothing is broken. Find the change that made the line appear: registry inter-region egress means batch VMs ran outside the registry's region, and Cloud NAT data processing means VMs lost their public address. Read the line with `resource.type="cloud_run_job" resource.labels.job_name="ge-billing" textPayload:"cost lines jumped"`. A pass reports only what it made true, so a jump is emailed once. See `okf/architectures/compute-usage-metering.md`, The bill.
 
 ### Dashboard
 

@@ -14,7 +14,6 @@
   },
   "credential_choices": [],
   "credential_choice_required": false,
-  "credential_choice_overflow": 0,
   "launch_options": [
     {
       "name": "timeout_ms",

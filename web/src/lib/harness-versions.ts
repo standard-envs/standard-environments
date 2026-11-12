@@ -53,7 +53,7 @@ export function catalogIsListing(row: AgentRosterEntry): boolean {
 
 /** What a card or pick says once its wait on the main VM runs out. */
 export function listingStalledMessage(harness: string): string {
-  return `The main VM has not listed this sign-in's ${harness} models yet.`;
+  return `The main VM has not listed this credential's ${harness} models yet.`;
 }
 
 /** True when the row's own catalog or any credential choice's is still being listed. */

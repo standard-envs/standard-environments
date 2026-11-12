@@ -19,13 +19,13 @@ export const PLEDGE_NOTE =
 export const RUN_NOW_NOTE =
   "Your tasks start as soon as you press Start campaign, and every later pledge starts as it is sent.";
 
-/** Each pledge's own choices, stated on every start and join form. */
+/** What a pledge brings and what the campaign fixes, stated on every start and join form. */
 export const OWN_ROUTE_NOTE =
-  "Each pledge runs on your own API key or sign-in and your own judge. To use a different key or judge, make another pledge.";
+  "Each pledge runs on your own API key or sign-in. The judge and its reasoning level are set when the campaign starts and are the same for every pledge. To use a different key, make another pledge.";
 
 /** What converting an incomplete round does, said above its Start campaign. */
 export const CONVERT_NOTE =
-  "Starts a campaign on this round's setup. The tasks the round already scored start finished, credited to whoever ran them, and you pledge some of the rest.";
+  "Starts a campaign on this round's setup. The tasks already scored on it with this judge start finished, credited to whoever ran them, and you pledge some of the rest.";
 
 /** Why a round planned on platform funding cannot become a campaign. */
 export const CONVERT_OWN_ROUTE =

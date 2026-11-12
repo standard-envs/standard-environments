@@ -90,6 +90,13 @@ nonempty strings. An image-only consumer requesting a platform requires its loca
 alias producer to declare a compatible platform; both may omit it to use the host
 default. Contexts, Dockerfiles, and their symlinks must remain inside the
 recipe's role directory; agent dependencies cannot consume verifier recipes.
+Behind a build proxy the builder builds a copy of each recipe in which every stage
+(`image_sources.with_stage_arg`, which skips heredoc text) defaults the proxy variables of tools that
+ignore `HTTP(S)_PROXY` to private `GE_BUILD_PROXY_<NAME>` build arguments: `JAVA_TOOL_OPTIONS` (Maven,
+Gradle, sbt), `NODE_USE_ENV_PROXY` (corepack's fetch) and `YARN_HTTP(S)_PROXY` (Yarn 2+); the task's own
+files and their digests are unchanged. The default fills only an unset name: the build never passes the
+real names, so a stage's own `ARG` or `ENV`, a global `ARG` the stage redeclares and a Compose build arg
+each keep their value by Docker's ARG scoping.
 Other build options, Compose includes/extends/profiles, escaping contexts, duplicate output
 aliases, and dependency cycles are refused instead of silently changing behavior.
 Image-only services that reference a task-produced alias use the same freshly built

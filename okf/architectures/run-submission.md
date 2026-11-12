@@ -773,7 +773,9 @@ CLI rows (`codex`, `claude-code`, `agy`, 2026-10-02) admission reads the launchi
 sign-in's own stored list at each agent's frozen release (`_listed_for_admission`),
 and a release with no good list reads that sign-in's newest list, as the launcher does;
 a sign-in with no list yet is refused as being listed on the main VM (and a listing
-is requested), and a failed list is refused with its reason. Since 2026-11-09 a run
+is requested), and a failed list is refused with its reason; either refusal names it
+`credential '<label>'` since 2026-11-12, as an API key is listed the same way, and the
+round panels hold their start until the list is stored (`okf/architectures/campaigns.md`). Since 2026-11-09 a run
 names its reasoning level: on every lane and credential, a CLI that lists its own levels
 (Claude Code among them) or a model listed with tiers is refused without one
 (`_refuse_a_tiered_model_without_effort`, and `_refuse_a_gateway_tier_without_effort` on
@@ -784,9 +786,16 @@ from the catalog that route already fetches with the user's key). A
 tier-bound CLI with a model listing no tiers, a CLI with no level option, or a route that
 cannot pass a level has nothing to choose and runs as before; so does an option named
 `thinking` (Pi, Cline), which this rule does not cover. A judge follows its own rule below. Every launch goes through
-this, `ge-ingest job-submit` (which names one with `--reasoning-effort`) and a round fill or
-Run again of an earlier default configuration included; a retry
-of a launched run keeps its stored configuration. Launch options fit one model, so a
+this, `ge-ingest job-submit` (which names one with `--reasoning-effort`) and a Run again of
+an earlier default configuration included; a retry
+of a launched run keeps its stored configuration. One launch skips it: a fill of a round
+recorded at the default sets `keeps_default_effort` (since 2026-11-11), so it sends no level and
+its trials keep that round's `provider_default` request. A round completion plan sets it,
+so Complete this round and Convert to Campaign do, and a join to a campaign locked with no level
+gets it from the lock (`_kept_default` in `campaigns.py`). The launch field is honoured on any
+`POST /run-groups`; a level named beside it is refused
+(`_refuse_a_level_beside_a_kept_default`). Run again re-posts a group's stored run, so a group
+that filled a default round keeps the default; a group stored before the field is refused. Launch options fit one model, so a
 job of several agy bases is refused with the way out of naming each tier in its
 slug. Any other launch of several agents or models that needs a level is told to split
 into one agent and one model per job (`_how_to_name_a_level`), and the launcher says the
@@ -1013,7 +1022,12 @@ since in production they were mostly quotas that reset hours later.
   coverage. Ingest files the regraded trial under the version it was graded
   against. The trial page lists the versions (`grading_task_versions`) and shows
   a version select when more than one can grade the trial. This applies on every
-  lane with grader-only regrade (docker and the worker-local lanes, gcpbatch). A
+  lane with grader-only regrade (docker and the worker-local lanes, gcpbatch). Since
+  2026-11-12 (Harbor fork `6eec8148`) Harbor's regrade keeps a reward a sidecar collected
+  and the trial restored into `/logs/verifier` only when that trial's artifact manifest rows
+  carry `provenance`, which Harbor writes from that pin on. Regrading such a task's trial
+  collected earlier (textarena, erpnext-tasks, gitlab-tasks) loses the reward, as it did at
+  the previous pin and does on upstream 0.25. A
   worker-local trial's recorded evidence is complete when its config, result and
   every unit's `agent/` and artifacts manifest exist (each `steps/<name>/` for a
   multi-step trial, `regrade_policy.recorded_trial_complete`). Since 2026-10-15 a
@@ -2251,7 +2265,7 @@ runs once however many of its versions were asked for, then pages them per asked
 - **Free tasks only.** Two contributors never hold one task, and a range with none open says how many remain. A join's `max_tasks` is the count its form showed, and the claim stops there.
 - **A live campaign only.** A join lands only on a filling or open campaign. `_hold_open` takes `FOR KEY SHARE` on the campaign at the claim and again before the bind, so an end either sees the join's group and cancels it, or the join is refused and rolled back.
 
-`retry_grading_job` refuses a counted regrade whose effective lane leaves the lock of a campaign that can still publish, or whose judge is self-hosted or names no model (`campaign_regrade_refusal`); since 2026-11-06 any named judge may regrade. It finds the campaign through the cell that the agent job's run group still holds, because a finished regrade moves the cell's job and a returned task rests on no trial. An `additional` grading replaces nothing and stays open, and an ended campaign holds no lock.
+`retry_grading_job` refuses a counted regrade whose effective lane leaves the lock of a campaign that can still publish, or whose judge is self-hosted, names no model, or is not the campaign's own judge at its reasoning level (`campaign_regrade_refusal`, "a campaign keeps its judge and reasoning level until it publishes"); from 2026-11-06 to 2026-11-12 any named judge could regrade. A campaign's join form shows that judge, its model and its level and does not let them change (`judgeLocked` on `JudgeControls`), while the judge credential stays the joiner's pick ([campaigns](campaigns.md)). It finds the campaign through the cell that the agent job's run group still holds, because a finished regrade moves the cell's job and a returned task rests on no trial. An `additional` grading replaces nothing and stays open, and an ended campaign holds no lock.
 
 An admin, or the starter while it fills or while nobody else has joined, may end a campaign: waiting tasks stop through group cancel and running ones finish as public trials. A claim whose launch never bound is freed by the `campaign-reconcile` sweep after 15 minutes, on an ended campaign too. `GET /campaigns/{id}/comparison` runs the same live community read as the leaderboard, so it queues behind `leaderboard_admission` too. The sweep leaves a finished job's task claimed while `score_refresh_queue` still holds that job, so a score still owed is never read as unscored. A failed row retries on that family's next change or the score worker's next start, and the task stays claimed until then. Publishing allows one digest per pair of `environment.source_build` and `continue_until_budget`, because both follow the task, through its image policy and its timeout: `terminal-bench-4` 1.1.0 mixes image kinds, so one setup lands under two digests there, and its campaign board lists the other kind as a second row. A launch's own `continue_until_budget` override is locked with the rest of the setup, so that allowance never admits a choice.
 
@@ -2692,6 +2706,16 @@ copies left unfinished and redoes ones a regrade or a version moved past;
 `ge-ingest trial-records-backfill --saved-group <group_id>` copies history. Purge and owned-run
 deletion remove the rows; the files stay the source.
 
+A Harbor checks run (2026-11-11) writes `harbor-checks.json` beside the job-level `result.json`, so
+it is part of the job's tree on every lane: shipped in the phase tree on gcpbatch, kept in the job's
+output folder on the docker lane. The worker reads it once into `harbor_check_runs.report`, scrubbed with the job's own scrubber (its credentials' exact values, then token shapes).
+`harbor analyze` also writes an `analysis.json` into each nop and oracle trial folder. The analyze and
+check steps' own Harbor jobs run under `harbor-checks/` in the job's work folder, outside the output
+folder, and are not kept. Before Harbor starts, the supervisor (`harbor_process._snapshot_task`) copies
+the task tree to `harbor-checks/task`, and check and lint read that copy (2026-11-12): Harbor builds
+on the task's own `environment/`, so a service's `${CONTEXT_DIR}` bind could otherwise rewrite the files
+they judge.
+
 Human review prepares its final documents from a run's retained files and stores each one
 as its own object in the shared CAS, named by digest columns on `human_review_samples`. Run
 files stay where they are, unchanged, and a review only reads them.
@@ -2734,6 +2758,9 @@ Its layered checkpoint includes both and is rooted by the digest-constrained
 runtime. Transcript, evidence and proposal metadata remain in Postgres. Approved
 prompt comparisons use the existing run-group submission and lane storage paths.
 See [Task QA](task-qa.md) for the separate conversation runtime.
+Two routes read those trace files back, each streamed from the CAS and never read whole: the
+conversation's owner (`GET /task-qa/sessions/{id}/artifacts/{index}`) and, since 2026-11-12, an
+admin in Settings → Plugins (`GET /settings/plugins/conversations/{id}/files/{index}` and `/archive`).
 
 Protected real-agent CLI snapshots retain each discovered step trajectory and
 registry-mapped transcript using the same bounded, steps-first agent inventory.
@@ -3036,7 +3063,12 @@ id with an OpenRouter key and no gateway stays on the direct OpenRouter route. O
 pick an OpenRouter key names OpenRouter's bare id, the roster's selection id
 (`gateway_selection_id`, now in `ge_core/models/model_shapes.py`), and `own_key_model` maps
 it to `openrouter/<id>` for the route's model and upstream; it may do so only for a provider
-OpenRouter lists (its upstream's `openrouter_namespace`), so CheaperInference ids stay its own. A gateway-only key (CheaperInference,
+OpenRouter lists (its upstream's `openrouter_namespace`), so CheaperInference ids stay its own.
+The launcher sends that pick by its Harbor name (`openrouter/<id>`) once the key's live listing
+is merged (`rosterWithListings`). `ModelTarget` keeps the bare id for either form, and
+`ModelTargetRequest` builds a `ModelTarget` when a request is parsed, so a target it refuses is a 422 on
+every route. Until 2026-11-11 the Harbor name reached `ModelTarget`, which refused it, and every
+own-key OpenRouter launch answered 500; none had ever launched. A gateway-only key (CheaperInference,
 DeepSeek) is judged by its own row whatever the target, so another provider's model is
 refused with "this <key provider> key cannot be combined with the <model provider> model
 <model>", and an unprefixed one as "<provider> model route is invalid", on every lane. Anthropic and OpenAI list no prices, so a listed model takes
@@ -3435,7 +3467,8 @@ pick saved on the plugin's page, and everyone else is refused (`admins_only`). S
 section opens on one tile per plugin (Set up or Needs setup, plus its launch level for an admin); a
 tile opens that plugin's page at `/settings?section=plugins&plugin=<name>`, and every link that
 knows its plugin (`pluginSettingsHref`) opens that page directly. Non-admins see only plugins on Everyone, with
-no launch switch and no recent runs (`GET /settings/plugins/mine`). Only CLIs whose pinned
+no launch switch and no recent runs (`GET /settings/plugins/mine`). A conversational plugin answers to the
+same switch and picks since 2026-11-12 ([Task QA](task-qa.md), Who may chat). Only CLIs whose pinned
 row carries run instructions (`pinned_clis.toml` `[cli.run]`: Codex, AGY, Claude Code and,
 since 2026-10-27, Grok Build) are offered to a one-shot plugin; Task QA offers only the rows
 with a conversation adapter, so not Grok Build. Each runs on
@@ -3667,6 +3700,8 @@ an attachment, never read whole. `GET /settings/plugins/runs/{id}/archive` strea
 folder as `plugin-run-<id>.zip`, written as it is sent and copying each file 1 MiB at a time,
 and returns 404 until the run has kept a file. Each is admin-only, returns 404 for an upload
 or a path that leaves the folder, and reads the CAS bucket with the API's own account.
+A conversational plugin has no runs, so the same panel lists its conversations instead
+(`GET /settings/plugins/{name}/conversations`, admin-only), each with the traces its checkpoints kept.
 Before keeping either, it matches the run's own credential values literally (an API key
 whole, each token and key of a sign-in, a refreshed one included), since an opaque refresh
 token fits no credential shape. An error tail holding one is replaced by a fixed message,

@@ -4,7 +4,7 @@ commit that changed them, and the campaign's counts are recounted once per drain
 from __future__ import annotations
 
 import logging
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
@@ -29,8 +29,9 @@ from ge_api.db.tables import (
     Trial,
     TrialOutcome,
 )
+from ge_api.services.evaluation_config import same_judge
 from ge_api.services.run_group_retries import awaiting_automatic_retry
-from ge_api.services.visibility import carried_tile, signed_in_trial_clause
+from ge_api.services.visibility import carried_tile, carried_trial_clause
 from ge_core.ports.runner import RunStatus
 
 logger = logging.getLogger(__name__)
@@ -39,6 +40,18 @@ logger = logging.getLogger(__name__)
 LIVE_STATUSES = ("filling", "open")
 #: A campaign whose pinned tiles may still run: a start before it goes live, then live.
 PINNED_STATUSES = ("starting", *LIVE_STATUSES)
+
+#: On an open tile, why its task came back; on a finished one, the mark that its score
+#: is not on the leaderboard yet, which holds the campaign's publish.
+NOT_COMPARABLE = "not_comparable"
+
+#: Whether a carried tile may rest on the graded `Trial`, and the judges to compare,
+#: for `follow_carried`; the query joins `Campaign` and that trial.
+CARRIED_GRADE_COLUMNS = (
+    carried_trial_clause(Campaign.custom_benchmark_id).label("graded_readable"),
+    Trial.evaluation_config["judge"].label("graded_judge"),
+    Campaign.setup["judge"].label("locked_judge"),
+)
 
 #: A cell's fields, read with the attempts its group owes, for one recompute.
 CELL_COLUMNS = (
@@ -63,8 +76,10 @@ class _Attempts:
     started: bool = False
     cancelled: bool = False
     job_id: UUID | None = None
-    #: (finished_at, trial_id, job_id, reward) of each attempt the leaderboard counts.
+    #: (finished_at, trial_id, job_id, reward) of each scored attempt.
     scores: list[tuple[datetime, UUID, UUID, float]] = field(default_factory=list)
+    #: Whether a scored attempt is one the leaderboard cannot count yet.
+    uncounted: bool = False
     #: Why the first uncounted attempt failed, as a fixed label, never error text.
     failure: str | None = None
 
@@ -160,11 +175,15 @@ async def _attempts(
         finished,
     ) in outcomes:
         attempts = seen.setdefault((group_id, task_id), _Attempts())
-        if eligible and reward is not None:
+        # A scored run fills its task before a round can hold it (23 such production
+        # trials, 2026-11-11, lacked only their record). Review finding shown invalid:
+        # `eligible` is the trial's own, never relative to this campaign's round, so
+        # a trial of another judge or lane was already counted here before.
+        if reward is not None and (eligible or kind == "scored"):
             attempts.scores.append((finished, trial_id, job_id, reward))
+            attempts.uncounted = attempts.uncounted or not eligible
         elif attempts.failure is None:
-            # A graded trial outside the round cannot fill it, whatever it scored.
-            attempts.failure = "not_comparable" if reward is not None else kind
+            attempts.failure = NOT_COMPARABLE if reward is not None else kind
     return seen
 
 
@@ -265,19 +284,38 @@ def _returned(attempts: _Attempts, now: datetime) -> dict[str, Any]:
     }
 
 
+def _finished(attempts: _Attempts) -> dict[str, Any]:
+    """The columns of a task finished on these scores, marked while one is uncounted."""
+    rewards = [score[3] for score in attempts.scores]
+    return {
+        "state": "finished",
+        "reward": sum(rewards) / len(rewards),
+        "trial_id": attempts.scores[0][1],
+        "job_id": attempts.scores[0][2],
+        "finished_at": attempts.scores[-1][0],
+        "last_failure": NOT_COMPARABLE if attempts.uncounted else None,
+    }
+
+
+async def finished_cells(
+    session: AsyncSession, owed: Mapping[tuple[UUID, UUID], int]
+) -> dict[tuple[UUID, UUID], dict[str, Any]]:
+    """The finished columns of each (group, task) pair in *owed* whose scores cover
+    the attempts it owes, by the rule a live cell finishes on."""
+    seen = await _attempts(session, list(owed))
+    return {
+        pair: _finished(seen[pair])
+        for pair, attempts in owed.items()
+        if pair in seen and len(seen[pair].scores) >= attempts
+    }
+
+
 def _next_cell(cell: Any, attempts: _Attempts, now: datetime) -> dict[str, Any]:
     """What changes on a cell, nothing when it already says so; a recomputation from
     the rows, so a redelivery, a retry or a void all land on the same answer."""
+    target: dict[str, Any]
     if attempts.scores and len(attempts.scores) >= cell.n_attempts:
-        rewards = [score[3] for score in attempts.scores]
-        target: dict[str, Any] = {
-            "state": "finished",
-            "reward": sum(rewards) / len(rewards),
-            "trial_id": attempts.scores[0][1],
-            "job_id": attempts.scores[0][2],
-            "finished_at": attempts.scores[-1][0],
-            "last_failure": None,
-        }
+        target = _finished(attempts)
     elif attempts.active:
         target = {
             "state": "running"
@@ -357,8 +395,9 @@ async def follow_jobs(session: AsyncSession, job_ids: Collection[UUID]) -> set[U
                 graded.finished_at.label("graded_at"),
                 graded.evaluation_config_digest.label("graded_digest"),
                 held.evaluation_config_digest.label("held_digest"),
-                signed_in_trial_clause().label("graded_readable"),
+                *CARRIED_GRADE_COLUMNS,
             )
+            .join(Campaign, Campaign.campaign_id == CampaignTask.campaign_id)
             .join(
                 touched,
                 sa.and_(
@@ -396,14 +435,18 @@ async def follow_carried(
     reopen it when that grade no longer counts in the round it was carried from."""
     reopened = []
     for row in rows:
-        # A grade in another round (another lane) would split the campaign's publish,
-        # and one not every signed-in user may read would open its transcript to them.
+        # A grade in another round (another lane) or by another judge would split the
+        # campaign's result, and one outside the tile rule may not rest on a tile.
+        # Review finding shown invalid: a tile carried under another judge before
+        # 2026-11-12 reopens only when it is regraded off the campaign's judge, which
+        # the lock means; a carry commits with its setup, so no row here lacks one.
         counts = (
             row.graded_trial is not None
             and row.graded_eligible
             and row.graded_reward is not None
             and row.graded_digest == row.held_digest
             and row.graded_readable
+            and same_judge(row.locked_judge or {}, row.graded_judge)
         )
         await session.execute(
             sa.update(CampaignTask)
@@ -483,7 +526,11 @@ async def recount_campaigns(
     first_digest = (
         sa.select(TrialOutcome.evaluation_config_digest)
         .join(CampaignTask, CampaignTask.trial_id == TrialOutcome.trial_id)
-        .where(CampaignTask.campaign_id == Campaign.campaign_id, finished)
+        .where(
+            CampaignTask.campaign_id == Campaign.campaign_id,
+            finished,
+            TrialOutcome.evaluation_config_digest.is_not(None),
+        )
         .order_by(CampaignTask.finished_at, CampaignTask.ordinal)
         .limit(1)
         .scalar_subquery()
@@ -491,11 +538,15 @@ async def recount_campaigns(
     # Review finding shown invalid: a complete campaign stays complete when a regrade
     # reopens a cell. The approved plan keeps it that way, and publishing only adds the
     # model to a group that reads live trials, so the lost score still shows there.
-    done = sa.and_(Campaign.status == "open", tally.c.finished >= Campaign.task_total)
+    done = sa.and_(
+        # Filling too: its last task can finish on a score run outside the campaign.
+        Campaign.status.in_(LIVE_STATUSES),
+        tally.c.finished >= Campaign.task_total,
+    )
     # A claim counts while its bound job is live: not yet launched, given back or
     # failed, its cell can still reopen before the worker moves it.
     held = tally.c.finished + tally.c.running + tally.c.live
-    fire = sa.and_(Campaign.status == "filling", held >= Campaign.task_total)
+    fire = sa.and_(Campaign.status == "filling", held >= Campaign.task_total, ~done)
     # The old API can write an open row with no fired_at between Migrate and Deploy.
     unstamped = sa.and_(Campaign.status == "open", Campaign.fired_at.is_(None))
     now = datetime.now(UTC)

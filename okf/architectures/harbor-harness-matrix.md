@@ -388,11 +388,17 @@ build does not constitute a cloud rollout.
 
 ## Harbor 0.25 pin (2026-11-11)
 
-GE pins Harbor 0.25.0 and RewardKit 0.2.4 at fork commit `526f8804` (fork branch
+This section is dated by the first 0.25 pin; each later move is dated in
+[harbor-fork-chain.md](harbor-fork-chain.md).
+
+GE pins Harbor 0.25.0 and RewardKit 0.2.4 at fork commit `6eec8148` (fork branch
 `patched/v0.25.0`: the 83 patches of `patched/v0.24.0` replayed onto upstream v0.25.0, plus
 `model-name-aliases` (harbor-patches#87), the oracle's count of skipped steps
-(harbor-patches#89) and three gateway route patches (harbor-patches#88)). The first 0.25 pin
-was `9aa40e3f`. What moved in GE:
+(harbor-patches#89), three gateway route patches (harbor-patches#88), check's absolute
+result path (harbor-patches#90), lint's known `[ge]` table (harbor-patches#92), a sidecar's
+restored reward surviving the stale-reward cleanup (harbor-patches#91) and artifact paths
+that stay under the artifacts directory (harbor-patches#93)). The first 0.25 pin was
+`9aa40e3f`, then `526f8804`, `64be9814` and `27daba73`. What moved in GE:
 
 - **Where Harbor resolves credentials.** Upstream deleted `harbor.agents.model_connection`.
   GE reads `harbor.agents.agent_auth_resolution` (`PROVIDERS`, `ModelConnectionSpec`,
@@ -418,7 +424,13 @@ was `9aa40e3f`. What moved in GE:
 - **Model names are parsed by LiteLLM.** Upstream replaced each adapter's prefix split with
   `parse_model_name`, and a name LiteLLM cannot place stays whole. The fork reads `google/x`
   as `gemini/x` and gives agy the last segment of a name with no provider
-  (`antigravity/<id>`), as 0.24 did. Three gateway routes changed because their adapters no
+  (`antigravity/<id>`), as 0.24 did. The trial record follows the parser too: for
+  `antigravity/<id>` a 0.25 trial records `model_info` as the whole name beside the
+  adapter's default provider (`gemini`), where 0.24 recorded `antigravity` and `<id>`.
+  `evaluation_config._native_identity` reads both forms as the row's model, so the round
+  digest does not move; until 2026-11-11 it read only the 0.24 form, and 19 scored agy
+  trials got no stored configuration. `test_the_record_the_pinned_harbor_writes_is_this_rows_model`
+  asks the pinned Harbor what it records for every provider row with a harness. Three gateway routes changed because their adapters no
   longer drop a segment or fill a config: aider and nemo-agent send `openai/<alias>` (was
   `openai/openai/<alias>`), and grok-build sends the agent kwarg
   `model_api_format=openai_chat_completions` in place of a `grok_config` overlay, which 0.25
@@ -483,7 +495,8 @@ own installer on 0.24 and 0.25 alike.
 
 Recorded runs stay comparable across the pin: see "Controls the runner sets for itself" in
 [run-outcome-classification.md](run-outcome-classification.md). The run-analysis and
-benchmark-builder evals vendor the RewardKit 0.2.4 wheel built from this commit.
+benchmark-builder evals vendor the RewardKit 0.2.4 wheel built at `9aa40e3f`; `packages/rewardkit`
+is identical at `6eec8148`, so the wheel did not move.
 
 ## Harbor 0.24 pin (2026-10-13)
 
@@ -584,7 +597,10 @@ two of them itself through codex's `CONTINUATION_SUPPORT` row
 run-submission.md.
 
 A pin bump no longer needs hand edits or re-smokes (principal ruling: the pin will
-move daily). Provider rows carry no per-module digest; discovery re-derives each
+move daily). That holds for a move within one upstream release, where the push hook
+runs the Harbor-reading tests on the lock change; a move to a new upstream release also runs real
+gateway trials first (`okf/runbooks/harbor-update.md`, "When upstream's release
+moves"). Provider rows carry no per-module digest; discovery re-derives each
 row's facts from the installed Harbor and records the installed digest as
 provenance, and it still refuses a pin whose derived provider, key, protocol or
 blocker facts drift. Retained gateway proofs are admitted by harness and wire
@@ -706,7 +722,7 @@ Campaigns (2026-10-31): `ownRoutesOnly` narrows this dropdown to the caller's ow
 
 Harbor's installed agents take a `version` constructor kwarg reached through `agents[].kwargs`; it is not a documented job-config field. Of the npm-installed harnesses GE runs, `claude-code`, `codex` and `gemini-cli` install exactly the requested release, while `antigravity-cli` takes it with a per-platform digest (a GitHub release build, from Harbor `b881e89d`) and `aider` and `cursor-cli` ignore it. [Harness release catalog](harness-release-catalog.md) owns which harnesses accept a pick and the synced release table. Routing and admission on this page are unchanged.
 
-Each card reads its own full row at its picked release (`GET /agents?agent=&version=`, keyed `harness@version` by `cardRowKey`), so two cards on two releases each show the list their own read returned; a card on the default reads the newest. A stored list (`user_listed`) taken at another release than the card's says so under the card (`models listed at codex 0.159.3`, from the catalog's `listed_release`), because the main VM lists only the CLI its image bakes. While a card's list reads `listing` it re-reads when the sign-in's listing is stored (a `listings:` live event), and after 120 s it says the main VM has not listed this sign-in's models yet; a stalled or failed stored list offers "refresh models", which calls `POST /settings/credentials/{id}/models/refresh`. A first-time sign-in's pick waits the same way before its card exists: the picker re-reads the row on each `listings:` live event and adds the card once a list lands, or says the main VM has not listed it after 120 s; a newer pick or leaving the page ends that wait. When a release's list lacks the card's model, the card takes that list's default. In the benchmark launcher, `agent-selector.tsx` shows `HarnessVersionPicker` on each card whose roster entry carries `harness_versions`; the prop `pickHarnessVersions` is off elsewhere, because the task and draft run path does not forward a pick. Untouched, it shows the newest release it loaded and the launch sends that release as a pin (`harnessVersionsFor`), so a catalog sync between render and launch cannot run a release the picker never showed; any version picked from the list is sent the same way; the list shows the roster window and the last sync time, and an empty window says the run installs the newest release. Such a harness may be added a second time through the existing add-harness control, which copies the card without its pick, but only while it has fewer cards than listed releases; otherwise it keeps the "already selected" refusal. Route and model changes rebuild the targets, and `carryHarnessVersions` keeps each card's pick across a rebuild that keeps the card count; an add or remove shifts the cards, so nothing is carried.
+Each card reads its own full row at its picked release (`GET /agents?agent=&version=`, keyed `harness@version` by `cardRowKey`), so two cards on two releases each show the list their own read returned; a card on the default reads the newest. A stored list (`user_listed`) taken at another release than the card's says so under the card (`models listed at codex 0.159.3`, from the catalog's `listed_release`), because the main VM lists only the CLI its image bakes. While a card's list reads `listing` it re-reads when the sign-in's listing is stored (a `listings:` live event), and after 120 s it says the main VM has not listed this credential's models yet (it said sign-in until 2026-11-12; an API key is listed the same way); a stalled or failed stored list offers "refresh models", which calls `POST /settings/credentials/{id}/models/refresh`. A first-time sign-in's pick waits the same way before its card exists: the picker re-reads the row on each `listings:` live event and adds the card once a list lands, or says the main VM has not listed it after 120 s; a newer pick or leaving the page ends that wait. When a release's list lacks the card's model, the card takes that list's default. In the benchmark launcher, `agent-selector.tsx` shows `HarnessVersionPicker` on each card whose roster entry carries `harness_versions`; the prop `pickHarnessVersions` is off elsewhere, because the task and draft run path does not forward a pick. Untouched, it shows the newest release it loaded and the launch sends that release as a pin (`harnessVersionsFor`), so a catalog sync between render and launch cannot run a release the picker never showed; any version picked from the list is sent the same way; the list shows the roster window and the last sync time, and an empty window says the run installs the newest release. Such a harness may be added a second time through the existing add-harness control, which copies the card without its pick, but only while it has fewer cards than listed releases; otherwise it keeps the "already selected" refusal. Route and model changes rebuild the targets, and `carryHarnessVersions` keeps each card's pick across a rebuild that keeps the card count; an add or remove shifts the cards, so nothing is carried.
 
 ## Compaction settings per agent (2026-10-06)
 

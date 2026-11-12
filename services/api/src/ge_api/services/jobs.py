@@ -68,6 +68,7 @@ from ge_api.db.tables import (
     TaskDraft,
     Trial,
     UserCredential,
+    ValidityGateRun,
 )
 from ge_api.db.tables.gateway_routes import DEFAULT_EFFORT_MAX
 from ge_api.schemas import JudgeSelectorsRead
@@ -94,7 +95,11 @@ from ge_api.services.endpoints import (
     owned_alias_facts,
     self_hosted_route_refusal,
 )
-from ge_api.services.evaluation_config import campaign_judge_refusal
+from ge_api.services.evaluation_config import (
+    campaign_judge_refusal,
+    reasoning_effort_kwarg,
+    same_judge_selectors,
+)
 from ge_api.services.harness_releases import HarnessVersionRefused, release_digests
 from ge_api.services.job_env import JobEnvRefused, build_job_env
 from ge_api.services.model_catalogs import (
@@ -253,6 +258,9 @@ OWN_KEY_JUDGE_REFUSAL = (
 OWNER_REGRADES_THE_RUN = "only the run's owner regrades it; add another judge instead"
 #: Why a counted regrade cannot leave the setup of a campaign that has not published.
 CAMPAIGN_REGRADE_LOCKED = "a campaign keeps its lane until it publishes"
+CAMPAIGN_REGRADE_JUDGE_LOCKED = (
+    "a campaign keeps its judge and reasoning level until it publishes"
+)
 OTHERS_RUN_OWN_VERSION = (
     "a judge added to another user's run grades its own task version on its own lane"
 )
@@ -347,19 +355,39 @@ def _agent_entries(
 
 
 async def publish_org(session: AsyncSession, job: JobSubmission) -> str | None:
-    """The org whose images a held job waits on: its task's, or its draft's."""
-    if job.task_id is not None:
-        return await session.scalar(
-            sa.select(Task.org).where(Task.task_id == job.task_id)
-        )
-    return await session.scalar(
-        sa.select(TaskDraft.org)
-        .join(DraftRevision, DraftRevision.draft_id == TaskDraft.draft_id)
-        .join(
-            DraftRevisionRun, DraftRevisionRun.revision_id == DraftRevision.revision_id
-        )
-        .where(DraftRevisionRun.job_id == job.job_id)
+    """The org whose images a held job waits on: its task's, or its draft's; a gate
+    job (Harbor checks) names its task version or draft revision on its gate run."""
+    task_id = job.task_id
+    draft_org = sa.select(TaskDraft.org).join(
+        DraftRevision, DraftRevision.draft_id == TaskDraft.draft_id
     )
+    if task_id is None:
+        org = await session.scalar(
+            draft_org.join(
+                DraftRevisionRun,
+                DraftRevisionRun.revision_id == DraftRevision.revision_id,
+            ).where(DraftRevisionRun.job_id == job.job_id)
+        )
+        gate = None if org else await session.get(ValidityGateRun, job.job_id)
+        if gate is None:
+            return org
+        if gate.draft_revision_id is not None:
+            return await session.scalar(
+                draft_org.where(DraftRevision.revision_id == gate.draft_revision_id)
+            )
+        task_id = gate.task_id
+    return await session.scalar(sa.select(Task.org).where(Task.task_id == task_id))
+
+
+def image_publish_hold(workflow_id: str | None) -> dict[str, Any]:
+    """The columns that hold a job on the image publish *workflow_id*; the worker
+    starts or joins it and maps the task's images before launch."""
+    return {
+        "wait_reason": "image_publish",
+        "last_error": (
+            f"waiting for image publish {workflow_id}" if workflow_id else None
+        ),
+    }
 
 
 async def replacement_images(
@@ -419,12 +447,7 @@ async def publish_hold(session: AsyncSession, source: JobSubmission) -> dict[str
     from ge_api.services.temporal_control import images_workflow_id
 
     org = await publish_org(session, source)
-    return {
-        "wait_reason": "image_publish",
-        "last_error": (
-            f"waiting for image publish {images_workflow_id(org)}" if org else None
-        ),
-    }
+    return image_publish_hold(images_workflow_id(org) if org else None)
 
 
 def replacement_hold(
@@ -1798,7 +1821,7 @@ async def campaign_regrade_refusal(
     lane: str | None,
 ) -> str | None:
     """Why a counted regrade of *agent_job_id* under *judge* on *lane* cannot run while
-    its campaign can still publish: another lane, or a judge with no named model."""
+    its campaign can still publish: another lane, or a judge it did not lock."""
     setup = await session.scalar(
         sa.select(Campaign.setup)
         .join(CampaignTask, CampaignTask.campaign_id == Campaign.campaign_id)
@@ -1825,7 +1848,13 @@ async def campaign_regrade_refusal(
         return None
     if lane != setup["lane"]:
         return CAMPAIGN_REGRADE_LOCKED
-    return campaign_judge_refusal(judge)
+    if (unusable := campaign_judge_refusal(judge)) is not None:
+        return unusable
+    # Review finding shown invalid: no live campaign holds a pledged tile graded off
+    # its setup's judge (production, 2026-11-12), and a join can no longer make one.
+    if not same_judge_selectors(judge, setup["judge"]):
+        return CAMPAIGN_REGRADE_JUDGE_LOCKED
+    return None
 
 
 async def retry_grading_job(
@@ -2956,21 +2985,65 @@ async def _listed_for_admission(
     *,
     version: str | None,
 ) -> ModelCatalog:
-    """The launching sign-in's stored list at `version`; a missing or failed list
-    is refused naming the CLI, version and sign-in (a missing one is requested)."""
+    """The launching credential's stored list at `version`; a missing or failed list
+    is refused naming the CLI, version and credential (a missing one is requested)."""
     try:
         catalog = await user_listed_catalog(session, row, credential, version=version)
     except ListingVersionRefused as exc:
         raise JobSubmissionRefused(str(exc)) from exc
     if catalog.freshness is CatalogFreshness.FRESH:
         return catalog
-    what = f"{catalog.endpoint} models for sign-in {credential.label!r}"
+    what = f"{catalog.endpoint} models for credential {credential.label!r}"
     if catalog.reason is CatalogUnavailableReason.LISTING:
         raise JobSubmissionRefused(
             f"{what} are being listed on the main VM; retry shortly"
         )
     reason = catalog.reason.value if catalog.reason is not None else "unavailable"
     raise JobSubmissionRefused(f"{what} are unavailable ({reason})")
+
+
+async def gateway_option_models(
+    catalogs: ModelCatalogService | None,
+    agent: str,
+    gateway_model: str,
+    *,
+    model_effort: str | None = None,
+) -> tuple[CatalogModel, ...]:
+    """The routed model's fresh catalog rows a gateway route admits launch options
+    against; refused unless *agent* takes options on that route's provider."""
+    gateway_provider, _, _ = gateway_model.partition("/")
+    try:
+        gateway_options = user_facing_launch_options(agent)
+    except LaunchOptionRefused as exc:
+        raise JobSubmissionRefused(str(exc)) from exc
+    except (ImportError, ValueError) as exc:
+        raise JobSubmissionRefused(
+            f"launch options are unavailable for {agent}"
+        ) from exc
+    if (
+        not any(
+            gateway_provider in option.gateway_providers for option in gateway_options
+        )
+        or catalogs is None
+        or model_effort is not None
+    ):
+        raise JobSubmissionRefused("this gateway route does not accept launch options")
+    gateway_catalog = await catalogs.catalog(
+        gateway_provider,
+        freshness=FreshnessRequirement.ADMISSION_FRESH,
+    )
+    if gateway_catalog.freshness is not CatalogFreshness.FRESH:
+        raise JobSubmissionRefused(
+            "Gateway capabilities are unavailable; refresh the model catalog"
+        )
+    served = tuple(
+        model
+        for model in gateway_catalog.models
+        if model.harbor_model_name == gateway_model and model.available
+    )
+    if not served:
+        raise JobSubmissionRefused("the selected gateway model is no longer offered")
+    return served
 
 
 def launch_option_kwargs(
@@ -3036,6 +3109,15 @@ def _effort_option(
 ) -> LaunchOption | None:
     """The launch option naming `agent`'s level on this route; None when its CLI
     cannot be told one there, which leaves nothing to choose."""
+    # Only a class the roster loaded is asked, so a failed Harbor factory is retried at
+    # the roster's bounded rate. Review finding shown invalid: a failed factory import
+    # returned None here before this bound too, and no custom agent declares a level, so
+    # skipping fallback rows changes no refusal (PR 1779).
+    loaded = next(
+        (row for row in native_agent_definitions() if row.name == agent), None
+    )
+    if loaded is None or loaded.error is not None or loaded.discovery_fallback:
+        return None
     try:
         options = user_facing_launch_options(agent)
     except (ImportError, ValueError):
@@ -3060,6 +3142,18 @@ def _how_to_name_a_level(alone: bool) -> str:
     if alone:
         return "pick one of the levels it lists"
     return "a level applies to one agent and one model per job, so split the launch"
+
+
+def _refuse_a_level_beside_a_kept_default(
+    agents: Sequence[str], agent_kwargs: Mapping[str, object]
+) -> None:
+    """A launch keeping a round's default effort sends no level, or it would store one
+    and miss the round it replays."""
+    for agent in agents:
+        if reasoning_effort_kwarg(agent) in agent_kwargs:
+            raise JobSubmissionRefused(
+                f"{agent} keeps the round's default effort, so it names no level"
+            )
 
 
 def _refuse_a_tiered_model_without_effort(
@@ -3560,6 +3654,17 @@ def task_job_config(
     return config
 
 
+def source_build_environment(
+    environment: str, environment_kwargs: dict[str, Any] | None
+) -> dict[str, Any] | None:
+    """The config `environment` that carries a docker job's source-built images, which
+    `JobSubmission.environment_kwargs` reads back; None on every other lane."""
+    source_images = (environment_kwargs or {}).get("source_build_images")
+    if environment == "docker" and source_images is not None:
+        return {"type": "docker", "kwargs": {"source_build_images": source_images}}
+    return None
+
+
 def sandbox_columns(environment_kwargs: dict[str, Any] | None) -> dict[str, Any]:
     """The `job_submissions.sandbox_*` columns for one admitted sandbox shape, which
     `JobSubmission.environment_kwargs` turns back into the lane's kwargs."""
@@ -3640,6 +3745,7 @@ async def submit_task_job(
     run_group_id: UUID | None = None,
     cheaperinference_byok_enabled: bool = False,
     model_effort: str | None = None,
+    keeps_default_effort: bool = False,
     agent_options: Mapping[str, Any] | None = None,
     image_publish_workflow_id: str | None = None,
     sandbox_preflight_pending: bool = False,
@@ -3656,6 +3762,7 @@ async def submit_task_job(
     `image_publish_workflow_id` holds the job on the publish submit started
     (422); `sandbox_preflight_pending` on the worker's registry probe (427).
     `continue_until_budget` overrides `task_continuation`'s default when set.
+    `keeps_default_effort` replays a round recorded at the CLI's default: no level.
     """
     normalized_targets = tuple(targets or ())
     if normalized_targets and (agents or models):
@@ -3975,42 +4082,9 @@ async def submit_task_job(
         gateway_provider = None
         if gateway_model is not None:
             gateway_provider, _, _ = gateway_model.partition("/")
-            try:
-                gateway_options = user_facing_launch_options(effective_agents[0])
-            except LaunchOptionRefused as exc:
-                raise JobSubmissionRefused(str(exc)) from exc
-            except (ImportError, ValueError) as exc:
-                raise JobSubmissionRefused(
-                    f"launch options are unavailable for {effective_agents[0]}"
-                ) from exc
-            if (
-                not any(
-                    gateway_provider in option.gateway_providers
-                    for option in gateway_options
-                )
-                or catalogs is None
-                or model_effort is not None
-            ):
-                raise JobSubmissionRefused(
-                    "this gateway route does not accept launch options"
-                )
-            gateway_catalog = await catalogs.catalog(
-                gateway_provider,
-                freshness=FreshnessRequirement.ADMISSION_FRESH,
+            served_models = await gateway_option_models(
+                catalogs, effective_agents[0], gateway_model, model_effort=model_effort
             )
-            if gateway_catalog.freshness is not CatalogFreshness.FRESH:
-                raise JobSubmissionRefused(
-                    "Gateway capabilities are unavailable; refresh the model catalog"
-                )
-            served_models = tuple(
-                model
-                for model in gateway_catalog.models
-                if model.harbor_model_name == gateway_model and model.available
-            )
-            if not served_models:
-                raise JobSubmissionRefused(
-                    "the selected gateway model is no longer offered"
-                )
         agent_kwargs = launch_option_kwargs(
             option_row,
             agent=effective_agents[0],
@@ -4026,7 +4100,12 @@ async def submit_task_job(
             catalog_evidence=not normalized_targets,
         )
 
-    if gateway_model is None:
+    # Review finding shown invalid: any API caller may set the flag, as the owner chose
+    # (2026-11-11 rules box): only old default rounds need it, the launcher never sends
+    # it, and a run naming no level is what the round it fills ran.
+    if keeps_default_effort:
+        _refuse_a_level_beside_a_kept_default(effective_agents, agent_kwargs)
+    elif gateway_model is None:
         _refuse_a_tiered_model_without_effort(
             catalogs, served_by_provider, effective_agents, models or (), agent_kwargs
         )
@@ -4075,7 +4154,11 @@ async def submit_task_job(
             raise JobSubmissionRefused(
                 "OpenRouter credential became unusable during route preparation"
             )
-        missing_level = _direct_target_without_effort(prepared_route, agent_kwargs)
+        missing_level = (
+            None
+            if keeps_default_effort
+            else _direct_target_without_effort(prepared_route, agent_kwargs)
+        )
         if missing_level is not None:
             await _abandon_prepared_route(model_gateway, prepared_route)
             several = "" if len(prepared_route.targets) == 1 else ", one target per job"
@@ -4234,12 +4317,10 @@ async def submit_task_job(
         ),
         skill_overlay=skill_overlay,
     )
-    source_images = (environment_kwargs or {}).get("source_build_images")
-    if environment == "docker" and source_images is not None:
-        config["environment"] = {
-            "type": "docker",
-            "kwargs": {"source_build_images": source_images},
-        }
+    if (
+        source := source_build_environment(environment, environment_kwargs)
+    ) is not None:
+        config["environment"] = source
     if active is not None:
         incompatible = _incompatible_active_fields(
             active,

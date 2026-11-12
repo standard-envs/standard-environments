@@ -199,6 +199,66 @@ describe("workbench run actions", () => {
     expect(runActions[1]).toBeDisabled();
   });
 
+  // Review, PR 1789: the header wraps instead of scrolling, so its run summary must wrap
+  // too, or the parent clips its trailing judge and lane chips out of reach.
+  it("wraps the header's run summary so its last chips stay reachable", async () => {
+    const taskId = "138920ac-ccea-4887-b7f7-d8e53cd0d2f3";
+    const model = "vendor/model";
+    const agent = openRouterAgent("aider", model);
+    const task: Task = {
+      id: taskId,
+      org: "acme",
+      name: "summary-wrap-task",
+      version: "1",
+      digest: `sha256:${"a".repeat(64)}`,
+      title: "Catalog gated task",
+      instruction: "Complete the task.",
+      domain: "finance",
+      state: "accepted",
+      harborVersion: "1.4",
+      contributorId: "dev-contributor",
+      updatedAt: "2026-08-31T12:00:00Z",
+      apps: [],
+      gate: [],
+      gatePassed: false,
+      authorRunStatus: "not_applicable",
+      provenance: "benchmark_reference",
+    };
+    vi.spyOn(authoringApi, "loadTaskPreviewWorkspace").mockResolvedValue({
+      task,
+      criteria: { aggregation: "weighted_mean", criteria: [] },
+    });
+    vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue({ items: [] });
+    vi.spyOn(api, "resolveLaunchTaskId").mockResolvedValue(taskId);
+    vi.spyOn(api, "fetchActiveJob").mockResolvedValue(null);
+    stubAgentRoster({
+      items: [agent],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+    vi.spyOn(api, "fetchJudgeCatalog").mockReturnValue(
+      new Promise(() => undefined),
+    );
+    vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: 0 } },
+    });
+    const Wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    const user = userEvent.setup();
+    render(<Workbench taskId={taskId} />, { wrapper: Wrapper });
+
+    await user.selectOptions(
+      await screen.findByRole("combobox", { name: "Harness" }),
+      "aider",
+    );
+
+    const judge = await screen.findByTitle("judge backend, model, and effort");
+    expect(judge.parentElement).toHaveClass("flex-wrap");
+  });
+
   it.each([false, true])("respects task execution permission on both run actions: %s", async (canRun) => {
     const taskId = "138920ac-ccea-4887-b7f7-d8e53cd0d2f3";
     const model = "vendor/model";
