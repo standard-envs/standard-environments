@@ -798,6 +798,14 @@ missing a section. The page still reads the document: nothing reads these rows y
 write touches only rows whose values moved (2026-11-04): a trial row updates when its task,
 run group, job or attempt flag changed, a cell when its `n, mean, sd, lo, hi` did, and only
 cells a recalculation left out are deleted, so a rebuild of an unchanged board writes none.
+`write_cells` reads the configuration's stored `(task, key)` pairs, leaves out the ones it
+just calculated, and deletes the rest by key through the primary key, sending no delete
+when none is gone (2026-11-12). The delete used to take the kept list and join it. A
+prepared statement's generic plan does not know the list's length, and which join it picks
+turns on small differences in the table's statistics. Production picked a hash join: 4,075
+runs at a mean 17 ms over six hours (Query Insights, 2026-11-12). A copy of the same data
+picked a nested loop, which compared every cell with every entry: 4.5 s for a group of
+10,930 cells and 28 of a rebuild pass's 42 s, to delete nothing.
 
 Three inputs the board used to derive from raw rows are projected with each trial:
 `trial_outcomes.failure_class` (`system` or `agent`, of a failed trial only, from its job's
