@@ -156,7 +156,8 @@ class CampaignTask(Base):
     return_count: Mapped[int] = mapped_column(
         sa.Integer, nullable=False, server_default="0"
     )
-    #: A fixed label for why the task came back, never error text.
+    #: A fixed label, never error text: why an open task came back, or on a finished
+    #: one that its score is not on the leaderboard yet.
     last_failure: Mapped[str | None] = mapped_column(sa.Text)
     claimed_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))

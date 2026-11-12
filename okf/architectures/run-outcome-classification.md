@@ -575,7 +575,9 @@ performance-affecting agent options, runner-selected environment type/source-bui
 posture (the Docker lane's pinned environment projects as plain Docker: its pins
 are the digests the job froze), and the job's judge backend/model/effort selectors. A task-default judge
 with a credential also records that credential's public provider. Direct
-subscription CLIs validate the requested route against their provider registry;
+subscription CLIs validate the requested route against their provider registry,
+reading the model Harbor recorded either split from its prefix or, as Harbor 0.25 writes
+a name LiteLLM cannot place, whole and equal to the name requested (`_native_identity`, 2026-11-11);
 persisted `JobGatewayRoute` presence proves gateway delivery independently of who
 funded it and selects the runner's harness-specific agent channel plus
 OpenAI-compatible verifier channel. The canonical JSON document and its SHA-256

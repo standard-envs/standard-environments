@@ -418,7 +418,13 @@ was `9aa40e3f`. What moved in GE:
 - **Model names are parsed by LiteLLM.** Upstream replaced each adapter's prefix split with
   `parse_model_name`, and a name LiteLLM cannot place stays whole. The fork reads `google/x`
   as `gemini/x` and gives agy the last segment of a name with no provider
-  (`antigravity/<id>`), as 0.24 did. Three gateway routes changed because their adapters no
+  (`antigravity/<id>`), as 0.24 did. The trial record follows the parser too: for
+  `antigravity/<id>` a 0.25 trial records `model_info` as the whole name beside the
+  adapter's default provider (`gemini`), where 0.24 recorded `antigravity` and `<id>`.
+  `evaluation_config._native_identity` reads both forms as the row's model, so the round
+  digest does not move; until 2026-11-11 it read only the 0.24 form, and 19 scored agy
+  trials got no stored configuration. `test_the_record_the_pinned_harbor_writes_is_this_rows_model`
+  asks the pinned Harbor what it records for every provider row with a harness. Three gateway routes changed because their adapters no
   longer drop a segment or fill a config: aider and nemo-agent send `openai/<alias>` (was
   `openai/openai/<alias>`), and grok-build sends the agent kwarg
   `model_api_format=openai_chat_completions` in place of a `grok_config` overlay, which 0.25

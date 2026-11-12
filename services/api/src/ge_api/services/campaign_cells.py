@@ -4,7 +4,7 @@ commit that changed them, and the campaign's counts are recounted once per drain
 from __future__ import annotations
 
 import logging
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
@@ -40,6 +40,10 @@ LIVE_STATUSES = ("filling", "open")
 #: A campaign whose pinned tiles may still run: a start before it goes live, then live.
 PINNED_STATUSES = ("starting", *LIVE_STATUSES)
 
+#: On an open tile, why its task came back; on a finished one, the mark that its score
+#: is not on the leaderboard yet, which holds the campaign's publish.
+NOT_COMPARABLE = "not_comparable"
+
 #: A cell's fields, read with the attempts its group owes, for one recompute.
 CELL_COLUMNS = (
     CampaignTask.campaign_id,
@@ -63,8 +67,10 @@ class _Attempts:
     started: bool = False
     cancelled: bool = False
     job_id: UUID | None = None
-    #: (finished_at, trial_id, job_id, reward) of each attempt the leaderboard counts.
+    #: (finished_at, trial_id, job_id, reward) of each scored attempt.
     scores: list[tuple[datetime, UUID, UUID, float]] = field(default_factory=list)
+    #: Whether a scored attempt is one the leaderboard cannot count yet.
+    uncounted: bool = False
     #: Why the first uncounted attempt failed, as a fixed label, never error text.
     failure: str | None = None
 
@@ -160,11 +166,15 @@ async def _attempts(
         finished,
     ) in outcomes:
         attempts = seen.setdefault((group_id, task_id), _Attempts())
-        if eligible and reward is not None:
+        # A scored run fills its task before a round can hold it (23 such production
+        # trials, 2026-11-11, lacked only their record). Review finding shown invalid:
+        # `eligible` is the trial's own, never relative to this campaign's round, so
+        # a trial of another judge or lane was already counted here before.
+        if reward is not None and (eligible or kind == "scored"):
             attempts.scores.append((finished, trial_id, job_id, reward))
+            attempts.uncounted = attempts.uncounted or not eligible
         elif attempts.failure is None:
-            # A graded trial outside the round cannot fill it, whatever it scored.
-            attempts.failure = "not_comparable" if reward is not None else kind
+            attempts.failure = NOT_COMPARABLE if reward is not None else kind
     return seen
 
 
@@ -265,19 +275,38 @@ def _returned(attempts: _Attempts, now: datetime) -> dict[str, Any]:
     }
 
 
+def _finished(attempts: _Attempts) -> dict[str, Any]:
+    """The columns of a task finished on these scores, marked while one is uncounted."""
+    rewards = [score[3] for score in attempts.scores]
+    return {
+        "state": "finished",
+        "reward": sum(rewards) / len(rewards),
+        "trial_id": attempts.scores[0][1],
+        "job_id": attempts.scores[0][2],
+        "finished_at": attempts.scores[-1][0],
+        "last_failure": NOT_COMPARABLE if attempts.uncounted else None,
+    }
+
+
+async def finished_cells(
+    session: AsyncSession, owed: Mapping[tuple[UUID, UUID], int]
+) -> dict[tuple[UUID, UUID], dict[str, Any]]:
+    """The finished columns of each (group, task) pair in *owed* whose scores cover
+    the attempts it owes, by the rule a live cell finishes on."""
+    seen = await _attempts(session, list(owed))
+    return {
+        pair: _finished(seen[pair])
+        for pair, attempts in owed.items()
+        if pair in seen and len(seen[pair].scores) >= attempts
+    }
+
+
 def _next_cell(cell: Any, attempts: _Attempts, now: datetime) -> dict[str, Any]:
     """What changes on a cell, nothing when it already says so; a recomputation from
     the rows, so a redelivery, a retry or a void all land on the same answer."""
+    target: dict[str, Any]
     if attempts.scores and len(attempts.scores) >= cell.n_attempts:
-        rewards = [score[3] for score in attempts.scores]
-        target: dict[str, Any] = {
-            "state": "finished",
-            "reward": sum(rewards) / len(rewards),
-            "trial_id": attempts.scores[0][1],
-            "job_id": attempts.scores[0][2],
-            "finished_at": attempts.scores[-1][0],
-            "last_failure": None,
-        }
+        target = _finished(attempts)
     elif attempts.active:
         target = {
             "state": "running"
@@ -483,7 +512,11 @@ async def recount_campaigns(
     first_digest = (
         sa.select(TrialOutcome.evaluation_config_digest)
         .join(CampaignTask, CampaignTask.trial_id == TrialOutcome.trial_id)
-        .where(CampaignTask.campaign_id == Campaign.campaign_id, finished)
+        .where(
+            CampaignTask.campaign_id == Campaign.campaign_id,
+            finished,
+            TrialOutcome.evaluation_config_digest.is_not(None),
+        )
         .order_by(CampaignTask.finished_at, CampaignTask.ordinal)
         .limit(1)
         .scalar_subquery()

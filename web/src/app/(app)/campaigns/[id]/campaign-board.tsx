@@ -10,7 +10,7 @@ import { LivePaused } from "@/components/campaign-board/live-paused";
 import { CampaignRunningNow } from "@/components/campaign-board/running-now";
 import { CampaignPledgeProgress, CampaignScoreboard } from "@/components/campaign-board/scoreboard";
 import { CampaignStandings, placeLabel } from "@/components/campaign-board/standings";
-import { CampaignTaskGrid } from "@/components/campaign-board/task-grid";
+import { CampaignTaskGrid, notOnLeaderboard } from "@/components/campaign-board/task-grid";
 import { CampaignTeamPanel } from "@/components/campaign-board/team-panel";
 import { Button } from "@/components/ui/button";
 import { WorkspaceHeader } from "@/components/workspace-header";
@@ -44,11 +44,14 @@ function FinishBanner({
   campaign,
   standing,
   outside,
+  waiting,
 }: {
   campaign: Campaign;
   standing: CampaignStanding;
   /** Other public trials of this setup, which pool with this campaign on the leaderboard. */
   outside: number;
+  /** Finished tasks whose score the leaderboard cannot count yet, which hold the publish. */
+  waiting: number;
 }) {
   const { status, firedAt, publishedAt, publishError } = campaign;
   const label = outside > 0 ? "On its own trials" : "Final standing";
@@ -68,7 +71,11 @@ function FinishBanner({
         Campaign complete.
         {standing.position !== null ? ` ${label}: ${placeLabel(standing.position)} of ${standing.outOf}.` : ""}
       </p>
-      {publishError ? (
+      {waiting > 0 ? (
+        <p role="status" className="mt-2 text-warn">
+          Waiting to publish: {waiting} finished {waiting === 1 ? "task is" : "tasks are"} not on the leaderboard yet.
+        </p>
+      ) : publishError ? (
         <p role="alert" className="mt-2 text-err">Publishing failed: {publishError}</p>
       ) : publishedAt === null ? (
         <p className="mt-2 text-muted">Publishing to the leaderboard and the Analyze board.</p>
@@ -215,7 +222,7 @@ export function CampaignBoard({
               : " Its setup matches what you picked."}
           </p>
         ) : null}
-        <FinishBanner campaign={campaign} standing={standing} outside={outside} />
+        <FinishBanner campaign={campaign} standing={standing} outside={outside} waiting={tiles.filter(notOnLeaderboard).length} />
         {filling ? (
           <CampaignPledgeProgress pledged={pledged} taskTotal={taskTotal} />
         ) : (
