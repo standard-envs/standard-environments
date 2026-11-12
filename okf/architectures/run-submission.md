@@ -1022,7 +1022,12 @@ since in production they were mostly quotas that reset hours later.
   coverage. Ingest files the regraded trial under the version it was graded
   against. The trial page lists the versions (`grading_task_versions`) and shows
   a version select when more than one can grade the trial. This applies on every
-  lane with grader-only regrade (docker and the worker-local lanes, gcpbatch). A
+  lane with grader-only regrade (docker and the worker-local lanes, gcpbatch). Since
+  2026-11-12 (Harbor fork `6eec8148`) Harbor's regrade keeps a reward a sidecar collected
+  and the trial restored into `/logs/verifier` only when that trial's artifact manifest rows
+  carry `provenance`, which Harbor writes from that pin on. Regrading such a task's trial
+  collected earlier (textarena, erpnext-tasks, gitlab-tasks) loses the reward, as it did at
+  the previous pin and does on upstream 0.25. A
   worker-local trial's recorded evidence is complete when its config, result and
   every unit's `agent/` and artifacts manifest exist (each `steps/<name>/` for a
   multi-step trial, `regrade_policy.recorded_trial_complete`). Since 2026-10-15 a

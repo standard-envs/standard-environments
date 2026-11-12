@@ -1,0 +1,98 @@
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/harbor-pin-6eec8148"
+  at: "2026-11-12T12:09:26Z"
+  kind: reread
+  status: pass
+  method: "Re-read the new 2026-11-12 section against git log and git diff --stat of 27daba73..6eec8148 in harbor-patches (the twelve commit messages for patches keep-restored-reward and artifact-double-slash-escape; verifier.py _remove_reward_files, artifact_handler._write_manifest, artifact_paths.py and artifact_manifest.py read in the 6eec8148 tree), harbor-patches#94's body, packages/ge-core/pyproject.toml and uv.lock. Ran on beast: nop/oracle of textarena and erpnext-tasks on 6eec8148, and harbor trial regrade of a textarena trial collected at 6eec8148 (reward 1.0 kept) and of one collected on 0.24 (RewardFileNotFoundError on 6eec8148 and on 526f8804). Searched the repository's task.toml files for a manifest.json artifact destination or a source with two leading slashes: none; user-authored tasks in the database were not searched. Read the gitlab-tasks gate summaries in /mnt/HDD14TB/datasets/scratch/harbor-fork-fix/gates-r5 and gates-r93 (nop 0, oracle 1 at ca95da1f and 645573e6); gitlab-tasks and apex-swe were not run at 6eec8148 itself. The older sections were not re-read."
+  details: "Pin move 27daba73 -> 6eec8148 (harbor-patches#91 keep-restored-reward, #93 artifact-double-slash-escape): a sidecar's restored reward survives Harbor 0.25's stale-reward cleanup, a manifest row vouches for it only with provenance, artifact paths stay under the artifacts directory; what changes for GE (regrade of earlier trials loses the reward as it did at the previous pin, manifest-destination rejections, two test fixtures take _write_manifest's new argument)."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/harbor-pin-6eec8148"
+  at: "2026-11-12T12:09:27Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Harbor 0.25 pin section's first two paragraphs and its closing wheel sentence against packages/ge-core/pyproject.toml and uv.lock (pin 6eec8148), harbor-patches git log 27daba73..6eec8148, and git diff --stat 9aa40e3f 6eec8148 -- packages/rewardkit (empty: RewardKit sources unchanged). The bullets between them were not re-read; none names a pinned commit."
+  details: "Pin line moves to 6eec8148 and lists harbor-patches#91 and #93; a line says the section is dated by the first 0.25 pin and later moves are dated in the fork chain note; the vendored RewardKit wheel sentence now says it was built at 9aa40e3f and the sources are identical at 6eec8148."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/harbor-pin-6eec8148"
+  at: "2026-11-12T12:09:27Z"
+  kind: reread
+  status: pass
+  method: "Re-read Final boundary and provenance against human_review_artifacts._retained_root (reads service, source, destination, type and status with .get) and the changed fixture test_saved_native_result_and_current_harbor_collection_writer, which now writes rows through Harbor 6eec8148's ArtifactHandler._write_manifest and asserts provenance equals PROVENANCE_VERSION. The shared bundle() fixture still writes rows without provenance, so older manifests stay covered. The renderer, access and read sections were not re-read."
+  details: "One added sentence: manifest rows written since 6eec8148 carry provenance, and the reader ignores the key."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/harbor-pin-6eec8148"
+  at: "2026-11-12T12:09:28Z"
+  kind: reread
+  status: pass
+  method: "Re-read the regrade paragraph (recorded_trial_complete, grader-only regrade lanes) against regrade_policy.py, the fork's _producing_service and restored-reward rule in harbor-patches 6eec8148 (artifact_handler.py, verifier.py), gcp_batch_runner.py's regrade job config, and the beast regrade runs named in the fork chain note. The docker and worker-local lanes' own regrade code was not read, and the added sentence names no lane. The rest of the note was not re-read."
+  details: "One added sentence: since 2026-11-12 Harbor's regrade keeps a sidecar-collected reward only when the trial's manifest rows carry provenance, so an earlier trial of textarena, erpnext-tasks or gitlab-tasks loses it, as at the previous pin."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/harbor-pin-6eec8148"
+  at: "2026-11-12T12:09:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because services/api/tests/test_trial_directory_work_feedback.py changed: its fixture passes an empty earlier-rows list to ArtifactHandler._write_manifest and asserts the rows Harbor writes carry PROVENANCE_VERSION. Searched the note for manifest.json: the one hit, that only the root artifacts/manifest.json metadata is excluded from the output-member quota, is unaffected. The rest of the note was not read."
+  details: "Harbor fork pin move for restored rewards (2026-11-12): a test fixture follows ArtifactHandler._write_manifest's new signature."
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "claude/harbor-pin-6eec8148"
+  at: "2026-11-12T12:09:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because uv.lock changed. Read the lock diff against origin/main: ten lines, all the rev of harbor and harbor-rewardkit moving from fork commit 27daba73 to 6eec8148; no third-party package changed version. The notes were not re-read."
+  details: "Harbor fork pin move for restored rewards (2026-11-12): the lock moves the two fork packages only."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "claude/harbor-pin-6eec8148"
+  at: "2026-11-12T12:09:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because uv.lock changed. Read the lock diff against origin/main: ten lines, all the rev of harbor and harbor-rewardkit moving from fork commit 27daba73 to 6eec8148; no third-party package changed version. The notes were not re-read."
+  details: "Harbor fork pin move for restored rewards (2026-11-12): the lock moves the two fork packages only."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "claude/harbor-pin-6eec8148"
+  at: "2026-11-12T12:09:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because uv.lock changed. Read the lock diff against origin/main: ten lines, all the rev of harbor and harbor-rewardkit moving from fork commit 27daba73 to 6eec8148; no third-party package changed version. The notes were not re-read."
+  details: "Harbor fork pin move for restored rewards (2026-11-12): the lock moves the two fork packages only."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/harbor-pin-6eec8148"
+  at: "2026-11-12T12:09:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because uv.lock changed. Read the lock diff against origin/main: ten lines, all the rev of harbor and harbor-rewardkit moving from fork commit 27daba73 to 6eec8148; no third-party package changed version. The notes were not re-read."
+  details: "Harbor fork pin move for restored rewards (2026-11-12): the lock moves the two fork packages only."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "claude/harbor-pin-6eec8148"
+  at: "2026-11-12T12:09:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because uv.lock changed. Read the lock diff against origin/main: ten lines, all the rev of harbor and harbor-rewardkit moving from fork commit 27daba73 to 6eec8148; no third-party package changed version. The notes were not re-read."
+  details: "Harbor fork pin move for restored rewards (2026-11-12): the lock moves the two fork packages only."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/harbor-pin-6eec8148"
+  at: "2026-11-12T14:37:16Z"
+  kind: reread
+  status: pass
+  method: "Re-read the two bullets added after the manifest-name bullet in the 2026-11-12 section against harbor-patches 6eec8148: environments/base.py auto mounts (verifier dir and artifacts/logs/artifacts only), trial.py _main_artifacts_mount_dir and _chmod_artifact_mount_chain, models/trial/paths.py artifacts_manifest_path (artifacts/manifest.json), artifact_handler.download_artifacts (reads the earlier rows before any copy, rewrites the manifest after) and contained_host_path. Ran test_the_pin_keeps_a_reward_only_a_sidecar_restored and test_the_pin_refuses_collection_through_a_link_the_agent_planted: 4 passed on 6eec8148 and 4 failed on 27daba73 (RestoredArtifact missing; a // source raises ValueError); a one-off collection of a planted link was recorded ok on 27daba73 and failed on 6eec8148. The manifest swap race was not reproduced (harbor-patches#94 is open); the rest of the section was not re-read."
+  details: "Two bullets added to the 2026-11-12 section: where the collection manifest lives relative to the agent's mounts, and the two pin tests that hold #91 and #93."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/harbor-pin-6eec8148"
+  at: "2026-11-12T14:55:02Z"
+  kind: reread
+  status: pass
+  method: "Re-read the two bullets added after the manifest-name bullet in the 2026-11-12 section after the two pin tests moved from test_harbor_pin.py to test_harbor_pin_artifacts.py: the bullet's test path now names the new module, checked with git grep, and both tests were rerun there (4 passed on 6eec8148, 4 failed on 27daba73). Nothing else in the section changed since the previous record, and the rest of the note was not re-read."
+  details: "The 2026-11-12 pin-tests bullet names packages/ge-core/tests/test_harbor_pin_artifacts.py."
+- note: "okf/runbooks/harbor-update.md"
+  by: "claude/harbor-pin-6eec8148"
+  at: "2026-11-12T15:05:53Z"
+  kind: reread
+  status: pass
+  method: "Re-read 'Moving this repo's pin' (the paragraph that says the push hook runs the Harbor readers on a uv.lock change, and the table under it) against HARBOR_READERS in scripts/run_touched_tests.py, which now lists seven files, and against cli/tests/test_prepush_scope.py::test_a_lock_change_runs_every_test_that_reads_installed_harbor (fails with the new row removed, passes with it). Timed test_harbor_pin_artifacts.py at 0.29 s for 4 tests; the 326-test and 84-test timings of 2026-11-11 were not re-measured. The rest of the note was not re-read."
+  details: "The pin-move section says seven readers and adds the test_harbor_pin_artifacts.py row."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/harbor-pin-6eec8148"
+  at: "2026-11-12T15:05:54Z"
+  kind: reread
+  status: pass
+  method: "Re-read the paragraph that lists what a uv.lock change selects (HARBOR_READERS) against scripts/run_touched_tests.py, which now holds seven entries; the count in that sentence moved from six to seven. The rest of the note was not re-read."
+  details: "A uv.lock change selects seven installed-Harbor tests, not six."

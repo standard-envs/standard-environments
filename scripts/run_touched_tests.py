@@ -55,6 +55,7 @@ TEMP_GUARD_DONE = "GE_PRE_PUSH_TEMP_GUARD_DONE"
 #: Tests that compare the installed Harbor with what GE records about it.
 HARBOR_READERS = (
     "packages/ge-core/tests/test_harbor_pin.py",
+    "packages/ge-core/tests/test_harbor_pin_artifacts.py",
     "packages/ge-core/tests/test_harness_host_coverage.py",
     "packages/ge-core/tests/test_harness_launch_snapshot.py",
     "packages/ge-core/tests/test_harness_registry_integrity.py",

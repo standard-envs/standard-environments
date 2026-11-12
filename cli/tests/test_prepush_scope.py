@@ -2131,6 +2131,7 @@ def test_a_lock_change_runs_every_test_that_reads_installed_harbor(
     monkeypatch.chdir(Path(__file__).resolve().parents[2])
     readers = set(gate.HARBOR_READERS)
     assert "packages/ge-core/tests/test_harness_launch_snapshot.py" in readers
+    assert "packages/ge-core/tests/test_harbor_pin_artifacts.py" in readers
     # A renamed reader would drop out of the selection without a word.
     assert all(Path(reader).is_file() for reader in readers)
     assert set(gate._shared_guard_readers("uv.lock")) >= readers

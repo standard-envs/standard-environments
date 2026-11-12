@@ -9,6 +9,7 @@ from uuid import uuid4
 
 import pytest
 from harbor.models.task.config import ArtifactConfig, TaskOS
+from harbor.models.trial.artifact_manifest import PROVENANCE_VERSION
 from harbor.trial.artifact_handler import ArtifactHandler
 
 from ge_api.services import trial_artifacts as artifacts
@@ -420,7 +421,11 @@ async def test_refused_collected_outputs_do_not_spend_member_quota(
         for config in configs
     ]
     assert all(record.status == "ok" for record in records)
-    handler._write_manifest(target, records)
+    handler._write_manifest(target, [], records)
+    # Harbor stamps every row it writes with a provenance version; readers take it.
+    written = json.loads((target / "manifest.json").read_text())
+    assert written
+    assert all(row.get("provenance") == PROVENANCE_VERSION for row in written)
     tree = None
     if shipped:
         storage = LocalFileStorage(tmp_path / "cas")
