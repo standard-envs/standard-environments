@@ -22,10 +22,10 @@ vi.mock("@/lib/identity", () => ({
     capabilities: { isAdmin: true },
   }),
 }));
-// The launch switch lets the caller in; its own tests cover the other answers.
-vi.mock("@/data/chat-access", () => ({
-  useChatAccess: () => ({ known: true, shown: true, needsPick: false }),
-}));
+/** What the launch switch answers; it lets the caller in unless a test says otherwise. */
+const access = vi.hoisted(() => ({ known: true, shown: true, needsPick: false, closed: false, failed: false }));
+vi.mock("@/data/chat-access", () => ({ useChatAccess: () => access }));
+export const chatAccess = access;
 vi.mock("@/app/(app)/runs/benchmark-run-launcher", () => ({
   BenchmarkRunLauncher: () => null,
 }));
@@ -120,6 +120,7 @@ export function setupTaskQaTest(
       configurable: true,
     });
     localStorage.clear();
+    Object.assign(chatAccess, { known: true, shown: true, needsPick: false, closed: false, failed: false });
     window.history.replaceState(null, "", "/");
     localStorage.setItem("ge.task-qa:admin:my-tasks", "session");
     setRow(emptyQaSession());

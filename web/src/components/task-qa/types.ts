@@ -19,4 +19,6 @@ export type TaskQaProps = {
   /** An issue to start a refinement from; the workspace reports when it is done with it. */
   issueId?: string;
   onIssueLeft?: () => void;
+  /** Why nothing new starts here: the caller has no pick of their own, or the switch keeps them out. */
+  blocked?: "pick" | "closed";
 };

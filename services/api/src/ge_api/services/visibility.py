@@ -72,6 +72,14 @@ def job_evidence_allowed(principal: Principal | None) -> sa.ColumnElement[bool]:
     )
 
 
+def job_owned(principal: Principal) -> sa.ColumnElement[bool]:
+    """`runs.viewer_owns` as a filter: the caller's own runs, and for an admin every
+    run that is not private skill evidence."""
+    if principal.is_admin:
+        return job_evidence_allowed(principal)
+    return JobSubmission.submitted_by == principal.user_id
+
+
 def run_group_evidence_allowed(
     principal: Principal, group: Any = RunGroup
 ) -> sa.ColumnElement[bool]:

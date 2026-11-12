@@ -8,7 +8,7 @@ import * as qa from "@/data/task-qa-client";
 import BuildBenchmarkPage from "./page";
 
 const capabilities = vi.hoisted(() => ({ isAdmin: true, canWrite: true }));
-const access = vi.hoisted(() => ({ known: true, shown: true, needsPick: false, failed: false }));
+const access = vi.hoisted(() => ({ known: true, shown: true, needsPick: false, closed: false, failed: false }));
 
 vi.mock("@/lib/identity", () => ({
   useIdentity: () => ({ identity: { userId: "admin" }, capabilities }),
@@ -75,7 +75,7 @@ beforeEach(() => {
   localStorage.clear();
   capabilities.isAdmin = true;
   capabilities.canWrite = true;
-  Object.assign(access, { known: true, shown: true, needsPick: false, failed: false });
+  Object.assign(access, { known: true, shown: true, needsPick: false, closed: false, failed: false });
   vi.mocked(qa.qaRequest).mockReset();
   vi.mocked(qa.qaRequest).mockImplementation(async (path, method) => {
     if (path === "/sessions" && method === "POST") return row;
@@ -113,14 +113,31 @@ describe("the builder page", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
-  it("sends a caller with no pick of their own to the builder's settings", async () => {
+  it("keeps a caller's saved conversations and offers Set up where a new one would start", async () => {
     Object.assign(capabilities, { isAdmin: false });
     Object.assign(access, { needsPick: true });
 
     mount();
 
     expect(await screen.findByRole("link", { name: "Set up" })).toHaveAttribute("href", "/settings?section=plugins&plugin=benchmark-builder");
-    expect(qa.qaRequest).not.toHaveBeenCalled();
+    await waitFor(() => expect(calls("/sessions?").length).toBeGreaterThan(0));
+    expect(screen.queryByRole("button", { name: "Start conversation" })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "New" }));
+    expect(vi.mocked(qa.qaRequest).mock.calls.some(([, method]) => method === "POST")).toBe(false);
+  });
+
+  it("keeps saved conversations readable for a caller the switch now shuts out", async () => {
+    Object.assign(capabilities, { isAdmin: false });
+    Object.assign(access, { closed: true });
+    localStorage.setItem("ge.task-qa:admin:benchmark-builder", "chat");
+
+    mount();
+
+    await waitFor(() => expect(calls("/sessions/chat").length).toBeGreaterThan(0));
+    await userEvent.click(screen.getByRole("button", { name: "New" }));
+    expect(await screen.findByText(/off or limited to admins/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Start conversation" })).not.toBeInTheDocument();
+    expect(vi.mocked(qa.qaRequest).mock.calls.some(([, method]) => method === "POST")).toBe(false);
   });
 
   it("says so when the builder's access could not be checked", async () => {

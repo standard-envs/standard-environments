@@ -123,7 +123,7 @@ function CustomBenchmarkDetailView({
   const groupId = useUrlParam("group", initialGroupId);
   const issue = useUrlParam("issue", issueId);
   // Task QA's launch switch decides who gets its tab; a link to it waits for that answer.
-  const qaAccess = useChatAccess(TASK_QA_PLUGIN);
+  const qaAccess = useChatAccess(TASK_QA_PLUGIN, benchmarkId);
   const view = requestedView === "qa" && qaAccess.known && !qaAccess.shown ? "tasks" : requestedView;
   const comparisonEnabled = view === "analyze" || view === "leaderboard";
   const comparisonNavigation = useLeaderboardGroupSelection(identity.userId, benchmarkId, comparisonEnabled);

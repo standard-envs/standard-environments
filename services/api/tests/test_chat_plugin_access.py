@@ -183,6 +183,41 @@ async def test_a_users_task_qa_reads_only_what_they_may_read(
     assert other.status_code == 404, other.text
 
 
+async def test_a_users_run_choices_are_the_runs_they_may_attach(
+    client, session, qa
+) -> None:
+    """The run picker lists a user's own runs on their task and leaves out someone
+    else's, which saving the selection would refuse."""
+    from test_analyses_api import _job
+
+    task_id = UUID(qa[1]["task_ids"][0])
+    await session.execute(
+        sa.update(Task).where(Task.task_id == task_id).values(contributor_id=OWNER)
+    )
+    mine, theirs = await _job(session, OWNER), await _job(session, ADMIN)
+    mine.task_id = theirs.task_id = task_id
+    await session.commit()
+    await _launch(client, session, "task-qa", "everyone")
+    await _own_pick(client, OWNER, "task-qa")
+    started = await _start(client, OWNER, "task-qa", context=qa[1])
+    assert started.status_code == 201, started.text
+    path = f"/task-qa/sessions/{started.json()['session_id']}"
+
+    listed = await client.get(path + "/task-runs", headers=as_user(OWNER))
+    saved = await client.put(
+        path + "/context",
+        headers=as_user(OWNER),
+        json={
+            "expected_revision": 1,
+            "context": {**qa[1], "job_ids": [str(mine.job_id)]},
+        },
+    )
+
+    assert listed.status_code == 200, listed.text
+    assert [item["job_id"] for item in listed.json()["items"]] == [str(mine.job_id)]
+    assert saved.status_code == 200, saved.text
+
+
 async def test_a_user_reaches_no_route_of_someone_elses_conversation(
     client, session, qa, api_app
 ) -> None:

@@ -480,7 +480,7 @@ async def task_runs(
     """Page through completed runs of the explicitly selected My Tasks."""
     from ge_api.db.tables import JobSubmission
     from ge_api.services.task_qa import TERMINAL_JOBS
-    from ge_api.services.visibility import job_evidence_allowed
+    from ge_api.services.visibility import job_owned
 
     row = await session_for(db, principal, session_id)
     ids = [UUID(value) for value in row.context.get("task_ids", [])]
@@ -490,7 +490,8 @@ async def task_runs(
             .where(
                 JobSubmission.task_id.in_(ids),
                 JobSubmission.status.in_(TERMINAL_JOBS),
-                job_evidence_allowed(principal),
+                # The runs `authorize_context` accepts, so no choice fails on save.
+                job_owned(principal),
             )
             .order_by(JobSubmission.submitted_at.desc(), JobSubmission.job_id)
             .offset(offset)

@@ -499,6 +499,9 @@ async def interrupt(
     session_id: UUID, principal: CurrentUser, db: DbSession
 ) -> dict[str, Any]:
     """Stop only this conversation's active turn; evaluations have separate controls."""
+    # Review note: Stop takes the owner alone, not `ChatUser`. The launch switch stops
+    # new work; a caller it now keeps out must still be able to stop a turn already
+    # queued or running, and stopping starts nothing.
     # The short read lock keeps the restored answers and SSE cursor consistent.
     row = await session_for(db, principal, session_id, lock=True)
     turns = await db.scalars(

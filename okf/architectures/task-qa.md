@@ -706,8 +706,13 @@ reads benchmarks they own, tasks visible to them, their own runs and trials visi
 
 The web asks `GET /analyses/launch-options?plugin=<name>` through `useChatAccess`
 (`web/src/data/chat-access.ts`) at every entry point: the Task QA tab, the chat component,
-Build with agent and its page, and Refine on an Analyze issue. None of this reads the lane, so
-every harness with a conversation adapter behaves the same on every lane.
+Build with agent and its page, and Refine on an Analyze issue. The switch and the pick gate
+starting, never reading: a caller with no pick keeps their conversations, and the start panel
+shows Set up where Start conversation would be. A caller the switch keeps out is asked once
+whether they have conversations in that workspace (`GET /task-qa/sessions`); with any, the
+entry point stays and the start panel says the plugin is off or limited to admins, and with
+none it is hidden. None of this reads the lane, so every harness with a conversation adapter
+behaves the same on every lane.
 
 A conversational `plugin.toml` needs a skill and little else: `targets`, `inputs`, `report` and
 `instruction` are optional for it and still required of a one-shot plugin. Its `[conversation]`
@@ -1401,7 +1406,7 @@ Operators can cancel private jobs, groups or plugin analyses through admin-only 
 that return only an acceptance acknowledgment; private read projections stay denied.
 
 Refinement evidence reads reauthorize their frozen scope; using or clearing an
-owned activation does not require access to its old evidence. The My Tasks run picker applies the shared owner-only job predicate before pagination.
+owned activation does not require access to its old evidence. The My Tasks run picker lists the runs `authorize_context` accepts (`visibility.job_owned`: the caller's own, and for an admin every run that is not private skill evidence) before pagination.
 Generic plugin
 diagnostics apply source authorization to refinements, private overlays and derived
 comparisons across inventories, file lists, individual downloads and archives.
