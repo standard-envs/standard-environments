@@ -358,8 +358,9 @@ pages support both directions and preserve checked runs across pages.
 Only the conversation owner may read or change it, including when the caller is
 another admin. Its kept traces are the one exception (2026-11-12): Settings → Plugins lists
 every user's conversations of a plugin to admins, each with its masked native logs and ATIF
-files to download, and never its messages, title, history or export
-(`GET /settings/plugins/{name}/conversations`). The history picker returns only the owner's session IDs and titles;
+files to download (`GET /settings/plugins/{name}/conversations`). Those files hold the
+conversation's prompts, answers and tool calls, masked of credentials only, so an admin who
+downloads one reads what was said; its page, title, history and export stay the owner's. The history picker returns only the owner's session IDs and titles;
 older pages remain reachable through Load older conversations. The picker omits session
 identifiers, shows New conversation for the default untitled name, and refreshes the
 server-generated first-message title after acceptance; meaningful saved titles remain visible.

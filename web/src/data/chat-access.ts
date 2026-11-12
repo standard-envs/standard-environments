@@ -38,10 +38,10 @@ export function useChatAccess(plugin: string, benchmarkId?: string): ChatAccess 
   });
   const closed = keptOut && saved.data === true;
   return {
-    known: options.isSuccess && (!keptOut || !saved.isPending),
+    known: options.isSuccess && (!keptOut || saved.isSuccess),
     shown: options.isSuccess && (!keptOut || closed),
     needsPick: refusal === "not_picked",
     closed,
-    failed: options.isError,
+    failed: options.isError || (keptOut && saved.isError),
   };
 }

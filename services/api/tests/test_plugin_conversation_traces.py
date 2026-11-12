@@ -1,6 +1,5 @@
 """Settings lists a chat plugin's conversations with the traces each kept, for admins:
-every user's masked native log and the ATIF made from it, downloadable one by one or
-together, and never the conversation's messages."""
+every user's masked native log and the ATIF made from it, one by one or together."""
 
 from __future__ import annotations
 

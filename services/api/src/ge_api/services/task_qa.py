@@ -731,9 +731,8 @@ async def create_session(
     services: Services,
     catalogs: ModelCatalogService | None = None,
 ) -> TaskQaSession:
-    """Freeze the pick a launch by *principal* runs on (their own on Everyone, the
-    card's otherwise; *allowed* is `chat_allowed`'s answer) for a new private
-    conversation, queued so its runtime launches now; API keys get a gateway route."""
+    """Freeze the pick *principal*'s launch runs on (*allowed*, from `chat_allowed`) for
+    a new private conversation, queued to launch now; API keys get a gateway route."""
     found = conversational_plugin(request.plugin)
     await validate_execution_capacity(
         db, request.context.model_dump(mode="json"), principal

@@ -9,9 +9,8 @@ import { TASK_QA_PLUGIN, type TaskQaProps } from "./task-qa/types";
 /** Hydration never ends once begun, so nothing here needs a subscription. */
 const noSubscription = () => () => {};
 
-/** A private entry point, remounted when its identity or workspace changes. An inline one
-    waits for hydration: it restores a saved chat the server cannot know about. Its plugin's
-    launch switch and the caller's pick decide who may start one; saved ones stay readable. */
+/** A private entry point, remounted when its identity or workspace changes; an inline one waits for
+    hydration to restore a saved chat. The switch and the caller's pick gate starting, not reading. */
 export function TaskQa(props: TaskQaProps) {
   const { identity } = useIdentity();
   const name = props.plugin?.name ?? TASK_QA_PLUGIN;

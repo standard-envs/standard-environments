@@ -528,6 +528,8 @@ async def feedback(
     db: DbSession,
 ) -> dict[str, Any]:
     """Retain explicit feedback for later conversation evaluation and curation."""
+    # Review note: rating an answer takes the owner alone, like Stop: it starts no
+    # work and spends nothing, so the launch switch has nothing to stop here.
     await session_for(db, principal, session_id)
     turn = await db.get(TaskQaTurn, turn_id)
     if turn is None or turn.session_id != session_id:

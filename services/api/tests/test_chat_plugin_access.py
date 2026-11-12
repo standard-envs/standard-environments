@@ -117,7 +117,8 @@ async def test_a_switch_short_of_everyone_refuses_other_users(
 async def test_narrowing_the_switch_stops_a_users_running_chat(
     client, session, chat
 ) -> None:
-    """Everyone to Admins only refuses the user's next message and their runtime."""
+    """Everyone to Admins only refuses the user's next message and their runtime,
+    and still lets them stop a turn of their own."""
     await _launch(client, session, CHAT, "everyone")
     await _own_pick(client, OWNER, CHAT)
     started = (await _start(client, OWNER)).json()
@@ -134,9 +135,13 @@ async def test_narrowing_the_switch_stops_a_users_running_chat(
     )
     path, headers = await runtime(session, started)
     claimed = await client.post(path + "/next", headers=headers)
+    stopped = await client.post(
+        f"/task-qa/sessions/{started['session_id']}/interrupt", headers=as_user(OWNER)
+    )
 
     assert sent.status_code == 403, sent.text
     assert claimed.status_code == 403, claimed.text
+    assert stopped.status_code == 200, stopped.text
 
 
 async def test_a_users_chat_survives_the_card_losing_its_credential(

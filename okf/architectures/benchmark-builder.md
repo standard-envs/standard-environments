@@ -171,7 +171,8 @@ tab.
   with none saved the page shows Set up. This holds for every harness on every lane, because the
   access check never reads the lane.
 - Admins see every user's builder chats under Recent conversations on that page and can download
-  the native log and ATIF trace each kept. Nobody but its owner reads a chat's messages.
+  the native log and ATIF trace each kept. Those files hold the chat's prompts, answers and tool
+  calls; its page, history and export stay its owner's.
 - A task failing admission is never picked. A task naming a required key is picked only after the user
   accepts that, which the skill asks and no server check enforces.
 - Builder chats keep their own history apart from Task QA, keyed by plugin in the session list and the

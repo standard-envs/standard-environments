@@ -1614,7 +1614,7 @@ async def list_plugin_conversations(
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
 ) -> list[PluginConversationRead]:
     """Admins only: every user's conversations with *name*, newest first, each with
-    its masked native logs and their ATIF conversions; never its messages."""
+    the masked native logs and ATIF files it kept; the row itself carries no message."""
     conversational_plugin(name)
     rows = await session.scalars(
         sa.select(TaskQaSession)
@@ -1658,6 +1658,9 @@ async def download_plugin_conversation_file(
     index: int,
 ) -> StreamingResponse:
     """Admins only: the masked native log or ATIF file, streamed, never read whole."""
+    # Review note: an admin reading another user's trace, prompts and answers included,
+    # is the owner's decision for this release (2026-11-12): traces are how a chat
+    # plugin's runs are inspected. Masking removes credentials, not what was said.
     row = await _conversation(session, session_id)
     if index < 0 or index >= len(row.artifacts):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "no such file")

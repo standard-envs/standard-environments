@@ -62,3 +62,12 @@ it("asks about saved conversations only of a caller the switch shuts out", async
   await waitFor(() => expect(result.current.known).toBe(true));
   expect(saved).not.toHaveBeenCalled();
 });
+
+it("says the check failed when a shut-out caller's saved conversations cannot be read", async () => {
+  vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions").mockResolvedValue({ plugin: "task-qa", version: "0.2.0", targets: [], refusal: "off" });
+  vi.spyOn(qaApi, "hasSavedConversations").mockRejectedValue(new Error("503"));
+
+  const { result } = renderHook(() => useChatAccess("task-qa"), { wrapper });
+
+  await waitFor(() => expect(result.current).toEqual({ known: false, shown: false, needsPick: false, closed: false, failed: true }));
+});
