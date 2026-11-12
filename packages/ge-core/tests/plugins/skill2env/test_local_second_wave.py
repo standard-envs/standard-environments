@@ -312,6 +312,7 @@ async def test_local_phases_stage_pinned_sidecar(
             ("pull", "--platform", VM_PLATFORM, PIN),
             *(("tag", PIN, alias) for alias in sorted(aliases)),
         ]
+        network.proxy_url = "http://172.18.0.2:3128"
 
     async def close(network, command):
         """Close the mocked namespace without contacting a daemon."""
@@ -342,6 +343,13 @@ async def test_local_phases_stage_pinned_sidecar(
         if default_image:
             assert image_state == ["built"]
             assert kwargs["generator_image"] == "ge-task-build-owned:environment-main"
+        # the creator gets the tool proxy variables beside HTTP(S)_PROXY
+        env = set(kwargs["container_args"])
+        assert "HTTPS_PROXY=http://172.18.0.2:3128" in env
+        assert "NODE_USE_ENV_PROXY=1" in env
+        assert any(
+            v.startswith("JAVA_TOOL_OPTIONS=-Dhttp.proxyHost=172.18.0.2") for v in env
+        )
         candidates = root / "generation/candidates"
         candidates.mkdir()
         (candidates / "inventory.json").write_text("{}")

@@ -502,7 +502,7 @@ class ContainerizedCodexRunner:
                 f"container:{network.owner}",
                 *[
                     part
-                    for name, value in network.proxy_environment().items()
+                    for name, value in network.container_environment().items()
                     for part in ("--env", f"{name}={value}")
                 ],
             ]

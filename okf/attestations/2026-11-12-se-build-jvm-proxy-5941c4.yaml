@@ -1,0 +1,7 @@
+- note: "okf/architectures/source-build-network.md"
+  by: "claude/se-build-jvm-proxy"
+  at: "2026-11-12T03:50:07Z"
+  kind: reread
+  status: pass
+  method: "Re-read the build-proxy paragraph (tool proxy variables, Maven flag, private GE_BUILD_PROXY_ args) against BuildNetwork.jvm_proxy_options/tool_proxy_variables and TaskImageBuilder.tool_proxied; the note's other sections were not re-read"
+  details: "Tool proxy values now go under private GE_BUILD_PROXY_ build args that each stage defaults the real name to; JAVA_TOOL_OPTIONS adds aether.connector.http.useSystemProperties=true"
