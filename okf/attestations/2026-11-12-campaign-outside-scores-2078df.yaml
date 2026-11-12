@@ -68,3 +68,10 @@
   status: pass
   method: "Read the rule A score run outside the campaign finishes its task against start_campaign in campaigns.py after the review fix (the widened claim after adopt_scored). The rest of the note was not re-read in this pass."
   details: "A start whose range holds tasks already scored outside pledges the same number of the next open tasks."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/campaign-outside-scores"
+  at: "2026-11-12T07:18:07Z"
+  kind: reread
+  status: pass
+  method: "Read the rule A score run outside the campaign finishes its task and the sweep paragraph against adopt_scored in campaigns.py after the first review round (the campaign key-share lock, the returned-fork read, the one-launch limit of a widened start). The rest of the note was not re-read in this pass."
+  details: "Library campaigns take a returned fork's score; adoption holds the campaign against a task fix; a widened start stops at one launch."

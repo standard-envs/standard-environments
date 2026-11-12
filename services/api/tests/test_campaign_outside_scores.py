@@ -20,6 +20,8 @@ from test_campaigns_api import OWN_JUDGE, _bench, _cells, _other_run, _range
 from test_campaigns_api import _start as _start_library
 from test_campaigns_convert_api import LIBRARY_ROUND, _plan_run
 from test_campaigns_custom_api import _community, _fail_and_return, _push_fix, _start
+from test_dataset_reads_api import CURATOR
+from test_fork_run_returns import _fork
 from test_round_completion_api import (
     OTHER,
     _completion_url,
@@ -33,7 +35,9 @@ from ge_api.db.tables import (
     JobSubmission,
     RunGroup,
     RunGroupAttemptExecution,
+    Task,
     Trial,
+    TrialOutcome,
 )
 from ge_api.services.campaign_reconcile import reconcile_campaigns
 from ge_api.testing import as_user
@@ -297,6 +301,58 @@ async def test_a_library_task_nobody_holds_finishes_on_a_public_score(
         cell
         for cell in await _cells(session, started["campaign_id"])
         if cell.task_id == task_id
+    ]
+    assert (tile.state, tile.ordinal, tile.trial_id) == ("finished", 2, scored)
+
+
+async def test_a_library_task_finishes_on_a_returned_forks_score(
+    client, session, users, fake_catalogs
+) -> None:
+    """The Library leaderboard counts a returned fork's run on its parent task, so the
+    campaign finishes that task on it; until an admin returns the fork it stays open."""
+    dataset_id, run = await _bench(client, session, fake_catalogs)
+    started = await _start_library(client, dataset_id, run)
+    parent = await session.scalar(
+        sa.select(Task)
+        .join(CanonicalDatasetTask, CanonicalDatasetTask.task_id == Task.task_id)
+        .where(
+            CanonicalDatasetTask.dataset_id == UUID(dataset_id),
+            CanonicalDatasetTask.ordinal == 2,
+        )
+    )
+    parent_id = parent.task_id
+    [job] = await _outside(
+        client, session, {"dataset_id": dataset_id}, run, [parent_id]
+    )
+    scored = (await _land(session, job, reward=0.5)).trial_id
+    # A fork's run keeps the fork's own task on its trial and outcome (`trial_outcomes`
+    # is projected from the trial's task), which is what a return maps to the parent.
+    fork = await _fork(session, parent)
+    fork_id, moved = fork.task_id, {"task_id": fork.task_id, "task_digest": fork.digest}
+    await session.execute(
+        sa.update(Trial).where(Trial.trial_id == scored).values(**moved)
+    )
+    await session.execute(
+        sa.update(TrialOutcome)
+        .where(TrialOutcome.trial_id == scored)
+        .values(**moved, task_org=fork.org, task_name=fork.name, task_version=1)
+    )
+    await session.commit()
+
+    await reconcile_campaigns(session)
+    cells = await _cells(session, started["campaign_id"])
+    assert parent_id not in {cell.task_id for cell in cells}
+
+    returned = await client.post(
+        f"/forks/{fork_id}/return-runs", headers=as_user(CURATOR)
+    )
+    assert returned.status_code == 200, returned.text
+    await reconcile_campaigns(session)
+
+    [tile] = [
+        cell
+        for cell in await _cells(session, started["campaign_id"])
+        if cell.task_id == parent_id
     ]
     assert (tile.state, tile.ordinal, tile.trial_id) == ("finished", 2, scored)
 

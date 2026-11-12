@@ -25,7 +25,13 @@ from ge_api.db.tables import (
 from ge_api.schemas import RunGroupLaunchRequest
 from ge_api.services.bundles import ingest_bundle
 from ge_api.services.campaign_cells import follow_new_versions, open_cell
-from ge_api.services.campaigns import CampaignSource, _hold_open, _Join, _pinned
+from ge_api.services.campaigns import (
+    CampaignSource,
+    _hold_open,
+    _Join,
+    _pinned,
+    adopt_scored,
+)
 from ge_api.services.private_versions import follow_pushed_version
 from ge_api.testing import API_ROOT, write_bundle
 from ge_core.models.task import TaskVisibility
@@ -216,6 +222,23 @@ async def test_a_push_waits_for_a_join_holding_the_campaign(
             (fixed.task_id, "open"),
             (tasks[1].task_id, "open"),
         ]
+
+
+async def test_a_push_waits_for_an_adoption_holding_the_campaign(
+    race_sessions, bundle_storage, tmp_path
+) -> None:
+    """Adopting outside scores holds the campaign from its read to its commit, so a
+    push cannot move an open tile between that read and the tile the carry writes."""
+    campaign_id, _, _ = await _community(
+        race_sessions, bundle_storage, tmp_path, "open", pinned=True
+    )
+    async with race_sessions() as sweep, race_sessions() as push:
+        await adopt_scored(sweep, {campaign_id})
+        blocked = await _fails_on_a_held_lock(
+            push, lambda: _push(push, bundle_storage, tmp_path)
+        )
+        await sweep.commit()
+        assert blocked, "the push never waited for the adoption"
 
 
 async def test_a_start_pins_after_a_push_moving_its_members(

@@ -29,6 +29,7 @@ from ge_api.db.tables import (
     RunGroupAttemptExecution,
     RunGroupJob,
     Task,
+    TaskRunReturn,
     Trial,
     TrialOutcome,
     User,
@@ -899,6 +900,14 @@ async def adopt_scored(
             Campaign.status.in_(PINNED_STATUSES),
         )
     )
+    # A task fix moves open tiles under the campaign's row lock, so hold each campaign
+    # as a claim does before reading the tiles `_carry` writes.
+    await session.execute(
+        sa.select(Campaign.campaign_id)
+        .where(scope)
+        .order_by(Campaign.campaign_id)
+        .with_for_update(read=True, key_share=True)
+    )
     held = aliased(CampaignTask, name="held_tile")
     # A dataset campaign has a row only for a task someone holds; a custom one pins all.
     open_tasks = sa.union_all(
@@ -930,62 +939,103 @@ async def adopt_scored(
         ~private_group(),
         ~unapproved_group(),
     )
-    rows = (
-        await session.execute(
+    counts = (
+        TrialOutcome.authoritative,
+        TrialOutcome.eligible,
+        TrialOutcome.score_reward.is_not(None),
+        # A finished tile names who ran it (the tile CHECK).
+        TrialOutcome.contributor_user_id.is_not(None),
+    )
+
+    def scored(version: Any) -> sa.Select[Any]:
+        """Each open task with a column for the score read beside it, counted at
+        `version` of the task's family."""
+        return (
             sa.select(
                 Campaign,
                 open_tasks.c.task_id,
                 TrialOutcome.trial_id,
+                version,
+                TrialOutcome.finished_at,
                 config["model_name"].astext,
                 config["agent_options"],
                 config["judge"],
             )
             .join(open_tasks, open_tasks.c.campaign_id == Campaign.campaign_id)
             .join(tile, tile.task_id == open_tasks.c.task_id)
-            # Whatever version it ran, up to the tile's: the leaderboard counts those.
-            .join(
-                TrialOutcome,
-                sa.and_(
-                    TrialOutcome.task_org == tile.org,
-                    TrialOutcome.task_name == tile.name,
-                    TrialOutcome.task_version <= tile.version,
-                    TrialOutcome.authoritative,
-                    TrialOutcome.eligible,
-                    TrialOutcome.score_reward.is_not(None),
-                    # A finished tile names who ran it (the tile CHECK).
-                    TrialOutcome.contributor_user_id.is_not(None),
-                ),
-            )
-            .join(Trial, Trial.trial_id == TrialOutcome.trial_id)
-            # Review findings shown invalid (2026-11-12, production): model, options and
-            # judge stay in Python, as this read returned about 360 rows in under 700 ms
-            # for six live campaigns; and no lane is matched, as every adopted trial
-            # carried the digest its campaign already held for that image kind.
-            .where(
-                # The rule `_carry` writes by, so the first score kept can be written.
-                carried_trial_clause(Campaign.custom_benchmark_id),
-                config["harness"].astext == Campaign.harness,
-                config["harness_version"].astext == Campaign.harness_version,
-                config["model_provider"].astext == Campaign.provider,
-                config["reasoning_effort"].astext
-                == sa.func.coalesce(Campaign.reasoning_effort, PROVIDER_DEFAULT),
-                sa.case(
-                    (Campaign.custom_benchmark_id.is_not(None), shared),
-                    else_=public_task_trial_clause(),
-                ),
-            )
-            # A fix's own score comes before an earlier version's, then the earliest.
-            .order_by(
-                Campaign.campaign_id,
-                open_tasks.c.task_id,
-                TrialOutcome.task_version.desc(),
-                TrialOutcome.finished_at,
-                TrialOutcome.trial_id,
-            )
         )
-    ).all()
+
+    # Whatever version it ran, up to the tile's: the leaderboard counts those.
+    own = (
+        scored(TrialOutcome.task_version)
+        .join(
+            TrialOutcome,
+            sa.and_(
+                TrialOutcome.task_org == tile.org,
+                TrialOutcome.task_name == tile.name,
+                TrialOutcome.task_version <= tile.version,
+                *counts,
+            ),
+        )
+        .join(Trial, Trial.trial_id == TrialOutcome.trial_id)
+    )
+    # The Library leaderboard also counts a returned fork's run on its parent, at the
+    # parent's version (`run_family`); a Community score runs in the benchmark's group.
+    returned = (
+        scored(TaskRunReturn.parent_version)
+        .join(
+            TaskRunReturn,
+            sa.and_(
+                TaskRunReturn.parent_org == tile.org,
+                TaskRunReturn.parent_name == tile.name,
+                TaskRunReturn.parent_version <= tile.version,
+            ),
+        )
+        .join(
+            Trial,
+            sa.and_(
+                Trial.task_id == TaskRunReturn.fork_task_id,
+                Trial.task_digest == TaskRunReturn.fork_digest,
+            ),
+        )
+        .join(TrialOutcome, sa.and_(TrialOutcome.trial_id == Trial.trial_id, *counts))
+        .where(Campaign.custom_benchmark_id.is_(None))
+    )
+    # Review findings shown invalid (2026-11-12, production): model, options and
+    # judge stay in Python, as this read returned about 360 rows in under 700 ms
+    # for six live campaigns; and no lane is matched, as every adopted trial
+    # carried the digest its campaign already held for that image kind.
+    kept = (
+        # The rule `_carry` writes by, so the first score kept can be written.
+        carried_trial_clause(Campaign.custom_benchmark_id),
+        config["harness"].astext == Campaign.harness,
+        config["harness_version"].astext == Campaign.harness_version,
+        config["model_provider"].astext == Campaign.provider,
+        config["reasoning_effort"].astext
+        == sa.func.coalesce(Campaign.reasoning_effort, PROVIDER_DEFAULT),
+        sa.case(
+            (Campaign.custom_benchmark_id.is_not(None), shared),
+            else_=public_task_trial_clause(),
+        ),
+    )
+    rows = [
+        row
+        for statement in (own, returned)
+        for row in await session.execute(statement.where(*kept))
+    ]
+    # A fix's own score comes before an earlier version's, then the earliest.
+    unfinished = datetime.max.replace(tzinfo=UTC)
+    rows.sort(
+        key=lambda row: (
+            row[0].campaign_id,
+            row[1],
+            -row[3],
+            row[4] or unfinished,
+            row[2],
+        )
+    )
     found: dict[UUID, tuple[Campaign, dict[UUID, UUID]]] = {}
-    for campaign, task_id, trial_id, model_name, recorded, graded_by in rows:
+    for campaign, task_id, trial_id, _, _, model_name, recorded, graded_by in rows:
         options, judge, attempts = starting or _locked(campaign.setup)
         _, picked = found.setdefault(campaign.campaign_id, (campaign, {}))
         if (
@@ -1129,6 +1179,9 @@ async def start_campaign(
             starting=(picked_options, picked_judge, body.run.n_attempts),
         ):
             # The start still pledges as many tasks as it asked for: the next open ones.
+            # Review finding shown invalid: a start of more than one launch (500) whose
+            # range ends before the benchmark does stops at that launch, as the browser
+            # reads `last_ordinal`; it reports the count and a join pledges the rest.
             asked = join.to_ordinal - join.from_ordinal + 1
             join = replace(
                 join,
