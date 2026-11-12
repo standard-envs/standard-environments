@@ -57,6 +57,8 @@ const ONE_SET: repoSourcesApi.RepoManifestStatus = {
   default_branch: "main",
 };
 
+const builderAccess = vi.hoisted(() => ({ known: true, shown: true, needsPick: false }));
+vi.mock("@/data/chat-access", () => ({ useChatAccess: () => builderAccess }));
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: routerPush }),
 }));
@@ -88,9 +90,13 @@ afterEach(() => {
 });
 
 describe("TasksPage", () => {
-  it("offers Build with agent to an admin who can write", async () => {
+  it.each([
+    ["an admin", identityStore.PRESETS.admin],
+    ["a contributor, once the builder is set to Everyone", identityStore.PRESETS.contributor],
+  ])("offers Build with agent to %s", async (_label, preset) => {
     mockTaskLists(() => taskPage(0, "Mine"));
-    identityStore.setIdentity(identityStore.PRESETS.admin);
+    builderAccess.shown = true;
+    identityStore.setIdentity(preset);
 
     renderPage();
 
@@ -103,14 +109,16 @@ describe("TasksPage", () => {
     );
   });
 
-  it("keeps Build with agent from a contributor, whom the chat would refuse", async () => {
+  it("keeps Build with agent from a caller the builder's launch switch keeps out", async () => {
     mockTaskLists(() => taskPage(0, "Mine"));
+    builderAccess.shown = false;
     identityStore.setIdentity(identityStore.PRESETS.contributor);
 
     renderPage();
 
     await screen.findByRole("button", { name: "Create custom benchmark" });
     expect(screen.queryByRole("link", { name: "Build with agent" })).not.toBeInTheDocument();
+    builderAccess.shown = true;
   });
 
   it("does not show the global Task QA entrypoint on My Tasks", async () => {

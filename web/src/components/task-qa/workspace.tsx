@@ -1,6 +1,7 @@
 "use client";
 
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
+import Link from "next/link";
 import { useState } from "react";
 import { qaRequest, qaContextRequest, type QaContext, type QaIssueStart, type QaSession } from "@/data/task-qa-client";
 import { fetchLeaderboardGroupsSummary } from "@/data/custom-benchmark-leaderboard";
@@ -9,7 +10,7 @@ import { useIdentity } from "@/lib/identity";
 import { Conversation, TerminalTitle, useConversationLayout } from "./conversation";
 import { conversationOptions } from "./conversation-title";
 import styles from "./conversation.module.css";
-import type { TaskQaProps } from "./types";
+import { TASK_QA_PLUGIN, type TaskQaProps } from "./types";
 import { AnalyzeSelection } from "./analyze-selection";
 import { GroupPicker } from "./group-picker";
 import { IssueStart } from "./issue-start";
@@ -18,6 +19,7 @@ import { useLeaderboardGroupSelection } from "@/lib/leaderboard-group-selection"
 import { GROUPING_ROWS } from "@/lib/leaderboard-grouping";
 import { pluginSettingsHref } from "@/app/(app)/settings/settings-sections";
 import { useGroupingChoice } from "@/components/leaderboard-model-groups";
+import { buttonVariants } from "@/components/ui/button";
 
 const emptyContext: QaContext = {
   task_ids: [],
@@ -76,8 +78,9 @@ export function TaskQaWorkspace({
   plugin,
   issueId,
   onIssueLeft,
+  blocked,
 }: TaskQaProps) {
-  const { capabilities, identity } = useIdentity();
+  const { identity } = useIdentity();
   const title = plugin?.title ?? "Task QA";
   // Each plugin keeps its own history and last conversation, apart from Task QA's.
   const scope = workspaceScope({ benchmarkId, plugin });
@@ -100,6 +103,8 @@ export function TaskQaWorkspace({
   // The URL drops the issue a server round trip later, so a started issue hides at once.
   const [startedIssue, setStartedIssue] = useState<string | null>(null);
   if (startedIssue && !issueId) setStartedIssue(null);
+  // An issue waiting to start takes the panel: its start, or what blocks one.
+  const issuePending = Boolean(issueId && benchmarkId && startedIssue !== issueId);
   const issueStart = useQuery({
     queryKey: ["task-qa-issue-start", identity.userId, benchmarkId, issueId],
     enabled: open && Boolean(benchmarkId && issueId),
@@ -133,7 +138,7 @@ export function TaskQaWorkspace({
   const historyKey = ["task-qa-history", identity.userId, scope];
   const history = useInfiniteQuery({
     queryKey: historyKey,
-    enabled: open && capabilities.isAdmin,
+    enabled: open,
     initialPageParam: 0,
     queryFn: ({ signal, pageParam }) => {
       const params = new URLSearchParams();
@@ -157,6 +162,8 @@ export function TaskQaWorkspace({
 
   /** Remember a conversation ID, without storing its private content in local storage. */
   function select(id: string | null) {
+    // A blocked start cannot use the waiting issue, so choosing anything else lets it go.
+    if (blocked && issuePending) onIssueLeft?.();
     setSessionId(id);
     setContextNotice("");
     const key = `ge.task-qa:${identity.userId}:${scope}`;
@@ -245,7 +252,6 @@ export function TaskQaWorkspace({
     }
   }
 
-  if (!capabilities.isAdmin) return null;
   return (
     <>
       {!inline ? (
@@ -330,7 +336,8 @@ export function TaskQaWorkspace({
             <button
               className="button-secondary"
               // An unresolved handoff opens the start panel, which says why and offers to start without it.
-              onClick={() => analyzeUnavailable ? select(null) : void create()}
+              // A blocked start opens the start panel too, which says what is in the way.
+              onClick={() => analyzeUnavailable || blocked ? select(null) : void create()}
               disabled={creating || tasksUnavailable || Boolean(precreate) || groupingPending}
             >
               New
@@ -360,7 +367,7 @@ export function TaskQaWorkspace({
               <button type="button" className="button-primary" disabled={creating || tasksUnavailable || !precreateValid} onClick={() => void create()}>Create conversation</button>
               <button type="button" className="button-secondary" disabled={creating} onClick={() => setPrecreate(null)}>Cancel</button>
             </div>
-          </section> : issueId && benchmarkId && startedIssue !== issueId ? (
+          </section> : issuePending && !blocked ? (
             <IssueStart
               start={issueStart.data}
               error={issueStart.error?.message}
@@ -368,7 +375,7 @@ export function TaskQaWorkspace({
               onStart={(start) => void startFromIssue(start)}
               onCancel={() => onIssueLeft?.()}
             />
-          ) : sessionId ? (
+          ) : sessionId && !issuePending ? (
             <Conversation
               key={`${identity.userId}:${sessionId}`}
               sessionId={sessionId}
@@ -391,7 +398,7 @@ export function TaskQaWorkspace({
                 {plugin ? <>
                   <p>{plugin.intro}</p>
                   <p>
-                    Admins set its harness, model and credential in{" "}
+                    Its harness, model and credential are set in{" "}
                     <a className="underline" href={pluginSettingsHref(plugin.name)}>Settings → Plugins</a>.
                   </p>
                 </> : <>
@@ -407,6 +414,12 @@ export function TaskQaWorkspace({
                 </>}
                 {analyze.data ? <AnalyzeSelection context={analyze.data} /> : null}
                 {analyze.selected && analyze.isPending ? <p role="status">Loading Analyze selection…</p> : null}
+                {blocked === "pick" ? <div role="status" className="flex flex-wrap items-center gap-3 text-warn">
+                  <span>Choose the harness, model and credential your {title} conversations run on.</span>
+                  <Link href={pluginSettingsHref(plugin?.name ?? TASK_QA_PLUGIN)} className={buttonVariants({ variant: "default", size: "sm" })}>Set up</Link>
+                </div> : blocked === "closed" ? <p role="status" className="text-warn">
+                  {title} is off or limited to admins, so no new conversation starts here. Your saved conversations stay readable.
+                </p> : <>
                 {analyze.error ? <div role="alert" className="space-y-2">
                   <p>{analyze.error.message}</p>
                   <div className="flex flex-wrap gap-2">
@@ -424,6 +437,7 @@ export function TaskQaWorkspace({
                 >
                   Start conversation
                 </button>
+                </>}
               </div>
             </div>
           )}

@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
-import { analyzePreview, context, modelsPreview, mount, queryClient, setupTaskQaTest } from "./test-setup";
+import { analyzePreview, chatAccess, context, modelsPreview, mount, queryClient, setupTaskQaTest } from "./test-setup";
 import * as qa from "@/data/task-qa-client";
 import * as modelGroups from "@/data/leaderboard-model-groups";
 
@@ -67,6 +67,23 @@ it("starts a refinement from an issue on its frozen evidence, in Refine skills, 
   await waitFor(() => expect(left).toHaveBeenCalled());
   expect(await screen.findByRole("combobox", { name: "Message action" })).toHaveValue("refine");
   expect(await screen.findByDisplayValue("Ask first Expected: Fewer misses")).toBeInTheDocument();
+});
+
+it("offers Set up, not a refinement, to a caller with no pick who arrives from an issue", async () => {
+  chatAccess.needsPick = true;
+  serveBenchmark(async () => { throw new Error("no handoff"); });
+  const user = userEvent.setup();
+  const left = vi.fn();
+  mount("benchmark", undefined, { issueId: "issue", onIssueLeft: left });
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
+
+  expect(await screen.findByRole("link", { name: "Set up" })).toHaveAttribute("href", "/settings?section=plugins&plugin=task-qa");
+  expect(screen.queryByRole("button", { name: "Start refinement" })).not.toBeInTheDocument();
+  expect(left).not.toHaveBeenCalled();
+  // Choosing anything else lets the issue go, so a saved conversation can open.
+  await user.click(screen.getByRole("button", { name: "New" }));
+  expect(left).toHaveBeenCalled();
+  expect(created()).toHaveLength(0);
 });
 
 /** New waits for the grouping the chat starts from, so a saved Model groups setup is not read as Standard. */

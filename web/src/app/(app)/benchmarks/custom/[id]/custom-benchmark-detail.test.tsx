@@ -23,6 +23,9 @@ import { MAX_SUBSET_TASKS } from "../../../runs/benchmark-run-launcher";
 import { CustomBenchmarkDetail } from "./custom-benchmark-detail";
 
 const synced = vi.hoisted(() => ({ zero: undefined as unknown, invalidate: (client: { close: () => Promise<void> }) => { void client.close(); } }));
+// Task QA's launch switch lets the caller in; the tab's owner rule is what these cover.
+const qaAccess = vi.hoisted(() => ({ known: true, shown: true, needsPick: false, closed: false, failed: false }));
+vi.mock("@/data/chat-access", () => ({ useChatAccess: () => qaAccess }));
 vi.mock("@/lib/zero-reads", () => ({ useZeroRunGroupList: () => undefined, useInvalidateZeroReadClient: () => synced.invalidate, useZeroReadClient: () => synced.zero, zeroReadQueries: { leaderboards: { page: (args: unknown) => args } } }));
 
 const routerPush = vi.hoisted(() => vi.fn());
@@ -64,6 +67,10 @@ vi.mock("../../../runs/benchmark-run-launcher", async (importOriginal) => ({
     </section>
   ),
 }));
+vi.mock("@/components/benchmark-analyze", () => ({
+  /** The Analyze view, reduced to whether it may offer Refine. */
+  BenchmarkAnalyze: (props: { canRefine?: boolean }) => <p>refine offered: {String(props.canRefine)}</p>,
+}));
 vi.mock("../../../runs/benchmark-runs", () => ({
   /** The runs view, reduced to the source it was handed. */
   BenchmarkRuns: (props: { source: BenchmarkSource }) => (
@@ -87,6 +94,7 @@ const NO_RUN_TOTALS = { configurations: [], gradeCounts: {}, scoresUpdating: fal
 
 beforeEach(() => {
   synced.zero = undefined;
+  Object.assign(qaAccess, { known: true, shown: true, needsPick: false, closed: false, failed: false });
   // No repository keeps these benchmarks, so the repository panel stays empty.
   vi.spyOn(repoSourcesApi, "fetchRepoSources").mockResolvedValue([]);
   identityStore.setIdentity(identityStore.PRESETS.contributor);
@@ -1138,12 +1146,49 @@ it("reads no members when it opens on the Runs view", async () => {
   expect(customBenchmarksApi.fetchCustomBenchmarkMembers).not.toHaveBeenCalled();
 });
 
-it("opens Tasks for a non-admin following a Task QA link", async () => {
+it("opens Tasks for a caller Task QA's launch switch keeps out, following a Task QA link", async () => {
+  qaAccess.shown = false;
   serve([member(1)]);
   renderDetail("qa");
   expect(await screen.findByRole("table", { name: "Benchmark tasks" })).toBeVisible();
   expect(screen.queryByRole("tab", { name: "Task QA" })).not.toBeInTheDocument();
   expect(screen.getByRole("tab", { name: /Tasks/ })).toHaveAttribute("aria-selected", "true");
+});
+
+it("shows neither Tasks nor a refusal on a Task QA link while the switch's answer is pending", async () => {
+  Object.assign(qaAccess, { known: false, shown: false });
+  serve([member(1)]);
+  renderDetail("qa");
+  await screen.findByRole("tab", { name: /Tasks/ });
+  expect(screen.getByRole("tab", { name: /Tasks/ })).toHaveAttribute("aria-selected", "false");
+  expect(screen.queryByRole("table", { name: "Benchmark tasks" })).not.toBeInTheDocument();
+  expect(screen.queryByText("Task QA opens for the owner of this benchmark.")).not.toBeInTheDocument();
+});
+
+it("gives the benchmark's owner the Task QA tab once Task QA is set to Everyone", async () => {
+  serve([member(1)]);
+  renderDetail();
+  await screen.findByRole("table", { name: "Benchmark tasks" });
+  expect(screen.getByRole("tab", { name: "Task QA" })).toBeInTheDocument();
+});
+
+it("offers Refine to the owner while a conversation can start, and not once the switch shuts them out", async () => {
+  serve([member(1)]);
+  const { unmount } = renderDetail("analyze");
+  expect(await screen.findByText("refine offered: true")).toBeInTheDocument();
+  unmount();
+
+  Object.assign(qaAccess, { closed: true });
+  renderDetail("analyze");
+  expect(await screen.findByText("refine offered: false")).toBeInTheDocument();
+});
+
+it("keeps Task QA from someone the benchmark is only shared with", async () => {
+  serve([member(1)]);
+  vi.mocked(customBenchmarksApi.fetchCustomBenchmark).mockResolvedValue(customBenchmark({ ownerId: "another-account", canEdit: false, canShare: false }));
+  renderDetail("qa");
+  expect(await screen.findByText("Task QA opens for the owner of this benchmark.")).toBeInTheDocument();
+  expect(screen.queryByRole("tab", { name: "Task QA" })).not.toBeInTheDocument();
 });
 
 /** First-open task discovery must finish, including recovery, before a no-run chat captures its scope. */

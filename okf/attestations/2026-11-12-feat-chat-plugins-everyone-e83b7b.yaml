@@ -1,0 +1,97 @@
+- note: "okf/architectures/task-qa.md"
+  by: "claude/feat-chat-plugins-everyone"
+  at: "2026-11-12T05:55:31Z"
+  kind: reread
+  status: pass
+  method: "Re-read each note's statements about who may use Task QA and the benchmark builder against the diff: task_qa.chat_allowed and create_session, the ChatUser and TaskQaUser dependencies, the settings conversations routes, useChatAccess and its six callers, and docs-targets.ts. Sections on evidence, prompts, refinement internals, catalog search and leaderboards were not re-read."
+  details: "Chat plugins take Everyone; a chat on Everyone freezes its starter's own pick; admins list every user's conversations and download their native and ATIF traces; the Task QA tab and Build with agent follow the launch switch."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/feat-chat-plugins-everyone"
+  at: "2026-11-12T05:55:31Z"
+  kind: reread
+  status: pass
+  method: "Re-read each note's statements about who may use Task QA and the benchmark builder against the diff: task_qa.chat_allowed and create_session, the ChatUser and TaskQaUser dependencies, the settings conversations routes, useChatAccess and its six callers, and docs-targets.ts. Sections on evidence, prompts, refinement internals, catalog search and leaderboards were not re-read."
+  details: "Chat plugins take Everyone; a chat on Everyone freezes its starter's own pick; admins list every user's conversations and download their native and ATIF traces; the Task QA tab and Build with agent follow the launch switch."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-chat-plugins-everyone"
+  at: "2026-11-12T05:55:31Z"
+  kind: reread
+  status: pass
+  method: "Re-read each note's statements about who may use Task QA and the benchmark builder against the diff: task_qa.chat_allowed and create_session, the ChatUser and TaskQaUser dependencies, the settings conversations routes, useChatAccess and its six callers, and docs-targets.ts. Sections on evidence, prompts, refinement internals, catalog search and leaderboards were not re-read."
+  details: "Chat plugins take Everyone; a chat on Everyone freezes its starter's own pick; admins list every user's conversations and download their native and ATIF traces; the Task QA tab and Build with agent follow the launch switch."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/feat-chat-plugins-everyone"
+  at: "2026-11-12T05:55:32Z"
+  kind: reread
+  status: pass
+  method: "Read the note's seed import and target-binding sections against the four edited seed files: only paragraph and quote text changed, with no block id, target key, slug or source_refs change. The editor, history and discussion sections were not re-read."
+  details: "Guide text for Settings Plugins, Build with agent, Task QA and the custom benchmark tab table states the launch switch instead of Admins only."
+- note: "okf/architectures/benchmark-builder-evals.md"
+  by: "claude/feat-chat-plugins-everyone"
+  at: "2026-11-12T05:55:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because benchmark-builder.md changed. Searched each for admin, Everyone, launch and Settings: none states who may open the builder. Their eval, index and bake-off content was not read."
+- note: "okf/architectures/catalog-search-index.md"
+  by: "claude/feat-chat-plugins-everyone"
+  at: "2026-11-12T05:55:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because benchmark-builder.md changed. Searched each for admin, Everyone, launch and Settings: none states who may open the builder. Their eval, index and bake-off content was not read."
+- note: "okf/research/catalog-search-bakeoff-2026-11-09.md"
+  by: "claude/feat-chat-plugins-everyone"
+  at: "2026-11-12T05:55:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because benchmark-builder.md changed. Searched each for admin, Everyone, launch and Settings: none states who may open the builder. Their eval, index and bake-off content was not read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/feat-chat-plugins-everyone"
+  at: "2026-11-12T05:55:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because services/api/openapi.json changed. The file gained three settings routes for a chat plugin's conversations and their two schemas, and no existing path or schema changed (git diff shows 242 insertions, no deletions). Searched each note for conversations and settings/plugins: no statement about them. The notes were not read."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/feat-chat-plugins-everyone"
+  at: "2026-11-12T05:55:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because services/api/openapi.json changed. The file gained three settings routes for a chat plugin's conversations and their two schemas, and no existing path or schema changed (git diff shows 242 insertions, no deletions). Searched each note for conversations and settings/plugins: no statement about them. The notes were not read."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/feat-chat-plugins-everyone"
+  at: "2026-11-12T05:55:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because services/api/openapi.json changed. The file gained three settings routes for a chat plugin's conversations and their two schemas, and no existing path or schema changed (git diff shows 242 insertions, no deletions). Searched each note for conversations and settings/plugins: no statement about them. The notes were not read."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/feat-chat-plugins-everyone"
+  at: "2026-11-12T05:55:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because services/api/openapi.json changed. The file gained three settings routes for a chat plugin's conversations and their two schemas, and no existing path or schema changed (git diff shows 242 insertions, no deletions). Searched each note for conversations and settings/plugins: no statement about them. The notes were not read."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/feat-chat-plugins-everyone"
+  at: "2026-11-12T05:55:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because services/api/openapi.json changed. The file gained three settings routes for a chat plugin's conversations and their two schemas, and no existing path or schema changed (git diff shows 242 insertions, no deletions). Searched each note for conversations and settings/plugins: no statement about them. The notes were not read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-chat-plugins-everyone"
+  at: "2026-11-12T05:56:54Z"
+  kind: reread
+  status: pass
+  method: "Read 'Where run files live' (the Task QA checkpoint paragraph) and 'In-app plugin runs' (the Settings picks paragraph and the recent-runs paragraph) against routers/settings.py and services/task_qa.artifact_download. The rest of the note (job submission, lanes, retries, gateway, leaderboard) was not re-read."
+  details: "Names the two routes that read a conversation's trace files, says a conversational plugin follows the launch switch and own picks, and that Settings lists its conversations in place of runs."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/feat-chat-plugins-everyone"
+  at: "2026-11-12T06:41:30Z"
+  kind: reread
+  status: pass
+  method: "Read the improvement-issues paragraphs (who reads, stages and dismisses an issue, lines 120-136) and the URL-write paragraph that names the issue list's Task QA handoff (lines 744-750) against the diff to benchmark-analyze.tsx and analyze-issues.tsx: one prop, canRefine, passed from the benchmark page to the issue list. Neither passage says who is offered Refine; that rule is in task-qa.md. The rest of the note was not re-read."
+  details: "No text changed: the note states nothing about who is offered Refine."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/feat-chat-plugins-everyone"
+  at: "2026-11-12T06:41:31Z"
+  kind: reread
+  status: pass
+  method: "Read the Improvement issues paragraph (published columns and the improvement_issue grant, line 200) against the diff to benchmark-analyze.tsx: one prop passed through to the issue list, with no change to what is published, queried or authorized. Searched the note for Refine, Task QA and AnalyzeIssues: no mention. The rest was not re-read."
+  details: "No text changed: nothing about Zero publication, queries or grants moved."
