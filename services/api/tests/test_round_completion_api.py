@@ -394,15 +394,56 @@ async def test_a_round_with_a_level_is_not_planned_as_a_default(
     assert run["agent_options"]["reasoning_effort"] == "high"
 
 
-@pytest.mark.parametrize("continued", [True, False], ids=("continued", "plain"))
-async def test_an_exact_rounds_plan_names_no_continuation(
-    client, session, users, fake_catalogs, continued: bool
+LONG_HORIZON = (
+    "\n[agent]\ntimeout_sec = 72000.0\n"
+    '\n[environment.env]\nTASK_BUDGET_SECS = "72000"\n'
+)
+
+
+async def _long_horizon(session, bundle_storage, tmp_path, task_id: UUID) -> None:
+    """Give the task a stored bundle whose task.toml allows its agent 20 hours, so
+    codex continues on it by the task's own default."""
+    bundle = write_bundle(tmp_path / "long")
+    toml = bundle / "task.toml"
+    toml.write_text(toml.read_text() + LONG_HORIZON)
+    contributor = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
+    stored = (await ingest_bundle(session, bundle_storage, contributor, bundle)).task
+    task = await session.get(Task, task_id)
+    task.archive_digest = stored.archive_digest
+
+
+@pytest.mark.parametrize(
+    ("row_continued", "task_continues", "planned"),
+    [
+        (False, False, True),
+        (False, True, False),
+        (True, True, True),
+        (True, False, False),
+    ],
+    ids=(
+        "plain-row-short-task",
+        "plain-row-long-task",
+        "continued-row-long-task",
+        "continued-row-short-task",
+    ),
+)
+async def test_an_exact_rounds_plan_offers_only_tasks_whose_own_setting_lands_in_it(
+    client,
+    session,
+    users,
+    fake_catalogs,
+    bundle_storage,
+    tmp_path,
+    row_continued: bool,
+    task_continues: bool,
+    planned: bool,
 ) -> None:
-    """Each task decides its own continuation, so a Library round's plan names none
-    whether its digest's trials continued or not."""
+    """Each task's task.toml decides its continuation and a trial's digest records
+    it, so a plan names none and leaves out a task that would fill another row: that
+    task would run, land elsewhere, and be offered here again."""
     dataset_id, children, _ = await _round_source(client, session, fake_catalogs)
     await _own_api_key(client, session, OTHER)
-    if continued:
+    if row_continued:
         scored_job = children[0].job_id
         trial = await session.scalar(sa.select(Trial).where(Trial.job_id == scored_job))
         trial.evaluation_config = {
@@ -412,13 +453,21 @@ async def test_an_exact_rounds_plan_names_no_continuation(
                 "continue_until_budget": True,
             },
         }
-        await session.commit()
+    if task_continues:
+        await _long_horizon(session, bundle_storage, tmp_path, children[1].task_id)
+    await session.commit()
 
     preview = await client.get(_completion_url(dataset_id), headers=as_user(OTHER))
 
-    assert preview.status_code == 200, preview.text
-    run = preview.json()["requests"][0]["run"]
-    assert "continue_until_budget" not in run
+    if planned:
+        assert preview.status_code == 200, preview.text
+        [request] = preview.json()["requests"]
+        assert request["selection"]["task_ids"] == [str(children[1].task_id)]
+        assert "continue_until_budget" not in request["run"]
+    else:
+        assert preview.status_code == 409, preview.text
+        holds = "do" if row_continued else "do not"
+        assert f"this row holds the tasks that {holds}" in preview.json()["detail"]
 
 
 async def _own_sign_in(session, user: str, *, label: str) -> str:

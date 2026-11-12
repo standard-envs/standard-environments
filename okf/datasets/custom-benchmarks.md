@@ -1205,7 +1205,11 @@ pooled row also holds a family whose other member a running completion is on whe
 member is inside the group's task-version range, since the row counts only those. Another model's row, or an exact row at another CLI version,
 still plans those tasks; this holds for public dataset rounds too. No plan names
 continuation, on any row kind, so each missing task keeps its own setting
-(`_replayed_launch`, 2026-11-12). The plan launches over this
+(`_replayed_launch`, 2026-11-12). An exact row's plan leaves out a missing task whose
+own continue-until-budget setting differs from the row's, because its trial would land
+in the setup's other row and the task would be offered here again; with none left the
+plan is refused with that reason (`_lands_in_row`), on every lane. A group row merges
+both kinds and plans every missing task. The plan launches over this
 benchmark (`custom_benchmark_id`) or the dataset, for each missing task's current member: the
 scored task itself, else its family's newest member, preferring one the group's task-version
 range admits when a benchmark holds several versions of one family. That lookup reads only

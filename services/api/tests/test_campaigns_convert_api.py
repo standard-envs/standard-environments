@@ -26,6 +26,7 @@ from test_round_completion_api import (
     ROUND_DIGEST,
     _completion_url,
     _held_by_campaign,
+    _long_horizon,
     _own_api_key,
     _round_source,
     _score,
@@ -218,10 +219,10 @@ async def test_a_convert_with_other_agent_options_is_refused(
 
 
 async def test_a_convert_of_a_continued_exact_round_carries_its_scores(
-    client, session, users, fake_catalogs
+    client, session, users, fake_catalogs, bundle_storage, tmp_path
 ) -> None:
-    """An exact round whose digest's task continued converts like any other: no start
-    names continuation, and the continued score is carried."""
+    """An exact round whose digest's task continued converts when a missing task
+    continues too: no start names continuation, and the continued score is carried."""
     dataset_id, children, _ = await _round_source(client, session, fake_catalogs)
     await _own_api_key(client, session, OTHER)
     trial = await session.scalar(
@@ -234,6 +235,7 @@ async def test_a_convert_of_a_continued_exact_round_carries_its_scores(
             "continue_until_budget": True,
         },
     }
+    await _long_horizon(session, bundle_storage, tmp_path, children[1].task_id)
     await session.commit()
     run = await _plan_run(client, _completion_url(dataset_id))
     assert "continue_until_budget" not in run

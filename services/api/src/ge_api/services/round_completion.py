@@ -61,6 +61,7 @@ from ge_api.schemas import (
 from ge_api.services.agents import gateway_selection_id
 from ge_api.services.benchmark_access import private_group, unapproved_group
 from ge_api.services.campaigns import CampaignSource
+from ge_api.services.continuation import plan_continuation, read_task_continuations
 from ge_api.services.custom_benchmark_leaderboard import benchmark_leaderboard
 from ge_api.services.custom_benchmarks import CustomBenchmarkConflict, require_live
 from ge_api.services.dataset_leaderboard import (
@@ -108,6 +109,8 @@ from ge_api.services.trial_policy import complete_grade
 from ge_core.bundle import SKILL_OVERLAY_CONFIG_KEY
 from ge_core.config import LIVE_LANES
 from ge_core.harbor.continuation import (
+    CONTINUATION_SUPPORT,
+    TASK_CONTINUATION_KEY,
     split_continuation_kwargs,
 )
 from ge_core.harbor.harness_releases import harness_release
@@ -387,6 +390,19 @@ async def complete_gap(
             "these tasks' regrades are still running; they fill the round when done"
         )
     planned_regrades = [RoundRegrade(task, trial) for task, trial in regrades.items()]
+    if remaining and gap.admitted is None:
+        remaining = await _lands_in_row(
+            session, storage, remaining, progress.configuration
+        )
+        if not remaining and not regrades:
+            options = progress.configuration.agent_options
+            holds = "do" if options.get(TASK_CONTINUATION_KEY) is True else "do not"
+            raise RoundCompletionRefused(
+                "none of this round's missing tasks can land in this row: each task's"
+                " task.toml decides whether it continues until its time budget, and"
+                f" this row holds the tasks that {holds}; the rest count in this"
+                " setup's other row"
+            )
     if not remaining:
         version = progress.configuration.harness_version
         return RoundCompletion(
@@ -463,6 +479,36 @@ async def complete_gap(
             for credential in agent_choices
         ],
     )
+
+
+async def _lands_in_row(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    tasks: list[UUID],
+    configuration: DatasetLeaderboardProgressConfigurationRead,
+) -> list[UUID]:
+    """The `tasks` whose trial would record this exact row's continuation: each task's
+    task.toml decides it, read as a launch reads it, so the rest fill another row."""
+    harness = configuration.harness
+    if harness not in CONTINUATION_SUPPORT:
+        return tasks
+    continued = configuration.agent_options.get(TASK_CONTINUATION_KEY) is True
+    bundles = dict(
+        (
+            await session.execute(
+                sa.select(Task.task_id, Task.archive_digest).where(
+                    Task.task_id == sa.any_(uuid_array(tasks))
+                )
+            )
+        ).tuples()
+    )
+    facts = await read_task_continuations(storage, bundles.values())
+    return [
+        task
+        for task in tasks
+        if (harness in plan_continuation(facts[bundles[task]], [harness]).kwargs)
+        is continued
+    ]
 
 
 async def _launch_configuration(
