@@ -254,10 +254,13 @@ harbor-patches#91 and harbor-patches#93. Upstream's base did not move.
   of `artifacts/logs/artifacts` and `verifier/`, so its code cannot write the manifest or a
   `provenance` key through them. The routes to it that the fork knows of are a link the agent
   plants (refused by `contained_host_path`) and the swap race of harbor-patches#94 (open).
-- `test_the_pin_keeps_a_reward_only_a_sidecar_restored` and
-  `test_the_pin_refuses_collection_through_a_link_the_agent_planted` in
-  `packages/ge-core/tests/test_harbor_pin_artifacts.py` run the installed verifier cleanup and collector, so a
-  later replay that loses #91 or #93 fails at the pin move. Both fail on `27daba73`.
+- `packages/ge-core/tests/test_harbor_pin_artifacts.py` runs the installed Harbor on the four
+  rules GE's trust in a collected reward rests on, so a later replay that loses one fails at the
+  pin move: a sidecar's restored reward is kept and a main-service overlap is not, a row counts
+  only with `provenance`, no artifact may land on `manifest.json`, and a `//` source or a planted
+  link stays under the artifacts dir. Every case fails on `27daba73`. Windows paths, regrade
+  reporting and the verifier upload's refusal stay with the fork's own tests
+  (`tests/unit/test_verifier.py`, `test_regrade_artifact_symlinks.py`, `test_trial_artifact_symlinks.py`).
 
 What changes for GE:
 
