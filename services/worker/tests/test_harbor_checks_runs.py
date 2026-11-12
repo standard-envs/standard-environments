@@ -574,6 +574,85 @@ async def test_a_drafts_run_records_its_check_line_and_seals_the_revision(
     assert card.state == "passed"
 
 
+async def test_a_drafts_harbor_pass_drops_the_ladders_earlier_check_job(
+    session, users, bundle_storage, worker_settings, tmp_path
+) -> None:
+    """A Harbor checks pass is the revision's check verdict; before, the projection kept
+    naming the ladder's earlier check job, so the draft read paired it with that job."""
+    from ge_api.db.tables import DraftQualityCheckRun
+    from ge_api.services.authoring import _quality_state
+
+    draft = await create_or_resume_new_draft(
+        session, bundle_storage, CONTRIBUTOR, org="runtime", name="checks-after-ladder"
+    )
+    await _claude_credential(session)
+    revision_id = draft.current_revision_id
+    await seed_draft_gate_projection(
+        session, bundle_storage, CONTRIBUTOR, draft.draft_id, revision_id
+    )
+    subject = await locked_draft_subject(
+        session, CONTRIBUTOR, draft.draft_id, revision_id
+    )
+    # As a ladder leaves it: a recorded oracle rung and the check job it chained.
+    oracle = JobSubmission(
+        kind=GATE_KIND, harbor_job_config={}, status=RunStatus.SUCCEEDED, env=[]
+    )
+    quality = JobSubmission(
+        kind=GATE_KIND, harbor_job_config={}, status=RunStatus.SUCCEEDED, env=[]
+    )
+    session.add_all([oracle, quality])
+    await session.flush()
+    session.add(
+        ValidityGateRun(
+            job_id=oracle.job_id,
+            draft_revision_id=revision_id,
+            digest=subject.digest,
+            rung=GateRung.ORACLE,
+        )
+    )
+    await session.flush()
+    session.add(
+        DraftQualityCheckRun(
+            job_id=quality.job_id,
+            revision_id=revision_id,
+            digest=subject.digest,
+            predecessor_oracle_job_id=oracle.job_id,
+            harbor_version="0.25.0",
+            agent="claude-code",
+            model="claude-sonnet-4-6",
+            rubric_digest=subject.digest,
+            prompt_digest=subject.digest,
+            output_digest=subject.digest,
+        )
+    )
+    await session.flush()
+    gate = await session.get(DraftRevisionGateResult, revision_id)
+    gate.quality_check_job_id = quality.job_id
+    await session.flush()
+    runner = ChecksRunner(tmp_path / "out", subject.digest)
+    service = make_service(session, runner, worker_settings, storage=bundle_storage)
+    queued = await enqueue_harbor_checks(
+        session,
+        subject,
+        submitted_by=CONTRIBUTOR.user_id,
+        meter=service._services.meter,
+        environment="docker",
+        agent="claude-code",
+        model="claude-sonnet-4-6",
+        estimated_usd=0.75,
+    )
+    for _ in range(3):
+        await drive(service)
+        if await store.pending_count(session, kinds=[GATE_KIND]) == 0:
+            break
+
+    await session.refresh(gate)
+    assert gate.quality_check_passed is True
+    assert gate.harbor_checks_job_id == queued.job.job_id
+    assert gate.quality_check_job_id is None
+    assert await _quality_state(session, gate) == (None, ())
+
+
 async def test_a_listed_tasks_draft_passed_by_harbor_checks_is_submitted_and_approved(
     client, session, users, bundle_storage, worker_settings, tmp_path
 ) -> None:
