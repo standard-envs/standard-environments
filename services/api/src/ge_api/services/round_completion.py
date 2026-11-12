@@ -1802,7 +1802,7 @@ def _launches_round_model(
     holds: bool,
 ) -> bool:
     """Whether a launch fills the row: an exact row's CLI, version, options and overlay,
-    or a pooled row's (`admitted`) model, effort and version; `holds` asks a running one."""
+    or a pooled row's (`admitted`) model, effort and version; `holds` asks a hold."""
     if run is None:
         return True
     provider, name = configuration.model_provider, configuration.model_name
