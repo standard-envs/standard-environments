@@ -575,16 +575,22 @@ async def chat_allowed(
 
 async def session_switch(
     db: AsyncSession, plugin: str, principal: Principal
-) -> PluginSettings:
+) -> PluginSettings | None:
     """The saved settings of an existing conversation's *plugin*, refused when its
     launch switch keeps *principal* out; every write and runtime claim repeats it."""
-    # Read from the saved row alone: a conversation exists only once its plugin was
-    # saved, and this runs on every claim, so the manifest is loaded only to refuse.
+    # The saved row alone, since this runs on every claim: the manifest is loaded only
+    # to refuse, and a plugin never saved is Admins only, as in `plugin_launch`.
     settings = await db.get(PluginSettings, plugin)
-    if settings is None or switch_refusal(PluginLaunch(settings.launch), principal):
-        title = conversational_plugin(plugin).manifest.title
-        raise HTTPException(403, f"{title} is disabled or restricted to admins")
+    launch = PluginLaunch(settings.launch) if settings else PluginLaunch.ADMINS
+    if switch_refusal(launch, principal) is not None:
+        raise _switched_off(plugin)
     return settings
+
+
+def _switched_off(plugin: str) -> HTTPException:
+    """The refusal a chat gets when its plugin's switch, or its absence, stops it."""
+    title = conversational_plugin(plugin).manifest.title
+    return HTTPException(403, f"{title} is disabled or restricted to admins")
 
 
 async def runtime_allowed(
@@ -592,6 +598,8 @@ async def runtime_allowed(
 ) -> None:
     """Revocation stops queued and resumed work without changing its frozen model."""
     settings = await session_switch(db, row.plugin, principal)
+    if settings is None:
+        raise _switched_off(row.plugin)
     credential = (
         await db.get(UserCredential, row.credential_id) if row.credential_id else None
     )
