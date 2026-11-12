@@ -1,0 +1,119 @@
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/harbor-pin-3ed8058c"
+  at: "2026-11-12T18:43:38Z"
+  kind: reread
+  status: pass
+  method: "Re-read the new 2026-11-12 section (pin 6eec8148 -> 3ed8058c) against git log 6eec8148..3ed8058c in harbor-patches (nine commits: 26687e56 for #95 and the eight of #96), git show 26687e56 (verifier.py, base.py, docker.py, apple_container.py: prepare_path_for_host) and the fork's artifact_handler.py, tar_transfer.py and base.py at 3ed8058c (writable_host_mount_paths, mount_placement, copy_via_tar_nofollow, PathChangedError, the Windows skip). Read GuardedDockerEnvironment, PinnedDockerEnvironment and SourceDockerEnvironment: none overrides prepare_logs_for_host, prepare_path_for_host or the mount lists. Read local_runner.py:756 and worker-loop.md's sentence that the runner sets auto_mounting on every Docker environment it names. Ran packages/ge-core/tests/test_harbor_pin_artifacts.py on 3ed8058c (14 passed) and on 6eec8148 and 26687e56 (the two new cases fail on the first, the #96 case alone on the second). Read the status files of the three gates in scratch/harbor-fork-fix/gates-3ed8058c (nop 0.0, oracle 1.0 each). The bundle-scan figures come from the 2026-11-12 scan output and were not re-run. The two 'open at that pin; closed by #96' edits to the 6eec8148 section were read against harbor-patches#94 and #96. The rest of the note was not re-read."
+  details: "New 2026-11-12 section for the pin move to 3ed8058c (harbor-patches#95 verifier-dir hand-back, #96 mounted-read race), what changes for GE, and the gate scores; the 6eec8148 section's two mentions of #94 as open now say it closed at 3ed8058c."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/harbor-pin-3ed8058c"
+  at: "2026-11-12T18:43:39Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Harbor 0.25 pin section's first two paragraphs and its closing wheel sentence against packages/ge-core/pyproject.toml and uv.lock (pin 3ed8058c), harbor-patches git log 6eec8148..3ed8058c, and git diff --quiet 6eec8148 3ed8058c -- packages/rewardkit (identical, so the vendored RewardKit wheel did not move). The rest of the note was not re-read."
+  details: "Pin line moves to 3ed8058c and lists harbor-patches#95 and #96; the earlier-pins list gains 6eec8148; the wheel sentence says packages/rewardkit is identical at 3ed8058c."
+- note: "okf/runbooks/harbor-update.md"
+  by: "claude/harbor-pin-3ed8058c"
+  at: "2026-11-12T18:43:40Z"
+  kind: reread
+  status: pass
+  method: "Re-read 'Moving this repo's pin' (the paragraph on the Harbor readers and the table under it) against HARBOR_READERS in scripts/run_touched_tests.py (seven files, unchanged) and the two cases test_harbor_pin_artifacts.py gained (the swap and host-fault read, the verifier-dir hand-back). Ran the six ge-core readers (340 passed) and services/api/tests/test_agents_roster.py (84 passed) on 3ed8058c. The 326-test and 84-test timings of 2026-11-11 were not re-measured, and the rest of the note was not re-read."
+  details: "The table row for test_harbor_pin_artifacts.py names the two new things it holds; the timing sentence no longer counts the file's tests."
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "claude/harbor-pin-3ed8058c"
+  at: "2026-11-12T18:43:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because uv.lock changed. Read the lock diff against origin/main: ten lines, all the rev of harbor and harbor-rewardkit moving from fork commit 6eec8148 to 3ed8058c; no third-party package changed version. The notes were not re-read."
+  details: "Harbor fork pin move (2026-11-12) for the mounted-read race and the verifier hand-back: the lock moves the two fork packages only."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "claude/harbor-pin-3ed8058c"
+  at: "2026-11-12T18:43:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because uv.lock changed. Read the lock diff against origin/main: ten lines, all the rev of harbor and harbor-rewardkit moving from fork commit 6eec8148 to 3ed8058c; no third-party package changed version. The notes were not re-read."
+  details: "Harbor fork pin move (2026-11-12) for the mounted-read race and the verifier hand-back: the lock moves the two fork packages only."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "claude/harbor-pin-3ed8058c"
+  at: "2026-11-12T18:43:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because uv.lock changed. Read the lock diff against origin/main: ten lines, all the rev of harbor and harbor-rewardkit moving from fork commit 6eec8148 to 3ed8058c; no third-party package changed version. The notes were not re-read."
+  details: "Harbor fork pin move (2026-11-12) for the mounted-read race and the verifier hand-back: the lock moves the two fork packages only."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/harbor-pin-3ed8058c"
+  at: "2026-11-12T18:43:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because uv.lock changed. Read the lock diff against origin/main: ten lines, all the rev of harbor and harbor-rewardkit moving from fork commit 6eec8148 to 3ed8058c; no third-party package changed version. The notes were not re-read."
+  details: "Harbor fork pin move (2026-11-12) for the mounted-read race and the verifier hand-back: the lock moves the two fork packages only."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "claude/harbor-pin-3ed8058c"
+  at: "2026-11-12T18:43:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because uv.lock changed. Read the lock diff against origin/main: ten lines, all the rev of harbor and harbor-rewardkit moving from fork commit 6eec8148 to 3ed8058c; no third-party package changed version. The notes were not re-read."
+  details: "Harbor fork pin move (2026-11-12) for the mounted-read race and the verifier hand-back: the lock moves the two fork packages only."
+- note: "okf/schemas/task-toml.md"
+  by: "claude/harbor-pin-3ed8058c"
+  at: "2026-11-12T18:48:13Z"
+  kind: reread
+  status: pass
+  method: "Re-read the artifacts bullet in the field notes against harbor-patches 3ed8058c: mount_placement and touches_sandbox_mount in artifact_handler.py (a destination under logs/artifacts and a sidecar source under /logs/artifacts are recorded failed and skipped at the upload), the two matching tests in tests/unit/test_artifact_mount_race.py, and local_runner.py:756 (auto_mounting set on every Docker environment the runner names). Checked that the relative link to harbor-fork-chain.md resolves with ge-okf validate (no new finding; the 43 errors are the existing dangling .notes links). The rest of the note was not re-read."
+  details: "The artifacts bullet states the 2026-11-12 refusal: an entry whose copy would land inside the agent's mounted /logs/artifacts ends failed in the manifest and a separate verifier is not sent it, on Docker runs the local runner launches."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/harbor-pin-3ed8058c"
+  at: "2026-11-12T18:48:14Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 2026-11-12 pin-move section again after the review round: the tests bullet now names only the 6eec8148 failure (the claim about 26687e56 is gone), the lane sentence says auto_mounting is set on every Docker environment the local runner names (local_runner.py:756, worker-loop.md), and the two inheritance sentences match the new test test_the_pin_hooks_are_inherited_by_every_ge_docker_environment. Ran test_harbor_pin_artifacts.py on 3ed8058c (15 passed) and on 6eec8148 (the swap, host-fault and hand-back cases fail). The rest of the note was not re-read."
+  details: "Tests bullet narrowed to what the file shows; lane wording matches the code."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/harbor-pin-3ed8058c"
+  at: "2026-11-12T18:48:48Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because services/api/src/ge_api/docs_seed/task-format.json changed. The diff is one sentence appended to the artifacts row of the guide's key table: no slug, parent, target key, source_refs entry, media or block id moved. Searched the note for task-format and artifacts (no hit) and read its Initial guides section, which describes the manifest, import and update paths and none of a guide's text. The rest of the note was not read."
+  details: "Task-format guide's artifacts row states the 2026-11-12 refusal of entries written inside the agent's mounted /logs/artifacts."
+- note: "okf/schemas/task-toml.md"
+  by: "claude/harbor-pin-3ed8058c"
+  at: "2026-11-12T19:05:02Z"
+  kind: reread
+  status: pass
+  method: "Re-read the artifacts bullet after CodeRabbit's finding: the added clauses (a swapped link skips the entry with a warning, a host read fault fails the trial, a Windows host sends no mounted entry) against harbor-patches 3ed8058c artifact_handler.py (PathChangedError caught and skipped with a warning, any other OSError propagating, the SUPPORTS_NOFOLLOW_WALK skip) and the fork's tests in test_artifact_mount_race.py that hold each. The rest of the note was not re-read."
+  details: "The artifacts bullet lists the three other mounted-entry outcomes beside the failed-entry refusal."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/harbor-pin-3ed8058c"
+  at: "2026-11-12T19:05:03Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because services/api/src/ge_api/docs_seed/task-format.json changed again, by one more sentence in the same artifacts row; no slug, parent, target key, source_refs entry, media or block id moved. The note was searched for task-format and artifacts earlier in this PR (no hit); not re-read."
+  details: "Task-format guide's artifacts row also lists a swapped link, a host read fault and the Windows case."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/harbor-pin-3ed8058c"
+  at: "2026-11-12T21:32:56Z"
+  kind: reread
+  status: pass
+  method: "Re-read the tests bullet of the 2026-11-12 pin-move section against packages/ge-core/tests/test_harbor_pin_artifacts.py (20 cases): the swap and host-fault case, the placement-refusal case (destination and sidecar source under the mount), the hand-back case, and the two cases that run writable_host_mount_paths and prepare_path_for_host on a real SourceDockerEnvironment with _is_rootless_docker and service_exec stubbed. Ran the file on 3ed8058c (20 passed) and on 6eec8148 (the eight cases the bullet names fail), and under mutations of mount_placement and of the two hooks. The chown inside a container was not run. The rest of the note was not re-read."
+  details: "The tests bullet names every case the pin now holds for #95 and #96 and says what is stubbed."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/harbor-pin-3ed8058c"
+  at: "2026-11-12T21:52:20Z"
+  kind: reread
+  status: pass
+  method: "Re-read the tests bullet of the 2026-11-12 section against packages/ge-core/tests/test_harbor_pin_artifacts.py (21 cases): the swap test now has a leaf, a parent and a host-fault case, with the mount declared after the entry so the entry's own walk meets the swap; the placement-refusal case now asserts no upload other than the mount's own copy. Ran the file on 3ed8058c (21 passed) and on 6eec8148 (the cases the bullet names fail), and under mutations that open the entry's parents, or its leaf, without O_NOFOLLOW, and that let the upload send a refused entry. The rest of the note was not re-read."
+  details: "The tests bullet says the swap case covers a swapped parent as well as the entry."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/harbor-pin-3ed8058c"
+  at: "2026-11-12T22:14:10Z"
+  kind: reread
+  status: pass
+  method: "Re-read the tests bullet of the 2026-11-12 section against packages/ge-core/tests/test_harbor_pin_artifacts.py (22 cases): the new case gives the mocked environment a second writable mount besides /logs/artifacts, declares a destination under it, and asserts the entry is recorded failed, never downloaded, left as the agent wrote it and not uploaded; it fails under a mutation that hardcodes /logs/artifacts in place of writable_host_mount_paths() and on 6eec8148. The rest of the note was not re-read."
+  details: "The tests bullet also names the case for a second writable bind mount."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/harbor-pin-3ed8058c"
+  at: "2026-11-12T22:30:38Z"
+  kind: reread
+  status: pass
+  method: "Re-read the tests bullet of the 2026-11-12 section against packages/ge-core/tests/test_harbor_pin_artifacts.py (23 cases): the new case forces tar_transfer.SUPPORTS_NOFOLLOW_WALK off, collects a file under the mount (row stays ok) and asserts nothing is uploaded and the unsafe-read warning is logged; it fails under a mutation that reads the flag as on (the agent's bytes reach the upload) and on 6eec8148. The rest of the note was not re-read."
+  details: "The tests bullet also names the case that holds the no-follow-walk fallback on every platform."
