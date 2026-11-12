@@ -13,6 +13,7 @@ from ge_api.services.evaluation_config import (
     public_reasoning_effort,
     retained_reasoning_effort,
     round_identity_digest,
+    same_options,
 )
 from ge_core.harbor.launch_options import LaunchOptionRefused
 from ge_core.harbor.provider_support import (
@@ -36,6 +37,24 @@ def resolved_config(trial: dict, **kwargs):
 
 def test_unresolved_configuration_uses_database_null() -> None:
     assert Trial.__table__.c.evaluation_config.type.none_as_null is True
+
+
+@pytest.mark.parametrize(
+    ("continues", "plain", "continued"),
+    [(None, True, True), (True, False, True), (False, True, False)],
+    ids=("task-decides", "forced-on", "forced-off"),
+)
+def test_a_launch_that_leaves_continuation_to_the_task_matches_either_record(
+    continues: bool | None, plain: bool, continued: bool
+) -> None:
+    """A trial records continuation only when its task continued, so a launch naming
+    none matches both records, and a forced one only the record it would write."""
+    options = {"reasoning_effort": "high"}
+    ran_on = {**options, "continue_until_budget": True}
+
+    assert same_options("codex", options, "", options, continues) is plain
+    assert same_options("codex", options, "", ran_on, continues) is continued
+    assert not same_options("codex", {"reasoning_effort": "low"}, "", options, None)
 
 
 def test_retained_reasoning_uses_the_reviewed_cross_provider_vocabulary() -> None:

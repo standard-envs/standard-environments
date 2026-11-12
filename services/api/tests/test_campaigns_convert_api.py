@@ -1177,6 +1177,92 @@ async def test_a_pooled_row_carries_only_trials_of_the_campaigns_options(
     )
 
 
+async def test_a_pooled_row_carries_tasks_scored_with_and_without_continuation(
+    client, session, users, fake_catalogs
+) -> None:
+    """One launch that leaves continuation to each task records it only on the trials
+    whose task continued, so the campaign locks no continuation and carries both."""
+    benchmark, tasks, children, _ = await _private_source(
+        client, session, fake_catalogs, count=3
+    )
+    plain, continued, missing = (task.task_id for task in tasks)
+    [child] = [job for job in children if job.task_id == continued]
+    child_job = child.job_id
+    await _score(session, child, harness_version="0.155.0", digest="sha256:" + "5" * 64)
+    # Ingest records continuation on a trial whose task continued (2026-11-11: 2 of
+    # 259 trials of one production launch that set no continuation).
+    trial = await session.scalar(sa.select(Trial).where(Trial.job_id == child_job))
+    trial.evaluation_config = {
+        **trial.evaluation_config,
+        "agent_options": {"reasoning_effort": "high", "continue_until_budget": True},
+    }
+    trial.finished_at = datetime(2026, 10, 1, tzinfo=UTC)
+    await session.flush()
+    group_id = str(uuid4())
+    await store_groups(
+        session,
+        benchmark,
+        [
+            {
+                "group_id": group_id,
+                "name": "Pooled continuation",
+                "legacy": False,
+                "task_ids": [str(task.task_id) for task in tasks],
+                "run_group_ids": None,
+                "task_version_from": 1,
+                "task_version_to": 1,
+                "harness_versions": {"codex": ["0.155.0"]},
+                "task_versions": "combine",
+                "harnesses": "combine",
+                "harness_version_mode": "combine",
+                "task_families": {
+                    str(task.task_id): [task.org, task.name] for task in tasks
+                },
+            }
+        ],
+    )
+    await session.commit()
+    await _publish(client, str(benchmark.benchmark_id))
+    await _own_api_key(client, session, OTHER)
+    page = await client.get(
+        f"/custom-benchmarks/{benchmark.benchmark_id}/leaderboard",
+        params={"group_id": group_id},
+        headers=as_user(OTHER),
+    )
+    [row] = [*page.json()["items"], *page.json()["incomplete"]]
+    assert row["covered_tasks"] == 2
+    url, params = _standard_url(
+        benchmark, configuration_id=row["configuration_id"], group_id=group_id
+    )
+    run = await _plan_run(client, url, params)
+    assert run.get("continue_until_budget") is None
+
+    converted = await client.post(
+        "/campaigns",
+        json=_range(
+            run,
+            0,
+            2,
+            "convert",
+            custom_benchmark_id=str(benchmark.benchmark_id),
+            round=_standard_round(params, group_id),
+        ),
+        headers=as_user(OTHER),
+    )
+
+    assert converted.status_code == 202, converted.text
+    campaign_id = converted.json()["campaign_id"]
+    states = {tile.task_id: tile.state for tile in await _cells(session, campaign_id)}
+    assert (states[plain], states[continued], states[missing]) == (
+        "finished",
+        "finished",
+        "claimed",
+    )
+    campaign = await session.get(Campaign, UUID(campaign_id))
+    await session.refresh(campaign)
+    assert campaign.setup["continue_until_budget"] is None
+
+
 async def test_a_group_holding_an_unreviewed_task_carries_no_trial(
     client, session, users, fake_catalogs
 ) -> None:

@@ -414,6 +414,7 @@ async def complete_gap(
         configuration,
         judge=judge,
         agent_credential_id=agent_credential,
+        pooled=gap.admitted is not None,
     )
     try:
         await freeze_launch_versions(
@@ -1372,15 +1373,21 @@ async def _replayed_launch(
     *,
     judge: JudgeOverride | None = None,
     agent_credential_id: UUID | None = None,
+    pooled: bool = False,
 ) -> RunGroupLaunchRequest:
     """The source job's launch narrowed to the round's target and planned CLI version,
     under `judge` and the agent credential `complete_gap` resolved when given."""
     harness, harness_version = configuration.harness, configuration.harness_version
     snapshot = execution_snapshot(job)
     entries = job.harbor_job_config.get("agents") or []
-    # The round's identity decides continuation; its kwargs are re-derived per task.
+    # An exact round's digest decides continuation; a `pooled` row merges it, so each
+    # task keeps its own. Its kwargs are re-derived per task either way.
     kwargs, _ = split_continuation_kwargs(harness, entries[0].get("kwargs") or {})
-    continues = configuration.agent_options.get(TASK_CONTINUATION_KEY) is True
+    continues = (
+        None
+        if pooled
+        else configuration.agent_options.get(TASK_CONTINUATION_KEY) is True
+    )
     release = harness_release(harness)
     if release is not None:
         for name in release.pin_kwargs:
@@ -1839,7 +1846,15 @@ def _launches_round_model(
         return (
             harness == configuration.harness
             and pinned in (None, configuration.harness_version)
-            and same_options(harness, options, overlay, configuration.agent_options)
+            # An exact row's digest holds one continuation, so a launch naming none
+            # fills only the row that ran without it.
+            and same_options(
+                harness,
+                options,
+                overlay,
+                configuration.agent_options,
+                run.get("continue_until_budget") is True,
+            )
         )
 
     return any(fills(harness, model) for harness, model in pairs)

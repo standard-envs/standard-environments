@@ -2967,7 +2967,7 @@ async def _listed_for_admission(
         raise JobSubmissionRefused(str(exc)) from exc
     if catalog.freshness is CatalogFreshness.FRESH:
         return catalog
-    what = f"{catalog.endpoint} models for sign-in {credential.label!r}"
+    what = f"{catalog.endpoint} models for credential {credential.label!r}"
     if catalog.reason is CatalogUnavailableReason.LISTING:
         raise JobSubmissionRefused(
             f"{what} are being listed on the main VM; retry shortly"

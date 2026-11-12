@@ -745,6 +745,7 @@ async def _carry(
     harness: str,
     version: str,
     options: Mapping[str, Any],
+    continues: bool | None,
 ) -> None:
     """Write each scored task as a finished tile on a trial of this campaign's setup,
     credited to its submitter; a pinned open tile is filled, a task it lacks skipped."""
@@ -791,7 +792,7 @@ async def _carry(
     for trial_id, job_id, reward, finished_at, user_id, credit, recorded in outcomes:
         task_id = trial_tasks[trial_id]
         # A campaign runs no overlay, so a trial recording one is another setup.
-        fits = same_options(harness, options, "", recorded or {})
+        fits = same_options(harness, options, "", recorded or {}, continues)
         if task_id not in listed or task_id in tiles or not fits:
             continue
         ordinal, name = listed[task_id]
@@ -926,6 +927,7 @@ async def start_campaign(
                 harness,
                 version,
                 launch_options(launched),
+                body.run.continue_until_budget,
             )
         result, setup = await _claim_launch_bind(session, join, principal, launch, None)
         now = datetime.now(UTC)
