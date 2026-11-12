@@ -135,6 +135,9 @@ export function useHarborChecks(devUserId: string, subject: HarborChecksSubject)
   // Review finding shown invalid: one subject runs one job at a time, each for minutes,
   // so two recordings never share this microsecond `recorded_at`.
   const recordedAt = card.data ? card.data.run?.recordedAt ?? null : undefined;
+  // Review finding shown invalid: a remount first reads the cached card (it outlives the
+  // 30 s stale time), so the baseline is the old recording; the stream re-reads a subject
+  // it newly hears on ready, so a run recorded while unmounted still refreshes the views.
   const seen = useRef<string | null | undefined>(undefined);
   const views = JSON.stringify(viewKeys(devUserId, subject));
   useEffect(() => {
