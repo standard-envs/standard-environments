@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -613,3 +614,34 @@ def test_a_central_single_manifest_image_is_checked_after_the_pull() -> None:
     with pytest.raises(LocalImageUnavailable, match="does not carry"):
         stage_local_images({LOCAL: REMOTE}, run=run, host=ARM)
     assert state["pulled"]
+
+
+@pytest.mark.asyncio
+async def test_the_host_platform_probe_runs_off_the_event_loop(tmp_path, monkeypatch):
+    """`docker info` is a subprocess, so the platform check must run off the loop."""
+    root = source_task(tmp_path / "task", approved=False)
+    approve(root, {"alpine:3.22": BASE})
+    builder = TaskImageBuilder(
+        inspect_image_sources(root),
+        "environment",
+        tmp_path / "receipt",
+        registry_images={"alpine:3.22": BASE},
+    )
+    loop_thread = threading.get_ident()
+    probed_on: list[int] = []
+
+    def host() -> str:
+        """Record the thread the probe runs on and report an emulated host."""
+        probed_on.append(threading.get_ident())
+        return ARM
+
+    monkeypatch.setattr(image_build, "host_platform", host)
+
+    async def command(*args, **kwargs):
+        """Refuse the manifest read so the check returns without a registry."""
+        raise TaskImageBuildError("registry unreachable")
+
+    monkeypatch.setattr(builder, "command", command)
+    recipe = next(iter(builder.sources.recipes))
+    await builder._dependency_platform(recipe)
+    assert probed_on and probed_on[0] != loop_thread

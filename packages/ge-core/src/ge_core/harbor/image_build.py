@@ -345,7 +345,7 @@ class TaskImageBuilder:
     async def _dependency_platform(self, recipe: ImageRecipe) -> str | None:
         """The one non-native platform the recipe's bases need, from their manifests
         (None on the central platform's host, or when every base is native)."""
-        host = host_platform()
+        host = await asyncio.to_thread(host_platform)
         if host == CENTRAL_REGISTRY_PLATFORM:
             return None
         refs: set[str] = set()

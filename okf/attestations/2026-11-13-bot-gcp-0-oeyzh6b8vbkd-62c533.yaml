@@ -1,0 +1,7 @@
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/bot-gcp-0.oeyzh6b8vbkd"
+  at: "2026-11-13T15:50:04Z"
+  kind: reread
+  status: pass
+  method: "Re-read the TMPRL1101 paragraph against image_build._dependency_platform and pinned_environment._run_docker_compose_command (both now await asyncio.to_thread(host_platform)) and the ERROR-line policy in infra/control-plane/dev/alerting.tf; ran test_local_image_platform.py (37 passed; the new test fails on the old source). Not read: the rest of the note; the 2026-11-13 worker-loop claim that the burst stall is removed is not measured on the worker VM."
+  details: "Added the 2026-11-13 TMPRL1101 burst paragraph: correlated CPU and liveness figures, the host_platform off-loop change, and the unmeasured effect"

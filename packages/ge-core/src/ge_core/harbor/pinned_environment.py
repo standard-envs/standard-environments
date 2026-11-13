@@ -218,7 +218,7 @@ class PinnedDockerEnvironment(GuardedDockerEnvironment):
             platforms = await asyncio.to_thread(
                 local_image_platforms, list(self._aliases.values())
             )
-            host = host_platform()
+            host = await asyncio.to_thread(host_platform)
             for ref, platform in platforms.items():
                 if platform != host:
                     logger.warning(emulation_notice(ref, platform, host))
