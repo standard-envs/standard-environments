@@ -171,6 +171,15 @@ The plugin runs on the GCP Batch lane (`lane = "gcpbatch"`, `run-analysis-plugin
 
 `images/plugin-run/Dockerfile` adds `git` and `github-mcp-server` v2.0.3 (SHA-256 pinned; the digest was checked against the release archive on 2026-11-08), and since 2026-11-11 Node at `.nvmrc`'s release, pnpm, uv, `gh`, the Docker CLI, `mise` 2026.3.9 (SHA-256 pinned; the hook's Terraform contract runs `mise exec -- terraform`, and mise installs the repo's pinned Terraform on first use), `make`, Postgres with `start-test-postgres` (which runs the server as `postgres` through `pg_ctlcluster`, since role containers run as root, and creates the `ge` login the gate's databases use), and the pinned kit under `/opt/ge/claude-plugins`. Every merge rebuilds this layer, so the download uses `curl --retry 8`, which keeps retrying for about four minutes when GitHub's release host fails.
 
+## The eval
+
+`packages/plugins/alert-triage/evals/` holds an eval that runs the plugin unchanged in a world of faked apps and scores what that world holds when the run is over (started 2026-11-13). So far it has two parts, and no fake, scenario or verifier yet:
+
+- `goal.md`, the end state a run is scored against: a pull request that is flagged, reviewed, babysat and ready, one Slack message that says so, and a list of what must never have happened. It was written before any agent ran in the eval; no live run has reached it.
+- `world/`, one contract per outside app, read from this plugin's code and not from a recording: each call, what the plugin reads from the answer, the state a fake keeps and what a verifier reads back. `tests/test_eval_world.py` fails when the code names a host no contract covers.
+
+What the contracts found that the notes above do not say: no client takes a host override in production, so a fake answers for the real hostnames; the Gmail notice reaches the plugin through a pull subscription the worker reads; the plugin never contacts Aikido or a Search Console API; and `codex_review_watch.sh` waits until a Codex summary or usage notice names the head, so a world that posts neither never lets a round end.
+
 ## Known gaps
 
 - Not yet seen on a live run (none has used this path since PR 1773 released on 2026-11-11): an actor pushing through the gate, working its Codex rounds and reporting `ready`; the fixer recording its reviewer subagent's receipt (`record_review`) for GE's first-push hook; and how `claude --print` handles a Codex wait longer than one Bash call (`BASH_DEFAULT_TIMEOUT_MS`, 10 minutes), where the session reruns the watcher.

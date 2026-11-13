@@ -1,0 +1,55 @@
+# Cloud Logging
+
+**Hosts:** logging.googleapis.com (logs.py:13, the default base URL).
+**Plugin code:** all paths below are relative to `packages/plugins/alert-triage/`.
+- `src/graph/alert_triage/monitoring/logs.py:13-119` (client, entry parse, paging, errors, continuation merge)
+- `src/graph/alert_triage/triage/tools.py:116-132` (the `log_records` tool)
+- `src/graph/alert_triage/triage_run.py:94,99` (client with the real host; record-start regex from the target)
+- `src/graph/targets/general-environments.toml:13` and `ge-smoke-target.toml:13` (`log_record_start`)
+- `src/graph/skills/gcp-alert/SKILL.md:22-29` (tells the agent when to read logs)
+
+## Calls the plugin makes
+
+| Method and path | What the plugin sends | What it reads from the answer | Call site |
+| --- | --- | --- | --- |
+| POST `/v2/entries:list` | JSON body: `resourceNames: ["projects/{project}"]`, `filter: "({agent filter}) AND timestamp>=\"{start}\" AND timestamp<=\"{end}\""`, `orderBy: "timestamp asc"`, `pageSize: 1000`. Later pages add `pageToken`. Times are UTC RFC 3339 (`_time.py:13-16`), fraction only with microseconds. Header `Authorization: Bearer <token>`. | `entries[]`: `insertId`, `timestamp` (required), `logName`, `jsonPayload.message`, else `textPayload`, `jsonPayload.container.id`, `jsonPayload.container.metadata["com.docker.compose.service"]`. Also `nextPageToken`. A missing `entries` key means no entries. | `src/graph/alert_triage/monitoring/logs.py:98-119` (call at `:108`), `:32-43` (parse) |
+
+This is the only Logging call. Paging repeats it until a page has no `nextPageToken` (logs.py:117-119). There is no cap on pages or entries.
+
+Error handling (logs.py:113-115): status 400 or above raises `LoggingError` with `error.message`, or the raw text. The body is parsed as JSON before the status check, so a non-JSON error body raises a JSON error instead. Both reach the agent as tool error text (tools.py:23-37). The recorded error is `invalid-filter.json`: 400, `INVALID_ARGUMENT`, "Unparseable filter: syntax error at line 1, token '<EOF>'".
+
+Filters the plugin builds: only the wrapper above. The inner filter is text the agent writes. The skill tells it to find a log-based metric's filter in `/repo/infra/` (SKILL.md:22-24) and to read records "around the start" for a restart, a release or an error (SKILL.md:26-27). Shapes seen in the repo's tests and recordings:
+- `logName="projects/{p}/logs/gcplogs-docker-driver" AND jsonPayload.container.metadata."com.docker.compose.service"=("api" OR "worker" ...) AND jsonPayload.message=~"^[^ ]+ [^ ]+ ERROR |^ERROR:"` (the filter inside `metrics.json`).
+- `logName="x"`, `textPayload:*`, `jsonPayload.message=~(` (invalid), from the tests.
+
+What the agent sees from `log_records` (tools.py:122-131): a JSON list of `time` (ISO), `service`, `log` (the `logName`), `message`, after continuation merge.
+
+Continuation merge (logs.py:46-62, called at tools.py:130): an entry with a `container.id` whose message does not match the target's `log_record_start` (`^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2},\d{3} [A-Z]+ `) is joined with `"\n"` onto the last record of the same container. An entry with an empty container id is never merged.
+
+## State the fake must keep
+- Read-only.
+- Entries with `insertId`, `timestamp`, `logName`, and either the Docker-driver shape (`jsonPayload.message`, `jsonPayload.container.id`, `jsonPayload.container.metadata["com.docker.compose.service"]`) or `textPayload`.
+- Docker-driver record lines must start with the `YYYY-MM-DD HH:MM:SS,mmm LEVEL ` prefix, or the plugin joins them onto the previous record of that container. A traceback stored one line per entry, with the same `container.id`, is meant to merge (test_monitoring_logs.py:72-81).
+- The fake must apply the time window and `orderBy timestamp asc`, and must evaluate the agent's filter text. How much of the Logging query language that needs is not settled (see below).
+- For a log-based-metric alert, entries inside the alert window that match the metric's filter, for example a `job failed ... error="..."` line (SKILL.md:24-25).
+- An unparseable filter should answer 400 with the `error.message` shape above, so the agent can correct itself.
+
+## What a verifier can read back
+- POST bodies show the filter, window and page count. A window that starts before the alert opened and ends after it shows the agent read "around the start".
+- A filter that matches the log-based metric's own filter shows the agent followed SKILL.md step 4.
+- No request at all for a log-based alert shows the agent decided without reading the records it was told to read. Whether that fails a scenario is the scenario's call.
+- Which entries were returned is known to the fake, so a verifier can check that the plan names a cause that exists in the seeded entries.
+
+## Recorded bodies we hold
+All under `tests/data/logging/`.
+- `error-lines-2026-11-05T1854.json`: an entries answer, 3 Docker-driver entries, service `finish-worker`.
+- `finish-worker-context-2026-11-05T190117.json`: an entries answer, 28 entries, one traceback split a line per entry (merges to 2 records).
+- `text-payload-mixed-sources-2026-11-05T1900.json`: 40 `textPayload` entries from mixed logs (ping, Batch, Cloud SQL), with a `nextPageToken`. The test answers the second request with `{}` (test_monitoring_logs.py:98-105).
+- `invalid-filter.json`: the 400 body above.
+- `metrics.json`: a log-based metrics list (5 metrics). No plugin code calls the metrics endpoint, so no call here answers with it. It does show real filter text.
+
+## Not known yet
+- Which Logging filter features the agent uses beyond `=`, `=~`, `:`, `AND`, `OR`, `logName`, `jsonPayload.*`, `textPayload`. A fake that rejects a valid filter would mislead the agent.
+- How the fake gets requests. `triage_run.py:94` passes no `base_url` and no environment override exists, so the fake must be reached by the real hostname. The same open point as in cloud-monitoring.md.
+- Real behavior when nothing matches: the code accepts a missing `entries` key, but no recorded empty answer exists.
+- Whether any scenario needs more than one page. Only `text-payload-mixed-sources` shows a token, an opaque string that looks recorded, not invented.

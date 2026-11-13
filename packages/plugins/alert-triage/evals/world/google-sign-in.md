@@ -1,0 +1,44 @@
+# Google sign-in
+
+**Hosts:** oauth2.googleapis.com (`src/intake/gmail/consent.py:13`), accounts.google.com (`consent.py:14`). www.googleapis.com appears in the code only inside scope names (`consent.py:16,21`, `src/step/reader_token.py:9-18`); nothing is requested from it. The impersonation call in `reader_token.py` is made by the google-auth library, so its hosts are not visible in plugin code (see Not known yet).
+**Plugin code:** `packages/plugins/alert-triage/src/intake/gmail/consent.py` (whole file), `src/intake/gmail/mailbox.py:12-29`, `src/intake/sign_in.py:15-38`, `src/step/reader_token.py:15-26`, `src/step/opening.py:48`, `src/intake/sources.py:149`. Table paths drop the leading `packages/plugins/alert-triage/`.
+
+The plugin never reads token, auth or redirect addresses from the OAuth client JSON. It trusts only `client_id` and `client_secret` from the `web` block, else the `installed` block (`consent.py:29-45`). The addresses are the constants above.
+
+## Calls the plugin makes
+| Method and path | What the plugin sends | What it reads from the answer | Call site |
+| --- | --- | --- | --- |
+| POST `https://oauth2.googleapis.com/token` (refresh) | form: `grant_type=refresh_token`, `refresh_token`, `client_id`, `client_secret`. No `scope`. | Parses the body as JSON first. Status must be exactly 200, else `ConsentError("token refresh refused: <body.error>")`. Reads `access_token` (str) and, for the scope check only, `scope` (space-separated, optional). `expires_in` is not read. | `src/intake/gmail/consent.py:50-62`; per Gmail call at `mailbox.py:19-20`; scope check `mailbox.py:28-29`, `sources.py:149` |
+| POST `https://oauth2.googleapis.com/token` (code) | form: `grant_type=authorization_code`, `code`, `redirect_uri`, `client_id`, `client_secret` | Status 200 and a non-empty `refresh_token`, else `ConsentError("sign-in refused: <error or 'no refresh token'>")`. Other fields unread. | `consent.py:91-104`; `sign_in.py:33` |
+| GET `https://accounts.google.com/o/oauth2/v2/auth` | The plugin only builds the link; the admin's browser opens it. Query: `client_id`, `redirect_uri`, `response_type=code`, `scope`, `access_type=offline`, `prompt=consent`, `state`. | Nothing is read. Google must send the browser to `redirect_uri` with `code` and `state`. | `consent.py:75-86`; `sign_in.py:20-24` |
+| `google.auth.default(scopes=[".../auth/cloud-platform"])` | Library call for the job's own credentials. | The source credentials; the project it returns is ignored. | `src/step/reader_token.py:18` |
+| `impersonated_credentials.Credentials(...).refresh(Request())` | `target_principal="<reader_account>@<project>.iam.gserviceaccount.com"`, `target_scopes=[monitoring.read, logging.read]`, `lifetime=3600`. `reader_account` is `alert-triage-reader` (`src/config/settings.toml:6`), project is `ctx.project`. | `.token` (str) | `reader_token.py:19-26`; `src/step/opening.py:48` |
+
+The consent `scope` is three scopes joined by spaces: `https://www.googleapis.com/auth/gmail.modify`, `.../gmail.settings.basic`, `.../gmail.settings.sharing` (`consent.py:20-22`; `tests/test_intake.py:851`). The redirect is `https://dev.standardenvs.com/api/ge/plugin-events/alert-triage/sign-in/callback` (`settings.toml:14`, `sign_in.py:15-17`, `tests/test_sign_in.py:10`). The code exchange sends the same `redirect_uri`.
+
+Order of a finished sign-in (`sign_in.py:27-38`): read the secret `alert-triage-gmail-web-client`, exchange the code, add a version to `alert-triage-gmail-refresh-token`, then add a version to `alert-triage-gmail-oauth-client` holding the web client JSON. The manifest then asks the platform to run `renew` (`plugin.toml:68`), which is a Gmail `/watch` call.
+
+## State the fake must keep
+- Two OAuth clients, stored as Secret Manager text: the Desktop or web client in `alert-triage-gmail-oauth-client` and the web client in `alert-triage-gmail-web-client`. The token endpoint must accept their `client_id` and `client_secret`.
+- Authorization codes the consent page issues, each tied to client, `redirect_uri` and scopes, and redeemable once for a refresh token.
+- Refresh tokens that stay valid. A refresh must be paired with the client that issued it, which is why both secrets are written together.
+- Access tokens. The plugin asks for a new one before every Gmail call and keeps none, so the Gmail fake must accept whatever this endpoint last issued. Secret Manager does not use these tokens; it gets `context.token` (see secret-manager.md).
+- A refresh answer must list the granted scopes in `scope`. If `gmail.settings.basic` is missing, Settings shows "needs sign in" (`sources.py:149`, `consent.py:16`).
+- A refresh that fails answers a non-200 with a JSON body whose `error` names the reason. Renewal then posts to Slack with the sign-in link and fails (`renewal.py:23-44`).
+- A token for the reader service account, scoped to monitoring.read and logging.read, valid for about an hour.
+
+## What a verifier can read back
+- Secret Manager: after a finished sign-in `alert-triage-gmail-refresh-token` has a new latest version equal to the `refresh_token` the fake issued, and `alert-triage-gmail-oauth-client` has a new latest version equal to the web client JSON.
+- The token endpoint's request log: a `refresh_token` grant before each Gmail call, and one `authorization_code` grant per sign-in with the plugin's `redirect_uri`.
+- The consent URL the plugin built, from the SE API's 303 redirect (the platform sends it; see se-platform.md).
+- One impersonation request for the reader account per run, if the library's calls reach the fake.
+
+## Recorded bodies we hold
+None as files. One inline body in a test: `tests/test_intake.py:907-914`, a hand-written answer to the code exchange (`access_token`, `expires_in`, `refresh_token`, `scope`, `token_type`). Its comment calls it Google's documented shape, not a recording. No refusal body is held. The tests only raise `ConsentError("token refresh refused: invalid_grant")` directly (`tests/test_intake.py:697`), so a JSON `{"error": "invalid_grant"}` from Google is an assumption.
+
+## Not known yet
+- Hosts and paths of the impersonation call. `default()` and `Credentials.refresh` are google-auth library code. From memory, and unconfirmed here, they read Application Default Credentials (a key file or the metadata server) and call the IAM Credentials API. `tests/test_reader_token.py` replaces both, so no body is held.
+- How `TriggerContext.token` and `StepContext.token` (a Google token for the job's own or the worker's account) are minted. That code is in `ge_core`, outside the plugin.
+- Whether the real token endpoint answers `scope` on every refresh. The plugin treats it as optional.
+- Whether any run sends the consent link anywhere but the SE API's redirect. The plugin cannot say.
+- How the plugin reaches a fake host: `TOKEN_URI` and `AUTH_URI` are constants and `httpx.Client(timeout=30.0)` takes no `base_url` (`mailbox.py:19`, `sign_in.py:32`).
