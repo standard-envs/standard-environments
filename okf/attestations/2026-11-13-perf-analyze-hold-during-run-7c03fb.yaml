@@ -75,3 +75,10 @@
   status: unknown
   method: "Dependency-only: named because schemas.py and openapi.json changed (AnalyzeBoardStatus gained one optional boolean, run_in_progress). Searched each note for run_in_progress, AnalyzeBoardStatus and analyze/status and found no match; none was re-read in full."
   details: "No other schema or route changed, so nothing these notes describe moved."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/perf/analyze-hold-during-run"
+  at: "2026-11-13T17:13:24Z"
+  kind: reread
+  status: pass
+  method: "Re-read against the code: the section on holding a board during a run (analyze_stats._document, _store_board, _rebuild_step, run_group_reruns.run_going_on), the cell-write paragraph (analyze_cells.write_cells, _store_members), the status read and the watched-group launch sentences. The rest of the note (judge pairing, model setups, Zero replication, history) was not re-read."
+  details: "This PR rewrote the during-a-run section, removed the light-build history, and added: page versus document coverage during a run, run_in_progress on the status read, the launch waiting on a score mark, a cell write always covering its configuration, and run_going_on's new module."
