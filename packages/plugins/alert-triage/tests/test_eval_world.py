@@ -7,9 +7,9 @@ from pathlib import Path
 
 PLUGIN = Path(__file__).parents[1]
 EVALS = PLUGIN / "evals"
-# Any literal host: a name, a single label such as localhost, or an IP address.
+# Any literal host: a name, a single label such as localhost, an IP address or a bracketed IPv6 one.
 # A host held in a variable or put together at run time is not seen by this scan.
-URL_HOST = re.compile(r"https?://([A-Za-z0-9.-]+)")
+URL_HOST = re.compile(r"https?://(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.-]+)")
 SCANNED = {".py", ".toml", ".md", ".sh", ".json", ".txt"}
 FAKED = "**Fake answers for:**"
 SECTIONS = (
@@ -34,6 +34,14 @@ CASE_KEYS = {
 }
 # Hosts the files name and nothing requests, each with the only files that may name it.
 # A use in any other file fails, so a new call cannot hide behind the exemption.
+# Every Google scope name the files hold, whole; the one ending in a dot is an f-string's start.
+SCOPES = {
+    "https://www.googleapis.com/auth/gmail.",
+    "https://www.googleapis.com/auth/gmail.settings.basic",
+    "https://www.googleapis.com/auth/monitoring.read",
+    "https://www.googleapis.com/auth/logging.read",
+    "https://www.googleapis.com/auth/cloud-platform",
+}
 NAMED_NOT_REQUESTED = {
     "www.googleapis.com": {"src/intake/gmail/consent.py", "src/step/reader_token.py"},
     "dev.standardenvs.com": {"src/config/settings.toml"},
@@ -84,8 +92,14 @@ def test_a_host_named_but_never_requested_stays_in_its_own_files() -> None:
     scopes = "\n".join(
         (PLUGIN / file).read_text(encoding="utf-8") for file in sorted(NAMED_NOT_REQUESTED["www.googleapis.com"])
     )
-    after = set(re.findall(r"https://www\.googleapis\.com(/[a-z]*)", scopes))
-    assert after == {"/auth"}, "www.googleapis.com is used for more than scope names"
+    written = set(re.findall(r"https://www\.googleapis\.com[A-Za-z0-9./_-]*", scopes))
+    assert written == SCOPES, "www.googleapis.com is written as something other than a known scope name"
+
+
+def test_the_host_scan_reads_every_literal_form() -> None:
+    """Capitals, a single label, an IPv4 address and a bracketed IPv6 address are each seen."""
+    text = "https://API.Example.com/x http://localhost:8080 https://10.0.0.7/y https://[2001:db8::1]:443/z"
+    assert URL_HOST.findall(text) == ["API.Example.com", "localhost", "10.0.0.7", "[2001:db8::1]"]
 
 
 def test_every_contract_has_the_sections_a_fake_is_built_from() -> None:
