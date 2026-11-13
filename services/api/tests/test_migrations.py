@@ -595,13 +595,14 @@ def test_a_standing_score_mark_stays_readable_across_the_changes_column(
     migrated_database: str,
 ) -> None:
     """The column's migration leaves a standing mark's value as the running release
-    reads it (`value["changes"]`); its downgrade puts a column's changes back there."""
+    reads it (`value["changes"]`); its downgrade merges a column's changes back in."""
     config = _alembic_config(migrated_database)
     engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
-    standing, later = uuid4(), uuid4()
+    standing, later, both = uuid4(), uuid4(), uuid4()
     # As `mark_boards` wrote a score mark before the column: reason with changes.
     scored = [["org", "task", ["sha256:d1"]]]
     whole = {"why": "score", "changes": scored}
+    after = {"why": "score", "changes": [["org", "other", ["sha256:d2"]]]}
     mark = (
         "INSERT INTO analyze_board_parts (board_id, part, digest, value{also})"
         " VALUES (:b, '[\"stale\"]', 'd', CAST(:v AS jsonb){cast})"
@@ -621,16 +622,27 @@ def test_a_standing_score_mark_stays_readable_across_the_changes_column(
                 sa.text(mark.format(also=", changes", cast=", CAST(:c AS jsonb)")),
                 {"b": later, "v": '{"why": "score"}', "c": json.dumps(scored)},
             )
+            # The older release scoring after the newer one: a list in each place.
+            connection.execute(
+                sa.text(mark.format(also=", changes", cast=", CAST(:c AS jsonb)")),
+                {"b": both, "v": json.dumps(after), "c": json.dumps(scored)},
+            )
         command.downgrade(config, "5d1a7c3e9b42")
         with engine.connect() as connection:
             assert connection.scalar(read, {"b": later}) == whole
             assert connection.scalar(read, {"b": standing}) == whole
+            assert connection.scalar(read, {"b": both}) == {
+                "why": "score",
+                "changes": scored + after["changes"],
+            }
     finally:
         command.upgrade(config, "head")
         with engine.begin() as connection:
             connection.execute(
-                sa.text("DELETE FROM analyze_board_parts WHERE board_id IN (:s, :l)"),
-                {"s": standing, "l": later},
+                sa.text(
+                    "DELETE FROM analyze_board_parts WHERE board_id IN (:s, :l, :b)"
+                ),
+                {"s": standing, "l": later, "b": both},
             )
         engine.dispose()
 
