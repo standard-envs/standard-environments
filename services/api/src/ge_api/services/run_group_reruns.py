@@ -250,12 +250,14 @@ async def unsettled(session: AsyncSession, group_ids: list[UUID]) -> bool:
 async def run_going_on(
     session: AsyncSession, families: Iterable[tuple[str, str]]
 ) -> bool:
-    """Whether a run that ran one of these task *families* still has a job going."""
+    """Whether a run that ran one of these task *families* is unsettled: a job still
+    going, or a failed one awaiting its automatic retry."""
     # Review (PR 1828, another owner's run on a shared task holds this board) does not
     # hold: a run on a family marks every board holding it and its end sets their data
     # mark, which is never held, so any run counted here ends this board's hold itself.
     # Review (a viewer infers another owner's run) does not hold either: the score
-    # mark and its reason already reach every reader of the board on main.
+    # mark and its reason already reach every reader the replica serves on main, and
+    # what the status read tells the rest is noted at `analyze_stats._status`.
     found = sorted(set(families))
     if not found:
         return False

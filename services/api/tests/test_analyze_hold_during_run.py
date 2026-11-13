@@ -3,10 +3,11 @@ only its stored leaderboard page; the run's end builds the statistics once."""
 
 import sqlalchemy as sa
 from test_analyze_board import THREE, _boards, _scored
-from test_custom_benchmark_rounds_api import _trial
+from test_custom_benchmark_leaderboard import _launch
+from test_custom_benchmark_rounds_api import STRANGER, _trial
 from test_watched_groups import _slot
 
-from ge_api.db.tables import AnalyzeGroupStats, ScoreRefreshQueue
+from ge_api.db.tables import AnalyzeBoardPart, AnalyzeGroupStats, ScoreRefreshQueue
 from ge_api.services import analyze_parts, analyze_stats
 from ge_api.services.analyze_rebuild import rebuild_all_marked
 from ge_api.testing import drain_score_queue, statement_log, worker_sessions
@@ -76,6 +77,55 @@ async def test_a_job_in_a_going_run_holds_the_statistics_and_moves_the_page(
     # The mark stays, so the page says a run is in progress until the run ends.
     marks = await analyze_parts.marks_of(session, [after.board_id])
     assert [why for _, why in marks.values()] == ["score"]
+
+
+async def test_another_owners_going_run_on_a_shared_task_holds_the_board(
+    session, users
+):
+    """A run is found by the task families it ran, whoever launched it: a score mark
+    whose own run has ended stays held while another owner's run on that task goes."""
+    benchmark, tasks, launch, going = await _going_run(session)
+    other = await _launch(session, benchmark, tasks, tasks)
+    other.submitted_by = STRANGER
+    theirs, _ = await _trial(session, other, tasks[1], model="model-h")
+    theirs.status = RunStatus.RUNNING
+    await _slot(session, other, tasks[1], theirs)
+    job, _ = await _trial(session, launch, tasks[1], model=LATE, reward=0.25)
+    await _slot(session, launch, tasks[1], job)
+    await session.flush()
+    await drain_score_queue(session)
+    [held] = await _boards(session, benchmark)
+    # The scoring run ends with no drain, so the score mark outlives it.
+    going.status = RunStatus.SUCCEEDED
+    await session.flush()
+    with statement_log(session) as statements:
+        await rebuild_all_marked(worker_sessions(session))
+    assert not [s for s in statements if any(mark in s for mark in STATISTICS)]
+    [still] = await _boards(session, benchmark)
+    assert still.document == held.document
+    theirs.status = RunStatus.SUCCEEDED
+    await session.flush()
+    await drain_score_queue(session)
+    [whole] = await _boards(session, benchmark)
+    assert whole.computed_at > held.computed_at
+
+
+async def test_a_placeholders_first_score_in_a_going_run_builds_it_whole(
+    session, users
+):
+    """A board holding only its mark has no document to keep, so its first score builds
+    it whole though the run is still going."""
+    benchmark, tasks, launch, _ = await _going_run(session)
+    [board] = await _boards(session, benchmark)
+    await session.execute(
+        sa.delete(AnalyzeBoardPart).where(AnalyzeBoardPart.board_id == board.board_id)
+    )
+    job, _ = await _trial(session, launch, tasks[1], model=LATE, reward=0.25)
+    await _slot(session, launch, tasks[1], job)
+    await session.flush()
+    await drain_score_queue(session)
+    built = await analyze_parts.built_boards(session, [board.board_id])
+    assert built == {board.board_id}
 
 
 async def test_a_held_board_is_asked_for_once(session, users):

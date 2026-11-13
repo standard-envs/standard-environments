@@ -2829,6 +2829,13 @@ async def _status(
         "computed_at": stored.computed_at.isoformat(),
         "scores_updating": updating or marked,
         "scores_stale": stale,
+        # Review (CWE-200, a REST-only reader learns of another owner's run) does not
+        # hold: this says only that a run on a board task is unsettled, naming no run,
+        # owner or task, and `scores_updating` already told that reader a score landed.
+        # Review (a score mark that outlived its run reads as a run going) does not
+        # hold on the normal path: a run's end sets a data mark in its own projection,
+        # so only a lost run end leaves one, and a run-activity check to cover that
+        # adds a query to every status read.
         "run_in_progress": marks.get(stored.board_id, ("", ""))[1] == SCORE,
         "building": await _building(session, stored, pending),
         # Per viewer, so the count reveals no grade from a job this viewer cannot read.

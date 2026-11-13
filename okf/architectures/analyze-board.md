@@ -870,7 +870,12 @@ document they describe, so the "Worth analyzing" count does too. The row's page 
 pass, so during a run the page covers trials the document does not: a leaderboard read
 is checked against the page's set, a board read against the document's. The status read
 says `run_in_progress` for a held board, so a viewer Zero does not serve gets the same
-notice, and it asks for no rebuild once a pass has held the board (a score mark no pass
+notice. Where the replica has delivered the mark, the page takes the notice from the
+mark's reason and not from the status read (2026-11-13): the run's end swaps the score
+mark for a data mark without refetching the status, whose `run_in_progress` would
+otherwise keep the notice up through the whole build. The field says only that a run on
+some board task is unsettled; it names no run, owner or task. The status read
+asks for no rebuild once a pass has held the board (a score mark no pass
 has held yet is asked for, which recovers a lost start); a watched group's launch waits on a score mark where
 any other mark fails it.
 
