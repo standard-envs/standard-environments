@@ -48,6 +48,7 @@ from review_core.launcher.runners import (
     RunnerEntry,
     agent_env,
     load_registry,
+    read_env_file,
     read_secrets,
 )
 from review_core.launcher.team import (
@@ -322,10 +323,12 @@ def run_review(
     key_version: str = PLACEHOLDER,
     skills_hash: str | None = None,
     snapshot_hash: str = PLACEHOLDER,
-    team: str = "one",
+    team: str | None = None,
     reviewers: Sequence[str] | None = None,
     models: Mapping[str, str] | None = None,
     parallel: int | None = None,
+    order_env: Path | str | None = None,
+    home_files: Path | str | None = None,
 ) -> ReviewResult:
     """Run one review of base..head in workdir and write review.json and manifest.json.
 
@@ -348,12 +351,16 @@ def run_review(
     own skill, and then the validator. A separate run may be of fewer reviewers (`reviewers`),
     may give a reviewer its own model (`models`, by reviewer name) and may limit how many run
     at once (`parallel`); it has no main agent, so it writes no summary of the change.
+    order_env is an env file whose every variable the agent is given, and home_files a folder
+    copied into each agent's own home: how a platform order's gateway address or login arrives.
     """
     registry = load_registry(registry_path)
     if runner not in registry:
         raise RegistryError(f"no runner entry named {runner!r}")
     entry = registry[runner]
-    keys = read_secrets(entry, env_file)  # a run without its key starts no agent
+    # A run without its key starts no agent; an order's variables all reach the agent.
+    keys = {**read_secrets(entry, env_file), **read_env_file(order_env)}
+    team = team or entry.team
     if team not in TEAMS:
         raise ValueError(f"team must be one of {', '.join(TEAMS)}, not {team!r}")
     separate = team == "separate"
@@ -450,7 +457,7 @@ def run_review(
             extras.append(f"The change is also in the file `{DIFF_NAME}` in the current directory.")
         ctx["prompt"] = render_prompt(base, head, out_dir, skills_copy, extras, where=where)
         argv = [a.format_map(ctx) for a in entry.argv]
-        env = agent_env(entry, ctx, keys)
+        env = agent_env(entry, ctx, keys, home_files)
         shutil.copytree(skills_dir, skills_copy, dirs_exist_ok=True)
         script = skills_copy / "review-orchestrator" / "scripts" / "aggregate.py"
         aggregate = bin_dir / AGGREGATE_COMMAND
@@ -479,6 +486,7 @@ def run_review(
             codex_home=codex_home.resolve(), cli_version=cli_version, timeout_sec=timeout_sec,
             idle_sec=idle_sec, bin_dir=bin_dir, reader=BlobReader(trees / "head", trees / "base"),
             launch=_launch, on_event=on_event, parallel=parallel, secrets=keys,
+            home_files=Path(home_files) if home_files else None,
         )  # fmt: skip
         run_dir.joinpath("team.json").write_text(json.dumps(team_record(outcome), indent=2) + "\n")
         meta, notes = team_meta(outcome), list(outcome.reasons)
@@ -495,21 +503,25 @@ def run_review(
         if meta is None:
             integrity.append("run metadata unavailable: no rollout found")
         else:
-            asked = (("model", meta.model, model), ("effort", meta.effort, effort),
-                     ("cli_version", meta.cli_version, cli_version))  # fmt: skip
+            asked = [a for a in (("model", meta.model, model), ("effort", meta.effort, effort),
+                                 ("cli_version", meta.cli_version, cli_version))
+                     if a[0] not in entry.unrecorded]  # fmt: skip
             integrity += [
                 f"{name} mismatch: rollout reports {seen!r}, requested {wanted!r}"
                 for name, seen, wanted in asked
                 if wanted is not None and seen != wanted
             ]
-            if meta.model is None or meta.effort is None or meta.cli_version is None:
+            if any(seen is None for _, seen, _ in asked):
                 integrity.append("run metadata incomplete in rollout")
     timed_out = stopped == "timeout"
+    # What the row's CLI never records is shown as asked for, so no reader takes it as seen.
+    unseen = {"effort": f"{effort} (asked for)", "cli_version": "not recorded"}
+    unseen = {name: text for name, text in unseen.items() if name in entry.unrecorded}
     observed = {
         "runner": entry.name,
         "model": (meta and meta.model) or "unknown",
-        "effort": (meta and meta.effort) or "unknown",
-        "cli_version": (meta and meta.cli_version) or "unknown",
+        "effort": (meta and (meta.effort or unseen.get("effort"))) or "unknown",
+        "cli_version": (meta and (meta.cli_version or unseen.get("cli_version"))) or "unknown",
         "sandbox_mode": entry.permissions.sandbox,
     }
     reasons = [*integrity, *notes, *([f"timed out after {timeout_sec}s"] if timed_out else [])]

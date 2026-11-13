@@ -254,6 +254,25 @@ async def test_a_refused_launch_keeps_the_state_so_the_next_read_retries(
     assert (sub.acked, sub.nacked) == (["a1"], [])
 
 
+async def test_a_cut_short_read_that_asks_for_no_wait_is_still_read_again(
+    client, api_app, session, users
+) -> None:
+    """Open Code Review, PR 1817: a wait of zero is still a cut-short read, so the
+    notice is nacked for redelivery, not acked as finished."""
+    await save_triggered_plugin_settings(client, PLUGIN)
+    sub = FakeSubscription()
+
+    def at_once(context, messages):  # noqa: ANN001, ANN202
+        """An intake whose source can be read again immediately."""
+        return TriggerBatch((), {"cursor": "7"}, 0.0)
+
+    wait = await _consumer(api_app, session, at_once, sub).handle(
+        Trigger(PLUGIN, at_once, sub), _batch("a1")
+    )
+
+    assert (wait, sub.acked, sub.nacked) == (0.0, [], ["a1"])
+
+
 async def test_a_failure_nacks_the_batch_and_keeps_the_state(
     client, api_app, session, users
 ) -> None:
@@ -332,6 +351,47 @@ async def test_a_failed_batch_backs_off_and_is_pulled_again(
 
     assert (sub.nacked, sub.acked) == (["a1"], ["a1"])
     assert len(await _runs(session)) == 1
+
+
+async def test_a_read_its_source_cut_short_keeps_its_progress_and_is_read_again(
+    client, api_app, session, users, monkeypatch
+) -> None:
+    """2026-11-12: a backlog over Gmail's per-minute allowance began again on every
+    retry. What was read is launched and stored, and the notice is read again."""
+    await save_triggered_plugin_settings(client, PLUGIN)
+    stop = asyncio.Event()
+    waits: list[float] = []
+
+    def cut_short(context, messages):  # noqa: ANN001, ANN202
+        """The first read stops at the source's limit; the second finishes."""
+        if "cursor" not in context.state:
+            return TriggerBatch((TriggerEvent("m1", VERDICT),), {"cursor": "7"}, 60.0)
+        return TriggerBatch((), {"cursor": "9"})
+
+    class Redelivering(FakeSubscription):
+        """Serves the same notice until it is acked, as a nack makes Pub/Sub do."""
+
+        async def pull(self) -> list[Received]:
+            """The notice while it is unacked, then the stop."""
+            if self.acked:
+                stop.set()
+                return []
+            return _batch("a1")
+
+    async def note(self, stop: asyncio.Event, seconds: float) -> None:  # noqa: ANN001
+        """Record the wait the source asked for instead of sleeping through it."""
+        waits.append(seconds)
+
+    monkeypatch.setattr(TriggerConsumer, "_wait", note)
+    sub = Redelivering()
+
+    await asyncio.wait_for(_consumer(api_app, session, cut_short, sub).run(stop), 5)
+
+    assert (sub.nacked, sub.acked) == (["a1"], ["a1"])
+    assert waits == [60.0]
+    assert len(await _runs(session)) == 1
+    state = await load_trigger_state(session, PLUGIN)
+    assert state["cursor"].value == "9"
 
 
 def test_a_triggered_plugin_is_found_by_its_manifest() -> None:

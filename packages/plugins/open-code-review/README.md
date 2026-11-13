@@ -7,5 +7,7 @@ by commit in the workflow.
 
 `plugin.toml` is an external plugin (`external = true`): the app keeps the card's CLI, model and
 credential and returns them to a runner that asks (`POST /settings/plugins/open-code-review/order`).
-It never launches a run. The workflow does not ask yet: it still reads its repository variables and
-the `CODEX_AUTH_JSON_B64` secret (`okf/architectures/code-review-plugin.md`).
+It never launches a run. The workflow asks at the start of every review: its `Read the card` step
+runs the code-review tool's order client, installs the CLI the pick's runner row names, and builds
+the session command from `agent-cli.toml`, one command per CLI the card offers (`agent_cli.py`
+fills in the card's effort). `okf/architectures/code-review-plugin.md` has the rest.

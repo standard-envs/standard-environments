@@ -10,6 +10,7 @@ from pathlib import Path
 
 from review_core.ci.github import CredentialInOutput, _check, _encodings, credentials
 from review_core.launcher.run import run_review
+from review_core.launcher.team import AGENTS_FOLDER
 
 DEFAULT_SKILLS = Path(__file__).resolve().parents[1] / "plugin" / "skills"
 # A backstop after the run's own credentials: any long token-shaped run is blanked too.
@@ -17,12 +18,8 @@ WITHHELD = "[withheld: this line holds a credential of the run]"
 _TOKEN = re.compile(r"[A-Za-z0-9_\-.]{40,}")
 
 
-def agent_errors(run_dir: Path, secrets: list[str] | None = None, tail: int = 5) -> list[str]:
-    """The agent's own error messages from its saved events, else the end of its stderr.
-
-    Every form of `secrets` the poster's guard knows is blanked, then long token-shaped runs, and
-    each line is cut to 300 characters; a missing file gives none.
-    """
+def _said(run_dir: Path, tail: int) -> list[str]:
+    """One agent's error messages from its saved events, else the end of its stderr."""
     found: list[str] = []
     events = run_dir / "events.jsonl"
     for raw in events.read_text(errors="replace").splitlines() if events.is_file() else []:
@@ -39,12 +36,36 @@ def agent_errors(run_dir: Path, secrets: list[str] | None = None, tail: int = 5)
         # 0.161.0 writes it as an object, as run 40588745870's events show.
         elif event.get("type") == "turn.failed":
             message = str((event.get("error") or {}).get("message", ""))
+        # Claude Code ends a failed session with a `result` event that carries the reason.
+        elif event.get("type") == "result" and event.get("is_error"):
+            message = str(event.get("result", ""))
         if message.strip():
             found.append(message)
     if not found:
         stderr = run_dir / "stderr.txt"
         lines = stderr.read_text(errors="replace").splitlines() if stderr.is_file() else []
         found = [line for line in lines if line.strip()][-tail:]
+    return found
+
+
+def _failed_members(run_dir: Path) -> list[str]:
+    """The sessions of a separate team that exited non-zero or were stopped, from team.json."""
+    try:
+        rows = json.loads((run_dir / "team.json").read_text()).get("agents", [])
+    except (OSError, ValueError, AttributeError):
+        return []
+    return [str(r["agent"]) for r in rows if r.get("exit_code") or r.get("stopped")]
+
+
+def agent_errors(run_dir: Path, secrets: list[str] | None = None, tail: int = 5) -> list[str]:
+    """The run's own error messages: its agent's, and each failed session's of a separate team.
+
+    Every form of `secrets` the poster's guard knows is blanked, then long token-shaped runs, and
+    each line is cut to 300 characters; a missing file gives none.
+    """
+    found = _said(run_dir, tail)
+    for name in _failed_members(run_dir):
+        found += [f"{name}: {line}" for line in _said(run_dir / AGENTS_FOLDER / name, tail)]
     needles = sorted({n for secret in secrets or [] for n in _encodings(secret)}, key=len)[::-1]
     shown = []
     for line in found:
@@ -84,6 +105,9 @@ def _parser() -> argparse.ArgumentParser:
         "--env-file", default=None, help="file the search command reads the key from"
     )
     review.add_argument("--idle-sec", type=int, default=600, help="stop a run silent this long")
+    review.add_argument("--team", default=None, help="one or separate (default: the row's)")
+    review.add_argument("--order-env", default=None, help="env file whose variables the agent gets")
+    review.add_argument("--home-files", default=None, help="folder copied into each agent's home")
     review.add_argument(
         "--prior-review", default=None, help="file of this pull request's earlier findings"
     )
@@ -94,6 +118,10 @@ def _parser() -> argparse.ArgumentParser:
     review.add_argument(
         "--secret-env", action="append", default=[],
         help="variable whose value is blanked in printed agent errors",
+    )  # fmt: skip
+    review.add_argument(
+        "--secret-env-file", type=Path, action="append", default=[],
+        help="env file whose values are blanked in printed agent errors",
     )  # fmt: skip
     return parser
 
@@ -107,7 +135,8 @@ def main(argv: list[str] | None = None) -> int:
         out_dir=args.out, runs_dir=args.runs, registry_path=args.registry,
         slice_paths=args.path, task_text=args.task_text, context_command=args.context_command,
         case=args.case, idle_sec=args.idle_sec, store=args.store, env_file=args.env_file,
-        prior_review=args.prior_review,
+        prior_review=args.prior_review, order_env=args.order_env, home_files=args.home_files,
+        **({"team": args.team} if args.team else {}),
     )  # fmt: skip
     for row in result.document["envelope"]["reviewers"]:
         print(f"{row['reviewer']}: {row['outcome']} ({row['findings_count']} findings)")
@@ -121,7 +150,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"reason: the agent exited {result.exit_code}"
               f"{' after a timeout' if result.timed_out else ''}", file=sys.stderr)  # fmt: skip
         try:
-            secrets = credentials(args.secret_file, args.secret_env)
+            secrets = credentials(args.secret_file, args.secret_env, args.secret_env_file)
         except CredentialInOutput as exc:  # an unread login cannot be blanked: print nothing
             print(f"agent error lines withheld: {exc}", file=sys.stderr)
         else:

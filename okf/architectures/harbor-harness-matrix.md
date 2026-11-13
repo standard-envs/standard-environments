@@ -391,14 +391,16 @@ build does not constitute a cloud rollout.
 This section is dated by the first 0.25 pin; each later move is dated in
 [harbor-fork-chain.md](harbor-fork-chain.md).
 
-GE pins Harbor 0.25.0 and RewardKit 0.2.4 at fork commit `6eec8148` (fork branch
+GE pins Harbor 0.25.0 and RewardKit 0.2.4 at fork commit `3ed8058c` (fork branch
 `patched/v0.25.0`: the 83 patches of `patched/v0.24.0` replayed onto upstream v0.25.0, plus
 `model-name-aliases` (harbor-patches#87), the oracle's count of skipped steps
 (harbor-patches#89), three gateway route patches (harbor-patches#88), check's absolute
 result path (harbor-patches#90), lint's known `[ge]` table (harbor-patches#92), a sidecar's
 restored reward surviving the stale-reward cleanup (harbor-patches#91) and artifact paths
-that stay under the artifacts directory (harbor-patches#93)). The first 0.25 pin was
-`9aa40e3f`, then `526f8804`, `64be9814` and `27daba73`. What moved in GE:
+that stay under the artifacts directory (harbor-patches#93), a mounted verifier directory handed
+back to the host user before the reward is read (harbor-patches#95) and no read or write through a
+link swapped into the agent's bind mount (harbor-patches#96)). The first 0.25 pin was `9aa40e3f`,
+then `526f8804`, `64be9814`, `27daba73` and `6eec8148`. What moved in GE:
 
 - **Where Harbor resolves credentials.** Upstream deleted `harbor.agents.model_connection`.
   GE reads `harbor.agents.agent_auth_resolution` (`PROVIDERS`, `ModelConnectionSpec`,
@@ -496,7 +498,7 @@ own installer on 0.24 and 0.25 alike.
 Recorded runs stay comparable across the pin: see "Controls the runner sets for itself" in
 [run-outcome-classification.md](run-outcome-classification.md). The run-analysis and
 benchmark-builder evals vendor the RewardKit 0.2.4 wheel built at `9aa40e3f`; `packages/rewardkit`
-is identical at `6eec8148`, so the wheel did not move.
+is identical at `3ed8058c`, so the wheel did not move.
 
 ## Harbor 0.24 pin (2026-10-13)
 

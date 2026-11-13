@@ -1,53 +1,51 @@
 # Custom Code Review
 
-A team of seven Codex reviewers (security, tests, correctness, architecture, code quality,
-compliance, language) and a validator review every pull request on a GitHub runner. The findings
-are posted as one review, with inline comments on the lines they concern, plus a summary comment
-that is updated on every push.
+A team of seven reviewers (security, tests, correctness, architecture, code quality, compliance,
+language) and a validator review every pull request on a GitHub runner. The findings are posted
+as one review, with inline comments on the lines they concern, plus a summary comment that is
+updated on every push.
 
-This folder is the tool itself. In another repository it is installed by `action/install.sh` from
-the code-review repository; in general-environments it is maintained here
-(`okf/architectures/code-review-plugin.md`).
+This folder is the tool itself. In general-environments it is maintained here
+(`okf/architectures/code-review-plugin.md`) and takes its settings from the platform. A copy that
+`action/install.sh` from the code-review repository installed in another repository still signs
+in from that repository's own secrets until it is moved over.
 
-## Install
+## Choose the CLI, model and credential
 
-From a checkout of the code-review repository:
+An admin picks them on the **Code review** card in Settings, Plugins on the platform: Codex or
+Claude Code on a sign-in or a saved API key, or Antigravity on a sign-in. The workflow asks the
+platform for that pick at the start of every review, so a saved change applies to the next push
+with no commit. Setting the card's access to Off stops reviews: the job ends green and posts
+nothing.
 
-    sh action/install.sh /path/to/your/repo
+## Give the workflow a key
 
-This writes `.code-review/` and `.github/workflows/code-review.yml` into your repository. Commit
-both, then choose how Codex signs in.
+1. As the admin who saved the card, create an SE key in Settings, API keys.
+2. Store it as a repository secret (`gh` asks for the value):
 
-## Sign in with a ChatGPT subscription (the default)
+       gh secret set SE_API_KEY -R OWNER/REPO
 
-Reviews run on your ChatGPT plan, with no per-token cost.
+The key must belong to the admin whose credential the card saved; another admin's key is
+refused. SE keys expire, 90 days unless you choose up to a year. When the key has expired, or
+the card is not set up, the review check fails and its log gives the platform's reason.
 
-1. Sign in to Codex on your machine with your ChatGPT account: `codex login`.
-2. Store that login as a repository secret. The file goes straight to GitHub and is not printed:
+## What each pick runs
 
-       base64 < ~/.codex/auth.json | gh secret set CODEX_AUTH_JSON_B64 -R OWNER/REPO
+| Pick | Runner row | How the reviewers run |
+|---|---|---|
+| Codex, sign-in | `codex-ci` | One Codex session starts them as sub-agents |
+| Codex, API key | `codex-ci-key` | The same, calling the platform gateway with the SE key |
+| Claude Code, sign-in or API key | `claude-ci` | Each reviewer is its own session |
+| Antigravity, sign-in | `agy-ci` | Each reviewer is its own session |
 
-There is nothing else to set: the workflow uses the subscription unless told otherwise. If
-reviews start failing to sign in later, the login has expired; run `codex login` again and repeat
-step 2.
+Each row in `src/review_core/launcher/runners.toml` says how its CLI is installed, so the
+workflow names none. A review whose reviewers each run as their own session posts its findings
+without a summary of the change.
 
-## Sign in with an OpenAI API key
-
-Reviews are billed per token to the key, which makes their cost easy to track.
-
-1. Store the key as a repository secret (`gh` asks for the value):
-
-       gh secret set OPENAI_API_KEY -R OWNER/REPO
-
-2. Tell the workflow to use it:
-
-       gh variable set CODE_REVIEW_AUTH -b api-key -R OWNER/REPO
-
-To go back to the subscription, delete the variable:
-
-    gh variable delete CODE_REVIEW_AUTH -R OWNER/REPO
-
-Both secrets can be set at once; `CODE_REVIEW_AUTH` decides which one a review uses.
+A reviewer's file counts only when its own session record shows the model that was asked for.
+Codex and Claude Code also record their effort and version, which are held the same way.
+Antigravity records neither, so the footer shows its effort as "asked for" and its version as
+"not recorded".
 
 ## Options
 
@@ -55,10 +53,10 @@ Set these under `with:` in `.github/workflows/code-review.yml`.
 
 | Input | Default | What it does |
 |---|---|---|
-| `model` | `gpt-6-luna` | The Codex model every reviewer runs on |
-| `effort` | `high` | Reasoning effort |
+| `se-api-key` | required | The SE key of the admin who saved the card |
+| `api-url` | `https://dev.standardenvs.com/api/ge` | The platform API the card is read from |
+| `plugin` | `code-review` | The plugin whose card is read |
 | `title` | `Custom Code Review` | Heading of the review and the summary comment |
-| `codex-version` | `0.161.0` | The Codex CLI version installed on the runner |
 | `keep-run` | `false` | Upload the run folder as an artifact (see below) |
 | `bot-login` | `github-actions[bot]` | The account reviews are posted as |
 
@@ -84,13 +82,16 @@ limits what a misled reviewer can do:
 - It runs only for branches of this repository, so only people who can push here are reviewed.
 - The tool runs from a copy outside the checkout, so reviewers cannot change the code that posts.
 - The job token is not left in the checkout, and the review step never sees it.
-- Before anything is posted, the text is checked against the Codex login, the API key and the
+- Before anything is posted, the text is checked against the pick's login, the SE key and the
   GitHub token; on a match nothing is posted and the check fails.
-- Your ChatGPT account's connected apps, computer use and browser use are switched off for the
+- A ChatGPT account's connected apps, computer use and browser use are switched off for Codex
   reviewers.
 - The run folder, which holds every command the reviewers ran and its output, is uploaded only
   when `keep-run` is `true`. Anyone who can read the repository can download an artifact.
 
-The reviewers can still read the Codex login on the runner, and their sandbox has network access.
-Treat the subscription login or key as something a hostile pull request from a collaborator
-could reach.
+The reviewers can still read the credential on the runner: a sign-in pick's login, or on an
+API-key pick the SE key itself. Codex's commands have no network. Claude Code's settings ask
+it to keep its commands' writes inside the checkout (shown on macOS, not yet on the Linux runner)
+and do not block network, and Antigravity runs with no sandbox of its own.
+Treat the card's credential and the SE key as something a hostile pull request from a
+collaborator could reach.
