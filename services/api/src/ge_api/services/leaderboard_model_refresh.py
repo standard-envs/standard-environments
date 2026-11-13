@@ -2,6 +2,7 @@
 
 import logging
 from collections.abc import Collection, Iterable, Mapping, Sequence
+from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
 
@@ -21,9 +22,10 @@ from ge_api.services.analyze_parts import (
     marks_of,
     scored_changes,
 )
-from ge_api.services.leaderboard_model_groups import refresh_model_group_settings
+from ge_api.services.leaderboard_model_groups import store_model_group_settings
 from ge_api.services.model_setup_tables import (
     SETUP_KINDS,
+    lock_setup,
 )
 
 logger = logging.getLogger(__name__)
@@ -141,6 +143,28 @@ async def mark_model_group_settings(
     return bool(ids)
 
 
+async def _stamp_built(
+    sessions: async_sessionmaker[AsyncSession],
+    settings_id: UUID,
+    stamp: datetime,
+    left: bool,
+) -> None:
+    """Stamp a setup built, in a transaction that holds only its row: it stays dirty
+    when a mark is *left* or its row moved from *stamp* while the build ran."""
+    row = LeaderboardModelSettings
+    values: dict[str, Any] = {"computed_at": sa.func.now()}
+    if left:
+        values |= {"dirty": True, "updated_at": sa.func.clock_timestamp()}
+    else:
+        values["dirty"] = sa.case(
+            (row.updated_at == stamp, sa.false()), else_=row.dirty
+        )
+    async with sessions() as session, session.begin():
+        await session.execute(
+            sa.update(row).where(row.id == settings_id).values(**values)
+        )
+
+
 async def rebuild_model_group_settings(
     sessions: async_sessionmaker[AsyncSession], kind: str, owner_id: UUID
 ) -> bool:
@@ -165,10 +189,13 @@ async def rebuild_model_group_settings(
     for settings_id in sorted(seen):
         try:
             async with sessions() as session, session.begin():
+                # Builds take turns on the setup's lock and never hold its row, which
+                # each scoring commit marks: 419 s an hour waited there (2026-11-12).
+                await lock_setup(session, settings_id)
                 settings = await session.scalar(
-                    sa.select(LeaderboardModelSettings)
-                    .where(LeaderboardModelSettings.id == settings_id, owned)
-                    .with_for_update()
+                    sa.select(LeaderboardModelSettings).where(
+                        LeaderboardModelSettings.id == settings_id, owned
+                    )
                 )
                 if settings is None or not settings.dirty:
                     continue
@@ -180,7 +207,7 @@ async def rebuild_model_group_settings(
                 marks = await marks_of(session, boards)
                 token = SCORED.set(await scored_changes(session, boards))
                 try:
-                    await refresh_model_group_settings(session, settings)
+                    await store_model_group_settings(session, settings)
                 finally:
                     SCORED.reset(token)
                 left = [
@@ -188,10 +215,8 @@ async def rebuild_model_group_settings(
                     for board, (digest, _why) in marks.items()
                     if not await clear_mark(session, board, digest)
                 ]
-                if left:
-                    # The build cleared `dirty`: a mark the clear left needs a pass.
-                    settings.dirty = True
-                    settings.updated_at = sa.func.clock_timestamp()
+                stamp = settings.updated_at
+            await _stamp_built(sessions, settings_id, stamp, bool(left))
         except Exception as exc:
             logger.warning(
                 "model group rebuild failed kind=%s owner=%s settings=%s "

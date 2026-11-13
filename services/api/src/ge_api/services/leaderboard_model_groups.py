@@ -860,7 +860,7 @@ async def model_group_page(
     ).with_scored(aggregated, task_keys)
 
 
-async def refresh_model_group_settings(
+async def store_model_group_settings(
     session: AsyncSession, settings_row: LeaderboardModelSettings
 ) -> None:
     """Store a setup's page and board: a benchmark's as its current owner, a public
@@ -911,5 +911,3 @@ async def refresh_model_group_settings(
             except BenchmarkRevisionNotFound:
                 page = None
     await store_model_setup(session, settings_row, principal, page, compared)
-    settings_row.computed_at = datetime.now(UTC)
-    settings_row.dirty = False
