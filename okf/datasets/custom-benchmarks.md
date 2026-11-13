@@ -390,10 +390,11 @@ row of several rounds shows "N rounds" under Run elapsed, as the app does.
 On every lane, `render.ts` lays out the leaderboard part's values differently from the app's table
 (`web/src/components/leaderboard-table.tsx`, which keeps its layout). It shows the header and five rows and scrolls the rest inside the frame;
 every row stays reachable and print shows them all. One cell holds the model with its harness, version and reasoning
-beneath, and that heading offers the three stored sorts. Tokens per round read compact (454.7M), with the exact count
-in the cell's title and in screen-reader text. A row with no complete round states its coverage once, under its Tasks
+beneath, and that heading offers the three stored sorts. Tokens per round read compact at four significant digits
+(454.7M, 1.477B), with the exact count in the cell's title and in screen-reader text. A row with no complete round states its coverage once, under its Tasks
 count ("Tokens, time, cost: 184 tasks only"), where the app repeats "over 184 of 330 tasks" in each of the three cells;
-those cells' titles still say they were summed over the covered tasks with no complete round. Each task's graded runs
+those cells' titles still say they were summed over the covered tasks with no complete round. The task list prints a
+task's stored title under its name only when the two differ, where the app always shows both. Each task's graded runs
 scroll sideways in a frame of their own.
 
 The worker refreshes a listing at the end of a benchmark's rebuild pass (`refresh_listed`), in its own transaction,

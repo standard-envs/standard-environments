@@ -1,7 +1,8 @@
 // Cell reading and the cost colour scale behind DataTable.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { cellValue, costScale, isDollarColumn, visibleHeight } from "../src/lib/data-table.ts";
+import { parseHTML } from "linkedom";
+import { cellValue, costScale, fitFrame, isDollarColumn, markEdges, visibleHeight, watchFrame } from "../src/lib/data-table.ts";
 
 test("cellValue reads the article's cell formats and refuses prose that starts with a number", () => {
   assert.equal(cellValue("$1,433.78"), 1433.78);
@@ -57,4 +58,55 @@ test("visibleHeight shows the header and the first rows, and nothing caps a tabl
 test("visibleHeight adds the height a horizontal scrollbar takes from the frame, so the last row is not cut off", () => {
   assert.equal(visibleHeight(40, [30, 30, 50, 30], 3, 15), 40 + 30 + 30 + 50 + 15);
   assert.equal(visibleHeight(40, [30, 30, 30], 3, 15), null);
+});
+
+/** A frame around a three-row table with laid-out sizes, counting how often a row's height is read. */
+function frameDom({ scrollWidth = 600, clientWidth = 600, scrollHeight = 120, clientHeight = 120 } = {}) {
+  const { document } = parseHTML('<div><div class="tableWrap" tabindex="0"><table><thead><tr><th>N</th></tr></thead><tbody><tr><td>1</td></tr><tr><td>2</td></tr><tr><td>3</td></tr></tbody></table></div></div>');
+  const frame = document.querySelector(".tableWrap");
+  const sizes = { scrollWidth, clientWidth, scrollHeight, clientHeight, offsetHeight: clientHeight + 2, scrollTop: 0, scrollLeft: 0 };
+  for (const [name, value] of Object.entries(sizes)) Object.defineProperty(frame, name, { value, writable: true });
+  const reads = { rows: 0 };
+  for (const row of frame.querySelectorAll("tr")) Object.defineProperty(row, "offsetHeight", { get: () => (reads.rows++, 30) });
+  return { frame, reads };
+}
+
+test("fitFrame measures no rows for a frame it never caps", () => {
+  const { frame, reads } = frameDom();
+  fitFrame(frame, 0);
+  assert.equal(reads.rows, 0, "a page of 500 tasks would read every row twice for nothing");
+  assert.equal(frame.style.maxHeight, "");
+});
+
+test("markEdges keeps a frame a tab stop only while it hides rows or columns", () => {
+  const still = frameDom().frame;
+  markEdges(still);
+  assert.equal(still.hasAttribute("tabindex"), false, "a frame with nothing to scroll is not a tab stop");
+  const wide = frameDom({ scrollWidth: 900 }).frame;
+  markEdges(wide);
+  assert.equal(wide.getAttribute("tabindex"), "0");
+  const tall = frameDom({ scrollHeight: 400 }).frame;
+  markEdges(tall);
+  assert.equal(tall.getAttribute("tabindex"), "0");
+});
+
+test("watchFrame refits once, a frame after the resizes, so a refit never resizes a target inside its own callback", t => {
+  const callbacks = [], targets = [], frames = [];
+  // Node has neither, so they are set for this test and removed after it.
+  Object.assign(globalThis, {
+    ResizeObserver: class { constructor(callback) { callbacks.push(callback); } observe(target) { targets.push(target); } },
+    requestAnimationFrame: callback => frames.push(callback),
+  });
+  t.after(() => { delete globalThis.ResizeObserver; delete globalThis.requestAnimationFrame; });
+  let fits = 0;
+  watchFrame(() => fits++, "table", "frame");
+  assert.deepEqual(targets, ["table", "frame"]);
+  callbacks[0]();
+  callbacks[0]();
+  assert.equal(fits, 0, "nothing refits inside the observer's callback");
+  assert.equal(frames.length, 1, "two resizes in one frame schedule one refit");
+  frames.shift()();
+  assert.equal(fits, 1);
+  callbacks[0]();
+  assert.equal(frames.length, 1, "a later resize schedules again");
 });

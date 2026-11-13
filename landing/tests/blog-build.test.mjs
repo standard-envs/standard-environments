@@ -17,6 +17,8 @@ async function runSortTables(out, globals) {
   // It shares data-table.ts with the Benchmarks page, so the build emits it as a module rather than inlining it.
   const src = readBuilt(out, "blog/evaluation-refinement-loops/index.html").match(/<script type="module" src="\/(_astro\/SortTables[^"]+)"/)?.[1];
   assert.ok(src, "the article loads SortTables");
+  // Node has no frames, so a refit deferred to the next one runs at once.
+  globals = { requestAnimationFrame: (callback) => callback(0), ...globals };
   const saved = Object.fromEntries(Object.keys(globals).map((name) => [name, globalThis[name]]));
   Object.assign(globalThis, globals);
   try {
@@ -425,6 +427,21 @@ describe("the first article", () => {
     assert.ok(wrap.classList.contains("atRight"), "scrolled to the end, the right fade turns off");
     const css = readAssets(site.out, ".css");
     assert.match(css, /\.tableFade:has\(>\s*\.tableWrap\.scrollsX:not\(\.atRight\)\):before\s*\{[^}]*pointer-events:\s*none/);
+  });
+
+  test("a data table watches its frame as well as its table, so a narrower window refreshes the edge marks", async () => {
+    const { document, table, wrap } = dataTableDom([1, 2, 3], 10);
+    const watched = [];
+    /** A ResizeObserver that records what it is asked to watch. */
+    class RecordObserver {
+      /** Records the target. */
+      observe(target) {
+        watched.push(target);
+      }
+    }
+    await runSortTables(site.out, { document, ResizeObserver: RecordObserver, MutationObserver: IdleObserver });
+    assert.ok(watched.includes(table));
+    assert.ok(watched.includes(wrap), "a table at its narrowest stops resizing while its frame keeps shrinking");
   });
 
   test("the scroll fade is an overlay, so no mask clips the frame's keyboard focus ring", () => {

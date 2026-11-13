@@ -113,6 +113,18 @@ test("token counts read compact, with the exact count on hover and for screen re
   assert.deepEqual(usageCells({ rounds: 1, tokens_per_round: 812, completion_seconds_per_round: null, cost_per_round: null }).tokens, "812");
 });
 
+test("compact token counts keep four significant digits across K, M and B, so rows compare fairly", () => {
+  /** The compact and exact token text of a one-round row using *tokens*. */
+  const shown = tokens => {
+    const usage = usageCells({ rounds: 1, tokens_per_round: tokens, completion_seconds_per_round: null, cost_per_round: null });
+    return [usage.tokens, usage.exactTokens];
+  };
+  assert.deepEqual(shown(1_476_687_786), ["1.477B", "1,476,687,786"], "1.5B beside 454.7M hid a real difference");
+  assert.deepEqual(shown(454_728_459), ["454.7M", "454,728,459"]);
+  assert.deepEqual(shown(39_512_345), ["39.51M", "39,512,345"]);
+  assert.deepEqual(shown(2_400), ["2.4K", "2,400"]);
+});
+
 test("the leaderboard shows its header and five rows, and scrolls the rest inside its frame", t => {
   const { root, view, HTMLElement } = page();
   layout(t, HTMLElement);
@@ -191,6 +203,19 @@ test("the task list shows the app's columns, with its running position", () => {
   assert.deepEqual(heads(tasks), ["#", "Task", "Benchmark", "Domain", "Capability", "Graded trials"]);
   const [first] = part(parts(), "tasks:0").content.tasks;
   assert.deepEqual(cells(tasks)[0], ["1", `${first.org}/${first.name}v${first.version}${first.title}`, "—", "—", "—", "1"]);
+});
+
+test("a task's title line shows only when it says something the name does not", () => {
+  const stored = parts();
+  const [same, other] = part(stored, "tasks:0").content.tasks;
+  same.title = same.name;
+  other.title = "Stride piano in G major";
+  const { root, view } = page();
+  view.setParts(stored, true);
+  const [first, second] = table(root, "Benchmark tasks").querySelectorAll("tbody td.taskCell");
+  assert.equal(first.querySelector(".taskTitle"), null, "a title equal to the name would print the name twice");
+  assert.equal(first.textContent, `${same.org}/${same.name}v${same.version}`);
+  assert.equal(second.querySelector(".taskTitle").textContent, "Stride piano in G major");
 });
 
 test("a row with no rank shows a dash and keeps its stored order", () => {
@@ -273,7 +298,7 @@ test("graded runs open with the app's columns and drop on hide", () => {
   const region = runs.closest(".tableWrap");
   assert.notEqual(region, table(root, "Benchmark tasks").closest(".tableWrap"), "the runs scroll sideways in a frame of their own");
   assert.equal(region.getAttribute("role"), "region");
-  assert.equal(region.getAttribute("tabindex"), "0", "the runs frame is reachable from the keyboard");
+  assert.equal(region.hasAttribute("tabindex"), false, "a runs frame with nothing to scroll is not a tab stop");
   assert.ok(region.parentElement.classList.contains("tableFade"), "the frame's host draws its edge cue");
   assert.deepEqual(heads(runs), ["Date ran", "Version", "Run elapsed", "Model", "Harness", "Reasoning", "Best grade", "pass@1", "Trials", "Tokens", "Cost"]);
   const row = cells(runs)[0];
@@ -281,6 +306,20 @@ test("graded runs open with the app's columns and drop on hide", () => {
   click(root, "Hide all graded runs");
   assert.deepEqual(asked.at(-1), []);
   assert.equal(root.querySelector(".runsTable"), null);
+});
+
+test("a runs frame wider than the page is a tab stop, so the keyboard can scroll it", t => {
+  const { root, view, HTMLElement } = page();
+  Object.defineProperty(HTMLElement.prototype, "scrollWidth", { get: () => 900, configurable: true });
+  Object.defineProperty(HTMLElement.prototype, "clientWidth", { get: () => 600, configurable: true });
+  t.after(() => { delete HTMLElement.prototype.scrollWidth; delete HTMLElement.prototype.clientWidth; });
+  view.setParts(parts(), true);
+  click(root, "Show all graded runs");
+  view.setRuns(0, FIRST_RUNS());
+  const [first] = part(parts(), "tasks:0").content.tasks;
+  const region = table(root, `Graded runs of ${first.name}`).closest(".tableWrap");
+  assert.equal(region.getAttribute("tabindex"), "0");
+  assert.ok(region.classList.contains("scrollsX"), "its right edge shows the fade");
 });
 
 test("a task with two pass@k levels shows both, and a grouped row counts rounds", () => {

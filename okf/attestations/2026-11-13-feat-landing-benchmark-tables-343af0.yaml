@@ -26,3 +26,10 @@
   status: pass
   method: "Re-read the section 'The public site's listing' against landing/src/lib/public-benchmark/render.ts (boardTable, usageCells, coverageNote, runsTable, mountPage) and the app's per-cell wording in web/src/lib/leaderboard-usage.ts (leaderboardRoundUsageCells). Other sections not re-read."
   details: "Added a paragraph: the public page shows five leaderboard rows then scrolls, merges model, harness and reasoning into one cell with its three sorts, shows compact tokens with the exact count in the title and screen-reader text, states partial coverage once under Tasks where the app repeats it per cell, and scrolls each task's graded runs in their own frame."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-landing-benchmark-tables"
+  at: "2026-11-13T23:44:25Z"
+  kind: reread
+  status: pass
+  method: "Re-read the public-listing paragraph against render.ts (compactTokens, taskCell) and the app's task cell in web/src/components/task-set-table.tsx, which always renders task.title. Other sections not re-read."
+  details: "Tokens read at four significant digits (454.7M, 1.477B); the task list prints a task's title under its name only when the two differ, where the app always shows both."

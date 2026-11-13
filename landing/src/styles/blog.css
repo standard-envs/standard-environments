@@ -105,7 +105,8 @@
 .copyCode:hover { border-color: var(--blue); color: var(--blue); }
 .copyCode:focus-visible, .themeToggle:focus-visible, .tableWrap:focus-visible, summary:focus-visible { outline: 2px solid var(--lime); outline-offset: 3px; }
 
-.tableWrap { margin-top: 1.5em; overflow-x: auto; border: 1px solid var(--rule); border-radius: 8px; }
+/* Positioned, so absolutely placed text inside (screen-reader counts) is clipped by the frame instead of widening the page. */
+.tableWrap { position: relative; margin-top: 1.5em; overflow-x: auto; border: 1px solid var(--rule); border-radius: 8px; }
 .tableWrap table { width: 100%; border-collapse: collapse; font-size: 13.5px; line-height: 1.45; font-variant-numeric: tabular-nums; }
 .tableWrap th, .tableWrap td { padding: 10px 14px; border-bottom: 1px solid var(--rule); text-align: left; vertical-align: top; }
 .tableWrap th { background: var(--raised); font-weight: 650; white-space: nowrap; }

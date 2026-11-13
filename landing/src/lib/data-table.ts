@@ -48,20 +48,38 @@ export function visibleHeight(headerHeight: number, rowHeights: number[], rows: 
 
 /** Sets `atEnd` once *frame*'s last row is in view, `scrollsX` while its columns overflow, and `atRight` once its last column is in view. */
 export function markEdges(frame: HTMLElement): void {
+  const scrollsX = frame.scrollWidth > frame.clientWidth + 1;
   frame.classList.toggle("atEnd", frame.scrollTop + frame.clientHeight >= frame.scrollHeight - 1);
-  frame.classList.toggle("scrollsX", frame.scrollWidth > frame.clientWidth + 1);
+  frame.classList.toggle("scrollsX", scrollsX);
   frame.classList.toggle("atRight", frame.scrollLeft + frame.clientWidth >= frame.scrollWidth - 1);
+  // Only a frame with something to scroll needs a keyboard stop; a page of runs frames would otherwise add hundreds.
+  if (scrollsX || frame.scrollHeight > frame.clientHeight + 1) frame.setAttribute("tabindex", "0");
+  else frame.removeAttribute("tabindex");
+}
+
+/** Runs *fit* once on the next frame after any of *targets* resizes, so refitting never resizes a target inside its own callback. */
+export function watchFrame(fit: () => void, ...targets: Element[]): void {
+  let pending = false;
+  const resized = new ResizeObserver(() => {
+    if (pending) return;
+    pending = true;
+    requestAnimationFrame(() => {
+      pending = false;
+      fit();
+    });
+  });
+  for (const target of targets) resized.observe(target);
 }
 
 /** Caps *frame* at its table's header and first *rows* rows in their current order, so the rest scroll inside it; no row is dropped. */
 export function fitFrame(frame: HTMLElement, rows: number): void {
   const table = frame.querySelector("table");
-  // A second pass, because the cap can itself create the horizontal scrollbar it must then make room for.
-  for (let pass = 0; pass < 2; pass++) {
+  // A second pass, because the cap can itself create the horizontal scrollbar it must then make room for; an uncapped frame needs one.
+  for (let pass = 0; pass < (rows > 0 ? 2 : 1); pass++) {
     const bar = Math.max(0, frame.offsetHeight - frame.clientHeight - 2); // A classic horizontal scrollbar; the frame's borders are the 2px.
-    const header = table?.querySelector<HTMLElement>(":scope > thead")?.offsetHeight ?? 0;
-    const body = [...(table?.querySelectorAll<HTMLElement>(":scope > tbody > tr") ?? [])].map((row) => row.offsetHeight);
-    const height = rows > 0 ? visibleHeight(header, body, rows, bar) : null;
+    const header = () => table?.querySelector<HTMLElement>(":scope > thead")?.offsetHeight ?? 0;
+    const body = () => [...(table?.querySelectorAll<HTMLElement>(":scope > tbody > tr") ?? [])].map((row) => row.offsetHeight);
+    const height = rows > 0 ? visibleHeight(header(), body(), rows, bar) : null;
     frame.classList.toggle("scrolls", height !== null);
     // Plus 1, not the borders' 2px: the summed offsetHeights already overshoot by about 1px under border-collapse.
     // Measured in Chrome, the tenth row of all three article tables sits inside the frame, with 0 to 2px to spare.

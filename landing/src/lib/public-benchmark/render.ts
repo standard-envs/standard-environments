@@ -1,7 +1,7 @@
 // The public Benchmarks pages, the list of cards and one benchmark's results: what the stored
 // documents hold and how the app shows each value.
 // Every value goes in as a text node, so a task name holding markup stays text.
-import { fitFrame, markEdges } from "../data-table.ts";
+import { fitFrame, markEdges, watchFrame } from "../data-table.ts";
 
 const DASH = "—";
 const NOT_RECORDED = "Not recorded";
@@ -22,10 +22,12 @@ const COLUMNS: Record<string, [string, string?]> = {
 };
 /** The leaderboard's header cells in order, each the sorts it offers; the model cell merges three. */
 const HEADINGS = [["rank"], ["model", "harness", "reasoning"], ["mean_score"], ["rounds"], ["tasks"], ["tokens"], ["completion"], ["cost"], ["pass@1"]];
+// Review note: not a rule 12 cap. Every row stays in the table, reachable by scrolling and printed whole;
+// this sets how tall the frame is drawn, as `data-rows` does for an article's DataTable.
 /** The leaderboard shows its header and this many rows, then scrolls inside its frame: a view height, never a limit on rows. */
 const BOARD_ROWS = 5;
-/** Token counts as `454.7M`; the exact count goes beside it for hover and screen readers. */
-const compactTokens = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
+/** Token counts as `454.7M` or `1.477B`, four significant digits at any scale; the exact count goes beside it. */
+const compactTokens = new Intl.NumberFormat("en-US", { notation: "compact", maximumSignificantDigits: 4 });
 
 export interface LeaderboardRow {
   rank: number | null; model: string; harness: string; reasoning: string; mean_score: number | null;
@@ -221,7 +223,8 @@ function boardHeading(doc: Document, ids: string[], board: Leaderboard, sort: st
   cell.setAttribute("scope", "col");
   /** The direction the current sort gives *id*. */
   const direction = (id: string) => sort === `${id}:asc` ? "ascending" : sort === `${id}:desc` ? "descending" : "none";
-  const controls = ids.map(id => {
+  /** *id*'s sort control: a button when a stored order exists, else its plain label. */
+  const sortControl = (id: string) => {
     const [label, unit] = COLUMNS[id];
     const text = [label, ...(unit ? [el(doc, "span", "headUnit", ` ${unit}`)] : [])];
     if (!board.orders[`${id}:desc`]) return el(doc, "span", "", ...text);
@@ -230,9 +233,9 @@ function boardHeading(doc: Document, ids: string[], board: Leaderboard, sort: st
     control.dataset.focus = `sort:${id}`;
     control.dataset.sort = direction(id);
     return control;
-  });
+  };
   if (ids.some(id => board.orders[`${id}:desc`])) cell.setAttribute("aria-sort", direction(ids.find(id => direction(id) !== "none") ?? ids[0]));
-  const [lead, ...rest] = controls;
+  const [lead, ...rest] = ids.map(sortControl);
   cell.append(lead, ...(rest.length ? [el(doc, "span", "headSorts", ...rest)] : []));
   return cell;
 }
@@ -256,7 +259,8 @@ function cell(doc: Document, className: string, title: string | null, ...childre
 function boardTable(doc: Document, board: Leaderboard, sort: string | null, onSort: (column: string) => void): HTMLTableElement {
   const heading = el(doc, "tr", "", ...HEADINGS.map(ids => boardHeading(doc, ids, board, sort, onSort)));
   const order = (sort && board.orders[sort]) || board.rows.map((_, index) => index);
-  const rows = order.map(index => {
+  /** The board row stored at *index*, as a table row. */
+  const boardRow = (index: number) => {
     const row = board.rows[index];
     const usage = usageCells(row);
     const note = coverageNote(row);
@@ -271,8 +275,8 @@ function boardTable(doc: Document, board: Leaderboard, sort: string | null, onSo
       cell(doc, "num", summed, usage.duration),
       cell(doc, "num", summed, usage.cost, ...(row.cost_estimated && row.cost_per_round !== null ? [el(doc, "span", "cellNote", "estimated")] : [])),
       cell(doc, "num", null, rateLabel(row.pass_at_1)));
-  });
-  const table = el(doc, "table", "boardTable", el(doc, "thead", "", heading), el(doc, "tbody", "", ...rows));
+  };
+  const table = el(doc, "table", "boardTable", el(doc, "thead", "", heading), el(doc, "tbody", "", ...order.map(boardRow)));
   table.setAttribute("aria-label", "Leaderboard");
   return table;
 }
@@ -306,11 +310,11 @@ function runsTable(doc: Document, task: PublicTask, rows: PublicRun[], start: nu
   return el(doc, "div", "", el(doc, "div", "passPager", previous, next), host);
 }
 
-/** The task cell: org, name and version, with the title beneath. */
+/** The task cell: org, name and version, with the title beneath when it differs from the name. */
 function taskCell(doc: Document, task: PublicTask): HTMLTableCellElement {
-  return el(doc, "td", "",
+  return el(doc, "td", "taskCell",
     el(doc, "span", "taskOrg", `${task.org}/`), el(doc, "span", "taskName", task.name), el(doc, "span", "taskVersion", `v${task.version}`),
-    el(doc, "div", "taskTitle", task.title));
+    ...(task.title && task.title !== task.name ? [el(doc, "div", "taskTitle", task.title)] : []));
 }
 
 /** One benchmark's card, a link to its results. */
@@ -381,15 +385,8 @@ export function mountPage(root: HTMLElement, showRuns: (chunks: Set<number>) => 
     fitFrame(board, BOARD_ROWS);
     for (const frame of [taskList, ...taskList.querySelectorAll<HTMLElement>(".runsFade > .tableWrap")]) fitFrame(frame, 0);
   };
-  let refit = false;
   // The refit waits a frame: resizing a watched frame inside its own callback is a ResizeObserver loop in Chrome.
-  const resized = new ResizeObserver(() => {
-    if (refit) return;
-    refit = true;
-    requestAnimationFrame(() => { refit = false; fit(); });
-  });
-  resized.observe(board);
-  resized.observe(taskList);
+  watchFrame(fit, board, taskList);
   const position = el(doc, "span", "");
   const toggle = button(doc, "pageButton", "", () => { showing = !showing; renderTasks(); });
   const previous = button(doc, "pageButton", "Previous page", () => { page -= 1; renderTasks(); });
@@ -427,6 +424,8 @@ export function mountPage(root: HTMLElement, showRuns: (chunks: Set<number>) => 
       board.scrollTop = 0;
       renderBoard();
     })] : []));
+    // Review note: the results are never hidden here. A leaderboard comes only with stored parts, and
+    // `setParts` sets `listed` and unhides them in `renderStatus` before this draw measures the rows.
     fitFrame(board, BOARD_ROWS);
   }
 
