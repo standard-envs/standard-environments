@@ -841,6 +841,7 @@ async def drain(session: AsyncSession, queued: Sequence[Any]) -> int:
     from ge_api.services.watched_groups import (
         finished_watched_owners,
         run_families,
+        run_jobs,
         runs_ended,
     )
 
@@ -880,14 +881,28 @@ async def drain(session: AsyncSession, queued: Sequence[Any]) -> int:
                         # family (843 of 843 on the 2026-11-10 copy), and those are
                         # the cells this recalculates.
                         owners = await mark_family_boards(
-                            session, {(org, name)}, SCORE, [(org, name, scored)]
+                            session,
+                            {(org, name)},
+                            SCORE,
+                            [(org, name, scored)],
+                            jobs=jobs,
                         )
                     elif holds or closed:
-                        # A run's last job marks every board the run touched.
-                        owners = await mark_family_boards(
-                            session,
-                            {(org, name), *await run_families(session, closed)},
-                        )
+                        # A run's last job marks every board the run touched that may
+                        # count it; a removal or task change marks every board.
+                        finished = await run_jobs(session, closed)
+                        ended = await run_families(session, closed)
+                        if marks_family:
+                            owners = [
+                                *await mark_family_boards(session, {(org, name)}),
+                                *await mark_family_boards(
+                                    session, ended, jobs=finished
+                                ),
+                            ]
+                        else:
+                            owners = await mark_family_boards(
+                                session, {(org, name), *ended}, jobs=jobs | finished
+                            )
                     else:
                         owners = []
                     watched = (

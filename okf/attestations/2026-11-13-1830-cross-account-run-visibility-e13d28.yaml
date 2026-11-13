@@ -1,0 +1,26 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/1830-cross-account-run-visibility"
+  at: "2026-11-13T18:31:58Z"
+  kind: reread
+  status: pass
+  method: "Re-read 'When a board is marked and when it is calculated' and the dataset 'A run is scored' bullet against score_projection.drain, analyze_stats.mark_family_boards/_benchmark_boards/_dataset_boards/_storing, leaderboard_model_refresh.mark_model_group_settings/_setup_builder, watched_groups.run_jobs/ask_after_retry_decisions and run_visibility.CountedBy; the rest of the note was not re-read."
+  details: "A job's change marks only boards whose builder may read a trial of its jobs, or that already store one; run-end marks use every job the run executed; removals and family-wide rows still mark every board (issue 1830)."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/1830-cross-account-run-visibility"
+  at: "2026-11-13T18:31:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because analyze-board.md changed. Searched the body for mark, board, drain and follow_queued_jobs: the publish step marks boards through publish_campaign_group/mark_dataset_boards (definition marks, unfiltered by this change) and drain's campaign tile pass is unchanged. Not read otherwise."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/1830-cross-account-run-visibility"
+  at: "2026-11-13T18:32:01Z"
+  kind: reread
+  status: pass
+  method: "Read 'Initial guides' (manifest, parents, targets, media, import and update) against docs_seed.json and docs_seed/analyze.json; the note describes how guides are stored and imported, not each guide's paragraphs, and adding the analyze-metrics-counted paragraph changes none of it. The rest of the note was not re-read."
+  details: "analyze.json gains one paragraph (analyze-metrics-counted) stating which runs a board counts."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/1830-cross-account-run-visibility"
+  at: "2026-11-13T18:32:02Z"
+  kind: reread
+  status: pass
+  method: "Attestation only: run_visibility.py adds CountedBy (which board builders may count a trial of a change's jobs); job_visible_to and task_versions are unchanged. Searched the body for run_visibility, visible, mark and board; the hits are other attestations and unrelated failure marks, and no passage describes board marking. Not re-read otherwise."

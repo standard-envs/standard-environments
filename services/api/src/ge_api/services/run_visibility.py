@@ -8,15 +8,18 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from typing import Any
+from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
+from ge_api.db.base import uuid_array
 from ge_api.db.tables import JobSubmission, Task, TaskRunReturn, Trial
 from ge_api.db.tables.skill2env import Skill2EnvTaskOrigin
 from ge_api.services.agent_receipts import replaced_by_retry
 from ge_api.services.benchmark_access import shared_job
+from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.trial_policy import (
     authoritative_trial,
     completed_graded_run,
@@ -93,6 +96,59 @@ def job_visible_to(principal: Principal | None) -> sa.ColumnElement[bool]:
             sa.and_(public_task, ~generated, ~draft),
         ),
     )
+
+
+class CountedBy:
+    """Which board builders may count a trial of one change's *jobs*: an account id, or
+    None for the community pool a public board is built from; each read once."""
+
+    def __init__(self, jobs: Iterable[UUID]) -> None:
+        """Remember the change's jobs; nothing is read until a builder is asked."""
+        self.jobs = sorted(set(jobs))
+        self._seen: dict[str | None, bool] = {}
+        self._trials: list[UUID] | None = None
+
+    async def stored_on(self, session: AsyncSession, table: Any) -> Any:
+        """A filter on a stored board *table*: the row stores a trial of these jobs, so
+        its readers already read it and a change to its privacy must reach it."""
+        if self._trials is None:
+            self._trials = sorted(
+                await session.scalars(
+                    sa.select(Trial.trial_id).where(
+                        Trial.job_id == sa.any_(uuid_array(self.jobs))
+                    )
+                )
+            )
+        if not self._trials:
+            return sa.false()
+        trials = uuid_array(self._trials)
+        stored = [table.trial_ids.op("&&")(trials)]
+        if hasattr(table, "page_trial_ids"):
+            stored.append(table.page_trial_ids.op("&&")(trials))
+        return sa.or_(*stored)
+
+    async def __call__(self, session: AsyncSession, builder: str | None) -> bool:
+        """Whether a board built as *builder* may count a trial of these jobs; a gone
+        account counts nothing, since its board stores nothing."""
+        if builder not in self._seen:
+            self._seen[builder] = await self._reads(session, builder)
+        return self._seen[builder]
+
+    async def _reads(self, session: AsyncSession, builder: str | None) -> bool:
+        """`trial_visible_to` for an account, the public pool's clause for None."""
+        if not self.jobs:
+            return False
+        if builder is None:
+            rule = public_task_trial_clause()
+        else:
+            principal = await DatabasePrincipalRepository.read_principal(
+                session, builder
+            )
+            if principal is None:
+                return False
+            rule = trial_visible_to(principal)
+        found = sa.exists().where(Trial.job_id == sa.any_(uuid_array(self.jobs)), rule)
+        return bool(await session.scalar(sa.select(found)))
 
 
 def task_versions(

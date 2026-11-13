@@ -11,6 +11,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.tables import (
+    CustomBenchmark,
     LeaderboardModelGroup,
     LeaderboardModelSettings,
 )
@@ -27,8 +28,22 @@ from ge_api.services.model_setup_tables import (
     SETUP_KINDS,
     lock_setup,
 )
+from ge_api.services.run_visibility import CountedBy
 
 logger = logging.getLogger(__name__)
+
+
+def _setup_builder() -> sa.ColumnElement[str | None]:
+    """Who a setup is built as: a benchmark's current owner, a personal setup's creator
+    ('' once gone), and the community pool (NULL) for a public dataset setup."""
+    return sa.case(
+        (LeaderboardModelSettings.kind == "benchmark", CustomBenchmark.owner_id),
+        (
+            LeaderboardModelSettings.kind == "custom",
+            sa.func.coalesce(LeaderboardModelSettings.created_by, ""),
+        ),
+        else_=sa.null(),
+    )
 
 
 async def setup_boards(
@@ -119,24 +134,51 @@ async def mark_model_group_settings(
     why: str = DATA,
     changes: Sequence[tuple[str, str, Iterable[str]]] = (),
     families: Collection[tuple[str, str]] | None = None,
+    counted: CountedBy | None = None,
 ) -> bool:
     """Mark an owner's setups, personal ones too, for its rebuild; with *families*, only
-    those that saved one or read their tasks live; True when one was marked."""
+    those that saved one or read their tasks live, and with *counted*, only those whose
+    builder may count the change's jobs; True when one was marked."""
     setup = SETUP_KINDS.get(kind)
     # A board kind with no settings owner column holds no model setups.
     if setup is None:
         return False
     column = setup.settings_column
+    # A setup already storing a trial of the change is marked whoever builds it.
+    stored = (
+        set()
+        if counted is None
+        else set(
+            await session.scalars(
+                sa.select(setup.table.settings_id).where(
+                    getattr(setup.table, setup.owner_column) == owner_id,
+                    await counted.stored_on(session, setup.table),
+                )
+            )
+        )
+    )
+    rows = await session.execute(
+        sa.select(
+            LeaderboardModelSettings.id,
+            LeaderboardModelSettings.definition,
+            _setup_builder(),
+        )
+        .outerjoin(
+            CustomBenchmark,
+            CustomBenchmark.benchmark_id
+            == LeaderboardModelSettings.custom_benchmark_id,
+        )
+        .where(column == owner_id)
+    )
     ids = [
         setup
-        for setup, definition in await session.execute(
-            sa.select(
-                LeaderboardModelSettings.id, LeaderboardModelSettings.definition
-            ).where(column == owner_id)
+        for setup, definition, builder in rows
+        if (
+            families is None
+            or (held := setup_families(definition)) is None
+            or held & set(families)
         )
-        if families is None
-        or (held := setup_families(definition)) is None
-        or held & set(families)
+        and (counted is None or setup in stored or await counted(session, builder))
     ]
     if ids:
         await mark_setups(session, kind, ids, why, changes)
