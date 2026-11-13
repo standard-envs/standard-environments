@@ -22,7 +22,7 @@ Order of a finished sign-in (`sign_in.py:27-38`): read the secret `alert-triage-
 ## State the fake must keep
 - Two OAuth clients, stored as Secret Manager text: the Desktop or web client in `alert-triage-gmail-oauth-client` and the web client in `alert-triage-gmail-web-client`. The token endpoint must accept their `client_id` and `client_secret`.
 - Authorization codes the consent page issues, each tied to client, `redirect_uri` and scopes, and redeemable once for a refresh token.
-- Refresh tokens that stay valid. A refresh must be paired with the client that issued it, which is why both secrets are written together.
+- Refresh tokens that stay valid. A refresh must be paired with the client that issued it, so both secrets are written, one after the other: the token, then the client (`src/intake/sign_in.py:37-38`). The two writes are not one. If the second fails, the newest token and the newest client belong to different clients, a later refresh can fail, and the callback answers 502; opening the sign-in link again writes both.
 - Access tokens. The plugin asks for a new one before every Gmail call and keeps none, so the Gmail fake must accept whatever this endpoint last issued. Secret Manager does not use these tokens; it gets `context.token` (see secret-manager.md).
 - A refresh answer must list the granted scopes in `scope`. If `gmail.settings.basic` is missing, Settings shows "needs sign in" (`sources.py:149`, `consent.py:16`).
 - A refresh that fails answers a non-200 with a JSON body whose `error` names the reason. Renewal then posts to Slack with the sign-in link and fails (`renewal.py:23-44`).

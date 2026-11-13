@@ -27,7 +27,7 @@ Host-side flow (`plugin_sign_in.py`): an admin opens `.../sign-in/github`. The h
 - `before` reads it, calls `GET /user`, and writes two files into the HOME of both the executor and triage (the fixer's shell) (`opening.py:51-55`, `session_login.py:35-46`):
   - `.config/gh/hosts.yml` holding `github.com:` with `oauth_token: <token>`, `user: <login>`, `git_protocol: https`.
   - `.gitconfig` with `[credential "https://github.com"]` helper reset then `helper = !gh auth git-credential`, and `[user]` `name` and `email = <id>+<login>@users.noreply.github.com`.
-- With no stored token, or a token `GET /user` refuses, neither file is written. The actor then ends needs-you with `there is no GitHub sign-in: press Sign in to GitHub on the Alert triage card` (`finish.py:22,92-93`).
+- With no stored token, or a token `GET /user` refuses, neither file is written. An actor that has a change to push then ends needs-you with `there is no GitHub sign-in: press Sign in to GitHub on the Alert triage card` (`finish.py:22,92-93`). With nothing to push, `publish` returns no-change first and the sign-in is never checked (`finish.py:88-90`).
 - The exchange refuses a token whose scope holds `workflow` (`github_sign_in.py:63-64`). The executor prompt says GitHub refuses a push that edits `.github/workflows/` (`execute/prompt.py:41-43`).
 
 ## State the fake must keep

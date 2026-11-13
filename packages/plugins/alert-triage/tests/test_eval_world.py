@@ -8,7 +8,7 @@ PLUGIN = Path(__file__).parents[1]
 EVALS = PLUGIN / "evals"
 # Any literal host after a scheme in either case and past any `user@`: a name, one label, an IP.
 # A host held in a variable or put together at run time is not seen by this scan.
-URL_HOST = re.compile(r"(?i)https?://(?:[^/\s\"'@]*@)?(\[[0-9a-f:.]+\]|[a-z0-9.-]+)")
+URL_HOST = re.compile(r"(?i)https?://(?:[^/?#\s\"'@]*@)?(\[[0-9a-f:.]+\]|[a-z0-9.-]+)")
 SCANNED = {".py", ".toml", ".md", ".sh", ".json", ".txt"}
 FAKED = "**Fake answers for:**"
 SECTIONS = (
@@ -89,6 +89,10 @@ def test_the_host_scan_reads_every_literal_form() -> None:
     text = "https://API.Example.com/x http://localhost:8080 https://10.0.0.7/y https://[2001:db8::1]:443/z"
     assert URL_HOST.findall(text) == ["API.Example.com", "localhost", "10.0.0.7", "[2001:db8::1]"]
     assert URL_HOST.findall("HTTPS://other.example/a https://api.github.com@other.example/b") == ["other.example"] * 2
+    assert (
+        URL_HOST.findall("https://other.example?mail=x@api.github.com https://other.example#x@y.z")
+        == ["other.example"] * 2
+    )
 
 
 def test_every_contract_has_the_sections_a_fake_is_built_from() -> None:

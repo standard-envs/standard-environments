@@ -17,9 +17,9 @@ Config: channel `C0CFMNLB1PF` in `src/config/settings.toml:8`. Allowed presser `
 | Method and path | What the plugin sends | What it reads from the answer | Call site |
 | --- | --- | --- | --- |
 | POST `https://slack.com/api/chat.postMessage`, plain | Header `Authorization: Bearer <bot token>`. JSON `{"channel": "C0CFMNLB1PF", "text": "<text>"}`, no `blocks`. Text is `*Alert triage* · <source> <ref> · looking at: <masked, escaped subject>` for the opening, and `*Alert triage* · the Gmail watch could not be renewed, so new alerts will stop arriving.` plus an error line (plus `Sign in again: <url>` for a consent failure) for renewal. | HTTP 2xx and `ok == true`, else the call counts as refused. Reads `ts` (string) and keeps it. | `slack.py:58`; `step/slack.py:33`; `renewal.py:52` |
-| POST `https://slack.com/api/chat.update` | Same header. JSON `{"channel", "ts": <kept ts>, "text": <closing text>}`, no `blocks` unless the ending needs you. | `ok == true` only. Anything else means "post fresh" (next row). | `slack.py:63`; `step/slack.py:71` |
+| POST `https://slack.com/api/chat.update` | Same header. JSON `{"channel", "ts": <kept ts>, "text": <closing text>}`, no `blocks` unless the ending needs you. | `ok == true` only. A refused update (non-2xx, or `ok` not true) means "post fresh" (the fourth row). An update whose answer is not JSON raises, `conclude` logs it, and nothing more is posted. | `slack.py:63`; `step/slack.py:71` |
 | POST `chat.update` with blocks | As above plus `"blocks": [section, actions]` (see "Blocks" below). Sent only when the run ends needs-you. | Same. | `step/slack.py:67,71` |
-| POST `chat.postMessage` with blocks | As the first row plus `blocks`. Sent when there is no kept `ts` (opening post failed) or the update was refused. | Same. | `step/slack.py:73` |
+| POST `chat.postMessage`, the closing text posted fresh | As the first row, with the closing text. It carries `blocks` only when the run ends needs-you; a ready or no-change ending is posted plain. Sent when there is no kept `ts` (opening post failed) or the update was refused. | Same. | `step/slack.py:67,73` |
 | POST (Slack to us) `/api/slack/interactions`, relayed to API `POST /plugin-events/slack` | Form body `payload=<url-encoded JSON>`. Headers `X-Slack-Signature`, `X-Slack-Request-Timestamp`. See "Button press" below. | Host answers 200 with empty body, then works after the 200. | `route.ts:10`; `routers/plugin_slack.py:94` |
 | POST `<response_url>` (must start `https://hooks.slack.com/`) | JSON `{"replace_original": true, "text": "<original text>\n<reply>"}` after an answered press, or `{"replace_original": false, "response_type": "ephemeral", "text": "<reply>"}` for a refused or empty press. No auth header. | `raise_for_status`; a failure is logged and dropped. | `routers/plugin_slack.py:38-58,91`; `services/plugin_slack.py:108-116` |
 
@@ -50,15 +50,16 @@ Joined with newlines, then redacted and escaped (`& < >` only), empty lines drop
 ## State the fake must keep
 - A message store per channel: on `chat.postMessage` assign a unique `ts` string shaped `<seconds>.<6 digits>` (recorded: `1794175346.192179`) and keep `text` and `blocks`.
 - `chat.update` finds the message by `channel` plus `ts`, replaces `text`, and replaces `blocks` when sent. What Slack does to old blocks when none are sent is not confirmed.
+- A request log that is only ever added to: each `chat.postMessage`, `chat.update` and `response_url` call with its body and time. An update overwrites the message, so the opening text survives only here.
 - The fake must serve `https://slack.com/api` (hard-coded default, `slack.py:14`) and `https://hooks.slack.com/` over TLS the plugin trusts. A `response_url` on any other host is dropped.
 - To test presses, the fake must sign requests with the secret the API holds and send form-encoded `payload=`.
 
 ## What a verifier can read back
-- Exactly one opening message per run in channel `C0CFMNLB1PF`, posted when the step starts, with `looking at:` in its text.
+- Exactly one opening message per run in channel `C0CFMNLB1PF`, posted when the step starts, with `looking at:` in its text. Read from the request log, since the update replaces that text in the store.
 - After a ready pull request: the same `ts` now reads `Pull request ready for your review: #<n> https://github.com/davidbzyk/general-environments/pull/<n>` and a `Run:` line. No blocks.
 - After needs-you: same `ts`, text holding an outcome line that starts `#<n> needs you:` or `Needs you:` (the alert heading and the summary come before it), and two buttons `run_again` and `close`.
 - If the update was refused, a second message holds the closing text and the first keeps its opening text.
-- After a press: the original message text plus one reply line naming `<@U...>`, without buttons.
+- After a press the host answered: the original message text plus one reply line naming `<@U...>`, without buttons. After a press it refused (a user not allowed, an empty press): the message and its buttons are unchanged, and the log holds one `response_url` call with `replace_original: false`.
 
 ## Recorded bodies we hold
 - `tests/data/slack/post-message.json`: the answer to `chat.postMessage` (`ok`, `channel`, `ts`, `message` with `bot_id`, `app_id`, `team`, `bot_profile`, a `rich_text` block). Used by `tests/test_slack.py:13`.

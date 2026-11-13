@@ -40,12 +40,17 @@ All five must hold. A run that misses one is not resolved.
 
 ## When the alert needs no change
 
-A closed Google Cloud alert, a duplicate, or one a merged change already covers.
+A duplicate of an alert an open pull request covers, one a merged change already fixed, or a
+closed Google Cloud alert whose cause is gone. Closed alone does not decide it: a log-based alert
+closes itself within minutes, so a closed alert whose cause is still in the code is real and
+belongs to the section above. The plugin's own proof is narrower still: the alert is listed
+closed and its policy has not fired since (`src/graph/alert_triage/triage/proof.py:123-140`).
 
 - No branch is pushed and no pull request is opened.
 - The proof the decision rests on is in the run's evidence, written by a tool and not by the
-  agent: the alert listed as closed, the pull request that names this alert, or the scan with no
-  vulnerable copy.
+  agent: the alert listed as closed with no later alert of its policy, the pull request that
+  names this alert, the scan with no vulnerable copy, or for a site notice that names no package
+  the live check of its pages (`evidence/url-checks.json`).
 - The alert email carries the label for that outcome.
 - The Slack message says no change was needed and why, with the proof linked.
 
