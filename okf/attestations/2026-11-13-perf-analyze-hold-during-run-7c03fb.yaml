@@ -1,0 +1,14 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/perf/analyze-hold-during-run"
+  at: "2026-11-13T16:00:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md changed (a board under a score mark now keeps its statistics until its run ends, and only its leaderboard page is stored). Searched the note for score mark, light build, recalculat and run is in progress; it was not re-read in full."
+  details: "campaigns.md has no statement about how an Analyze board is rebuilt during a run; any match is about campaign cells, which this change does not touch."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/perf/analyze-hold-during-run"
+  at: "2026-11-13T16:00:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because docs_seed/analyze.json changed (one sentence in the Analyze guide's note now says statistics hold during a run and the leaderboard updates live). Searched the note for analyze.json, recalculat and run is in progress; it was not re-read in full."
+  details: "The guide's block ids, structure and seeding are unchanged; only one block's text changed. docs-authoring.md describes how guides are authored and seeded, not this guide's wording."

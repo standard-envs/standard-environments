@@ -10,7 +10,6 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_analyze_board import THREE, _launch, _scored
 from test_analyze_board_public import _dataset, _round
-from test_analyze_light_build import _same
 from test_custom_benchmark_rounds_api import (
     FINISHED,
     OWNER,
@@ -296,16 +295,15 @@ async def test_a_job_scored_under_a_model_groups_data_mark_reaches_its_board(
     assert await rebuild_owner(sessions, "benchmark", owner)
     [(_, why)] = (await analyze_parts.marks_of(session, [board])).values()
     assert why == "score"
+    built = await analyze_parts.read_document(session, board)
     with statement_log(session) as statements:
         assert not await rebuild_owner(sessions, "benchmark", owner)
-    assert [s for s in statements if "FROM analyze_board_cells c JOIN names" in s]
+    # The run is still going, so the pass holds the board's statistics.
+    assert not [s for s in statements if "FROM analyze_board_cells c JOIN names" in s]
     assert await analyze_parts.marks_of(session, [board]) == {}
     await session.refresh(context.row)
     assert not context.row.dirty
-    light = await analyze_parts.read_document(session, board)
-    await mark_setups(session, "benchmark", [context.row.id])
-    await rebuild_owner(sessions, "benchmark", owner)
-    assert _same(light, await analyze_parts.read_document(session, board))
+    assert await analyze_parts.read_document(session, board) == built
 
 
 async def test_a_going_run_keeps_an_error_on_a_version_another_group_sampled(

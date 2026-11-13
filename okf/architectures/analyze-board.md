@@ -32,7 +32,7 @@ covers:
   - "services/api/tests/test_analyze_judging.py"
   - "services/api/tests/test_analyze_sectors.py"
   - "services/api/migrations/versions/20261112_drop_board_config_sampled.py"
-  - "services/api/tests/test_analyze_light_build.py"
+  - "services/api/tests/test_analyze_hold_during_run.py"
   - "services/api/src/ge_api/services/board_inputs.py"
   - "services/api/migrations/versions/20261103_trial_failure_class.py"
   - "services/api/migrations/versions/20261103_analyze_board_cells.py"
@@ -836,10 +836,23 @@ mark, whose value gathers what each job changed as (task org, task name, digests
 digests are the new projection's and those of the outcomes it replaced, so a trial re-keyed
 to another digest (`completed_rounds._rekey_recent_trials`) names its old configuration
 too. The pass hands each board its changes (`analyze_parts.SCORED`), and `_document` then
-builds it light (`_light_document`), for Standard, dataset and model boards alike.
+holds the board, for Standard, dataset and model boards alike.
 
-A light build computes the leaderboard page and the selection as a whole build does, since
-the stored page every leaderboard read serves is rewritten by the same pass. It stores the
+**A board under a score mark keeps its statistics until the run ends (2026-11-13).** The
+pass still computes the leaderboard page and the selection and stores the page, so every
+leaderboard read stays current as scores arrive; `_document` returns no document for a built
+board and `_store_board` leaves its parts, trial ids and `computed_at` alone. The run's last
+job sets a data mark (above), and that pass builds the statistics once. The Analyze page
+says so while the mark is a score mark: "A run is in progress. The leaderboard updates as
+scores arrive; these statistics are calculated once, when the run finishes." This holds on
+every execution lane, since it reads only stored trials and the run's job states. A board
+not yet built still builds whole. The reason: on a 166-job run a score landed during every
+pass, the mark never cleared, its list of changes grew (38, 39, 40 across three reads) and
+the board showed "Scores are being recalculated" for the whole run.
+
+Until then a score mark took a light build, described here because `_light_document`,
+`store_light` and `store_inputs(whole=False)` are still in the code, unreached, until their
+removal. It computed the page and the selection as a whole build does. It stored the
 inputs first (`store_inputs(whole=False, tasks, only)`): every configuration's trials, and
 the cells of the changed families for the configurations holding a changed digest, plus
 any task whose counted trials moved (a completed round brings a whole round of tasks in).

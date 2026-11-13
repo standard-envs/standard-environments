@@ -10,6 +10,7 @@ const SOURCE = { kind: "custom", id: BENCHMARK, groupId: GROUP, partitionId: "" 
 const STATUS = { board_id: "11111111-1111-4111-8111-111111111111", judge_board_id: null, computed_at: "2026-10-23T14:00:00+00:00",
   scores_updating: true, scores_stale: false, regrades: stored.stats.regrades, replicated: true, building: true };
 const MARK = { part: '["stale"]', digest: "2026-10-30 21:00:00+00", content: { why: "definition" } };
+const SCORE_MARK = { ...MARK, content: { why: "score" } };
 
 const zero = vi.hoisted(() => ({ parts: [] as unknown[] }));
 vi.mock("./echart", () => ({
@@ -72,4 +73,14 @@ it("keeps a drawn board on screen while a rebuild of it runs", async () => {
   expect(await screen.findByText(/Scores are being recalculated/)).toBeTruthy();
   expect(screen.queryByText(/Building this board/)).toBeNull();
   expect(screen.getByRole("heading", { name: "Outcome and quality" })).toBe(heading);
+});
+
+it("says a run is in progress, and not that scores are recalculated, under a score mark", async () => {
+  HTMLCanvasElement.prototype.getContext = () => null;
+  zero.parts = [SCORE_MARK, { part: '["board"]', digest: "1", content: stored }];
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ ...STATUS, scores_updating: false, building: false }), { status: 200, headers: { "content-type": "application/json" } })));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><AnalyzeBoard source={SOURCE} userId="owner" selected={[]} select={vi.fn()} limit={20} /></QueryClientProvider>);
+  expect(await screen.findByText(/A run is in progress\. The leaderboard updates as scores arrive/)).toBeTruthy();
+  expect(screen.queryByText(/Scores are being recalculated/)).toBeNull();
 });

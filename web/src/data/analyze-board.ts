@@ -200,6 +200,9 @@ export type BoardPart = { part: string; digest: string; content: unknown };
 export const BOARD_MARK = '["stale"]';
 /** Whether a board's replicated parts include its stale mark. */
 export const isMarked = (parts: readonly Pick<BoardPart, "part">[]): boolean => parts.some((p) => p.part === BOARD_MARK);
+/** Whether the mark is a score mark: a run is still going, and the board's statistics wait for its end. */
+export const isHeldForRun = (parts: readonly Pick<BoardPart, "part" | "content">[]): boolean =>
+  parts.some((p) => p.part === BOARD_MARK && (p.content as { why?: string } | null)?.why === "score");
 /** The parts that make up a board's document, the mark left out. */
 export const documentParts = <T extends Pick<BoardPart, "part">>(parts: readonly T[]): T[] => parts.filter((p) => p.part !== BOARD_MARK);
 /** Whether the parts hold a built document: a group just saved holds only its mark until its first rebuild. */

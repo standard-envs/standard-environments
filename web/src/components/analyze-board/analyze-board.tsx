@@ -2,7 +2,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { analyzeBoardKey, boardFromParts, boardSourceKey, documentParts, fetchAnalyzeBoard, fetchAnalyzeBoardStatus, isBuilt, isMarked, type BoardConfiguration, type BoardJudge, type BoardSource } from "@/data/analyze-board";
+import { analyzeBoardKey, boardFromParts, boardSourceKey, documentParts, fetchAnalyzeBoard, fetchAnalyzeBoardStatus, isBuilt, isHeldForRun, isMarked, type BoardConfiguration, type BoardJudge, type BoardSource } from "@/data/analyze-board";
 import { CustomBenchmarkRequestError } from "@/data/custom-benchmarks-client";
 import { DatasetRequestError } from "@/data/dataset-client";
 import { CARDS, SECTORS, type Card } from "./board-cards";
@@ -211,6 +211,7 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
   // so a job end that only bumps it refetches nothing, and its clearing does.
   const boardId = ids?.board_id;
   const marked = Array.isArray(parts) && isMarked(parts);
+  const heldForRun = Array.isArray(parts) && isHeldForRun(parts);
   const digest = Array.isArray(parts)
     ? `${marked}:${documentParts(parts).map((p) => `${p.part}=${p.digest}`).sort().join("|")}` : undefined;
   const seen = useRef<{ boardId: string; digest: string }>(undefined);
@@ -332,7 +333,8 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
       <span><b className="font-mono text-text">{m.ids.length}</b> {say(m, "run groups")}, <b className="font-mono text-text">{m.complete.length}</b> complete</span>
       <span>Calculated {new Date(read.data.computed_at).toLocaleString()}</span>
     </div>
-    {read.data.scores_updating || marked ? <p role="status" className="text-sm text-warn">Scores are being recalculated; {replica && ids?.replicated ? "this board refreshes when the new statistics are stored." : "reload to see the new statistics."}</p> : null}
+    {heldForRun ? <p role="status" className="text-sm text-warn">A run is in progress. The leaderboard updates as scores arrive; these statistics are calculated once, when the run finishes.</p>
+      : read.data.scores_updating || marked ? <p role="status" className="text-sm text-warn">Scores are being recalculated; {replica && ids?.replicated ? "this board refreshes when the new statistics are stored." : "reload to see the new statistics."}</p> : null}
     {read.isRefetchError ? <p role="status" className="text-sm text-warn">Could not refresh ({read.error?.message}); showing the statistics last read.</p> : null}
     {read.data.scores_stale ? <p role="status" className="text-sm text-warn">Some scores are out of date and queued for recalculation.</p> : null}
     {attention?.(m, read.data.computed_at)}

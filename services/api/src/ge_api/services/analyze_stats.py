@@ -859,9 +859,9 @@ async def _document(
     group: dict[str, Any],
     windows: Mapping[UUID, tuple[int, int]] | None = None,
     board: UUID | None = None,
-) -> tuple[list[UUID], list[UUID], dict[str, Any], BoardInputs]:
+) -> tuple[list[UUID], list[UUID], dict[str, Any] | None, BoardInputs]:
     """One board's counted trials and runs, its document and the stored inputs that
-    choice makes; under a score mark it is built light from *board*'s stored rows."""
+    choice makes; no document under a score mark, which holds *board*'s stored one."""
     chosen = _selection(items, incomplete, windows)
     samples = len(chosen["trials"])
     # The leaderboard samples only graded attempts; the outcome tables count failures.
@@ -902,16 +902,11 @@ async def _document(
     }
     runs = chosen["runs"] if source.runs else []
     changes = (SCORED.get() or {}).get(board) if board is not None else None
-    if board is not None and changes is not None:
-        light = await _light_document(
-            session, board, chosen, inputs, params, document, changes
-        )
-        # Review (a kept section may hold a trial that left) does not hold: a retry
-        # keeps its trial's run group, submitter and privacy (0 of 513 production
-        # retries differ), no run group mixes either (0 of 133) and no board counts
-        # an owner-only trial (0 of 5,763 members, 2026-11-10 copy).
-        if light is not None:
-            return [UUID(t) for t in trials], runs, light, inputs
+    # A run still going: its statistics wait for the run's end, when a data mark builds
+    # them once. A light build per pass never caught up with the scores (2026-11-13).
+    held = board is not None and changes is not None
+    if held and await built_boards(session, [board] if board else []):
+        return [UUID(t) for t in trials], runs, None, inputs
     for name, sql in q.DESCRIPTIVE:
         result = await session.execute(sa.text(sql), params)
         document[name] = [dict(row._mapping) for row in result]
@@ -987,11 +982,15 @@ async def _store_board(
     row: StoredBoard,
     trials: list[UUID],
     runs: list[UUID],
-    document: dict[str, Any],
+    document: dict[str, Any] | None,
     inputs: BoardInputs | None = None,
 ) -> None:
     """Store a board row's ids and document as parts, moving `computed_at` only when
-    something did."""
+    something did; with no document the row's page is stored and the board is held."""
+    if document is None:
+        session.add(row)
+        await session.flush()
+        return
     row.trial_ids, row.run_group_ids = trials, runs
     session.add(row)
     moved = session.is_modified(row)
@@ -1148,7 +1147,8 @@ async def _refresh_group(
             board=kept[partition].board_id if partition in kept else None,
         )
         # The leaderboard's own first partition, which a read naming none returns.
-        document["group"]["default"] = current is pages[0]
+        if document is not None:
+            document["group"]["default"] = current is pages[0]
         covered, _ = _carried(trials, (*current.items, *current.incomplete))
         tasks = {*compared, *await _trial_tasks(session, covered)}
         if group.legacy:
