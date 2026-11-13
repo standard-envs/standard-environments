@@ -54,12 +54,10 @@ raw AS (
 MEMBERS_FROM_ARRAYS = """m(config, trial_id) AS (
   SELECT * FROM unnest(CAST(:configs AS text[]), CAST(:trials AS uuid[])))"""
 
-#: The counted trials of a stored board's configurations, optionally of some tasks.
+#: The counted trials of a stored board's configurations.
 MEMBERS_FROM_TABLE = """m(config, trial_id) AS (
   SELECT config_key, trial_id FROM analyze_board_trials
-   WHERE board_id = :board AND config_key = ANY(CAST(:config_keys AS text[]))
-     AND (CAST(:tasks AS text[]) IS NULL
-          OR task_org || '/' || task_name = ANY(CAST(:tasks AS text[]))))"""
+   WHERE board_id = :board AND config_key = ANY(CAST(:config_keys AS text[])))"""
 
 
 def _filled(body: str, members: str) -> str:

@@ -333,8 +333,8 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
       <span><b className="font-mono text-text">{m.ids.length}</b> {say(m, "run groups")}, <b className="font-mono text-text">{m.complete.length}</b> complete</span>
       <span>Calculated {new Date(read.data.computed_at).toLocaleString()}</span>
     </div>
-    {heldForRun ? <p role="status" className="text-sm text-warn">A run is in progress. The leaderboard updates as scores arrive; these statistics are calculated once, when the run finishes.</p>
-      : read.data.scores_updating || marked ? <p role="status" className="text-sm text-warn">Scores are being recalculated; {replica && ids?.replicated ? "this board refreshes when the new statistics are stored." : "reload to see the new statistics."}</p> : null}
+    {heldForRun && <p role="status" className="text-sm text-warn">A run is in progress. The leaderboard updates as scores arrive; these statistics are calculated once, when the run finishes.</p>}
+    {!heldForRun && (read.data.scores_updating || marked) && <p role="status" className="text-sm text-warn">Scores are being recalculated; {replica && ids?.replicated ? "this board refreshes when the new statistics are stored." : "reload to see the new statistics."}</p>}
     {read.isRefetchError ? <p role="status" className="text-sm text-warn">Could not refresh ({read.error?.message}); showing the statistics last read.</p> : null}
     {read.data.scores_stale ? <p role="status" className="text-sm text-warn">Some scores are out of date and queued for recalculation.</p> : null}
     {attention?.(m, read.data.computed_at)}

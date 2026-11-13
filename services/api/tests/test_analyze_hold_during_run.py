@@ -194,3 +194,27 @@ async def test_a_job_scored_while_a_whole_build_runs_is_held_too(
     assert [why for _, why in marks.values()] == ["score"]
     [held] = await _boards(session, benchmark)
     assert held.document == built.document
+
+
+async def test_a_score_mark_that_outlived_its_run_builds_the_statistics(session, users):
+    """A score mark whose run has since ended, with no data mark set for it, is not
+    held: the next pass builds the statistics whole and clears the mark."""
+    benchmark, tasks, launch, going = await _going_run(session)
+    job, _ = await _trial(session, launch, tasks[1], model=LATE, reward=0.25)
+    await _slot(session, launch, tasks[1], job)
+    await session.flush()
+    await drain_score_queue(session)
+    [held] = await _boards(session, benchmark)
+    marks = await analyze_parts.marks_of(session, [held.board_id])
+    assert [why for _, why in marks.values()] == ["score"]
+    # The run ends with no drain, so nothing replaces the score mark with a data mark.
+    going.status = RunStatus.SUCCEEDED
+    await session.flush()
+    with statement_log(session) as statements:
+        await rebuild_all_marked(worker_sessions(session))
+    assert [s for s in statements if any(mark in s for mark in STATISTICS)]
+    [whole] = await _boards(session, benchmark)
+    assert whole.computed_at > held.computed_at
+    # That pass's commit projected the run's end, which set the data mark a drain sets.
+    await rebuild_all_marked(worker_sessions(session))
+    assert not await analyze_parts.marks_of(session, [whole.board_id])

@@ -808,7 +808,7 @@ run group, job or attempt flag changed, a cell when its `n, mean, sd, lo, hi` di
 cells a recalculation left out are deleted, so a rebuild of an unchanged board writes none.
 `write_cells` reads the configuration's stored `(task, key)` pairs, leaves out the ones it
 just calculated, and deletes the rest by key through the primary key, sending no delete
-when none is gone (2026-11-12). The delete used to take the kept list and join it. A
+when none is gone (2026-11-12). Since 2026-11-13 it always covers the whole configuration: the task scope and the changed-task list served only the removed mid-run build. The delete used to take the kept list and join it. A
 prepared statement's generic plan does not know the list's length, and which join it picks
 turns on small differences in the table's statistics. Production picked a hash join: 4,075
 runs at a mean 17 ms over six hours (Query Insights, 2026-11-12). A copy of the same data
@@ -850,7 +850,7 @@ pass, the mark never cleared, its list of changes grew (38, 39, 40 across three 
 the board showed "Scores are being recalculated" for the whole run.
 
 A board is held only while a run that ran one of the changed tasks still has a job going
-(`watched_groups.run_going_on`); a score mark that outlived its run, as one gathered under
+(`run_group_reruns.run_going_on`, beside `unsettled`); a score mark that outlived its run, as one gathered under
 a stronger mark can, builds whole on its next pass, so no board stays held after its run.
 The held board's score mark is not cleared by the pass that held it (`analyze_parts.HELD`),
 so the notice stays up between scores; a model setup is still stamped built. The run's

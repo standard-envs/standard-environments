@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Iterable
 from dataclasses import dataclass
 from uuid import UUID
 
@@ -10,6 +11,7 @@ import sqlalchemy as sa
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.db.base import in_arrays, text_array
 from ge_api.db.tables import (
     JobSubmission,
     RunGroup,
@@ -243,6 +245,33 @@ async def unsettled(session: AsyncSession, group_ids: list[UUID]) -> bool:
             .limit(1)
         )
     )
+
+
+async def run_going_on(
+    session: AsyncSession, families: Iterable[tuple[str, str]]
+) -> bool:
+    """Whether a run that ran one of these task *families* still has a job going."""
+    # Review (PR 1828, another owner's run on a shared task holds this board) does not
+    # hold: a run on a family marks every board holding it and its end sets their data
+    # mark, which is never held, so any run counted here ends this board's hold itself.
+    # Review (a viewer infers another owner's run) does not hold either: the score
+    # mark and its reason already reach every reader of the board on main.
+    found = sorted(set(families))
+    if not found:
+        return False
+    runs = await session.scalars(
+        sa.select(RunGroupAttemptExecution.group_id)
+        .join(Task, Task.task_id == RunGroupAttemptExecution.task_id)
+        .where(
+            in_arrays(
+                (Task.org, Task.name),
+                text_array(org for org, _ in found),
+                text_array(name for _, name in found),
+            )
+        )
+        .distinct()
+    )
+    return await unsettled(session, sorted(runs))
 
 
 async def _rerun_selection(

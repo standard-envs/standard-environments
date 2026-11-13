@@ -129,6 +129,7 @@ from ge_api.services.metric_registry import (
 )
 from ge_api.services.model_setup_tables import SETUP_KINDS, setup_kind
 from ge_api.services.observability import authorize_trial_set, trial_set_readable
+from ge_api.services.run_group_reruns import run_going_on
 from ge_api.services.run_visibility import job_visible_to
 from ge_api.services.score_state import scores_state
 from ge_api.services.stored_leaderboard import (
@@ -604,17 +605,6 @@ def _task_rows(
     ]
 
 
-async def _run_going(
-    session: AsyncSession, changes: Sequence[tuple[str, str, Sequence[str]]]
-) -> bool:
-    """Whether a run on a changed task is still going: a score mark that outlived its
-    run (gathered under a stronger mark) then builds whole, so no board stays held."""
-    # Imported here because the watch reads this module's board owners.
-    from ge_api.services.watched_groups import run_going_on
-
-    return await run_going_on(session, {(org, name) for org, name, _ in changes})
-
-
 async def _document(
     session: AsyncSession,
     source: BoardSource,
@@ -625,7 +615,7 @@ async def _document(
     board: UUID | None = None,
 ) -> tuple[list[UUID], list[UUID], dict[str, Any] | None, BoardInputs]:
     """One board's counted trials and runs, its document and the stored inputs that
-    choice makes; no document under a score mark, which holds *board*'s stored one."""
+    choice makes; no document for a built *board* held for a run still going."""
     chosen = _selection(items, incomplete, windows)
     samples = len(chosen["trials"])
     # The leaderboard samples only graded attempts; the outcome tables count failures.
@@ -667,14 +657,14 @@ async def _document(
     runs = chosen["runs"] if source.runs else []
     changes = (SCORED.get() or {}).get(board) if board is not None else None
     # A run still going: its statistics wait for the run's end, when a data mark builds
-    # them once. A light build per pass never caught up with the scores (2026-11-13).
+    # them once. A score mark that outlived its run builds whole: no board stays held.
     # Review (decide the hold before the selection) does not hold: the stored page
     # needs these trials and runs, and what follows them here is the statistics.
     if (
         board is not None
         and changes is not None
         and await built_boards(session, [board])
-        and await _run_going(session, changes)
+        and await run_going_on(session, {(org, name) for org, name, _ in changes})
     ):
         if (kept := HELD.get()) is not None:
             kept.add(board)

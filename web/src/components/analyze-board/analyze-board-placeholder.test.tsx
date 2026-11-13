@@ -75,6 +75,7 @@ it("keeps a drawn board on screen while a rebuild of it runs", async () => {
   expect(screen.getByRole("heading", { name: "Outcome and quality" })).toBe(heading);
 });
 
+/** The replica's score mark alone picks the held notice; the status read says nothing of it. */
 it("says a run is in progress, and not that scores are recalculated, under a score mark", async () => {
   HTMLCanvasElement.prototype.getContext = () => null;
   zero.parts = [SCORE_MARK, { part: '["board"]', digest: "1", content: stored }];
@@ -85,6 +86,7 @@ it("says a run is in progress, and not that scores are recalculated, under a sco
   expect(screen.queryByText(/Scores are being recalculated/)).toBeNull();
 });
 
+/** No mark in the replica: the status read's `run_in_progress` alone picks the held notice. */
 it("says a run is in progress to a viewer Zero does not serve, from the status read", async () => {
   HTMLCanvasElement.prototype.getContext = () => null;
   zero.parts = [{ part: '["board"]', digest: "1", content: stored }];

@@ -63,7 +63,7 @@ DATA, DEFINITION = "data", "definition"
 #: statistics. Its changes are (task org, task name, config digests) per scored job.
 SCORE = "score"
 #: The boards a rebuild step found under a score mark, each with its changes: such a
-#: board, once built, is held until its run ends.
+#: board, once built, is held while a run on those tasks is still going.
 SCORED: ContextVar[Mapping[UUID, Sequence[tuple[str, str, Sequence[str]]]] | None] = (
     ContextVar("analyze_scored", default=None)
 )
