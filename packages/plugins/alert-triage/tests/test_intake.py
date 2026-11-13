@@ -64,6 +64,8 @@ class Mailbox:
         #: Messages whose label write Gmail refuses for quota, and a mailbox the token cannot read.
         self.over_quota_labels: set[str] = set()
         self.forbidden = False
+        #: The mailbox history id a label's listing answers with, when not the recorded one.
+        self.listed_through: dict[str, int] = {}
         self.records: dict[str, int] = {}
 
     def handle(self, request: httpx.Request) -> httpx.Response:
@@ -96,7 +98,9 @@ class Mailbox:
                 added = [{"message": {"id": mail_id, "threadId": mail_id}} for mail_id in ids]
                 body["history"] = [{"id": str(self.records[a["message"]["id"]]), "messagesAdded": [a]} for a in added]
             if not ids:
-                body = _recorded("history-empty.json")["body"]
+                body = copy.deepcopy(_recorded("history-empty.json")["body"])
+            if listed_through := self.listed_through.get(request.url.params["labelId"]):
+                body["historyId"] = str(listed_through)
             return httpx.Response(200, json=body)
         if path == "/messages":
             label = request.url.params["labelIds"]
@@ -318,6 +322,19 @@ def test_a_backlog_cut_short_by_gmails_quota_keeps_what_it_read(ingest, mailbox)
     assert [e.key for e in batch.events] == ["m-1", "m-2"]
     assert batch.state == {CURSOR_KEY: "3862400"}
     assert batch.retry_after == 60
+
+
+def test_a_quota_cut_never_passes_what_an_earlier_labels_listing_covered(ingest, mailbox) -> None:
+    """Greptile, PR 1817: labels are listed one after another, so mail can land under the first
+    after its listing; the cursor stays at or below what every listing covered."""
+    _backlog(mailbox)
+    mailbox.listed_through = {AIKIDO_LABEL: 3862350}
+    mailbox.over_quota = {"m-3"}
+
+    batch = ingest(_context(), [NOTICE])
+
+    assert [e.key for e in batch.events] == ["m-1", "m-2"]
+    assert batch.state == {CURSOR_KEY: "3862350"}
 
 
 def test_a_quota_cut_inside_one_history_record_reads_that_record_again(ingest, mailbox) -> None:

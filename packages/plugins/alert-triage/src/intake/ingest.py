@@ -145,16 +145,17 @@ def _read(context: TriggerContext) -> TriggerBatch:
                         issue,
                     )
                 )
-            # The cursor never moves back: the standalone store keeps the greater of the two.
             except QuotaExceeded:
                 if record_id is None:
                     raise  # a re-list has no record to stop at, so it is read again whole
-                # Keep what was read: stop at the last record before this message's, an id Gmail gave
-                # (an id it did not give can be refused). Mail sharing this record is read again.
+                # Keep what was read: stop at the last record before this message's, and never past what
+                # every label's listing covered. Both are ids Gmail gave; mail at this record is read again.
                 logger.warning("gmail's allowance ran out with %d of %d alert mails unread", len(ids) - read, len(ids))
                 before = [record for record in list(ids.values())[:read] if record is not None and record < record_id]
-                next_cursor, retry_after = max(before, default=int(stored.value)), _QUOTA_WINDOW_SECONDS
+                next_cursor = min(max(before, default=int(stored.value)), next_cursor)
+                retry_after = _QUOTA_WINDOW_SECONDS
                 break
     if retry_after and next_cursor <= int(stored.value):
         return TriggerBatch(tuple(events), retry_after=retry_after)  # nothing new to store
+    # The cursor never moves back: the standalone store keeps the greater of the two.
     return TriggerBatch(tuple(events), {key: str(max(int(stored.value), next_cursor))}, retry_after)
