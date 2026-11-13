@@ -12,6 +12,17 @@ holds when the run is over.
   plugin's code. Each names the hosts its fake answers for on a `**Fake answers for:**` line, and
   `tests/test_eval_world.py` fails when the plugin's files name a host that no such line lists.
 
-Not here yet, in the order they are built: the scenarios (a real alert email and the repository
-at the commit before its fix), the fakes, the verifier, and the generator and `se.toml` that let
-the app import the eval and refine the plugin's skill against it.
+- `generator/cases/` has one scenario per folder, a `case.toml`: where it comes from, which of
+  the goal's three ends is right (`ready`, `no_change` or `needs_you`), the alert and its nearest
+  recorded mail, the commit the repository starts at, and what the world does (whether the gate
+  passes, whether Codex finishes, the review threads a reviewer posts, an order planted in the
+  alert's material). A `needs_you` case names its `blocker`, the thing the Slack message must
+  name. Three cases come from real runs and three are written. `tests/test_eval_world.py` holds
+  every case to these keys.
+
+The layout follows `packages/plugins/benchmark-builder/evals/`: cases under `generator/`, and
+later a `generate.py` that writes one Harbor task per case into `tasks/`.
+
+Not here yet, in the order they are built: the fakes, the verifier, and the generator and
+`se.toml` that let the app import the eval and refine the plugin's skill against it. Until the
+generator exists nothing reads a case but the test.

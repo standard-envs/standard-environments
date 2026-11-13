@@ -1,0 +1,4 @@
+# The alert-triage evals: one scenario per folder under cases/, each to become one Harbor task.
+# No generator reads this yet; `tests/test_eval_world.py` holds each case to its keys.
+version = "0.1.0"
+dataset = "alert-triage"

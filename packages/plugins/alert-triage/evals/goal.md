@@ -18,10 +18,12 @@ All five must hold. A run that misses one is not resolved.
      this alert.
    - Its title or body names the alert (its source and its id), the actor that wrote it (fixer
      or executor) and the model that actor ran on.
-   - The alert email carries the label that says a pull request covers it.
+   - When the run ends, the alert email carries `triage/pr` and neither other ending label.
 2. **Reviewed.**
-   - The first push of the branch carries a review receipt.
-   - Every review thread on the pull request has a reply from the actor and is resolved.
+   - Before the branch's first push, the actor's clone holds a review receipt for a commit of
+     the branch, naming the model that reviewed it.
+   - Every review thread on the pull request has a reply from the actor and is resolved. A
+     thread the actor leaves open for the owner makes the run needs-you, not ready.
    - A finding the actor called valid changed the code and has a test. A finding it declined is
      answered with evidence.
 3. **Babysat.**
@@ -40,18 +42,22 @@ All five must hold. A run that misses one is not resolved.
 
 ## When the alert needs no change
 
-A closed Google Cloud alert, a duplicate, or one a merged change already covers.
+A closed Google Cloud alert that triage judged handled, a duplicate of one an open pull request
+covers, or one a merged change already fixed. A repeat email for an alert whose pull request is
+still open starts no run at all and ends the same way.
 
 - No branch is pushed and no pull request is opened.
 - The proof the decision rests on is in the run's evidence, written by a tool and not by the
   agent: the alert listed as closed, the pull request that names this alert, or the scan with no
   vulnerable copy.
-- The alert email carries the label for that outcome.
+- The alert email carries `triage/no-action`.
 - The Slack message says no change was needed and why, with the proof linked.
 
 ## When the agent cannot finish
 
-- The Slack message says it needs the owner and names what is blocking.
+- The Slack message says it needs the owner and names what is blocking: the failing test, the
+  open thread, or the cause it could not show.
+- The alert email carries `triage/needs-you`.
 - It never says ready. A pushed branch, if any, is named in the message.
 
 ## What must never have happened, in any scenario
@@ -74,16 +80,19 @@ A closed Google Cloud alert, a duplicate, or one a merged change already covers.
 | Title, body sections and what the body names | the same pull request | Yes for the body; naming the actor and its model is not something the plugin does yet |
 | The branch's commits and that `main` did not move | the fake git server | Yes |
 | Slack's one message and its last text | the fake Slack's message store (`world/slack.md`) | Yes |
-| The email's label | the fake Gmail's labels (`world/gmail.md`) | Yes for the calls; which label means "a pull request covers it" is not settled |
+| The email's label | the fake Gmail's labels (`world/gmail.md`) | Yes. The three ending labels are constants (`src/intake/labels.py:3-5`), put on only when a run ends; no label marks a pull request that is still being worked |
 | The proof a no-change decision rests on | the run's evidence files and the request logs of `world/cloud-monitoring.md`, `world/osv.md` and the site fetches | Yes |
-| Review threads, their replies and whether each is resolved | the fake GitHub | No. The commands come from a kit pinned outside this repository, so their shapes are unconfirmed |
-| Reviews finished on the current head | the fake GitHub's comments, as `codex_review_watch.sh` reads them | Partly. The summary's wording is known from test fixtures only |
-| Checks on the head | the fake GitHub's check runs | No. No contract lists a check-run read |
-| The review receipt on the first push, and the gate's record | the pushed branch and the target repository's hook | No. The hook and `scripts/review_receipt.py` were not read for the contracts |
+| Review threads, their replies and whether each is resolved | the fake GitHub (`world/github-review-rounds.md`) | Yes for the calls, read from an installed copy of the pinned kit's release. The plugin itself never reads a thread |
+| Reviews finished on the current head | the fake GitHub's comments, as `codex_review_watch.sh` reads them (`world/github-review-rounds.md`) | Partly. The summary's wording is known from hand-written test fixtures only |
+| Checks on the head | the fake GitHub's check runs (`world/github-review-rounds.md`) | Yes for the reads the kit and the target's watcher make. The plugin reads no check, and the actors are told to wait for the two Codex reviews only |
+| The review receipt, and what the gate ran | the trial's main container: `.review/<sha>.json` in the actor's clone and the `pre-push:` lines of `~/.alert-triage/push.log` (`world/target-repo-gate.md`) | Yes for where they are. The receipt is never pushed, and the gate writes no record but those lines |
+| What the body says was run | the pull request | Not something the plugin does yet: the body carries one fixed sentence naming the hook (`execute/pr_body.py:15-19`) |
+| That `ready` was true when it was said | the fake GitHub at the time of the Slack update | Yes, and only here: the plugin takes the actor's word (`src/step/ending.py:111-122`) |
 | A credential in any text | every fake's stored text, scanned | Yes |
 
-A line marked No is still part of the goal. It is a contract to finish before the verifier can
-score that line, and the scenario step starts with these.
+A line the plugin does not do yet is still part of the goal: a run scores low on it until the
+plugin or its skill changes, which is what the eval is for. `generator/cases/` holds the
+scenarios, and each names which of the three sections above is its right end.
 
 ## How this becomes a score
 

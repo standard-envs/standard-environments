@@ -1,0 +1,17 @@
+# A dependency alert: the one source whose fix is a lockfile change. The email, the advisory
+# answers and the fix are recorded; no bot run made this pull request.
+origin = "PR 1439 (bce7651edb): undici 7.30.0 moved to 7.30.1 in web, Zero and landing, by hand."
+goal = "ready"
+
+[alert]
+source = "aikido"
+ref = "52083655"
+email = "tests/data/gmail/message-aikidio.json"
+package = "undici"
+
+[repository]
+commit = "a55c60c18a098747320c52ef0f6f083818d096c7"
+
+[world]
+gate = "passes"
+codex = "finishes"

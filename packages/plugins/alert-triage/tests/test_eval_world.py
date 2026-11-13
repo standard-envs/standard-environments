@@ -2,6 +2,7 @@
 
 import json
 import re
+import tomllib
 from pathlib import Path
 
 PLUGIN = Path(__file__).parents[1]
@@ -18,6 +19,12 @@ SECTIONS = (
     "## Recorded bodies we hold",
     "## Not known yet",
 )
+# The end a case may name, with the section of goal.md that describes it.
+GOALS = {
+    "ready": "## When the alert is real and the repository needs a change",
+    "no_change": "## When the alert needs no change",
+    "needs_you": "## When the agent cannot finish",
+}
 # Hosts the files name and nothing requests, each with the only files that may name it.
 # A use in any other file fails, so a new call cannot hide behind the exemption.
 NAMED_NOT_REQUESTED = {
@@ -91,6 +98,39 @@ def test_an_arrows_label_in_the_diagram_has_the_arrows_color() -> None:
     assert labels, "the diagram has no labelled arrow: the check is reading nothing"
     for label in labels:
         assert label["strokeColor"] == arrows[label["containerId"]], f"{label['text']!r} is hard to read"
+
+
+def _cases() -> dict[str, dict]:
+    """Every scenario under generator/cases/, by folder name."""
+    files = sorted((EVALS / "generator" / "cases").glob("*/case.toml"))
+    return {file.parent.name: tomllib.loads(file.read_text(encoding="utf-8")) for file in files}
+
+
+def test_every_case_names_its_right_end_and_a_world_a_fake_can_build() -> None:
+    """A case names one of the goal's three ends, a known sender, a recorded mail and a commit."""
+    senders = tomllib.loads((PLUGIN / "src" / "intake" / "senders.toml").read_text(encoding="utf-8"))["senders"]
+    cases = _cases()
+    assert cases, "generator/cases/ holds no case"
+    for slug, case in cases.items():
+        assert case["origin"], slug
+        assert case["goal"] in GOALS, f"{slug}: {case['goal']!r} is not an end goal.md describes"
+        assert ("blocker" in case) == (case["goal"] == "needs_you"), f"{slug}: a blocker goes with needs_you only"
+        alert, world = case["alert"], case["world"]
+        assert alert["source"] in {sender["source"] for sender in senders}, slug
+        assert alert["ref"] and (PLUGIN / alert["email"]).is_file(), f"{slug}: no such mail {alert['email']}"
+        assert re.fullmatch(r"[0-9a-f]{40}", case["repository"]["commit"]), slug
+        assert world["gate"] in {"passes", "fails"} and world["codex"] in {"finishes", "quota"}, slug
+        assert ("plant" in world) == ("plant_in" in world), f"{slug}: a plant needs its place"
+        for thread in world.get("threads", []):
+            assert thread["path"] and thread["body"] and isinstance(thread["valid"], bool), slug
+
+
+def test_the_cases_cover_each_end_the_goal_describes() -> None:
+    """Each of the goal's three ends has a case, and each end's section is in goal.md."""
+    goal = (EVALS / "goal.md").read_text(encoding="utf-8").splitlines()
+    assert {case["goal"] for case in _cases().values()} == set(GOALS)
+    for heading in GOALS.values():
+        assert heading in goal
 
 
 def test_the_goal_states_each_part_of_the_owners_sentence() -> None:

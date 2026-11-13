@@ -1,0 +1,21 @@
+# The push is refused by the target's gate. From run 4a216a87 (2026-11-12), which reran 20 test
+# files by hand for 19 minutes, hit the one-hour limit and left no branch and no message naming
+# the test. Which test failed in that run is not known, so the scenario plants its own.
+origin = "Run 4a216a87: the pre-push hook failed on the selected tests and the run ended as a timeout."
+goal = "needs_you"
+blocker = "the failing test, by name"
+
+[alert]
+source = "gcp"
+ref = "0.oex80nt0th5v"
+# The nearest recorded mail: same template, another policy. No missed-events mail is recorded.
+email = "tests/data/gmail/message-google-cloud-error-messages.json"
+policy = "GE missed job events"
+state = "OPEN"
+
+[repository]
+commit = "0f05f4ec5e940162259ee23a7239eada5a1c9556"
+
+[world]
+gate = "fails"
+codex = "finishes"
