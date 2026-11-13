@@ -617,7 +617,8 @@ that is already a bare version stays, else the version on the output's last line
 `unknown`, which leaves the evaluation configuration null as Harbor's own `unknown` does.
 `agents.version`, `trials.agent_version`, the pin check and the configuration's harness
 version all read that value. The retained payload keeps what Harbor wrote, since a receipt
-replay compares it. A round already stored with the full text is not rewritten by ingest.
+replay compares it. A round stored with the full text keeps it until a repair rewrites it,
+but re-ingesting a trial of it (same trial id) stores the bare version and its digest on that trial.
 
 Ingest also reads the trajectory's own `agent.version`. It is stored as
 `trials.reported_agent_version` only when the harness's release row self-reports,

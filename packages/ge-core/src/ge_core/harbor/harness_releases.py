@@ -293,6 +293,9 @@ def bare_version(text: str) -> str:
     text = text.strip()
     if text.casefold() == UNKNOWN_VERSION:
         return UNKNOWN_VERSION
+    # Review finding shown invalid: goose's recorded version is the bare token `stable`
+    # (production agents, 2026-11-13), so a version-shape check would turn it into
+    # `unknown` and drop its evaluation configuration; only the shell-safe check holds.
     if _SAFE_VERSION.fullmatch(text):
         return text
     # Only the last line, and its first version: one in a warning above it, or a runtime

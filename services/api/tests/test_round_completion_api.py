@@ -1974,6 +1974,66 @@ async def test_a_trial_whose_primary_grade_errored_is_regraded(
     ]
 
 
+async def _store_captured_version(session, source: JobSubmission) -> None:
+    """Rewrite the scored trial's stored harness version as Harbor once captured it."""
+    trial = await session.scalar(sa.select(Trial).where(Trial.job_id == source.job_id))
+    assert trial is not None
+    trial.evaluation_config = {
+        **trial.evaluation_config,
+        "harness_version": "WARNING: update\ncodex-cli 0.155.0",
+    }
+    await session.commit()
+
+
+async def test_a_round_stored_with_captured_version_text_is_refused_not_launched(
+    client, session, users, fake_catalogs
+) -> None:
+    """Issue 1569: a replay is ingested under the bare version, another round, so the
+    stored text is refused with the repair named instead of launching a run."""
+    dataset_id, children, _ = await _round_source(client, session, fake_catalogs)
+    await _store_captured_version(session, children[0])
+
+    response = await client.get(
+        _completion_url(dataset_id), headers=as_user(children[0].submitted_by)
+    )
+
+    assert response.status_code == 409, response.text
+    assert "not a bare version number" in response.json()["detail"]
+
+
+async def test_a_regrade_only_plan_of_such_a_round_is_refused_the_same_way(
+    client, session, users, fake_catalogs, stored_bundle
+) -> None:
+    """The regrade-only plan reads the same stored version, so it refuses the same."""
+    dataset_id, children, _ = await _round_source(client, session, fake_catalogs)
+    ungraded = children[1]
+    trial = await _ungraded_trial(
+        session,
+        ungraded,
+        task_digest=await _task_digest(session, ungraded.task_id),
+        archive=stored_bundle,
+    )
+    session.add(
+        TrialReward(
+            trial_id=trial.trial_id,
+            dimension="reward",
+            value=None,
+            status=RewardStatus.ERRORED,
+            error="judge failed",
+            kind="verifier_error",
+        )
+    )
+    await session.commit()
+    await _store_captured_version(session, children[0])
+
+    response = await client.get(
+        _completion_url(dataset_id), headers=as_user(ungraded.submitted_by)
+    )
+
+    assert response.status_code == 409, response.text
+    assert "not a bare version number" in response.json()["detail"]
+
+
 async def test_a_trial_of_an_older_task_revision_is_re_run_not_regraded(
     client, session, users, fake_catalogs, stored_bundle
 ) -> None:

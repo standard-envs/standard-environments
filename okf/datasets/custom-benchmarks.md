@@ -1217,9 +1217,10 @@ never name a member hidden from them, such as an unapproved skill2env task.
 The model, reasoning, harness and options stay locked; the judge may change, and since
 2026-11-11 so may the agent's credential (`agent_credential_id`, on both routes, as on the
 public completion). A round recorded at the CLI's default replays with no level. A replay
-pins the bare version cut out of the round's stored CLI version (`_replay_version`), so a
-round stored with captured warning text still plans; one whose text names no version is
-refused with that reason (since 2026-11-13, issue 1569), on every row kind. An exact
+pins the round's stored CLI version when it is a bare version (`_replay_version`); a round
+stored with captured warning text, or with no version, is refused with a reason that names
+the repair (since 2026-11-13, issue 1569), on every row kind, because a replay is ingested
+under the bare version and would fill another round. An exact
 Standard row keeps its CLI version. A pooled row (a model group, or a saved comparison
 that pools across runs) lists the versions its group admits for the source run's harness,
 newest release first (`harness_versions`), pre-set to the source run's (`harness_version`),

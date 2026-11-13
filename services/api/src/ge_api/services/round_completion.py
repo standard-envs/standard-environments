@@ -392,7 +392,7 @@ async def complete_gap(
         )
     planned_regrades = [RoundRegrade(task, trial) for task, trial in regrades.items()]
     if not remaining:
-        version = bare_version(progress.configuration.harness_version)
+        version = _replay_version(progress.configuration)
         return RoundCompletion(
             progress, [], planned_regrades, [version], version, campaign_id=held_by
         )
@@ -1363,15 +1363,16 @@ async def _source_job(
 
 
 def _replay_version(configuration: DatasetLeaderboardProgressConfigurationRead) -> str:
-    """The bare CLI version a replay pins, cut out of a stored captured output (issue
-    1569); a round whose stored text names none is refused, not launched."""
-    # Review finding shown invalid: ingest now stores the bare version, and rewriting
-    # rows already stored changes digests (a data migration), so only those reach this.
-    version = bare_version(configuration.harness_version)
-    if version == UNKNOWN_VERSION:
+    """The CLI version a replay pins: the round's stored one when it is a bare version;
+    else the round is refused, not launched (issue 1569)."""
+    # Ingest keys a replay on the bare version, so a round stored with captured text
+    # stays unfilled; repairing stored rows changes digests (a data migration).
+    stored = configuration.harness_version
+    version = bare_version(stored)
+    if version != stored or version == UNKNOWN_VERSION:
         raise RoundCompletionRefused(
-            f"this round's recorded {configuration.harness} version is not a version"
-            " number, so its run cannot be replayed"
+            f"this round's recorded {configuration.harness} version is not a bare"
+            " version number, so its run cannot be replayed until it is repaired"
         )
     return version
 
@@ -1849,9 +1850,6 @@ def _launches_round_model(
             )
         return (
             harness == configuration.harness
-            # Review finding shown invalid (issue 1569): a replay of a round stored with
-            # captured text pins the bare version, lands in another round, and fills
-            # nothing here, so the raw text rightly does not match it.
             and pinned in (None, configuration.harness_version)
             # Continuation is each task's own and no launch names it, so it is unread.
             # Review finding shown not to occur (2026-11-12): a launch stored before

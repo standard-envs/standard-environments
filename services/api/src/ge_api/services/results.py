@@ -2796,9 +2796,9 @@ async def _ingest_rewards(
 
 
 def _agent_version(agent_info: Mapping[str, Any]) -> str | None:
-    """The version Harbor recorded for the agent, cut to the bare version.
-    Review finding shown invalid: the agent row and its prelock keep their own
-    missing-version and non-string rules, and both cut with `bare_version` too."""
+    """The version Harbor recorded for the agent, cut to the bare version."""
+    # Review finding shown invalid: the agent row and its prelock keep their own
+    # missing-version and non-string rules, and both cut with `bare_version` too.
     version = agent_info.get("version")
     return bare_version(version) if isinstance(version, str) else None
 
@@ -2806,6 +2806,7 @@ def _agent_version(agent_info: Mapping[str, Any]) -> str | None:
 async def _intern_agent(
     session: AsyncSession, agent_info: dict[str, Any]
 ) -> UUID | None:
+    """The `agents` row id for the harness and its bare version, created when new."""
     name = agent_info.get("name")
     if not name:
         return None

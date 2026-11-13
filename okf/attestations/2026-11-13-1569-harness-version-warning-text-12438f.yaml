@@ -3,29 +3,29 @@
   at: "2026-11-13T18:24:19Z"
   kind: reread
   status: pass
-  method: "Read the new paragraph on agent_info.version against bare_version in harness_releases.py, _agent_version and _intern_agent in results.py and evaluation_config in evaluation_config.py; test_harness_version_pins red before, green after. The rest of the note was not re-read."
-  details: "Ingest cuts the CLI's captured version output to the bare version for the agent row, trial, pin check and evaluation configuration; the retained payload is unchanged."
+  method: "Read the new paragraph on agent_info.version against bare_version in harness_releases.py, _agent_version and _intern_agent in results.py, evaluation_config in evaluation_config.py and the trial upsert conflict branch in results.py; test_harness_version_pins red before, green after. The rest of the note was not re-read."
+  details: "Ingest cuts the CLI's captured version output to the bare version for the agent row, trial, pin check and evaluation configuration; the retained payload is unchanged; re-ingesting a stored trial rewrites its version and digest."
 - note: "okf/datasets/custom-benchmarks.md"
   by: "claude/1569-harness-version-warning-text"
   at: "2026-11-13T18:24:21Z"
   kind: reread
   status: pass
-  method: "Read the added Complete-this-round sentence against _replay_version and _replayed_launch in round_completion.py; test_harness_version_pins covers both branches. The rest of the note was not re-read."
-  details: "A replay pins the bare version cut out of the round's stored CLI version, or refuses with a reason when none."
+  method: "Read the added Complete-this-round sentence against _replay_version, _replayed_launch, _launch_configuration and the regrade-only branch of complete_gap in round_completion.py; test_harness_version_pins and test_round_completion_api cover refusal and replay, red before, green after. The rest of the note was not re-read."
+  details: "A replay pins the round's stored CLI version only when it is a bare version; captured text or no version is refused with a reason naming the repair."
 - note: "okf/datasets/dataset-taxonomy-publication.md"
   by: "claude/1569-harness-version-warning-text"
   at: "2026-11-13T18:24:22Z"
   kind: reread
   status: pass
   method: "Read the edited public-completion sentence against _replay_version in round_completion.py; the rest of the note was not re-read."
-  details: "The public completion pins the bare version from the stored text or refuses with a reason."
+  details: "The public completion pins a stored bare version and refuses a stored non-bare one with a reason naming the repair."
 - note: "okf/architectures/harness-release-catalog.md"
   by: "claude/1569-harness-version-warning-text"
   at: "2026-11-13T18:24:24Z"
   kind: reread
   status: pass
-  method: "Read the new Admission paragraph against bare_version in harness_releases.py and its two callers (results.py, round_completion.py); test_harness_releases bare_version cases green. The rest of the note was not re-read."
-  details: "bare_version is the one place captured --version output becomes a version."
+  method: "Read the new Admission paragraph against bare_version in harness_releases.py, its callers in results.py and evaluation_config.py and the bare check in round_completion.py; test_harness_releases bare_version cases green. The rest of the note was not re-read."
+  details: "bare_version is the one place captured --version output becomes a version; round replay pins a stored version only when it is already bare."
 - note: "okf/research/reward-scoring-survey-2026-11-11.md"
   by: "claude/1569-harness-version-warning-text"
   at: "2026-11-13T18:24:25Z"

@@ -300,8 +300,10 @@ def test_a_runner_refuses_a_digests_value_the_row_never_recorded(value: str) -> 
         ("claude 2.1.280 (Claude Code)", "2.1.280"),
         ("codex-cli 0.46.0 (Python 3.12)", "0.46.0"),
         ("Unknown", "unknown"),
+        # A bare token that is no number is still the version Harbor recorded (goose).
+        ("stable", "stable"),
         ("X 1.2.3\nDone.", "unknown"),
-        # Warnings first, the CLI's own line last (OpenHands, 2026-10-28).
+        # Warnings first, the CLI's own line last (OpenHands).
         (
             "a.py:10: AuthlibDeprecationWarning: use joserfc.\n"
             "It will be compatible before version 2.0.0.\n"

@@ -210,8 +210,8 @@ def test_a_retry_snapshot_keeps_the_digests_out_of_the_replayed_options() -> Non
     assert snapshot.agent_kwargs == ()
 
 
-#: What Harbor's OpenHands `--version` printed into `agent_info.version` on 2026-10-28
-#: (production, 489 characters): two Python warnings, then the CLI's own line.
+#: What Harbor's OpenHands `--version` printed into `agent_info.version` in production
+#: (489 characters): two Python warnings, then the CLI's own line.
 OPENHANDS_OUTPUT = (
     "/opt/openhands-venv/lib/python3.13/site-packages/fastmcp/server/auth/providers/"
     "jwt.py:10: AuthlibDeprecationWarning: authlib.jose module is deprecated, please "
@@ -221,7 +221,7 @@ OPENHANDS_OUTPUT = (
     "DeprecationWarning: There is no current event loop\n  loop = "
     "asyncio.get_event_loop()\nOpenHands version: 0.62.0"
 )
-#: The same shape from codex on 2026-10-01: a warning and no version at all.
+#: The same shape from codex: a warning and no version at all.
 CODEX_WARNING = (
     "WARNING: proceeding, even though we could not create PATH aliases: Refusing to "
     'create helper binaries under temporary dir "/tmp" '
@@ -240,10 +240,8 @@ def _replayed_round(version: str, harness: str = "openhands") -> SimpleNamespace
     )
 
 
-async def test_a_replay_pins_the_version_cut_out_of_a_stored_captured_output(
-    session: AsyncSession,
-) -> None:
-    """Issue 1569: the stored text overran a 64-character pick and made the plan 500."""
+async def test_a_replay_pins_a_stored_bare_version(session: AsyncSession) -> None:
+    """A round stored with a bare version replays pinned to exactly that version."""
     from ge_api.services.round_completion import _replayed_launch
 
     job = _job({})
@@ -256,16 +254,21 @@ async def test_a_replay_pins_the_version_cut_out_of_a_stored_captured_output(
         session,
         None,
         job,
-        _replayed_round(OPENHANDS_OUTPUT),  # type: ignore[arg-type]
+        _replayed_round("0.62.0"),  # type: ignore[arg-type]
     )
 
     assert request.harness_versions == {"openhands": "0.62.0"}
 
 
-async def test_a_replay_refuses_a_stored_text_that_names_no_version(
-    session: AsyncSession,
+@pytest.mark.parametrize(
+    ("stored", "harness"),
+    [(OPENHANDS_OUTPUT, "openhands"), (CODEX_WARNING, "codex"), ("Unknown", "codex")],
+)
+async def test_a_replay_refuses_a_stored_version_that_is_not_a_bare_version(
+    session: AsyncSession, stored: str, harness: str
 ) -> None:
-    """A codex round stored with a warning and no version is refused, with why."""
+    """Issue 1569: a stored warning text overran a 64-character pick and made the plan
+    500; one that merely contains a version would replay into another round."""
     from ge_api.services.round_completion import (
         RoundCompletionRefused,
         _replayed_launch,
@@ -274,12 +277,12 @@ async def test_a_replay_refuses_a_stored_text_that_names_no_version(
     job = _job({})
     job.model_route = None
 
-    with pytest.raises(RoundCompletionRefused, match="not a version number"):
+    with pytest.raises(RoundCompletionRefused, match="not a bare version number"):
         await _replayed_launch(
             session,
             None,
             job,
-            _replayed_round(CODEX_WARNING, "codex"),  # type: ignore[arg-type]
+            _replayed_round(stored, harness),  # type: ignore[arg-type]
         )
 
 
@@ -343,25 +346,68 @@ async def test_ingest_stores_the_bare_version_and_leaves_harbors_payload_alone(
     )
 
 
-async def test_an_exact_round_offers_accepts_and_pins_the_same_bare_version(
+async def test_an_exact_round_offers_accepts_and_pins_only_its_stored_bare_version(
     session: AsyncSession,
 ) -> None:
-    """The version shown, the one a client may send back and the one pinned agree."""
+    """A bare stored version is shown and accepted; captured text is refused first."""
     from ge_api.services.round_completion import (
         RoundCompletionRefused,
         _launch_configuration,
     )
 
-    configuration = _replayed_round(OPENHANDS_OUTPUT)
-    gap = SimpleNamespace(
-        admitted=None, progress=SimpleNamespace(configuration=configuration)
-    )
+    def gap_of(configuration: SimpleNamespace) -> SimpleNamespace:
+        """An exact-round gap whose progress carries *configuration*."""
+        return SimpleNamespace(
+            admitted=None, progress=SimpleNamespace(configuration=configuration)
+        )
 
+    configuration = _replayed_round("0.62.0")
     for picked in (None, "0.62.0"):
-        kept, choices = await _launch_configuration(session, gap, {}, "", picked)  # type: ignore[arg-type]
+        kept, choices = await _launch_configuration(
+            session,
+            gap_of(configuration),
+            {},
+            "",
+            picked,  # type: ignore[arg-type]
+        )
         assert kept is configuration
         assert choices == ["0.62.0"]
     with pytest.raises(
         RoundCompletionRefused, match=r"keeps its CLI version, \S+ 0\.62\.0$"
     ):
-        await _launch_configuration(session, gap, {}, "", "0.61.0")  # type: ignore[arg-type]
+        await _launch_configuration(
+            session,
+            gap_of(configuration),
+            {},
+            "",
+            "0.61.0",  # type: ignore[arg-type]
+        )
+    with pytest.raises(RoundCompletionRefused, match="not a bare version number"):
+        await _launch_configuration(
+            session,
+            gap_of(_replayed_round(OPENHANDS_OUTPUT)),
+            {},
+            "",
+            None,  # type: ignore[arg-type]
+        )
+
+
+async def test_a_pinned_trial_with_warning_text_before_its_version_still_matches(
+    client, session, users, tmp_path
+) -> None:
+    """The pin check compares the bare version, not the captured output, so a pinned
+    self-reporting CLI that printed a warning first is a match, not unverified."""
+    from test_reward_details import _ingest_pinned
+
+    body = await _ingest_pinned(
+        client,
+        session,
+        tmp_path,
+        harness="claude-code",
+        pinned="2.1.280",
+        reported="2.1.280",
+        echoed="warning: an update is available\n2.1.280 (Claude Code)",
+    )
+
+    assert body["agent_version"] == "2.1.280"
+    assert body["agent_version_check"] == "match"
