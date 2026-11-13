@@ -586,7 +586,9 @@ env, gateway, lane); it prefers a job graded by a judge the round shows (when th
 its judge) and run on the credential route the round shows (when all its trials used one),
 since the digest leaves both out (since 2026-11-03; only among jobs of the first funding tier
 below, so it never outranks a job the caller's key can fund, and otherwise the closest match,
-newest first). It pins `harness_versions` to the round's observed CLI version, and
+newest first). It pins `harness_versions` to the round's observed CLI version (the bare
+version cut out of the stored text; a round whose text names none is refused with a reason,
+not a 500), and
 binds the caller's own usable judge credential with the source's provider and kind. A
 round can hold several agent routes, so the source is the newest job whose agent route the
 caller holds a credential for (a job credential, or the key on an own-key gateway route; since

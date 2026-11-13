@@ -66,6 +66,8 @@ The row names all four linux assets (2026-10-30), since agy publishes musl build
 
 ## Admission
 
+`bare_version` (2026-11-13) is the one place a CLI's captured `--version` output becomes a version, for every harness, row or not: an already bare value stays, else the version on the last line, else `unknown`. Ingest and round replay both call it, so a row's shape check below never sees warning text.
+
 Installers splice the version into shell unquoted, so `HarnessRelease.admits()` requires both the row's anchored shape and the character set `[A-Za-z0-9._+-]`. A row whose shape is unanchored, fails to compile, or matches a shell probe such as `1.2.3;id` is refused at construction. The digests value is spliced too, so `admits_release_digests` accepts only `<platform>=sha256:<64 hex>` entries, once each, for the row's own platforms.
 
 ## The catalog table

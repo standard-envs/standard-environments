@@ -110,7 +110,11 @@ from ge_core.config import LIVE_LANES
 from ge_core.harbor.continuation import (
     split_continuation_kwargs,
 )
-from ge_core.harbor.harness_releases import harness_release
+from ge_core.harbor.harness_releases import (
+    UNKNOWN_VERSION,
+    bare_version,
+    harness_release,
+)
 from ge_core.harbor.launch_options import MODEL_PROVIDERS, provider_row_for_harness
 from ge_core.harbor.regrade_policy import agent_outputs_recorded
 from ge_core.models.credential import (
@@ -427,7 +431,7 @@ async def complete_gap(
         )
     except RoundCompletionRefused as exc:
         raise RoundCompletionRefused(
-            f"{configuration.harness} {configuration.harness_version}"
+            f"{configuration.harness} {_replay_version(configuration)}"
             f" can no longer be launched: {exc}"
         ) from exc
     requests = []
@@ -1358,6 +1362,18 @@ async def _source_job(
     )
 
 
+def _replay_version(configuration: DatasetLeaderboardProgressConfigurationRead) -> str:
+    """The bare CLI version a replay pins, cut out of a stored captured output (issue
+    1569); a round whose stored text names none is refused, not launched."""
+    version = bare_version(configuration.harness_version)
+    if version == UNKNOWN_VERSION:
+        raise RoundCompletionRefused(
+            f"this round's recorded {configuration.harness} version is not a version"
+            " number, so its run cannot be replayed"
+        )
+    return version
+
+
 async def _replayed_launch(
     session: AsyncSession,
     principal: Principal,
@@ -1369,7 +1385,7 @@ async def _replayed_launch(
 ) -> RunGroupLaunchRequest:
     """The source job's launch narrowed to the round's target and planned CLI version,
     under `judge` and the agent credential `complete_gap` resolved when given."""
-    harness, harness_version = configuration.harness, configuration.harness_version
+    harness, harness_version = configuration.harness, _replay_version(configuration)
     snapshot = execution_snapshot(job)
     entries = job.harbor_job_config.get("agents") or []
     # Each task decides its own continuation, so the source job's kwargs for it are

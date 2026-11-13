@@ -13,6 +13,7 @@ from typing import Any
 
 __all__ = [
     "MAX_VERSION_CHARS",
+    "UNKNOWN_VERSION",
     "HARNESS_RELEASES",
     "CatalogRelease",
     "HarnessRelease",
@@ -20,6 +21,7 @@ __all__ = [
     "ReleaseSource",
     "VersionCheck",
     "admits_release_digests",
+    "bare_version",
     "check_reported_version",
     "harness_release",
     "pinned_version",
@@ -32,6 +34,12 @@ MAX_VERSION_CHARS = 64
 _SAFE_VERSION = re.compile(rf"[A-Za-z0-9._+-]{{1,{MAX_VERSION_CHARS}}}")
 _UNSAFE_PROBES = ("1.2.3;id", "$(id)", "1.2.3 && id", "`id`", "1.2.3|sh")
 _NPM_STABLE = r"^\d+\.\d+\.\d+$"
+#: Harbor's word for a version it could not read (`AgentInfo.version`).
+UNKNOWN_VERSION = "unknown"
+#: A dotted version, with an optional pre-release or build suffix, inside one line.
+_VERSION_IN_LINE = re.compile(
+    r"(?<![\w.+-])v?(\d+(?:\.\d+)+(?:[-+][0-9A-Za-z.+-]*)?)(?![\w+-])"
+)
 
 
 class ReleaseSource(StrEnum):
@@ -277,6 +285,18 @@ HARNESS_RELEASES: dict[str, HarnessRelease] = {
 def harness_release(harness: str) -> HarnessRelease | None:
     """The release row for ``harness``; ``None`` when its version cannot be picked."""
     return HARNESS_RELEASES.get(harness)
+
+
+def bare_version(text: str) -> str:
+    """The version in a CLI's captured `--version` output: `text` when already bare,
+    else the one on its last line (warnings print above it), else `unknown`."""
+    text = text.strip()
+    if _SAFE_VERSION.fullmatch(text):
+        return text
+    found = _VERSION_IN_LINE.findall(text.splitlines()[-1]) if text else []
+    if found and len(found[-1]) <= MAX_VERSION_CHARS:
+        return found[-1]
+    return UNKNOWN_VERSION
 
 
 def pinned_version(harness: str, agent_kwargs: object) -> str | None:

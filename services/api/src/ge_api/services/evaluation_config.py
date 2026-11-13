@@ -19,7 +19,11 @@ from ge_core.harbor.continuation import (
     split_continuation_kwargs,
 )
 from ge_core.harbor.harness_hosts import offered_setup_hosts, runner_route_hosts
-from ge_core.harbor.harness_releases import harness_release, pinned_version
+from ge_core.harbor.harness_releases import (
+    bare_version,
+    harness_release,
+    pinned_version,
+)
 from ge_core.harbor.host_companions import without_companions
 from ge_core.harbor.image_sources import ImageSourceError
 from ge_core.harbor.launch_options import (
@@ -1189,6 +1193,8 @@ def evaluation_config(
         return None
     harness = _text(agent_info.get("name"))
     harness_version = _text(agent_info.get("version"))
+    if harness_version is not None:
+        harness_version = bare_version(harness_version)
     if (
         harness is None
         or harness_version is None

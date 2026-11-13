@@ -221,6 +221,7 @@ from ge_core.harbor.evidence import (
 )
 from ge_core.harbor.harness_releases import (
     VersionCheck,
+    bare_version,
     check_reported_version,
     harness_release,
     pinned_version,
@@ -2180,7 +2181,7 @@ async def ingest_trial_result(
         else check_reported_version(
             harness, pinned=pinned, reported=reported_agent_version
         )
-        if pinned == agent_info.get("version")
+        if pinned == _agent_version(agent_info)
         else VersionCheck.UNVERIFIED
     )
     previous_trial = (
@@ -2412,7 +2413,7 @@ async def ingest_trial_result(
         "dataset_source": scrubbed_trial.get("source"),
         "agent_id": agent_id,
         "agent_name": agent_name,
-        "agent_version": agent_info.get("version"),
+        "agent_version": _agent_version(agent_info),
         "model_id": model_id,
         "model_name": model_info.get("name"),
         "model_provider": model_info.get("provider"),
@@ -2794,6 +2795,12 @@ async def _ingest_rewards(
     return len(rewards)
 
 
+def _agent_version(agent_info: Mapping[str, Any]) -> str | None:
+    """The version Harbor recorded for the agent, cut to the bare version."""
+    version = agent_info.get("version")
+    return bare_version(version) if isinstance(version, str) else None
+
+
 async def _intern_agent(
     session: AsyncSession, agent_info: dict[str, Any]
 ) -> UUID | None:
@@ -2805,6 +2812,7 @@ async def _intern_agent(
     version = agent_info.get("version") or "unknown"
     if not isinstance(version, str):
         raise ValueError("agent version must be a string")
+    version = bare_version(version)
     statement = (
         pg_insert(Agent)
         .values(name=name, version=version)
@@ -2842,7 +2850,7 @@ async def prelock_trial_identities(
         if isinstance(name, str) and name:
             version = agent_info.get("version") or "unknown"
             if isinstance(version, str):
-                agents.add((name, version))
+                agents.add((name, bare_version(version)))
         model_info = agent_info.get("model_info")
         if not isinstance(model_info, dict):
             continue

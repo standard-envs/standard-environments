@@ -17,6 +17,7 @@ from ge_core.harbor.harness_releases import (
     ReleaseSource,
     VersionCheck,
     admits_release_digests,
+    bare_version,
     check_reported_version,
     harness_release,
     pinned_version,
@@ -286,3 +287,32 @@ def test_no_digests_value_without_the_listing_platform() -> None:
 )
 def test_a_runner_refuses_a_digests_value_the_row_never_recorded(value: str) -> None:
     assert not admits_release_digests(_AGY, value)
+
+
+@pytest.mark.parametrize(
+    ("captured", "expected"),
+    [
+        ("0.62.0", "0.62.0"),
+        ("  2.1.280\n", "2.1.280"),
+        ("0.162.1-rc.1", "0.162.1-rc.1"),
+        ("unknown", "unknown"),
+        ("version 0.1.0", "0.1.0"),
+        ("claude 2.1.280 (Claude Code)", "2.1.280"),
+        # Warnings first, the CLI's own line last (OpenHands, 2026-10-28).
+        (
+            "a.py:10: AuthlibDeprecationWarning: use joserfc.\n"
+            "It will be compatible before version 2.0.0.\n"
+            "OpenHands version: 0.62.0",
+            "0.62.0",
+        ),
+        # No version anywhere, or one only in a warning above the last line.
+        ('WARNING: no aliases (codex_home: AbsolutePathBuf("/tmp/.codex"))', "unknown"),
+        ("removed in 2.0.0.\nready", "unknown"),
+        ("", "unknown"),
+        ("9" * 70 + ".1", "unknown"),
+    ],
+)
+def test_a_captured_version_is_cut_to_the_bare_version_or_unknown(
+    captured: str, expected: str
+) -> None:
+    assert bare_version(captured) == expected

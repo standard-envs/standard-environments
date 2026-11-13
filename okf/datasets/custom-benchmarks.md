@@ -1216,7 +1216,10 @@ members visible to the caller (`visible_to`), so a share reader's missing-task l
 never name a member hidden from them, such as an unapproved skill2env task.
 The model, reasoning, harness and options stay locked; the judge may change, and since
 2026-11-11 so may the agent's credential (`agent_credential_id`, on both routes, as on the
-public completion). A round recorded at the CLI's default replays with no level. An exact
+public completion). A round recorded at the CLI's default replays with no level. A replay
+pins the bare version cut out of the round's stored CLI version (`_replay_version`), so a
+round stored with captured warning text still plans; one whose text names no version is
+refused with that reason (since 2026-11-13, issue 1569), on every row kind. An exact
 Standard row keeps its CLI version. A pooled row (a model group, or a saved comparison
 that pools across runs) lists the versions its group admits for the source run's harness,
 newest release first (`harness_versions`), pre-set to the source run's (`harness_version`),

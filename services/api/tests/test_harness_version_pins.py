@@ -208,3 +208,134 @@ def test_a_retry_snapshot_keeps_the_digests_out_of_the_replayed_options() -> Non
 
     assert snapshot.harness_versions == (("antigravity-cli", "1.1.28"),)
     assert snapshot.agent_kwargs == ()
+
+
+#: What Harbor's OpenHands `--version` printed into `agent_info.version` on 2026-10-28
+#: (production, 489 characters): two Python warnings, then the CLI's own line.
+OPENHANDS_OUTPUT = (
+    "/opt/openhands-venv/lib/python3.13/site-packages/fastmcp/server/auth/providers/"
+    "jwt.py:10: AuthlibDeprecationWarning: authlib.jose module is deprecated, please "
+    "use joserfc instead.\nIt will be compatible before version 2.0.0.\n  from "
+    "authlib.jose import JsonWebKey, JsonWebToken\n/opt/openhands-venv/lib/python3.13/"
+    "site-packages/litellm/llms/custom_httpx/async_client_cleanup.py:66: "
+    "DeprecationWarning: There is no current event loop\n  loop = "
+    "asyncio.get_event_loop()\nOpenHands version: 0.62.0"
+)
+#: The same shape from codex on 2026-10-01: a warning and no version at all.
+CODEX_WARNING = (
+    "WARNING: proceeding, even though we could not create PATH aliases: Refusing to "
+    'create helper binaries under temporary dir "/tmp" '
+    '(codex_home: AbsolutePathBuf("/tmp/.codex"))'
+)
+
+
+def _replayed_round(version: str, harness: str = "openhands") -> SimpleNamespace:
+    """A round configuration naming *version* as its stored harness version."""
+    return SimpleNamespace(
+        harness=harness,
+        harness_version=version,
+        model_name="gpt-6-luna",
+        reasoning_effort=PROVIDER_DEFAULT,
+        agent_options={},
+    )
+
+
+async def test_a_replay_pins_the_version_cut_out_of_a_stored_captured_output(
+    session: AsyncSession,
+) -> None:
+    """Issue 1569: the stored text overran a 64-character pick and made the plan 500."""
+    from ge_api.services.round_completion import _replayed_launch
+
+    job = _job({})
+    job.harbor_job_config["agents"][0].update(
+        name="openhands", model_name="openai/gpt-6-luna"
+    )
+    job.model_route = None
+
+    request = await _replayed_launch(
+        session,
+        None,
+        job,
+        _replayed_round(OPENHANDS_OUTPUT),  # type: ignore[arg-type]
+    )
+
+    assert request.harness_versions == {"openhands": "0.62.0"}
+
+
+async def test_a_replay_refuses_a_stored_text_that_names_no_version(
+    session: AsyncSession,
+) -> None:
+    from ge_api.services.round_completion import (
+        RoundCompletionRefused,
+        _replayed_launch,
+    )
+
+    job = _job({})
+    job.model_route = None
+
+    with pytest.raises(RoundCompletionRefused, match="not a version number"):
+        await _replayed_launch(
+            session,
+            None,
+            job,
+            _replayed_round(CODEX_WARNING, "codex"),  # type: ignore[arg-type]
+        )
+
+
+def test_the_evaluation_config_keeps_only_the_version_the_cli_printed() -> None:
+    from ge_api.services.evaluation_config import evaluation_config
+    from ge_core.models.market import CredentialSource
+
+    def projected(version: str):
+        """A retained codex trial whose Harbor-recorded version is *version*."""
+        return evaluation_config(
+            {
+                "agent_info": {
+                    "name": "codex",
+                    "version": version,
+                    "model_info": {"provider": "openai", "name": "gpt-6-luna"},
+                },
+                "config": {"agent": {"model_name": "openai/gpt-6-luna", "kwargs": {}}},
+            },
+            credential_source=CredentialSource.BYO_OAUTH,
+        )
+
+    clean = projected("0.62.0")
+    printed = projected(OPENHANDS_OUTPUT)
+
+    assert clean is not None and printed is not None
+    assert printed[0]["harness_version"] == "0.62.0"
+    assert printed[1] == clean[1]
+    assert projected(CODEX_WARNING) is None
+
+
+async def test_ingest_stores_the_bare_version_and_leaves_harbors_payload_alone(
+    client, session, users, tmp_path
+) -> None:
+    """The agent row, the trial's version and the pin check read the bare version; the
+    retained payload stays as Harbor wrote it, so a receipt replay still matches."""
+    import sqlalchemy as sa
+    from test_reward_details import TRIAL_ID, _ingest_pinned
+
+    from ge_api.db.tables import Agent, Trial
+
+    body = await _ingest_pinned(
+        client,
+        session,
+        tmp_path,
+        harness="openhands",
+        pinned=None,
+        reported="0.62.0",
+        echoed=OPENHANDS_OUTPUT,
+    )
+
+    assert body["agent_version"] == "0.62.0"
+    trial = await session.get(Trial, TRIAL_ID)
+    assert trial is not None
+    assert trial.harbor_payload["agent_info"]["version"] == OPENHANDS_OUTPUT
+    assert (
+        await session.scalar(
+            sa.select(Agent.version).where(Agent.agent_id == trial.agent_id)
+        )
+        == "0.62.0"
+    )

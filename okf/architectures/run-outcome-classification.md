@@ -610,6 +610,15 @@ only when the pin passes the row's shape check and equals `agent_info.version`,
 which Harbor echoes from the pin. A pinned trial therefore groups under its
 release exactly like an unpinned trial that observed the same version.
 
+Harbor records an installed CLI's whole `--version` output as `agent_info.version`, warnings
+included (OpenHands printed two Python warnings above `OpenHands version: 0.62.0`, 489
+characters, 2026-10-28). Ingest reads it through `bare_version` (since 2026-11-13): a value
+that is already a bare version stays, else the version on the output's last line, else
+`unknown`, which leaves the evaluation configuration null as Harbor's own `unknown` does.
+`agents.version`, `trials.agent_version`, the pin check and the configuration's harness
+version all read that value. The retained payload keeps what Harbor wrote, since a receipt
+replay compares it. A round already stored with the full text is not rewritten by ingest.
+
 Ingest also reads the trajectory's own `agent.version`. It is stored as
 `trials.reported_agent_version` only when the harness's release row self-reports,
 the trajectory's `agent.name` is the trial's CLI, and the value passes the row's shape check after the run-credential scrubber, so
