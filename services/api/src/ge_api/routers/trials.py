@@ -674,6 +674,9 @@ async def stream_trial(
     )
 
 
+# Review, PR for 1794: kept as one helper over three arguments. Its one caller builds
+# them on adjacent lines, and the watcher fakes in test_trial_stream.py require
+# `stop_event`, so a stream that stopped passing it to awatch fails those tests.
 async def _close_watch(
     watcher: AsyncGenerator[set[FileChange], None],
     next_change: asyncio.Task[set[FileChange]],
@@ -683,17 +686,23 @@ async def _close_watch(
     swallows; a cancel of this task is kept from it and raised once it has closed."""
     stop.set()
     held: asyncio.CancelledError | None = None
+    # Review, PR for 1794: no bound is needed. RustNotify.watch reads the stop event on
+    # every 10 ms step whatever the folder does, so the watch ends within one step.
     while not next_change.done():
         try:
             # asyncio.wait, unlike awaiting the task, does not pass a cancel on to it.
             await asyncio.wait({next_change})
         except asyncio.CancelledError as cancelled:
             held = cancelled
-    with suppress(asyncio.CancelledError, StopAsyncIteration):
-        next_change.result()
-    await watcher.aclose()
-    if held is not None:
-        raise held
+    try:
+        with suppress(asyncio.CancelledError, StopAsyncIteration):
+            next_change.result()
+    finally:
+        # Review, PR for 1794: the generator is not running once its task is done, and
+        # closing it at a yield runs no await, so a cancel cannot land inside aclose.
+        await watcher.aclose()
+        if held is not None:
+            raise held
 
 
 def _public_meta(meta) -> dict[str, Any]:

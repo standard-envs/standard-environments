@@ -1394,6 +1394,9 @@ async def test_a_cancelled_idle_local_stream_closes_its_watch(
         idle.set()
         await original_until_woken(self, *also)
 
+    # Review, PR for 1794: not the real awatch, whose spin nothing in the loop can stop.
+    # Its stop event is exercised unpatched by the streams in
+    # test_private_execution_streams_require_owner_before_output_reads.
     async def swallowing_watcher(*_args, stop_event=None, **_kwargs):
         """awatch after its 5 s tick: it swallows each cancel and starts a new pass, and
         ends only when a pass reads its stop event without being cancelled."""
@@ -1426,6 +1429,32 @@ async def test_a_cancelled_idle_local_stream_closes_its_watch(
 
     assert closed, f"the stream never closed; its watcher swallowed {swallowed} cancels"
     assert request.cancelled()
+
+
+async def test_a_watch_error_at_close_does_not_replace_a_held_cancel() -> None:
+    """Review, PR for 1794: a watch that fails as it stops must not replace the cancel
+    the closing stream held back from it."""
+    from ge_api.routers.trials import _close_watch
+
+    stop = asyncio.Event()
+
+    async def failing_watch():
+        """A watch that fails a few loop passes after it is stopped."""
+        await stop.wait()
+        for _ in range(3):
+            await asyncio.sleep(0)
+        raise OSError("watched folder vanished")
+        yield set()
+
+    watcher = failing_watch()
+    next_change = asyncio.create_task(anext(watcher))
+    closing = asyncio.create_task(_close_watch(watcher, next_change, stop))
+    await asyncio.sleep(0)  # the close is now waiting for the watch to end
+    closing.cancel()
+    done, _ = await asyncio.wait({closing}, timeout=10)
+
+    assert done, "the close never ended"
+    assert closing.cancelled(), f"the held cancel was lost to {closing.exception()!r}"
 
 
 async def test_a_status_change_on_an_unrelated_job_does_not_wake_a_quiet_stream(
