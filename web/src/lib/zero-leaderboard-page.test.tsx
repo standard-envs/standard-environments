@@ -129,6 +129,27 @@ it("re-reads after a first read still in flight settles, when the stored page ch
   await vi.waitFor(() => expect(invalidate).toHaveBeenCalledTimes(1));
 });
 
+/** Invalidating notifies the query cache while it runs, so a listener still installed would re-read again. */
+it("re-reads once, not once per cache notice, after a first read still in flight settles", async () => {
+  const replica = pageReplica((args) => pageRow(args, { scoresUpdating: true }));
+  synced.zero = replica;
+  const client = new QueryClient();
+  let answer: (page: unknown) => void = () => undefined;
+  const first = client.prefetchQuery({ queryKey: ["rest", "page"], queryFn: () => new Promise((resolve) => { answer = resolve; }) });
+  // Not mocked: the real invalidation is what notifies the cache.
+  const invalidate = vi.spyOn(client, "invalidateQueries");
+  /** Wire the follower as the leaderboard panels do. */
+  function Follower() {
+    useRestFollowsStoredRow(["rest", "page"], useZeroLeaderboardPage({ benchmarkId: PAGE_BENCHMARK, sort: ["mean_score:desc", "rank:asc"] }));
+    return null;
+  }
+  render(<QueryClientProvider client={client}><Follower /></QueryClientProvider>);
+  act(() => replica.publish((args) => pageRow(args, { scoresUpdating: true, total: 99 })));
+  await act(async () => { answer({ items: [], computed_at: "2099-01-01T00:00:00Z" }); await first; });
+  await vi.waitFor(() => expect(invalidate).toHaveBeenCalled());
+  expect(invalidate).toHaveBeenCalledTimes(1);
+});
+
 it("re-reads a page Zero cannot cut once when a pass that changed no number clears its flag", () => {
   const replica = pageReplica((args) => pageRow(args, { scoresUpdating: true }));
   synced.zero = replica;

@@ -231,15 +231,17 @@ export function useRestFollowsStoredRow(queryKey: QueryKey, live: { page?: unkno
     if (!flagReads) return undefined;
     const queryKey = JSON.parse(key) as QueryKey;
     // An invalidation reuses a first read still in flight, whose answer may predate this change, so it waits.
-    const reread = (): boolean => {
+    const inFlight = (): boolean => {
       const state = client.getQueryState(queryKey);
-      if (state?.fetchStatus === "fetching" && state.data === undefined) return false;
-      void client.invalidateQueries({ queryKey, exact: true });
-      return true;
+      return state?.fetchStatus === "fetching" && state.data === undefined;
     };
-    if (reread()) return undefined;
+    const reread = (): void => void client.invalidateQueries({ queryKey, exact: true });
+    if (!inFlight()) { reread(); return undefined; }
     const stop = client.getQueryCache().subscribe((event) => {
-      if (event.query.queryHash === key && reread()) stop();
+      if (event.query.queryHash !== key || inFlight()) return;
+      // Invalidating notifies this listener again while it runs, so it stops first.
+      stop();
+      reread();
     });
     return stop;
   }, [flagReads, key, client]);

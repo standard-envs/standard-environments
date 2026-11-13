@@ -80,6 +80,8 @@ by two keys or an unstored column stood still until the run ended. A flag or pag
 change that arrives while the first REST read is still in flight waits for that read to
 settle before it re-reads (2026-11-13): TanStack Query answers an invalidation of a query
 with no data with the read already in flight, whose answer may predate the change.
+The follower stops listening to the query cache before that re-read, because the
+invalidation notifies the cache while it runs and a listener still installed re-read twice.
 On the row's first arrival it re-reads only
 when REST's answer, given or still in flight, carries a `computed_at` older than the row's; a
 named revision's page is not re-read,
