@@ -84,7 +84,7 @@ class TriggerConsumer:
         while not stop.is_set():
             try:
                 batch = await trigger.subscription.pull()
-                if batch and (wait := await self.handle(trigger, batch)):
+                if batch and (wait := await self.handle(trigger, batch)) is not None:
                     await self._wait(stop, wait)
             except asyncio.CancelledError:
                 raise
@@ -131,7 +131,7 @@ class TriggerConsumer:
         except Exception:
             await trigger.subscription.nack(ack_ids)
             raise
-        if result.retry_after:
+        if result.retry_after is not None:
             await trigger.subscription.nack(ack_ids)
             return result.retry_after
         await trigger.subscription.ack(ack_ids)
