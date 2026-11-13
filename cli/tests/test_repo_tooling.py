@@ -413,7 +413,6 @@ def test_code_review_workflow_reviews_only_ready_same_repository_prs() -> None:
     guard = " ".join(job["if"].split())
     assert guard == (  # exact: every condition must hold, and nothing may widen it
         "!github.event.pull_request.draft && "
-        "!startsWith(github.event.pull_request.head.ref, 'bot/') && "
         "github.event.pull_request.head.repo.full_name == github.repository && "
         "github.event.pull_request.user.login != 'dependabot[bot]'"
     )
@@ -436,6 +435,44 @@ def test_code_review_workflow_reviews_only_ready_same_repository_prs() -> None:
         "se-api-key": "${{ secrets.SE_API_KEY }}",
         "github-token": "${{ github.token }}",
     }
+
+
+def test_review_workflows_run_the_default_branch_tool_on_bot_branches() -> None:
+    """A `bot/` pull request is reviewed by the default branch's copy of the tool, so
+    code an alert-triage actor pushed never runs beside the SE key (PR 1827)."""
+    workflows = Path(__file__).parents[2] / ".github" / "workflows"
+    is_bot = "startsWith(github.event.pull_request.head.ref, 'bot/')"
+    trusted = "github.event.repository.default_branch"
+    steps = yaml.safe_load((workflows / "code-review.yml").read_text(encoding="utf-8"))[
+        "jobs"
+    ]["review"]["steps"]
+    own, fetch, main = steps[1], steps[2], steps[3]
+    assert len(steps) == 4
+    assert own["uses"] == "./packages/plugins/code-review"
+    assert own["if"] == f"${{{{ !{is_bot} }}}}"
+    assert re.fullmatch(r"actions/checkout@[0-9a-f]{40}", fetch["uses"])
+    assert fetch["if"] == main["if"] == f"${{{{ {is_bot} }}}}"
+    assert fetch["with"] == {
+        "ref": f"${{{{ {trusted} }}}}",
+        "persist-credentials": False,
+        "sparse-checkout": "packages/plugins/code-review\n",
+        "path": ".review-tool",
+    }
+    assert main["uses"] == "./.review-tool/packages/plugins/code-review"
+    assert main["with"] == own["with"]
+    ocr = yaml.safe_load(
+        (workflows / "open-code-review.yml").read_text(encoding="utf-8")
+    )["jobs"]["review"]["steps"][0]
+    assert ocr["with"]["path"] == ".review-tool"
+    # The card step imports review_core from the first and runs agent_cli.py from
+    # the second.
+    assert ocr["with"]["sparse-checkout"].split() == [
+        "packages/plugins/code-review",
+        "packages/plugins/open-code-review",
+    ]
+    assert ocr["with"]["ref"] == (
+        f"${{{{ {is_bot} && {trusted} || github.event.pull_request.head.sha }}}}"
+    )
 
 
 def test_code_review_title_or_body_edit_leaves_the_review_check_alone() -> None:
