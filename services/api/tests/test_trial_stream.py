@@ -1395,7 +1395,7 @@ async def test_a_cancelled_idle_local_stream_closes_its_watch(
         idle.set()
         await original_until_woken(self, *also)
 
-    # Review, PR for 1794: not the real awatch, whose spin nothing in the loop can stop.
+    # Review (PR 1834): not the real awatch, whose spin nothing in the loop can stop.
     # Its stop event is exercised unpatched by the streams in
     # test_private_execution_streams_require_owner_before_output_reads.
     async def swallowing_watcher(*_args, stop_event=None, **_kwargs):
@@ -1433,8 +1433,8 @@ async def test_a_cancelled_idle_local_stream_closes_its_watch(
 
 
 async def test_a_watch_error_at_close_does_not_replace_a_held_cancel() -> None:
-    """Review, PR for 1794: a watch that fails as it stops must not replace the cancel
-    the closing stream held back from it."""
+    """1794: a watch that fails as it stops must not replace the cancel the closing
+    stream held back from it."""
     from ge_api.routers.trials import _close_watch
 
     stop = asyncio.Event()
@@ -1456,6 +1456,37 @@ async def test_a_watch_error_at_close_does_not_replace_a_held_cancel() -> None:
 
     assert done, "the close never ended"
     assert closing.cancelled(), f"the held cancel was lost to {closing.exception()!r}"
+
+
+async def test_every_cancel_while_a_watch_closes_is_held_until_it_ends() -> None:
+    """1794: a closing response cancels the stream again on each loop pass; no later
+    cancel may abandon the watch before it ends, and the close then raises one."""
+    from ge_api.routers.trials import _close_watch
+
+    stop = asyncio.Event()
+    ended = asyncio.Event()
+
+    async def slow_watch():
+        """A watch that ends a few loop passes after it is stopped."""
+        await stop.wait()
+        for _ in range(5):
+            await asyncio.sleep(0)
+        ended.set()
+        return
+        yield set()
+
+    watcher = slow_watch()
+    next_change = asyncio.create_task(anext(watcher))
+    closing = asyncio.create_task(_close_watch(watcher, next_change, stop))
+    await asyncio.sleep(0)  # the close is now waiting for the watch to end
+    for _ in range(3):
+        closing.cancel()
+        await asyncio.sleep(0)
+    done, _ = await asyncio.wait({closing}, timeout=10)
+
+    assert done, "the close never ended"
+    assert ended.is_set(), "a later cancel abandoned the watch before it ended"
+    assert closing.cancelled()
 
 
 async def test_a_status_change_on_an_unrelated_job_does_not_wake_a_quiet_stream(

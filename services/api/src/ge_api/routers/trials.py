@@ -674,7 +674,7 @@ async def stream_trial(
     )
 
 
-# Review, PR for 1794: kept as one helper over three arguments, not a wrapper type. The
+# Review (PR 1834): kept as one helper over three arguments, not a wrapper type. The
 # stop event, the watch built on it and the task reading the watch are made together
 # and closed together here, so a type would only repackage them.
 async def _close_watch(
@@ -686,7 +686,7 @@ async def _close_watch(
     swallows; a cancel of this task is kept from it and raised once it has closed."""
     stop.set()
     held: asyncio.CancelledError | None = None
-    # Review, PR for 1794: no bound is needed. RustNotify.watch reads the stop event on
+    # Review (PR 1834): no bound is needed. RustNotify.watch reads the stop event on
     # every 10 ms step whatever the folder does, so the watch ends within one step.
     while not next_change.done():
         try:
@@ -698,7 +698,7 @@ async def _close_watch(
         with suppress(asyncio.CancelledError, StopAsyncIteration):
             next_change.result()
     finally:
-        # Review, PR for 1794: the generator is not running once its task is done, and
+        # Review (PR 1834): the generator is not running once its task is done, and
         # closing it at a yield runs no await, so a cancel cannot land inside aclose.
         await watcher.aclose()
         if held is not None:
