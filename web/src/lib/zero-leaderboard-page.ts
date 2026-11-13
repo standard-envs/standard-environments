@@ -255,15 +255,19 @@ export function useRestFollowsStoredRow(queryKey: QueryKey, live: { page?: unkno
       return undefined;
     }
     // A first row matters only to a REST answer computed before it, one given or still in flight.
-    const settled = (): boolean => {
+    /** Whether a REST read is still in flight. */
+    const inFlight = (): boolean => client.getQueryState(queryKey)?.fetchStatus === "fetching";
+    /** Ask for the REST page again when its settled answer does not show it is current. */
+    const check = (): void => {
       const state = client.getQueryState(queryKey);
-      if (state?.fetchStatus === "fetching") return false;
       if (state?.dataUpdatedAt && !computedSince(state.data, changedAt, marked)) void client.invalidateQueries({ queryKey, exact: true });
-      return true;
     };
-    if (settled()) return undefined;
-    const stop = client.getQueryCache().subscribe((event) => {
-      if (event.query.queryHash === key && settled()) stop();
+    if (!inFlight()) { check(); return undefined; }
+    const stop = client.getQueryCache().subscribe(/** Check once, when the read settles. */ (event) => {
+      if (event.query.queryHash !== key || inFlight()) return;
+      // Invalidating notifies this listener again while it runs, so it stops first.
+      stop();
+      check();
     });
     return stop;
   }, [changedAt, first, marked, key, client]);

@@ -238,6 +238,28 @@ it("re-reads REST once when the first marked row carries the stamp REST already 
   expect(invalidate.mock.calls).toEqual([[{ queryKey: ["rest", "page"], exact: true }]]);
 });
 
+/** Invalidating notifies the query cache while it runs, so a first-row listener still installed would re-read again. */
+it("re-reads once, not once per cache notice, when a first marked row's REST read settles with the row's stamp", async () => {
+  const replica = pageReplica(() => undefined);
+  synced.zero = replica;
+  const client = new QueryClient();
+  let answer: (page: unknown) => void = () => undefined;
+  const first = client.prefetchQuery({ queryKey: ["rest", "page"], queryFn: () => new Promise((resolve) => { answer = resolve; }) });
+  // Not mocked: the real invalidation is what notifies the cache.
+  const invalidate = vi.spyOn(client, "invalidateQueries");
+  /** Wire the follower as the leaderboard panels do. */
+  function Follower() {
+    useRestFollowsStoredRow(["rest", "page"], useZeroLeaderboardPage({ benchmarkId: PAGE_BENCHMARK, sort: ["mean_score:desc", "rank:asc"] }));
+    return null;
+  }
+  render(<QueryClientProvider client={client}><Follower /></QueryClientProvider>);
+  act(() => replica.publish((args) => pageRow(args, { calculation: 1, scoresUpdating: true })));
+  expect(invalidate).not.toHaveBeenCalled();
+  await act(async () => { answer({ items: [], computed_at: new Date(1000).toISOString() }); await first; });
+  await vi.waitFor(() => expect(invalidate).toHaveBeenCalled());
+  expect(invalidate).toHaveBeenCalledTimes(1);
+});
+
 it.each([
   ["re-reads it once when that answer predates the row", 500, 1],
   ["leaves it alone when that answer already carries the row's computation", 1000, 0],
