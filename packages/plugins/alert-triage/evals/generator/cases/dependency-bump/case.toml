@@ -9,6 +9,8 @@ ref = "52083655"
 email = "tests/data/gmail/message-aikidio.json"
 package = "undici"
 
+# Review (PR 1836), not changed: the merge's parent, a55c60c18a, was offered. Every case starts
+# where its fix's branch started (README), and undici 7.30.0 is locked here too.
 [repository]
 commit = "693a7a3e3c78ab4c8ac77ffa3d552f5b000c1164"
 
