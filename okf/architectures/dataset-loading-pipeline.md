@@ -410,6 +410,10 @@ proven zero-model-call attempts still fail the existing completion checks. Since
 2026-10-14 so does a multi-step run in which any step raised other than an agent timeout or a
 cancellation (`classify_step_failures`, including a step only the agent-phase record holds):
 import status is `failed` and grade admission refuses it, as live ingest does ("failed attempt (step)" in run-outcome-classification.md).
+Since 2026-11-13 so does a grade whose grader said its own run did not score, such as an apex
+`grade_details.json` with a crashed check or a run status other than `completed`
+(`classify_grader_refusal`): import status is `failed` and grade admission refuses it with
+`verifier_not_scored`, as live ingest does ("A grader that says it did not score" in run-outcome-classification.md).
 Replaying that retained timeout evidence also repairs a formerly failed imported
 job when its completed grade passes these checks, clearing its stored error and
 failure fields. Cancelled imports keep their cancellation status, fields and

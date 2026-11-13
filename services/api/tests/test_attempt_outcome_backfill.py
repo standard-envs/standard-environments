@@ -346,6 +346,7 @@ async def test_the_outcome_backfill_command_opens_stored_trees(monkeypatch) -> N
         after=None,
         include_score_reasons=True,
         include_graded_timeouts=False,
+        include_grader_refusals=False,
     )
 
     assert await cli._run_attempt_outcome_backfill(args) == 0
@@ -398,10 +399,66 @@ async def test_the_outcome_backfill_builds_no_stores_without_score_reasons(
         after=None,
         include_score_reasons=False,
         include_graded_timeouts=False,
+        include_grader_refusals=False,
     )
 
     assert await cli._run_attempt_outcome_backfill(args) == 0
     assert seen["resolve"] is None
+
+
+async def test_the_outcome_backfill_hands_grader_refusals_the_store_resolver(
+    monkeypatch, capsys
+) -> None:
+    """1545: `--include-grader-refusals` reads retained grader files, so it builds the
+    resolver and names each trial it fails. Red before: no such flag."""
+    import contextlib
+    from argparse import Namespace
+    from types import SimpleNamespace
+
+    from ge_api import cli
+    from ge_api.services.attempt_outcome_backfill import (
+        AttemptOutcomeBackfillReport,
+    )
+
+    trial_id = uuid4()
+    seen: dict[str, object] = {}
+
+    @contextlib.asynccontextmanager
+    async def session_scope():
+        """No database."""
+        yield object()
+
+    async def backfill(_session, *, resolve, **_kwargs):
+        """Record the resolver the agent-failure pass was handed."""
+        seen["outcomes"] = resolve
+        return AttemptOutcomeBackfillReport()
+
+    async def refusals(_session, resolve, *, task_bundle_root, job_id, dry_run):
+        """Record the resolver and flags the refusal pass was handed."""
+        seen["refusals"] = (resolve, job_id, dry_run)
+        return [trial_id]
+
+    monkeypatch.setattr(cli, "session_scope", session_scope)
+    monkeypatch.setattr(cli, "_admin_trial_resolver", lambda _user: "resolver")
+    monkeypatch.setattr(cli, "get_settings", lambda: SimpleNamespace(bundle_root=None))
+    monkeypatch.setattr(cli, "backfill_attempt_outcomes", backfill)
+    monkeypatch.setattr(cli, "backfill_grader_refusals", refusals)
+    job_id = uuid4()
+    args = Namespace(
+        limit=None,
+        job_id=job_id,
+        dry_run=True,
+        after=None,
+        include_score_reasons=False,
+        include_graded_timeouts=False,
+        include_grader_refusals=True,
+    )
+
+    assert await cli._run_attempt_outcome_backfill(args) == 0
+    assert seen["refusals"] == ("resolver", job_id, True)
+    out = capsys.readouterr().out
+    assert "grader refusals: would reclassify=1" in out
+    assert f"grader_refusal: {trial_id}" in out
 
 
 async def test_a_protected_projection_gets_no_score_reason(monkeypatch) -> None:
@@ -837,6 +894,7 @@ async def test_the_outcome_backfill_command_names_rescored_trials(
         after=None,
         include_score_reasons=False,
         include_graded_timeouts=True,
+        include_grader_refusals=False,
     )
 
     assert await cli._run_attempt_outcome_backfill(args) == 0
@@ -898,6 +956,7 @@ async def test_the_outcome_backfill_command_restores_rescored_trials_criteria(
             after=None,
             include_score_reasons=False,
             include_graded_timeouts=True,
+            include_grader_refusals=False,
         )
         assert await cli._run_attempt_outcome_backfill(args) == 0
 

@@ -2519,6 +2519,56 @@ def test_import_status_preserves_incomplete_batch_grader():
     assert cli_run_import._status(payload, evidence=evidence) == RunStatus.FAILED
 
 
+def _crashed_grader_details() -> dict[str, object]:
+    """Converted `grade_details.json` of a crashed apex grader run (1545)."""
+    from ge_core.harbor.verifier_details import VERIFIER_DETAIL_FORMATS
+
+    message = "LLM grading failed: [Errno 7] Argument list too long: 'claude'"
+    document = {
+        "grading_run_status": "error",
+        "verifier_results": [
+            {
+                "verifier_id": "ver_8cb0309ee21b4516be3c014b94b8dfc8",
+                "score": 0.0,
+                "verifier_result_values": {"verifier_crashed": True},
+                "status": "error",
+                "message": message,
+            }
+        ],
+        "scoring_results": {"final_score": 0.0},
+    }
+    row = next(r for r in VERIFIER_DETAIL_FORMATS if r.filename == "grade_details.json")
+    return row.convert(document, None)
+
+
+def test_a_crashed_grader_fails_import_and_admission_as_ingest_does():
+    """1545: a grader that crashed on a check wrote 0.0; import status and admin grade
+    admission refuse it as live ingest does. Red before: SUCCEEDED and None."""
+    from types import SimpleNamespace
+
+    from ge_api.services.cli_run_artifacts import _completed_grade_attempt_failure
+
+    payload = {
+        "finished_at": "2026-10-26T13:00:00Z",
+        "exception_info": {"exception_type": "AgentTimeoutError"},
+        "verifier_result": {"rewards": {"reward": 0.0}},
+        "agent_result": {
+            "n_input_tokens": 412,
+            "n_cache_tokens": 0,
+            "n_output_tokens": 412,
+        },
+        "agent_execution": {"finished_at": "2026-10-26T12:59:59Z"},
+    }
+    evidence = _TrialEvidence(
+        authority="host_attested", reward_details=_crashed_grader_details()
+    )
+
+    assert cli_run_import._status(payload, evidence=evidence) == RunStatus.FAILED
+    candidate = SimpleNamespace(result=payload, evidence=evidence)
+    failure = _completed_grade_attempt_failure(candidate, graded_error=True)
+    assert failure is not None and failure.code == "verifier_not_scored"
+
+
 async def test_apply_import_prices_retained_usage_with_shared_catalog_cache(
     session, users, tmp_path
 ):

@@ -707,3 +707,108 @@ async def test_partial_repair_preserves_dry_run_and_mismatched_scores(
     await session.refresh(row)
     assert row.description is None
     assert row.score == (0.5 if mismatch else 0.0)
+
+
+_ARG_LIMIT = "LLM grading failed: [Errno 7] Argument list too long: 'claude'"
+
+
+def _crash_retained_grade(tmp_path: Path, trial: Trial) -> None:
+    """Rewrite the retained grade as trial 0018d0bb's crashed grader left it (1545)."""
+    path = (
+        tmp_path / "jobs" / str(trial.job_id) / "widget__abc1234" / "verifier"
+    ) / "grade_details.json"
+    document = json.loads(path.read_text())
+    [result] = document["verifier_results"]
+    result.update(
+        verifier_result_values={"verifier_crashed": True},
+        status="error",
+        message=_ARG_LIMIT,
+    )
+    document["grading_run_status"] = "error"
+    path.write_text(json.dumps(document))
+
+
+async def _stored_crash_row(session, trial: Trial) -> None:
+    """The errored criterion row ingest stored for a crashed check under a 0.0."""
+    session.add(
+        TrialCriterionResult(
+            trial_id=trial.trial_id,
+            dimension="reward",
+            criterion_id=VERIFIER,
+            status="errored",
+            error=_ARG_LIMIT,
+        )
+    )
+    await session.flush()
+
+
+@pytest.mark.parametrize("stored", [False, True])
+async def test_a_stored_crashed_grade_becomes_a_failed_attempt(
+    session, users, tmp_path, attested, stored
+) -> None:
+    """1545: 84 stored trials hold a crashed grader's 0.0 as a score. Red before: no
+    such pass; the retained files, not the row, decide, so a dry run changes nothing."""
+    from ge_api.services.verifier_details_backfill import backfill_grader_refusals
+    from ge_core.harbor.attempt_outcome import ATTEMPT_FAILURE_KEY, ATTEMPT_OUTCOME_KEY
+
+    trial = await _stored_trial(session)
+    await _stored_crash_row(session, trial)
+    resolve = _resolver(tmp_path, trial, stored=stored)
+    _crash_retained_grade(tmp_path, trial)
+
+    preview = await backfill_grader_refusals(
+        session, resolve, task_bundle_root=None, job_id=trial.job_id, dry_run=True
+    )
+    assert preview == [trial.trial_id]
+    assert ATTEMPT_OUTCOME_KEY not in trial.harbor_payload
+
+    applied = await backfill_grader_refusals(
+        session, resolve, task_bundle_root=None, job_id=trial.job_id
+    )
+
+    assert applied == [trial.trial_id]
+    assert trial.harbor_payload[ATTEMPT_OUTCOME_KEY] == "failed"
+    assert trial.harbor_payload[ATTEMPT_FAILURE_KEY] == {
+        "phase": "verifier",
+        "code": "verifier_not_scored",
+        "message": f"1 of 1 checks errored: {_ARG_LIMIT}",
+        "retryable": True,
+    }
+    rewards = list(
+        await session.scalars(
+            sa.select(TrialReward).where(TrialReward.trial_id == trial.trial_id)
+        )
+    )
+    assert {(row.status, row.value, row.kind) for row in rewards} == {
+        ("errored", None, "agent_failed")
+    }
+    assert await _criteria(session, trial) == []
+    assert (
+        await backfill_grader_refusals(
+            session, resolve, task_bundle_root=None, job_id=trial.job_id
+        )
+        == []
+    )
+
+
+async def test_an_errored_row_whose_retained_grade_completed_keeps_its_score(
+    session, users, tmp_path, attested
+) -> None:
+    """An errored criterion only picks the candidate: a grader whose own run completed
+    keeps its score, as RewardKit's timed-out judge does at ingest."""
+    from ge_api.services.verifier_details_backfill import backfill_grader_refusals
+    from ge_core.harbor.attempt_outcome import ATTEMPT_OUTCOME_KEY
+
+    trial = await _stored_trial(session)
+    await _stored_crash_row(session, trial)
+
+    refused = await backfill_grader_refusals(
+        session,
+        _resolver(tmp_path, trial),
+        task_bundle_root=None,
+        job_id=trial.job_id,
+    )
+
+    assert refused == []
+    assert ATTEMPT_OUTCOME_KEY not in trial.harbor_payload
+    assert len(await _criteria(session, trial)) == 1

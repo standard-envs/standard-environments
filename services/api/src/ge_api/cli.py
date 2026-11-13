@@ -271,7 +271,10 @@ from ge_api.services.trial_records import (
     trials_missing_records,
 )
 from ge_api.services.user_roles import RoleChangeRefused, set_role
-from ge_api.services.verifier_details_backfill import backfill_verifier_details
+from ge_api.services.verifier_details_backfill import (
+    backfill_grader_refusals,
+    backfill_verifier_details,
+)
 from ge_api.settings import ApiSettings, get_api_settings, resolved_catalog_keys
 from ge_core.adapters.dev_identity import DevHeaderIdentity
 from ge_core.adapters.factory import (
@@ -796,6 +799,14 @@ def build_parser() -> argparse.ArgumentParser:
             "Clear historical graded agent errors (a timeout or a non-zero exit) when "
             "persisted grading succeeded, score 0 a timeout whose verifier wrote no "
             "reward, and restore the grade of a split run failed on a non-zero exit."
+        ),
+    )
+    outcome_backfill.add_argument(
+        "--include-grader-refusals",
+        action="store_true",
+        help=(
+            "Fail stored attempts whose grader said, in its retained details, that "
+            "its run did not score (a crashed check), though it wrote a reward."
         ),
     )
     outcome_backfill.add_argument("--limit", type=int, default=None)
@@ -4498,10 +4509,11 @@ async def _run_attempt_outcome_backfill(args: argparse.Namespace) -> int:
     if args.limit is not None and args.limit <= 0:
         print("error: --limit must be positive", file=sys.stderr)
         return 2
-    # Only score reasons read stored trees; the agent-failure pass is database-only.
+    # Score reasons and grader refusals read stored trees; the agent-failure pass
+    # is database-only.
     resolve = (
         _admin_trial_resolver("attempt-outcome-backfill")
-        if args.include_score_reasons
+        if args.include_score_reasons or args.include_grader_refusals
         else None
     )
     async with session_scope() as session:
@@ -4516,6 +4528,19 @@ async def _run_attempt_outcome_backfill(args: argparse.Namespace) -> int:
             include_graded_timeouts=args.include_graded_timeouts,
         )
     verb = "would reclassify" if args.dry_run else "reclassified"
+    if args.include_grader_refusals:
+        assert resolve is not None
+        async with session_scope() as session:
+            refused = await backfill_grader_refusals(
+                session,
+                resolve,
+                task_bundle_root=get_settings().bundle_root,
+                job_id=args.job_id,
+                dry_run=args.dry_run,
+            )
+        print(f"grader refusals: {verb}={len(refused)}")
+        for trial_id in refused[:50]:
+            print(f"  grader_refusal: {trial_id}")
     print(
         f"attempt outcomes: considered={report.considered} {verb}="
         f"{report.reclassified} rewards_errored={report.rewards_errored} "

@@ -45,6 +45,7 @@ from ge_core.harbor.attempt_outcome import (  # noqa: E402
     classify_agent_phase,
     classify_agent_record,
     classify_grader_attestation,
+    classify_grader_refusal,
     classify_score_reason,
     classify_step_failures,
     classify_verifier_phase,
@@ -201,6 +202,7 @@ def classify(trial_dir: Path, trial: dict):
             trajectory_model_calls=None,
         )  # untrusted off the Batch lane
         or classify_verifier_phase(trial, stdout)
+        or classify_grader_refusal(reward_details)
         or classify_grader_attestation(None, verifier_stdout=stdout)
     )
     score_reason = None

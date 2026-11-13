@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.db.tables import Job, JobSubmission, Task, Trial, TrialCriterionResult
 from ge_api.services.attempt_outcome_backfill import (
     ATTESTED_AUTHORITIES,
+    fail_stored_attempt,
     retained_evidence_validator,
 )
 from ge_api.services.cli_evidence_policy import protected_projection
@@ -26,7 +27,7 @@ from ge_api.services.results import (
     storable_criterion_rows,
 )
 from ge_api.services.trial_artifacts import Resolve, ResolvedTrialArtifacts
-from ge_core.harbor.attempt_outcome import ATTEMPT_OUTCOME_KEY
+from ge_core.harbor.attempt_outcome import ATTEMPT_OUTCOME_KEY, classify_grader_refusal
 from ge_core.harbor.evidence import holds_rewards
 from ge_core.harbor.verifier_details import (
     MAX_COMPANION_BYTES,
@@ -34,6 +35,7 @@ from ge_core.harbor.verifier_details import (
     VERIFIER_DETAIL_FORMATS,
     companion_patterns,
 )
+from ge_core.models.trial import RewardStatus
 from ge_core.ports.storage import ObjectStorage
 from ge_core.scrubber import scrub as shape_scrub
 from ge_core.task_tree import TaskPath, load_manifest_tree
@@ -140,20 +142,20 @@ _REGRADE_REASONS = frozenset(
 )
 
 
-async def _backfill_one(
+async def _attested_details(
     session: AsyncSession,
     resolve: Resolve,
     trial: Trial,
     *,
     task_bundle_root: Path | None,
-    dry_run: bool,
     task_storage: ObjectStorage | None = None,
-) -> bool:
-    """Store one trial's criteria; False when it holds nothing storable."""
+) -> dict[str, object] | None:
+    """A trial's grader details from its retained tree while that tree still attests;
+    None for a protected run, an unattested one, or no readable tree."""
     job = await session.get(Job, trial.job_id)
     submission = await session.get(JobSubmission, trial.job_id)
     if submission is not None and protected_projection(submission.harbor_job_config):
-        return False  # its stored tree is the private original: never public criteria
+        return None  # its stored tree is the private original: never public criteria
     payload = trial.harbor_payload or {}
     regrade = (
         submission is not None
@@ -165,7 +167,7 @@ async def _backfill_one(
         payload.get("_ge_evidence_authority") not in ATTESTED_AUTHORITIES
         and not regrade
     ):
-        return False
+        return None
     task_tree = await _trial_task_tree(session, trial, task_storage)
     task_trees = (
         await _task_trees(session, trial.job_id, task_storage)
@@ -174,11 +176,11 @@ async def _backfill_one(
     )
     resolved = await resolve(trial.trial_id) if job is not None else None
     if job is None or resolved is None:
-        return False
+        return None
     still_attested = retained_evidence_validator(trial, job, resolved, regrade=regrade)
     try:
         if resolved.tree is None:
-            details = await asyncio.to_thread(
+            return await asyncio.to_thread(
                 _retained_details,
                 resolved,
                 task_bundle_root,
@@ -186,14 +188,32 @@ async def _backfill_one(
                 task_trees,
                 task_tree,
             )
-        elif still_attested():
-            details = await _stored_details(
+        if still_attested():
+            return await _stored_details(
                 resolved, task_bundle_root, task_trees, task_tree
             )
-        else:
-            details = None
+        return None
     finally:
         await resolved.aclose()
+
+
+async def _backfill_one(
+    session: AsyncSession,
+    resolve: Resolve,
+    trial: Trial,
+    *,
+    task_bundle_root: Path | None,
+    dry_run: bool,
+    task_storage: ObjectStorage | None = None,
+) -> bool:
+    """Store one trial's criteria; False when it holds nothing storable."""
+    details = await _attested_details(
+        session,
+        resolve,
+        trial,
+        task_bundle_root=task_bundle_root,
+        task_storage=task_storage,
+    )
     rows = await storable_criterion_rows(
         session, trial.trial_id, details, scrub=shape_scrub
     )
@@ -317,3 +337,45 @@ async def backfill_verifier_details(
         last_trial_id=stopped_at or (trial_ids[-1] if trial_ids else None),
         page_exhausted=exhausted and stopped_at is None,
     )
+
+
+async def backfill_grader_refusals(
+    session: AsyncSession,
+    resolve: Resolve,
+    *,
+    task_bundle_root: Path | None,
+    job_id: UUID | None = None,
+    dry_run: bool = False,
+) -> list[UUID]:
+    """1545: fail stored attempts whose grader said its run did not score; an errored
+    criterion row picks a candidate and its attested retained grader files decide."""
+    query = (
+        sa.select(Trial.trial_id)
+        .where(
+            ~Trial.harbor_payload.has_key(ATTEMPT_OUTCOME_KEY),
+            sa.exists().where(
+                TrialCriterionResult.trial_id == Trial.trial_id,
+                TrialCriterionResult.status == RewardStatus.ERRORED.value,
+            ),
+        )
+        .order_by(Trial.trial_id)
+    )
+    if job_id is not None:
+        query = query.where(Trial.job_id == job_id)
+    failed: list[UUID] = []
+    for trial_id in list(await session.scalars(query)):
+        trial = await session.get(Trial, trial_id)
+        if trial is None:
+            continue
+        details = await _attested_details(
+            session, resolve, trial, task_bundle_root=task_bundle_root
+        )
+        failure = classify_grader_refusal(details)
+        if failure is None:
+            continue
+        failed.append(trial_id)
+        if not dry_run:
+            await fail_stored_attempt(session, trial, failure)
+    if not dry_run:
+        await session.flush()
+    return failed

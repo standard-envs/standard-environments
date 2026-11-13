@@ -31,6 +31,7 @@ sources:
   - resource: "services/api/src/ge_api/services/custom_benchmark_run_scores.py"
   - resource: "services/api/src/ge_api/services/run_groups.py"
   - resource: "services/api/src/ge_api/services/attempt_outcome_backfill.py"
+  - resource: "services/api/src/ge_api/services/verifier_details_backfill.py"
   - resource: "services/worker/src/ge_worker/service.py"
   - resource: "services/api/src/ge_api/services/analyses.py"
   - resource: "services/api/src/ge_api/routers/analyses.py"
@@ -235,7 +236,7 @@ file creates no execution, trial evidence, grading event, or outcome projection.
 | scored + `no_answer` | the verifier scored **0** without judging because the agent gave no output (every retained detail has an explicit numeric 0, an empty criteria list, and a string note saying "judge not invoked"); mixed graded/unjudged or incomplete details never classify the whole trial as `no_answer`. It counts as a scored 0 on every lane when the agent produced output tokens, read from the trial's token total or from any step's `agent_result` when one unmeasured step leaves that total NULL (`answered_or_worked` in `trial_policy.py`), and stays uncounted with none, as a refusal before generation | `score_reason = no_answer`; "no answer" chip; the trial read's `no_answer_counts` (from `no_answer_counts` in `trial_policy.py`) turns the verifier panel's "Not graded" into "Scored 0 · no answer"; the flag applies only that output test, so whether a board counts the trial (an additional grading or a replaced grade does not) stays `counted_trial`'s |
 | failed attempt (agent) | the agent phase finished without one model call (`agent_no_model_calls`), the VM raised before the run (`agent_environment_error`), an image could not be pulled (`environment_image_unavailable`), or the model provider ended the run with an error Harbor names transient (`TRANSIENT_AGENT_EXCEPTIONS` in `attempt_outcome.py`: `ApiInternalServerError`, `ApiOverloadedError`, `ApiConnectionClosedError` and `ApiResponseStalledError` record `provider_unavailable`, an automatic agent-stage row in the retry-policy registry, so the group's retry budget reruns them, a one-slot run that kept its failed trial included (`after_trial`, `run-submission.md`). This holds on the Batch lane, whose agent VM record is classified; the Docker lane classifies no agent record, so a mid-run agent error in a single-step Docker run stays a grader failure whatever its cause. A multi-step Docker run's steps are classified (failed attempt (step), below), so a step's 5xx records `provider_unavailable` there too. `ApiRateLimitError` is left out because 65 of its 68 production failures in Oct-Nov 2026 were Antigravity quotas that reset hours later, and it, `UnknownApiError`, `ApiUsageLimitError` and every other exception stay `agent_environment_error`, which is not automatic; `test_every_pinned_api_error_is_classified_for_retry` fails a pin move that adds an unclassified Harbor API error) | `_ge_attempt_outcome = failed`; reward rows rewritten to `errored` / `agent_failed` |
 | failed launch (task secret) | the task requires a registry variable such as `HF_TOKEN` and the submitter has no usable saved token (`task_secret_missing`, not retried by the platform; save the token in Settings and run it again); refused before any VM boots on the Docker and Batch lanes alike | job `failed`, `last_error` names the Settings entry |
-| failed attempt (verifier) | the judge could not grade (`verifier_not_scored`, retryable as-is; `judge_credential_unusable` and `judge_model_unsupported`, not retryable as submitted: the credential or the model must change) | same, phase `verifier` |
+| failed attempt (verifier) | the judge could not grade, or the grader said in its details that its own run did not score though it wrote a reward (`classify_grader_refusal`, below) (`verifier_not_scored`, retryable as-is; `judge_credential_unusable` and `judge_model_unsupported`, not retryable as submitted: the credential or the model must change) | same, phase `verifier` |
 | failed attempt (step) | a multi-step trial in which any step raised an exception other than an agent timeout or a cancellation (`classify_step_failures`, which reads a split Batch run's agent-phase record as well as its grader's result; the backfill has only the stored result): the step's own agent or grader failure is named, its message prefixed `step <name>:`; a step grader image that did not build (`steps/<name>/tests:`) is phase `verifier`, and so is a grading exception from `retry_policy` (`RETRYABLE_GRADING_EXCEPTIONS` retryable, `NONRETRYABLE_GRADING_EXCEPTIONS` not: `verifier_not_scored`, except Harbor's `RegradeError`, which is `source_evidence_invalid`); anything else is phase `agent`, non-retryable for `retry_policy`'s `NONRETRYABLE_AGENT_EXCEPTIONS`. With several failed steps the attempt is phase `agent` if any step's agent failed, retryable only if every failed step is, and its message counts them. It takes an automatic registry reason only when every failed step, in either phase, has one: otherwise the first step in the phase whose reason is not automatic names it, and when only a grader step is manual the agent's reason falls back to `agent_environment_error`. So a 5xx in one step beside a rate limit, or beside a judge out of quota in a grader step, stays manual (`retries_automatically` in `retry_policy.py`, which also holds the phase-to-stage map the worker uses; 1 of 35 Oct-Nov 2026 trials with a 5xx step mixed it with a lasting or grader failure) | same as the failed attempt it maps to |
 | graded agent error | Harbor recorded an agent error it still grades after, from its own `GRADED_AGENT_ERRORS` (`AgentTimeoutError`, and since 2026-11-02 `NonZeroAgentExitCodeError`; read as `GRADED_AGENT_ERROR_TYPES`), the trial finished, and grading produced finite rewards without reward errors; a non-zero exit also needs its record to show the agent ran and made a model call, and a step's error must be the timeout | earned rewards remain `scored`; effective `exception_type` is null; raw Harbor exception evidence is retained |
 | ungraded agent error | a graded agent error whose trial finished, whose verifier started (`verifier.started_at`, root or a step), and no reward (root or step) and no reward error exists | ingestion scores `reward` 0 (`scored`) and sets `_ge_timeout_zero` for a timeout or `_ge_agent_error_zero` for a non-zero exit (`graded_zero_key`); otherwise as a graded agent error |
@@ -248,6 +249,36 @@ failure ranked as the model's result. A 0 now means the agent went through every
 applies on every lane and harness that runs multi-step tasks, at live ingest, in admin
 grade admission (`cli_run_artifacts.py`), in CLI run imports (`cli_run_import.py`, whose
 status is `failed`) and in `attempt-outcome-backfill`, which reclassifies stored trials.
+
+## A grader that says it did not score (issue 1545)
+
+A grader can write a reward and still say it graded nothing. The apex runner
+(`apex-agents-v1.1-grader:0.1.0`) writes `final_score` 0.0 beside
+`grading_run_status: "error"` and "Cannot compute score" whenever any check
+crashed, even when the other checks passed. Before 2026-11-13 ingest stored that
+0.0 as a scored zero: 84 production trials, all `grade_details.json`, counted in
+means and leaderboards with nothing on the row showing the crash.
+
+The details registry (`VERIFIER_DETAIL_FORMATS` in `verifier_details.py`) now
+carries the grader's own statement: a converter puts the reason under
+`UNSCORED_KEY` (`unscored`) in the detail it returns. The `grade_details.json`
+row sets it when a verifier result's `status` is not `ok` ("N of M checks
+errored: <first message>") or the run's status is not `completed` (its scoring
+error, else the status). `classify_grader_refusal` reads it from every root and
+step dimension and fails the attempt in the verifier phase (`verifier_not_scored`,
+retryable, not automatic), whatever reward the grader wrote. It runs after
+`classify_verifier_phase` in live ingest (Docker and Batch lanes alike), admin
+grade admission (`cli_run_artifacts.py`), CLI import status (`cli_run_import.py`)
+and the ramp-up replay. The trial page shows "verifier failed ·
+verifier_not_scored" with the reason, and Retry grading is offered as for any
+retained trial.
+
+The rule reads each grader's own declaration; a criterion error alone does not
+fail the attempt. RewardKit records a judge that timed out as an errored criterion valued 0.0 and
+still scores the reward; that remains a scored trial with an errored criterion
+row, as before. A format with no such statement (RewardKit's
+`reward-details.json`, `assertion_results.json`, `grading_details.json`) sets no
+`unscored`; RewardKit's own refusal stays the reward-error document.
 
 ## A grader-stage job failure names Harbor's exception
 
@@ -940,6 +971,17 @@ only: verifier stdout was not retained), rewrites their scored rewards to
 prints the `--after` cursor for the next page, because scored trials never
 gain the outcome key and would otherwise pin `--limit` to the same first page.
 It was run once for the d29caaad group that motivated the ticket.
+
+`--include-grader-refusals` (issue 1545) also fails stored attempts whose grader
+said it did not score (`backfill_grader_refusals` in
+`verifier_details_backfill.py`). A trial with no attempt outcome and an errored
+criterion row is a candidate; its retained grader files, read through the
+details registry and re-attested as the criteria backfill reads them, decide.
+A refusal it reclassifies gets the same rewrite live ingest does
+(`fail_stored_attempt`): errored `agent_failed` rewards, the failure on the
+payload, criterion rows cleared. A run-status-only refusal with no crashed check
+is never a candidate (none were stored on 2026-11-13). It writes only on a run
+without `--dry-run`, and has not been run on production.
 
 ## Evidence status — 2026-09-05
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -205,6 +206,129 @@ def test_a_scored_verifier_or_a_clean_stdout_is_not_a_failure() -> None:
     assert classify_verifier_phase(scored, NOT_SCORED_CODEX) is None
     assert classify_verifier_phase({"verifier_result": None}, "mean_score 0.0") is None
     assert classify_verifier_phase({"verifier_result": None}, None) is None
+
+
+_ARG_LIMIT = "LLM grading failed: [Errno 7] Argument list too long: 'claude'"
+_BAD_SHAPE = (
+    "LLM grading failed: judge CLI 'claude-code' returned an unexpected shape: "
+    '{"duration_api_ms":31531,"stop_reason":"end_turn"'
+)
+
+
+def _apex_details(
+    *results: tuple[float, str, str], run_status: str | None = None
+) -> dict[str, Any]:
+    """`grade_details.json` from `apex-agents-v1.1-grader:0.1.0` as ingest reads it:
+    results are (score, status, message); a crashed one makes the run `error`."""
+    from ge_core.harbor.verifier_details import VERIFIER_DETAIL_FORMATS
+
+    crashed = any(status == "error" for _, status, _ in results)
+    document = {
+        "grading_run_id": "gr_task_d4497b80bc014c59b787f7fcee6ab1c0",
+        "grading_run_status": run_status or ("error" if crashed else "completed"),
+        "verifier_results": [
+            {
+                "verifier_id": f"ver_{index}",
+                "verifier_version": 1,
+                "score": score,
+                "verifier_result_values": {"verifier_crashed": True}
+                if status == "error"
+                else {"judge_grade": "pass", "grade_rationale": "## Evidence"},
+                "status": status,
+                "message": message,
+            }
+            for index, (score, status, message) in enumerate(results)
+        ],
+        "scoring_results": {
+            "final_score": 0.0,
+            "scoring_method_result_values": {"error": "Cannot compute score"},
+        },
+    }
+    row = next(r for r in VERIFIER_DETAIL_FORMATS if r.filename == "grade_details.json")
+    return row.convert(document, None)
+
+
+def test_a_grader_that_crashed_on_every_check_did_not_score_the_attempt() -> None:
+    """Issue 1545, trial 0018d0bb: four checks crashed, the grader wrote 0.0 and it
+    was stored as a scored zero. Red before: no such classifier."""
+    from ge_core.harbor.attempt_outcome import classify_grader_refusal
+
+    failure = classify_grader_refusal(_apex_details(*[(0.0, "error", _ARG_LIMIT)] * 4))
+
+    assert failure is not None
+    assert (failure.phase, failure.code, failure.retryable) == (
+        "verifier",
+        VERIFIER_NOT_SCORED,
+        True,
+    )
+    assert failure.message == f"4 of 4 checks errored: {_ARG_LIMIT}"
+
+
+def test_one_crashed_check_among_passes_fails_the_attempt_too() -> None:
+    """Trial 0fc44674: 5 of 6 checks passed, one judge reply had an unexpected shape,
+    and the runner returned 0.0 for the trial."""
+    from ge_core.harbor.attempt_outcome import classify_grader_refusal
+
+    details = _apex_details(
+        (1.0, "ok", ""), (1.0, "ok", ""), (0.0, "error", _BAD_SHAPE), (1.0, "ok", "")
+    )
+    failure = classify_grader_refusal(details)
+
+    assert failure is not None
+    assert failure.code == VERIFIER_NOT_SCORED
+    assert (failure.message or "").startswith(
+        "1 of 4 checks errored: LLM grading failed: judge CLI 'claude-code'"
+    )
+
+
+def test_a_run_the_grader_did_not_complete_fails_without_a_crashed_check() -> None:
+    """The runner's own status is read too, its scoring error naming why."""
+    from ge_core.harbor.attempt_outcome import classify_grader_refusal
+
+    details = _apex_details((0.0, "ok", ""), run_status="error")
+    failure = classify_grader_refusal(details)
+
+    assert failure is not None
+    assert failure.message == "Cannot compute score"
+
+
+def test_a_crashed_check_in_a_step_names_the_failure() -> None:
+    """Steps merge under `<step>/<dimension>`; the rule reads every dimension."""
+    from ge_core.harbor.attempt_outcome import classify_grader_refusal
+    from ge_core.harbor.reward_details import merge_reward_detail_document
+
+    details: dict[str, object] = {"reward": {"score": 1.0, "criteria": []}}
+    merge_reward_detail_document(
+        details, _apex_details((0.0, "error", _ARG_LIMIT)), "research"
+    )
+
+    failure = classify_grader_refusal(details)
+    assert failure is not None
+    assert failure.message == f"1 of 1 checks errored: {_ARG_LIMIT}"
+
+
+def test_a_grader_that_judged_every_check_or_scored_by_its_own_rule_counts() -> None:
+    """A completed run keeps its score, a zero included. RewardKit records a timed-out
+    judge as an errored 0.0 and still scores the reward, its own rule (451)."""
+    from ge_core.harbor.attempt_outcome import classify_grader_refusal
+
+    assert (
+        classify_grader_refusal(_apex_details((0.0, "ok", ""), (1.0, "ok", ""))) is None
+    )
+    assert classify_grader_refusal(None) is None
+    assert classify_grader_refusal({}) is None
+    rewardkit = {
+        "reward": {
+            "score": 0.5,
+            "criteria": [
+                {"name": "a", "value": 1.0},
+                {"name": "b", "value": 0.0, "error": "judge timed out after 300s"},
+            ],
+        }
+    }
+    assert classify_grader_refusal(rewardkit) is None
+    blank = {"reward": {"score": 0.0, "criteria": [], "unscored": "  "}}
+    assert classify_grader_refusal(blank) is None
 
 
 def test_verifier_stdout_is_read_from_the_trial_directory(tmp_path) -> None:

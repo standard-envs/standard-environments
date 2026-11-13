@@ -1,0 +1,38 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/1545-apex-grader-crash-zero"
+  at: "2026-11-13T23:41:16Z"
+  kind: reread
+  status: pass
+  method: "Read the changed row, the new section and the backfill paragraph against verifier_details._grade_details/_grading_run_refusal, attempt_outcome.classify_grader_refusal, its call sites in results.py, cli_run_artifacts.py, cli_run_import.py and replay_ingest.py, verifier_details_backfill.backfill_grader_refusals, attempt_outcome_backfill.fail_stored_attempt, cli.py's flag, and trial-grading-retry-control.tsx; new tests failed before the wiring and pass after. Production counts are from read-only queries on 2026-11-13. The rest of the note was not re-read."
+  details: "Grader refusal (issue 1545): table row, new section and backfill paragraph say a grader that declares its own run did not score (apex grade_details crashed check or non-completed run) fails the attempt as verifier_not_scored on every ingest path, and --include-grader-refusals repairs stored rows."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/1545-apex-grader-crash-zero"
+  at: "2026-11-13T23:41:18Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentence and the completion-checks paragraph around it against cli_run_import._status and cli_run_artifacts._completed_grade_attempt_failure; test_a_crashed_grader_fails_import_and_admission_as_ingest_does failed with the wiring reverted and passes with it. The rest of the note was not re-read."
+  details: "One sentence: CLI import status and grade admission now fail a grade whose grader said it did not score (classify_grader_refusal, verifier_not_scored)."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/1545-apex-grader-crash-zero"
+  at: "2026-11-13T23:41:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because dataset-loading-pipeline.md gained one sentence on grader refusals in import status. Searched this note for cli_run_import, import status, verifier_not_scored, grader and attempt failure: its only cli_run_import mention is about rows already run, which this change does not touch. Not re-read otherwise."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/1545-apex-grader-crash-zero"
+  at: "2026-11-13T23:41:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-outcome-classification.md changed. Searched this survey for grade_details, apex, unscored, verifier_not_scored and crash: its one apex row describes apex-swe pass_fraction scoring, not the apex-agents grade_details runner this change reads. Not re-read otherwise."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/1545-apex-grader-crash-zero"
+  at: "2026-11-13T23:41:22Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because read-a-trial.json gained one row in its Why a run failed table. Searched this note for read-a-trial and table-row rules; the row follows the existing three-column shape and test_docs_seed.py passes. Not re-read otherwise."
+- note: "okf/schemas/ctrf-test-results.md"
+  by: "claude/1545-apex-grader-crash-zero"
+  at: "2026-11-13T23:41:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because test_reward_details.py gained an apex grade_details crash test. Searched this note for grade_details, apex, unscored and test_reward_details: it describes RewardKit reward-details.json, whose shape is unchanged; the unscored field lives only in details converted from grade_details. Not re-read otherwise."

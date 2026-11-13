@@ -35,6 +35,7 @@ from ge_core.harbor.attempt_outcome import (
     GRADED_ZERO_KEYS,
     NO_ANSWER,
     SCORE_REASON_KEY,
+    AttemptFailure,
     classify_agent_phase,
     classify_grader_attestation,
     classify_score_reason,
@@ -195,30 +196,7 @@ async def backfill_attempt_outcomes(
         reclassified.append(trial.trial_id)
         if dry_run:
             continue
-        payload[ATTEMPT_OUTCOME_KEY] = "failed"
-        payload[ATTEMPT_FAILURE_KEY] = failure.projection()
-        trial.harbor_payload = payload
-        result = await session.execute(
-            sa.update(TrialReward)
-            .where(
-                TrialReward.trial_id == trial.trial_id,
-                TrialReward.status == RewardStatus.SCORED.value,
-            )
-            .values(
-                value=None,
-                status=RewardStatus.ERRORED.value,
-                error=failure.code,
-                kind="agent_failed",
-            )
-        )
-        rewards_errored += int(getattr(result, "rowcount", 0) or 0)
-        # A failed attempt has no scored criteria; clear stale rows so /trials
-        # never renders pass/fail rows for it, matching the live ingest path.
-        await session.execute(
-            sa.delete(TrialCriterionResult).where(
-                TrialCriterionResult.trial_id == trial.trial_id
-            )
-        )
+        rewards_errored += await fail_stored_attempt(session, trial, failure)
     if not dry_run:
         await session.flush()
     return AttemptOutcomeBackfillReport(
@@ -234,6 +212,39 @@ async def backfill_attempt_outcomes(
         last_trial_id=trials[-1].trial_id if trials else None,
         page_exhausted=limit is None or len(trials) < limit,
     )
+
+
+async def fail_stored_attempt(
+    session: AsyncSession, trial: Trial, failure: AttemptFailure
+) -> int:
+    """Mark a stored trial's attempt failed as live ingest does, and return how many
+    scored rewards it rewrote to `agent_failed` errors."""
+    trial.harbor_payload = {
+        **(trial.harbor_payload or {}),
+        ATTEMPT_OUTCOME_KEY: "failed",
+        ATTEMPT_FAILURE_KEY: failure.projection(),
+    }
+    result = await session.execute(
+        sa.update(TrialReward)
+        .where(
+            TrialReward.trial_id == trial.trial_id,
+            TrialReward.status == RewardStatus.SCORED.value,
+        )
+        .values(
+            value=None,
+            status=RewardStatus.ERRORED.value,
+            error=failure.code,
+            kind="agent_failed",
+        )
+    )
+    # A failed attempt has no scored criteria; clear stale rows so /trials
+    # never renders pass/fail rows for it, matching the live ingest path.
+    await session.execute(
+        sa.delete(TrialCriterionResult).where(
+            TrialCriterionResult.trial_id == trial.trial_id
+        )
+    )
+    return int(getattr(result, "rowcount", 0) or 0)
 
 
 def _stored_no_answer_clause(

@@ -1306,6 +1306,72 @@ async def test_a_tasks_rubric_is_read_from_its_manifest_though_never_materialise
     assert row.reasoning == "## Evidence\nA different figure."
 
 
+_ARG_LIMIT = "LLM grading failed: [Errno 7] Argument list too long: 'claude'"
+
+
+def _crash_apex_trial(root: Path, bundles: Path, *, passed: int) -> None:
+    """Trial 0018d0bb's grader output (1545): one crashed check plus `passed` passing
+    ones, the run `error`, and `final_score` 0.0 written to the reward anyway."""
+    _write_apex_trial(root, bundles)
+    path = root / "widget__criteria" / "verifier" / "grade_details.json"
+    document = json.loads(path.read_text(encoding="utf-8"))
+    judged = document["verifier_results"][0]
+    passes = [
+        {**judged, "verifier_id": f"ver_pass_{index}", "score": 1.0}
+        for index in range(passed)
+    ]
+    crashed = {
+        **judged,
+        "verifier_result_values": {"verifier_crashed": True},
+        "status": "error",
+        "message": _ARG_LIMIT,
+    }
+    document["grading_run_status"] = "error"
+    document["verifier_results"] = [*passes, crashed]
+    document["scoring_results"] = {
+        "final_score": 0.0,
+        "scoring_method_result_values": {
+            "error": f"Cannot compute score: 1 verifier(s) had errors:\n- {_ARG_LIMIT}"
+        },
+    }
+    path.write_text(json.dumps(document), encoding="utf-8")
+
+
+@pytest.mark.parametrize("passed", [0, 5])
+async def test_a_grader_that_crashed_stores_a_failed_attempt_not_a_zero(
+    session, users, tmp_path, passed
+) -> None:
+    """1545: 84 such trials were stored as scored 0.0 with no sign of the crash, and
+    counted in means. Red before: the reward row was `scored`, value 0.0."""
+    jobs, bundles = tmp_path / "jobs", tmp_path / "bundles"
+    _crash_apex_trial(jobs, bundles, passed=passed)
+
+    [candidate] = _read_trial_results(jobs, task_bundle_root=bundles).candidates
+    assert isinstance(candidate.result, dict)
+    await ingest_trial_result(
+        session,
+        candidate.result,
+        submitted_by="dev-contributor",
+        _evidence=candidate.evidence,
+    )
+
+    rewards = list(await session.scalars(sa.select(TrialReward)))
+    assert rewards and all(row.status == RewardStatus.ERRORED for row in rewards)
+    assert {(row.value, row.error, row.kind) for row in rewards} == {
+        (None, "verifier_not_scored", "agent_failed")
+    }
+    trial = await session.get(Trial, TRIAL_ID)
+    assert trial is not None
+    assert trial.harbor_payload["_ge_attempt_outcome"] == "failed"
+    assert trial.harbor_payload["_ge_attempt_failure"] == {
+        "phase": "verifier",
+        "code": "verifier_not_scored",
+        "message": f"1 of {passed + 1} checks errored: {_ARG_LIMIT}",
+        "retryable": True,
+    }
+    assert not list(await session.scalars(sa.select(_criterion_table())))
+
+
 def test_a_recorded_task_path_outside_our_bundle_root_is_not_read(tmp_path) -> None:
     jobs, bundles = tmp_path / "jobs", tmp_path / "bundles"
     payload = _write_apex_trial(jobs, bundles)
