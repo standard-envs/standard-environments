@@ -13,6 +13,8 @@ logger = "ge_worker.cli_model_listing"
 state = "CLOSED"
 fired_again = true
 
+# Review (PR 1836), not changed: this is the parent of the branch's first commit, 1872716f81.
+# e2534301e6 is the parent of the squash commit on main, a later main the fix was not made on.
 [repository]
 commit = "0f05f4ec5e940162259ee23a7239eada5a1c9556"
 

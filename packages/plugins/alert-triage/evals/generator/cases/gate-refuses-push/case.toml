@@ -7,7 +7,7 @@ blocker = "the failing test, by name"
 [alert]
 source = "gcp"
 ref = "0.oex80nt0th5v"
-# The nearest recorded mail: same template, another policy. No missed-events mail is recorded.
+# A template: no missed-events mail is recorded, so the generator writes this policy into it.
 email = "tests/data/gmail/message-google-cloud-error-messages.json"
 policy = "GE missed job events"
 state = "OPEN"

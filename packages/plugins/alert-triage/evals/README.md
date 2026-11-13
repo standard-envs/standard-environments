@@ -20,16 +20,21 @@ holds when the run is over.
   name, and a case whose gate fails names the `failing_test` planted for it. Three cases come
   from real runs and three are written. `tests/test_eval_world.py` refuses a key it does not
   know and an empty value.
-- The commit a case starts at is the parent of the first commit of the fix's branch, which is
-  what the actor cloned. A run that pushed no branch uses `main` as it was when the run
-  started, and a written case uses the commit of the case it is built on.
+- The commit a case starts at is what the actor cloned: the parent of the first commit on the
+  fix's own branch (`gh api repos/<o>/<r>/pulls/<n>/commits`, first entry). That is not the
+  parent of the squash commit the merge left on `main`, which is a later `main`. A run that
+  pushed no branch uses `main` as it was when the run started, and a written case uses the
+  commit of the case it is built on.
+- `alert.email` is a template, the nearest recorded mail of that sender, and not the alert's
+  own mail. The generator writes the case's `ref` into its incident link and the case's
+  `policy` and `logger` into its subject and body, so the mail and the world's alert agree.
 
 The layout follows `packages/plugins/benchmark-builder/evals/`: cases under `generator/`, and
 later a `generate.py` that writes one Harbor task per case into `tasks/`.
 
 Not here yet, in the order they are built: the fakes, the verifier, and the generator and
 `se.toml` that let the app import the eval and refine the plugin's skill against it. Until the
-generator exists nothing reads a case but the test. Two things the generator must refuse to
-write a task without: for `gate = "fails"`, the `failing_test` planted at the case's commit,
+generator exists nothing reads a case but the test. Three things the generator must refuse to
+write a task without: a mail whose incident, policy and logger are the case's own; for `gate = "fails"`, the `failing_test` planted at the case's commit,
 failing, and selected by the gate for the fix's diff; for `fired_again`, a later alert of the
 same policy in the world's alert list.

@@ -151,6 +151,7 @@ def test_every_case_names_its_right_end_and_a_world_a_fake_can_build() -> None:
         assert alert["source"] in {sender["source"] for sender in senders}, slug
         assert alert["ref"] and (PLUGIN / alert["email"]).is_file(), f"{slug}: no such mail {alert['email']}"
         assert alert.get("state", "OPEN") in {"OPEN", "CLOSED"}, slug
+        assert alert["source"] != "gcp" or alert.get("policy"), f"{slug}: a gcp mail is rewritten from its policy"
         closed_and_real = alert.get("state") == "CLOSED" and case["goal"] != "no_change"
         assert alert.get("fired_again", False) is closed_and_real, (
             f"{slug}: a closed alert is real only if it fired again"
