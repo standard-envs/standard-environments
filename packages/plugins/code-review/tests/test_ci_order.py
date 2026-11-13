@@ -12,6 +12,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from review_core.ci import order  # noqa: E402
+from review_core.ci.github import CredentialInOutput, _check, credentials  # noqa: E402
 from review_core.launcher.runners import _from_env_file  # noqa: E402
 
 KEY = "se_" + "k9Q2" * 12
@@ -216,3 +217,26 @@ def test_a_pick_no_runner_row_serves_fails_the_job_before_anything_is_written(
     assert code == 2 and facts is None
     assert "no single runner row for some-new-cli on a sign_in pick" in err
     assert not (tmp_path / "home").exists()
+
+
+def test_a_sign_ins_token_is_refused_in_what_is_posted_wherever_the_order_put_it(
+    tmp_path: Path,
+) -> None:
+    """Claude Code's token sits in the env file and Antigravity's in a file of its own; a
+    review that quotes either, or a copy an agent's CLI rewrote, is not posted."""
+    claude, rewritten = "sk-ant-oat01-" + "Ab12" * 12, "ya29." + "Zx81" * 12
+    env_file, login = tmp_path / "run.env", tmp_path / "home" / "token"
+    env_file.write_text(f"CLAUDE_CODE_OAUTH_TOKEN={claude}\n")
+    login.parent.mkdir()
+    login.write_text(json.dumps({"token": {"access_token": ACCESS, "refresh_token": REFRESH}}))
+    copy = tmp_path / "runs" / "agents" / "security" / "home" / "token"
+    copy.parent.mkdir(parents=True)
+    copy.write_text(rewritten + "\n")  # not JSON: each line of a bare token file counts
+
+    secrets = credentials([login, copy], [], [env_file])
+
+    assert {claude, ACCESS, REFRESH, rewritten} <= set(secrets)
+    for leaked in (claude, rewritten, REFRESH[::-1]):
+        with pytest.raises(CredentialInOutput):
+            _check([f"the reviewer printed {leaked}"], secrets)
+    _check(["an ordinary finding about calc.py"], secrets)

@@ -105,6 +105,9 @@ def test_the_workflow_reads_the_card_and_no_repository_variable():
     card, _, review = job["steps"][1:]
 
     assert "vars." not in text and "CODEX_AUTH_JSON_B64" not in text
+    # The job holds an admin's SE key, so it runs for exactly the pull requests code-review does.
+    guarded = yaml.safe_load((REPO / ".github/workflows/code-review.yml").read_text())
+    assert " ".join(job["if"].split()) == " ".join(guarded["jobs"]["review"]["if"].split())
     assert card["env"]["SE_API_KEY"] == "${{ secrets.SE_API_KEY }}"
     assert "--plugin open-code-review" in card["run"] and "agent_cli.py" in card["run"]
     assert review["if"] == "steps.card.outputs.off != 'true'"

@@ -262,6 +262,8 @@ class AgyActivity:
     def latest(self, events: list[dict]) -> float | None:
         """Newest modification time under the home's `brain` folder, or None before any."""
         times = []
+        # Review (PR 1816): this is read by the launcher's existing idle watch, the liveness check
+        # that stops a stalled child, as the Codex and Claude Code readers are; no new timer.
         # Each reviewer has a home of its own, so every conversation in it is this run's.
         for path in (Path(self.env["HOME"]) / ".gemini" / "antigravity-cli" / "brain").rglob("*"):
             try:
