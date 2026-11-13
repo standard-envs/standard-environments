@@ -1,5 +1,6 @@
 """The eval's world has a contract for every outside host this plugin's files name."""
 
+import json
 import re
 from pathlib import Path
 
@@ -80,6 +81,16 @@ def test_every_contract_has_the_sections_a_fake_is_built_from() -> None:
         lines = contract.read_text(encoding="utf-8").splitlines()
         missing = [section for section in SECTIONS if section not in lines]
         assert missing == [], f"{contract.name} lacks the heading lines {missing}"
+
+
+def test_an_arrows_label_in_the_diagram_has_the_arrows_color() -> None:
+    """A label on an arrow sits on the dark ground, so it takes its arrow's light stroke."""
+    elements = json.loads((EVALS / "architecture.excalidraw").read_text(encoding="utf-8"))["elements"]
+    arrows = {element["id"]: element["strokeColor"] for element in elements if element["type"] == "arrow"}
+    labels = [element for element in elements if element["type"] == "text" and element.get("containerId") in arrows]
+    assert labels, "the diagram has no labelled arrow: the check is reading nothing"
+    for label in labels:
+        assert label["strokeColor"] == arrows[label["containerId"]], f"{label['text']!r} is hard to read"
 
 
 def test_the_goal_states_each_part_of_the_owners_sentence() -> None:
