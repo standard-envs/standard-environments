@@ -2062,6 +2062,9 @@ class JobService:
             return job
 
         environment_kwargs = dict(job.environment_kwargs)
+        # Review finding shown invalid: a gcpbatch job without sandbox kwargs is refused
+        # before boot ("sandbox kwargs lack project_id"), so only a lane with no boot
+        # image skips this; Harbor checks and run jobs carry sandbox columns.
         if environment_kwargs:
             environment_kwargs["dataset"] = await store.task_org(session, job)
         try:

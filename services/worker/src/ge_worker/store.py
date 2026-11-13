@@ -38,9 +38,9 @@ from ge_api.db.tables import (
     RunGroupAttemptExecution,
     RunGroupAttemptSlot,
     RunGroupPlacementDecision,
-    Task,
 )
 from ge_api.services.job_env import build_job_env
+from ge_api.services.jobs import publish_org
 from ge_api.services.zone_stockouts import (
     recent_zone_stockouts as recent_zone_stockouts,
 )
@@ -624,10 +624,9 @@ async def pending_count(
 
 
 async def task_org(session: AsyncSession, job: JobSubmission) -> str | None:
-    """The dataset org of a job's task: selects the baked template (121)."""
-    if job.task_id is None:
-        return None
-    return await session.scalar(sa.select(Task.org).where(Task.task_id == job.task_id))
+    """The dataset org of a job's task: selects the baked template (121). A gate or
+    draft job has no task_id; `publish_org` reads the org from its gate or draft run."""
+    return await publish_org(session, job)
 
 
 async def run_group_vm_count(session: AsyncSession, group_id: UUID) -> int:

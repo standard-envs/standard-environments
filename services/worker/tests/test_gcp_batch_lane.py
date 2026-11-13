@@ -114,6 +114,111 @@ async def test_the_task_org_selects_the_dataset_template(session, users) -> None
     assert await store.task_org(session, await _enqueue(session, "docker")) is None
 
 
+async def test_a_gate_job_launches_with_its_tasks_dataset(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """A gate job carries no task_id; the runner still receives its task's org as the
+    dataset, so the gate boots the same template as that task's runs."""
+    from dataclasses import replace
+
+    from test_durability import FakeRunner, make_service
+    from test_gate_runs import CONTRIBUTOR
+
+    from ge_api.db.tables import ValidityGateRun
+    from ge_api.services.bundles import ingest_bundle
+    from ge_api.testing import write_bundle
+    from ge_core.bundle import task_reference
+    from ge_worker.settings import WorkerSettings
+
+    ingested = await ingest_bundle(
+        session,
+        bundle_storage,
+        CONTRIBUTOR,
+        write_bundle(tmp_path / "bundle", name="benchmark-conversion/tau"),
+    )
+    task = ingested.task
+    gate = await _enqueue(session, "gcpbatch")
+    gate.kind = "validity_gate"
+    gate.harbor_job_config = {
+        "tasks": [{"path": task_reference(task.archive_digest)}],
+        "agents": [{"name": "nop"}, {"name": "oracle"}],
+        "n_attempts": 1,
+    }
+    session.add(
+        ValidityGateRun(job_id=gate.job_id, task_id=task.task_id, digest=task.digest)
+    )
+    await session.commit()
+    remote_runner = FakeRunner()
+    service = make_service(
+        session,
+        FakeRunner(),
+        WorkerSettings(poll_interval_seconds=0.01),
+        storage=bundle_storage,
+    )
+    service._services = replace(service._services, runners={"gcpbatch": remote_runner})
+
+    await drive(service)
+
+    assert gate.task_id is None
+    [spec] = remote_runner.submissions
+    assert spec.environment_kwargs["dataset"] == "benchmark-conversion"
+
+
+async def test_a_draft_gate_jobs_task_org_is_the_drafts_org(
+    session, users, bundle_storage
+) -> None:
+    """A draft revision's gate job boots its draft's dataset template."""
+    from test_gate_runs import CONTRIBUTOR
+
+    from ge_api.db.tables import DraftRevision, ValidityGateRun
+    from ge_api.services.authoring import create_or_resume_new_draft
+
+    draft = await create_or_resume_new_draft(
+        session, bundle_storage, CONTRIBUTOR, org="runtime", name="gate-boot-image"
+    )
+    revision = await session.get(DraftRevision, draft.current_revision_id)
+    job = await _enqueue(session, "gcpbatch")
+    job.kind = "validity_gate"
+    session.add(
+        ValidityGateRun(
+            job_id=job.job_id,
+            draft_revision_id=revision.revision_id,
+            digest=revision.harbor_digest,
+        )
+    )
+    await session.flush()
+
+    assert await store.task_org(session, job) == "runtime"
+
+
+async def test_a_draft_runs_task_org_is_the_drafts_org(
+    session, users, bundle_storage
+) -> None:
+    """An ordinary run of a draft revision has no task_id and no gate run; its
+    DraftRevisionRun names the revision, so it boots its draft's dataset template."""
+    from test_gate_runs import CONTRIBUTOR
+
+    from ge_api.db.tables import DraftRevision, DraftRevisionRun
+    from ge_api.services.authoring import create_or_resume_new_draft
+
+    draft = await create_or_resume_new_draft(
+        session, bundle_storage, CONTRIBUTOR, org="runtime", name="draft-run-image"
+    )
+    revision = await session.get(DraftRevision, draft.current_revision_id)
+    job = await _enqueue(session, "gcpbatch")
+    session.add(
+        DraftRevisionRun(
+            job_id=job.job_id,
+            revision_id=revision.revision_id,
+            digest=revision.harbor_digest,
+        )
+    )
+    await session.flush()
+
+    assert job.task_id is None
+    assert await store.task_org(session, job) == "runtime"
+
+
 async def test_a_full_local_cap_still_claims_remote_lane_jobs(session, users) -> None:
     """Batch jobs hold slots for a VM lifetime; they get their own cap (121)."""
     from dataclasses import replace
