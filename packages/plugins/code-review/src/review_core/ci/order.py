@@ -7,6 +7,7 @@ Standard library only. `python -m review_core.ci.order --api-url URL --plugin NA
 from __future__ import annotations
 
 import argparse
+import functools
 import json
 import os
 import sys
@@ -49,8 +50,10 @@ def ask(
         },
         method="POST",
     )
+    # A stalled connection ends in a minute, as the poster's GitHub calls do, not at the job's limit.
+    opener = send or functools.partial(urllib.request.urlopen, timeout=60)
     try:
-        with (send or urllib.request.urlopen)(request) as answer:
+        with opener(request) as answer:
             return json.load(answer)
     except urllib.error.HTTPError as exc:
         try:
@@ -61,8 +64,9 @@ def ask(
         if isinstance(detail, dict):
             raise Refused(str(detail.get("code")), str(detail.get("message"))) from exc
         raise Refused(f"http_{exc.code}", str(detail or exc.reason)) from exc
-    except urllib.error.URLError as exc:
-        raise Refused("unreachable", f"{api_url} could not be reached: {exc.reason}") from exc
+    except (urllib.error.URLError, TimeoutError) as exc:
+        reason = getattr(exc, "reason", None) or "no answer within a minute"
+        raise Refused("unreachable", f"{api_url} could not be reached: {reason}") from exc
 
 
 def _secrets(text: str) -> list[str]:

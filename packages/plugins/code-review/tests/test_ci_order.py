@@ -50,8 +50,8 @@ def _answers(body: dict):  # noqa: ANN202
     """A sender that records the request and answers 200 with `body`."""
     seen = []
 
-    def send(request):  # noqa: ANN001, ANN202
-        seen.append(request)
+    def send(request, timeout=None):  # noqa: ANN001, ANN202
+        seen.append((request, timeout))
         return io.BytesIO(json.dumps(body).encode())
 
     return send, seen
@@ -60,7 +60,7 @@ def _answers(body: dict):  # noqa: ANN202
 def _refuses(status: int, detail):  # noqa: ANN001, ANN202
     """A sender that answers `status` with FastAPI's `{"detail": ...}` body."""
 
-    def send(request):  # noqa: ANN001, ANN202
+    def send(request, timeout=None):  # noqa: ANN001, ANN202
         body = io.BytesIO(json.dumps({"detail": detail}).encode())
         raise urllib.error.HTTPError(request.full_url, status, "refused", {}, body)
 
@@ -88,7 +88,7 @@ def test_the_order_is_asked_for_with_the_se_key_and_names_the_pull_request() -> 
 
     assert order.ask("https://api.example/", "code-review", KEY, {"pull_request": "7"}, send)
 
-    (request,) = seen
+    ((request, _),) = seen
     assert request.full_url == "https://api.example/settings/plugins/code-review/order"
     assert request.get_method() == "POST"
     assert request.get_header("Authorization") == f"Bearer {KEY}"
@@ -161,6 +161,16 @@ def test_any_other_refusal_fails_the_job_with_the_platforms_reason(
     assert named in err and KEY not in err
 
 
+def test_the_request_gives_up_after_a_minute(monkeypatch) -> None:  # noqa: ANN001
+    """The client's own opener carries the deadline; a test's sender is used as given."""
+    send, seen = _answers(API_KEY)
+    monkeypatch.setattr(order.urllib.request, "urlopen", send)
+
+    order.ask("https://api.example/", "code-review", KEY, {})
+
+    assert seen[0][1] == 60
+
+
 def test_a_platform_that_cannot_be_reached_or_answers_oddly_is_a_named_refusal() -> None:
     """A network failure and a non-object error body each say what happened, with no traceback."""
 
@@ -170,8 +180,14 @@ def test_a_platform_that_cannot_be_reached_or_answers_oddly_is_a_named_refusal()
     def odd(request):  # noqa: ANN001, ANN202
         raise urllib.error.HTTPError(request.full_url, 502, "Bad Gateway", {}, io.BytesIO(b"[]"))
 
+    def stalled(request):  # noqa: ANN001, ANN202
+        raise TimeoutError
+
     with pytest.raises(order.Refused, match="could not be reached") as unreachable:
         order.ask("https://api.example/", "code-review", KEY, {}, down)
+    with pytest.raises(order.Refused, match="no answer within a minute") as slow:
+        order.ask("https://api.example/", "code-review", KEY, {}, stalled)
+    assert slow.value.code == "unreachable"
     with pytest.raises(order.Refused, match="Bad Gateway") as gateway:
         order.ask("https://api.example/", "code-review", KEY, {}, odd)
 
