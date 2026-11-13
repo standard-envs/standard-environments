@@ -400,3 +400,28 @@ def test_a_real_build_uses_the_pinned_digest_after_the_alias_moves(tmp_path) -> 
             capture_output=True,
             check=False,
         )
+
+
+async def test_the_pin_overlay_reads_the_host_platform_off_the_loop(
+    tmp_path, monkeypatch
+) -> None:
+    """`docker info` is a subprocess; the overlay write must not run it on the loop."""
+    import threading
+
+    from ge_core.harbor import pinned_environment
+
+    loop_thread = threading.get_ident()
+    probed_on: list[int] = []
+
+    def host() -> str:
+        """Record the thread the probe runs on and report the host's platform."""
+        probed_on.append(threading.get_ident())
+        return "linux/amd64"
+
+    monkeypatch.setattr(pinned_environment, "host_platform", host)
+    compose = _Compose({"main": {"build": BUILD}, "db": {"image": "x-env:1"}})
+    env = _environment(tmp_path, monkeypatch, compose, frozen=PINS)
+
+    await env.start(False)
+
+    assert probed_on and probed_on[0] != loop_thread

@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import subprocess
 import threading
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -499,7 +500,7 @@ def test_the_host_platform_comes_from_the_daemon(monkeypatch) -> None:
     """Test the host platform comes from the daemon."""
     from ge_core.harbor import local_image_staging as staging
 
-    staging.host_platform.cache_clear()
+    staging._cached_host_platform.cache_clear()
 
     def fake(argv, **kwargs):
         """Fake."""
@@ -510,7 +511,7 @@ def test_the_host_platform_comes_from_the_daemon(monkeypatch) -> None:
     try:
         assert staging.host_platform() == ARM
     finally:
-        staging.host_platform.cache_clear()
+        staging._cached_host_platform.cache_clear()
 
 
 def test_a_native_single_manifest_pull_needs_no_builder_probe() -> None:
@@ -645,3 +646,28 @@ async def test_the_host_platform_probe_runs_off_the_event_loop(tmp_path, monkeyp
     recipe = next(iter(builder.sources.recipes))
     await builder._dependency_platform(recipe)
     assert probed_on and probed_on[0] != loop_thread
+
+
+def test_concurrent_first_host_platform_calls_run_one_docker_info(monkeypatch) -> None:
+    """Threads that ask for the host platform together run `docker info` once."""
+    from ge_core.harbor import local_image_staging as staging
+
+    staging._cached_host_platform.cache_clear()
+    calls: list[int] = []
+
+    def slow_info(argv, **kwargs):
+        """Count the probe and hold it open long enough for the others to arrive."""
+        calls.append(1)
+        time.sleep(0.2)
+        return subprocess.CompletedProcess(argv, 0, "linux/arm64\n", "")
+
+    monkeypatch.setattr(staging.subprocess, "run", slow_info)
+    workers = [threading.Thread(target=staging.host_platform) for _ in range(8)]
+    try:
+        for worker in workers:
+            worker.start()
+        for worker in workers:
+            worker.join()
+        assert len(calls) == 1
+    finally:
+        staging._cached_host_platform.cache_clear()

@@ -9,6 +9,7 @@ import logging
 import platform as _platform
 import subprocess
 import tempfile
+import threading
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -63,10 +64,20 @@ def platform_os_arch(platform: str) -> str:
     return _os_arch(os_name, rest.partition("/")[0])
 
 
-@functools.lru_cache(maxsize=1)
+_HOST_PLATFORM_LOCK = threading.Lock()
+
+
 def host_platform() -> str:
     """The Docker daemon's platform from `docker info`, else this process's machine
-    type (which a Rosetta-translated interpreter would misreport)."""
+    type (which a Rosetta-translated interpreter would misreport). Threads that ask
+    together run the one probe; the lock is what stops them each spawning it."""
+    with _HOST_PLATFORM_LOCK:
+        return _cached_host_platform()
+
+
+@functools.lru_cache(maxsize=1)
+def _cached_host_platform() -> str:
+    """The probe behind `host_platform`, run once per process under its lock."""
     try:
         out = subprocess.run(
             ["docker", "info", "--format", "{{.OSType}}/{{.Architecture}}"],
