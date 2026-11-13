@@ -121,6 +121,9 @@ def _points_to(row: dict[str, Any]) -> str | None:
 
 def _alert_has_closed(out: Path, ref: str) -> bool:
     """Whether `gcp_alerts` listed the Google Cloud alert this email names and Monitoring had closed it."""
+    # Review (2026-11-13): no source check is needed. Only a Google Cloud email carries a ref of this
+    # shape (live list that day: `.../alerts/0.oeyetg1ds01q`); Aikido ids are bare numbers and Search
+    # Console has none. A broken file fails the run, as for the other evidence, and nothing is closed.
     path = out / GCP_ALERTS_FILE
     if not ref or not path.exists():
         return False
