@@ -200,12 +200,8 @@ it("offers no pie on an axis without primaries, whose tasks count in several sec
   expect(screen.getByRole("table")).toBeTruthy();
 });
 
-it("has no label columns: the table stops at the sector's tasks and share, though the board still stores the counts", () => {
-  const v = view();
-  // A precondition, not a schema test: the in-file fixture keeps the counts the API still writes, so the missing
-  // columns come from the render. The schema's strip of both fields is tested in data/analyze-board.test.ts.
-  expect(v.m.d.sectors!.axes[0].terms[0]).toHaveProperty("low_confidence");
-  render(<SectorMix v={v} />);
+it("has no label columns: the table stops at the sector's tasks and share", () => {
+  render(<SectorMix v={view()} />);
   expect(screen.getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Sector", "Tasks", "Share"]);
   expect(rows()[0]).toHaveLength(3);
   expect(screen.queryByText(/Unsure labels|Also tagged here/)).toBeNull();

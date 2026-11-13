@@ -888,9 +888,8 @@ export function sectorPie(v: View, axis: SectorAxis, definitions?: ReadonlyMap<s
 /** One domain and capability pair of five or more tasks, with each run group's mean reward over its tasks. */
 export type SectorPair = NonNullable<View["m"]["d"]["sectors"]>["cross"][number];
 
-/** A pair's mean reward per run group in *scope* (the lineup or all) as the board's ranked bars; a run group with no cell for the pair is left out.
-    Review findings (headless review): a bar may rest on fewer than the pair's tasks, because the API cell carries no task count and
-    analyze_sectors.py is not changed in this PR; the old drill table showed the same means. */
+/** A pair's mean reward per run group in *scope* (the lineup or all) as ranked bars, leaving out a run group with no cell.
+    A cell averages only the pair's tasks its run group ran and stores no task count, so a bar names none. */
 export function pairScores(v: View, pair: SectorPair, scope: string): Built {
   const rows = scopeIds(v, scope).flatMap((id) => { const cell = pair.cells.find((c) => c.config === id); return cell ? [{ config: id, value: cell.mean }] : []; });
   return ranked(v, rows, "reward");

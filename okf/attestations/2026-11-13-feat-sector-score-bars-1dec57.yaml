@@ -32,3 +32,17 @@
   status: pass
   method: "Read the Analyze reads task labels by sector section against board-sectors.SectorMix column headers, the sectors zod schema in data/analyze-board.ts and analyze_sectors, which still writes low_confidence and also. The rest of the note was not re-read."
   details: "The build still stores both counts; the web shows neither and its schema ignores them."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-sector-score-bars"
+  at: "2026-11-13T23:40:13Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Sector section bullets (terms, cross, composition card, scores card) against board-charts.pairScores, board-sectors.SectorScores and SectorMix, board-cards.CARDS sec-mix and sec-scores, analyze-board.BoardCard draw and the sectors schema, after the takeover edits. The rest of the note was not re-read."
+  details: "Reflowed the scores-card bullet; its facts still match the code (cells carry no task count, draw is handed to every table card)."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/feat-sector-score-bars"
+  at: "2026-11-13T23:40:14Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Analyze reads task labels by sector paragraph against SectorMix's column headers, the sectors zod schema and analyze_sectors, which still writes low_confidence and also. The rest of the note was not re-read."
+  details: "Wording: the 2026-11-06 column naming moved into a parenthesis; facts unchanged."

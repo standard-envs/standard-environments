@@ -90,10 +90,8 @@ export function SectorMix({ v }: { v: View }) {
 /** A pair's identity in the chips and the pick: its domain and capability terms. */
 const pairKey = (p: { domain: string; capability: string }) => `${p.domain}|${p.capability}`;
 
-/** Each run group's mean reward on the tasks of one domain and capability pair, as bars, with a chip per pair to pick it.
-    The pick survives a lineup or pass-line change, and falls to the first pair when a rebuild drops it. *scope* is the card's All / Lineup switch.
-    Review finding (headless review, the chip row has no cap) does not hold: Code rule 12 allows no cap without a measured
-    incident, and `cross` lists only pairs of five or more tasks, so the row wraps rather than overflows. */
+/** Each run group's mean reward on one domain and capability pair as bars, a chip per pair picking it; the pick survives
+    a lineup or pass-line change and falls to the first pair when a rebuild drops it. *scope* is the card's All / Lineup switch. */
 export function SectorScores({ v, scope, draw }: { v: View; scope: string; draw: (built: Built) => ReactNode }) {
   const defs = useDefinitions();
   const [picked, setPicked] = useState<string>();
@@ -101,9 +99,11 @@ export function SectorScores({ v, scope, draw }: { v: View; scope: string; draw:
   const pair = cross.find((p) => pairKey(p) === picked) ?? cross[0];
   // Keyed on the view, whose lineup and colours the bars read, and the pair and scope.
   const built = useMemo(() => (pair ? pairScores(v, pair, scope) : null), [v, pair, scope]);
-  if (!pair || !built) return <p className="text-sm text-muted">No pair of a domain and a capability has five or more tasks on this board.</p>;
+  if (!built) return <p className="text-sm text-muted">No pair of a domain and a capability has five or more tasks on this board.</p>;
   const labels = new Map(v.m.d.sectors!.axes.flatMap((a) => a.terms.map((t) => [`${a.axis}|${t.key}`, t.label] as const)));
   return <div className="space-y-2">
+    {/* Review finding (headless review, the chip row has no cap) does not hold: Code rule 12 allows no cap without a
+        measured incident, none is recorded for pairs, and the row wraps rather than overflows. */}
     <div role="group" aria-label="Domain and capability" className="flex flex-wrap gap-1.5">{cross.map((p) =>
       <button key={pairKey(p)} type="button" aria-pressed={p === pair} className={chip(p === pair)} onClick={() => setPicked(pairKey(p))}>
         <SectorName defs={defs} axis="domain" term={p.domain} label={labels.get(`domain|${p.domain}`) ?? p.domain} /> · <SectorName

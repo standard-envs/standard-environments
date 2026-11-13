@@ -1201,9 +1201,9 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   the lineup until it is pressed, so `pairScores` takes the run groups from `scopeIds` as
   the ranked cards do. A run group with no cell for the pair has no bar, and a lineup member
   without one is named under the chart. A cell carries no task count, so a bar can rest on
-  fewer tasks than the chip's; `analyze_sectors.py` stores none yet. `BoardCard` hands every `table` card a `draw`
-  function that renders a built chart with the key and notes a chart card gets, and this card
-  draws through it. With no pair of five tasks the card says so in place of the chips. The
+  fewer tasks than the chip's; `analyze_sectors.py` stores none yet. `BoardCard` hands every
+  `table` card a `draw` function that renders a built chart with the key and notes a chart card
+  gets, and this card draws through it. With no pair of five tasks the card says so in place of the chips. The
   Sector section carries `data-docs-target="analyze-sectors"`, the anchor for the Analyze
   guide's Sectors section.
 
