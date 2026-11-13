@@ -12,6 +12,7 @@ from test_custom_benchmark_rounds_api import OWNER, STRANGER, _benchmark, _group
 from test_group_void_rerun import _replace_slot, _slots
 
 from ge_api.db.tables import (
+    CustomBenchmark,
     CustomBenchmarkTask,
     JobSubmission,
     RunGroup,
@@ -80,8 +81,9 @@ def _walk_down(principal: Principal, job_id):
     return job_id.in_(sa.select(lineage.c.job_id))
 
 
-async def _lineage(session) -> dict[str, JobSubmission]:
-    """One shared run with each kind of descendant, beside runs it must not lend."""
+async def _lineage(session) -> tuple[dict[str, JobSubmission], CustomBenchmark, Task]:
+    """One shared run with each kind of descendant beside runs it must not lend, then
+    the shared benchmark and the changed version's task."""
     benchmark, tasks = await _benchmark(session, 2)
     _, successors = await _benchmark(session, 1)
     foreign_benchmark, foreign_tasks = await _benchmark(session, 1)
@@ -140,8 +142,7 @@ async def _lineage(session) -> dict[str, JobSubmission]:
         )
     )
     await session.flush()
-    jobs["_benchmark"], jobs["_successor"] = benchmark, successor  # type: ignore[assignment]
-    return jobs
+    return jobs, benchmark, successor
 
 
 LENT = {
@@ -159,7 +160,7 @@ async def _granted(
     session, jobs, form, reader: Principal = READER
 ) -> tuple[set[str], set[str]]:
     """The fixture's jobs *form* grants *reader*, asked by job row and by trial row."""
-    names = {job.job_id: name for name, job in jobs.items() if name[0] != "_"}
+    names = {job.job_id: name for name, job in jobs.items()}
     by_job = await session.scalars(
         sa.select(JobSubmission.job_id).where(form(reader, JobSubmission.job_id))
     )
@@ -180,28 +181,28 @@ async def test_reading_from_the_job_grants_what_walking_down_granted(
     session, users, grant
 ):
     """Both forms name the same jobs, by job and by trial, in each grant state."""
-    jobs = await _lineage(session)
+    jobs, benchmark, successor = await _lineage(session)
     expected, reader = set(LENT), READER
     share = sa.delete(CustomBenchmarkShare).where(
-        CustomBenchmarkShare.benchmark_id == jobs["_benchmark"].benchmark_id
+        CustomBenchmarkShare.benchmark_id == benchmark.benchmark_id
     )
     if grant == "withdrawn":
         await session.execute(share)
         expected = set()
     if grant == "published":
         await session.execute(share)
-        jobs["_benchmark"].visibility = "public"
-        jobs["_benchmark"].published_at = datetime.now(UTC)
+        benchmark.visibility = "public"
+        benchmark.published_at = datetime.now(UTC)
     if grant == "owner":
         # The owner reads every task, so each parent link holds, and owns both
         # benchmarks.
         reader = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
-        expected = {name for name in jobs if name[0] != "_"} - {"owner-only run"}
+        expected = set(jobs) - {"owner-only run"}
     if grant == "successor readable":
-        jobs["_successor"].visibility = TaskVisibility.SHARED
+        successor.visibility = TaskVisibility.SHARED
         session.add(
             TaskShare(
-                task_id=jobs["_successor"].task_id,
+                task_id=successor.task_id,
                 user_id=STRANGER,
                 granted_by=OWNER,
                 can_edit=False,
@@ -237,7 +238,7 @@ async def _walked(session, statement) -> float:
 async def test_one_job_is_checked_without_walking_every_shared_run(session, users):
     """A check of one job walks its own three-job lineage, and a check of every job
     walks only from the eight that name a parent, however many jobs the runs hold."""
-    jobs = await _lineage(session)
+    jobs, _, _ = await _lineage(session)
     group = await session.scalar(
         sa.select(RunGroup)
         .join(RunGroupJob, RunGroupJob.group_id == RunGroup.group_id)
