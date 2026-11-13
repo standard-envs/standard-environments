@@ -236,6 +236,19 @@ it("sets no status timer while scores are recalculated", async () => {
   expect(urls(fetchMock).filter((u) => u.includes("/status"))).toHaveLength(1);
 });
 
+/** Nothing reads this viewer's status again at the run's end (no timer), so the held notice says to reload. */
+it("tells a viewer Zero does not serve to reload once the run finishes, and sets no timer", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const fetchMock = serve({ scores_updating: true, run_in_progress: true });
+  mount([row(A)]);
+  const notice = await screen.findByText(/A run is in progress\. The leaderboard updates as scores arrive/);
+  expect(notice.textContent).toContain("reload when it finishes to see them");
+  expect(screen.queryByText(/Scores are being recalculated/)).toBeNull();
+  const before = urls(fetchMock).length;
+  await vi.advanceTimersByTimeAsync(120_000);
+  expect(urls(fetchMock)).toHaveLength(before);
+});
+
 it("draws no board for a group still building, and asks REST for none", async () => {
   const fetchMock = serve({ building: true });
   mount([row(A)]);

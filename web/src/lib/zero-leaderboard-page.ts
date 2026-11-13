@@ -219,13 +219,13 @@ export function useRestFollowsStoredRow(queryKey: QueryKey, live: { page?: unkno
   // A board held for a run keeps its stamp while its page takes each score, so the page itself is watched.
   const row = live.row;
   const paged = useMemo(() => following && row ? hashKey([row.page]) : undefined, [following, row]);
-  const [seen, setSeen] = useState({ key, at, paged, flagged, stale, changedAt: 0, first: false, flagReads: 0 });
-  if (seen.key !== key || seen.at !== at) setSeen({ key, at, paged, flagged, stale, changedAt: seen.key === key && at !== undefined ? at : 0, first: seen.key === key && seen.at === undefined, flagReads: seen.key === key ? seen.flagReads : 0 });
+  const [seen, setSeen] = useState({ key, at, paged, flagged, stale, changedAt: 0, first: false, marked: false, flagReads: 0 });
+  if (seen.key !== key || seen.at !== at) setSeen({ key, at, paged, flagged, stale, changedAt: seen.key === key && at !== undefined ? at : 0, first: seen.key === key && seen.at === undefined, marked: flagged, flagReads: seen.key === key ? seen.flagReads : 0 });
   // A pass that changed no number keeps the stamp, so its flags are what retire a page's "updating" line
   // and update its stale warning; an "updating" mark alone reads nothing.
   else if (seen.flagged !== flagged || seen.stale !== stale) setSeen({ ...seen, flagged, stale, flagReads: seen.flagReads + ((seen.flagged && !flagged) || seen.stale !== stale ? 1 : 0) });
   else if (seen.paged !== paged) setSeen({ ...seen, paged, flagReads: seen.flagReads + (seen.paged !== undefined && paged !== undefined ? 1 : 0) });
-  const changedAt = seen.key === key ? seen.changedAt : 0, first = seen.key === key && seen.first;
+  const changedAt = seen.key === key ? seen.changedAt : 0, first = seen.key === key && seen.first, marked = seen.key === key && seen.marked;
   const flagReads = seen.key === key ? seen.flagReads : 0;
   useEffect(/** Re-read the REST page once per cleared flag, stale change or page change under one stamp. */ () => {
     if (!flagReads) return undefined;
@@ -258,7 +258,7 @@ export function useRestFollowsStoredRow(queryKey: QueryKey, live: { page?: unkno
     const settled = (): boolean => {
       const state = client.getQueryState(queryKey);
       if (state?.fetchStatus === "fetching") return false;
-      if (state?.dataUpdatedAt && !computedSince(state.data, changedAt)) void client.invalidateQueries({ queryKey, exact: true });
+      if (state?.dataUpdatedAt && !computedSince(state.data, changedAt, marked)) void client.invalidateQueries({ queryKey, exact: true });
       return true;
     };
     if (settled()) return undefined;
@@ -266,13 +266,14 @@ export function useRestFollowsStoredRow(queryKey: QueryKey, live: { page?: unkno
       if (event.query.queryHash === key && settled()) stop();
     });
     return stop;
-  }, [changedAt, first, key, client]);
+  }, [changedAt, first, marked, key, client]);
 }
 
-/** Whether a REST page was computed no earlier than the stored row Zero shows (both server stamps). */
-function computedSince(page: unknown, rowComputedAt: number): boolean {
+/** Whether a REST page was computed no earlier than the stored row Zero shows (both server stamps); a marked
+ *  row (a held board's, for its whole run) changes its page under one stamp, so only a later stamp proves it. */
+function computedSince(page: unknown, rowComputedAt: number, marked: boolean): boolean {
   const at = Date.parse((page as { computed_at?: string | null } | undefined)?.computed_at ?? "");
-  return Number.isFinite(at) && at >= rowComputedAt;
+  return Number.isFinite(at) && (marked ? at > rowComputedAt : at >= rowComputedAt);
 }
 
 /** The change signal of a group read: the Zero row's update time when a row is shown, else when REST last answered. */

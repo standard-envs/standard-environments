@@ -83,7 +83,10 @@ with no data with the read already in flight, whose answer may predate the chang
 The follower stops listening to the query cache before that re-read, because the
 invalidation notifies the cache while it runs and a listener still installed re-read twice.
 On the row's first arrival it re-reads only
-when REST's answer, given or still in flight, carries a `computed_at` older than the row's; a
+when REST's answer, given or still in flight, carries a `computed_at` older than the row's, or,
+for a row that arrives with `scores_updating` set, one no later than the row's (2026-11-13): a
+held board's page changes under one stamp, so an equal stamp does not show the answer is
+current, and such an arrival costs one extra read. A
 named revision's page is not re-read,
 since the row is the current revision's. Model groups opens with no settings read: `/default`
 names each audience's saved setup (`settings_ids`), so the page subscribes at once, and
