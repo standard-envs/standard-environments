@@ -5,6 +5,9 @@ A score mark listed what each job changed, with configuration digests, in the pa
 task that those readers may not see put its digest there. The new `changes` column is
 not in Zero's publication (`services/zero/publication.json`).
 
+A standing mark keeps its value: the release running until the deploy reads
+`value["changes"]`, and the one after it reads both places and moves them on write.
+
 Revision ID: 3b8f6d2a9e71
 Revises: 5d1a7c3e9b42
 """
@@ -24,18 +27,14 @@ depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
-    """Add the column and move each standing mark's changes into it."""
+    """Add the column; standing marks keep the value the running release reads."""
     op.add_column("analyze_board_parts", sa.Column("changes", JSONB))
-    op.execute(
-        "UPDATE analyze_board_parts SET changes = value->'changes',"
-        " value = value - 'changes' WHERE value->'changes' IS NOT NULL AND part = '[\"stale\"]'"
-    )
 
 
 def downgrade() -> None:
-    """Put the changes back in the value the older release reads, then drop it."""
+    """Put each mark's changes back in the value the older release reads, then drop it."""
     op.execute(
-        "UPDATE analyze_board_parts SET value = jsonb_set(value, '{changes}', changes)"
-        " WHERE changes IS NOT NULL"
+        "UPDATE analyze_board_parts SET value = jsonb_set(value, '{changes}',"
+        " changes || coalesce(value->'changes', '[]'::jsonb)) WHERE changes IS NOT NULL"
     )
     op.drop_column("analyze_board_parts", "changes")

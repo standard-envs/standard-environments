@@ -890,7 +890,9 @@ column, which Zero does not publish (`services/zero/publication.json`): each cha
 task and the evaluation-config digests of every trial the job's projection rewrote, and the
 same list goes to every board holding that task, so in the published value a board's readers
 could read the digest of a run they may not see (they sat there from 2026-11-12's light
-build until migration `3b8f6d2a9e71` the same day). A mark is never weakened: a `score` mark
+build until the release carrying migration `3b8f6d2a9e71`; the migration only adds the
+column, and a mark standing at that moment keeps its value, which the release running
+until the deploy still reads, until its next mark or clear moves it). A mark is never weakened: a `score` mark
 set over a `data` or `definition` one leaves its reason and its digest as they are and adds
 its changes to the column. The whole build that mark asks for can then still clear it,
 and when it does, `clear_mark` leaves the gathered changes as a `score` mark with a new
