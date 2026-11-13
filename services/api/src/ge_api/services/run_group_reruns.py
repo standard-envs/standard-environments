@@ -11,7 +11,7 @@ import sqlalchemy as sa
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.base import in_arrays, text_array
+from ge_api.db.base import in_arrays, text_array, uuid_array
 from ge_api.db.tables import (
     JobSubmission,
     RunGroup,
@@ -231,7 +231,8 @@ async def unsettled(session: AsyncSession, group_ids: list[UUID]) -> bool:
             .join(JobSubmission, JobSubmission.job_id == current.job_id)
             .join(RunGroup, RunGroup.group_id == RunGroupAttemptSlot.group_id)
             .where(
-                RunGroupAttemptSlot.group_id.in_(group_ids),
+                # One array bind: a task family's runs can outnumber asyncpg's binds.
+                RunGroupAttemptSlot.group_id == sa.any_(uuid_array(group_ids)),
                 sa.or_(
                     going,
                     # A cancelled group retries nothing, so nothing of it is awaited.

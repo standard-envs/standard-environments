@@ -287,3 +287,13 @@ async def test_a_score_mark_that_outlived_its_run_builds_the_statistics(session,
     # That pass's commit projected the run's end, which set the data mark a drain sets.
     await rebuild_all_marked(worker_sessions(session))
     assert not await analyze_parts.marks_of(session, [whole.board_id])
+
+
+async def test_run_activity_reads_more_runs_than_one_statement_binds(session, users):
+    """A common task family gathers more runs than asyncpg's 32767 binds, and the
+    pass that asks whether one is going must not fail on their count."""
+    from uuid import uuid4
+
+    from ge_api.services.run_group_reruns import unsettled
+
+    assert not await unsettled(session, [uuid4() for _ in range(40_000)])

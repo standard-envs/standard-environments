@@ -202,6 +202,8 @@ export type BoardPart = { part: string; digest: string; content: unknown };
 export const BOARD_MARK = '["stale"]';
 /** Whether a board's replicated parts include its stale mark. */
 export const isMarked = (parts: readonly Pick<BoardPart, "part">[]): boolean => parts.some((p) => p.part === BOARD_MARK);
+// Review (unchecked cast of the replicated value) does not hold: `?.why` reads undefined from any
+// value that is no object with that key, so a malformed mark reads as not held, the status read's answer.
 /** Whether the mark is a score mark: a run is still going, and the board's statistics wait for its end. */
 export const isHeldForRun = (parts: readonly Pick<BoardPart, "part" | "content">[]): boolean =>
   parts.some((p) => p.part === BOARD_MARK && (p.content as { why?: string } | null)?.why === "score");
