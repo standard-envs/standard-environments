@@ -883,11 +883,16 @@ is removed with the coverage columns only it read (`sampled_tasks`, `sampled_ver
 ## Marks and the rebuild
 
 A mark is a reserved part, `["stale"]`, of the board's own `analyze_board_parts` rows. Its
-digest is the time it was set and its value says why: `score` (a job of a run still going,
-with the changes it gathered), `data` (a run's end, a removal or a member change) or
-`definition` (the group's own definition changed). A mark is never weakened: a `score` mark
+digest is the time it was set and its value says why: `score` (a job of a run still going),
+`data` (a run's end, a removal or a member change) or `definition` (the group's own
+definition changed). What a `score` gathered sits beside the value, in the row's `changes`
+column, which Zero does not publish (`services/zero/publication.json`): each change names a
+task and the evaluation-config digests of every trial the job's projection rewrote, and the
+same list goes to every board holding that task, so in the published value a board's readers
+could read the digest of a run they may not see (they sat there from 2026-11-12's light
+build until migration `3b8f6d2a9e71` the same day). A mark is never weakened: a `score` mark
 set over a `data` or `definition` one leaves its reason and its digest as they are and adds
-its changes to the mark's value. The whole build that mark asks for can then still clear it,
+its changes to the column. The whole build that mark asks for can then still clear it,
 and when it does, `clear_mark` leaves the gathered changes as a `score` mark with a new
 digest, so the next pass recalculates only those. Before this (2026-11-12), a job scored
 while a whole build ran moved the digest, the build could not clear the mark, and it stayed

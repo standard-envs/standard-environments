@@ -2,10 +2,12 @@
 the document, a rebuild never erases one set during it, and it dies with its board."""
 
 import asyncio
+import json
 import re
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import timedelta
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
@@ -188,6 +190,70 @@ async def test_a_data_mark_during_a_whole_build_still_asks_for_another(session, 
     await analyze_parts.mark_boards(session, [board], analyze_parts.SCORE, later)
     assert not await analyze_parts.clear_mark(session, board, digest)
     assert await analyze_parts.scored_changes(session, [board]) == {board: later}
+
+
+async def _stored_mark(session, board):
+    """A board's mark row as (published value, unpublished changes)."""
+    return (
+        await session.execute(
+            sa.select(AnalyzeBoardPart.content, AnalyzeBoardPart.changes).where(
+                AnalyzeBoardPart.board_id == board,
+                AnalyzeBoardPart.part == analyze_parts.MARK,
+            )
+        )
+    ).one()
+
+
+@pytest.mark.parametrize("under", [None, "data", "definition"])
+async def test_a_marks_published_value_never_holds_its_changes(session, users, under):
+    """Zero publishes a part's value to the board's readers: a mark's gathered changes,
+    with their configuration digests, stay in a column the publication leaves out."""
+    _, stored = await _board(session)
+    board, scored = stored.board_id, [("org", "a", ["sha256:private"])]
+    if under:
+        await analyze_parts.mark_boards(session, [board], under)
+    await analyze_parts.mark_boards(session, [board], analyze_parts.SCORE, scored)
+    value, changes = await _stored_mark(session, board)
+    assert value == {"why": under or "score"}
+    assert changes == [["org", "a", ["sha256:private"]]]
+    seen, _ = await _mark(session, board)
+    if under:
+        assert not await analyze_parts.clear_mark(session, board, seen)
+        value, changes = await _stored_mark(session, board)
+        assert value == {"why": "score"}
+    assert await analyze_parts.scored_changes(session, [board]) == {board: scored}
+    published = json.loads(
+        (Path(__file__).parents[2] / "zero" / "publication.json").read_text()
+    )
+    [parts] = [
+        t["columns"] for t in published["tables"] if t["table"] == "analyze_board_parts"
+    ]
+    assert "value" in parts and "changes" not in parts
+
+
+async def test_changes_an_older_release_left_in_a_marks_value_are_still_taken(
+    session, users
+):
+    """Between the migration and its deploy the older release still writes changes into
+    the value: the next mark moves them to the column and the build reads them."""
+    _, stored = await _board(session)
+    board = stored.board_id
+    session.add(
+        AnalyzeBoardPart(
+            board_id=board,
+            part=analyze_parts.MARK,
+            digest="2026-11-12 18:00:00+00",
+            content={"why": "score", "changes": [["org", "a", ["d1"]]]},
+        )
+    )
+    await session.flush()
+    old = [("org", "a", ["d1"])]
+    assert await analyze_parts.scored_changes(session, [board]) == {board: old}
+    new = ("org", "b", ["d2"])
+    await analyze_parts.mark_boards(session, [board], analyze_parts.SCORE, [new])
+    value, changes = await _stored_mark(session, board)
+    assert value == {"why": "score"}
+    assert changes == [["org", "a", ["d1"]], ["org", "b", ["d2"]]]
 
 
 async def test_a_definition_mark_is_never_weakened_to_a_data_mark(session, users):

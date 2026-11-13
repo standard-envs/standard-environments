@@ -155,6 +155,9 @@ class AnalyzeBoardPart(Base):
     digest: Mapped[str] = mapped_column(sa.Text)
     # Column `value`: Zero's bootstrap refuses publishing a column named content.
     content: Mapped[Any] = mapped_column("value", JSONB)
+    #: A mark's gathered score changes: not in Zero's publication, as they name the
+    #: configuration digests of runs a board's readers may not see.
+    changes: Mapped[Any | None] = mapped_column(JSONB)
 
 
 class AnalyzeBoardConfig(Base):

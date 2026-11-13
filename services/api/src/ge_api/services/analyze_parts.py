@@ -284,6 +284,15 @@ def serves_stored_page(why: str | None) -> bool:
     return why != DEFINITION
 
 
+def _gathered(changes: Any, value: Any) -> Any:
+    """A mark's gathered changes as SQL: its `changes` column, then any an older
+    release left in its published value."""
+    empty = sa.text("'[]'::jsonb")
+    return sa.func.coalesce(changes, empty).op("||")(
+        sa.func.coalesce(value["changes"], empty)
+    )
+
+
 async def mark_boards(
     session: AsyncSession,
     board_ids: Iterable[UUID],
@@ -292,15 +301,16 @@ async def mark_boards(
 ) -> None:
     """Mark these boards stale; a mark is never weakened (definition, data, score), and
     a score mark adds its *changes* to those there and moves only a score digest."""
-    value: dict[str, Any] = {"why": why}
-    if why == SCORE:
-        value["changes"] = [[org, name, sorted(found)] for org, name, found in changes]
+    # Zero publishes `value` to the board's readers and never `changes`, whose digests
+    # can name a run those readers may not see.
+    scored = [[org, name, sorted(found)] for org, name, found in changes]
     rows = [
         {
             "board_id": board_id,
             "part": MARK,
             "digest": sa.cast(sa.func.clock_timestamp(), sa.Text),
-            "value": value,
+            "value": {"why": why},
+            "changes": scored if why == SCORE else sa.null(),
         }
         for board_id in sorted(set(board_ids))
     ]
@@ -309,13 +319,8 @@ async def mark_boards(
     statement = insert(cast(sa.Table, AnalyzeBoardPart.__table__)).values(rows)
     table = statement.table
     kept, given = table.c.value["why"].astext, statement.excluded.value["why"].astext
-    gathered = sa.func.jsonb_set(
-        table.c.value,
-        sa.text("'{changes}'"),
-        sa.func.coalesce(table.c.value["changes"], sa.text("'[]'::jsonb")).op("||")(
-            statement.excluded.value["changes"]
-        ),
-    )
+    held = _gathered(table.c.changes, table.c.value)
+    plain = table.c.value.op("-")(sa.literal_column("'changes'"))
     # A score under a stronger mark keeps its digest, so the whole build that mark asks
     # for can still clear it (2026-11-12: two busy boards never left whole builds).
     under_stronger = sa.and_(given == SCORE, kept != SCORE)
@@ -327,9 +332,13 @@ async def mark_boards(
                     (under_stronger, table.c.digest), else_=statement.excluded.digest
                 ),
                 "value": sa.case(
-                    (given == SCORE, gathered),
-                    (kept == DEFINITION, table.c.value),
+                    (sa.or_(given == SCORE, kept == DEFINITION), plain),
                     else_=statement.excluded.value,
+                ),
+                "changes": sa.case(
+                    (given == SCORE, held.op("||")(statement.excluded.changes)),
+                    (kept == DEFINITION, held),
+                    else_=sa.null(),
                 ),
             },
         )
@@ -359,14 +368,18 @@ async def scored_changes(
     # Review (fold into `marks_of`) does not hold: a rebuild step gets its marks from
     # an earlier session and reads the changes here, in the build's own transaction.
     rows = await session.execute(
-        sa.select(AnalyzeBoardPart.board_id, AnalyzeBoardPart.content).where(
+        sa.select(
+            AnalyzeBoardPart.board_id,
+            AnalyzeBoardPart.content,
+            _gathered(AnalyzeBoardPart.changes, AnalyzeBoardPart.content),
+        ).where(
             AnalyzeBoardPart.board_id.in_(list(board_ids)),
             AnalyzeBoardPart.part == MARK,
         )
     )
     return {
-        board: [(org, name, list(found)) for org, name, found in value["changes"]]
-        for board, value in rows
+        board: [(org, name, list(found)) for org, name, found in changes]
+        for board, value, changes in rows
         if (value or {}).get("why") == SCORE
     }
 
@@ -380,11 +393,9 @@ async def clear_mark(session: AsyncSession, board_id: UUID, seen: str) -> bool:
         AnalyzeBoardPart.digest == seen,
     )
     why = AnalyzeBoardPart.content["why"].astext
-    changes = sa.func.coalesce(
-        AnalyzeBoardPart.content["changes"], sa.text("'[]'::jsonb")
-    )
+    changes = _gathered(AnalyzeBoardPart.changes, AnalyzeBoardPart.content)
     # Delete first: a score landing between the two statements fails the delete's test
-    # and the update takes it, where the other order deleted it (PR 1815 review).
+    # and the update takes it, where the other order deleted it.
     cleared = await session.execute(
         sa.delete(AnalyzeBoardPart).where(
             *mine, sa.or_(why == SCORE, sa.func.jsonb_array_length(changes) == 0)
@@ -400,7 +411,8 @@ async def clear_mark(session: AsyncSession, board_id: UUID, seen: str) -> bool:
         .where(*mine, why != SCORE, sa.func.jsonb_array_length(changes) > 0)
         .values(
             digest=sa.cast(sa.func.clock_timestamp(), sa.Text),
-            content=sa.func.jsonb_build_object("why", SCORE, "changes", changes),
+            content=sa.func.jsonb_build_object("why", SCORE),
+            changes=changes,
         )
     )
     return False
