@@ -110,6 +110,40 @@ async def test_another_owners_going_run_on_a_shared_task_holds_the_board(
     assert whole.computed_at > held.computed_at
 
 
+async def test_one_of_two_overlapping_runs_ending_builds_the_statistics(session, users):
+    """Each run's end builds the board: with another owner's run on the same task still
+    going, the first run's end builds and clears the mark; their next score holds."""
+    benchmark, tasks, launch, going = await _going_run(session)
+    other = await _launch(session, benchmark, tasks, tasks)
+    other.submitted_by = STRANGER
+    theirs, _ = await _trial(session, other, tasks[1], model="model-h")
+    theirs.status = RunStatus.RUNNING
+    await _slot(session, other, tasks[1], theirs)
+    job, _ = await _trial(session, launch, tasks[1], model=LATE, reward=0.25)
+    await _slot(session, launch, tasks[1], job)
+    await session.flush()
+    await drain_score_queue(session)
+    [held] = await _boards(session, benchmark)
+    assert await analyze_parts.marks_of(session, [held.board_id])
+    # The first run ends and its end is drained, with their run still going.
+    going.status = RunStatus.SUCCEEDED
+    await session.flush()
+    await drain_score_queue(session)
+    [built] = await _boards(session, benchmark)
+    assert built.computed_at > held.computed_at
+    assert not await analyze_parts.marks_of(session, [built.board_id])
+    late, _ = await _trial(session, other, tasks[0], model="model-h", reward=0.75)
+    await _slot(session, other, tasks[0], late)
+    await session.flush()
+    with statement_log(session) as statements:
+        await drain_score_queue(session)
+    assert not [s for s in statements if any(mark in s for mark in STATISTICS)]
+    [again] = await _boards(session, benchmark)
+    assert again.document == built.document
+    marks = await analyze_parts.marks_of(session, [again.board_id])
+    assert [why for _, why in marks.values()] == ["score"]
+
+
 async def test_a_placeholders_first_score_in_a_going_run_builds_it_whole(
     session, users
 ):

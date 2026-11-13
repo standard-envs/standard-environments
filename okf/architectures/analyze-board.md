@@ -849,7 +849,8 @@ not yet built still builds whole. The reason: on a 166-job run a score landed du
 pass, the mark never cleared, its list of changes grew (38, 39, 40 across three reads) and
 the board showed "Scores are being recalculated" for the whole run.
 
-A board is held only while a run that ran one of the changed tasks still has a job going
+A board is held only while a run that ran one of the changed tasks is unsettled: a job still
+going, or a failed one awaiting its automatic retry
 (`run_group_reruns.run_going_on`, beside `unsettled`); a score mark that outlived its run, as one gathered under
 a stronger mark can, builds whole on its next pass, so no board stays held after its run.
 That question is one statement: the runs that ran those tasks are matched in the same read
