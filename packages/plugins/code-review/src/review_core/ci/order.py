@@ -50,7 +50,7 @@ def ask(
         },
         method="POST",
     )
-    # A stalled connection ends in a minute, as the poster's GitHub calls do, not at the job's limit.
+    # A stalled connection ends in a minute, as the poster's GitHub calls do.
     opener = send or functools.partial(urllib.request.urlopen, timeout=60)
     try:
         with opener(request) as answer:
