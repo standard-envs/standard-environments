@@ -536,12 +536,6 @@ async def users(session: AsyncSession) -> dict[str, str]:
     authenticates as `dev-contributor` and writes rows owned by someone else
     would pass while proving nothing.
     """
-    return await add_dev_users(session)
-
-
-async def add_dev_users(session: AsyncSession) -> dict[str, str]:
-    """Write the `users` fixture's rows into *session*, for a test on committed
-    sessions that seeds its own database."""
     from ge_api.db.tables import Contributor, User, UserCapability
 
     session.add_all(
@@ -771,12 +765,6 @@ async def published_corpus_images(session: AsyncSession) -> None:
     a registry digest (PR 345). The shared corpus bundle names `python:3.12-slim`
     and every scaffolded draft names the default agent and verifier images, so
     each API-app test starts with those rows present."""
-    await add_published_images(session)
-
-
-async def add_published_images(session: AsyncSession) -> None:
-    """Write the `published_corpus_images` fixture's rows into *session*, for a test
-    on committed sessions that seeds its own database."""
     from ge_api.db.tables.catalog import EnvironmentImage
     from ge_core.harbor.scaffold import DEFAULT_AGENT_IMAGE, DEFAULT_VERIFIER_IMAGE
     from ge_core.models.catalog import ImageDigestSource, ImageOrigin

@@ -24,17 +24,17 @@ from ge_api.db.tables import (
     RunGroup,
     RunGroupAttemptExecution,
     Task,
+    User,
 )
+from ge_api.db.tables.catalog import EnvironmentImage
 from ge_api.deps import get_session
 from ge_api.services.bundles import archive_dir
 from ge_api.services.campaign_reconcile import reconcile_campaigns
-from ge_api.testing import (
-    add_dev_users,
-    add_published_images,
-    as_user,
-    write_bundle,
-)
+from ge_api.testing import SHARED_TASK_BUNDLE_DIR, as_user, write_bundle
+from ge_core.models.catalog import ImageDigestSource, ImageOrigin
+from ge_core.models.sandbox_images import CENTRAL_REPOSITORY
 from ge_core.models.task import TaskVisibility
+from ge_core.ports.identity import Role
 from ge_core.ports.runner import RunStatus
 
 
@@ -506,6 +506,30 @@ async def _use_latest(client, group_id: str, key: str):
     )
 
 
+async def _seed_committed(seed) -> None:
+    """The starter and admin rows, and the published image the pushed fix's bundle
+    names, which the shared session's fixtures write for the other tests."""
+    base = (SHARED_TASK_BUNDLE_DIR / "environment" / "Dockerfile").read_text()
+    reference = base.split("FROM ", 1)[1].split()[0]
+    name, tag = reference.rsplit(":", 1)
+    seed.add_all(
+        [
+            User(user_id=USER, role=Role.CONTRIBUTOR, display_name="Starter"),
+            User(user_id=ADMIN, role=Role.ADMIN, display_name="Admin"),
+            EnvironmentImage(
+                reference=reference,
+                repository=f"{CENTRAL_REPOSITORY}/{name.rsplit('/', 1)[-1]}",
+                tag=tag,
+                registry_host=CENTRAL_REPOSITORY.split("/", 1)[0],
+                resolved_digest="sha256:" + "5" * 64,
+                digest_source=ImageDigestSource.REGISTRY_DIGEST,
+                image_origin=ImageOrigin.PLATFORM,
+            ),
+        ]
+    )
+    await seed.flush()
+
+
 async def _committed_campaign(
     client, api_app, isolated_engine, monkeypatch, fake_catalogs, tmp_path
 ):
@@ -517,8 +541,7 @@ async def _committed_campaign(
     monkeypatch.delitem(api_app.dependency_overrides, get_session)
     monkeypatch.setattr(api_app.state, "sessionmaker", factory, raising=False)
     async with factory() as seed:
-        await add_dev_users(seed)
-        await add_published_images(seed)
+        await _seed_committed(seed)
         await seed.commit()
         benchmark_id, run, tasks = await _community(client, seed, fake_catalogs)
         started = await _start(client, benchmark_id, run)
