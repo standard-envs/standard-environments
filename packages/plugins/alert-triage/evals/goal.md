@@ -74,7 +74,7 @@ A closed Google Cloud alert, a duplicate, or one a merged change already covers.
 | Title, body sections and what the body names | the same pull request | Yes for the body; naming the actor and its model is not something the plugin does yet |
 | The branch's commits and that `main` did not move | the fake git server | Yes |
 | Slack's one message and its last text | the fake Slack's message store (`world/slack.md`) | Yes |
-| The email's label | the fake Gmail's labels (`world/gmail.md`) | Yes. The three ending labels are constants (`src/intake/labels.py:3-5`), put on only when a run ends; no label marks a pull request that is still being worked |
+| The email's label | the fake Gmail's labels (`world/gmail.md`) | Yes. The three ending labels are constants (`src/intake/labels.py:3-5`), put on when a run ends. `triage/no-action` also goes on mail that starts no run (`src/intake/ingest.py:120-125`), so that label alone does not show a run ended. No label marks a pull request that is still being worked |
 | The proof a no-change decision rests on | the run's evidence files and the request logs of `world/cloud-monitoring.md`, `world/osv.md` and the site fetches | Yes |
 | Review threads, their replies and whether each is resolved | the fake GitHub | No. The commands come from a kit pinned outside this repository, so their shapes are unconfirmed |
 | Reviews finished on the current head | the fake GitHub's comments, as `codex_review_watch.sh` reads them | Partly. The summary's wording is known from test fixtures only |

@@ -6,9 +6,9 @@ from pathlib import Path
 
 PLUGIN = Path(__file__).parents[1]
 EVALS = PLUGIN / "evals"
-# Any literal host: a name, a single label such as localhost, an IP address or a bracketed IPv6 one.
+# Any literal host after a scheme in either case and past any `user@`: a name, one label, an IP.
 # A host held in a variable or put together at run time is not seen by this scan.
-URL_HOST = re.compile(r"https?://(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.-]+)")
+URL_HOST = re.compile(r"(?i)https?://(?:[^/\s\"'@]*@)?(\[[0-9a-f:.]+\]|[a-z0-9.-]+)")
 SCANNED = {".py", ".toml", ".md", ".sh", ".json", ".txt"}
 FAKED = "**Fake answers for:**"
 SECTIONS = (
@@ -18,9 +18,9 @@ SECTIONS = (
     "## Recorded bodies we hold",
     "## Not known yet",
 )
-# Hosts the files name and nothing requests, each with the only files that may name it.
-# A use in any other file fails, so a new call cannot hide behind the exemption.
 # Every Google scope name the files hold, whole; the one ending in a dot is an f-string's start.
+# Review (PR 1833), not changed: a scope constant passed to a client as a URL at run time is
+# not seen. No scan of literals can see that, and line 10 above states the limit.
 SCOPES = {
     "https://www.googleapis.com/auth/gmail.",
     "https://www.googleapis.com/auth/gmail.settings.basic",
@@ -28,6 +28,8 @@ SCOPES = {
     "https://www.googleapis.com/auth/logging.read",
     "https://www.googleapis.com/auth/cloud-platform",
 }
+# Hosts the files name and nothing requests, each with the only files that may name it.
+# A use in any other file fails, so a new call cannot hide behind the exemption.
 NAMED_NOT_REQUESTED = {
     "www.googleapis.com": {"src/intake/gmail/consent.py", "src/step/reader_token.py"},
     "dev.standardenvs.com": {"src/config/settings.toml"},
@@ -86,6 +88,7 @@ def test_the_host_scan_reads_every_literal_form() -> None:
     """Capitals, a single label, an IPv4 address and a bracketed IPv6 address are each seen."""
     text = "https://API.Example.com/x http://localhost:8080 https://10.0.0.7/y https://[2001:db8::1]:443/z"
     assert URL_HOST.findall(text) == ["API.Example.com", "localhost", "10.0.0.7", "[2001:db8::1]"]
+    assert URL_HOST.findall("HTTPS://other.example/a https://api.github.com@other.example/b") == ["other.example"] * 2
 
 
 def test_every_contract_has_the_sections_a_fake_is_built_from() -> None:
