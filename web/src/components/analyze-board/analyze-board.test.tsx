@@ -681,8 +681,8 @@ it("draws the scores card after the composition card through the board's own cha
   const term = (key: string, tasks: number) => ({ key, label: key.toUpperCase(), tasks, thin: false, task_keys: [], low_confidence: 1, also: 0 });
   const axis = (name: string) => ({ axis: name, primaries: true, unlabelled: 0, overall_order: [a, b], terms: [term("s1", 20), term("s2", 10), term("s3", 6)], cells: [], marks: [], ranks: [], balanced: [] });
   const sectors = { gate: { ok: true, tasks: 36, labelled: 36, sectors: 3, min_tasks: 30, min_sectors: 3, thin: 5 }, axes: [axis("domain"), axis("capability")],
-    cross: [{ domain: "s1", capability: "s1", tasks: 8, cells: [{ config: a, mean: 0.9 }] },
-      { domain: "s2", capability: "s1", tasks: 6, cells: [{ config: a, mean: 0.4 }, { config: b, mean: 0.7 }] }] };
+    cross: [{ domain: "s1", capability: "s1", tasks: 8, cells: [{ config: a, mean: 0.9, n_tasks: 8 }] },
+      { domain: "s2", capability: "s1", tasks: 6, cells: [{ config: a, mean: 0.4, n_tasks: 6 }, { config: b, mean: 0.7, n_tasks: 6 }] }] };
   serve({ board: { ...stored, sectors } });
   mount([]);
   const heading = await screen.findByRole("heading", { name: /^Scores by domain and capability/ });

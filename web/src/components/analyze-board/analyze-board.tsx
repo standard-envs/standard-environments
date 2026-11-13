@@ -380,8 +380,10 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
       <nav aria-label="Sectors" className="flex flex-wrap gap-3 text-sm">{SECTORS.filter((s) => cards(s.id).length).map((s) => <a key={s.id} href={`#analyze-${s.id}`} className="text-accent">{s.name}</a>)}</nav>
     </section>
 
-    {/* Review finding (headless review, the docs anchor is missing on a gated-out board) does not hold: the gate card
-        and the stored-before-sectors notice are cards of this section, so it renders and keeps its anchor (analyze-board.test.tsx). */}
+    {/* Review findings (headless review) do not hold. The docs anchor is not missing on a gated-out board: the gate card and
+        the stored-before-sectors notice are cards of this section, so it renders (analyze-board.test.tsx). The anchor sits on
+        the whole section, as the harness library and credential vault targets do, because the guide's Sectors section
+        covers every card in it. */}
     {SECTORS.map((s) => { const list = cards(s.id); return list.length ? <section key={s.id} id={`analyze-${s.id}`} aria-labelledby={`analyze-${s.id}-h`} data-docs-target={s.docsTarget} tabIndex={s.docsTarget ? -1 : undefined} style={{ scrollMarginTop: offsets.header + offsets.lineup + 12 }} className="space-y-3">
       <div><h2 id={`analyze-${s.id}-h`} className="text-lg font-semibold">{s.name}</h2><p className="text-sm text-muted">{say(m, s.blurb)}</p></div>
       <div className="grid gap-4 xl:grid-cols-2">{list.map((c, i) => <BoardCard key={c.id} card={c} v={v} judge={judge} hub={hub} toggle={toggle} tau={tau} setTau={setTau} alone={alone(list, i)} />)}</div>

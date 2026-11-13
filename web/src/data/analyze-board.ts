@@ -56,7 +56,7 @@ const sectorsSchema = z.object({
     ranks: z.array(z.object({ term: z.string(), order: z.array(z.string()), shared: z.number(), tau: num, reversal: z.boolean() })),
     balanced: z.array(z.object({ config: z.string(), micro: num, macro: z.number(), sectors: z.number() })),
   })),
-  cross: z.array(z.object({ domain: z.string(), capability: z.string(), tasks: z.number(), cells: z.array(z.object({ config: z.string(), mean: z.number() })) })),
+  cross: z.array(z.object({ domain: z.string(), capability: z.string(), tasks: z.number(), cells: z.array(z.object({ config: z.string(), mean: z.number(), n_tasks: z.number().optional() })) })),
 });
 /** Every grade of a board's runs its viewer may read, by judge, as `analyze_judging` summarizes it. */
 const judgingSchema = z.object({

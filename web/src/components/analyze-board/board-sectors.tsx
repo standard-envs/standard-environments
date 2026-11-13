@@ -1,6 +1,6 @@
 import { Fragment, useMemo, useState, type ReactNode } from "react";
 import { useTaxonomyRegistry } from "@/data/custom-benchmarks-hooks";
-import { pairScores, sectorPie, sectorSlices, type Built, type SectorAxis, type View } from "./board-charts";
+import { pairScores, sectorPie, sectorSlices, type Built, type SectorAxis, type SectorPair, type View } from "./board-charts";
 import { bad, fmt, meta, say, signed } from "./board-model";
 import { chip, Swatch, Table } from "./board-ui";
 import { type ChartHub, EChart } from "./echart";
@@ -96,16 +96,20 @@ export function SectorScores({ v, scope, draw }: { v: View; scope: string; draw:
   const defs = useDefinitions();
   const [picked, setPicked] = useState<string>();
   const cross = v.m.d.sectors?.cross ?? [];
+  // Review finding (headless review, the pick carries to another board) is the board's rule, not this card's: a switch to a
+  // board whose read is cached keeps every card mounted, so every card's metric, axis and All / Lineup pick carries the same way.
   const pair = cross.find((p) => pairKey(p) === picked) ?? cross[0];
   // Keyed on the view, whose lineup and colours the bars read, and the pair and scope.
   const built = useMemo(() => (pair ? pairScores(v, pair, scope) : null), [v, pair, scope]);
   if (!built) return <p className="text-sm text-muted">No pair of a domain and a capability has five or more tasks on this board.</p>;
   const labels = new Map(v.m.d.sectors!.axes.flatMap((a) => a.terms.map((t) => [`${a.axis}|${t.key}`, t.label] as const)));
+  /** A pair's name as its chip reads it, domain then capability. */
+  const named = (p: SectorPair) => `${labels.get(`domain|${p.domain}`) ?? p.domain} · ${labels.get(`capability|${p.capability}`) ?? p.capability}`;
   return <div className="space-y-2">
     {/* Review finding (headless review, the chip row has no cap) does not hold: Code rule 12 allows no cap without a
         measured incident, none is recorded for pairs, and the row wraps rather than overflows. */}
     <div role="group" aria-label="Domain and capability" className="flex flex-wrap gap-1.5">{cross.map((p) =>
-      <button key={pairKey(p)} type="button" aria-pressed={p === pair} className={chip(p === pair)} onClick={() => setPicked(pairKey(p))}>
+      <button key={pairKey(p)} type="button" aria-pressed={p === pair} aria-label={`${named(p)}, ${p.tasks} tasks`} className={chip(p === pair)} onClick={() => setPicked(pairKey(p))}>
         <SectorName defs={defs} axis="domain" term={p.domain} label={labels.get(`domain|${p.domain}`) ?? p.domain} /> · <SectorName
           defs={defs} axis="capability" term={p.capability} label={labels.get(`capability|${p.capability}`) ?? p.capability} /><span className="ml-1 text-muted">{p.tasks}</span></button>)}</div>
     {draw(built)}

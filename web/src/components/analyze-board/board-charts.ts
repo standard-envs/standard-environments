@@ -889,8 +889,15 @@ export function sectorPie(v: View, axis: SectorAxis, definitions?: ReadonlyMap<s
 export type SectorPair = NonNullable<View["m"]["d"]["sectors"]>["cross"][number];
 
 /** A pair's mean reward per run group in *scope* (the lineup or all) as ranked bars, leaving out a run group with no cell.
-    A cell averages only the pair's tasks its run group ran and stores no task count, so a bar names none. */
+    A cell averages the pair's tasks its run group has a reward for; a bar over fewer than all of them says how many. */
 export function pairScores(v: View, pair: SectorPair, scope: string): Built {
-  const rows = scopeIds(v, scope).flatMap((id) => { const cell = pair.cells.find((c) => c.config === id); return cell ? [{ config: id, value: cell.mean }] : []; });
+  const rows = scopeIds(v, scope).flatMap((id) => {
+    const cell = pair.cells.find((c) => c.config === id);
+    if (!cell) return [];
+    // A board built before cells carried `n_tasks` draws the bar without a count.
+    const n = cell.n_tasks;
+    return [{ config: id, value: cell.mean, note: n !== undefined && n < pair.tasks ? `ran ${n} of ${pair.tasks} tasks` : undefined,
+      extra: n === undefined ? undefined : [["Tasks", `${n} of ${pair.tasks}`]] as [string, string][] }];
+  });
   return ranked(v, rows, "reward");
 }

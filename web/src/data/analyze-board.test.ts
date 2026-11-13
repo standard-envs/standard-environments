@@ -32,6 +32,16 @@ it("reads a board whose sector terms carry neither count", () => {
   expect(boardSchema.safeParse(withSectorTerm({})).success).toBe(true);
 });
 
+/** The stored board with one domain and capability pair whose one cell is *cell*. */
+const withPairCell = (cell: Record<string, unknown>) => ({ ...withSectorTerm({}), sectors: { ...withSectorTerm({}).sectors,
+  cross: [{ domain: "s1", capability: "s1", tasks: 6, cells: [cell] }] } });
+
+it("keeps the count of a pair's tasks each cell averages, and reads a board stored before cells carried one", () => {
+  const read = boardSchema.safeParse(withPairCell({ config: "c0", mean: 0.5, n_tasks: 4 }));
+  expect(read.data?.sectors?.cross[0].cells[0].n_tasks).toBe(4);
+  expect(boardSchema.safeParse(withPairCell({ config: "c0", mean: 0.5 })).success).toBe(true);
+});
+
 it("assembles the parts the API splits a board into back into that board", () => {
   // The parts fixture is pinned to `analyze_parts.split` by test_analyze_board.
   expect(sorted(assembleBoard(parts))).toEqual(sorted(stored));

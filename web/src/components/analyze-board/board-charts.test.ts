@@ -4,7 +4,7 @@ import { expect, it } from "vitest";
 import { boardSchema } from "@/data/analyze-board";
 import { buildModel, fmt, gapN, graderName, labelFor, meta, pIs, rawP, say, whatWhy } from "./board-model";
 import { CARDS, SECTORS } from "./board-cards";
-import { curveLine, curves, frontierScatter, outliers, spread, taskDifficulty, stacked, headToHead, judgeCases, judgeDumbbell, lengthBias, linesByTask, metricRows, outcomes, rankChart, ranked, taskCorr, taskGrid, taskQuality, tick, type Option, type View, sectorPie, type SectorAxis } from "./board-charts";
+import { curveLine, curves, frontierScatter, outliers, spread, taskDifficulty, stacked, headToHead, judgeCases, judgeDumbbell, lengthBias, linesByTask, metricRows, outcomes, rankChart, ranked, taskCorr, taskGrid, taskQuality, tick, type Option, type View, pairScores, sectorPie, type SectorAxis } from "./board-charts";
 import { PALETTE, SECTOR_HUES } from "./board-theme";
 import stored from "./fixtures/stored-board.json";
 
@@ -1260,4 +1260,33 @@ it("draws every sector of an axis as a slice in the board's order, stripes the n
   expect(tooltipHtml(sectorPie(v, axis).opt)).not.toMatch(/Unsure labels|Also tagged here/);
   // The registry's definition, when the board has it, says what the sector means.
   expect(tooltipHtml(sectorPie(v, axis, new Map([["domain|s0", "Create or review software."]])).opt)).toContain("Create or review software.");
+});
+
+/** The stored board with one domain and capability pair of six tasks holding *cells*, parsed as the page parses it. */
+const withPair = (cells: Record<string, unknown>[]) => patched({ sectors: {
+  gate: { ok: true, tasks: 30, labelled: 30, sectors: 3, min_tasks: 30, min_sectors: 3, thin: 5 }, axes: [],
+  cross: [{ domain: "s1", capability: "s1", tasks: 6, cells }] } });
+/** A pair's bars: each bar's label as drawn and its hover card, by run group. */
+function pairBars(v: View) {
+  const built = pairScores(v, v.m.d.sectors!.cross[0], "all");
+  const series = (built.opt.series as { data: { cfg: string; value: number }[]; label: { formatter: (p: unknown) => string } }[])[0];
+  const tooltip = built.opt.tooltip as { formatter: (p: unknown) => string };
+  return Object.fromEntries(series.data.map((d, dataIndex) =>
+    [d.cfg, { label: series.label.formatter({ dataIndex, value: d.value }), tip: tooltip.formatter({ dataIndex, data: d }) }]));
+}
+
+it("marks a pair's bar over fewer than the pair's tasks with how many it ran, and gives every bar its count on hover", () => {
+  const [a, b] = stored.configurations.map((c) => c.key);
+  const bars = pairBars(withPair([{ config: a, mean: 0.5, n_tasks: 6 }, { config: b, mean: 0.9, n_tasks: 1 }]));
+  expect(bars[b].label).toBe("0.90 · ran 1 of 6 tasks");
+  expect(bars[a].label).toBe("0.50");
+  expect(bars[b].tip).toContain("1 of 6");
+  expect(bars[a].tip).toContain("6 of 6");
+});
+
+it("draws a pair's bars with no count on a board stored before its cells carried one", () => {
+  const [a, b] = stored.configurations.map((c) => c.key);
+  const bars = pairBars(withPair([{ config: a, mean: 0.5 }, { config: b, mean: 0.9 }]));
+  expect([bars[a].label, bars[b].label]).toEqual(["0.50", "0.90"]);
+  expect(bars[b].tip).not.toContain(" of 6");
 });

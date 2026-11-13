@@ -297,7 +297,7 @@ def board_sectors(
             "capability": c,
             "tasks": len(ts),
             "cells": [
-                {"config": k, "mean": float(np.mean(xs))}
+                {"config": k, "mean": float(np.mean(xs)), "n_tasks": len(xs)}
                 for k in configs
                 if (
                     xs := [
@@ -308,7 +308,8 @@ def board_sectors(
                 )
             ],
         }
-        for (d, c), ts in sorted(pairs.items(), key=lambda kv: -len(kv[1]))
+        # Largest first, ties by key, so equal pairs keep one order across builds.
+        for (d, c), ts in sorted(pairs.items(), key=lambda kv: (-len(kv[1]), kv[0]))
         if len(ts) >= THIN
     ]
     return {"gate": gate | {"ok": True}, "axes": axes, "cross": cross}

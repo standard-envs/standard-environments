@@ -43,8 +43,8 @@ function view(): View {
   });
   const sectors = { gate: { ok: true, tasks: 33, labelled: 31, sectors: 2, min_tasks: 30, min_sectors: 3, thin: 5 }, axes: [axis("domain"), axis("capability")],
     // Largest first as the build writes them; the first pair has no cell for the second run group.
-    cross: [{ domain: "s1", capability: "s1", tasks: 6, cells: [{ config: a, mean: 0.9 }] },
-      { domain: "s2", capability: "s1", tasks: 5, cells: [{ config: a, mean: 0.4 }, { config: b, mean: 0.7 }] }] };
+    cross: [{ domain: "s1", capability: "s1", tasks: 6, cells: [{ config: a, mean: 0.9, n_tasks: 6 }] },
+      { domain: "s2", capability: "s1", tasks: 5, cells: [{ config: a, mean: 0.4, n_tasks: 5 }, { config: b, mean: 0.7, n_tasks: 5 }] }] };
   const m = buildModel({ ...base, sectors });
   return { m, lineup: m.order, T: {} as View["T"], tau: "0.5", colorOf: () => "#3fa7d6" };
 }
@@ -220,6 +220,8 @@ it("offers a chip per domain and capability pair with its tasks, starts on the l
   render(<SectorScores v={v} scope="all" draw={draw} />);
   expect(chips().map((c) => [c.textContent, c.getAttribute("aria-pressed")])).toEqual([["First sector · First sector6", "true"], ["Second sector · First sector5", "false"]]);
   expect(bars()).toEqual([[v.m.order[0], 0.9]]);
+  // The count is a word apart in the chip's name, so a screen reader never runs it into the capability.
+  expect(screen.getByRole("button", { name: "Second sector · First sector, 5 tasks" })).toBe(chips()[1]);
 });
 
 it("redraws the bars for the pair clicked, best first, and leaves out a run group with no cell for the pair", () => {

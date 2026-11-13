@@ -535,8 +535,10 @@ The board build adds three sections to the document, and the status read adds on
   compared configurations ran, which `compared_set` admits, moves neither.
 
   `cross` holds each
-  domain-by-capability pair of five or more tasks, largest first, with each run group's mean
-  reward over the pair's tasks; the web's "Scores by domain and capability" card draws it.
+  domain-by-capability pair of five or more tasks, largest first and ties by domain then
+  capability key (so equal pairs keep one order across builds, 2026-11-13), with each run
+  group's mean reward over the pair's tasks it has a reward for and their count (`n_tasks`,
+  added 2026-11-13); the web's "Scores by domain and capability" card draws it.
   Term names come from `TAXONOMY_REGISTRY`.
   The approved plan (`.notes/plans/2026-11-03-sector-analytics-plan.md`) stored per-cell
   sector tables written as each trial scores; the board build computes the section instead, as
@@ -1200,12 +1202,15 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   every other chart. The card has the board's All / Lineup switch (`scope: true`) and follows
   the lineup until it is pressed, so `pairScores` takes the run groups from `scopeIds` as
   the ranked cards do. A run group with no cell for the pair has no bar, and a lineup member
-  without one is named under the chart. A cell carries no task count, so a bar can rest on
-  fewer tasks than the chip's; `analyze_sectors.py` stores none yet. `BoardCard` hands every
-  `table` card a `draw` function that renders a built chart with the key and notes a chart card
-  gets, and this card draws through it. With no pair of five tasks the card says so in place of the chips. The
-  Sector section carries `data-docs-target="analyze-sectors"`, the anchor for the Analyze
-  guide's Sectors section.
+  without one is named under the chart. A bar over fewer of the pair's tasks than the chip's
+  count prints "ran n of N tasks" beside its value, the note the board's other ranked bars
+  use for partial coverage, and every bar's hover card has a Tasks line, "n of N". A board
+  stored before cells carried `n_tasks` draws its bars with neither. Each chip's accessible
+  name is "Domain · Capability, N tasks", so the count never runs into the capability.
+  `BoardCard` hands every `table` card a `draw` function that renders a built chart with the
+  key and notes a chart card gets, and this card draws through it. With no pair of five tasks
+  the card says so in place of the chips. The Sector section carries
+  `data-docs-target="analyze-sectors"`, the anchor for the Analyze guide's Sectors section.
 
 - **A failed attempt changes only the failure figures.** The leaderboard samples graded
   attempts, so the board adds each counted configuration's errored attempts (the failed
