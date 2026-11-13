@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from dataclasses import dataclass
 from uuid import UUID
 
@@ -34,7 +35,7 @@ from ge_api.services.campaigns import campaign_launch_key
 from ge_api.services.custom_benchmarks import member_rows_query, newest_by_name
 from ge_api.services.run_group_retries import (
     awaiting_automatic_retry,
-    newer_version_slots,
+    newer_version_task_ids,
 )
 from ge_api.services.run_groups import (
     RunGroupForbidden,
@@ -103,6 +104,13 @@ async def rerun_request(
     if newer and group.comparison_id is not None:
         raise RunGroupRefused(
             "a compared run moves to newer versions with its siblings; use Run again"
+        )
+    if newer:
+        # A press under another key waits here for the first's commit, then finds its
+        # rerun holding the newer tasks (in a campaign, their tiles claimed): no move.
+        await session.execute(
+            sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
+            {"scope": json.dumps(["run-group-newer-versions", str(group_id)])},
         )
     siblings = [group]
     if group.comparison_id is not None:
@@ -222,12 +230,9 @@ async def _newer_versions_request(
     campaign's run rejoins its campaign for those tasks' open tiles."""
     # At most one launch's task limit, in member order; the rerun then holds those
     # tasks, so the next press selects the rest.
-    moved = list(
-        dict.fromkeys(
-            task_id
-            for _, task_id in await newer_version_slots(session, group, principal)
-        )
-    )[:RUN_GROUP_SUBSET_LIMIT]
+    moved = (await newer_version_task_ids(session, group, principal))[
+        :RUN_GROUP_SUBSET_LIMIT
+    ]
     if not moved:
         raise RunGroupRefused(
             "no failed task of this run has a newer version in its benchmark"
@@ -245,7 +250,7 @@ async def _newer_versions_request(
         sa.select(Campaign.task_total).where(Campaign.campaign_id == group.campaign_id)
     )
     # Review finding shown invalid: only a `starting` campaign is ever deleted, and
-    # `newer_version_slots` just read this one live with an open tile, so its row
+    # `newer_version_task_ids` just read this one live with an open tile, so its row
     # exists; the assert narrows the type, as this package does throughout.
     assert total is not None
     return CampaignRejoin(

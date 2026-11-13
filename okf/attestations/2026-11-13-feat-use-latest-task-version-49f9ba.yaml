@@ -91,3 +91,17 @@
   status: pass
   method: "Read the panel paragraph against web campaign-join.tsx (the openTaskIds effect, runGroupRetryStateKey) and campaign-board.test.tsx's open-tile-moves case; the rest of the note was not re-read."
   details: "Use latest version (2026-11-13, PR 1832 review): the panel paragraph adds that a change in the set of open tile task ids invalidates the viewer's retry-state queries once, with no timer."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-use-latest-task-version"
+  at: "2026-11-13T20:52:16Z"
+  kind: reread
+  status: pass
+  method: "Read the Use latest version paragraph against services/run_group_retries.newer_version_task_ids (comparison exit, load_launchable check after the no-failed-slot exit, distinct ids in member order), services/custom_benchmarks.load_launchable and its use in services/run_groups._select_custom_tasks, services/run_group_reruns.rerun_request (the run-group-newer-versions advisory lock) and _newer_versions_request, routers/run_group_reruns, routers/run_groups.submit_group (no commit before the request's) and services/campaigns.join_campaign/_claim_launch_bind (commits at the adopt_scored recount and after the claim); test_run_group_reruns (the compared, lost-Edit, void-trial and two-transaction race tests) and test_campaigns_custom_api cover it. The rest of the note was not re-read."
+  details: "Use latest version (2026-11-13, PR 1832 second review): the paragraph names newer_version_task_ids, states that it names nothing unless the caller could launch now (load_launchable; a campaign group needs a published benchmark and live campaign), that a comparison sibling is never offered while a direct call is still refused, and the source-scoped advisory lock with how the plain and campaign paths refuse a second concurrent key."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/feat-use-latest-task-version"
+  at: "2026-11-13T20:52:17Z"
+  kind: reread
+  status: pass
+  method: "Read the panel paragraph against web campaign-join.tsx (useRunGroupRetryStates, the derived newer map and newerTotal, runLatest's fetchQuery over runGroupRetryStateQuery, the open-tile invalidation) and web/src/data/run-groups-hooks.ts (runGroupRetryStateQuery, useRunGroupRetryState, useRunGroupRetryStates); campaign-board.test.tsx's Use latest cases cover it. The production group counts are the coordinator's 2026-11-13 measurement, not re-queried. The rest of the note was not re-read."
+  details: "Use latest version (2026-11-13, PR 1832 second review): the panel paragraph says the retry states come from one useQueries hook with run_group subjects on the retry-state prefix and are derived with no component state, and why the per-group reads are not batched."

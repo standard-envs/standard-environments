@@ -57,7 +57,13 @@ from ge_api.services.credentials import (
     CredentialUnusable,
     reresolve_for_retry,
 )
-from ge_api.services.custom_benchmarks import member_rows_query, newest_by_name
+from ge_api.services.custom_benchmarks import (
+    CustomBenchmarkConflict,
+    CustomBenchmarkNotFound,
+    load_launchable,
+    member_rows_query,
+    newest_by_name,
+)
 from ge_api.services.endpoints import self_hosted_route_refusal
 from ge_api.services.group_trial_outcomes import read_job_trial_outcomes
 from ge_api.services.jobs import (
@@ -333,16 +339,18 @@ async def _void_rerun_pairs(
     return pairs
 
 
-async def newer_version_slots(
+async def newer_version_task_ids(
     session: AsyncSession,
     group: RunGroup,
     principal: Principal,
     void_pairs: dict[UUID, UUID] | None = None,
-) -> list[tuple[UUID, UUID]]:
-    """Each settled failed or void slot with the newer version of its task the benchmark
-    now holds, unless a rerun of the group holds it or its campaign tile is not open."""
+) -> list[UUID]:
+    """Each newer version, once and in member order, of a settled failed or void slot's
+    task, unless a rerun of the group holds it or its campaign tile is not open."""
     if group.custom_benchmark_id is None:
         return []  # a Library dataset's task list never moves
+    if group.comparison_id is not None:
+        return []  # a compared run moves with its siblings, which only Run again does
     pending = (
         awaiting_automatic_retry() if group.cancel_requested_at is None else sa.false()
     )
@@ -359,12 +367,7 @@ async def newer_version_slots(
     void = list(void_pairs)
     ran = list(
         await session.execute(
-            sa.select(
-                RunGroupAttemptCurrentExecution.slot_id,
-                Task.org,
-                Task.name,
-                Task.version,
-            )
+            sa.select(Task.org, Task.name, Task.version)
             .select_from(RunGroupAttemptCurrentExecution)
             .join(
                 RunGroupAttemptExecution,
@@ -390,6 +393,16 @@ async def newer_version_slots(
     )
     if not ran:
         return []
+    try:
+        # A launch the caller could not start names none of the benchmark's members.
+        await load_launchable(
+            session,
+            principal,
+            group.custom_benchmark_id,
+            campaign=group.campaign_id is not None,
+        )
+    except (CustomBenchmarkNotFound, CustomBenchmarkConflict):
+        return []
     # Review finding shown invalid: nothing below runs without a failed or void slot,
     # and reading four columns instead took 19 ms against 24 ms on the largest
     # benchmark (330 members, 2026-11-13), so the shared member query stays.
@@ -400,14 +413,13 @@ async def newer_version_slots(
         )
     ]
     newest = newest_by_name(members)
-    moved = [
-        (slot_id, newest[org, name].task_id)
-        for slot_id, org, name, version in ran
+    wanted = {
+        newest[org, name].task_id
+        for org, name, version in ran
         if (org, name) in newest and newest[org, name].version > version
-    ]
-    if not moved:
+    }
+    if not wanted:
         return []
-    wanted = {task_id for _, task_id in moved}
     # Review finding shown invalid: a rerun that was cancelled or failed still holds
     # the version, and is retried from that rerun; offering it here again would
     # start a new run for every failure of the same version.
@@ -422,7 +434,11 @@ async def newer_version_slots(
         )
     )
     if group.campaign_id is not None and wanted:
-        from ge_api.services.campaign_cells import LIVE_STATUSES  # imports this module
+        # Review finding shown invalid: campaign_cells imports this module at load, for
+        # `awaiting_automatic_retry`; a local import is how this package breaks such a
+        # cycle (custom_benchmarks.py, dataset_images.py), and a new module for one
+        # constant would be a third home for the campaign status rule.
+        from ge_api.services.campaign_cells import LIVE_STATUSES
 
         wanted = set(
             await session.scalars(
@@ -437,10 +453,7 @@ async def newer_version_slots(
             )
         )
     order = {task.task_id: ordinal for ordinal, task in enumerate(members)}
-    return sorted(
-        ((slot_id, task_id) for slot_id, task_id in moved if task_id in wanted),
-        key=lambda pair: order[pair[1]],
-    )
+    return sorted(wanted, key=order.__getitem__)
 
 
 def _operator_regrade_candidates(group: RunGroup) -> sa.ColumnElement[bool]:
@@ -1126,14 +1139,8 @@ async def read_run_group_operator_retry_state(
         void_rerun_count=void_rerun_count,
         recoverable_count=recoverable_count,
         regradable_count=regradable_count,
-        # Once per task, since every attempt slot of a task reruns as one newer task.
-        newer_version_task_ids=list(
-            dict.fromkeys(
-                task
-                for _, task in await newer_version_slots(
-                    session, group, principal, void_pairs
-                )
-            )
+        newer_version_task_ids=await newer_version_task_ids(
+            session, group, principal, void_pairs
         ),
     )
 

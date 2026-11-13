@@ -82,8 +82,7 @@ from ge_api.services.benchmark_access import shared_group
 from ge_api.services.custom_benchmarks import (
     CustomBenchmarkConflict,
     CustomBenchmarkNotFound,
-    load_owned,
-    require_live,
+    load_launchable,
 )
 from ge_api.services.evaluation_config import reasoning_effort_kwarg
 from ge_api.services.group_trial_outcomes import (
@@ -110,7 +109,6 @@ from ge_api.services.sandbox_stage import (
     earliest_phase_stage,
     run_group_phase_stage,
 )
-from ge_api.services.task_access import is_published
 from ge_api.services.task_storage import task_storage_reachable
 from ge_api.services.trial_policy import (
     complete_grade,
@@ -700,14 +698,13 @@ async def _select_custom_tasks(
     try:
         # Held to commit: every membership writer locks this row FOR UPDATE, so
         # comparison siblings prepared in one transaction all see one membership.
-        benchmark = await load_owned(
-            session, principal, benchmark_id, for_share=True, launch=True
+        await load_launchable(
+            session,
+            principal,
+            benchmark_id,
+            campaign=pinned_to is not None,
+            for_share=True,
         )
-        require_live(benchmark)
-        # A campaign launches only on a published benchmark. An admin may run a private
-        # one, so this check under the lock is what refuses a start after an unpublish.
-        if pinned_to is not None and not is_published(benchmark):
-            raise CustomBenchmarkNotFound(f"no custom benchmark {benchmark_id}")
     except CustomBenchmarkNotFound as exc:
         raise RunGroupNotFound(str(exc)) from exc
     except CustomBenchmarkConflict as exc:

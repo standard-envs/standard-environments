@@ -1,40 +1,18 @@
 "use client";
 
 import { useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { BenchmarkRunLauncher } from "@/app/(app)/runs/benchmark-run-launcher";
 import { CampaignRangeFields } from "@/components/campaign-board/range-fields";
 import { Button } from "@/components/ui/button";
 import { launchCampaignRange, type Campaign, type CampaignTask } from "@/data/campaigns-client";
 import { campaignKeys } from "@/data/campaigns-hooks";
-import { cancelRunGroup, fetchRunGroupRetryState, rerunRunGroup } from "@/data/run-groups-client";
-import { runGroupRetryStateKey, useRunGroupRetryState } from "@/data/run-groups-hooks";
+import { cancelRunGroup, rerunRunGroup } from "@/data/run-groups-client";
+import { runGroupRetryStateKey, runGroupRetryStateQuery, useRunGroupRetryStates } from "@/data/run-groups-hooks";
 import { OWN_ROUTE_NOTE, PLEDGE_NOTE, PUBLIC_NAME_NOTE } from "@/lib/campaign-copy";
 import { openInRange, type CampaignRange } from "@/lib/campaign-range";
 import { campaignSource } from "@/lib/campaign-target";
-
-/** Reads one of the viewer's groups' retry state and reports which of its failed tasks
- *  have a newer version, by newer task id; renders nothing. */
-function NewerVersionTasks({
-  devUserId,
-  groupId,
-  onTasks,
-}: {
-  devUserId: string;
-  groupId: string;
-  onTasks: (groupId: string, taskIds: readonly string[]) => void;
-}) {
-  const state = useRunGroupRetryState(devUserId, groupId, true);
-  const taskIds = state.data?.newerVersionTaskIds;
-  useEffect(() => onTasks(groupId, taskIds ?? []), [groupId, taskIds, onTasks]);
-  return null;
-}
-
-/** Whether *left* and *right* name the same task ids in the same order. */
-function sameIds(left: readonly string[] | undefined, right: readonly string[]) {
-  return left !== undefined && left.length === right.length && left.every((id, i) => id === right[i]);
-}
 
 /** The range form, the locked launcher, and handing back tasks that have not started. */
 export function CampaignJoin({
@@ -69,20 +47,21 @@ export function CampaignJoin({
   const open = openInRange(tiles, range);
   // A retry replays its claimed pieces under their keys, so it keeps the count first shown.
   const approved = useRef({ key: "", tasks: 0 });
-  const [newer, setNewer] = useState<Readonly<Record<string, readonly string[]>>>({});
   const [movingToLatest, setMovingToLatest] = useState(false);
   const [latestError, setLatestError] = useState<string | null>(null);
   // Each group's key is kept until its rerun lands, so a resend is deduped by the server.
   // Review finding shown invalid: a refused rerun stores nothing, so its kept key starts
   // afresh on the next press; a key is kept only so a lost response replays the run it made.
   const latestKeys = useRef(new Map<string, string>());
-  const noteNewer = useCallback((groupId: string, taskIds: readonly string[]) => {
-    setNewer((tasks) => (sameIds(tasks[groupId], taskIds) ? tasks : { ...tasks, [groupId]: taskIds }));
-  }, []);
-  // Two of the viewer's runs can have failed one task, which still has one open tile.
-  const newerTotal = new Set(viewerGroupIds.flatMap((groupId) => newer[groupId] ?? [])).size;
   // Use latest version needs an open tile, so with none open no retry state is read.
   const anyOpen = tiles.some((tile) => tile.state === "open");
+  // Review finding shown invalid: one read per viewer group is not batched. Production
+  // (2026-11-13) has 20 viewer and campaign pairs, at most 9 groups, mean 1.9, read only
+  // while a tile is open; a batch endpoint or a limit has no incident behind it.
+  const retryStates = useRunGroupRetryStates(devUserId, viewerGroupIds, anyOpen);
+  const newer = new Map(viewerGroupIds.map((groupId, i) => [groupId, retryStates[i]?.data?.newerVersionTaskIds ?? []]));
+  // Two of the viewer's runs can have failed one task, which still has one open tile.
+  const newerTotal = new Set([...newer.values()].flat()).size;
   // A task fix moves open tiles and a claim takes one; both change what a retry state says.
   const openTaskIds = tiles.filter((tile) => tile.state === "open").map((tile) => tile.taskId).sort().join(" ");
   const seenOpenTaskIds = useRef(openTaskIds);
@@ -117,15 +96,11 @@ export function CampaignJoin({
   async function runLatest() {
     setMovingToLatest(true);
     setLatestError(null);
-    const moving = viewerGroupIds.filter((groupId) => (newer[groupId] ?? []).length > 0);
+    const moving = viewerGroupIds.filter((groupId) => (newer.get(groupId) ?? []).length > 0);
     let refused: unknown = null;
     for (const groupId of moving) {
       try {
-        const state = await queryClient.fetchQuery({
-          queryKey: runGroupRetryStateKey(devUserId, groupId),
-          queryFn: ({ signal }) => fetchRunGroupRetryState(groupId, signal),
-          staleTime: 0,
-        });
+        const state = await queryClient.fetchQuery({ ...runGroupRetryStateQuery(devUserId, groupId), staleTime: 0 });
         if (state.newerVersionTaskIds.length === 0) continue;
         const key = latestKeys.current.get(groupId) ?? crypto.randomUUID();
         latestKeys.current.set(groupId, key);
@@ -170,11 +145,6 @@ export function CampaignJoin({
         </p>
       ) : null}
       {giveBackError ? <p role="alert" className="mt-2 font-mono text-[11px] text-err">{giveBackError}</p> : null}
-      {anyOpen
-        ? viewerGroupIds.map((groupId) => (
-            <NewerVersionTasks key={groupId} devUserId={devUserId} groupId={groupId} onTasks={noteNewer} />
-          ))
-        : null}
       {anyOpen && newerTotal > 0 ? (
         <p className="mt-3 flex flex-wrap items-center gap-3 font-mono text-[11px]">
           <span className="text-warn">

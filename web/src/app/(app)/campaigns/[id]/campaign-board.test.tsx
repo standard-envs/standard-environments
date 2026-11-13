@@ -1003,6 +1003,22 @@ describe("joining", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
+  it("still reruns the next group when one group's rerun is refused, and shows that refusal", async () => {
+    vi.spyOn(runGroupsApi, "fetchRunGroupRetryState").mockImplementation((groupId) =>
+      Promise.resolve(retryState(groupId === "g1" ? ["t1"] : ["t2"])),
+    );
+    const rerun = vi.spyOn(runGroupsApi, "rerunRunGroup").mockImplementation((groupId) =>
+      groupId === "g1" ? Promise.reject(new Error("this run's tile was taken")) : Promise.resolve({} as never),
+    );
+    renderBoard(campaign({ viewerGroupIds: ["g1", "g2"] }), [tile(0), OPEN_TILE]);
+
+    expect(await screen.findByText("2 of your failed tasks have a newer version.")).toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole("button", { name: "Use latest version" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("this run's tile was taken");
+    expect(rerun.mock.calls.map(([groupId]) => groupId)).toEqual(["g1", "g2"]);
+  });
+
   it("reads the viewer's retry state again when an open tile moves to a newer version", async () => {
     let moved = false;
     vi.spyOn(runGroupsApi, "fetchRunGroupRetryState").mockImplementation(() =>

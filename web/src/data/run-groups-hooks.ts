@@ -1,4 +1,4 @@
-import { hashKey, useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
+import { hashKey, useQueries, useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
@@ -163,18 +163,37 @@ export function runGroupRetryStateKey(devUserId: string, groupId: string) {
   return ["run-group-retry-state", devUserId, groupId];
 }
 
+/** One run group's retry-state query: the key and fetcher every reader of it shares. */
+export function runGroupRetryStateQuery(devUserId: string, groupId: string) {
+  return {
+    queryKey: runGroupRetryStateKey(devUserId, groupId),
+    queryFn: ({ signal }: { signal: AbortSignal }) => fetchRunGroupRetryState(groupId, signal),
+  };
+}
+
 /** This group's retry state, re-read when the group changes while `enabled`. */
 export function useRunGroupRetryState(
   devUserId: string,
   groupId: string,
   enabled: boolean,
 ) {
-  const queryKey = runGroupRetryStateKey(devUserId, groupId);
-  useLiveSubjects([enabled && liveSubject.runGroup(groupId)], queryKey);
-  return useQuery({
-    queryKey,
-    queryFn: ({ signal }) => fetchRunGroupRetryState(groupId, signal),
-    enabled,
+  const query = runGroupRetryStateQuery(devUserId, groupId);
+  useLiveSubjects([enabled && liveSubject.runGroup(groupId)], query.queryKey);
+  return useQuery({ ...query, enabled });
+}
+
+/** Several groups' retry states, in *groupIds* order, each re-read when a group changes while `enabled`. */
+export function useRunGroupRetryStates(
+  devUserId: string,
+  groupIds: readonly string[],
+  enabled: boolean,
+) {
+  useLiveSubjects(
+    enabled ? groupIds.map((groupId) => liveSubject.runGroup(groupId)) : [],
+    ["run-group-retry-state", devUserId],
+  );
+  return useQueries({
+    queries: groupIds.map((groupId) => ({ ...runGroupRetryStateQuery(devUserId, groupId), enabled })),
   });
 }
 
