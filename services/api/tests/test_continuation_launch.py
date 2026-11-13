@@ -149,8 +149,9 @@ def _codex_trial(kwargs: dict) -> dict:
     }
 
 
-def test_a_continuation_run_is_its_own_labelled_configuration() -> None:
-    """Continuation runs get one GE label and their own digest; a forged shape fails."""
+def test_a_continuation_run_is_labelled_and_shares_its_setups_identity() -> None:
+    """Continuation runs get one GE label and share their setup's round identity: the
+    task's own setting is not the setup (#1807); a forged shape fails."""
     single = evaluation_config(
         _codex_trial({"reasoning_effort": "medium"}),
         credential_source=CredentialSource.BYO_OAUTH,
@@ -170,7 +171,7 @@ def test_a_continuation_run_is_its_own_labelled_configuration() -> None:
         "continue_until_budget": True,
         "reasoning_effort": "medium",
     }
-    assert single[1] != continued[1]
+    assert single[1] == continued[1]
     assert forged is None
 
 
