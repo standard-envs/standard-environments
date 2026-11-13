@@ -105,3 +105,17 @@
   status: pass
   method: "Read the panel paragraph against web campaign-join.tsx (useRunGroupRetryStates, the derived newer map and newerTotal, runLatest's fetchQuery over runGroupRetryStateQuery, the open-tile invalidation) and web/src/data/run-groups-hooks.ts (runGroupRetryStateQuery, useRunGroupRetryState, useRunGroupRetryStates); campaign-board.test.tsx's Use latest cases cover it. The production group counts are the coordinator's 2026-11-13 measurement, not re-queried. The rest of the note was not re-read."
   details: "Use latest version (2026-11-13, PR 1832 second review): the panel paragraph says the retry states come from one useQueries hook with run_group subjects on the retry-state prefix and are derived with no component state, and why the per-group reads are not batched."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-use-latest-task-version"
+  at: "2026-11-13T22:02:00Z"
+  kind: reread
+  status: pass
+  method: "Read the Use latest version paragraph against services/run_group_reruns.rerun_request (lock before the replay check, keyed on source), services/run_groups.selection_runnable and its use in _select_custom_tasks, services/run_group_retries.newer_version_task_ids (member query plus selection_runnable column), and the migration 20260817_2200_007 trg_tasks_visibility insert rule (a forked row lands private); test_run_again_and_use_latest_version_at_once_run_the_newer_task_once, test_a_newer_version_the_caller_may_read_but_not_run_is_not_offered and test_use_latest_version_runs_only_the_moved_tasks_the_caller_may_run fail before the change and pass after. The rest of the note was not re-read."
+  details: "PR 1832 round 4 (2026-11-13): the Use latest version paragraph now says every rerun request, Run again and Use latest version alike, takes the advisory lock on [\"run-group-rerun\", <comparison_id or group_id>] (renamed from run-group-newer-versions) and two Run again presses still both launch; and that each newer member must be runnable by the launch's per-task rule (selection_runnable: runnable_to for a plain group, the join's grant for a campaign pin), so a lab account is not offered a newer version it may read but not run."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/feat-use-latest-task-version"
+  at: "2026-11-13T22:02:01Z"
+  kind: reread
+  status: pass
+  method: "Read that sentence against campaign-join.tsx runLatest (latestVersionKey per group from the fresh fetchQuery) and run-groups-client.ts latestVersionKey; campaign-board.test.tsx's key test failed before round 3's change and passes now. The rest of the note was not re-read."
+  details: "PR 1832 round 4 (2026-11-13): the campaign panel paragraph now says a group's key is kept only while its retry state names the same newer tasks, through latestVersionKey in run-groups-client.ts, which the runs table shares; this corrects the sentence round 3 left saying the key is kept until the rerun lands."

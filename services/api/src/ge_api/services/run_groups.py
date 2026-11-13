@@ -686,6 +686,12 @@ def custom_benchmark_membership_digest(
     )
 
 
+def selection_runnable(principal: Principal, *, pinned: bool) -> sa.ColumnElement[bool]:
+    """Whether a launch may run a selected task: `runnable_to` for a plain launch,
+    while a campaign pin's tasks were granted by the join that reads them."""
+    return sa.true() if pinned else runnable_to(principal)
+
+
 async def _select_custom_tasks(
     session: AsyncSession,
     principal: Principal,
@@ -712,9 +718,10 @@ async def _select_custom_tasks(
     # Reviewed (2026-09-30): "all" is uncapped here as for catalog benchmarks, which
     # already run whole at 12k tasks; spend ceilings and worker limits bound a run,
     # and the principal chose no size cap on a custom benchmark.
+    runnable = selection_runnable(principal, pinned=pinned_to is not None)
     if pinned_to is None:
         query = (
-            sa.select(CustomBenchmarkTask.ordinal, Task, runnable_to(principal))
+            sa.select(CustomBenchmarkTask.ordinal, Task, runnable)
             .join(
                 Task,
                 sa.and_(
@@ -731,7 +738,7 @@ async def _select_custom_tasks(
         # passed `campaign_readable`, the grant to run them; unpublishing ends the
         # campaign, and the publication check above refuses any launch after it.
         query = (
-            sa.select(CampaignTask.ordinal, Task, sa.true())
+            sa.select(CampaignTask.ordinal, Task, runnable)
             .join(Task, Task.task_id == CampaignTask.task_id)
             .where(CampaignTask.campaign_id == pinned_to)
             .order_by(CampaignTask.ordinal.asc())

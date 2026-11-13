@@ -105,13 +105,13 @@ async def rerun_request(
         raise RunGroupRefused(
             "a compared run moves to newer versions with its siblings; use Run again"
         )
-    if newer:
-        # A press under another key waits here for the first's commit, then finds its
-        # rerun holding the newer tasks (in a campaign, their tiles claimed): no move.
-        await session.execute(
-            sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
-            {"scope": json.dumps(["run-group-newer-versions", str(group_id)])},
-        )
+    source = group.comparison_id or group.group_id
+    # Every rerun of a source waits here for an earlier one's commit, so Use latest sees
+    # any newer task that rerun took as held; two Run again presses both launch.
+    await session.execute(
+        sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
+        {"scope": json.dumps(["run-group-rerun", str(source)])},
+    )
     siblings = [group]
     if group.comparison_id is not None:
         siblings = list(
@@ -123,7 +123,6 @@ async def rerun_request(
             )
         )
     position = siblings.index(group)
-    source = group.comparison_id or group.group_id
     key = _rerun_key(source, idempotency_key, scope)
     # A retried request replays before anything mutable, such as members, is read. Only
     # this source's own rerun replays: a first launch may sit under any key it chose.

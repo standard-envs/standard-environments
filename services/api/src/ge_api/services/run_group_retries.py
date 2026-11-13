@@ -91,6 +91,7 @@ from ge_api.services.run_groups import (
     RunGroupRefused,
     can_read_run_group,
     canonical_run_group_digest,
+    selection_runnable,
 )
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_api.services.runs import config_agent_entries
@@ -339,6 +340,10 @@ async def _void_rerun_pairs(
     return pairs
 
 
+# Review finding shown invalid: this stays here as its only readers are retry state here
+# and the rerun, and it shares `_void_rerun_pairs` and the failed-slot rule with them; a
+# module of its own would need those exported and would import campaign_cells into the
+# same cycle.
 async def newer_version_task_ids(
     session: AsyncSession,
     group: RunGroup,
@@ -406,17 +411,23 @@ async def newer_version_task_ids(
     # Review finding shown invalid: nothing below runs without a failed or void slot,
     # and reading four columns instead took 19 ms against 24 ms on the largest
     # benchmark (330 members, 2026-11-13), so the shared member query stays.
-    members = [
-        task
-        for _, task in await session.execute(
-            member_rows_query(group.custom_benchmark_id, principal)
+    rows = (
+        await session.execute(
+            member_rows_query(group.custom_benchmark_id, principal).add_columns(
+                selection_runnable(principal, pinned=group.campaign_id is not None)
+            )
         )
-    ]
+    ).all()
+    members = [task for _, task, _ in rows]
+    # A launch holding a task the caller may read but not run refuses the whole set.
+    runnable = {task.task_id for _, task, may_run in rows if may_run}
     newest = newest_by_name(members)
     wanted = {
         newest[org, name].task_id
         for org, name, version in ran
-        if (org, name) in newest and newest[org, name].version > version
+        if (org, name) in newest
+        and newest[org, name].version > version
+        and newest[org, name].task_id in runnable
     }
     if not wanted:
         return []
@@ -424,8 +435,8 @@ async def newer_version_task_ids(
     # the version, and is retried from that rerun; offering it here again would
     # start a new run for every failure of the same version.
     wanted -= set(
-        # Two presses never both pass this read: `rerun_request` holds the source run's
-        # advisory lock from before it until the launch commits.
+        # Two reruns never both pass this read: every `rerun_request` holds the source's
+        # advisory lock from before it until its launch commits.
         await session.scalars(
             sa.select(RunGroupTask.task_id)
             .join(RunGroup, RunGroup.group_id == RunGroupTask.group_id)

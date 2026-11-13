@@ -188,6 +188,9 @@ export function useRunGroupRetryStates(
   groupIds: readonly string[],
   enabled: boolean,
 ) {
+  // Review finding shown invalid: one group's event re-reads the viewer's other groups too, as
+  // custom-benchmarks-hooks.ts does for run groups; `useLiveSubjects` takes one key, and a viewer
+  // holds at most 9 groups in a campaign (mean 1.9, production 2026-11-13), read only while a tile is open.
   useLiveSubjects(
     enabled ? groupIds.map((groupId) => liveSubject.runGroup(groupId)) : [],
     ["run-group-retry-state", devUserId],
