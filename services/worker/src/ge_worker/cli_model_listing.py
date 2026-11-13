@@ -57,6 +57,8 @@ logger = logging.getLogger(__name__)
 __all__ = ["LISTING_LEASE", "ListingDeps", "run_listing_consumer", "run_listing_sweep"]
 
 LISTING_QUEUE_SUBJECT = "queue:cli-model-listing"
+#: SQLSTATE of a NOWAIT read that found its row locked by another transaction.
+LOCK_NOT_AVAILABLE = "55P03"
 
 #: How long a claimed listing may take before another sweep may take it over;
 #: a request whose two leases both expired is recorded failed.
@@ -87,6 +89,14 @@ class _Started:
 
     secret: str
     secret_ref: str
+
+
+def _lock_refused(error: Exception) -> bool:
+    """Whether a queue read's NOWAIT lock was refused (SQLSTATE 55P03)."""
+    return (
+        isinstance(error, sa.exc.DBAPIError)
+        and getattr(error.orig, "sqlstate", None) == LOCK_NOT_AVAILABLE
+    )
 
 
 async def _wait_for_listing_change(
@@ -123,8 +133,11 @@ async def run_listing_consumer(
                     async with sessions() as session:
                         delay = await next_listing_delay(session)
                     backoff = 1.0
-                except Exception:  # noqa: BLE001 -- retry a failed queue operation
-                    logger.exception("cli listing queue unavailable")
+                except Exception as exc:  # noqa: BLE001 -- retry a failed queue operation
+                    if _lock_refused(exc):
+                        logger.warning("cli listing queue row locked; retrying")
+                    else:
+                        logger.exception("cli listing queue unavailable")
                     delay, backoff = backoff, min(30.0, backoff * 2)
             await _wait_for_listing_change(changed, stop, delay)
 

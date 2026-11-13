@@ -1,0 +1,13 @@
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "alert-triage/bot-gcp-0.oex726qkyyoz"
+  at: "2026-11-13T01:41:20Z"
+  kind: reread
+  status: pass
+  method: "Read the queue paragraph against run_listing_consumer and _lock_refused in cli_model_listing.py: the refusal branch logs warning with no traceback and keeps the backoff, the else branch keeps logger.exception. Ran test_cli_listing_events.py and test_cli_model_listing.py (39 passed), including the new refused-lock and other-error tests. The rest of the note was not re-read."
+  details: "The consumer's queue-read failure paragraph now says a refused NOWAIT row lock (SQLSTATE 55P03) logs at WARNING and backs off, and every other failure at ERROR with its traceback, matching run_listing_consumer in services/worker/src/ge_worker/cli_model_listing.py."
+- note: "okf/runbooks/worker-loop.md"
+  by: "alert-triage/bot-gcp-0.oex726qkyyoz"
+  at: "2026-11-13T01:41:22Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because cli_model_listing.py changed (the consumer's queue-read error logging). Searched this note for listing, cli-model and queue: its queue text covers Temporal evaluation queues, not the CLI listing consumer. Not re-read otherwise."
