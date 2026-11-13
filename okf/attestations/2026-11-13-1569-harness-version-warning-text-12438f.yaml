@@ -11,14 +11,14 @@
   kind: reread
   status: pass
   method: "Read the added Complete-this-round sentence against _replay_version, _replayed_launch, _launch_configuration and the regrade-only branch of complete_gap in round_completion.py; test_harness_version_pins and test_round_completion_api cover refusal and replay, red before, green after. The rest of the note was not re-read."
-  details: "A replay pins the round's stored CLI version only when it is a bare version; captured text or no version is refused with a reason naming the repair."
+  details: "A replay pins the round's stored CLI version only when it is a bare version; captured text or no version is refused with a reason quoting it and naming the repair, for every harness and lane."
 - note: "okf/datasets/dataset-taxonomy-publication.md"
   by: "claude/1569-harness-version-warning-text"
   at: "2026-11-13T18:24:22Z"
   kind: reread
   status: pass
   method: "Read the edited public-completion sentence against _replay_version in round_completion.py; the rest of the note was not re-read."
-  details: "The public completion pins a stored bare version and refuses a stored non-bare one with a reason naming the repair."
+  details: "The public completion pins a stored bare version and refuses a stored non-bare one with a reason quoting it and naming the repair, for every harness and lane."
 - note: "okf/architectures/harness-release-catalog.md"
   by: "claude/1569-harness-version-warning-text"
   at: "2026-11-13T18:24:24Z"

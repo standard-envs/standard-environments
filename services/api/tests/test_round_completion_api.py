@@ -1999,6 +1999,7 @@ async def test_a_round_stored_with_captured_version_text_is_refused_not_launched
 
     assert response.status_code == 409, response.text
     assert "not a bare version number" in response.json()["detail"]
+    assert "codex-cli 0.155.0" in response.json()["detail"]
 
 
 async def test_a_regrade_only_plan_of_such_a_round_is_refused_the_same_way(

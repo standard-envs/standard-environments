@@ -261,11 +261,15 @@ async def test_a_replay_pins_a_stored_bare_version(session: AsyncSession) -> Non
 
 
 @pytest.mark.parametrize(
-    ("stored", "harness"),
-    [(OPENHANDS_OUTPUT, "openhands"), (CODEX_WARNING, "codex"), ("Unknown", "codex")],
+    ("stored", "harness", "shown"),
+    [
+        (OPENHANDS_OUTPUT, "openhands", "OpenHands version: 0.62.0"),
+        (CODEX_WARNING, "codex", CODEX_WARNING[:60]),
+        ("Unknown", "codex", "Unknown"),
+    ],
 )
 async def test_a_replay_refuses_a_stored_version_that_is_not_a_bare_version(
-    session: AsyncSession, stored: str, harness: str
+    session: AsyncSession, stored: str, harness: str, shown: str
 ) -> None:
     """Issue 1569: a stored warning text overran a 64-character pick and made the plan
     500; one that merely contains a version would replay into another round."""
@@ -277,13 +281,16 @@ async def test_a_replay_refuses_a_stored_version_that_is_not_a_bare_version(
     job = _job({})
     job.model_route = None
 
-    with pytest.raises(RoundCompletionRefused, match="not a bare version number"):
+    with pytest.raises(
+        RoundCompletionRefused, match="not a bare version number"
+    ) as refused:
         await _replayed_launch(
             session,
             None,
             job,
             _replayed_round(stored, harness),  # type: ignore[arg-type]
         )
+    assert repr(shown) in str(refused.value)
 
 
 def test_the_evaluation_config_keeps_only_the_version_the_cli_printed() -> None:
