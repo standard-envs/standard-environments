@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock
 import asyncpg
 import pytest
 import sqlalchemy as sa
+import sqlalchemy.dialects.postgresql.asyncpg  # noqa: F401 -- the adapter the fixture translates through
 import test_cli_model_listing as listing_doubles
 from test_cli_model_listing import (
     FakeCli,
@@ -432,9 +433,15 @@ async def test_locked_ready_request_uses_failure_backoff_then_recovers(queue, lo
     assert queue.cli.calls == ["antigravity-cli"]
 
 
-def _queue_read_error(orig: Exception) -> sa.exc.DBAPIError:
-    """A queue read's error as SQLAlchemy raises it, wrapping the driver's error."""
-    return sa.exc.DBAPIError("SELECT ... FOR UPDATE NOWAIT", {}, orig)
+def _queue_read_error(driver_error: Exception) -> sa.exc.DBAPIError:
+    """A queue read's error as SQLAlchemy's asyncpg adapter raises it: the driver's
+    error translated to its DBAPI class, with the SQLSTATE copied onto it."""
+    dbapi = sa.dialects.postgresql.asyncpg.PGDialect_asyncpg.import_dbapi()
+    translated = dbapi._asyncpg_error_translate[asyncpg.PostgresError](
+        f"{type(driver_error)}: {driver_error}"
+    )
+    translated.pgcode = translated.sqlstate = driver_error.sqlstate
+    return sa.exc.DBAPIError("SELECT ... FOR UPDATE NOWAIT", {}, translated)
 
 
 def _fail_queue_read_once(monkeypatch, error: Exception) -> list[int]:
