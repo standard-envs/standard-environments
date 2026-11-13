@@ -2010,10 +2010,11 @@ task's declared policy even where the host gives Harbor no egress firewall. A pr
 service controls its VM, the grader on it included, so its results are only as trustworthy
 as its agent; a Sysbox service maps container root to an unprivileged host user and sees no host devices (measured once on the Batch image, not a proof of isolation), and needs a Sysbox host (on the GCP Batch lane a
 boot image baked with `scripts/bake_batch_boot_image.py --sysbox`, mapped to the dataset's
-org), and fails to start without one. A gate job (nop/oracle ladder or Harbor checks) carries
-no `task_id`, so the worker's `store.task_org` reads the org from its `ValidityGateRun`: the
-task's, or the draft revision's draft's (2026-11-12; before, every gate booted the stock image,
-and a Sysbox task's checks failed with `unknown or invalid runtime name: sysbox-runc`).
+org), and fails to start without one. A gate job (Harbor checks, nop/oracle ladder) or a draft
+run carries no `task_id`, so the worker's `store.task_org` resolves the org as the image publish
+does (`publish_org`): from its `ValidityGateRun` (task, or draft revision's draft) or its
+`DraftRevisionRun` (2026-11-12; before, these jobs booted the stock image, and a Sysbox task's
+Harbor checks failed with `unknown or invalid runtime name: sysbox-runc`).
 
 ## Docker lane stages digest-pinned public images (2026-10-02)
 

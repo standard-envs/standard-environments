@@ -114,30 +114,54 @@ async def test_the_task_org_selects_the_dataset_template(session, users) -> None
     assert await store.task_org(session, await _enqueue(session, "docker")) is None
 
 
-async def test_a_gate_jobs_task_org_comes_from_its_gate_run(session, users) -> None:
-    """A gate job carries no task_id; its ValidityGateRun names the task, so the gate
-    boots the same dataset template as that task's runs."""
-    from ge_api.db.tables import Task, ValidityGateRun
+async def test_a_gate_job_launches_with_its_tasks_dataset(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """A gate job carries no task_id; the runner still receives its task's org as the
+    dataset, so the gate boots the same template as that task's runs."""
+    from dataclasses import replace
 
-    task = Task(
-        org="benchmark-conversion",
-        name="tau-indian-banking",
-        version=1,
-        digest="sha256:" + "e" * 64,
-        contributor_id="dev-contributor",
-        title="tau-indian-banking",
+    from test_durability import FakeRunner, make_service
+    from test_gate_runs import CONTRIBUTOR
+
+    from ge_api.db.tables import ValidityGateRun
+    from ge_api.services.bundles import ingest_bundle
+    from ge_api.testing import write_bundle
+    from ge_core.bundle import task_reference
+    from ge_worker.settings import WorkerSettings
+
+    ingested = await ingest_bundle(
+        session,
+        bundle_storage,
+        CONTRIBUTOR,
+        write_bundle(tmp_path / "bundle", name="benchmark-conversion/tau"),
     )
-    session.add(task)
-    await session.flush()
-    job = await _enqueue(session, "gcpbatch")
-    job.kind = "validity_gate"
+    task = ingested.task
+    gate = await _enqueue(session, "gcpbatch")
+    gate.kind = "validity_gate"
+    gate.harbor_job_config = {
+        "tasks": [{"path": task_reference(task.archive_digest)}],
+        "agents": [{"name": "nop"}, {"name": "oracle"}],
+        "n_attempts": 1,
+    }
     session.add(
-        ValidityGateRun(job_id=job.job_id, task_id=task.task_id, digest=task.digest)
+        ValidityGateRun(job_id=gate.job_id, task_id=task.task_id, digest=task.digest)
     )
-    await session.flush()
+    await session.commit()
+    remote_runner = FakeRunner()
+    service = make_service(
+        session,
+        FakeRunner(),
+        WorkerSettings(poll_interval_seconds=0.01),
+        storage=bundle_storage,
+    )
+    service._services = replace(service._services, runners={"gcpbatch": remote_runner})
 
-    assert job.task_id is None
-    assert await store.task_org(session, job) == "benchmark-conversion"
+    await drive(service)
+
+    assert gate.task_id is None
+    [spec] = remote_runner.submissions
+    assert spec.environment_kwargs["dataset"] == "benchmark-conversion"
 
 
 async def test_a_draft_gate_jobs_task_org_is_the_drafts_org(
