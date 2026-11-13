@@ -49,8 +49,8 @@ async def _page(session, board):
     )
 
 
-#: The statements only a statistics build sends: the light pass's and the whole one's.
-STATISTICS = ("FROM analyze_board_cells c JOIN names", "FROM cells a JOIN cells b")
+#: Statements only a statistics build sends: its cell write and its pair query.
+STATISTICS = ("INSERT INTO analyze_board_cells", "FROM cells a JOIN cells b")
 
 
 async def test_a_job_in_a_going_run_holds_the_statistics_and_moves_the_page(
@@ -69,9 +69,13 @@ async def test_a_job_in_a_going_run_holds_the_statistics_and_moves_the_page(
     [after] = await _boards(session, benchmark)
     assert after.document == before.document
     assert after.computed_at == before.computed_at
+    # The row's ids describe the document it holds, so they wait with it.
+    assert after.trial_ids == before.trial_ids
     assert not [s for s in statements if any(mark in s for mark in STATISTICS)]
     assert await _page(session, after) != page
-    assert not await analyze_parts.marks_of(session, [after.board_id])
+    # The mark stays, so the page says a run is in progress until the run ends.
+    marks = await analyze_parts.marks_of(session, [after.board_id])
+    assert [why for _, why in marks.values()] == ["score"]
 
 
 async def test_the_runs_last_job_builds_the_statistics_once(session, users):
@@ -103,6 +107,34 @@ async def test_the_runs_last_job_builds_the_statistics_once(session, users):
     assert shared(held.document) == 1
     assert shared(whole.document) == 2
     assert whole.computed_at > held.computed_at
+    assert not await analyze_parts.marks_of(session, [whole.board_id])
+
+
+async def test_a_cancelled_last_job_ends_the_run_and_builds_the_statistics(
+    session, users
+):
+    """A run whose last job is cancelled ends like any other: the held board is built
+    and its mark cleared, so the notice cannot outlive the run."""
+    benchmark, tasks, launch, going = await _going_run(session)
+    job, _ = await _trial(session, launch, tasks[1], model=LATE, reward=0.25)
+    await _slot(session, launch, tasks[1], job)
+    await session.flush()
+    await drain_score_queue(session)
+    [held] = await _boards(session, benchmark)
+    assert await analyze_parts.marks_of(session, [held.board_id])
+    going.status = RunStatus.CANCELLED
+    await session.flush()
+    await drain_score_queue(session)
+    [built] = await _boards(session, benchmark)
+    assert built.computed_at > held.computed_at
+    key = _key(built.document, LATE)
+    [row] = [
+        r
+        for r in built.document["configs"]
+        if (r["config"], r["key"]) == (key, "reward")
+    ]
+    assert row["n"] == 2
+    assert not await analyze_parts.marks_of(session, [built.board_id])
 
 
 async def test_a_runs_last_job_beside_the_tasks_own_change_ends_the_run(
@@ -158,6 +190,7 @@ async def test_a_job_scored_while_a_whole_build_runs_is_held_too(
     with statement_log(session) as statements:
         await rebuild_all_marked(worker_sessions(session))
     assert not [s for s in statements if any(mark in s for mark in STATISTICS)]
-    assert await analyze_parts.marks_of(session, [board.board_id]) == {}
+    marks = await analyze_parts.marks_of(session, [board.board_id])
+    assert [why for _, why in marks.values()] == ["score"]
     [held] = await _boards(session, benchmark)
     assert held.document == built.document

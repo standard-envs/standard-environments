@@ -60,9 +60,6 @@ class BoardInputs:
     members: list[tuple[str, str, str | None, str | None, bool]] = field(
         default_factory=list
     )
-    #: Set by a light build, which has already stored these inputs: the split parts it
-    #: recalculated, each name with its rows, or None for a part that is gone.
-    light: dict[str, list[Any] | None] | None = None
 
 
 def board_inputs(chosen: Mapping[str, Any], samples: int, runs: bool) -> BoardInputs:
@@ -306,38 +303,11 @@ async def _store_config(
     await session.flush()
 
 
-async def store_inputs(
-    session: AsyncSession,
-    board: UUID,
-    inputs: BoardInputs,
-    *,
-    whole: bool,
-    tasks: Collection[str] | None = None,
-    only: Collection[str] | None = None,
-) -> dict[str, set[str] | None]:
-    """Store *inputs* and recalculate cells: all on a *whole* build, else *tasks* of the
-    *only* configurations and any task whose trials moved; returns each one's tasks."""
-    held = set(
-        await session.scalars(
-            sa.select(AnalyzeBoardConfig.config_key).where(
-                AnalyzeBoardConfig.board_id == board
-            )
-        )
-    )
-    if whole:
-        await prune_inputs(session, board, {c.key for c in inputs.configs})
-    recalculated: dict[str, set[str] | None] = {}
+async def store_inputs(session: AsyncSession, board: UUID, inputs: BoardInputs) -> None:
+    """Store a whole build's *inputs* and recalculate every configuration's cells."""
+    await prune_inputs(session, board, {c.key for c in inputs.configs})
     for config in inputs.configs:
         members = [m for m in inputs.members if m[0] == config.key]
-        changed = await _store_members(session, board, config.key, members)
+        await _store_members(session, board, config.key, members)
         await _store_config(session, board, config)
-        scope = (
-            None
-            if whole or config.key not in held
-            else (set(tasks or ()) if config.key in (only or ()) else set()) | changed
-        )
-        recalculated[config.key] = scope
-        # A configuration no change touched has no cell to recalculate.
-        if scope is None or scope:
-            await write_cells(session, board, config.key, scope)
-    return recalculated
+        await write_cells(session, board, config.key, None)

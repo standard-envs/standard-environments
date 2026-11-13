@@ -802,8 +802,7 @@ parts (`_store_board` -> `analyze_cells.store_inputs`), for Standard, dataset an
 boards alike, and a built board that has none is marked once at start-up (one whose
 document names no configuration stores none and is skipped: 4 on production, 2026-11-04),
 like a board
-missing a section. The page still reads the document; a light build (below) reads these
-rows to recalculate what a scored trial touched. A
+missing a section. The page still reads the document. A
 write touches only rows whose values moved (2026-11-04): a trial row updates when its task,
 run group, job or attempt flag changed, a cell when its `n, mean, sd, lo, hi` did, and only
 cells a recalculation left out are deleted, so a rebuild of an unchanged board writes none.
@@ -850,38 +849,22 @@ not yet built still builds whole. The reason: on a 166-job run a score landed du
 pass, the mark never cleared, its list of changes grew (38, 39, 40 across three reads) and
 the board showed "Scores are being recalculated" for the whole run.
 
-Until then a score mark took a light build, described here because `_light_document`,
-`store_light` and `store_inputs(whole=False)` are still in the code, unreached, until their
-removal. It computed the page and the selection as a whole build does. It stored the
-inputs first (`store_inputs(whole=False, tasks, only)`): every configuration's trials, and
-the cells of the changed families for the configurations holding a changed digest, plus
-any task whose counted trials moved (a completed round brings a whole round of tasks in).
-It then reads the stored cells (`SCOPED_CELLS`, with the board's measure rule applied) and
-writes:
+A board is held only while a run that ran one of the changed tasks still has a job going
+(`watched_groups.run_going_on`); a score mark that outlived its run, as one gathered under
+a stronger mark can, builds whole on its next pass, so no board stays held after its run.
+The held board's score mark is not cleared by the pass that held it (`analyze_parts.HELD`),
+so the notice stays up between scores; a model setup is still stamped built. The run's
+end replaces it with a data mark, which the whole build clears, and a run whose last job
+fails or is cancelled ends the same way. What a held board does not show until then: a
+run group whose first trial lands mid-run is on the leaderboard page at once and in the
+statistics at the run's end, and the row's `trial_ids` and `run_group_ids` wait with the
+document they describe, so the "Worth analyzing" count does too.
 
-- for the touched configurations: their `configs`, `repeats` and `outcomes` rows, their
-  `cells` and `tool_names` parts and their usage rounds; for the touched tasks: their
-  `task_field` parts and task entries;
-- for the board, from three measures of every configuration: `frontier`, the usage pair
-  sums, `metrics` and `configurations`;
-- nothing for `pairs`, `metric_field`, `sectors` and `stats`: the sections that compare
-  run groups keep their stored values until the run ends.
-
-`store_light` writes the main part and only the split parts the build recalculated; no
-other stored part is read or deleted. A light build gives way to a whole one when the
-board is not built or stores other configurations than the selection names (short keys
-are cut from the whole set, so a new run group's first trial builds whole); when the
-measures the board keeps would change, since the rule that drops a grader's measure is
-board-wide and one trial can take a measure onto two tasks for every group (`BOARD_KEYS`,
-`MIXED_KEYS`); and when the compared set or its count of shared tasks moved (compared as a
-set, since ranks shift as a run fills in). On the 2026-11-10 production copy a light pass
-took a median 1.6 s on boards whose whole pass took 9 to 11 s (18 run groups and 46,603
-cells; a model setup of 7 groups and 46,953 cells) and 1.3 s on a one-group board (whole:
-3 to 4.5 s); what is left is the page and the selection. It stored the whole build's
-document to nine places in 18 of 18 samples, each of which first spoiled everything a
-light build recalculates for one run group on one task. Two whole builds of the same
-trials already differ in the last bit of a standard deviation, which Postgres sums in row
-order (`light_parity.py`, 2026-11-12).
+From 2026-11-12 to 2026-11-13 a score mark took a light build instead (`_light_document`,
+`store_light`, `store_inputs(whole=False)`), which recalculated the touched run group's
+rows from stored cells and left the comparing sections for the run's end. On the
+2026-11-10 production copy it took a median 1.6 s against 9 to 11 s for a whole pass, most
+of it the page and the selection, which a held pass still computes. It is removed.
 
 A run's last job marks `data` on every board holding a family of that run
 (`watched_groups.runs_ended`, `run_families`), so the comparing sections are built once
@@ -909,7 +892,7 @@ until the deploy still reads, until its next mark or clear moves it). A mark is 
 set over a `data` or `definition` one leaves its reason and its digest as they are and adds
 its changes to the column. The whole build that mark asks for can then still clear it,
 and when it does, `clear_mark` leaves the gathered changes as a `score` mark with a new
-digest, so the next pass recalculates only those. Before this (2026-11-12), a job scored
+digest, so the next pass holds the board as for any score in a run still going. Before this (2026-11-12), a job scored
 while a whole build ran moved the digest, the build could not clear the mark, and it stayed
 `data`: in a four-minute production trace two of three busy boards never left whole builds.
 A `data` or `definition` mark set during a build still moves the digest and asks for another

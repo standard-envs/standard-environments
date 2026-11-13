@@ -299,8 +299,10 @@ async def test_a_job_scored_under_a_model_groups_data_mark_reaches_its_board(
     with statement_log(session) as statements:
         assert not await rebuild_owner(sessions, "benchmark", owner)
     # The run is still going, so the pass holds the board's statistics.
-    assert not [s for s in statements if "FROM analyze_board_cells c JOIN names" in s]
-    assert await analyze_parts.marks_of(session, [board]) == {}
+    assert not [s for s in statements if "FROM cells a JOIN cells b" in s]
+    # The board keeps its score mark for the page; the setup itself is built.
+    [(_, why)] = (await analyze_parts.marks_of(session, [board])).values()
+    assert why == "score"
     await session.refresh(context.row)
     assert not context.row.dirty
     assert await analyze_parts.read_document(session, board) == built
@@ -349,7 +351,9 @@ async def test_a_going_run_keeps_an_error_in_a_run_another_row_sampled(session, 
     assert agent.trial_id in {trial for _, trial in before}
     await _score_one_more(session, benchmark, run, tasks[1], "model-a")
     assert await _attempts(session, board) == before
-    assert not await analyze_parts.marks_of(session, [board])
+    # The run is still going, so the board is held and keeps its score mark.
+    [(_, why)] = (await analyze_parts.marks_of(session, [board])).values()
+    assert why == "score"
 
 
 async def test_a_dataset_groups_errors_stay_inside_its_version_window(session, users):

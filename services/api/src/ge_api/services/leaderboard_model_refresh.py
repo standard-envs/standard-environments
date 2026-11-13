@@ -16,6 +16,7 @@ from ge_api.db.tables import (
 )
 from ge_api.services.analyze_parts import (
     DATA,
+    HELD,
     SCORED,
     clear_mark,
     mark_boards,
@@ -206,14 +207,19 @@ async def rebuild_model_group_settings(
                 # Read before the build: a mark set while it runs moves the digest.
                 marks = await marks_of(session, boards)
                 token = SCORED.set(await scored_changes(session, boards))
+                kept: set[UUID] = set()
+                holding = HELD.set(kept)
                 try:
                     await store_model_group_settings(session, settings)
                 finally:
+                    HELD.reset(holding)
                     SCORED.reset(token)
+                # A held board keeps its mark and is not left over: its setup is built.
                 left = [
                     board
                     for board, (digest, _why) in marks.items()
-                    if not await clear_mark(session, board, digest)
+                    if board not in kept
+                    and not await clear_mark(session, board, digest)
                 ]
                 stamp = settings.updated_at
             await _stamp_built(sessions, settings_id, stamp, bool(left))

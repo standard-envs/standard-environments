@@ -304,7 +304,8 @@ async def test_a_trial_moved_to_another_digest_marks_both_digests(session, users
     trial = await _first(session, tasks, group, "model-a", tasks[0], 0.5, 90)
     old = await _digest(session, trial)
     await _pass(session, "benchmark", benchmark.benchmark_id)
-    assert not await _marked_digests(session, board)
+    # The run is still going: the held board keeps its mark and the digest it named.
+    assert old in await _marked_digests(session, board)
     new = rekeyed("config-model-a-rekeyed")
     await session.execute(
         sa.update(Trial)
@@ -606,7 +607,8 @@ async def test_a_board_with_no_stored_inputs_is_built_whole_when_its_run_ends(
     await session.flush()
     await drain_score_queue(session)
     configs, members, cells = await _stored(session, board)
-    assert len(configs) > len(SAMPLED) and members and cells
+    # The models sampled before, and the run's own last job's.
+    assert len(configs) == len(SAMPLED) + 1 and members and cells
 
 
 async def test_a_board_built_with_no_configurations_is_not_marked_at_every_start(

@@ -13,7 +13,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.analysis_targets import ANALYZE_PLUGIN, PluginLaunch
-from ge_api.db.base import uuid_array
+from ge_api.db.base import in_arrays, text_array, uuid_array
 from ge_api.db.tables import (
     JobSubmission,
     LeaderboardGroup,
@@ -140,6 +140,26 @@ async def run_families(session: AsyncSession, runs: Collection[UUID]) -> set[Fam
         .distinct()
     )
     return set(families.tuples())
+
+
+async def run_going_on(session: AsyncSession, families: Iterable[Family]) -> bool:
+    """Whether a run that ran one of these task *families* still has a job going."""
+    found = sorted(set(families))
+    if not found:
+        return False
+    runs = await session.scalars(
+        sa.select(RunGroupAttemptExecution.group_id)
+        .join(Task, Task.task_id == RunGroupAttemptExecution.task_id)
+        .where(
+            in_arrays(
+                (Task.org, Task.name),
+                text_array(org for org, _ in found),
+                text_array(name for _, name in found),
+            )
+        )
+        .distinct()
+    )
+    return await unsettled(session, sorted(runs))
 
 
 async def finished_watched_owners(
