@@ -812,6 +812,16 @@ def member_rows_query(benchmark_id: UUID, principal: Principal) -> sa.Select:
     )
 
 
+def newest_by_name(members: Iterable[Task]) -> dict[tuple[str, str], Task]:
+    """Each `org/name` among *members* with its highest version, in first-seen order."""
+    newest: dict[tuple[str, str], Task] = {}
+    for task in members:
+        name = (task.org, task.name)
+        if name not in newest or task.version > newest[name].version:
+            newest[name] = task
+    return newest
+
+
 async def list_members(
     session: AsyncSession,
     principal: Principal,

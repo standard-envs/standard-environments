@@ -17,6 +17,7 @@ import {
   fromWire,
   groupWireSchema,
   hasAnalyzableSlots,
+  rerunRunGroup,
   retryRunGroupFailures,
   sourceHref,
   submitComparison,
@@ -212,10 +213,51 @@ it("reads the compact server-owned retry state without walking lineage", async (
     retryableEstimatedUsd: "4.5",
     regradableCount: 1,
     voidRerunCount: 0,
+    newerVersionCount: 0,
   });
   expect(fetchMock).toHaveBeenCalledWith(
     apiUrl(`/run-groups/${GROUP_ID}/retry-state`),
     { signal: undefined },
+  );
+});
+
+it("reads how many failed tasks have a newer version", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(
+      Response.json({
+        active_count: 0,
+        pending_count: 0,
+        retryable_count: 3,
+        unavailable_count: 0,
+        newer_version_count: 2,
+      }),
+    ),
+  );
+
+  await expect(fetchRunGroupRetryState(GROUP_ID)).resolves.toMatchObject({
+    newerVersionCount: 2,
+  });
+});
+
+it("sends a rerun's scope only when one is given", async () => {
+  const fetchMock = vi.fn(() =>
+    Promise.resolve(Response.json(groupWire(), { status: 202 })),
+  );
+  vi.stubGlobal("fetch", fetchMock);
+
+  await rerunRunGroup(GROUP_ID, "again");
+  await rerunRunGroup(GROUP_ID, "latest", "newer_versions");
+
+  const bodies = fetchMock.mock.calls.map((call) =>
+    JSON.parse(String((call as unknown as [string, RequestInit])[1].body)),
+  );
+  expect(bodies).toEqual([
+    { idempotency_key: "again" },
+    { idempotency_key: "latest", scope: "newer_versions" },
+  ]);
+  expect(String((fetchMock.mock.calls[1] as unknown as [string])[0])).toBe(
+    apiUrl(`/run-groups/${GROUP_ID}/rerun`),
   );
 });
 

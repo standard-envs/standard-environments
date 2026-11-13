@@ -390,6 +390,81 @@ async def test_a_task_given_back_after_a_fix_runs_the_fix(
     )
 
 
+async def _newer_count(client, group_id: str) -> int:
+    """How many failed tasks of the starter's group have a newer version to run."""
+    state = await client.get(
+        f"/run-groups/{group_id}/retry-state", headers=as_user(USER)
+    )
+    assert state.status_code == 200, state.text
+    return state.json()["newer_version_count"]
+
+
+async def test_use_latest_version_rejoins_the_campaign_on_the_moved_tile(
+    client, session, users, fake_catalogs, tmp_path
+) -> None:
+    """A contribution's failed task whose tile followed a fix runs again on the fix: the
+    new run claims that open tile, binds to the campaign and is the old one's rerun."""
+    benchmark_id, run, tasks = await _community(client, session, fake_catalogs)
+    started = await _start(client, benchmark_id, run)
+    await _fail_and_return(session, UUID(started["group_id"]))
+    pushed = await _push_fix(client, session, tmp_path, tasks[0])
+
+    before = await _newer_count(client, started["group_id"])
+    rerun = await client.post(
+        f"/run-groups/{started['group_id']}/rerun",
+        json={"idempotency_key": "latest", "scope": "newer_versions"},
+        headers=as_user(USER),
+    )
+    replayed = await client.post(
+        f"/run-groups/{started['group_id']}/rerun",
+        json={"idempotency_key": "latest", "scope": "newer_versions"},
+        headers=as_user(USER),
+    )
+
+    assert before == 1
+    assert rerun.status_code == 202, rerun.text
+    assert [child["task_id"] for child in rerun.json()["children"]] == [str(pushed)]
+    assert replayed.status_code == 202, replayed.text
+    assert replayed.json()["group_id"] == rerun.json()["group_id"]
+    session.expire_all()
+    group = await session.get(RunGroup, UUID(rerun.json()["group_id"]))
+    assert group is not None and group.launch_request is not None
+    assert (str(group.campaign_id), group.launch_request["rerun_of"]) == (
+        started["campaign_id"],
+        started["group_id"],
+    )
+    [tile] = [
+        c for c in await _cells(session, started["campaign_id"]) if c.ordinal == 0
+    ]
+    assert (tile.state, tile.task_id, str(tile.group_id)) == (
+        "claimed",
+        pushed,
+        rerun.json()["group_id"],
+    )
+    assert await _newer_count(client, started["group_id"]) == 0
+
+
+async def test_a_moved_tile_someone_else_took_is_not_offered_again(
+    client, session, users, fake_catalogs, tmp_path
+) -> None:
+    """Once another contributor claims the fixed version's tile, the old run has no
+    open tile to move to, so it offers no newer version."""
+    benchmark_id, run, tasks = await _community(client, session, fake_catalogs)
+    started = await _start(client, benchmark_id, run)
+    await _fail_and_return(session, UUID(started["group_id"]))
+    await _push_fix(client, session, tmp_path, tasks[0])
+    assert await _newer_count(client, started["group_id"]) == 1
+
+    taken = await client.post(
+        f"/campaigns/{started['campaign_id']}/joins",
+        json=_range(await _other_run(client, session, run), 0, 0, "take"),
+        headers=as_user(OTHER),
+    )
+
+    assert taken.status_code == 202, taken.text
+    assert await _newer_count(client, started["group_id"]) == 0
+
+
 async def test_a_pinned_task_an_admin_removed_still_retries_in_its_campaign(
     client, session, users, fake_catalogs
 ) -> None:

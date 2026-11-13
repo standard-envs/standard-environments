@@ -1,17 +1,35 @@
 "use client";
 
 import { useQueryClient } from "@tanstack/react-query";
-import { useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { BenchmarkRunLauncher } from "@/app/(app)/runs/benchmark-run-launcher";
 import { CampaignRangeFields } from "@/components/campaign-board/range-fields";
 import { Button } from "@/components/ui/button";
 import { launchCampaignRange, type Campaign, type CampaignTask } from "@/data/campaigns-client";
 import { campaignKeys } from "@/data/campaigns-hooks";
-import { cancelRunGroup } from "@/data/run-groups-client";
+import { cancelRunGroup, rerunRunGroup } from "@/data/run-groups-client";
+import { useRunGroupRetryState } from "@/data/run-groups-hooks";
 import { OWN_ROUTE_NOTE, PLEDGE_NOTE, PUBLIC_NAME_NOTE } from "@/lib/campaign-copy";
 import { openInRange, type CampaignRange } from "@/lib/campaign-range";
 import { campaignSource } from "@/lib/campaign-target";
+
+/** Reads one of the viewer's groups' retry state and reports how many of its failed
+ *  tasks have a newer version; renders nothing. */
+function NewerVersionCount({
+  devUserId,
+  groupId,
+  onCount,
+}: {
+  devUserId: string;
+  groupId: string;
+  onCount: (groupId: string, count: number) => void;
+}) {
+  const state = useRunGroupRetryState(devUserId, groupId, true);
+  const count = state.data?.newerVersionCount ?? 0;
+  useEffect(() => onCount(groupId, count), [groupId, count, onCount]);
+  return null;
+}
 
 /** The range form, the locked launcher, and handing back tasks that have not started. */
 export function CampaignJoin({
@@ -46,6 +64,17 @@ export function CampaignJoin({
   const open = openInRange(tiles, range);
   // A retry replays its claimed pieces under their keys, so it keeps the count first shown.
   const approved = useRef({ key: "", tasks: 0 });
+  const [newer, setNewer] = useState<Readonly<Record<string, number>>>({});
+  const [movingToLatest, setMovingToLatest] = useState(false);
+  const [latestError, setLatestError] = useState<string | null>(null);
+  // Each group's key is kept until its rerun lands, so a resend is deduped by the server.
+  const latestKeys = useRef(new Map<string, string>());
+  const countNewer = useCallback((groupId: string, count: number) => {
+    setNewer((counts) => (counts[groupId] === count ? counts : { ...counts, [groupId]: count }));
+  }, []);
+  const newerTotal = viewerGroupIds.reduce((sum, groupId) => sum + (newer[groupId] ?? 0), 0);
+  // Use latest version needs an open tile, so with none open no retry state is read.
+  const anyOpen = tiles.some((tile) => tile.state === "open");
 
   /** Bring this viewer's own fields and the stored tiles up to date. */
   function refresh() {
@@ -63,6 +92,32 @@ export function CampaignJoin({
     }
     await refresh();
     setGivingBack(false);
+  }
+
+  /** Rerun each of the viewer's groups with a moved failed task, on that task's newer version. */
+  async function runLatest() {
+    setMovingToLatest(true);
+    setLatestError(null);
+    const moving = viewerGroupIds.filter((groupId) => (newer[groupId] ?? 0) > 0);
+    const results = await Promise.allSettled(
+      moving.map(async (groupId) => {
+        const key = latestKeys.current.get(groupId) ?? crypto.randomUUID();
+        latestKeys.current.set(groupId, key);
+        await rerunRunGroup(groupId, key, "newer_versions");
+        latestKeys.current.delete(groupId);
+      }),
+    );
+    const refused = results.find((result) => result.status === "rejected");
+    if (refused) {
+      setLatestError(refused.reason instanceof Error ? refused.reason.message : "The latest versions could not be started.");
+    }
+    await Promise.all([
+      refresh(),
+      ...moving.map((groupId) =>
+        queryClient.invalidateQueries({ queryKey: ["run-group-retry-state", devUserId, groupId] }),
+      ),
+    ]);
+    setMovingToLatest(false);
   }
 
   return (
@@ -90,6 +145,22 @@ export function CampaignJoin({
         </p>
       ) : null}
       {giveBackError ? <p role="alert" className="mt-2 font-mono text-[11px] text-err">{giveBackError}</p> : null}
+      {anyOpen
+        ? viewerGroupIds.map((groupId) => (
+            <NewerVersionCount key={groupId} devUserId={devUserId} groupId={groupId} onCount={countNewer} />
+          ))
+        : null}
+      {anyOpen && newerTotal > 0 ? (
+        <p className="mt-3 flex flex-wrap items-center gap-3 font-mono text-[11px]">
+          <span className="text-warn">
+            {newerTotal} of your failed tasks {newerTotal === 1 ? "has" : "have"} a newer version.
+          </span>
+          <Button type="button" size="sm" disabled={movingToLatest} onClick={() => void runLatest()}>
+            {movingToLatest ? "Starting…" : "Use latest version"}
+          </Button>
+        </p>
+      ) : null}
+      {latestError ? <p role="alert" className="mt-2 font-mono text-[11px] text-err">{latestError}</p> : null}
       {setup === null ? null : launching ? (
         <div className="mt-4">
           <BenchmarkRunLauncher

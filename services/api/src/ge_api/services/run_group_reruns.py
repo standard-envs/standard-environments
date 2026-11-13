@@ -11,6 +11,7 @@ from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
+    Campaign,
     JobSubmission,
     RunGroup,
     RunGroupAttemptCurrentExecution,
@@ -20,14 +21,21 @@ from ge_api.db.tables import (
     Task,
 )
 from ge_api.schemas import (
+    RUN_GROUP_SUBSET_LIMIT,
+    CampaignJoinRequest,
     RunGroupAllSelection,
     RunGroupComparisonSubmitRequest,
     RunGroupLaunchRequest,
+    RunGroupRerunScope,
     RunGroupSubmitRequest,
     RunGroupSubsetSelection,
 )
-from ge_api.services.custom_benchmarks import member_rows_query
-from ge_api.services.run_group_retries import awaiting_automatic_retry
+from ge_api.services.campaigns import campaign_launch_key
+from ge_api.services.custom_benchmarks import member_rows_query, newest_by_name
+from ge_api.services.run_group_retries import (
+    awaiting_automatic_retry,
+    newer_version_slots,
+)
 from ge_api.services.run_groups import (
     RunGroupForbidden,
     RunGroupNotFound,
@@ -54,6 +62,16 @@ class ComparisonRerun:
 
 
 @dataclass(frozen=True)
+class CampaignRejoin:
+    """Use latest version of a campaign's run: a join of its campaign that claims only
+    the open tiles of the moved tasks, launched as the run's rerun."""
+
+    campaign_id: UUID
+    request: CampaignJoinRequest
+    only: frozenset[UUID]
+
+
+@dataclass(frozen=True)
 class RerunReplay:
     """The group an earlier request under the same key already started."""
 
@@ -70,13 +88,22 @@ def _current_launch(run: object) -> object:
 
 
 async def rerun_request(
-    session: AsyncSession, group_id: UUID, principal: Principal, idempotency_key: str
-) -> RunGroupSubmitRequest | ComparisonRerun | RerunReplay:
+    session: AsyncSession,
+    group_id: UUID,
+    principal: Principal,
+    idempotency_key: str,
+    scope: RunGroupRerunScope = "all",
+) -> RunGroupSubmitRequest | ComparisonRerun | CampaignRejoin | RerunReplay:
     """*group_id*'s launch again over its source's tasks now (a custom benchmark's
-    current version of each); a comparison sibling brings every sibling along."""
+    current version of each), or over only its failed tasks that moved to newer ones."""
     group = await session.get(RunGroup, group_id)
     if not can_read_run_group(group, principal):
         raise RunGroupNotFound(f"no run group {group_id}")
+    newer = scope == "newer_versions"
+    if newer and group.comparison_id is not None:
+        raise RunGroupRefused(
+            "a compared run moves to newer versions with its siblings; use Run again"
+        )
     siblings = [group]
     if group.comparison_id is not None:
         siblings = list(
@@ -88,16 +115,18 @@ async def rerun_request(
             )
         )
     position = siblings.index(group)
-    scope = group.comparison_id or group.group_id
-    key = _rerun_key(scope, idempotency_key)
+    source = group.comparison_id or group.group_id
+    key = _rerun_key(source, idempotency_key, scope)
     # A retried request replays before anything mutable, such as members, is read. Only
     # this source's own rerun replays: a first launch may sit under any key it chose.
-    keyed = key if group.comparison_id is None else f"{key}:{position}"
+    keyed = [key if group.comparison_id is None else f"{key}:{position}"]
+    if newer and group.campaign_id is not None:
+        keyed.append(campaign_launch_key(group.campaign_id, key))
     replayed = await session.scalar(
         sa.select(RunGroup.group_id).where(
             RunGroup.submitted_by == principal.user_id,
-            RunGroup.idempotency_key == keyed,
-            RunGroup.launch_request["rerun_of"].astext == str(scope),
+            RunGroup.idempotency_key.in_(keyed),
+            RunGroup.launch_request["rerun_of"].astext == str(source),
         )
     )
     if replayed is not None:
@@ -134,6 +163,9 @@ async def rerun_request(
                 "this run ran its submitter's task drafts, so only they can run it "
                 "again"
             )
+    if newer:
+        # Only settled failures qualify, so the rest of the run may still be going.
+        return await _newer_versions_request(session, group, principal, key, runs[0])
     if await unsettled(session, [sibling.group_id for sibling in siblings]):
         raise RunGroupRefused(
             "this run is still going, or may yet retry a failed task; run it again "
@@ -155,9 +187,9 @@ async def rerun_request(
         proposal_id = await session.scalar(
             sa.select(TaskQaProposal.proposal_id).where(
                 sa.or_(
-                    TaskQaProposal.result["comparison_id"].astext == str(scope),
+                    TaskQaProposal.result["comparison_id"].astext == str(source),
                     TaskQaProposal.result.contains(
-                        {"evaluation_history": [{"comparison_id": str(scope)}]}
+                        {"evaluation_history": [{"comparison_id": str(source)}]}
                     ),
                 )
             )
@@ -172,7 +204,48 @@ async def rerun_request(
             qa_proposal_id=proposal_id,
         ),
         position=position,
-        rerun_of=scope,
+        rerun_of=source,
+    )
+
+
+async def _newer_versions_request(
+    session: AsyncSession,
+    group: RunGroup,
+    principal: Principal,
+    key: str,
+    run: RunGroupLaunchRequest,
+) -> RunGroupSubmitRequest | CampaignRejoin:
+    """The stored launch over the newer version of each failed task that has one; a
+    campaign's run rejoins its campaign for those tasks' open tiles."""
+    # At most one launch's task limit, in member order; the rerun then holds those
+    # tasks, so the next press selects the rest.
+    moved = list(
+        dict.fromkeys(
+            task_id
+            for _, task_id in await newer_version_slots(session, group, principal)
+        )
+    )[:RUN_GROUP_SUBSET_LIMIT]
+    if not moved:
+        raise RunGroupRefused(
+            "no failed task of this run has a newer version in its benchmark"
+        )
+    if group.campaign_id is None:
+        return RunGroupSubmitRequest(
+            custom_benchmark_id=group.custom_benchmark_id,
+            selection=RunGroupSubsetSelection(mode="subset", task_ids=moved),
+            idempotency_key=key,
+            run=run,
+        )
+    total = await session.scalar(
+        sa.select(Campaign.task_total).where(Campaign.campaign_id == group.campaign_id)
+    )
+    assert total is not None  # a moved task needs an open tile of a live campaign
+    return CampaignRejoin(
+        campaign_id=group.campaign_id,
+        request=CampaignJoinRequest(
+            from_ordinal=0, to_ordinal=total - 1, idempotency_key=key, run=run
+        ),
+        only=frozenset(moved),
     )
 
 
@@ -198,11 +271,13 @@ async def require_rerun_of(
         )
 
 
-def _rerun_key(scope: UUID, idempotency_key: str) -> str:
+def _rerun_key(
+    source: UUID, idempotency_key: str, scope: RunGroupRerunScope = "all"
+) -> str:
     """The key a rerun is stored under: the caller's key bound to the run or comparison
-    it reruns, so one key reruns two sources as two launches."""
-    bound = hashlib.sha256(f"{scope}:{idempotency_key}".encode()).hexdigest()
-    return f"rerun-{bound}"
+    it reruns and to its scope, so one key is one launch per source and action."""
+    bound = hashlib.sha256(f"{source}:{idempotency_key}".encode()).hexdigest()
+    return f"rerun-{bound}" if scope == "all" else f"rerun-latest-{bound}"
 
 
 async def unsettled(session: AsyncSession, group_ids: list[UUID]) -> bool:
@@ -272,11 +347,7 @@ async def _rerun_selection(
         )
     ]
     held = {task.task_id for task in members}
-    newest: dict[tuple[str, str], Task] = {}
-    for task in members:
-        name = (task.org, task.name)
-        if name not in newest or task.version > newest[name].version:
-            newest[name] = task
+    newest = newest_by_name(members)
     # One member per task it ran, so a name with several versions never widens the run.
     # Reviewed: a task that left, whose name's newest member the run also ran, has no
     # member of its own to stand for it and is left out like any task that left; the

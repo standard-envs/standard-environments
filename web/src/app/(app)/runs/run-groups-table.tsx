@@ -28,6 +28,7 @@ import {
   resumeRunGroup,
   recoverRunGroupResults,
   hasAnalyzableSlots,
+  rerunRunGroup,
   retryRunGroupFailures,
   sourceHref,
   sourceKey,
@@ -296,6 +297,7 @@ function GroupRow({
   const [expanded, setExpanded] = useState(initiallyExpanded);
   const retryIntent = useRef<RetryRunGroupFailuresInput | null>(null);
   const regradeIntent = useRef<RetryRunGroupFailuresInput | null>(null);
+  const latestIntent = useRef<string | null>(null);
   const [lineageCursors, setLineageCursors] = useState<(string | null)[]>([
     null,
   ]);
@@ -421,6 +423,24 @@ function GroupRow({
     onSuccess: async () => {
       regradeIntent.current = null;
       await refreshAfterRetry();
+    },
+  });
+  const newerVersionCount = retryState.data?.newerVersionCount ?? 0;
+  // Use latest version: a new run of the failed tasks the benchmark holds newer versions of.
+  const latest = useMutation({
+    mutationFn: () => {
+      // A kept key is for a resend of the same request after a lost response.
+      const key = (latestIntent.current ??= crypto.randomUUID());
+      return rerunRunGroup(group.groupId, key, "newer_versions");
+    },
+    onSuccess: async () => {
+      latestIntent.current = null;
+      await Promise.all([
+        refreshAfterRetry(),
+        ...(source.kind === "custom"
+          ? [queryClient.invalidateQueries({ queryKey: customBenchmarkKeys.rounds(devUserId, source.id) })]
+          : []),
+      ]);
     },
   });
   const recoverableCount = retryState.data?.recoverableCount ?? 0;
@@ -827,6 +847,43 @@ function GroupRow({
             {regrade.error ? (
               <span role="alert" className="text-err">
                 {regrade.error.message}
+              </span>
+            ) : null}
+            {mayControl && newerVersionCount > 0 ? (
+              <div className="flex flex-wrap items-end gap-2">
+                <button
+                  type="button"
+                  disabled={latest.isPending}
+                  onClick={() => latest.mutate()}
+                  className="rounded border border-accent px-2 py-1 text-accent disabled:opacity-40"
+                >
+                  {latest.isPending ? "Starting…" : "Use latest version"}
+                </button>
+                <span className="text-muted">
+                  {newerVersionCount === 1
+                    ? "1 failed task has a newer version in the benchmark; runs it as a new run on that version"
+                    : `${newerVersionCount} failed tasks have a newer version in the benchmark; runs them as a new run on that version`}
+                </span>
+              </div>
+            ) : null}
+            {latest.data ? (
+              <span
+                role="status"
+                aria-label="Use latest version result"
+                className="flex flex-wrap items-center gap-2 text-ok"
+              >
+                Started a new run on the latest versions.
+                <RowLink
+                  href={`${sourceHref(source)}?view=runs&group=${latest.data.groupId}`}
+                  className="rounded border border-accent px-2 py-1 text-accent"
+                >
+                  Open the new run
+                </RowLink>
+              </span>
+            ) : null}
+            {latest.error ? (
+              <span role="alert" className="text-err">
+                {latest.error.message}
               </span>
             ) : null}
             {onSelect && group.attempts.scoredCount > 0 ? (

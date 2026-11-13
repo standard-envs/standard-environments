@@ -654,6 +654,189 @@ async def test_a_first_launch_with_a_reruns_key_and_launch_is_not_the_rerun_eith
     assert genuine.json()["group_id"] not in {source["group_id"], twin["group_id"]}
 
 
+async def _fail(session, job_id: UUID, *, decided: bool = True) -> None:
+    """Fail *job_id* as the runner reports a lost transport; *decided* records the
+    automatic scheduler's spent retries, as production writes when it gives up."""
+    job = await session.get(JobSubmission, job_id)
+    assert job is not None
+    job.status = job.terminal_status = RunStatus.FAILED
+    job.failure_stage, job.failure_reason = "agent", "runner_transport"
+    job.failure_retryable = True
+    if decided:
+        await session.execute(
+            sa.update(RunGroupAttemptExecution)
+            .where(RunGroupAttemptExecution.job_id == job_id)
+            .values(
+                automatic_retry_decision="retry_count_exhausted",
+                automatic_retry_evaluated_at=datetime.now(UTC),
+            )
+        )
+    await session.commit()
+
+
+async def _repoint(session, like: Task) -> Task:
+    """*like*'s next version, which the benchmark now holds in its place, as a private
+    save or a push repoints it."""
+    edited = Task(
+        org=like.org,
+        name=like.name,
+        version=like.version + 1,
+        digest=_digest(f"edited-{uuid4()}"),
+        archive_digest=_digest("edited-archive"),
+        contributor_id=OWNER,
+        title="Edited",
+        state=ReviewState.ACCEPTED,
+        provenance=TaskProvenance.BENCHMARK_REFERENCE,
+        forked_from_digest=like.forked_from_digest,
+    )
+    session.add(edited)
+    await session.flush()
+    await session.execute(
+        sa.update(CustomBenchmarkTask)
+        .where(CustomBenchmarkTask.task_id == like.task_id)
+        .values(task_id=edited.task_id, task_digest=edited.digest)
+    )
+    await session.commit()
+    return edited
+
+
+async def _use_latest(client, group: dict, key: str, user: str = OWNER):
+    """POST Use latest version for *group* under *key* as *user*."""
+    return await client.post(
+        f"/run-groups/{group['group_id']}/rerun",
+        json={"idempotency_key": key, "scope": "newer_versions"},
+        headers=as_user(user),
+    )
+
+
+async def _newer_count(client, group: dict) -> int:
+    """How many failed tasks of *group* its retry state says have a newer version."""
+    response = await client.get(
+        f"/run-groups/{group['group_id']}/retry-state", headers=as_user(OWNER)
+    )
+    assert response.status_code == 200, response.text
+    return response.json()["newer_version_count"]
+
+
+async def test_use_latest_version_reruns_only_failed_tasks_the_benchmark_moved(
+    client, session, users
+) -> None:
+    """A failed task whose benchmark moved to its fix reruns on the fix in a new run
+    linked to the old one; a scored, an unmoved and an undecided failure stay out."""
+    benchmark_id, forks = await _custom_benchmark(session, count=4)
+    first = await _launch(client, benchmark_id, {"mode": "all"}, "latest-first")
+    jobs = await _jobs(first)
+    await _finish(session, first)
+    await _fail(session, jobs[forks[0].task_id])
+    await _fail(session, jobs[forks[2].task_id])
+    await _fail(session, jobs[forks[3].task_id], decided=False)
+    fixed = await _repoint(session, forks[0])
+    await _repoint(session, forks[1])  # scored before its fix
+    await _repoint(session, forks[3])  # the scheduler may still retry it
+
+    before = await _newer_count(client, first)
+    again = await _use_latest(client, first, "latest-again")
+    after = await _newer_count(client, first)
+
+    assert before == 1
+    assert again.status_code == 202, again.text
+    assert again.json()["group_id"] != first["group_id"]
+    assert [child["task_id"] for child in again.json()["children"]] == [
+        str(fixed.task_id)
+    ]
+    stored = await session.get(RunGroup, UUID(again.json()["group_id"]))
+    assert stored is not None and stored.launch_request is not None
+    assert stored.launch_request["rerun_of"] == first["group_id"]
+    assert after == 0
+
+
+async def test_use_latest_version_replays_its_key_apart_from_run_again(
+    client, session, users
+) -> None:
+    """One key replays one Use latest version, and the same key sent to Run again is
+    a second launch, never an answer with the other action's run."""
+    benchmark_id, forks = await _custom_benchmark(session, count=2)
+    first = await _launch(client, benchmark_id, {"mode": "all"}, "latest-keys")
+    await _finish(session, first)
+    await _fail(session, (await _jobs(first))[forks[0].task_id])
+    await _repoint(session, forks[0])
+
+    latest = await _use_latest(client, first, "shared")
+    replayed = await _use_latest(client, first, "shared")
+    again = await _rerun(client, first, "shared")
+
+    assert latest.status_code == 202, latest.text
+    assert replayed.json()["group_id"] == latest.json()["group_id"]
+    assert again.status_code == 202, again.text
+    assert again.json()["group_id"] not in {
+        first["group_id"],
+        latest.json()["group_id"],
+    }
+    assert len(again.json()["children"]) == 2
+
+
+async def test_use_latest_version_runs_one_launch_at_a_time_in_member_order(
+    client, session, users, monkeypatch
+) -> None:
+    """More moved tasks than one launch holds run in member order, a launch's worth
+    per press: the next press runs the rest, since a rerun holds the first."""
+    monkeypatch.setattr("ge_api.services.run_group_reruns.RUN_GROUP_SUBSET_LIMIT", 1)
+    benchmark_id, forks = await _custom_benchmark(session, count=2)
+    first = await _launch(client, benchmark_id, {"mode": "all"}, "latest-batch")
+    jobs = await _jobs(first)
+    await _finish(session, first)
+    await _fail(session, jobs[forks[0].task_id])
+    await _fail(session, jobs[forks[1].task_id])
+    fixed = [await _repoint(session, fork) for fork in forks]
+
+    batch = await _use_latest(client, first, "latest-batch-1")
+    rest = await _use_latest(client, first, "latest-batch-2")
+
+    assert batch.status_code == 202, batch.text
+    assert [child["task_id"] for child in batch.json()["children"]] == [
+        str(fixed[0].task_id)
+    ]
+    assert rest.status_code == 202, rest.text
+    assert [child["task_id"] for child in rest.json()["children"]] == [
+        str(fixed[1].task_id)
+    ]
+
+
+def test_a_run_again_key_is_stored_as_before_and_use_latest_apart() -> None:
+    """Keys stored before Use latest version still replay, so Run again binds a key
+    exactly as it did (pinned from origin/main); Use latest binds it elsewhere."""
+    from ge_api.services.run_group_reruns import _rerun_key
+
+    source = UUID(int=1)
+
+    assert _rerun_key(source, "pinned-key") == (
+        "rerun-9d89423bf92eecd080f2b5aa216aea36c8a6a8798946ae43be8c0662678c15b5"
+    )
+    assert _rerun_key(source, "pinned-key", "newer_versions") != _rerun_key(
+        source, "pinned-key"
+    )
+
+
+async def test_use_latest_version_refuses_a_run_with_nothing_to_move(
+    client, session, users
+) -> None:
+    """A failed task its benchmark still holds as it ran has no newer version, so
+    there is nothing to rerun and nothing is launched."""
+    benchmark_id, forks = await _custom_benchmark(session, count=1)
+    first = await _launch(client, benchmark_id, {"mode": "all"}, "latest-none")
+    await _finish(session, first)
+    await _fail(session, (await _jobs(first))[forks[0].task_id])
+
+    refused = await _use_latest(client, first, "latest-none-again")
+
+    assert await _newer_count(client, first) == 0
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"] == (
+        "no failed task of this run has a newer version in its benchmark"
+    )
+    assert (await session.scalar(sa.select(sa.func.count()).select_from(RunGroup))) == 1
+
+
 async def test_an_admin_reruns_another_users_run_that_bound_nothing_of_theirs(
     client, session, users
 ) -> None:

@@ -192,7 +192,7 @@ class _Join:
     run: RunGroupLaunchRequest
     #: The count a join's form showed, or the tasks a start asks for at most.
     max_tasks: int | None = None
-    #: A converted round's tasks, the only ones its start may claim.
+    #: The only tasks it may claim: a converted round's, or Use latest version's.
     only: frozenset[UUID] | None = None
     #: The ones the round misses, claimed before a task it covered on another setup.
     first: frozenset[UUID] = frozenset()
@@ -398,9 +398,14 @@ def _this_join(join: _Join, user_id: str) -> tuple[sa.ColumnElement[bool], ...]:
     )
 
 
+def campaign_launch_key(campaign_id: UUID, key: str) -> str:
+    """The run group key a join under *key* is stored with."""
+    return f"campaign:{campaign_id}:{key}"
+
+
 def _launch_key(join: _Join) -> str:
     """The run group's key, so a repeat of a join replays the group it made."""
-    return f"campaign:{join.campaign_id}:{join.key}"
+    return campaign_launch_key(join.campaign_id, join.key)
 
 
 async def _replay(
@@ -1251,9 +1256,10 @@ async def join_campaign(
     body: CampaignJoinRequest,
     *,
     launch: Launch,
+    only: frozenset[UUID] | None = None,
 ) -> CampaignJoinRead:
-    """Claim what is open in a range and launch it on the caller's credential, held
-    while the campaign fills; anything that would not fill the same round is refused."""
+    """Claim what is open in a range, or among *only*'s tasks, and launch it on the
+    caller's credential; anything that would not fill the same round is refused."""
     campaign = await session.scalar(
         sa.select(Campaign).where(
             Campaign.campaign_id == campaign_id, campaign_readable()
@@ -1274,6 +1280,7 @@ async def join_campaign(
         model=campaign.model,
         run=_kept_default(campaign, body.run),
         max_tasks=body.max_tasks,
+        only=only,
     )
     if (replayed := await _replay(session, join, principal)) is not None:
         return replayed

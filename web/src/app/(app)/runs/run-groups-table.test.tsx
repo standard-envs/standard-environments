@@ -1596,6 +1596,75 @@ it("offers Regrade beside Retry failed with its own count, request and result", 
   expect(retryBodies[1]?.idempotency_key).not.toBe(retryBodies[0]?.idempotency_key);
 });
 
+const LATEST_ID = "5f0c3a1e-0000-4000-8000-0000000000aa";
+const LATEST_BENCHMARK = "8d2e4b10-0000-4000-8000-0000000000bb";
+
+/** A custom-benchmark group's fetches with *newer* failed tasks on a newer version; each
+ *  rerun body is kept, and a rerun answers with the new group. */
+function latestFetch(newer: number, rerunBodies: Record<string, unknown>[]) {
+  return vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const json = (body: unknown, status = 200) =>
+      Promise.resolve(
+        new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } }),
+      );
+    if (url.endsWith("/retry-state")) {
+      return json({
+        active_count: 0,
+        pending_count: 0,
+        retryable_count: 1,
+        unavailable_count: 0,
+        newer_version_count: newer,
+      });
+    }
+    if (url.includes("/lineage?")) return json({ items: [], total: 0, limit: 50, next_cursor: null });
+    if (init?.method === "POST" && url.endsWith("/rerun")) {
+      rerunBodies.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+      return json(groupWire({ group_id: LATEST_ID, dataset_id: null, custom_benchmark_id: LATEST_BENCHMARK }), 202);
+    }
+    return Promise.resolve(
+      pageResponse(groupWire({ dataset_id: null, custom_benchmark_id: LATEST_BENCHMARK })),
+    );
+  });
+}
+
+it("offers Use latest version for failed tasks with a newer version and links the new run", async () => {
+  const rerunBodies: Record<string, unknown>[] = [];
+  vi.stubGlobal("fetch", latestFetch(2, rerunBodies));
+  const queryClient = renderTable(undefined, GROUP_ID, customBenchmarkSource(LATEST_BENCHMARK));
+  const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+
+  expect(
+    await screen.findByText(
+      "2 failed tasks have a newer version in the benchmark; runs them as a new run on that version",
+    ),
+  ).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Use latest version" }));
+
+  const started = await screen.findByRole("status", { name: "Use latest version result" });
+  expect(started).toHaveTextContent("Started a new run on the latest versions.");
+  expect(within(started).getByRole("link", { name: "Open the new run" })).toHaveAttribute(
+    "href",
+    `/benchmarks/custom/${LATEST_BENCHMARK}?view=runs&group=${LATEST_ID}`,
+  );
+  expect(rerunBodies).toHaveLength(1);
+  expect(rerunBodies[0]).toMatchObject({ scope: "newer_versions" });
+  expect(rerunBodies[0]?.idempotency_key).toEqual(expect.any(String));
+  await waitFor(() =>
+    expect(invalidate).toHaveBeenCalledWith({
+      queryKey: ["run-group-retry-state", "dev-contributor", GROUP_ID],
+    }),
+  );
+});
+
+it("offers no Use latest version when no failed task has a newer version", async () => {
+  vi.stubGlobal("fetch", latestFetch(0, []));
+  renderTable(undefined, GROUP_ID, customBenchmarkSource(LATEST_BENCHMARK));
+
+  expect(await screen.findByRole("button", { name: "Retry failed" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Use latest version" })).toBeNull();
+});
+
 it("rounds a retry estimate up to the next cent, never down", async () => {
   // Review 3: "1.000000000001" became "1.00", below what the API then required.
   const fetchMock = vi.fn((input: RequestInfo | URL) => {

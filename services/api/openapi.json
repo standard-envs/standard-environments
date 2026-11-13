@@ -26212,6 +26212,12 @@
             "title": "Can Run Again",
             "type": "boolean"
           },
+          "newer_version_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Newer Version Count",
+            "type": "integer"
+          },
           "pending_count": {
             "minimum": 0.0,
             "title": "Pending Count",
@@ -26704,6 +26710,15 @@
             "maxLength": 190,
             "minLength": 1,
             "title": "Idempotency Key",
+            "type": "string"
+          },
+          "scope": {
+            "default": "all",
+            "enum": [
+              "all",
+              "newer_versions"
+            ],
+            "title": "Scope",
             "type": "string"
           }
         },

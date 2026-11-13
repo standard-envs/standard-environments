@@ -112,6 +112,9 @@ function tile(ordinal: number, overrides: Partial<CampaignTask> = {}): CampaignT
   };
 }
 
+/** An open tile nobody has claimed, which a moved task needs. */
+const OPEN_TILE = tile(1, { state: "open", contributorRef: null, contributorLabel: null });
+
 /** A finished tile at *reward*. */
 function finished(ordinal: number, reward: number, overrides: Partial<CampaignTask> = {}): CampaignTask {
   return tile(ordinal, { state: "finished", reward, trialId: TRIAL, finishedAt: 1000 + ordinal, ...overrides });
@@ -938,6 +941,66 @@ describe("joining", () => {
 
     await waitFor(() => expect(cancel).toHaveBeenCalledTimes(2));
     expect(cancel.mock.calls.map((call) => call[0])).toEqual(["g1", "g2"]);
+  });
+
+  it("reruns the viewer's failed tasks that have a newer version", async () => {
+    const state = (newer: number) => ({
+      canRunAgain: true,
+      activeCount: 0,
+      pendingCount: 0,
+      retryableCount: 1,
+      unavailableCount: 0,
+      recoverableCount: 0,
+      retryableEstimatedUsd: "0",
+      regradableCount: 0,
+      voidRerunCount: 0,
+      newerVersionCount: newer,
+    });
+    vi.spyOn(runGroupsApi, "fetchRunGroupRetryState").mockImplementation((groupId) =>
+      Promise.resolve(state(groupId === "g1" ? 0 : 1)),
+    );
+    const rerun = vi.spyOn(runGroupsApi, "rerunRunGroup").mockResolvedValue({} as never);
+    renderBoard(campaign({ viewerGroupIds: ["g1", "g2", "g3"] }), [tile(0), OPEN_TILE]);
+
+    expect(await screen.findByText("2 of your failed tasks have a newer version.")).toBeInTheDocument();
+    const reads = vi.mocked(campaignsApi.fetchCampaign).mock.calls.length;
+    await userEvent.setup().click(screen.getByRole("button", { name: "Use latest version" }));
+
+    await waitFor(() => expect(rerun).toHaveBeenCalledTimes(2));
+    expect(rerun.mock.calls.map(([groupId, , scope]) => [groupId, scope])).toEqual([
+      ["g2", "newer_versions"],
+      ["g3", "newer_versions"],
+    ]);
+    await waitFor(() => expect(vi.mocked(campaignsApi.fetchCampaign).mock.calls.length).toBeGreaterThan(reads));
+  });
+
+  it("offers no Use latest version when none of the viewer's tasks has a newer one", async () => {
+    vi.spyOn(runGroupsApi, "fetchRunGroupRetryState").mockResolvedValue({
+      canRunAgain: true,
+      activeCount: 0,
+      pendingCount: 0,
+      retryableCount: 1,
+      unavailableCount: 0,
+      recoverableCount: 0,
+      retryableEstimatedUsd: "0",
+      regradableCount: 0,
+      voidRerunCount: 0,
+      newerVersionCount: 0,
+    });
+    renderBoard(campaign({ viewerGroupIds: ["g1"] }), [tile(0), OPEN_TILE]);
+
+    await waitFor(() => expect(runGroupsApi.fetchRunGroupRetryState).toHaveBeenCalled());
+    expect(screen.queryByRole("button", { name: "Use latest version" })).not.toBeInTheDocument();
+  });
+
+  it("reads no retry state for Use latest version when no tile is open", async () => {
+    const read = vi.spyOn(runGroupsApi, "fetchRunGroupRetryState");
+    renderBoard(campaign({ viewerGroupIds: ["g1", "g2"] }), [tile(0), finished(1, 1)]);
+
+    await screen.findByRole("button", { name: "Give them back" });
+    expect(read).not.toHaveBeenCalled();
+    expect(screen.queryByText(/of your failed tasks/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Use latest version" })).not.toBeInTheDocument();
   });
 
   it("waits for every give-back and rereads the board when one is refused", async () => {

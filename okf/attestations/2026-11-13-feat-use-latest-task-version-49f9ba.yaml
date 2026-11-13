@@ -1,0 +1,65 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-use-latest-task-version"
+  at: "2026-11-13T19:03:09Z"
+  kind: reread
+  status: pass
+  method: "Read the Run again paragraphs against services/run_group_retries.newer_version_slots and read_run_group_operator_retry_state, services/run_group_reruns (rerun_request, _newer_versions_request, _rerun_key), routers/run_group_reruns, routers/campaigns.campaign_launcher and web run-groups-table.tsx; test_run_group_reruns, test_campaigns_custom_api and test_run_groups_api_intent cover it. The rest of the note was not re-read."
+  details: "Use latest version (2026-11-13): a paragraph after Run again says scope newer_versions reruns only failed tasks with a newer benchmark version, its qualifying rule, once-per-version, refusals, rerun-latest key, campaign rejoin and newer_version_count."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/feat-use-latest-task-version"
+  at: "2026-11-13T19:03:10Z"
+  kind: reread
+  status: pass
+  method: "Read the Pinned tasks bullet and the Give them back paragraph against services/campaigns.join_campaign (only), _Join.only, campaign_launch_key, and web campaign-join.tsx; test_campaigns_custom_api and campaign-board.test.tsx cover it. The rest of the note was not re-read."
+  details: "Use latest version (2026-11-13): the pinned-tasks paragraph names Use latest version as a way the fix reaches a moved tile, and a paragraph after Give them back describes the campaign panel's notice and button."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-use-latest-task-version"
+  at: "2026-11-13T19:03:11Z"
+  kind: reread
+  status: pass
+  method: "Read the rerun paragraph against services/custom_benchmarks.newest_by_name and member_rows_query and services/run_group_reruns._rerun_selection; test_run_group_reruns covers it. The rest of the note was not re-read."
+  details: "Use latest version (2026-11-13): the rerun paragraph ends with a sentence on scope newer_versions using the same newest-member rule (newest_by_name)."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/feat-use-latest-task-version"
+  at: "2026-11-13T19:03:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only: docs_seed JSON content edits (docs-authoring), custom_benchmarks.py gaining newest_by_name (skill2env-authoring) and test_run_groups_api/_intent gaining tests (adr-0009). Searched each note for rerun, newest-member, newer-version and the changed docs_seed file names; none describes Use latest version (skill2env-authoring and adr-0009 mention Run again only in earlier attestations). Not re-read."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/feat-use-latest-task-version"
+  at: "2026-11-13T19:03:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only: docs_seed JSON content edits (docs-authoring), custom_benchmarks.py gaining newest_by_name (skill2env-authoring) and test_run_groups_api/_intent gaining tests (adr-0009). Searched each note for rerun, newest-member, newer-version and the changed docs_seed file names; none describes Use latest version (skill2env-authoring and adr-0009 mention Run again only in earlier attestations). Not re-read."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/feat-use-latest-task-version"
+  at: "2026-11-13T19:03:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only: docs_seed JSON content edits (docs-authoring), custom_benchmarks.py gaining newest_by_name (skill2env-authoring) and test_run_groups_api/_intent gaining tests (adr-0009). Searched each note for rerun, newest-member, newer-version and the changed docs_seed file names; none describes Use latest version (skill2env-authoring and adr-0009 mention Run again only in earlier attestations). Not re-read."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-use-latest-task-version"
+  at: "2026-11-13T19:03:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because okf/datasets/custom-benchmarks.md, which they depend on, gained one sentence on Use latest version. Searched each for rerun, newest-member and newer-version text: benchmark-builder has none; analyze-board line 740 calls unsettled the check a rerun makes, still true of Run again, while Use latest version skips it (stated in run-submission.md). Not re-read."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/feat-use-latest-task-version"
+  at: "2026-11-13T19:03:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because okf/datasets/custom-benchmarks.md, which they depend on, gained one sentence on Use latest version. Searched each for rerun, newest-member and newer-version text: benchmark-builder has none; analyze-board line 740 calls unsettled the check a rerun makes, still true of Run again, while Use latest version skips it (stated in run-submission.md). Not re-read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-use-latest-task-version"
+  at: "2026-11-13T19:09:51Z"
+  kind: reread
+  status: pass
+  method: "Read the Run again paragraphs against services/run_group_retries.newer_version_slots and read_run_group_operator_retry_state, services/run_group_reruns (rerun_request, _newer_versions_request with its RUN_GROUP_SUBSET_LIMIT slice, _rerun_key), routers/run_group_reruns, routers/campaigns.campaign_launcher and web run-groups-table.tsx; test_run_group_reruns (including test_use_latest_version_runs_one_launch_at_a_time_in_member_order), test_campaigns_custom_api and test_run_groups_api_intent cover it. The rest of the note was not re-read."
+  details: "Use latest version (2026-11-13): a paragraph after Run again says scope newer_versions reruns only failed tasks with a newer benchmark version, its qualifying rule, once-per-version, refusals, rerun-latest key, campaign rejoin and newer_version_count; a clause adds that one press takes at most RUN_GROUP_SUBSET_LIMIT (500) moved tasks in member order on both paths, so the next press runs the rest."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/feat-use-latest-task-version"
+  at: "2026-11-13T19:09:51Z"
+  kind: reread
+  status: pass
+  method: "Read the Pinned tasks bullet and the Give them back paragraphs against services/campaigns.join_campaign (only), _Join.only, campaign_launch_key, and web campaign-join.tsx (the anyOpen gate); test_campaigns_custom_api and campaign-board.test.tsx cover it. The rest of the note was not re-read."
+  details: "Use latest version (2026-11-13): the pinned-tasks paragraph names Use latest version as a way the fix reaches a moved tile, and a paragraph after Give them back describes the campaign panel's notice and button, read only while a tile is open."

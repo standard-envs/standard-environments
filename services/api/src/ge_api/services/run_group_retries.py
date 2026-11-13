@@ -57,6 +57,7 @@ from ge_api.services.credentials import (
     CredentialUnusable,
     reresolve_for_retry,
 )
+from ge_api.services.custom_benchmarks import member_rows_query, newest_by_name
 from ge_api.services.endpoints import self_hosted_route_refusal
 from ge_api.services.group_trial_outcomes import read_job_trial_outcomes
 from ge_api.services.jobs import (
@@ -332,6 +333,107 @@ async def _void_rerun_pairs(
     return pairs
 
 
+async def newer_version_slots(
+    session: AsyncSession,
+    group: RunGroup,
+    principal: Principal,
+    void_pairs: dict[UUID, UUID] | None = None,
+) -> list[tuple[UUID, UUID]]:
+    """Each settled failed or void slot with the newer version of its task the benchmark
+    now holds, unless a rerun of the group holds it or its campaign tile is not open."""
+    if group.custom_benchmark_id is None:
+        return []  # a Library dataset's task list never moves
+    pending = (
+        awaiting_automatic_retry() if group.cancel_requested_at is None else sa.false()
+    )
+    failed = sa.and_(
+        JobSubmission.status == RunStatus.FAILED,
+        JobSubmission.cancel_requested_at.is_(None),
+        sa.not_(sa.func.coalesce(pending, sa.false())),
+    )
+    if void_pairs is None:
+        void_pairs = await _void_rerun_pairs(session, group)
+    void = list(void_pairs)
+    ran = list(
+        await session.execute(
+            sa.select(
+                RunGroupAttemptCurrentExecution.slot_id,
+                Task.org,
+                Task.name,
+                Task.version,
+            )
+            .select_from(RunGroupAttemptCurrentExecution)
+            .join(
+                RunGroupAttemptExecution,
+                sa.and_(
+                    RunGroupAttemptExecution.slot_id
+                    == RunGroupAttemptCurrentExecution.slot_id,
+                    RunGroupAttemptExecution.attempt_number
+                    == RunGroupAttemptCurrentExecution.attempt_number,
+                    RunGroupAttemptExecution.job_id
+                    == RunGroupAttemptCurrentExecution.job_id,
+                ),
+            )
+            .join(
+                JobSubmission,
+                JobSubmission.job_id == RunGroupAttemptCurrentExecution.job_id,
+            )
+            .join(Task, Task.task_id == RunGroupAttemptExecution.task_id)
+            .where(
+                RunGroupAttemptExecution.group_id == group.group_id,
+                sa.or_(failed, RunGroupAttemptCurrentExecution.slot_id.in_(void)),
+            )
+        )
+    )
+    if not ran:
+        return []
+    members = [
+        task
+        for _, task in await session.execute(
+            member_rows_query(group.custom_benchmark_id, principal)
+        )
+    ]
+    newest = newest_by_name(members)
+    moved = [
+        (slot_id, newest[org, name].task_id)
+        for slot_id, org, name, version in ran
+        if (org, name) in newest and newest[org, name].version > version
+    ]
+    if not moved:
+        return []
+    wanted = {task_id for _, task_id in moved}
+    wanted -= set(
+        await session.scalars(
+            sa.select(RunGroupTask.task_id)
+            .join(RunGroup, RunGroup.group_id == RunGroupTask.group_id)
+            .where(
+                RunGroup.launch_request["rerun_of"].astext == str(group.group_id),
+                RunGroupTask.task_id.in_(wanted),
+            )
+        )
+    )
+    if group.campaign_id is not None and wanted:
+        from ge_api.services.campaign_cells import LIVE_STATUSES  # imports this module
+
+        wanted = set(
+            await session.scalars(
+                sa.select(CampaignTask.task_id)
+                .join(Campaign, Campaign.campaign_id == CampaignTask.campaign_id)
+                .where(
+                    CampaignTask.campaign_id == group.campaign_id,
+                    CampaignTask.task_id.in_(wanted),
+                    CampaignTask.state == "open",
+                    Campaign.status.in_(LIVE_STATUSES),
+                )
+            )
+        )
+    order = {task.task_id: ordinal for ordinal, task in enumerate(members)}
+    return sorted(
+        ((slot_id, task_id) for slot_id, task_id in moved if task_id in wanted),
+        key=lambda pair: order[pair[1]],
+    )
+
+
 def _operator_regrade_candidates(group: RunGroup) -> sa.ColumnElement[bool]:
     """The failed current slots an operator's Regrade grades again: a grading failure
     whose job ran for one slot only and still names the agent output it would grade."""
@@ -511,6 +613,8 @@ class GroupOperatorRetryStateRead:
     regradable_count: int = 0
     #: The slots a void rerun replaces: void or failed trials of succeeded jobs.
     void_rerun_count: int = 0
+    #: How many failed tasks Use latest version would rerun, counted once per task.
+    newer_version_count: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -937,11 +1041,9 @@ async def read_run_group_operator_retry_state(
         principal, RunGroupAttemptExecution.task_id, group.campaign_id
     )
     failed_retryable = sa.and_(_operator_retry_candidates(group), runnable)
+    void_pairs = await _void_rerun_pairs(session, group)
     void_rerun = sa.and_(
-        RunGroupAttemptCurrentExecution.slot_id.in_(
-            list(await _void_rerun_pairs(session, group))
-        ),
-        runnable,
+        RunGroupAttemptCurrentExecution.slot_id.in_(list(void_pairs)), runnable
     )
     retryable = sa.or_(failed_retryable, void_rerun)
     row = (
@@ -1015,6 +1117,15 @@ async def read_run_group_operator_retry_state(
         void_rerun_count=void_rerun_count,
         recoverable_count=recoverable_count,
         regradable_count=regradable_count,
+        # Counted per task, since every attempt slot of a task reruns as one newer task.
+        newer_version_count=len(
+            {
+                task
+                for _, task in await newer_version_slots(
+                    session, group, principal, void_pairs
+                )
+            }
+        ),
     )
 
 
