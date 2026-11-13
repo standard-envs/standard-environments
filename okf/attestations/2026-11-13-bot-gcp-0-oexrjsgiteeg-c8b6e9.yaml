@@ -1,0 +1,7 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "alert-triage/gcp-0.oexrjsgiteeg"
+  at: "2026-11-13T01:32:42Z"
+  kind: reread
+  status: pass
+  method: "Read the Lock pile-ups section against the alert event, the triage evidence (metric and log summary), session.py's backend cleanup, analyze-board.md's note on the removed follow workflow's advisory lock and #1811's commit time (21:57Z, after the 19:58Z incident). The rest of the runbook was not re-read."
+  details: "Lock pile-ups (2026-11-12): says the alert also fires for contention with no leak, and what to read first."
