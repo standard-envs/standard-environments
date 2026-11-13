@@ -10,6 +10,7 @@ from pathlib import Path
 
 from review_core.ci.github import CredentialInOutput, _check, _encodings, credentials
 from review_core.launcher.run import run_review
+from review_core.launcher.team import AGENTS_FOLDER
 
 DEFAULT_SKILLS = Path(__file__).resolve().parents[1] / "plugin" / "skills"
 # A backstop after the run's own credentials: any long token-shaped run is blanked too.
@@ -17,12 +18,8 @@ WITHHELD = "[withheld: this line holds a credential of the run]"
 _TOKEN = re.compile(r"[A-Za-z0-9_\-.]{40,}")
 
 
-def agent_errors(run_dir: Path, secrets: list[str] | None = None, tail: int = 5) -> list[str]:
-    """The agent's own error messages from its saved events, else the end of its stderr.
-
-    Every form of `secrets` the poster's guard knows is blanked, then long token-shaped runs, and
-    each line is cut to 300 characters; a missing file gives none.
-    """
+def _said(run_dir: Path, tail: int) -> list[str]:
+    """One agent's error messages from its saved events, else the end of its stderr."""
     found: list[str] = []
     events = run_dir / "events.jsonl"
     for raw in events.read_text(errors="replace").splitlines() if events.is_file() else []:
@@ -39,12 +36,36 @@ def agent_errors(run_dir: Path, secrets: list[str] | None = None, tail: int = 5)
         # 0.161.0 writes it as an object, as run 40588745870's events show.
         elif event.get("type") == "turn.failed":
             message = str((event.get("error") or {}).get("message", ""))
+        # Claude Code ends a failed session with a `result` event that carries the reason.
+        elif event.get("type") == "result" and event.get("is_error"):
+            message = str(event.get("result", ""))
         if message.strip():
             found.append(message)
     if not found:
         stderr = run_dir / "stderr.txt"
         lines = stderr.read_text(errors="replace").splitlines() if stderr.is_file() else []
         found = [line for line in lines if line.strip()][-tail:]
+    return found
+
+
+def _failed_members(run_dir: Path) -> list[str]:
+    """The sessions of a separate team that exited non-zero or were stopped, from team.json."""
+    try:
+        rows = json.loads((run_dir / "team.json").read_text()).get("agents", [])
+    except (OSError, ValueError, AttributeError):
+        return []
+    return [str(r["agent"]) for r in rows if r.get("exit_code") or r.get("stopped")]
+
+
+def agent_errors(run_dir: Path, secrets: list[str] | None = None, tail: int = 5) -> list[str]:
+    """The run's own error messages: its agent's, and each failed session's of a separate team.
+
+    Every form of `secrets` the poster's guard knows is blanked, then long token-shaped runs, and
+    each line is cut to 300 characters; a missing file gives none.
+    """
+    found = _said(run_dir, tail)
+    for name in _failed_members(run_dir):
+        found += [f"{name}: {line}" for line in _said(run_dir / AGENTS_FOLDER / name, tail)]
     needles = sorted({n for secret in secrets or [] for n in _encodings(secret)}, key=len)[::-1]
     shown = []
     for line in found:

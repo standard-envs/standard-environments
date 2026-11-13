@@ -101,6 +101,8 @@ if [ -s "$prior_file" ]; then prior=(--prior-review "$prior_file"); fi
 
 # The run's credentials: blanked in any agent error the review prints, refused in what it posts.
 guard=(--secret-env SE_API_KEY)
+# Review (PR 1816): a sign-in's variables are its token alone (`plugin_runs.external_order`), so
+# every value in this file is a credential; an API-key pick's address and model are not guarded.
 if [ "$credential" = sign_in ]; then
   guard+=(--secret-env-file "$order/run.env")
   while IFS= read -r -d '' file; do guard+=(--secret-file "$file"); done \

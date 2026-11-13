@@ -97,6 +97,8 @@ def lay_out(order: dict, home: Path, env_file: Path, key: str) -> list[str]:
     variables = dict(order["env"])
     if secret:
         masked += [value for value in variables.values() if value]
+    # Review (PR 1816), shown not to apply: the SE key is not masked here. It reaches the job as a
+    # repository secret, whose value GitHub blanks in every step's log whatever variable holds it.
     if order.get("key_env"):
         variables[order["key_env"]] = key
     env_file.parent.mkdir(parents=True, exist_ok=True)

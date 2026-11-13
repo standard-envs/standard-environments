@@ -49,6 +49,8 @@ jobs:
           set -euo pipefail
           tool="$RUNNER_TEMP/review-tool" order="$RUNNER_TEMP/open-code-review-order"
           # Out of the workspace, which the Open Code Review action checks out afresh.
+          # Review (PR 1816): a sign-in goes under the runner's own HOME, where the session's CLI
+          # reads it, as the earlier `Sign in Codex` step wrote it; the runner ends with the job.
           mv .review-tool/packages/plugins "$tool" && rm -rf .review-tool && mkdir -p "$order"
           cd "$tool"
           PYTHONPATH="$tool/code-review/src" python3 -P -m review_core.ci.order \
