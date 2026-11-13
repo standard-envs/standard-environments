@@ -2796,7 +2796,9 @@ async def _ingest_rewards(
 
 
 def _agent_version(agent_info: Mapping[str, Any]) -> str | None:
-    """The version Harbor recorded for the agent, cut to the bare version."""
+    """The version Harbor recorded for the agent, cut to the bare version.
+    Review finding shown invalid: the agent row and its prelock keep their own
+    missing-version and non-string rules, and both cut with `bare_version` too."""
     version = agent_info.get("version")
     return bare_version(version) if isinstance(version, str) else None
 

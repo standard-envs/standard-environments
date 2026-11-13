@@ -291,11 +291,15 @@ def bare_version(text: str) -> str:
     """The version in a CLI's captured `--version` output: `text` when already bare,
     else the one on its last line (warnings print above it), else `unknown`."""
     text = text.strip()
+    if text.casefold() == UNKNOWN_VERSION:
+        return UNKNOWN_VERSION
     if _SAFE_VERSION.fullmatch(text):
         return text
+    # Only the last line, and its first version: one in a warning above it, or a runtime
+    # in a trailing parenthesis, would be a wrong identity, worse than `unknown`.
     found = _VERSION_IN_LINE.findall(text.splitlines()[-1]) if text else []
-    if found and len(found[-1]) <= MAX_VERSION_CHARS:
-        return found[-1]
+    if found and len(found[0]) <= MAX_VERSION_CHARS:
+        return found[0]
     return UNKNOWN_VERSION
 
 

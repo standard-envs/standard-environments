@@ -298,6 +298,9 @@ def test_a_runner_refuses_a_digests_value_the_row_never_recorded(value: str) -> 
         ("unknown", "unknown"),
         ("version 0.1.0", "0.1.0"),
         ("claude 2.1.280 (Claude Code)", "2.1.280"),
+        ("codex-cli 0.46.0 (Python 3.12)", "0.46.0"),
+        ("Unknown", "unknown"),
+        ("X 1.2.3\nDone.", "unknown"),
         # Warnings first, the CLI's own line last (OpenHands, 2026-10-28).
         (
             "a.py:10: AuthlibDeprecationWarning: use joserfc.\n"
@@ -315,4 +318,5 @@ def test_a_runner_refuses_a_digests_value_the_row_never_recorded(value: str) -> 
 def test_a_captured_version_is_cut_to_the_bare_version_or_unknown(
     captured: str, expected: str
 ) -> None:
+    """Warnings and runtimes around a CLI's version never become its identity."""
     assert bare_version(captured) == expected

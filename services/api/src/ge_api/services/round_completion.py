@@ -392,7 +392,7 @@ async def complete_gap(
         )
     planned_regrades = [RoundRegrade(task, trial) for task, trial in regrades.items()]
     if not remaining:
-        version = progress.configuration.harness_version
+        version = bare_version(progress.configuration.harness_version)
         return RoundCompletion(
             progress, [], planned_regrades, [version], version, campaign_id=held_by
         )
@@ -455,7 +455,7 @@ async def complete_gap(
         requests,
         planned_regrades,
         choices,
-        configuration.harness_version,
+        _replay_version(configuration),
         campaign_id=held_by,
         agent_credentials=[
             AgentCredentialChoice(
@@ -480,12 +480,12 @@ async def _launch_configuration(
     round's own for an exact round, else the source run's under an admitted version."""
     if gap.admitted is None:
         configuration = gap.progress.configuration
-        if harness_version not in (None, configuration.harness_version):
+        version = _replay_version(configuration)
+        if harness_version not in (None, version):
             raise RoundCompletionRefused(
-                f"this round keeps its CLI version, {configuration.harness}"
-                f" {configuration.harness_version}"
+                f"this round keeps its CLI version, {configuration.harness} {version}"
             )
-        return configuration, [configuration.harness_version]
+        return configuration, [version]
     harness = document["harness"]
     model = (document["model_provider"], document["model_name"])
     choices = await _newest_first(
@@ -1365,6 +1365,8 @@ async def _source_job(
 def _replay_version(configuration: DatasetLeaderboardProgressConfigurationRead) -> str:
     """The bare CLI version a replay pins, cut out of a stored captured output (issue
     1569); a round whose stored text names none is refused, not launched."""
+    # Review finding shown invalid: ingest now stores the bare version, and rewriting
+    # rows already stored changes digests (a data migration), so only those reach this.
     version = bare_version(configuration.harness_version)
     if version == UNKNOWN_VERSION:
         raise RoundCompletionRefused(
@@ -1847,6 +1849,9 @@ def _launches_round_model(
             )
         return (
             harness == configuration.harness
+            # Review finding shown invalid (issue 1569): a replay of a round stored with
+            # captured text pins the bare version, lands in another round, and fills
+            # nothing here, so the raw text rightly does not match it.
             and pinned in (None, configuration.harness_version)
             # Continuation is each task's own and no launch names it, so it is unread.
             # Review finding shown not to occur (2026-11-12): a launch stored before

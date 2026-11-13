@@ -265,6 +265,7 @@ async def test_a_replay_pins_the_version_cut_out_of_a_stored_captured_output(
 async def test_a_replay_refuses_a_stored_text_that_names_no_version(
     session: AsyncSession,
 ) -> None:
+    """A codex round stored with a warning and no version is refused, with why."""
     from ge_api.services.round_completion import (
         RoundCompletionRefused,
         _replayed_launch,
@@ -283,6 +284,7 @@ async def test_a_replay_refuses_a_stored_text_that_names_no_version(
 
 
 def test_the_evaluation_config_keeps_only_the_version_the_cli_printed() -> None:
+    """A trial recorded with captured output shares the round of one recorded bare."""
     from ge_api.services.evaluation_config import evaluation_config
     from ge_core.models.market import CredentialSource
 
@@ -339,3 +341,27 @@ async def test_ingest_stores_the_bare_version_and_leaves_harbors_payload_alone(
         )
         == "0.62.0"
     )
+
+
+async def test_an_exact_round_offers_accepts_and_pins_the_same_bare_version(
+    session: AsyncSession,
+) -> None:
+    """The version shown, the one a client may send back and the one pinned agree."""
+    from ge_api.services.round_completion import (
+        RoundCompletionRefused,
+        _launch_configuration,
+    )
+
+    configuration = _replayed_round(OPENHANDS_OUTPUT)
+    gap = SimpleNamespace(
+        admitted=None, progress=SimpleNamespace(configuration=configuration)
+    )
+
+    for picked in (None, "0.62.0"):
+        kept, choices = await _launch_configuration(session, gap, {}, "", picked)  # type: ignore[arg-type]
+        assert kept is configuration
+        assert choices == ["0.62.0"]
+    with pytest.raises(
+        RoundCompletionRefused, match=r"keeps its CLI version, \S+ 0\.62\.0$"
+    ):
+        await _launch_configuration(session, gap, {}, "", "0.61.0")  # type: ignore[arg-type]
