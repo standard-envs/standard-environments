@@ -273,10 +273,17 @@ INCIDENT_NAME = f"projects/general-envs-poc-20260824/alerts/{INCIDENT}"
 GCP_ALERT = "[ALERT - No severity] GE bill line jumped for Cloud Run Job. Nothing is broken."
 
 
-def listed(tmp_path, **states: str) -> None:
-    """Write the alert states the `gcp_alerts` tool leaves, keyed by each alert's name."""
-    (tmp_path / "evidence").mkdir()
-    rows = {name: {"state": state, "opened": "2026-11-13T00:33:15+00:00"} for name, state in states.items()}
+BILL_POLICY = "projects/general-envs-poc-20260824/alertPolicies/1"
+OPENED = "2026-11-13T00:33:15+00:00"
+
+
+def listed(tmp_path, later: dict[str, str] | None = None, **states: str) -> None:
+    """Write the alerts the `gcp_alerts` tool leaves, by name; `later` maps a policy to when it fired again."""
+    (tmp_path / "evidence").mkdir(exist_ok=True)
+    rows = {name: {"state": state, "opened": OPENED, "policy": BILL_POLICY} for name, state in states.items()}
+    for index, (policy, opened) in enumerate((later or {}).items()):
+        name = f"projects/general-envs-poc-20260824/alerts/0.later{index}"
+        rows[name] = {"state": "CLOSED", "opened": opened, "policy": policy}
     (tmp_path / "evidence" / "gcp-alerts.json").write_text(json.dumps(rows))
 
 
@@ -297,6 +304,25 @@ def test_another_alert_having_closed_proves_nothing_about_this_one(tmp_path) -> 
     """The closed alert must be the one the email names, not one whose id merely ends the same."""
     listed(tmp_path, **{f"projects/general-envs-poc-20260824/alerts/9{INCIDENT}": "CLOSED"})
     assert decide(tmp_path, None, GCP_ALERT, INCIDENT, verdict="already_fixed").verdict == "real"
+
+
+def test_a_closed_alert_whose_policy_fired_again_is_treated_as_real(tmp_path) -> None:
+    """2026-11-13: all 84 alerts of 14 hours read CLOSED, and one policy fired 40 times; closed alone is no proof."""
+    listed(tmp_path, {BILL_POLICY: "2026-11-13T06:32:58+00:00"}, **{INCIDENT_NAME: "CLOSED"})
+    assert decide(tmp_path, None, GCP_ALERT, INCIDENT, verdict="already_fixed").verdict == "real"
+
+
+def test_another_policy_firing_later_says_nothing_about_this_alert(tmp_path) -> None:
+    """Only the same policy firing again shows the cause is still live."""
+    other = "projects/general-envs-poc-20260824/alertPolicies/2"
+    listed(tmp_path, {other: "2026-11-13T06:32:58+00:00"}, **{INCIDENT_NAME: "CLOSED"})
+    assert decide(tmp_path, None, GCP_ALERT, INCIDENT, verdict="already_fixed").verdict == "already_fixed"
+
+
+def test_the_same_policy_having_fired_earlier_does_not_count_as_again(tmp_path) -> None:
+    """An earlier alert of the policy is history the triage reads, not a sign it is firing now."""
+    listed(tmp_path, {BILL_POLICY: "2026-11-12T20:00:00+00:00"}, **{INCIDENT_NAME: "CLOSED"})
+    assert decide(tmp_path, None, GCP_ALERT, INCIDENT, verdict="already_fixed").verdict == "already_fixed"
 
 
 def test_a_closed_alert_does_not_make_a_duplicate(tmp_path) -> None:

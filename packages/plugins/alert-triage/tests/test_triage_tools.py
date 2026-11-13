@@ -78,7 +78,8 @@ def test_gcp_alerts_keeps_each_alerts_state_as_evidence(tmp_path):
     tools = _tools({"/alerts": "monitoring/alerts-2026-11-02_03.json"}, run_dir=tmp_path)
     tools["gcp_alerts"].invoke({"opened_after": "2026-11-02T00:00:00Z"})
     kept = json.loads((tmp_path / "evidence" / "gcp-alerts.json").read_text())
-    assert kept["projects/general-envs-poc-20260824/alerts/0.oel5p6ajwc2u"]["state"] == "CLOSED"
+    row = kept["projects/general-envs-poc-20260824/alerts/0.oel5p6ajwc2u"]
+    assert row["state"] == "CLOSED" and row["policy"].startswith("projects/general-envs-poc-20260824/alertPolicies/")
 
 
 def test_metric_summary_reports_counts_extremes_and_false_samples():

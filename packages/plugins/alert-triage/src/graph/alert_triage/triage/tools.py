@@ -87,7 +87,8 @@ def read_tools(
             kept = json.loads(evidence.read_text()) if evidence.exists() else {}
             for a in alerts:
                 closed = a.close_time.isoformat() if a.close_time else None
-                kept[a.name] = {"state": a.state, "opened": a.open_time.isoformat(), "closed": closed}
+                times = {"opened": a.open_time.isoformat(), "closed": closed}
+                kept[a.name] = {"state": a.state, "policy": a.policy_name, **times}
             evidence.parent.mkdir(parents=True, exist_ok=True)
             evidence.write_text(json.dumps(kept, indent=1))
         return json.dumps(
