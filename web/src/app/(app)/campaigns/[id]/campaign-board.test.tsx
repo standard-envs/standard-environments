@@ -1003,6 +1003,26 @@ describe("joining", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
+  it("reads the viewer's retry state again when an open tile moves to a newer version", async () => {
+    let moved = false;
+    vi.spyOn(runGroupsApi, "fetchRunGroupRetryState").mockImplementation(() =>
+      Promise.resolve(retryState(moved ? ["t-new"] : [])),
+    );
+    const { rerender, client } = renderBoard(campaign({ viewerGroupIds: ["g1"] }), [tile(0), OPEN_TILE]);
+    await waitFor(() => expect(runGroupsApi.fetchRunGroupRetryState).toHaveBeenCalled());
+
+    // A push of task 1's fix moves its open tile; the tiles are live, the retry state not.
+    moved = true;
+    zero.tiles = [tile(0), { ...OPEN_TILE, taskId: "t-new", updatedAt: 2 }];
+    rerender(
+      <QueryClientProvider client={client}>
+        <CampaignBoard campaignId={ID} duplicateOf={null} />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("1 of your failed tasks has a newer version.")).toBeInTheDocument();
+  });
+
   it("offers no Use latest version when none of the viewer's tasks has a newer one", async () => {
     vi.spyOn(runGroupsApi, "fetchRunGroupRetryState").mockResolvedValue(retryState([]));
     renderBoard(campaign({ viewerGroupIds: ["g1"] }), [tile(0), OPEN_TILE]);

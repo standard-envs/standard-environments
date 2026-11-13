@@ -232,6 +232,8 @@ async def _newer_versions_request(
         raise RunGroupRefused(
             "no failed task of this run has a newer version in its benchmark"
         )
+    # It runs the benchmark's published newer versions; a draft named an old task.
+    run = run.model_copy(update={"task_drafts": {}})
     if group.campaign_id is None:
         return RunGroupSubmitRequest(
             custom_benchmark_id=group.custom_benchmark_id,

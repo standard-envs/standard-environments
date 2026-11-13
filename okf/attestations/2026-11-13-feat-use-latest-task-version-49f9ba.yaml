@@ -77,3 +77,17 @@
   status: pass
   method: "Read the panel paragraph against web campaign-join.tsx (NewerVersionTasks, newerTotal, runLatest with queryClient.fetchQuery) and the board test that two groups naming one task count 1 and rerun once; the rest of the note was not re-read."
   details: "Use latest version (2026-11-13): the panel paragraph says it reads newer_version_task_ids, counts distinct tasks across the viewer's groups, and reruns one group at a time with a re-read of that group's retry state before each."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-use-latest-task-version"
+  at: "2026-11-13T20:10:43Z"
+  kind: reread
+  status: pass
+  method: "Read the Use latest version paragraph against services/run_group_reruns._newer_versions_request (the task_drafts reset before both paths) and services/run_groups.with_task_drafts and launch_record; test_use_latest_version_of_a_run_of_task_drafts_runs_the_published_version and test_run_again_holding_the_newer_version_stops_the_offer cover it. The rest of the note was not re-read."
+  details: "Use latest version (2026-11-13, PR 1832 review): the paragraph adds that the launch it submits carries no task_drafts on either path, so a run that ran task drafts reruns the published newer versions, not the drafts."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/feat-use-latest-task-version"
+  at: "2026-11-13T20:10:45Z"
+  kind: reread
+  status: pass
+  method: "Read the panel paragraph against web campaign-join.tsx (the openTaskIds effect, runGroupRetryStateKey) and campaign-board.test.tsx's open-tile-moves case; the rest of the note was not re-read."
+  details: "Use latest version (2026-11-13, PR 1832 review): the panel paragraph adds that a change in the set of open tile task ids invalidates the viewer's retry-state queries once, with no timer."

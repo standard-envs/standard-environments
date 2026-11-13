@@ -807,6 +807,61 @@ async def test_use_latest_version_runs_one_launch_at_a_time_in_member_order(
     ]
 
 
+async def test_use_latest_version_of_a_run_of_task_drafts_runs_the_published_version(
+    client, session, users
+) -> None:
+    """A run that ran a task draft reruns the benchmark's newer version, not the
+    draft: the draft names the old task, which this rerun does not select."""
+    benchmark_id, forks = await _custom_benchmark(session, count=1)
+    first = await _launch(client, benchmark_id, {"mode": "all"}, "latest-drafts")
+    stored = await session.get(RunGroup, UUID(first["group_id"]))
+    assert stored is not None and stored.launch_request is not None
+    draft = {"draft_id": str(uuid4()), "expected_revision_id": str(uuid4())}
+    stored.launch_request = {
+        **stored.launch_request,
+        "run": {
+            **stored.launch_request["run"],
+            "task_drafts": {str(forks[0].task_id): draft},
+        },
+    }
+    await session.commit()
+    await _finish(session, first)
+    await _fail(session, (await _jobs(first))[forks[0].task_id])
+    fixed = await _repoint(session, forks[0])
+
+    latest = await _use_latest(client, first, "latest-drafts-again")
+
+    assert latest.status_code == 202, latest.text
+    assert [child["task_id"] for child in latest.json()["children"]] == [
+        str(fixed.task_id)
+    ]
+    rerun = await session.get(RunGroup, UUID(latest.json()["group_id"]))
+    assert rerun is not None and rerun.launch_request is not None
+    assert rerun.launch_request["run"]["task_drafts"] == {}
+
+
+async def test_run_again_holding_the_newer_version_stops_the_offer(
+    client, session, users
+) -> None:
+    """Run again over the benchmark now runs the failed task's newer version, so the
+    old run stops offering Use latest version for it."""
+    benchmark_id, forks = await _custom_benchmark(session, count=1)
+    first = await _launch(client, benchmark_id, {"mode": "all"}, "latest-run-again")
+    await _finish(session, first)
+    await _fail(session, (await _jobs(first))[forks[0].task_id])
+    fixed = await _repoint(session, forks[0])
+    offered = await _newer_ids(client, first)
+
+    again = await _rerun(client, first, "latest-run-again-rerun")
+
+    assert offered == [str(fixed.task_id)]
+    assert again.status_code == 202, again.text
+    assert [child["task_id"] for child in again.json()["children"]] == [
+        str(fixed.task_id)
+    ]
+    assert await _newer_ids(client, first) == []
+
+
 def test_a_run_again_key_is_stored_as_before_and_use_latest_apart() -> None:
     """Keys stored before Use latest version still replay, so Run again binds a key
     exactly as it did (pinned from origin/main); Use latest binds it elsewhere."""

@@ -83,6 +83,16 @@ export function CampaignJoin({
   const newerTotal = new Set(viewerGroupIds.flatMap((groupId) => newer[groupId] ?? [])).size;
   // Use latest version needs an open tile, so with none open no retry state is read.
   const anyOpen = tiles.some((tile) => tile.state === "open");
+  // A task fix moves open tiles and a claim takes one; both change what a retry state says.
+  const openTaskIds = tiles.filter((tile) => tile.state === "open").map((tile) => tile.taskId).sort().join(" ");
+  const seenOpenTaskIds = useRef(openTaskIds);
+  useEffect(() => {
+    if (seenOpenTaskIds.current === openTaskIds) return;
+    seenOpenTaskIds.current = openTaskIds;
+    for (const groupId of viewerGroupIds) {
+      void queryClient.invalidateQueries({ queryKey: runGroupRetryStateKey(devUserId, groupId) });
+    }
+  }, [openTaskIds, viewerGroupIds, devUserId, queryClient]);
 
   /** Bring this viewer's own fields and the stored tiles up to date. */
   function refresh() {
