@@ -1,0 +1,14 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/perf/shared-job-walk-up"
+  at: "2026-11-13T05:21:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because custom-benchmarks.md changed (its sharing section now says how shared_job decides: shared runs once per statement, the job's own run, then parents only from a job that names one). Searched both notes for shared_job, shared run, retry lineage, shared lineage, walk down/up, benchmark grant, View grant, job_visible_to and trial_readable_to; neither was re-read in full."
+  details: "The rule shared_job enforces is unchanged; only how it is computed changed. analyze-board.md names shared_job twice: which grades a viewer may read, and a 0.7 s figure dated 2026-10-28 for evaluating the lineage whole, measured on the earlier form and left as dated history. benchmark-builder.md has no match."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/perf/shared-job-walk-up"
+  at: "2026-11-13T05:21:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because custom-benchmarks.md changed (its sharing section now says how shared_job decides: shared runs once per statement, the job's own run, then parents only from a job that names one). Searched both notes for shared_job, shared run, retry lineage, shared lineage, walk down/up, benchmark grant, View grant, job_visible_to and trial_readable_to; neither was re-read in full."
+  details: "The rule shared_job enforces is unchanged; only how it is computed changed. analyze-board.md names shared_job twice: which grades a viewer may read, and a 0.7 s figure dated 2026-10-28 for evaluating the lineage whole, measured on the earlier form and left as dated history. benchmark-builder.md has no match."

@@ -181,58 +181,99 @@ def benchmark_evaluation_access(
     )
 
 
+def _in_shared_run(shared: Any, job_id: Any) -> sa.ColumnElement[bool]:
+    """Whether a run in `shared` launched this job or holds it as a replacement."""
+    member, execution = aliased(RunGroupJob), aliased(RunGroupAttemptExecution)
+    readable = sa.select(shared.c.group_id)
+    return sa.or_(
+        sa.select(1)
+        .where(member.job_id == job_id, member.group_id.in_(readable))
+        .correlate_except(member)
+        .exists(),
+        sa.select(1)
+        .where(execution.job_id == job_id, execution.group_id.in_(readable))
+        .correlate_except(execution)
+        .exists(),
+    )
+
+
 def shared_job(principal: Principal, job_id: Any) -> sa.ColumnElement[bool]:
     """Share pinned retries; a changed task version requires independent read access."""
-    # Review premise disproved: lineage is not evaluated per visible result row.
-    # Local EXPLAIN with 5,002 seed jobs, 500 descendants and 500 job reports
-    # kept Recursive Union and CTE Scan loops=1 for job and report reads.
-    initial = sa.union(
-        sa.select(RunGroupJob.job_id, JobSubmission.task_id)
-        .select_from(RunGroupJob)
-        .join(JobSubmission, JobSubmission.job_id == RunGroupJob.job_id)
-        .join(RunGroup, RunGroup.group_id == RunGroupJob.group_id)
-        .where(shared_group(principal)),
-        sa.select(RunGroupAttemptExecution.job_id, JobSubmission.task_id)
-        .select_from(RunGroupAttemptExecution)
-        .join(JobSubmission, JobSubmission.job_id == RunGroupAttemptExecution.job_id)
-        .join(RunGroup, RunGroup.group_id == RunGroupAttemptExecution.group_id)
-        .where(shared_group(principal)),
-    ).subquery()
-    lineage = sa.select(initial.c.job_id, initial.c.task_id).cte(recursive=True)
-    child = aliased(JobSubmission)
+    # Read from the job outward: its own run, then its parents only when it names one.
+    # Measured 2026-11-13: walking down from every shared run cost each read 130 ms.
+    shared = sa.select(RunGroup.group_id).where(shared_group(principal)).cte()
+    start, first = aliased(JobSubmission), aliased(JobSubmission)
+    chain = (
+        sa.select(
+            first.job_id,
+            first.task_id,
+            first.retry_of_job_id,
+            first.source_agent_job_id,
+            first.retry_of_trial_id,
+        )
+        .where(first.job_id == start.job_id)
+        .correlate(start)
+        .cte(recursive=True, nesting=True)
+    )
+    parent = aliased(JobSubmission)
     source_trial = aliased(Trial)
     readable_task = (
         sa.select(1)
-        .where(Task.task_id == child.task_id, visible_to(principal))
-        .correlate(child)
+        .where(Task.task_id == chain.c.task_id, visible_to(principal))
+        .correlate(chain)
         .exists()
     )
-    lineage = lineage.union(
-        sa.select(child.job_id, child.task_id)
-        .select_from(lineage)
-        .outerjoin(source_trial, source_trial.job_id == lineage.c.job_id)
+    chain = chain.union(
+        sa.select(
+            parent.job_id,
+            parent.task_id,
+            parent.retry_of_job_id,
+            parent.source_agent_job_id,
+            parent.retry_of_trial_id,
+        )
+        .select_from(chain)
+        .outerjoin(source_trial, source_trial.trial_id == chain.c.retry_of_trial_id)
         .join(
-            child,
+            parent,
             sa.or_(
-                child.retry_of_job_id == lineage.c.job_id,
-                child.source_agent_job_id == lineage.c.job_id,
-                child.retry_of_trial_id == source_trial.trial_id,
+                parent.job_id == chain.c.retry_of_job_id,
+                parent.job_id == chain.c.source_agent_job_id,
+                parent.job_id == source_trial.job_id,
             ),
         )
         .where(
             sa.or_(
-                child.task_id.is_not_distinct_from(lineage.c.task_id),
+                chain.c.task_id.is_not_distinct_from(parent.task_id),
                 # Legacy aggregate jobs identify an exact source version by trial.
                 sa.and_(
-                    lineage.c.task_id.is_(None),
-                    child.retry_of_trial_id == source_trial.trial_id,
-                    child.task_id == source_trial.task_id,
+                    parent.task_id.is_(None),
+                    source_trial.job_id == parent.job_id,
+                    chain.c.task_id == source_trial.task_id,
                 ),
                 readable_task,
             )
         )
     )
-    return job_id.in_(sa.select(lineage.c.job_id))
+    # `start` is a separate row so Postgres can answer one job by its key, or many
+    # jobs from one set built from the few jobs that name a parent.
+    descends = (
+        sa.select(1)
+        .where(
+            start.job_id == job_id,
+            sa.or_(
+                start.retry_of_job_id.is_not(None),
+                start.source_agent_job_id.is_not(None),
+                start.retry_of_trial_id.is_not(None),
+            ),
+            sa.select(1)
+            .select_from(chain)
+            .where(_in_shared_run(shared, chain.c.job_id))
+            .exists(),
+        )
+        .correlate_except(start)
+        .exists()
+    )
+    return sa.or_(_in_shared_run(shared, job_id), descends)
 
 
 async def may_read_shared_group(
