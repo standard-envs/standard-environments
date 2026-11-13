@@ -59,14 +59,17 @@ MARK = _name("stale")
 BOARD_PART = _name("board")
 #: Why a board is marked: scores or removals changed, or its group's definition did.
 DATA, DEFINITION = "data", "definition"
-#: The weakest mark: a job was scored in a run still going, so only what it changed is
-#: rebuilt. Its value lists those changes as (task org, task name, config digests).
+#: The weakest mark: a job was scored in a run still going, so a built board keeps its
+#: statistics. Its changes are (task org, task name, config digests) per scored job.
 SCORE = "score"
 #: The boards a rebuild step found under a score mark, each with its changes: such a
-#: board is built light, recalculating only what those changes touched.
+#: board, once built, is held while a run on those tasks is still going.
 SCORED: ContextVar[Mapping[UUID, Sequence[tuple[str, str, Sequence[str]]]] | None] = (
     ContextVar("analyze_scored", default=None)
 )
+#: The boards the running rebuild step held: their score mark stays, so the page says
+#: a run is in progress until the run's end sets a data mark.
+HELD: ContextVar[set[UUID] | None] = ContextVar("analyze_held", default=None)
 
 
 def _matrix(pairs: list[Any]) -> Any:
@@ -214,27 +217,6 @@ async def store_parts(
     return await _write_parts(session, board_id, stored, parts, gone)
 
 
-async def store_light(
-    session: AsyncSession,
-    board_id: UUID,
-    document: dict[str, Any],
-    runs: Mapping[str, list[Any] | None],
-) -> int:
-    """Store a light build: *document*'s parts outside the split lists and, of those,
-    only *runs* (a part's rows, or None for one that is gone); returns the count."""
-    # A split list stays in the rest as an empty one, as a full build leaves it.
-    whole = {k: [] if k in SPLIT else v for k, v in document.items()}
-    parts = split(whole) + [Part(n, rows) for n, rows in runs.items() if rows]
-    stored = await _stored_digests(session, board_id)
-    gone = {name for name, rows in runs.items() if not rows and name in stored}
-    return await _write_parts(session, board_id, stored, parts, gone)
-
-
-def run_name(section: str, *keys: Any) -> str:
-    """The name of a split list's part: its section and the keys `SPLIT` gives it."""
-    return _name(section, *keys)
-
-
 async def read_documents(
     session: AsyncSession,
     board_ids: Sequence[UUID],
@@ -293,6 +275,16 @@ def _gathered(changes: Any, value: Any) -> Any:
     )
 
 
+def _families(changes: Any) -> Any:
+    """Gathered changes as SQL cut to one entry per task family, its digests dropped."""
+    empty = sa.text("'[]'::jsonb")
+    each = sa.func.jsonb_array_elements(changes).column_valued("change")
+    org, name = (each.op("->")(sa.literal_column(at)) for at in ("0", "1"))
+    family = sa.func.jsonb_build_array(org, name, empty)
+    kept = sa.func.coalesce(sa.func.jsonb_agg(sa.distinct(family)), empty)
+    return sa.select(kept).scalar_subquery()
+
+
 async def mark_boards(
     session: AsyncSession,
     board_ids: Iterable[UUID],
@@ -320,7 +312,10 @@ async def mark_boards(
     table = statement.table
     kept, given = table.c.value["why"].astext, statement.excluded.value["why"].astext
     held = _gathered(table.c.changes, table.c.value)
-    plain = table.c.value.op("-")(sa.literal_column("'changes'"))
+    # A new score drops `held`, so the board's next pass is asked for again.
+    plain = table.c.value.op("-")(sa.literal_column("'changes'")).op("-")(
+        sa.literal_column("'held'")
+    )
     # A score under a stronger mark keeps its digest, so the whole build that mark asks
     # for can still clear it (2026-11-12: two busy boards never left whole builds).
     under_stronger = sa.and_(given == SCORE, kept != SCORE)
@@ -404,8 +399,8 @@ async def clear_mark(session: AsyncSession, board_id: UUID, seen: str) -> bool:
     if cleared.rowcount:  # type: ignore[attr-defined]
         return True
     # Review (tell scores before the build from those during it; bound the list) does
-    # not hold: the list lives only as long as the stronger mark, and one already built
-    # costs a light pass (about 1 s on the 2026-11-10 copy) beside a whole build.
+    # not hold: the list lives only as long as the stronger mark, and the pass after
+    # holds the board while its run is going or builds it whole once more.
     await session.execute(
         sa.update(AnalyzeBoardPart)
         .where(*mine, why != SCORE, sa.func.jsonb_array_length(changes) > 0)
@@ -416,6 +411,45 @@ async def clear_mark(session: AsyncSession, board_id: UUID, seen: str) -> bool:
         )
     )
     return False
+
+
+#: A mark a reader may ask a pass for: a held one waits for the next score or run's end.
+OWED = AnalyzeBoardPart.content["held"].astext.is_(None)
+
+
+async def owes_a_pass(session: AsyncSession, board_ids: Sequence[UUID]) -> bool:
+    """Whether a board among these carries a mark a reader may ask a pass for."""
+    owed = sa.exists().where(
+        AnalyzeBoardPart.board_id.in_(list(board_ids)),
+        AnalyzeBoardPart.part == MARK,
+        OWED,
+    )
+    return bool(await session.scalar(sa.select(owed)))
+
+
+async def hold_mark(session: AsyncSession, board_id: UUID, seen: str) -> None:
+    """Record that a pass held this board under the score mark it saw; a score that
+    landed meanwhile moved the digest, so its mark stays owed."""
+    await session.execute(
+        sa.update(AnalyzeBoardPart)
+        .where(
+            AnalyzeBoardPart.board_id == board_id,
+            AnalyzeBoardPart.part == MARK,
+            AnalyzeBoardPart.digest == seen,
+            AnalyzeBoardPart.content["why"].astext == SCORE,
+            OWED,
+        )
+        # A held mark lives as long as its run, and a hold reads only the families: kept
+        # whole, a long run's list is rewritten at every score it adds.
+        .values(
+            content=AnalyzeBoardPart.content.op("-")(sa.literal_column("'changes'")).op(
+                "||"
+            )(sa.func.jsonb_build_object("held", True)),
+            changes=_families(
+                _gathered(AnalyzeBoardPart.changes, AnalyzeBoardPart.content)
+            ),
+        )
+    )
 
 
 async def built_boards(session: AsyncSession, board_ids: Sequence[UUID]) -> set[UUID]:

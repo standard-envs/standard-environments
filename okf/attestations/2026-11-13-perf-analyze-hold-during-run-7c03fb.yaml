@@ -1,0 +1,84 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/perf/analyze-hold-during-run"
+  at: "2026-11-13T16:00:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md changed (a board under a score mark now keeps its statistics until its run ends, and only its leaderboard page is stored). Searched the note for score mark, light build, recalculat and run is in progress; it was not re-read in full."
+  details: "campaigns.md has no statement about how an Analyze board is rebuilt during a run; any match is about campaign cells, which this change does not touch."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/perf/analyze-hold-during-run"
+  at: "2026-11-13T16:00:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because docs_seed/analyze.json changed (one sentence in the Analyze guide's note now says statistics hold during a run and the leaderboard updates live). Searched the note for analyze.json, recalculat and run is in progress; it was not re-read in full."
+  details: "The guide's block ids, structure and seeding are unchanged; only one block's text changed. docs-authoring.md describes how guides are authored and seeded, not this guide's wording."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/perf/analyze-hold-during-run"
+  at: "2026-11-13T16:58:17Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Analyze routes paragraph (the status read's fields and when a read starts a rebuild) against analyze_stats._status and AnalyzeBoardStatus; searched the rest of the note for run_in_progress, AnalyzeBoardStatus and analyze/status and found no other mention. The rest of the note was not re-read."
+  details: "The status read gained run_in_progress, and a read of a board under a score mark no longer starts a rebuild; the paragraph now says both."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/perf/analyze-hold-during-run"
+  at: "2026-11-13T16:58:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because schemas.py and openapi.json changed (AnalyzeBoardStatus gained one optional boolean, run_in_progress). Searched each note for run_in_progress, AnalyzeBoardStatus and analyze/status and found no match; none was re-read in full."
+  details: "No other schema or route changed, so nothing these notes describe moved."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/perf/analyze-hold-during-run"
+  at: "2026-11-13T16:58:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because schemas.py and openapi.json changed (AnalyzeBoardStatus gained one optional boolean, run_in_progress). Searched each note for run_in_progress, AnalyzeBoardStatus and analyze/status and found no match; none was re-read in full."
+  details: "No other schema or route changed, so nothing these notes describe moved."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/perf/analyze-hold-during-run"
+  at: "2026-11-13T16:58:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because schemas.py and openapi.json changed (AnalyzeBoardStatus gained one optional boolean, run_in_progress). Searched each note for run_in_progress, AnalyzeBoardStatus and analyze/status and found no match; none was re-read in full."
+  details: "No other schema or route changed, so nothing these notes describe moved."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/perf/analyze-hold-during-run"
+  at: "2026-11-13T16:58:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because schemas.py and openapi.json changed (AnalyzeBoardStatus gained one optional boolean, run_in_progress). Searched each note for run_in_progress, AnalyzeBoardStatus and analyze/status and found no match; none was re-read in full."
+  details: "No other schema or route changed, so nothing these notes describe moved."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/perf/analyze-hold-during-run"
+  at: "2026-11-13T16:58:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because schemas.py and openapi.json changed (AnalyzeBoardStatus gained one optional boolean, run_in_progress). Searched each note for run_in_progress, AnalyzeBoardStatus and analyze/status and found no match; none was re-read in full."
+  details: "No other schema or route changed, so nothing these notes describe moved."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/perf/analyze-hold-during-run"
+  at: "2026-11-13T16:58:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because schemas.py and openapi.json changed (AnalyzeBoardStatus gained one optional boolean, run_in_progress). Searched each note for run_in_progress, AnalyzeBoardStatus and analyze/status and found no match; none was re-read in full."
+  details: "No other schema or route changed, so nothing these notes describe moved."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/perf/analyze-hold-during-run"
+  at: "2026-11-13T16:58:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because schemas.py and openapi.json changed (AnalyzeBoardStatus gained one optional boolean, run_in_progress). Searched each note for run_in_progress, AnalyzeBoardStatus and analyze/status and found no match; none was re-read in full."
+  details: "No other schema or route changed, so nothing these notes describe moved."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/perf/analyze-hold-during-run"
+  at: "2026-11-13T16:58:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because schemas.py and openapi.json changed (AnalyzeBoardStatus gained one optional boolean, run_in_progress). Searched each note for run_in_progress, AnalyzeBoardStatus and analyze/status and found no match; none was re-read in full."
+  details: "No other schema or route changed, so nothing these notes describe moved."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/perf/analyze-hold-during-run"
+  at: "2026-11-13T17:13:24Z"
+  kind: reread
+  status: pass
+  method: "Re-read against the code: the section on holding a board during a run (analyze_stats._document, _store_board, _rebuild_step, run_group_reruns.run_going_on), the cell-write paragraph (analyze_cells.write_cells, _store_members), the status read and the watched-group launch sentences. The rest of the note (judge pairing, model setups, Zero replication, history) was not re-read."
+  details: "This PR rewrote the during-a-run section, removed the light-build history, and added: page versus document coverage during a run, run_in_progress on the status read, the launch waiting on a score mark, a cell write always covering its configuration, and run_going_on's new module."

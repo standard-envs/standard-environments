@@ -60,9 +60,6 @@ class BoardInputs:
     members: list[tuple[str, str, str | None, str | None, bool]] = field(
         default_factory=list
     )
-    #: Set by a light build, which has already stored these inputs: the split parts it
-    #: recalculated, each name with its rows, or None for a part that is gone.
-    light: dict[str, list[Any] | None] | None = None
 
 
 def board_inputs(chosen: Mapping[str, Any], samples: int, runs: bool) -> BoardInputs:
@@ -100,34 +97,15 @@ def board_inputs(chosen: Mapping[str, Any], samples: int, runs: bool) -> BoardIn
     return BoardInputs(configs, members)
 
 
-def stored_params(
-    board: UUID, keys: Collection[str], tasks: Collection[str] | None
-) -> dict:
-    """The binds of `STORED`: which board, configurations and (optionally) tasks."""
+def stored_params(board: UUID, keys: Collection[str]) -> dict:
+    """The binds of `STORED`: which board and configurations."""
     return {
         "board": board,
         "config_keys": sorted(keys),
-        "tasks": None if tasks is None else sorted(tasks),
         "run_keys": [m.key for m in STORED_METRICS if not m.graded],
         "primary": PREFERRED_REWARD_DIMENSION,
         "judge_kinds": sorted(JUDGE_KINDS),
         "graders": list(GRADER_PREFIXES),
-    }
-
-
-async def _tasks_of(session: AsyncSession, board: UUID, key: str) -> dict[UUID, str]:
-    """The stored counted trials of one configuration, with their `org/name` task."""
-    return {
-        trial: task
-        for trial, task in await session.execute(
-            sa.select(
-                AnalyzeBoardTrial.trial_id,
-                AnalyzeBoardTrial.task_org + "/" + AnalyzeBoardTrial.task_name,
-            ).where(
-                AnalyzeBoardTrial.board_id == board,
-                AnalyzeBoardTrial.config_key == key,
-            )
-        )
     }
 
 
@@ -152,11 +130,10 @@ WHERE (analyze_board_trials.task_org, analyze_board_trials.task_name,
                     excluded.job_id, excluded.attempt)
 """
 
-#: The (task, key) of a configuration's stored cells, on the scope's tasks.
+#: The (task, key) of a configuration's stored cells.
 _HELD_CELLS = """
 SELECT c.task, c.key FROM analyze_board_cells c
  WHERE c.board_id = :board AND c.config_key = :key
-   AND (CAST(:tasks AS text[]) IS NULL OR c.task = ANY(CAST(:tasks AS text[])))
 """
 
 #: Deletes a configuration's cells by (task, key), each found through the primary key.
@@ -174,10 +151,8 @@ async def _store_members(
     board: UUID,
     key: str,
     members: Sequence[tuple[str, str, str | None, str | None, bool]],
-) -> set[str]:
-    """Make this configuration's stored trials these; returns the tasks whose counted
-    trials changed: those a trial left and those one joined."""
-    before = await _tasks_of(session, board, key)
+) -> None:
+    """Make this configuration's stored trials these."""
     wanted = [UUID(m[1]) for m in members]
     await session.execute(
         sa.delete(AnalyzeBoardTrial).where(
@@ -198,25 +173,14 @@ async def _store_members(
                 "attempts": [m[4] for m in members],
             },
         )
-    after = await _tasks_of(session, board, key)
-    return {t for trial, t in before.items() if trial not in after} | {
-        t for trial, t in after.items() if trial not in before
-    }
 
 
-async def write_cells(
-    session: AsyncSession, board: UUID, key: str, tasks: Collection[str] | None
-) -> int:
-    """Recalculate one configuration's cells from its stored trials, on *tasks* or all:
-    changed cells updated, gone ones deleted; returns the cells calculated."""
-    rows = (
-        await session.execute(sa.text(STORED), stored_params(board, [key], tasks))
-    ).all()
+async def write_cells(session: AsyncSession, board: UUID, key: str) -> int:
+    """Recalculate one configuration's cells from its stored trials: changed cells
+    updated, gone ones deleted; returns the cells calculated."""
+    rows = (await session.execute(sa.text(STORED), stored_params(board, [key]))).all()
     scope = {"board": board, "key": key}
-    held = await session.execute(
-        sa.text(_HELD_CELLS),
-        {**scope, "tasks": None if tasks is None else sorted(tasks)},
-    )
+    held = await session.execute(sa.text(_HELD_CELLS), scope)
     gone = sorted({tuple(cell) for cell in held} - {(r.task, r.key) for r in rows})
     if gone:
         await session.execute(
@@ -306,38 +270,11 @@ async def _store_config(
     await session.flush()
 
 
-async def store_inputs(
-    session: AsyncSession,
-    board: UUID,
-    inputs: BoardInputs,
-    *,
-    whole: bool,
-    tasks: Collection[str] | None = None,
-    only: Collection[str] | None = None,
-) -> dict[str, set[str] | None]:
-    """Store *inputs* and recalculate cells: all on a *whole* build, else *tasks* of the
-    *only* configurations and any task whose trials moved; returns each one's tasks."""
-    held = set(
-        await session.scalars(
-            sa.select(AnalyzeBoardConfig.config_key).where(
-                AnalyzeBoardConfig.board_id == board
-            )
-        )
-    )
-    if whole:
-        await prune_inputs(session, board, {c.key for c in inputs.configs})
-    recalculated: dict[str, set[str] | None] = {}
+async def store_inputs(session: AsyncSession, board: UUID, inputs: BoardInputs) -> None:
+    """Store a whole build's *inputs* and recalculate every configuration's cells."""
+    await prune_inputs(session, board, {c.key for c in inputs.configs})
     for config in inputs.configs:
         members = [m for m in inputs.members if m[0] == config.key]
-        changed = await _store_members(session, board, config.key, members)
+        await _store_members(session, board, config.key, members)
         await _store_config(session, board, config)
-        scope = (
-            None
-            if whole or config.key not in held
-            else (set(tasks or ()) if config.key in (only or ()) else set()) | changed
-        )
-        recalculated[config.key] = scope
-        # A configuration no change touched has no cell to recalculate.
-        if scope is None or scope:
-            await write_cells(session, board, config.key, scope)
-    return recalculated
+        await write_cells(session, board, config.key)

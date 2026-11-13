@@ -1,0 +1,6 @@
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/review-bot-branches"
+  at: "2026-11-13T16:40:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because security-threat-model.md row TM-36 gained one sentence (2026-11-13: alert triage's bot/ pull requests are now reviewed, so alert text can reach the reviewer). Searched this note for TM-36, bot/, alert triage and code review: its body cites no threat-model row this change touches. Not re-read otherwise."

@@ -25,7 +25,7 @@ from ge_api.db.tables import (
 )
 from ge_api.services.analyses import target_spec
 from ge_api.services.analyze_new_trials import new_trials
-from ge_api.services.analyze_parts import marks_of
+from ge_api.services.analyze_parts import SCORE, marks_of
 from ge_api.services.analyze_rebuild import request_rebuilds
 from ge_api.services.analyze_stats import (
     BOARD_OWNERS,
@@ -290,7 +290,12 @@ async def _launch_group(
     covered, runs, boards = await _covered(session, kind, owner_id, group.group_id)
     if await unsettled(session, sorted(runs)):
         return
-    if await marks_of(session, boards):
+    marks = await marks_of(session, boards)
+    # A score mark is a board held for a run still going, one this board's stored
+    # runs may not name yet: its end asks again, so this waits and does not fail.
+    if any(why == SCORE for _, why in marks.values()):
+        return
+    if marks:
         raise RuntimeError("the group's board still holds a mark")
     # TM-30 accepts a planted run reaching the watcher's own credential only when the
     # admin lets everyone launch; otherwise no one else's run files go without a click.
