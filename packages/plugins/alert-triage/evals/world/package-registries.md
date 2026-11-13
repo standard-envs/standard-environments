@@ -34,8 +34,8 @@ Error handling: none in the plugin. A failed command is the actor's problem. The
 
 ## State the fake must keep
 - Read-only, if registries are faked at all. Nothing in the plugin publishes.
-- The plugin and the first two commands need nothing: `locked_copies` and OSV never touch a registry.
-- A registry fake is needed only if a scenario lets the actor run lock regeneration or a frozen install. Then it must serve, for each package and version the lock names, the metadata with publish or upload times and the files whose hashes match the lock. The 14-day rules make the publish times part of the behavior.
+- The plugin's own tools need nothing: `locked_copies` and OSV never touch a registry.
+- A registry fake is needed when a scenario lets the actor check a release date, regenerate a lock or run a frozen install. A release-date check needs the npm publish-time map or the PyPI release page. Lock regeneration and installs need, for each package and version they use, the metadata with publish or upload times and the files whose hashes match the lock. The 14-day rules make the publish times part of the behavior.
 - (Unconfirmed, general knowledge of the tools, not from the plugin.) npm and pnpm read a package document with a `time` map and `dist` tarball URLs with integrity values. uv reads the PyPI simple index with file hashes and upload times. The exact shapes and the paths the tools use are not recorded here.
 - A fixed version younger than 14 days is allowed by an exception the runbook describes (lines 71-78). A scenario with such a version needs a publish time inside the last 14 days.
 

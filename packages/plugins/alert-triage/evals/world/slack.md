@@ -56,7 +56,7 @@ Joined with newlines, then redacted and escaped (`& < >` only), empty lines drop
 ## What a verifier can read back
 - Exactly one opening message per run in channel `C0CFMNLB1PF`, posted when the step starts, with `looking at:` in its text.
 - After a ready pull request: the same `ts` now reads `Pull request ready for your review: #<n> https://github.com/davidbzyk/general-environments/pull/<n>` and a `Run:` line. No blocks.
-- After needs-you: same `ts`, text starting `#<n> needs you:` or `Needs you:`, and two buttons `run_again` and `close`.
+- After needs-you: same `ts`, text holding an outcome line that starts `#<n> needs you:` or `Needs you:` (the alert heading and the summary come before it), and two buttons `run_again` and `close`.
 - If the update was refused, a second message holds the closing text and the first keeps its opening text.
 - After a press: the original message text plus one reply line naming `<@U...>`, without buttons.
 

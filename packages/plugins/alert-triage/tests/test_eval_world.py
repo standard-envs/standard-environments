@@ -5,8 +5,9 @@ from pathlib import Path
 
 PLUGIN = Path(__file__).parents[1]
 EVALS = PLUGIN / "evals"
+# Any literal host: a name, a single label such as localhost, or an IP address.
 # A host held in a variable or put together at run time is not seen by this scan.
-URL_HOST = re.compile(r"https?://([a-z0-9.-]+\.[a-z]{2,})")
+URL_HOST = re.compile(r"https?://([A-Za-z0-9.-]+)")
 SCANNED = {".py", ".toml", ".md", ".sh", ".json", ".txt"}
 FAKED = "**Fake answers for:**"
 SECTIONS = (
@@ -16,10 +17,12 @@ SECTIONS = (
     "## Recorded bodies we hold",
     "## Not known yet",
 )
-# Hosts the files name and nothing requests. A new call to one must leave this table.
+# Hosts the files name and nothing requests, each with the only files that may name it.
+# A use in any other file fails, so a new call cannot hide behind the exemption.
 NAMED_NOT_REQUESTED = {
-    "www.googleapis.com": "only inside Google scope names",
-    "dev.standardenvs.com": "links the plugin writes into Slack and gives as a redirect",
+    "www.googleapis.com": {"src/intake/gmail/consent.py", "src/step/reader_token.py"},
+    "dev.standardenvs.com": {"src/config/settings.toml"},
+    "github": {"src/step/ending.py"},
 }
 
 
@@ -33,23 +36,41 @@ def _faked_hosts(contract: Path) -> set[str]:
     lines = contract.read_text(encoding="utf-8").splitlines()
     found = [line.removeprefix(FAKED) for line in lines if line.startswith(FAKED)]
     assert len(found) == 1, f"{contract.name} needs exactly one '{FAKED}' line"
-    hosts = {host.strip(" `.") for host in found[0].split(",")}
+    hosts = {host.strip(" `.").lower() for host in found[0].split(",")}
     return set() if hosts == {"none"} else hosts
+
+
+def _named_hosts() -> dict[str, set[str]]:
+    """Each literal host in the plugin's shipped files, with the files that name it."""
+    named: dict[str, set[str]] = {}
+    for file in [*(PLUGIN / "src").rglob("*"), PLUGIN / "plugin.toml"]:
+        if not file.is_file() or file.suffix not in SCANNED:
+            continue
+        for host in URL_HOST.findall(file.read_text(encoding="utf-8")):
+            where = file.relative_to(PLUGIN).as_posix()
+            named.setdefault(host.strip(".-").lower(), set()).add(where)
+    return named
 
 
 def test_every_host_the_plugin_names_has_a_contract() -> None:
     """A new outside host in the plugin's files fails here until a contract's fake has it."""
-    files = [*(PLUGIN / "src").rglob("*"), PLUGIN / "plugin.toml"]
-    named = {
-        host
-        for file in files
-        if file.is_file() and file.suffix in SCANNED
-        for host in URL_HOST.findall(file.read_text(encoding="utf-8"))
-    }
+    named = _named_hosts()
     faked = {host for contract in _contracts() for host in _faked_hosts(contract)}
     assert named, "the plugin's files name no outside host: the scan is broken"
-    assert named - faked - set(NAMED_NOT_REQUESTED) == set()
+    assert set(named) - faked - set(NAMED_NOT_REQUESTED) == set()
     assert faked & set(NAMED_NOT_REQUESTED) == set()
+
+
+def test_a_host_named_but_never_requested_stays_in_its_own_files() -> None:
+    """The exemptions cover scope names, links and a prefix check, each in known files."""
+    named = _named_hosts()
+    for host, files in NAMED_NOT_REQUESTED.items():
+        assert named.get(host, set()) <= files, f"{host} is now named outside {sorted(files)}"
+    scopes = "\n".join(
+        (PLUGIN / file).read_text(encoding="utf-8") for file in sorted(NAMED_NOT_REQUESTED["www.googleapis.com"])
+    )
+    after = set(re.findall(r"https://www\.googleapis\.com(/[a-z]*)", scopes))
+    assert after == {"/auth"}, "www.googleapis.com is used for more than scope names"
 
 
 def test_every_contract_has_the_sections_a_fake_is_built_from() -> None:

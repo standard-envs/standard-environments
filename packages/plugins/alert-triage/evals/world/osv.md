@@ -18,7 +18,7 @@
 
 One request per locked copy of the package (tools.py:147-148), plus follow-up pages. The package string is whatever the agent passed to `locked_copies`. The version and the ecosystem come from the repository's lockfiles: `pnpm-lock.yaml` and `package-lock.json` give `npm`, `uv.lock` gives `PyPI` (locked.py:44-48). So the fake must see the clone's real versions.
 
-Error handling (osv.py:105-106): any status other than 200 raises `OSVError` with the JSON body's `message`, or the raw text. The agent reads it as tool error text (tools.py:23-37). A 200 with no `vulns` (the recorded `{}`) means no advisories.
+Error handling (osv.py:105-106): for a status other than 200 the client first parses the body as JSON. A JSON object raises `OSVError` with its `message`, or with the raw text when that key is absent. A body that is not JSON raises a JSON parse error instead. The agent reads either as tool error text (tools.py:23-37). A 200 with no `vulns` (the recorded `{}`) means no advisories.
 
 How the answer is used:
 - `vulnerable` is true when any record came back (tools.py:152). The plugin does not re-check the queried version against the ranges, so the fake must return only records that affect that version.
