@@ -674,9 +674,9 @@ async def stream_trial(
     )
 
 
-# Review, PR for 1794: kept as one helper over three arguments. Its one caller builds
-# them on adjacent lines, and the watcher fakes in test_trial_stream.py require
-# `stop_event`, so a stream that stopped passing it to awatch fails those tests.
+# Review, PR for 1794: kept as one helper over three arguments, not a wrapper type. The
+# stop event, the watch built on it and the task reading the watch are made together
+# and closed together here, so a type would only repackage them.
 async def _close_watch(
     watcher: AsyncGenerator[set[FileChange], None],
     next_change: asyncio.Task[set[FileChange]],

@@ -1329,7 +1329,8 @@ async def test_a_job_notice_seals_the_local_stream_when_the_watcher_is_deaf(
     monkeypatch.setattr(trials_router, "read_meta", read_then_announce)
 
     async def deaf_watcher(*_args, stop_event, **_kwargs):
-        await stop_event.wait()  # reports nothing; ends when stopped, as awatch does
+        """A watcher that reports no change and ends when the stream stops it."""
+        await stop_event.wait()
         yield set()
 
     monkeypatch.setattr(trials_router, "awatch", deaf_watcher)
