@@ -8,7 +8,7 @@ import { CampaignRangeFields } from "@/components/campaign-board/range-fields";
 import { Button } from "@/components/ui/button";
 import { launchCampaignRange, type Campaign, type CampaignTask } from "@/data/campaigns-client";
 import { campaignKeys } from "@/data/campaigns-hooks";
-import { cancelRunGroup, rerunRunGroup } from "@/data/run-groups-client";
+import { cancelRunGroup, latestVersionKey, rerunRunGroup, type LatestVersionKey } from "@/data/run-groups-client";
 import { runGroupRetryStateKey, runGroupRetryStateQuery, useRunGroupRetryStates } from "@/data/run-groups-hooks";
 import { OWN_ROUTE_NOTE, PLEDGE_NOTE, PUBLIC_NAME_NOTE } from "@/lib/campaign-copy";
 import { openInRange, type CampaignRange } from "@/lib/campaign-range";
@@ -49,10 +49,10 @@ export function CampaignJoin({
   const approved = useRef({ key: "", tasks: 0 });
   const [movingToLatest, setMovingToLatest] = useState(false);
   const [latestError, setLatestError] = useState<string | null>(null);
-  // Each group's key is kept until its rerun lands, so a resend is deduped by the server.
-  // Review finding shown invalid: a refused rerun stores nothing, so its kept key starts
-  // afresh on the next press; a key is kept only so a lost response replays the run it made.
-  const latestKeys = useRef(new Map<string, string>());
+  // Review finding shown invalid: a group's key is kept until its rerun lands, for the newer
+  // tasks it named, only so a lost response replays the run it made; a refused rerun stored
+  // nothing, so resending its key launches afresh, and other tasks get a fresh key (`latestVersionKey`).
+  const latestKeys = useRef(new Map<string, LatestVersionKey>());
   // Use latest version needs an open tile, so with none open no retry state is read.
   const anyOpen = tiles.some((tile) => tile.state === "open");
   // Review finding shown invalid: one read per viewer group is not batched. Production
@@ -102,9 +102,9 @@ export function CampaignJoin({
       try {
         const state = await queryClient.fetchQuery({ ...runGroupRetryStateQuery(devUserId, groupId), staleTime: 0 });
         if (state.newerVersionTaskIds.length === 0) continue;
-        const key = latestKeys.current.get(groupId) ?? crypto.randomUUID();
-        latestKeys.current.set(groupId, key);
-        await rerunRunGroup(groupId, key, "newer_versions");
+        const kept = latestVersionKey(latestKeys.current.get(groupId), state.newerVersionTaskIds);
+        latestKeys.current.set(groupId, kept);
+        await rerunRunGroup(groupId, kept.key, "newer_versions");
         latestKeys.current.delete(groupId);
       } catch (error) {
         refused ??= error;

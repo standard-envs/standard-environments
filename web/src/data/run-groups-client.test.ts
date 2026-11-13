@@ -214,7 +214,6 @@ it("reads the compact server-owned retry state without walking lineage", async (
     regradableCount: 1,
     voidRerunCount: 0,
     newerVersionTaskIds: [],
-    newerVersionCount: 0,
   });
   expect(fetchMock).toHaveBeenCalledWith(
     apiUrl(`/run-groups/${GROUP_ID}/retry-state`),
@@ -222,7 +221,7 @@ it("reads the compact server-owned retry state without walking lineage", async (
   );
 });
 
-it("reads which failed tasks have a newer version and counts them", async () => {
+it("reads which failed tasks have a newer version", async () => {
   vi.stubGlobal(
     "fetch",
     vi.fn().mockResolvedValue(
@@ -238,7 +237,6 @@ it("reads which failed tasks have a newer version and counts them", async () => 
 
   await expect(fetchRunGroupRetryState(GROUP_ID)).resolves.toMatchObject({
     newerVersionTaskIds: [TASK_ID, JOB_ID],
-    newerVersionCount: 2,
   });
 });
 

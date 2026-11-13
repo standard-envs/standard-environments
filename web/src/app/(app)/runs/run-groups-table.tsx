@@ -28,11 +28,13 @@ import {
   resumeRunGroup,
   recoverRunGroupResults,
   hasAnalyzableSlots,
+  latestVersionKey,
   rerunRunGroup,
   retryRunGroupFailures,
   sourceHref,
   sourceKey,
   type BenchmarkSource,
+  type LatestVersionKey,
   type RunGroup,
   type RunGroupProgress,
   type RetryRunGroupFailuresInput,
@@ -297,7 +299,7 @@ function GroupRow({
   const [expanded, setExpanded] = useState(initiallyExpanded);
   const retryIntent = useRef<RetryRunGroupFailuresInput | null>(null);
   const regradeIntent = useRef<RetryRunGroupFailuresInput | null>(null);
-  const latestIntent = useRef<string | null>(null);
+  const latestIntent = useRef<LatestVersionKey | undefined>(undefined);
   const [lineageCursors, setLineageCursors] = useState<(string | null)[]>([
     null,
   ]);
@@ -425,16 +427,15 @@ function GroupRow({
       await refreshAfterRetry();
     },
   });
-  const newerVersionCount = retryState.data?.newerVersionCount ?? 0;
+  const newerVersionTaskIds = retryState.data?.newerVersionTaskIds ?? [];
   // Use latest version: a new run of the failed tasks the benchmark holds newer versions of.
   const latest = useMutation({
     mutationFn: () => {
-      // A kept key is for a resend of the same request after a lost response.
-      const key = (latestIntent.current ??= crypto.randomUUID());
-      return rerunRunGroup(group.groupId, key, "newer_versions");
+      latestIntent.current = latestVersionKey(latestIntent.current, newerVersionTaskIds);
+      return rerunRunGroup(group.groupId, latestIntent.current.key, "newer_versions");
     },
     onSuccess: async () => {
-      latestIntent.current = null;
+      latestIntent.current = undefined;
       await Promise.all([
         refreshAfterRetry(),
         ...(source.kind === "custom"
@@ -849,7 +850,10 @@ function GroupRow({
                 {regrade.error.message}
               </span>
             ) : null}
-            {mayControl && newerVersionCount > 0 ? (
+            {/* Review finding shown invalid: the server lists no newer ids for a compared
+                run (`newer_version_task_ids`), so the count is 0 there and a second gate
+                here would state the rule twice. */}
+            {mayControl && newerVersionTaskIds.length > 0 ? (
               <div className="flex flex-wrap items-end gap-2">
                 <button
                   type="button"
@@ -860,9 +864,9 @@ function GroupRow({
                   {latest.isPending ? "Starting…" : "Use latest version"}
                 </button>
                 <span className="text-muted">
-                  {newerVersionCount === 1
+                  {newerVersionTaskIds.length === 1
                     ? "1 failed task has a newer version in the benchmark; runs it as a new run on that version"
-                    : `${newerVersionCount} failed tasks have a newer version in the benchmark; runs them as a new run on that version`}
+                    : `${newerVersionTaskIds.length} failed tasks have a newer version in the benchmark; runs them as a new run on that version`}
                 </span>
               </div>
             ) : null}

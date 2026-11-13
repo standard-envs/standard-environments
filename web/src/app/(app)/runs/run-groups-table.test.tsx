@@ -1657,6 +1657,47 @@ it("offers Use latest version for failed tasks with a newer version and links th
   );
 });
 
+it("resends Use latest version under its key for the same tasks, and a fresh key once others moved", async () => {
+  const keys: unknown[] = [];
+  let newer = ["task-a"];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const json = (body: unknown, status = 200) =>
+        Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } }));
+      if (url.endsWith("/retry-state")) {
+        return json({ active_count: 0, pending_count: 0, retryable_count: 1, unavailable_count: 0, newer_version_task_ids: newer });
+      }
+      if (url.includes("/lineage?")) return json({ items: [], total: 0, limit: 50, next_cursor: null });
+      if (init?.method === "POST" && url.endsWith("/rerun")) {
+        keys.push((JSON.parse(String(init.body)) as Record<string, unknown>).idempotency_key);
+        // The first two answers are lost: the run may have been stored, so the key is kept.
+        return keys.length <= 2 ? json({ detail: "gateway timeout" }, 504) : json(groupWire({ group_id: LATEST_ID }), 202);
+      }
+      return Promise.resolve(pageResponse(groupWire({ dataset_id: null, custom_benchmark_id: LATEST_BENCHMARK })));
+    }),
+  );
+  const queryClient = renderTable(undefined, GROUP_ID, customBenchmarkSource(LATEST_BENCHMARK));
+  const press = () => fireEvent.click(screen.getByRole("button", { name: "Use latest version" }));
+
+  await screen.findByRole("button", { name: "Use latest version" });
+  press();
+  await waitFor(() => expect(keys).toHaveLength(1));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Use latest version" })).toBeEnabled());
+  press();
+  await waitFor(() => expect(keys).toHaveLength(2));
+  // Another task's fix moves it; the run is offered again with a different newer task.
+  newer = ["task-b"];
+  await queryClient.invalidateQueries({ queryKey: ["run-group-retry-state", "dev-contributor", GROUP_ID] });
+  await waitFor(() => expect(screen.getByRole("button", { name: "Use latest version" })).toBeEnabled());
+  press();
+  await waitFor(() => expect(keys).toHaveLength(3));
+
+  expect(keys[1]).toBe(keys[0]);
+  expect(keys[2]).not.toBe(keys[0]);
+});
+
 it("offers no Use latest version when no failed task has a newer version", async () => {
   vi.stubGlobal("fetch", latestFetch(0, []));
   renderTable(undefined, GROUP_ID, customBenchmarkSource(LATEST_BENCHMARK));

@@ -424,6 +424,8 @@ async def newer_version_task_ids(
     # the version, and is retried from that rerun; offering it here again would
     # start a new run for every failure of the same version.
     wanted -= set(
+        # Two presses never both pass this read: `rerun_request` holds the source run's
+        # advisory lock from before it until the launch commits.
         await session.scalars(
             sa.select(RunGroupTask.task_id)
             .join(RunGroup, RunGroup.group_id == RunGroupTask.group_id)

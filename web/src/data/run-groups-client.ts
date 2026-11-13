@@ -631,12 +631,23 @@ export interface RunGroupOperatorRetryState {
   readonly voidRerunCount: number;
   /** The newer task ids Use latest version would run, in benchmark member order. */
   readonly newerVersionTaskIds: readonly string[];
-  /** How many failed tasks the benchmark now holds a newer version of: the ids' length. */
-  readonly newerVersionCount: number;
 }
 
 /** What a rerun runs: the whole stored launch, or only failed tasks with a newer version. */
 export type RunGroupRerunScope = "all" | "newer_versions";
+
+/** A Use latest version press's idempotency key and the newer task ids it was made for. */
+export interface LatestVersionKey {
+  readonly key: string;
+  readonly taskIds: string;
+}
+
+/** The key a Use latest version press sends: the kept one while it names the same newer
+ *  tasks, so a lost response replays its run, else a fresh key for the tasks named now. */
+export function latestVersionKey(kept: LatestVersionKey | undefined, taskIds: readonly string[]): LatestVersionKey {
+  const named = [...taskIds].sort().join(" ");
+  return kept?.taskIds === named ? kept : { key: crypto.randomUUID(), taskIds: named };
+}
 
 export interface RetryRunGroupFailuresInput {
   readonly idempotencyKey: string;
@@ -1027,7 +1038,6 @@ export async function fetchRunGroupRetryState(
     regradableCount: wire.regradable_count,
     voidRerunCount: wire.void_rerun_count,
     newerVersionTaskIds: wire.newer_version_task_ids,
-    newerVersionCount: wire.newer_version_task_ids.length,
   };
 }
 

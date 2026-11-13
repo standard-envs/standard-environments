@@ -125,7 +125,6 @@ function retryState(moved: readonly string[]): runGroupsApi.RunGroupOperatorRetr
     regradableCount: 0,
     voidRerunCount: 0,
     newerVersionTaskIds: [...moved],
-    newerVersionCount: moved.length,
   };
 }
 
@@ -1017,6 +1016,35 @@ describe("joining", () => {
 
     expect(await screen.findByRole("alert")).toHaveTextContent("this run's tile was taken");
     expect(rerun.mock.calls.map(([groupId]) => groupId)).toEqual(["g1", "g2"]);
+  });
+
+  it("resends a group's rerun under its key for the same tasks, and a fresh key once others moved", async () => {
+    let newer = ["t-a"];
+    vi.spyOn(runGroupsApi, "fetchRunGroupRetryState").mockImplementation(() => Promise.resolve(retryState(newer)));
+    // The first two answers are lost: the run may have been stored, so the key is kept.
+    const rerun = vi.spyOn(runGroupsApi, "rerunRunGroup").mockImplementation(() =>
+      rerun.mock.calls.length <= 2 ? Promise.reject(new Error("gateway timeout")) : Promise.resolve({} as never),
+    );
+    renderBoard(campaign({ viewerGroupIds: ["g1"] }), [tile(0), OPEN_TILE]);
+    const user = userEvent.setup();
+    const press = async () => {
+      await waitFor(() => expect(screen.getByRole("button", { name: "Use latest version" })).toBeEnabled());
+      await user.click(screen.getByRole("button", { name: "Use latest version" }));
+    };
+
+    await screen.findByText("1 of your failed tasks has a newer version.");
+    await press();
+    await waitFor(() => expect(rerun).toHaveBeenCalledTimes(1));
+    await press();
+    await waitFor(() => expect(rerun).toHaveBeenCalledTimes(2));
+    // Another task's fix moves it; the press reads the retry state again before its rerun.
+    newer = ["t-b"];
+    await press();
+    await waitFor(() => expect(rerun).toHaveBeenCalledTimes(3));
+
+    const keys = rerun.mock.calls.map(([, key]) => key);
+    expect(keys[1]).toBe(keys[0]);
+    expect(keys[2]).not.toBe(keys[0]);
   });
 
   it("reads the viewer's retry state again when an open tile moves to a newer version", async () => {
