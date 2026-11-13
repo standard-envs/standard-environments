@@ -4,7 +4,7 @@ only its stored leaderboard page; the run's end builds the statistics once."""
 import sqlalchemy as sa
 from test_analyze_board import THREE, _boards, _scored
 from test_custom_benchmark_leaderboard import _launch
-from test_custom_benchmark_rounds_api import FINISHED, STRANGER, _trial
+from test_custom_benchmark_rounds_api import FINISHED, STRANGER, _benchmark, _trial
 from test_watched_groups import _fail_retryably, _slot
 
 from ge_api.db.tables import AnalyzeBoardPart, AnalyzeGroupStats, ScoreRefreshQueue
@@ -138,6 +138,44 @@ async def test_a_failure_awaiting_its_automatic_retry_holds_the_board(session, u
     [whole] = await _boards(session, benchmark)
     assert whole.computed_at > held.computed_at
     assert not await analyze_parts.marks_of(session, [whole.board_id])
+
+
+async def test_a_run_sharing_one_family_holds_the_board_until_that_run_ends(
+    session, users
+):
+    """A run on another benchmark that scored one of the board's families holds it while
+    its only job still going is on a task the board lacks; that run's end builds it."""
+    benchmark, tasks, _ = await _scored(session, THREE)
+    elsewhere, [off_board] = await _benchmark(session, 1)
+    # An earlier run builds the other benchmark's board, whose first build is whole.
+    earlier = await _launch(session, elsewhere, [off_board], [off_board])
+    done, _ = await _trial(session, earlier, off_board, model="model-x")
+    await _slot(session, earlier, off_board, done)
+    await session.flush()
+    await drain_score_queue(session)
+    [before] = await _boards(session, benchmark)
+    run = await _launch(
+        session, elsewhere, [tasks[0], off_board], [tasks[0], off_board]
+    )
+    scored, _ = await _trial(session, run, tasks[0], model="model-h", reward=0.75)
+    await _slot(session, run, tasks[0], scored)
+    going, _ = await _trial(session, run, off_board, model="model-h")
+    going.status = RunStatus.RUNNING
+    await _slot(session, run, off_board, going)
+    await session.flush()
+    with statement_log(session) as statements:
+        await drain_score_queue(session)
+    assert not [s for s in statements if any(mark in s for mark in STATISTICS)]
+    [held] = await _boards(session, benchmark)
+    assert held.document == before.document
+    marks = await analyze_parts.marks_of(session, [held.board_id])
+    assert [why for _, why in marks.values()] == ["score"]
+    going.status = RunStatus.SUCCEEDED
+    await session.flush()
+    await drain_score_queue(session)
+    # Only a whole build clears the mark (a held pass keeps it); this private board
+    # shows only its own runs, so that build may change no number and keep its time.
+    assert not await analyze_parts.marks_of(session, [held.board_id])
 
 
 async def test_one_of_two_overlapping_runs_ending_builds_the_statistics(session, users):

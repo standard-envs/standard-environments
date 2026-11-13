@@ -264,6 +264,10 @@ async def run_going_on(
     # Review (a viewer infers another owner's run) does not hold either: the score
     # mark and its reason already reach every reader the replica serves on main, and
     # what the status read tells the rest is noted at `analyze_stats._status`.
+    # Review (a sibling job on a task this board lacks keeps it held) stands as decided:
+    # the hold's unit is the run, which is what the notice tells users, and that run's
+    # end builds every board holding a family it ran; binding to the board's tasks
+    # would still hold it for a job kept going on one of them.
     found = sorted(set(families))
     if not found:
         return False

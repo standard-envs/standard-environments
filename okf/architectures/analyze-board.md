@@ -853,6 +853,11 @@ A board is held only while a run that ran one of the changed tasks is unsettled:
 going, or a failed one awaiting its automatic retry
 (`run_group_reruns.run_going_on`, beside `unsettled`); a score mark that outlived its run, as one gathered under
 a stronger mark can, builds whole on its next pass, so no board stays held after its run.
+The unit is the whole run (2026-11-13, decided in review): a board is held for the whole of
+any run that scored one of its families, including a run on another benchmark or model
+setup that shares that family, and also while that run's remaining jobs are only on tasks
+the board does not hold. It is built at that run's end, which marks every board holding a
+family the run ran. This applies to every lane, and no time limit is set on a hold.
 That question is one statement: the runs that ran those tasks are matched in the same read
 that looks for their unsettled jobs, so a task's past runs are never listed first.
 When two runs overlap on a task, the end of either builds the board with the other's scores
