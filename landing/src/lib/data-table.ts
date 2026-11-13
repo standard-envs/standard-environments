@@ -77,7 +77,9 @@ export function fitFrame(frame: HTMLElement, rows: number): void {
   // A second pass, because the cap can itself create the horizontal scrollbar it must then make room for; an uncapped frame needs one.
   for (let pass = 0; pass < (rows > 0 ? 2 : 1); pass++) {
     const bar = Math.max(0, frame.offsetHeight - frame.clientHeight - 2); // A classic horizontal scrollbar; the frame's borders are the 2px.
+    /** The header's laid-out height, read only for a frame that is capped. */
     const header = () => table?.querySelector<HTMLElement>(":scope > thead")?.offsetHeight ?? 0;
+    /** Each body row's laid-out height, read only for a frame that is capped. */
     const body = () => [...(table?.querySelectorAll<HTMLElement>(":scope > tbody > tr") ?? [])].map((row) => row.offsetHeight);
     const height = rows > 0 ? visibleHeight(header(), body(), rows, bar) : null;
     frame.classList.toggle("scrolls", height !== null);
