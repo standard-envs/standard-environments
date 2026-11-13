@@ -187,7 +187,6 @@ async def rebuild_model_group_settings(
             ).all()
         }
     for settings_id in sorted(seen):
-        built: tuple[datetime, bool] | None = None
         try:
             async with sessions() as session, session.begin():
                 # Builds take turns on the setup's lock and never hold its row, which
@@ -211,14 +210,13 @@ async def rebuild_model_group_settings(
                     await store_model_group_settings(session, settings)
                 finally:
                     SCORED.reset(token)
-                for board, (digest, _why) in marks.items():
-                    await clear_mark(session, board, digest)
-                # A mark the clear left, or one set on a board made meanwhile.
-                left = await marks_of(
-                    session,
-                    list(await session.scalars(sa.select(table.board_id).where(held))),
-                )
-                built = (settings.updated_at, bool(left))
+                left = [
+                    board
+                    for board, (digest, _why) in marks.items()
+                    if not await clear_mark(session, board, digest)
+                ]
+                stamp = settings.updated_at
+            await _stamp_built(sessions, settings_id, stamp, bool(left))
         except Exception as exc:
             logger.warning(
                 "model group rebuild failed kind=%s owner=%s settings=%s "
@@ -229,8 +227,6 @@ async def rebuild_model_group_settings(
                 type(exc).__name__,
                 exc,
             )
-        if built is not None:
-            await _stamp_built(sessions, settings_id, *built)
     async with sessions() as session:
         pending = await session.execute(
             sa.select(

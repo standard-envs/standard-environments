@@ -27,7 +27,7 @@ from ge_api.services import leaderboard_model_groups as groups
 from ge_api.services import leaderboard_model_refresh
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.sync_reads import ModelPageSelection, readable_pages
-from ge_api.testing import drain_score_queue, setup_page, stored_setup
+from ge_api.testing import build_setup, drain_score_queue, setup_page, stored_setup
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
 
@@ -218,7 +218,7 @@ async def test_public_refresh_does_not_resolve_a_preparer_principal(
         raise AssertionError("public evidence depended on an actor")
 
     monkeypatch.setattr(DatabasePrincipalRepository, "read_principal", forbidden)
-    await groups.refresh_model_group_settings(session, context.row)
+    await build_setup(session, context.row)
     page = await setup_page(session, context.row)
     assert page["items"][0]["mean_score"] == pytest.approx(0.7)
 

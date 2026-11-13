@@ -62,6 +62,7 @@ from ge_api.services.leaderboard_model_refresh import (
 from ge_api.services.model_setup_tables import setup_kind
 from ge_api.testing import (
     as_user,
+    build_setup,
     drain_score_queue,
     statement_log,
     stored_setup,
@@ -604,7 +605,7 @@ async def test_a_setup_whose_build_stores_no_page_reads_live_and_stays_unmarked(
     again by the next read, so reads do not write a mark and rebuild it each time."""
     _, context = await _setup(session, "benchmark")
     (await session.get(User, OWNER)).is_active = False
-    await groups.refresh_model_group_settings(session, context.row)
+    await build_setup(session, context.row)
     await session.flush()
     assert await stored_setup(session, context.row) is None
     assert not context.row.dirty and context.row.computed_at is not None
@@ -731,7 +732,7 @@ async def test_backfill_leaves_a_setup_whose_build_stored_nothing(session, users
     worker's start does not mark it again; only a change does."""
     _, context = await _setup(session, "benchmark")
     (await session.get(User, OWNER)).is_active = False
-    await groups.refresh_model_group_settings(session, context.row)
+    await build_setup(session, context.row)
     await session.flush()
     assert await stored_setup(session, context.row) is None
     assert await backfill_model_setups(worker_sessions(session)) == 0
@@ -905,32 +906,18 @@ async def test_a_setup_changed_while_its_build_runs_stays_dirty(
     assert await analyze_parts.marks_of(session, [stored.board_id]) == {}
 
 
-async def test_a_build_and_a_save_take_the_setups_lock_and_never_its_row(
-    session, users
-):
-    """A setup's build and a save of it take turns on the setup's lock; neither asks
-    for a lock on its row, which every scoring commit writes."""
+async def test_a_build_takes_the_setups_lock_and_never_its_row(session, users):
+    """A setup's builds take turns on the setup's lock and ask for no lock on its row,
+    which every scoring commit writes."""
     _, context = await _setup(session, "benchmark", evidence=True)
     owner = context.row.custom_benchmark_id
     await mark_setups(session, "benchmark", [context.row.id])
-    with statement_log(session) as built:
+    with statement_log(session) as statements:
         await rebuild_model_group_settings(worker_sessions(session), "benchmark", owner)
-    current = await groups.read_model_settings(session, context)
-    with statement_log(session) as saved:
-        await groups.write_model_settings(
-            session,
-            context,
-            LeaderboardModelSettingsWrite(
-                version=current.version, task_ids=current.task_ids, groups=[]
-            ),
-        )
-    for statements in (built, saved):
-        assert [s for s in statements if "pg_advisory_xact_lock" in s]
-        assert not [
-            s
-            for s in statements
-            if "leaderboard_model_settings" in s and "FOR UPDATE" in s
-        ]
+    assert [s for s in statements if "pg_advisory_xact_lock" in s]
+    assert not [
+        s for s in statements if "leaderboard_model_settings" in s and "FOR UPDATE" in s
+    ]
 
 
 async def _board_reads(client, path, settings_id, user):

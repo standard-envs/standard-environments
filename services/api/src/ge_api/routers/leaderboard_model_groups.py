@@ -49,6 +49,7 @@ from ge_api.services.leaderboard_model_groups import (
 )
 from ge_api.services.leaderboard_scoring import BenchmarkRevisionNotFound
 from ge_api.services.leaderboard_sort import parse_sort
+from ge_api.services.model_setup_tables import lock_setup
 from ge_api.services.round_completion import (
     RoundCompletion,
     complete_gap,
@@ -136,11 +137,12 @@ async def _operation(
                         )
                     )
                 )
-                await session.execute(
-                    sa.select(LeaderboardModelSettings.id)
-                    .where(owner.holds())
-                    .with_for_update()
-                )
+                held = sa.select(LeaderboardModelSettings.id).where(owner.holds())
+                # The setup's lock before its row: a save waiting for a build while
+                # it held the row would queue every scoring commit behind it.
+                for settings_id in sorted(await session.scalars(held)):
+                    await lock_setup(session, settings_id)
+                await session.execute(held.with_for_update())
             context = await model_group_context(session, owner)
             # Review 4432548044: private callers fix compatible operation flags.
             # FastAPI requires each save/preview's typed body before dispatch.

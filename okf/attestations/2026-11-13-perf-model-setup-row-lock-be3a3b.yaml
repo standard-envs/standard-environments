@@ -1,0 +1,7 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/perf/model-setup-row-lock"
+  at: "2026-11-13T02:08:17Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md changed (a model setup's build takes an advisory lock and stamps its row in a second transaction; a save takes the lock before the row). Searched the note for model setup, setup row, lock_setup, FOR UPDATE and leaderboard_model_settings; it was not re-read in full."
+  details: "analyze-board.md's mark section gained the model setup locking paragraph. campaigns.md describes no model setup build or its row; its one FOR UPDATE mention is a campaign's own rows."

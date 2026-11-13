@@ -71,7 +71,7 @@ from ge_api.services.leaderboard_scoring import (
     score_samples,
 )
 from ge_api.services.leaderboard_sort import SortKey, order_page
-from ge_api.services.model_setup_tables import SETUP_KINDS, lock_setup, setup_kind
+from ge_api.services.model_setup_tables import SETUP_KINDS, setup_kind
 from ge_api.services.run_groups import canonical_run_group_digest
 from ge_api.services.score_state import scores_state
 from ge_api.services.stored_leaderboard import (
@@ -481,9 +481,6 @@ async def write_model_settings(
         )
     definition = validate_model_settings(context, body)
     row = context.row
-    if row is not None:
-        # A save waits for a running build of this setup, which reads its definition.
-        await lock_setup(session, row.id)
     if row is None:
         assert context.owner.principal is not None
         row = LeaderboardModelSettings(
@@ -861,16 +858,6 @@ async def model_group_page(
         scores_updating=updating,
         scores_stale=stale,
     ).with_scored(aggregated, task_keys)
-
-
-async def refresh_model_group_settings(
-    session: AsyncSession, settings_row: LeaderboardModelSettings
-) -> None:
-    """Store a setup's page and board and stamp its row built, in one transaction; the
-    owner's pass stamps in its own (`rebuild_model_group_settings`)."""
-    await store_model_group_settings(session, settings_row)
-    settings_row.computed_at = datetime.now(UTC)
-    settings_row.dirty = False
 
 
 async def store_model_group_settings(
