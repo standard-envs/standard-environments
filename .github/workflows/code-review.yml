@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   review:
-    # Drafts wait; forks and Dependabot get no secrets; no branch name is skipped. Dependabot is
+    # Drafts wait; forks and Dependabot get no secrets. Dependabot is
     # known by the PR's author, not the actor (a maintainer reopening its PR is the actor).
     if: >-
       !github.event.pull_request.draft &&
