@@ -191,6 +191,34 @@ async def test_a_draft_gate_jobs_task_org_is_the_drafts_org(
     assert await store.task_org(session, job) == "runtime"
 
 
+async def test_a_draft_runs_task_org_is_the_drafts_org(
+    session, users, bundle_storage
+) -> None:
+    """An ordinary run of a draft revision has no task_id and no gate run; its
+    DraftRevisionRun names the revision, so it boots its draft's dataset template."""
+    from test_gate_runs import CONTRIBUTOR
+
+    from ge_api.db.tables import DraftRevision, DraftRevisionRun
+    from ge_api.services.authoring import create_or_resume_new_draft
+
+    draft = await create_or_resume_new_draft(
+        session, bundle_storage, CONTRIBUTOR, org="runtime", name="draft-run-image"
+    )
+    revision = await session.get(DraftRevision, draft.current_revision_id)
+    job = await _enqueue(session, "gcpbatch")
+    session.add(
+        DraftRevisionRun(
+            job_id=job.job_id,
+            revision_id=revision.revision_id,
+            digest=revision.harbor_digest,
+        )
+    )
+    await session.flush()
+
+    assert job.task_id is None
+    assert await store.task_org(session, job) == "runtime"
+
+
 async def test_a_full_local_cap_still_claims_remote_lane_jobs(session, users) -> None:
     """Batch jobs hold slots for a VM lifetime; they get their own cap (121)."""
     from dataclasses import replace
