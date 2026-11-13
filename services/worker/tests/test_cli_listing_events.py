@@ -2,11 +2,13 @@
 
 import asyncio
 import json
+import logging
 import time
 from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import asyncpg
 import pytest
 import sqlalchemy as sa
 import test_cli_model_listing as listing_doubles
@@ -428,3 +430,54 @@ async def test_locked_ready_request_uses_failure_backoff_then_recovers(queue, lo
         await holder.rollback()
     await asyncio.wait_for(queue.completed.get(), 2)
     assert queue.cli.calls == ["antigravity-cli"]
+
+
+def _queue_read_error(orig: Exception) -> sa.exc.DBAPIError:
+    """A queue read's error as SQLAlchemy raises it, wrapping the driver's error."""
+    return sa.exc.DBAPIError("SELECT ... FOR UPDATE NOWAIT", {}, orig)
+
+
+def _fail_queue_read_once(monkeypatch, error: Exception) -> list[int]:
+    """Make the first queue read raise `error`; return the list of read attempts."""
+    original = listing.next_listing_delay
+    attempts: list[int] = []
+
+    async def delay(session):
+        """Raise on the first read, then run the production read."""
+        attempts.append(len(attempts) + 1)
+        if len(attempts) == 1:
+            raise error
+        return await original(session)
+
+    monkeypatch.setattr(listing, "next_listing_delay", delay)
+    return attempts
+
+
+async def test_refused_queue_row_lock_logs_warning_and_retries(
+    queue, monkeypatch, caplog
+):
+    """A NOWAIT refusal is contention: no ERROR record, and the read is retried."""
+    attempts = _fail_queue_read_once(
+        monkeypatch,
+        _queue_read_error(asyncpg.exceptions.LockNotAvailableError("row locked")),
+    )
+    with caplog.at_level(logging.WARNING, logger="ge_worker.cli_model_listing"):
+        queue.start()
+        await idle(queue)
+    records = [r for r in caplog.records if r.name == listing.logger.name]
+    assert [r.levelno for r in records] == [logging.WARNING]
+    assert records[0].exc_info is None
+    assert attempts == [1, 2]
+    assert not queue.cli.calls
+
+
+async def test_other_queue_read_error_still_logs_error(queue, monkeypatch, caplog):
+    """Any other failure of the queue read keeps its ERROR record with a traceback."""
+    attempts = _fail_queue_read_once(monkeypatch, RuntimeError("queue gone"))
+    with caplog.at_level(logging.WARNING, logger="ge_worker.cli_model_listing"):
+        queue.start()
+        await idle(queue)
+    records = [r for r in caplog.records if r.name == listing.logger.name]
+    assert [r.levelno for r in records] == [logging.ERROR]
+    assert records[0].exc_info is not None
+    assert attempts == [1, 2]

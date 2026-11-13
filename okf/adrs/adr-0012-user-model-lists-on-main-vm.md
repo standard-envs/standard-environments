@@ -83,7 +83,9 @@ keeps no state on its host and Harbor already installs the picked release per tr
    requests at startup and reconnect. A SQL trigger on inserts, deletions and
    `requested` changes wakes `queue:cli-model-listing` on private
    `ge_worker_queues`. Empty queues have no timer; outstanding leases wake at their
-   actual earliest expiry, and failed queue operations back off. The 30-second
+   actual earliest expiry, and failed queue operations back off. A refused NOWAIT
+   row lock (SQLSTATE 55P03) logs at WARNING and backs off the same way; every other
+   failure logs at ERROR with its traceback. The 30-second
    Schedule is removed; stored lists have no periodic TTL scan.
 4. **The baked CLI, newest release; a past pick reads the newest list.** The
    control-plane image bakes each CLI listing row's newest release
