@@ -50,6 +50,7 @@ from ge_core.harbor.evidence import inspect_completed_runs
 from ge_core.models.trial import RewardStatus
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
+from ge_core.scrubber import scrub as shape_scrub
 
 #: The ingest authorities whose retained evidence a backfill may read.
 ATTESTED_AUTHORITIES = frozenset({"host_attested", "batch_attested"})
@@ -219,6 +220,9 @@ async def fail_stored_attempt(
 ) -> int:
     """Mark a stored trial's attempt failed as live ingest does, and return how many
     scored rewards it rewrote to `agent_failed` errors."""
+    # Ingest scrubs a failure message before storing it; a backfill reads raw files.
+    if failure.message:
+        failure = failure._replace(message=shape_scrub(failure.message))
     trial.harbor_payload = {
         **(trial.harbor_payload or {}),
         ATTEMPT_OUTCOME_KEY: "failed",

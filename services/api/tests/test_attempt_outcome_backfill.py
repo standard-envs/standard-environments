@@ -433,13 +433,16 @@ async def test_the_outcome_backfill_hands_grader_refusals_the_store_resolver(
         seen["outcomes"] = resolve
         return AttemptOutcomeBackfillReport()
 
-    async def refusals(_session, resolve, *, task_bundle_root, job_id, dry_run):
-        """Record the resolver and flags the refusal pass was handed."""
-        seen["refusals"] = (resolve, job_id, dry_run)
+    async def refusals(
+        _session, resolve, *, task_bundle_root, job_id, dry_run, task_storage
+    ):
+        """Record the resolver, flags and task storage the refusal pass was handed."""
+        seen["refusals"] = (resolve, job_id, dry_run, task_storage)
         return [trial_id]
 
     monkeypatch.setattr(cli, "session_scope", session_scope)
     monkeypatch.setattr(cli, "_admin_trial_resolver", lambda _user: "resolver")
+    monkeypatch.setattr(cli, "build_object_storage", lambda _settings: "storage")
     monkeypatch.setattr(cli, "get_settings", lambda: SimpleNamespace(bundle_root=None))
     monkeypatch.setattr(cli, "backfill_attempt_outcomes", backfill)
     monkeypatch.setattr(cli, "backfill_grader_refusals", refusals)
@@ -455,10 +458,44 @@ async def test_the_outcome_backfill_hands_grader_refusals_the_store_resolver(
     )
 
     assert await cli._run_attempt_outcome_backfill(args) == 0
-    assert seen["refusals"] == ("resolver", job_id, True)
+    # Review (1545): task trees held in object storage, as the criteria backfill reads.
+    assert seen["refusals"] == ("resolver", job_id, True, "storage")
     out = capsys.readouterr().out
     assert "grader refusals: would reclassify=1" in out
     assert f"grader_refusal: {trial_id}" in out
+
+
+@pytest.mark.parametrize(
+    ("limit", "after"), [(10, None), (None, UUID(int=1))], ids=["limit", "after"]
+)
+async def test_grader_refusals_refuse_a_page_they_would_ignore(
+    monkeypatch, capsys, limit, after
+) -> None:
+    """Review (1545): the refusal pass reads every candidate, so --limit or --after
+    beside it is refused, not silently ignored. Red before: exit 0, pages unread."""
+    from argparse import Namespace
+
+    from ge_api import cli
+
+    async def untouched(*_args, **_kwargs):
+        """Neither pass may run."""
+        raise AssertionError("ran a pass")
+
+    monkeypatch.setattr(cli, "backfill_attempt_outcomes", untouched)
+    monkeypatch.setattr(cli, "backfill_grader_refusals", untouched)
+    monkeypatch.setattr(cli, "_admin_trial_resolver", lambda _user: "resolver")
+    args = Namespace(
+        limit=limit,
+        job_id=None,
+        dry_run=True,
+        after=after,
+        include_score_reasons=False,
+        include_graded_timeouts=False,
+        include_grader_refusals=True,
+    )
+
+    assert await cli._run_attempt_outcome_backfill(args) == 2
+    assert "scope it with --job-id" in capsys.readouterr().err
 
 
 async def test_a_protected_projection_gets_no_score_reason(monkeypatch) -> None:

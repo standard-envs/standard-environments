@@ -712,7 +712,9 @@ async def test_partial_repair_preserves_dry_run_and_mismatched_scores(
 _ARG_LIMIT = "LLM grading failed: [Errno 7] Argument list too long: 'claude'"
 
 
-def _crash_retained_grade(tmp_path: Path, trial: Trial) -> None:
+def _crash_retained_grade(
+    tmp_path: Path, trial: Trial, message: str = _ARG_LIMIT
+) -> None:
     """Rewrite the retained grade as trial 0018d0bb's crashed grader left it (1545)."""
     path = (
         tmp_path / "jobs" / str(trial.job_id) / "widget__abc1234" / "verifier"
@@ -722,7 +724,7 @@ def _crash_retained_grade(tmp_path: Path, trial: Trial) -> None:
     result.update(
         verifier_result_values={"verifier_crashed": True},
         status="error",
-        message=_ARG_LIMIT,
+        message=message,
     )
     document["grading_run_status"] = "error"
     path.write_text(json.dumps(document))
@@ -812,3 +814,72 @@ async def test_an_errored_row_whose_retained_grade_completed_keeps_its_score(
     assert refused == []
     assert ATTEMPT_OUTCOME_KEY not in trial.harbor_payload
     assert len(await _criteria(session, trial)) == 1
+
+
+async def test_a_backfilled_refusal_stores_the_message_scrubbed(
+    session, users, tmp_path, attested
+) -> None:
+    """Review (1545): ingest scrubs a failure message, and the backfill reads raw
+    grader files. Red before: the key was stored in the failure message verbatim."""
+    from ge_api.services.verifier_details_backfill import backfill_grader_refusals
+    from ge_core.harbor.attempt_outcome import ATTEMPT_FAILURE_KEY
+
+    key = "sk-ant-api03-" + "A" * 90
+    trial = await _stored_trial(session)
+    await _stored_crash_row(session, trial)
+    resolve = _resolver(tmp_path, trial)
+    _crash_retained_grade(tmp_path, trial, f"judge refused: Bearer {key} rejected")
+
+    await backfill_grader_refusals(
+        session, resolve, task_bundle_root=None, job_id=trial.job_id
+    )
+
+    message = trial.harbor_payload[ATTEMPT_FAILURE_KEY]["message"]
+    assert key not in message
+    assert message == (
+        "1 of 1 checks errored: judge refused: Bearer "
+        "[redacted:anthropic-api-key] rejected"
+    )
+
+
+async def test_an_outcome_set_during_the_tree_read_is_kept(
+    session, users, tmp_path, attested, monkeypatch
+) -> None:
+    """Review (1545): the trial is re-read under a lock before the write. Red before:
+    an outcome stored while the grader files were read was overwritten."""
+    from ge_api.services import verifier_details_backfill as backfill
+    from ge_core.harbor.attempt_outcome import ATTEMPT_FAILURE_KEY, ATTEMPT_OUTCOME_KEY
+
+    trial = await _stored_trial(session)
+    await _stored_crash_row(session, trial)
+    resolve = _resolver(tmp_path, trial)
+    _crash_retained_grade(tmp_path, trial)
+    concurrent = {"phase": "agent", "code": "agent_error", "message": None}
+    read = backfill._attested_details
+
+    async def read_then_ingest(*args, **kwargs):
+        """Another writer fails the attempt while this pass reads its files."""
+        details = await read(*args, **kwargs)
+        await session.execute(
+            sa.update(Trial)
+            .where(Trial.trial_id == trial.trial_id)
+            .values(
+                harbor_payload={
+                    **trial.harbor_payload,
+                    ATTEMPT_OUTCOME_KEY: "failed",
+                    ATTEMPT_FAILURE_KEY: concurrent,
+                }
+            )
+            .execution_options(synchronize_session=False)
+        )
+        return details
+
+    monkeypatch.setattr(backfill, "_attested_details", read_then_ingest)
+
+    refused = await backfill.backfill_grader_refusals(
+        session, resolve, task_bundle_root=None, job_id=trial.job_id
+    )
+
+    assert refused == []
+    await session.refresh(trial)
+    assert trial.harbor_payload[ATTEMPT_FAILURE_KEY] == concurrent

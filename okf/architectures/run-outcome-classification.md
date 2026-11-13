@@ -262,9 +262,10 @@ means and leaderboards with nothing on the row showing the crash.
 The details registry (`VERIFIER_DETAIL_FORMATS` in `verifier_details.py`) now
 carries the grader's own statement: a converter puts the reason under
 `UNSCORED_KEY` (`unscored`) in the detail it returns. The `grade_details.json`
-row sets it when a verifier result's `status` is not `ok` ("N of M checks
-errored: <first message>") or the run's status is not `completed` (its scoring
-error, else the status). `classify_grader_refusal` reads it from every root and
+row sets it when the run's `grading_run_status` is present and not `completed`,
+naming the checks whose `status` is not `ok` ("N of M checks errored: <first
+message>"), else the run's scoring error, else the status. A `completed` run with
+an errored check keeps its score. `classify_grader_refusal` reads it from every root and
 step dimension and fails the attempt in the verifier phase (`verifier_not_scored`,
 retryable, not automatic), whatever reward the grader wrote. It runs after
 `classify_verifier_phase` in live ingest (Docker and Batch lanes alike), admin
@@ -979,9 +980,13 @@ criterion row is a candidate; its retained grader files, read through the
 details registry and re-attested as the criteria backfill reads them, decide.
 A refusal it reclassifies gets the same rewrite live ingest does
 (`fail_stored_attempt`): errored `agent_failed` rewards, the failure on the
-payload, criterion rows cleared. A run-status-only refusal with no crashed check
-is never a candidate (none were stored on 2026-11-13). It writes only on a run
-without `--dry-run`, and has not been run on production.
+payload, criterion rows cleared, and the message scrubbed as ingest scrubs it. It
+re-reads each trial under a row lock before writing and keeps an outcome another
+writer set meanwhile. Task trees come from the bundle root or object storage, as
+for the criteria backfill. It reads every candidate, so `--limit` and `--after`
+beside it are refused; scope it with `--job-id`. A run-status-only refusal with no
+crashed check is never a candidate (none were stored on 2026-11-13). It writes only
+on a run without `--dry-run`, and has not been run on production.
 
 ## Evidence status — 2026-09-05
 

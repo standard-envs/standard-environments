@@ -331,6 +331,18 @@ def test_a_grader_that_judged_every_check_or_scored_by_its_own_rule_counts() -> 
     assert classify_grader_refusal(blank) is None
 
 
+def test_a_completed_run_with_one_crashed_check_keeps_its_score() -> None:
+    """Review (1545): the runner's own status, not a crashed check, says it did not
+    score. Red before: a `completed` run with one errored check was failed."""
+    from ge_core.harbor.attempt_outcome import classify_grader_refusal
+
+    details = _apex_details(
+        (1.0, "ok", ""), (0.0, "error", _BAD_SHAPE), run_status="completed"
+    )
+
+    assert classify_grader_refusal(details) is None
+
+
 def test_verifier_stdout_is_read_from_the_trial_directory(tmp_path) -> None:
     from ge_core.harbor.attempt_outcome import collect_verifier_stdout
 

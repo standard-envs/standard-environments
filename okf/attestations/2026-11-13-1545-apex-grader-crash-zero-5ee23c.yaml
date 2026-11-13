@@ -36,3 +36,17 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named because test_reward_details.py gained an apex grade_details crash test. Searched this note for grade_details, apex, unscored and test_reward_details: it describes RewardKit reward-details.json, whose shape is unchanged; the unscored field lives only in details converted from grade_details. Not re-read otherwise."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/1545-apex-grader-crash-zero"
+  at: "2026-11-13T23:53:18Z"
+  kind: reread
+  status: pass
+  method: "Read the amended section and backfill paragraph against _grading_run_refusal, fail_stored_attempt's shape_scrub, backfill_grader_refusals' locked re-read and task_storage, and cli._run_attempt_outcome_backfill; the five new review tests failed with the fixes reverted and pass with them. The rest of the note was not re-read."
+  details: "Review fixes (1545): the grade_details refusal now needs a run status other than completed (a completed run with an errored check keeps its score); the backfill scrubs the message, re-reads each trial under a lock, reads task trees from object storage and refuses --limit/--after."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/1545-apex-grader-crash-zero"
+  at: "2026-11-13T23:53:20Z"
+  kind: reread
+  status: pass
+  method: "Read the amended sentence against verifier_details._grading_run_refusal and cli_run_import._status. The rest of the note was not re-read."
+  details: "The grader-refusal sentence now says the refusal is a run status other than completed."

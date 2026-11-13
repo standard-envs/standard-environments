@@ -346,9 +346,14 @@ async def backfill_grader_refusals(
     task_bundle_root: Path | None,
     job_id: UUID | None = None,
     dry_run: bool = False,
+    task_storage: ObjectStorage | None = None,
 ) -> list[UUID]:
     """1545: fail stored attempts whose grader said its run did not score; an errored
     criterion row picks a candidate and its attested retained grader files decide."""
+    # Review (1545): a refusal with no crashed check stores no errored row and is never
+    # picked; none were stored (all 85 production `grading_run_status: "error"` runs
+    # crashed a check, 2026-11-13), and ingest fails new ones. Live ingest stores the
+    # errored rows this reads, so it needs no other backfill first.
     query = (
         sa.select(Trial.trial_id)
         .where(
@@ -368,14 +373,30 @@ async def backfill_grader_refusals(
         if trial is None:
             continue
         details = await _attested_details(
-            session, resolve, trial, task_bundle_root=task_bundle_root
+            session,
+            resolve,
+            trial,
+            task_bundle_root=task_bundle_root,
+            task_storage=task_storage,
         )
         failure = classify_grader_refusal(details)
         if failure is None:
             continue
+        # Lock and re-read before writing: an outcome set meanwhile is kept.
+        locked = await session.scalar(
+            sa.select(Trial)
+            .where(
+                Trial.trial_id == trial_id,
+                ~Trial.harbor_payload.has_key(ATTEMPT_OUTCOME_KEY),
+            )
+            .execution_options(populate_existing=True)
+            .with_for_update(key_share=True)
+        )
+        if locked is None:
+            continue
         failed.append(trial_id)
         if not dry_run:
-            await fail_stored_attempt(session, trial, failure)
+            await fail_stored_attempt(session, locked, failure)
     if not dry_run:
         await session.flush()
     return failed

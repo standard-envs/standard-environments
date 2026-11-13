@@ -4509,8 +4509,15 @@ async def _run_attempt_outcome_backfill(args: argparse.Namespace) -> int:
     if args.limit is not None and args.limit <= 0:
         print("error: --limit must be positive", file=sys.stderr)
         return 2
-    # Score reasons and grader refusals read stored trees; the agent-failure pass
-    # is database-only.
+    if args.include_grader_refusals and (args.limit is not None or args.after):
+        print(
+            "error: --include-grader-refusals reads every candidate; scope it with "
+            "--job-id, not --limit or --after",
+            file=sys.stderr,
+        )
+        return 2
+    # Review (1545): score reasons and grader refusals read stored trees, so each is
+    # its own flag and the default agent-failure pass stays database-only.
     resolve = (
         _admin_trial_resolver("attempt-outcome-backfill")
         if args.include_score_reasons or args.include_grader_refusals
@@ -4529,14 +4536,14 @@ async def _run_attempt_outcome_backfill(args: argparse.Namespace) -> int:
         )
     verb = "would reclassify" if args.dry_run else "reclassified"
     if args.include_grader_refusals:
-        assert resolve is not None
         async with session_scope() as session:
             refused = await backfill_grader_refusals(
                 session,
-                resolve,
+                resolve or _admin_trial_resolver("attempt-outcome-backfill"),
                 task_bundle_root=get_settings().bundle_root,
                 job_id=args.job_id,
                 dry_run=args.dry_run,
+                task_storage=build_object_storage(get_settings()),
             )
         print(f"grader refusals: {verb}={len(refused)}")
         for trial_id in refused[:50]:

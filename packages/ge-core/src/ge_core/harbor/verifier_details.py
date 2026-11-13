@@ -124,14 +124,14 @@ def _grade_details(
 def _grading_run_refusal(
     document: Mapping[str, Any], criteria: list[dict[str, Any]]
 ) -> str | None:
-    """Why the runner did not score: a check that crashed, or a run not `completed`;
-    it then writes `final_score` 0.0 beside its own "Cannot compute score"."""
-    crashed = [criterion["error"] for criterion in criteria if "error" in criterion]
-    if crashed:
-        return f"{len(crashed)} of {len(criteria)} checks errored: {crashed[0]}"
+    """Why the runner did not score: its run status is not `completed`, named by the
+    checks that crashed, else its scoring error; a `completed` run keeps its score."""
     status = document.get("grading_run_status")
     if status is None or status == "completed":
         return None
+    crashed = [criterion["error"] for criterion in criteria if "error" in criterion]
+    if crashed:
+        return f"{len(crashed)} of {len(criteria)} checks errored: {crashed[0]}"
     scoring = document.get("scoring_results")
     values = (
         scoring.get("scoring_method_result_values")

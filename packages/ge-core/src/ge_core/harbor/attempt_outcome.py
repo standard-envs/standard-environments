@@ -629,6 +629,9 @@ def classify_grader_refusal(
     root or step) graded nothing, whatever reward it wrote (1545)."""
     from ge_core.harbor.reward_details import InvalidRewardDetails, detail_leaves
 
+    # Review (1545): only registry converters write `UNSCORED_KEY`. RewardKit's details
+    # schema has no such field, and a verifier writing one itself is the grader's own
+    # declaration, which this rule honours.
     for detail in (reward_details or {}).values():
         try:
             leaves = detail_leaves(detail)
