@@ -38,6 +38,20 @@ class Filter:
     only_labels: bool = True
 
 
+class QuotaExceeded(GmailError):
+    """Gmail refused the call for a rate limit: a 429, or the reason `rateLimitExceeded` its
+    403 for the mailbox's per-minute allowance carries (recorded 2026-11-12)."""
+
+
+def _refusal(body: dict[str, Any], response: httpx.Response) -> GmailError:
+    """The error for a refused call: `QuotaExceeded` for a rate limit, else the API's own message."""
+    error = body.get("error", {})
+    reasons = {item.get("reason") for item in error.get("errors", [])}
+    limited = response.status_code == 429 or "rateLimitExceeded" in reasons
+    kind = QuotaExceeded if limited else GmailError
+    return kind(str(error.get("message", response.text)), response.status_code)
+
+
 class HistoryExpired(GmailError):
     """The stored cursor is older than Gmail keeps history (a 404 on history.list)."""
 
@@ -60,6 +74,8 @@ class History:
 
     message_ids: list[str]
     history_id: int
+    #: The history record each message was added at; a cursor at an earlier record reads it again.
+    added_at: dict[str, int] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -151,6 +167,7 @@ class GmailClient:
         """Bind a bearer-token source and the API host."""
         self._token = token
         self._http = httpx.Client(base_url=base_url, transport=transport, timeout=30.0)
+        self._labels: list[Label] | None = None
 
     def close(self) -> None:
         """Release the HTTP connection pool."""
@@ -174,13 +191,15 @@ class GmailClient:
         response = self._call(method, path, **kwargs)
         body: dict[str, Any] = response.json()
         if response.is_error:
-            raise GmailError(body.get("error", {}).get("message", response.text), response.status_code)
+            raise _refusal(body, response)
         return body
 
     def labels(self) -> list[Label]:
-        """Return every label in the mailbox."""
-        body = self._checked("GET", "/labels")
-        return [Label(id=raw["id"], name=raw["name"]) for raw in body["labels"]]
+        """Return every label in the mailbox, listed once for this client's lifetime."""
+        if self._labels is None:
+            body = self._checked("GET", "/labels")
+            self._labels = [Label(id=raw["id"], name=raw["name"]) for raw in body["labels"]]
+        return list(self._labels)
 
     def label_id(self, name: str) -> str | None:
         """Return the id of the label called `name`, if it exists."""
@@ -193,12 +212,15 @@ class GmailClient:
             return existing
         response = self._call("POST", "/labels", json={"name": name})
         if response.status_code == 409:  # another job created it between the two calls
+            self._labels = None  # so the list is read again, with the other job's label in it
             created = self.label_id(name)
             if created is not None:
                 return created
         body: dict[str, Any] = response.json()
         if response.is_error:
-            raise GmailError(body.get("error", {}).get("message", response.text), response.status_code)
+            raise _refusal(body, response)
+        if self._labels is not None:
+            self._labels.append(Label(id=str(body["id"]), name=name))
         return str(body["id"])
 
     def label(self, message_id: str, label: str, *, remove: Sequence[str] = ()) -> None:
@@ -216,19 +238,19 @@ class GmailClient:
             "historyTypes": "messageAdded",
             "labelId": label_id,
         }
-        message_ids: dict[str, None] = {}
+        message_ids: dict[str, int] = {}
         while True:
             response = self._call("GET", "/history", params=params)
             body = response.json()
             if response.status_code == 404:
                 raise HistoryExpired(body.get("error", {}).get("message", response.text))
             if response.is_error:
-                raise GmailError(body.get("error", {}).get("message", response.text), response.status_code)
+                raise _refusal(body, response)
             for record in body.get("history", []):
                 for added in record.get("messagesAdded", []):
-                    message_ids[added["message"]["id"]] = None
+                    message_ids.setdefault(added["message"]["id"], int(record["id"]))
             if not body.get("nextPageToken"):
-                return History(list(message_ids), int(body["historyId"]))
+                return History(list(message_ids), int(body["historyId"]), message_ids)
             params["pageToken"] = body["nextPageToken"]
 
     def address(self) -> str:
@@ -264,7 +286,7 @@ class GmailClient:
         if response.status_code == 404:
             raise MessageGone(raw.get("error", {}).get("message", response.text))
         if response.is_error:
-            raise GmailError(raw.get("error", {}).get("message", response.text), response.status_code)
+            raise _refusal(raw, response)
         text, links = _text_and_links(raw["payload"])
         return Message(
             id=raw["id"],

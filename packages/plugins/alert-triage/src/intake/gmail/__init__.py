@@ -9,6 +9,17 @@ from .client import (
     Label,
     Message,
     MessageGone,
+    QuotaExceeded,
 )
 
-__all__ = ["Filter", "GmailClient", "GmailError", "History", "HistoryExpired", "Label", "Message", "MessageGone"]
+__all__ = [
+    "Filter",
+    "GmailClient",
+    "GmailError",
+    "History",
+    "HistoryExpired",
+    "Label",
+    "Message",
+    "MessageGone",
+    "QuotaExceeded",
+]

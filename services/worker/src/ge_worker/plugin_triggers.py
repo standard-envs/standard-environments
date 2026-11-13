@@ -38,7 +38,8 @@ from ge_worker.batch_events import PubSubSubscription, Received, Subscription
 
 logger = logging.getLogger(__name__)
 
-# polling-allowed: retry TriggerConsumer._loop failure-only backoff before the next pull
+# polling-allowed: retry TriggerConsumer._wait failure-only backoff before the next pull
+# (a fault, or the wait a rate-limited source asked for in `TriggerBatch.retry_after`).
 #: Seconds to wait after a failed pull, intake or launch before the next try.
 _RETRY_SECONDS = 5.0
 
@@ -78,24 +79,29 @@ class TriggerConsumer:
         await asyncio.gather(*(self._loop(trigger, stop) for trigger in self._triggers))
 
     async def _loop(self, trigger: Trigger, stop: asyncio.Event) -> None:
-        """Pull and handle batches; a failure leaves its messages to be redelivered."""
+        """Pull and handle batches; a failure leaves its messages to be redelivered, and
+        a read its source cut short waits as long as the source asked."""
         while not stop.is_set():
             try:
                 batch = await trigger.subscription.pull()
-                if batch:
-                    await self.handle(trigger, batch)
+                if batch and (wait := await self.handle(trigger, batch)) is not None:
+                    await self._wait(stop, wait)
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # noqa: BLE001 -- the consumer outlives one fault
                 logger.warning("%s trigger failed: %s", trigger.plugin, scrub(str(exc)))
-                with contextlib.suppress(TimeoutError):
-                    await asyncio.wait_for(stop.wait(), _RETRY_SECONDS)
+                await self._wait(stop, _RETRY_SECONDS)
 
-    async def handle(self, trigger: Trigger, batch: Sequence[Received]) -> None:
+    async def _wait(self, stop: asyncio.Event, seconds: float) -> None:
+        """Wait before the next pull (a failure, a source limit), unless stopped."""
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(stop.wait(), seconds)
+
+    async def handle(self, trigger: Trigger, batch: Sequence[Received]) -> float | None:
         """Run the intake once for the batch and launch its events. While launching is
         off or the launcher unusable nothing is read; a refused launch keeps the
         intake's state, so the next message reads the same mail again. Any other
-        failure nacks the batch."""
+        failure nacks the batch. Returns the wait a cut-short read asked for, if any."""
         ack_ids = [message.ack_id for message in batch]
         async with self._sessions() as session:
             launcher, why = await event_launcher(session, trigger.plugin)
@@ -108,7 +114,7 @@ class TriggerConsumer:
         if launcher is None:
             logger.info("%s trigger not read: %s", trigger.plugin, why)
             await trigger.subscription.ack(ack_ids)
-            return
+            return None
         try:
             result = await asyncio.to_thread(
                 trigger.intake,
@@ -125,7 +131,11 @@ class TriggerConsumer:
         except Exception:
             await trigger.subscription.nack(ack_ids)
             raise
+        if result.retry_after is not None:
+            await trigger.subscription.nack(ack_ids)
+            return result.retry_after
         await trigger.subscription.ack(ack_ids)
+        return None
 
     async def _launch_all(self, name: str, events: Sequence[TriggerEvent]) -> bool:
         """Launch each event in its own commit; False at the first refusal, which says

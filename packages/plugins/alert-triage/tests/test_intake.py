@@ -38,6 +38,13 @@ def _recorded(name: str) -> Any:
     return json.loads((DATA / name).read_text())
 
 
+def _quota_refusal() -> httpx.Response:
+    """Gmail's refusal for the per-minute allowance, recorded 2026-11-12 on `GET /labels`
+    (project number changed; its trailing Help detail was not captured)."""
+    recorded = _recorded("quota-exceeded.json")
+    return httpx.Response(recorded["status"], json=recorded["body"])
+
+
 class Mailbox:
     """Gmail's recorded responses behind `httpx.MockTransport`, by route."""
 
@@ -51,12 +58,26 @@ class Mailbox:
         self.secrets: Any = None
         self.modified: list[str] = []
         self.extra_labels: list[dict[str, str]] = []
+        #: Message ids Gmail refuses to read for quota, and each message's own history record id.
+        self.over_quota: set[str] = set()
+        self.all_over_quota = False
+        #: Messages whose label write Gmail refuses for quota, and a mailbox the token cannot read.
+        self.over_quota_labels: set[str] = set()
+        self.forbidden = False
+        #: The mailbox history id a label's listing answers with, when not the recorded one.
+        self.listed_through: dict[str, int] = {}
+        self.records: dict[str, int] = {}
 
     def handle(self, request: httpx.Request) -> httpx.Response:
         """Answer one Gmail call the way the API did when it was recorded."""
         self.requests.append(request)
         if self.down:
             raise httpx.ConnectError("gmail is down")
+        if self.all_over_quota:
+            return _quota_refusal()
+        if self.forbidden:
+            error = {"code": 403, "message": "Request had insufficient authentication scopes."}
+            return httpx.Response(403, json={"error": {**error, "status": "PERMISSION_DENIED"}})
         path = request.url.path.removeprefix("/gmail/v1/users/me")
         if path == "/labels":
             if request.method == "POST":
@@ -72,16 +93,26 @@ class Mailbox:
             ids = self.added[request.url.params["labelId"]]
             body = copy.deepcopy(_recorded("history-added.json")["body"])
             body["history"][0]["messagesAdded"] = [{"message": {"id": mail_id, "threadId": mail_id}} for mail_id in ids]
+            if self.records:
+                # One record per message, as Gmail lists a backlog (each record has its own id).
+                added = [{"message": {"id": mail_id, "threadId": mail_id}} for mail_id in ids]
+                body["history"] = [{"id": str(self.records[a["message"]["id"]]), "messagesAdded": [a]} for a in added]
             if not ids:
-                body = _recorded("history-empty.json")["body"]
+                body = copy.deepcopy(_recorded("history-empty.json")["body"])
+            if listed_through := self.listed_through.get(request.url.params["labelId"]):
+                body["historyId"] = str(listed_through)
             return httpx.Response(200, json=body)
         if path == "/messages":
             label = request.url.params["labelIds"]
             return httpx.Response(200, json={"messages": [{"id": i} for i in self.added[label]]})
         mail_id = path.removeprefix("/messages/")
         if mail_id.endswith("/modify"):
+            if mail_id.removesuffix("/modify") in self.over_quota_labels:
+                return _quota_refusal()
             self.modified.append(mail_id.removesuffix("/modify"))
             return httpx.Response(200, json={})
+        if mail_id in self.over_quota:
+            return _quota_refusal()
         if mail_id not in self.messages:
             error = {"code": 404, "message": "Requested entity was not found."}
             return httpx.Response(404, json={"error": error})
@@ -269,6 +300,120 @@ def test_the_cursor_never_moves_back(ingest, mailbox) -> None:
     batch = ingest(_context(cursor=4_000_000), [NOTICE])
 
     assert batch.state == {CURSOR_KEY: "4000000"}
+
+
+def _backlog(mailbox: Mailbox) -> None:
+    """Three Google alerts about three policies, each added at its own history record."""
+    mailbox.added = {AIKIDO_LABEL: [], GCP_LABEL: ["m-1", "m-2", "m-3"]}
+    mailbox.messages = {m: _recorded("message-google-cloud-error-messages.json") for m in mailbox.added[GCP_LABEL]}
+    mailbox.records = {"m-1": 3862300, "m-2": 3862400, "m-3": 3862500}
+    for number, mail in enumerate(mailbox.messages, start=1):
+        mailbox.header(mail, "subject", f"[ALERT - No severity] Policy {number} on general-envs")
+
+
+def test_a_backlog_cut_short_by_gmails_quota_keeps_what_it_read(ingest, mailbox) -> None:
+    """2026-11-12: a day of unread alerts cost more than a minute of Gmail's allowance, and every
+    retry began again. The read part is returned, and the cursor stops before the unread mail."""
+    _backlog(mailbox)
+    mailbox.over_quota = {"m-3"}
+
+    batch = ingest(_context(), [NOTICE])
+
+    assert [e.key for e in batch.events] == ["m-1", "m-2"]
+    assert batch.state == {CURSOR_KEY: "3862400"}
+    assert batch.retry_after == 60
+
+
+def test_a_quota_cut_never_passes_what_an_earlier_labels_listing_covered(ingest, mailbox) -> None:
+    """Greptile, PR 1817: labels are listed one after another, so mail can land under the first
+    after its listing; the cursor stays at or below what every listing covered."""
+    _backlog(mailbox)
+    mailbox.listed_through = {AIKIDO_LABEL: 3862350}
+    mailbox.over_quota = {"m-3"}
+
+    batch = ingest(_context(), [NOTICE])
+
+    assert [e.key for e in batch.events] == ["m-1", "m-2"]
+    assert batch.state == {CURSOR_KEY: "3862350"}
+
+
+def test_a_quota_cut_inside_one_history_record_reads_that_record_again(ingest, mailbox) -> None:
+    """Gmail can add two messages at one record, so the cursor stays at the record before it."""
+    _backlog(mailbox)
+    mailbox.records = {"m-1": 3862300, "m-2": 3862400, "m-3": 3862400}
+    mailbox.over_quota = {"m-3"}
+
+    batch = ingest(_context(), [NOTICE])
+
+    assert [e.key for e in batch.events] == ["m-1", "m-2"]
+    assert batch.state == {CURSOR_KEY: "3862300"}
+
+
+def test_the_next_read_after_a_quota_cut_takes_up_where_it_stopped(ingest, mailbox) -> None:
+    """The stored cursor is the last read record, and Gmail lists what was added after it."""
+    _backlog(mailbox)
+    mailbox.added[GCP_LABEL] = ["m-3"]
+
+    batch = ingest(_context(cursor=3862400), [NOTICE])
+
+    assert [e.key for e in batch.events] == ["m-3"]
+    assert batch.retry_after is None
+
+
+def test_a_label_gmails_quota_refuses_stops_the_read_before_that_mail(ingest, mailbox) -> None:
+    """The mail whose label was refused is read again next time, so it still gets its label."""
+    _backlog(mailbox)
+    for mail in mailbox.messages:
+        mailbox.header(mail, "subject", GCP_SUBJECT)
+    mailbox.over_quota_labels = {"m-3"}
+
+    batch = ingest(_context(), [NOTICE])
+
+    assert ([e.key for e in batch.events], mailbox.modified) == (["m-1"], ["m-2"])
+    assert (batch.state, batch.retry_after) == ({CURSOR_KEY: "3862400"}, 60)
+
+
+def test_a_403_that_is_no_rate_limit_still_fails_the_read(ingest, mailbox) -> None:
+    """A missing permission is no allowance to wait for: the batch fails as before."""
+    _backlog(mailbox)
+    mailbox.forbidden = True
+
+    with pytest.raises(Exception, match="insufficient authentication scopes"):
+        ingest(_context(), [NOTICE])
+
+
+def test_a_quota_refusal_on_the_first_mail_waits_and_stores_nothing(ingest, mailbox) -> None:
+    """Nothing was read, so nothing is launched and the cursor stays; the read is tried a minute later."""
+    _backlog(mailbox)
+    mailbox.over_quota = {"m-1"}
+
+    batch = ingest(_context(), [NOTICE])
+
+    assert (batch.events, dict(batch.state), batch.retry_after) == ((), {}, 60)
+
+
+def test_a_quota_refusal_on_the_listing_waits_and_stores_nothing(ingest, mailbox) -> None:
+    """2026-11-12: Gmail also refused the label, profile and history reads that come before any mail."""
+    _backlog(mailbox)
+    mailbox.all_over_quota = True
+
+    batch = ingest(_context(), [NOTICE])
+
+    assert (batch.events, dict(batch.state), batch.retry_after) == ((), {}, 60)
+
+
+def test_one_read_lists_the_mailboxs_labels_once_however_much_mail_it_labels(ingest, mailbox) -> None:
+    """2026-11-12: one pass listed the labels 152 times, once per label it wrote."""
+    mailbox.added = {AIKIDO_LABEL: [], GCP_LABEL: ["m-1", "m-2", "m-3"]}
+    mailbox.messages = {m: _recorded("message-google-cloud-error-messages.json") for m in ("m-1", "m-2", "m-3")}
+    for mail in mailbox.messages:
+        mailbox.header(mail, "subject", GCP_SUBJECT)
+
+    ingest(_context(), [NOTICE])
+
+    assert mailbox.modified == ["m-2", "m-3"]
+    listings = [r for r in mailbox.requests if r.url.path.endswith("/labels") and r.method == "GET"]
+    assert len(listings) == 1
 
 
 def test_gmail_being_down_raises_so_pubsub_redelivers(ingest, mailbox) -> None:
