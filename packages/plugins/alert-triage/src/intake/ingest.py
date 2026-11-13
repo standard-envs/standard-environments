@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 
 from ge_core.plugin_trigger import TriggerBatch, TriggerContext, TriggerEvent, TriggerMessage
 
-from .gmail import GmailClient, HistoryExpired, MessageGone
+from .gmail import GmailClient, HistoryExpired, MessageGone, QuotaExceeded
 from .gmail.mailbox import gmail_client
 from .labels import NO_ACTION
 from .record import PullStates, no_run_reason, past_attempts
@@ -22,21 +22,32 @@ logger = logging.getLogger(__name__)
 # anything it finds twice is dropped by the stored message id.
 _RELIST_MARGIN = timedelta(hours=1)
 
+# Gmail's allowance is per mailbox per minute (`totalQueryCostPerMinutePerUser`), so a read it
+# cut short is taken up again a minute later.
+_QUOTA_WINDOW_SECONDS = 60.0
 
-def _added(gmail: GmailClient, cursor: int, read_at: datetime, label_ids: Sequence[str]) -> tuple[list[str], int]:
-    """Return message ids added under the labels and the next cursor."""
-    ids: dict[str, None] = {}
+
+def _added(
+    gmail: GmailClient, cursor: int, read_at: datetime, label_ids: Sequence[str]
+) -> tuple[dict[str, int | None], int]:
+    """Return the messages added under the labels, oldest first, each with the history record it
+    was added at (none after a re-list), and the next cursor."""
     try:
         histories = [gmail.added_since(cursor, label_id) for label_id in label_ids]
     except HistoryExpired:
         next_cursor = gmail.history_id()  # read first, so nothing lands between this and the list
+        listed: dict[str, int | None] = {}
         for label_id in label_ids:
-            ids.update(dict.fromkeys(gmail.message_ids(label_id, after=read_at - _RELIST_MARGIN)))
-        return list(ids), next_cursor
+            listed.update(dict.fromkeys(gmail.message_ids(label_id, after=read_at - _RELIST_MARGIN)))
+        return listed, next_cursor
+    added: dict[str, int] = {}
     for history in histories:
-        ids.update(dict.fromkeys(history.message_ids))
+        for message_id, record in history.added_at.items():
+            added[message_id] = min(record, added.get(message_id, record))
+    by_record = sorted(added.items(), key=lambda item: item[1])
+    ordered: dict[str, int | None] = {message_id: record for message_id, record in by_record}
     # Each read covers its label only up to its own id, so the lowest is what all of them cover.
-    return list(ids), min((history.history_id for history in histories), default=cursor)
+    return ordered, min((history.history_id for history in histories), default=cursor)
 
 
 def _label(gmail: GmailClient, message_id: str) -> None:
@@ -50,6 +61,16 @@ def _label(gmail: GmailClient, message_id: str) -> None:
 def ingest(context: TriggerContext, messages: Sequence[TriggerMessage]) -> TriggerBatch:
     """Handle one batch of notices (pointers, so their bodies are ignored); any failure leaves the stored
     cursor alone, so Pub/Sub's redelivery retries it."""
+    try:
+        return _read(context)
+    except QuotaExceeded:
+        # Refused before any mail could be kept (the listing itself): read again once the allowance is back.
+        logger.warning("gmail's allowance ran out before the alert mail was listed")
+        return TriggerBatch(retry_after=_QUOTA_WINDOW_SECONDS)
+
+
+def _read(context: TriggerContext) -> TriggerBatch:
+    """Read the mail added since the cursor; a read Gmail's allowance cuts short keeps what it read."""
     senders = stored_senders(context.state)
     with SecretStore(context.project, token=context.token) as secrets, gmail_client(secrets) as gmail:
         mailbox = gmail.address()
@@ -64,13 +85,23 @@ def ingest(context: TriggerContext, messages: Sequence[TriggerMessage]) -> Trigg
         started: set[str] = set()
         pull_state = PullStates(secrets)
         now = datetime.now(UTC)
-        for message_id in ids:
+        retry_after: float | None = None
+        for read, (message_id, record_id) in enumerate(ids.items()):
             try:
                 message = gmail.message(message_id)
             except MessageGone:
                 # Deleted since the listing: nothing to read, and a retry could not bring it back.
                 logger.info("alert mail %s is gone from the mailbox", message_id)
                 continue
+            except QuotaExceeded:
+                if record_id is None:
+                    raise  # a re-list has no record to stop at, so it is read again whole
+                # Keep what was read: the cursor stops at the last record before this message's, an id
+                # Gmail itself gave (it may refuse one it did not). Mail sharing this record is read again.
+                logger.warning("gmail's allowance ran out with %d of %d alert mails unread", len(ids) - read, len(ids))
+                before = [record for record in list(ids.values())[:read] if record is not None and record < record_id]
+                next_cursor, retry_after = max(before, default=int(stored.value)), _QUOTA_WINDOW_SECONDS
+                break
             verdict = check(message, senders)
             if verdict.sender is None:
                 continue
@@ -118,4 +149,6 @@ def ingest(context: TriggerContext, messages: Sequence[TriggerMessage]) -> Trigg
                 )
             )
     # The cursor never moves back: the standalone store keeps the greater of the two.
-    return TriggerBatch(tuple(events), {key: str(max(int(stored.value), next_cursor))})
+    if retry_after and next_cursor <= int(stored.value):
+        return TriggerBatch(tuple(events), retry_after=retry_after)  # nothing new to store
+    return TriggerBatch(tuple(events), {key: str(max(int(stored.value), next_cursor))}, retry_after)

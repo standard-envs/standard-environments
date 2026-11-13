@@ -73,6 +73,9 @@ class TriggerBatch:
 
     events: tuple[TriggerEvent, ...] = ()
     state: Mapping[str, str] = field(default_factory=dict)
+    #: Seconds until the source can be read again when it cut this read short (a rate
+    #: limit); the worker stores the state, waits, and has the same notices redelivered.
+    retry_after: float | None = None
 
 
 #: A plain function the worker runs in a thread: it may block on its source.
