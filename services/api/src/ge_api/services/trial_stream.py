@@ -30,7 +30,7 @@ from ge_api.db.tables import (
 )
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkTask
 from ge_api.services.authoring import AuthoringNotFound, get_draft
-from ge_api.services.benchmark_access import shared_job
+from ge_api.services.benchmark_access import lineage_parent, shared_job
 from ge_api.services.job_logs import (
     REMOTE_PHASE_LANES,
     credential_scrubber,
@@ -370,14 +370,7 @@ async def trial_stream_subjects(
         .select_from(seed)
         .join(child, child.job_id == seed.c.job_id)
         .outerjoin(source_trial, source_trial.trial_id == child.retry_of_trial_id)
-        .join(
-            parent,
-            sa.or_(
-                parent.job_id == child.retry_of_job_id,
-                parent.job_id == child.source_agent_job_id,
-                parent.job_id == source_trial.job_id,
-            ),
-        )
+        .join(parent, lineage_parent(child, parent, source_trial))
     )
     chain = (
         await session.execute(sa.select(lineage.c.job_id, lineage.c.task_id))
