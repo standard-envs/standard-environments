@@ -181,6 +181,18 @@ def benchmark_evaluation_access(
     )
 
 
+def lineage_parent(
+    child: Any, parent: Any, source_trial: Any
+) -> sa.ColumnElement[bool]:
+    """Whether *parent* is the job *child* retries, takes its agent run from, or
+    regrades a trial of; *source_trial* is the trial `child.retry_of_trial_id` names."""
+    return sa.or_(
+        parent.job_id == child.retry_of_job_id,
+        parent.job_id == child.source_agent_job_id,
+        parent.job_id == source_trial.job_id,
+    )
+
+
 def _in_shared_run(shared: Any, job_id: Any) -> sa.ColumnElement[bool]:
     """Whether a run in `shared` launched this job or holds it as a replacement."""
     member, execution = aliased(RunGroupJob), aliased(RunGroupAttemptExecution)
@@ -201,6 +213,10 @@ def shared_job(principal: Principal, job_id: Any) -> sa.ColumnElement[bool]:
     """Share pinned retries; a changed task version requires independent read access."""
     # Read from the job outward: its own run, then its parents only when it names one.
     # Measured 2026-11-13: walking down from every shared run cost each read 130 ms.
+    # Review (pre-push, the walk now runs per row and may slow bulk reads) checked on
+    # production 2026-11-13: only a job naming a parent starts a walk (456 of 14,531),
+    # and bulk reads got faster (count over every job 292 to 70 ms, every trial 164 to
+    # 98 ms); `test_shared_job_walk_up.py` holds the walk to those jobs.
     shared = sa.select(RunGroup.group_id).where(shared_group(principal)).cte()
     start, first = aliased(JobSubmission), aliased(JobSubmission)
     chain = (
@@ -233,14 +249,7 @@ def shared_job(principal: Principal, job_id: Any) -> sa.ColumnElement[bool]:
         )
         .select_from(chain)
         .outerjoin(source_trial, source_trial.trial_id == chain.c.retry_of_trial_id)
-        .join(
-            parent,
-            sa.or_(
-                parent.job_id == chain.c.retry_of_job_id,
-                parent.job_id == chain.c.source_agent_job_id,
-                parent.job_id == source_trial.job_id,
-            ),
-        )
+        .join(parent, lineage_parent(chain.c, parent, source_trial))
         .where(
             sa.or_(
                 chain.c.task_id.is_not_distinct_from(parent.task_id),

@@ -2,6 +2,7 @@
 down from every shared run granted."""
 
 import json
+from datetime import UTC, datetime
 
 import pytest
 import sqlalchemy as sa
@@ -154,14 +155,16 @@ LENT = {
 }
 
 
-async def _granted(session, jobs, form) -> tuple[set[str], set[str]]:
-    """The fixture's jobs *form* grants, asked by job row and by trial row."""
+async def _granted(
+    session, jobs, form, reader: Principal = READER
+) -> tuple[set[str], set[str]]:
+    """The fixture's jobs *form* grants *reader*, asked by job row and by trial row."""
     names = {job.job_id: name for name, job in jobs.items() if name[0] != "_"}
     by_job = await session.scalars(
-        sa.select(JobSubmission.job_id).where(form(READER, JobSubmission.job_id))
+        sa.select(JobSubmission.job_id).where(form(reader, JobSubmission.job_id))
     )
     by_trial = await session.scalars(
-        sa.select(Trial.job_id).where(form(READER, Trial.job_id))
+        sa.select(Trial.job_id).where(form(reader, Trial.job_id))
     )
     return (
         {names[job_id] for job_id in by_job if job_id in names},
@@ -169,20 +172,31 @@ async def _granted(session, jobs, form) -> tuple[set[str], set[str]]:
     )
 
 
-@pytest.mark.parametrize("grant", ["view", "withdrawn", "successor readable"])
+GRANTS = ["view", "withdrawn", "successor readable", "published", "owner"]
+
+
+@pytest.mark.parametrize("grant", GRANTS)
 async def test_reading_from_the_job_grants_what_walking_down_granted(
     session, users, grant
 ):
     """Both forms name the same jobs, by job and by trial, in each grant state."""
     jobs = await _lineage(session)
-    expected = set(LENT)
+    expected, reader = set(LENT), READER
+    share = sa.delete(CustomBenchmarkShare).where(
+        CustomBenchmarkShare.benchmark_id == jobs["_benchmark"].benchmark_id
+    )
     if grant == "withdrawn":
-        await session.execute(
-            sa.delete(CustomBenchmarkShare).where(
-                CustomBenchmarkShare.benchmark_id == jobs["_benchmark"].benchmark_id
-            )
-        )
+        await session.execute(share)
         expected = set()
+    if grant == "published":
+        await session.execute(share)
+        jobs["_benchmark"].visibility = "public"
+        jobs["_benchmark"].published_at = datetime.now(UTC)
+    if grant == "owner":
+        # The owner reads every task, so each parent link holds, and owns both
+        # benchmarks.
+        reader = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
+        expected = {name for name in jobs if name[0] != "_"} - {"owner-only run"}
     if grant == "successor readable":
         jobs["_successor"].visibility = TaskVisibility.SHARED
         session.add(
@@ -195,23 +209,34 @@ async def test_reading_from_the_job_grants_what_walking_down_granted(
         )
         expected |= {"changed version", "under changed version"}
     await session.flush()
-    assert await _granted(session, jobs, _walk_down) == (expected, expected)
-    assert await _granted(session, jobs, shared_job) == (expected, expected)
+    assert await _granted(session, jobs, _walk_down, reader) == (expected, expected)
+    assert await _granted(session, jobs, shared_job, reader) == (expected, expected)
 
 
 def _recursed(node: dict) -> float:
     """Rows every recursive walk in an executed plan produced."""
+    # Postgres reports rows as a per-loop average, so the product is rounded.
     own = (
-        node["Actual Rows"] * node["Actual Loops"]
+        round(node["Actual Rows"] * node["Actual Loops"])
         if node["Node Type"] == "Recursive Union"
         else 0
     )
     return own + sum(_recursed(child) for child in node.get("Plans", ()))
 
 
+async def _walked(session, statement) -> float:
+    """Rows the recursive walks produced while *statement* ran."""
+    compiled = statement.compile(
+        dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+    )
+    plan = await session.scalar(sa.text(f"EXPLAIN (ANALYZE, FORMAT JSON) {compiled}"))
+    plan = json.loads(plan) if isinstance(plan, str) else plan
+    return _recursed(plan[0]["Plan"])
+
+
 async def test_one_job_is_checked_without_walking_every_shared_run(session, users):
-    """A check of one job walks its own three-job lineage, however many jobs the
-    caller's shared runs hold."""
+    """A check of one job walks its own three-job lineage, and a check of every job
+    walks only from the eight that name a parent, however many jobs the runs hold."""
     jobs = await _lineage(session)
     group = await session.scalar(
         sa.select(RunGroup)
@@ -222,16 +247,12 @@ async def test_one_job_is_checked_without_walking_every_shared_run(session, user
     for _ in range(40):
         await _trial(session, group, task)
     await session.flush()
-    asked = jobs["retry of retry"].job_id
-    statement = (
-        sa.select(sa.func.count())
-        .select_from(JobSubmission)
-        .where(JobSubmission.job_id == asked, shared_job(READER, JobSubmission.job_id))
-    )
-    assert await session.scalar(statement) == 1
-    compiled = statement.compile(
-        dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
-    )
-    plan = await session.scalar(sa.text(f"EXPLAIN (ANALYZE, FORMAT JSON) {compiled}"))
-    plan = json.loads(plan) if isinstance(plan, str) else plan
-    assert 0 < _recursed(plan[0]["Plan"]) <= 3
+    readable = shared_job(READER, JobSubmission.job_id)
+    count = sa.select(sa.func.count()).select_from(JobSubmission)
+    one = count.where(JobSubmission.job_id == jobs["retry of retry"].job_id, readable)
+    assert await session.scalar(one) == 1
+    assert 0 < await _walked(session, one) <= 3
+    assert await session.scalar(count.where(readable)) == len(LENT) + 40
+    # Each walk's rows: retry 2, its retry 3, regrade 2, the changed version 1, the
+    # job under it 2, the legacy pair 2 and 1, the unshared run's retry 2.
+    assert 0 < await _walked(session, count.where(readable)) <= 15

@@ -982,9 +982,12 @@ Share viewers read REST: a refresh adds newly scored runs under the same `board_
 share viewer allowed it would receive runs the REST read refuses them until the next
 re-check. The endpoint is asked again at every retransform (5 s), so a revocation reaches
 an open page within that interval. Checking APEX's board (1,802 trials) for a contributor,
-trial-set check included, takes about 28 ms. The check runs the shared-run lineage
-(`shared_job`) only for trials outside the viewer's own and public tasks' (none on a public
-board): evaluated whole it took 0.7 s a call (`trial_plainly_visible_to`, 2026-10-28).
+trial-set check included, takes about 28 ms. The check asks `shared_job` only for trials
+outside the viewer's own and public tasks' (none on a public board): evaluated whole it took
+0.7 s a call (`trial_plainly_visible_to`, 2026-10-28), when `shared_job` rebuilt every shared
+run's history on each read. Since 2026-11-13 `shared_job` reads from each job outward (the
+sharing section of `okf/datasets/custom-benchmarks.md`): one run's 346 trials checked whole
+took 241 ms on production against 631 ms with the earlier form in the same minutes.
 
 Measured on 2026-10-28 on the production copy over loopback, with Postgres 18.6
 (`wal_level=logical`), the real API and `zero-cache` 1.10 and a Node client: APEX's 1,926

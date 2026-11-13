@@ -1,14 +1,28 @@
-- note: "okf/architectures/analyze-board.md"
-  by: "claude/perf/shared-job-walk-up"
-  at: "2026-11-13T05:21:50Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: named because custom-benchmarks.md changed (its sharing section now says how shared_job decides: shared runs once per statement, the job's own run, then parents only from a job that names one). Searched both notes for shared_job, shared run, retry lineage, shared lineage, walk down/up, benchmark grant, View grant, job_visible_to and trial_readable_to; neither was re-read in full."
-  details: "The rule shared_job enforces is unchanged; only how it is computed changed. analyze-board.md names shared_job twice: which grades a viewer may read, and a 0.7 s figure dated 2026-10-28 for evaluating the lineage whole, measured on the earlier form and left as dated history. benchmark-builder.md has no match."
 - note: "okf/architectures/benchmark-builder.md"
   by: "claude/perf/shared-job-walk-up"
-  at: "2026-11-13T05:21:50Z"
+  at: "2026-11-13T05:33:27Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: named because custom-benchmarks.md changed (its sharing section now says how shared_job decides: shared runs once per statement, the job's own run, then parents only from a job that names one). Searched both notes for shared_job, shared run, retry lineage, shared lineage, walk down/up, benchmark grant, View grant, job_visible_to and trial_readable_to; neither was re-read in full."
-  details: "The rule shared_job enforces is unchanged; only how it is computed changed. analyze-board.md names shared_job twice: which grades a viewer may read, and a 0.7 s figure dated 2026-10-28 for evaluating the lineage whole, measured on the earlier form and left as dated history. benchmark-builder.md has no match."
+  method: "Dependency-only: named because custom-benchmarks.md changed (its sharing section now says how shared_job decides: shared runs once per statement, the job's own run, then parents only from a job that names one). Searched the note for shared_job, shared run, retry lineage, shared lineage, walk down/up, benchmark grant, View grant, job_visible_to and trial_readable_to; it was not re-read in full."
+  details: "The rule shared_job enforces is unchanged; only how it is computed changed. benchmark-builder.md has no match for any searched term."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/perf/shared-job-walk-up"
+  at: "2026-11-13T05:34:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md changed (one sentence on the board's trial-set check now says shared_job reads from each job outward since 2026-11-13, with a production timing). Searched the note for shared_job, shared-run lineage, trial-set check and 0.7 s; it was not re-read in full."
+  details: "campaigns.md has no match for any searched term; it does not describe the board's trial-set check or shared_job."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/perf/shared-job-walk-up"
+  at: "2026-11-13T05:34:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because trial_stream.py changed (the join that finds a job's parent in trial_stream_subjects now calls benchmark_access.lineage_parent, the same three links it spelled out before). Searched both notes for shared_job, lineage_parent, retry lineage, trial_stream_subjects and trial_stream; read the matching passages (dataset-loading-pipeline.md line 361, live-events.md lines 316 to 322), not the notes in full."
+  details: "No behaviour of the stream changed: the parent links are a retry, an agent source or a source trial's job, as before. dataset-loading-pipeline.md says recipients may stream shared jobs including retry lineage, and live-events.md says a stream's subjects include the retry lineage that can grant it; both still hold."
+- note: "okf/architectures/live-events.md"
+  by: "claude/perf/shared-job-walk-up"
+  at: "2026-11-13T05:34:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because trial_stream.py changed (the join that finds a job's parent in trial_stream_subjects now calls benchmark_access.lineage_parent, the same three links it spelled out before). Searched both notes for shared_job, lineage_parent, retry lineage, trial_stream_subjects and trial_stream; read the matching passages (dataset-loading-pipeline.md line 361, live-events.md lines 316 to 322), not the notes in full."
+  details: "No behaviour of the stream changed: the parent links are a retry, an agent source or a source trial's job, as before. dataset-loading-pipeline.md says recipients may stream shared jobs including retry lineage, and live-events.md says a stream's subjects include the retry lineage that can grant it; both still hold."
