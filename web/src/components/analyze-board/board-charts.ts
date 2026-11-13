@@ -894,7 +894,9 @@ export function pairScores(v: View, pair: SectorPair, scope: string): Built {
   const rows = scopeIds(v, scope).flatMap((id) => {
     const cell = pair.cells.find((c) => c.config === id);
     if (!cell) return [];
-    // A board built before cells carried `n_tasks` draws the bar without a count.
+    // A board built before cells carried `n_tasks` draws the bar without a count. Review findings (headless review) do not
+    // hold: `shortOf` counts the board's tasks, not the pair's, so only its wording is shared; and like every `scopeIds` card,
+    // All names a run group with no value only when it is in the lineup (`ranked`'s `missing`).
     const n = cell.n_tasks;
     return [{ config: id, value: cell.mean, note: n !== undefined && n < pair.tasks ? `ran ${n} of ${pair.tasks} tasks` : undefined,
       extra: n === undefined ? undefined : [["Tasks", `${n} of ${pair.tasks}`]] as [string, string][] }];

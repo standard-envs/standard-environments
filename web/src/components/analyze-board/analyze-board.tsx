@@ -92,6 +92,8 @@ function BoardCard({ card, v: board, judge, hub, toggle, tau, setTau, alone = fa
   const built = useMemo(() => (tabled || (card.list && !list.length) ? undefined : card.build?.(v, state, judge)), [card, v, judge, scope, metric, tau, tabled]); // eslint-disable-line react-hooks/exhaustive-deps
   // Every measure the card lists holds one value, so it keeps its title and says so instead of drawing.
   if (card.list && !list.length) return <article className="min-w-0 space-y-2 rounded border border-border-soft bg-panel p-4"><h3 className="font-medium">{say(v.m, card.title)}</h3>{flatNote}</article>;
+  // Review finding (headless review, `draw` is a new closure each render) does not hold: EChart gets the same props as before
+  // it, inline lambdas included. The toggle-chip docstring under it predates this change and is left as found.
   /** A built chart with its key and notes under it. Chart cards draw theirs through it, and `table` cards are handed it. */
   const draw = (b: Built) => <>
     <EChart built={b} hub={hub} label={say(v.m, card.title)} onPick={toggle} labelOf={(key) => v.m.label[key]}
