@@ -4,12 +4,13 @@ only its stored leaderboard page; the run's end builds the statistics once."""
 import sqlalchemy as sa
 from test_analyze_board import THREE, _boards, _scored
 from test_custom_benchmark_leaderboard import _launch
-from test_custom_benchmark_rounds_api import STRANGER, _trial
-from test_watched_groups import _slot
+from test_custom_benchmark_rounds_api import FINISHED, STRANGER, _trial
+from test_watched_groups import _fail_retryably, _slot
 
 from ge_api.db.tables import AnalyzeBoardPart, AnalyzeGroupStats, ScoreRefreshQueue
 from ge_api.services import analyze_parts, analyze_stats
 from ge_api.services.analyze_rebuild import rebuild_all_marked
+from ge_api.services.run_group_retries import schedule_automatic_run_group_retries
 from ge_api.testing import drain_score_queue, statement_log, worker_sessions
 from ge_core.ports.runner import RunStatus
 
@@ -19,12 +20,16 @@ LATE = "model-d"
 TOKENS = (1000, 400, 200)
 
 
-async def _going_run(session):
+async def _going_run(session, retrying=False):
     """Three complete run groups, so the compared set holds still, a run with one job
-    still running, and a fourth model with one scored task already on the board."""
+    still running (*retrying*: failed, awaiting its automatic retry decision), and a
+    fourth model with one scored task already on the board."""
     benchmark, tasks, launch = await _scored(session, THREE)
-    going, _ = await _trial(session, launch, tasks[2], model="model-g")
-    going.status = RunStatus.RUNNING
+    going, _ = await _trial(session, launch, tasks[2], model="model-g", failed=retrying)
+    if retrying:
+        _fail_retryably(going)
+    else:
+        going.status = RunStatus.RUNNING
     await _slot(session, launch, tasks[2], going)
     first, _ = await _trial(
         session, launch, tasks[0], model=LATE, reward=0.5, tokens=TOKENS
@@ -108,6 +113,31 @@ async def test_another_owners_going_run_on_a_shared_task_holds_the_board(
     await drain_score_queue(session)
     [whole] = await _boards(session, benchmark)
     assert whole.computed_at > held.computed_at
+
+
+async def test_a_failure_awaiting_its_automatic_retry_holds_the_board(session, users):
+    """A failed job the scheduler may still retry leaves its run unsettled, so the board
+    is held through it; the decision that replaces nothing ends the run and builds."""
+    benchmark, tasks, launch, going = await _going_run(session, retrying=True)
+    [before] = await _boards(session, benchmark)
+    job, _ = await _trial(session, launch, tasks[1], model=LATE, reward=0.25)
+    await _slot(session, launch, tasks[1], job)
+    await session.flush()
+    with statement_log(session) as statements:
+        await drain_score_queue(session)
+    assert not [s for s in statements if any(mark in s for mark in STATISTICS)]
+    [held] = await _boards(session, benchmark)
+    assert held.document == before.document
+    marks = await analyze_parts.marks_of(session, [held.board_id])
+    assert [why for _, why in marks.values()] == ["score"]
+    result = await schedule_automatic_run_group_retries(
+        session, now=FINISHED, limit=1, source_job_ids=[going.job_id]
+    )
+    assert result.refused == 1
+    await rebuild_all_marked(worker_sessions(session))
+    [whole] = await _boards(session, benchmark)
+    assert whole.computed_at > held.computed_at
+    assert not await analyze_parts.marks_of(session, [whole.board_id])
 
 
 async def test_one_of_two_overlapping_runs_ending_builds_the_statistics(session, users):
