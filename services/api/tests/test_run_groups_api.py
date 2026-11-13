@@ -2023,7 +2023,7 @@ async def test_an_unclassified_failed_run_is_retryable_by_the_operator(
         "retryable_estimated_usd": Decimal(0),
         "regradable_count": 0,
         "void_rerun_count": 0,
-        "newer_version_count": 0,
+        "newer_version_task_ids": [],
         "can_run_again": True,
     }
 

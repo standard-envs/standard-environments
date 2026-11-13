@@ -158,13 +158,18 @@ export function useRunGroupLineage(
   });
 }
 
+/** The query key one run group's retry state is cached under. */
+export function runGroupRetryStateKey(devUserId: string, groupId: string) {
+  return ["run-group-retry-state", devUserId, groupId];
+}
+
 /** This group's retry state, re-read when the group changes while `enabled`. */
 export function useRunGroupRetryState(
   devUserId: string,
   groupId: string,
   enabled: boolean,
 ) {
-  const queryKey = ["run-group-retry-state", devUserId, groupId];
+  const queryKey = runGroupRetryStateKey(devUserId, groupId);
   useLiveSubjects([enabled && liveSubject.runGroup(groupId)], queryKey);
   return useQuery({
     queryKey,

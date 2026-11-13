@@ -8,27 +8,32 @@ import { CampaignRangeFields } from "@/components/campaign-board/range-fields";
 import { Button } from "@/components/ui/button";
 import { launchCampaignRange, type Campaign, type CampaignTask } from "@/data/campaigns-client";
 import { campaignKeys } from "@/data/campaigns-hooks";
-import { cancelRunGroup, rerunRunGroup } from "@/data/run-groups-client";
-import { useRunGroupRetryState } from "@/data/run-groups-hooks";
+import { cancelRunGroup, fetchRunGroupRetryState, rerunRunGroup } from "@/data/run-groups-client";
+import { runGroupRetryStateKey, useRunGroupRetryState } from "@/data/run-groups-hooks";
 import { OWN_ROUTE_NOTE, PLEDGE_NOTE, PUBLIC_NAME_NOTE } from "@/lib/campaign-copy";
 import { openInRange, type CampaignRange } from "@/lib/campaign-range";
 import { campaignSource } from "@/lib/campaign-target";
 
-/** Reads one of the viewer's groups' retry state and reports how many of its failed
- *  tasks have a newer version; renders nothing. */
-function NewerVersionCount({
+/** Reads one of the viewer's groups' retry state and reports which of its failed tasks
+ *  have a newer version, by newer task id; renders nothing. */
+function NewerVersionTasks({
   devUserId,
   groupId,
-  onCount,
+  onTasks,
 }: {
   devUserId: string;
   groupId: string;
-  onCount: (groupId: string, count: number) => void;
+  onTasks: (groupId: string, taskIds: readonly string[]) => void;
 }) {
   const state = useRunGroupRetryState(devUserId, groupId, true);
-  const count = state.data?.newerVersionCount ?? 0;
-  useEffect(() => onCount(groupId, count), [groupId, count, onCount]);
+  const taskIds = state.data?.newerVersionTaskIds;
+  useEffect(() => onTasks(groupId, taskIds ?? []), [groupId, taskIds, onTasks]);
   return null;
+}
+
+/** Whether *left* and *right* name the same task ids in the same order. */
+function sameIds(left: readonly string[] | undefined, right: readonly string[]) {
+  return left !== undefined && left.length === right.length && left.every((id, i) => id === right[i]);
 }
 
 /** The range form, the locked launcher, and handing back tasks that have not started. */
@@ -64,15 +69,18 @@ export function CampaignJoin({
   const open = openInRange(tiles, range);
   // A retry replays its claimed pieces under their keys, so it keeps the count first shown.
   const approved = useRef({ key: "", tasks: 0 });
-  const [newer, setNewer] = useState<Readonly<Record<string, number>>>({});
+  const [newer, setNewer] = useState<Readonly<Record<string, readonly string[]>>>({});
   const [movingToLatest, setMovingToLatest] = useState(false);
   const [latestError, setLatestError] = useState<string | null>(null);
   // Each group's key is kept until its rerun lands, so a resend is deduped by the server.
+  // Review finding shown invalid: a refused rerun stores nothing, so its kept key starts
+  // afresh on the next press; a key is kept only so a lost response replays the run it made.
   const latestKeys = useRef(new Map<string, string>());
-  const countNewer = useCallback((groupId: string, count: number) => {
-    setNewer((counts) => (counts[groupId] === count ? counts : { ...counts, [groupId]: count }));
+  const noteNewer = useCallback((groupId: string, taskIds: readonly string[]) => {
+    setNewer((tasks) => (sameIds(tasks[groupId], taskIds) ? tasks : { ...tasks, [groupId]: taskIds }));
   }, []);
-  const newerTotal = viewerGroupIds.reduce((sum, groupId) => sum + (newer[groupId] ?? 0), 0);
+  // Two of the viewer's runs can have failed one task, which still has one open tile.
+  const newerTotal = new Set(viewerGroupIds.flatMap((groupId) => newer[groupId] ?? [])).size;
   // Use latest version needs an open tile, so with none open no retry state is read.
   const anyOpen = tiles.some((tile) => tile.state === "open");
 
@@ -94,28 +102,35 @@ export function CampaignJoin({
     setGivingBack(false);
   }
 
-  /** Rerun each of the viewer's groups with a moved failed task, on that task's newer version. */
+  /** Rerun the viewer's groups with a moved failed task one at a time, each after reading
+   *  its retry state again, since an earlier group's rerun may have taken the shared tile. */
   async function runLatest() {
     setMovingToLatest(true);
     setLatestError(null);
-    const moving = viewerGroupIds.filter((groupId) => (newer[groupId] ?? 0) > 0);
-    const results = await Promise.allSettled(
-      moving.map(async (groupId) => {
+    const moving = viewerGroupIds.filter((groupId) => (newer[groupId] ?? []).length > 0);
+    let refused: unknown = null;
+    for (const groupId of moving) {
+      try {
+        const state = await queryClient.fetchQuery({
+          queryKey: runGroupRetryStateKey(devUserId, groupId),
+          queryFn: ({ signal }) => fetchRunGroupRetryState(groupId, signal),
+          staleTime: 0,
+        });
+        if (state.newerVersionTaskIds.length === 0) continue;
         const key = latestKeys.current.get(groupId) ?? crypto.randomUUID();
         latestKeys.current.set(groupId, key);
         await rerunRunGroup(groupId, key, "newer_versions");
         latestKeys.current.delete(groupId);
-      }),
-    );
-    const refused = results.find((result) => result.status === "rejected");
-    if (refused) {
-      setLatestError(refused.reason instanceof Error ? refused.reason.message : "The latest versions could not be started.");
+      } catch (error) {
+        refused ??= error;
+      }
+    }
+    if (refused !== null) {
+      setLatestError(refused instanceof Error ? refused.message : "The latest versions could not be started.");
     }
     await Promise.all([
       refresh(),
-      ...moving.map((groupId) =>
-        queryClient.invalidateQueries({ queryKey: ["run-group-retry-state", devUserId, groupId] }),
-      ),
+      ...moving.map((groupId) => queryClient.invalidateQueries({ queryKey: runGroupRetryStateKey(devUserId, groupId) })),
     ]);
     setMovingToLatest(false);
   }
@@ -147,7 +162,7 @@ export function CampaignJoin({
       {giveBackError ? <p role="alert" className="mt-2 font-mono text-[11px] text-err">{giveBackError}</p> : null}
       {anyOpen
         ? viewerGroupIds.map((groupId) => (
-            <NewerVersionCount key={groupId} devUserId={devUserId} groupId={groupId} onCount={countNewer} />
+            <NewerVersionTasks key={groupId} devUserId={devUserId} groupId={groupId} onTasks={noteNewer} />
           ))
         : null}
       {anyOpen && newerTotal > 0 ? (

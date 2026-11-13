@@ -1913,7 +1913,7 @@ async def test_group_retry_state_projects_bounded_current_slot_counts(
         "retryable_estimated_usd": Decimal(0),
         "regradable_count": 0,
         "void_rerun_count": 0,
-        "newer_version_count": 0,
+        "newer_version_task_ids": [],
     }
 
     source.status = RunStatus.FAILED
@@ -1935,7 +1935,7 @@ async def test_group_retry_state_projects_bounded_current_slot_counts(
         "retryable_estimated_usd": Decimal(0),
         "regradable_count": 0,
         "void_rerun_count": 0,
-        "newer_version_count": 0,
+        "newer_version_task_ids": [],
     }
 
     await session.execute(
@@ -1960,7 +1960,7 @@ async def test_group_retry_state_projects_bounded_current_slot_counts(
         "retryable_estimated_usd": Decimal(0),
         "regradable_count": 0,
         "void_rerun_count": 0,
-        "newer_version_count": 0,
+        "newer_version_task_ids": [],
     }
 
     # 445 reverses 182 here: a failure the registry will not retry is still the
@@ -1980,7 +1980,7 @@ async def test_group_retry_state_projects_bounded_current_slot_counts(
         "retryable_estimated_usd": Decimal(0),
         "regradable_count": 0,
         "void_rerun_count": 0,
-        "newer_version_count": 0,
+        "newer_version_task_ids": [],
     }
 
     source.failure_reason = "agent_execution"
@@ -2005,7 +2005,7 @@ async def test_group_retry_state_projects_bounded_current_slot_counts(
         "retryable_estimated_usd": Decimal(0),
         "regradable_count": 0,
         "void_rerun_count": 0,
-        "newer_version_count": 0,
+        "newer_version_task_ids": [],
     }
     hidden = await client.get(
         f"/run-groups/{group_id}/retry-state", headers=as_user("dev-reviewer")

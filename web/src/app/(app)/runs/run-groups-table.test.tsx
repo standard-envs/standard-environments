@@ -1614,7 +1614,7 @@ function latestFetch(newer: number, rerunBodies: Record<string, unknown>[]) {
         pending_count: 0,
         retryable_count: 1,
         unavailable_count: 0,
-        newer_version_count: newer,
+        newer_version_task_ids: Array.from({ length: newer }, (_, i) => `${LATEST_ID.slice(0, -2)}${i}0`),
       });
     }
     if (url.includes("/lineage?")) return json({ items: [], total: 0, limit: 50, next_cursor: null });

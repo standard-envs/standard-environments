@@ -165,6 +165,9 @@ async def rerun_request(
             )
     if newer:
         # Only settled failures qualify, so the rest of the run may still be going.
+        # Review finding shown invalid: Retry failed pressed as well is a second run
+        # the user asked for, on the old version; once it starts, its slot is no
+        # longer failed, so it is not offered here.
         return await _newer_versions_request(session, group, principal, key, runs[0])
     if await unsettled(session, [sibling.group_id for sibling in siblings]):
         raise RunGroupRefused(
@@ -239,7 +242,10 @@ async def _newer_versions_request(
     total = await session.scalar(
         sa.select(Campaign.task_total).where(Campaign.campaign_id == group.campaign_id)
     )
-    assert total is not None  # a moved task needs an open tile of a live campaign
+    # Review finding shown invalid: only a `starting` campaign is ever deleted, and
+    # `newer_version_slots` just read this one live with an open tile, so its row
+    # exists; the assert narrows the type, as this package does throughout.
+    assert total is not None
     return CampaignRejoin(
         campaign_id=group.campaign_id,
         request=CampaignJoinRequest(

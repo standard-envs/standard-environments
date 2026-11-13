@@ -709,13 +709,13 @@ async def _use_latest(client, group: dict, key: str, user: str = OWNER):
     )
 
 
-async def _newer_count(client, group: dict) -> int:
-    """How many failed tasks of *group* its retry state says have a newer version."""
+async def _newer_ids(client, group: dict) -> list[str]:
+    """The failed tasks of *group* its retry state says have a newer version."""
     response = await client.get(
         f"/run-groups/{group['group_id']}/retry-state", headers=as_user(OWNER)
     )
     assert response.status_code == 200, response.text
-    return response.json()["newer_version_count"]
+    return response.json()["newer_version_task_ids"]
 
 
 async def test_use_latest_version_reruns_only_failed_tasks_the_benchmark_moved(
@@ -734,11 +734,11 @@ async def test_use_latest_version_reruns_only_failed_tasks_the_benchmark_moved(
     await _repoint(session, forks[1])  # scored before its fix
     await _repoint(session, forks[3])  # the scheduler may still retry it
 
-    before = await _newer_count(client, first)
+    before = await _newer_ids(client, first)
     again = await _use_latest(client, first, "latest-again")
-    after = await _newer_count(client, first)
+    after = await _newer_ids(client, first)
 
-    assert before == 1
+    assert before == [str(fixed.task_id)]  # two attempts, one task
     assert again.status_code == 202, again.text
     assert again.json()["group_id"] != first["group_id"]
     assert [child["task_id"] for child in again.json()["children"]] == [
@@ -747,7 +747,7 @@ async def test_use_latest_version_reruns_only_failed_tasks_the_benchmark_moved(
     stored = await session.get(RunGroup, UUID(again.json()["group_id"]))
     assert stored is not None and stored.launch_request is not None
     assert stored.launch_request["rerun_of"] == first["group_id"]
-    assert after == 0
+    assert after == []
 
 
 async def test_use_latest_version_replays_its_key_apart_from_run_again(
@@ -789,8 +789,13 @@ async def test_use_latest_version_runs_one_launch_at_a_time_in_member_order(
     await _fail(session, jobs[forks[1].task_id])
     fixed = [await _repoint(session, fork) for fork in forks]
 
+    moved = await _newer_ids(client, first)
     batch = await _use_latest(client, first, "latest-batch-1")
+    left = await _newer_ids(client, first)
     rest = await _use_latest(client, first, "latest-batch-2")
+
+    assert moved == [str(task.task_id) for task in fixed]
+    assert left == [str(fixed[1].task_id)]
 
     assert batch.status_code == 202, batch.text
     assert [child["task_id"] for child in batch.json()["children"]] == [
@@ -829,7 +834,7 @@ async def test_use_latest_version_refuses_a_run_with_nothing_to_move(
 
     refused = await _use_latest(client, first, "latest-none-again")
 
-    assert await _newer_count(client, first) == 0
+    assert await _newer_ids(client, first) == []
     assert refused.status_code == 409, refused.text
     assert refused.json()["detail"] == (
         "no failed task of this run has a newer version in its benchmark"

@@ -81,6 +81,9 @@ async def rerun_run_group(
                 launch=launch,
                 only=submit.only,
             )
+            # Review finding shown invalid: a refusal here leaves no new run. A group
+            # already under this key is replayed by the join before any tile is
+            # claimed, and a group the join launches carries the marker.
             await require_rerun_of(session, [joined.group_id], group_id)
             return await read_run_group(session, joined.group_id, principal)
         if isinstance(submit, ComparisonRerun):

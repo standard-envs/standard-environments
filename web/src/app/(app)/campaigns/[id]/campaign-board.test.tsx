@@ -112,6 +112,23 @@ function tile(ordinal: number, overrides: Partial<CampaignTask> = {}): CampaignT
   };
 }
 
+/** A group's retry state that names *moved* as its failed tasks with a newer version. */
+function retryState(moved: readonly string[]): runGroupsApi.RunGroupOperatorRetryState {
+  return {
+    canRunAgain: true,
+    activeCount: 0,
+    pendingCount: 0,
+    retryableCount: 1,
+    unavailableCount: 0,
+    recoverableCount: 0,
+    retryableEstimatedUsd: "0",
+    regradableCount: 0,
+    voidRerunCount: 0,
+    newerVersionTaskIds: [...moved],
+    newerVersionCount: moved.length,
+  };
+}
+
 /** An open tile nobody has claimed, which a moved task needs. */
 const OPEN_TILE = tile(1, { state: "open", contributorRef: null, contributorLabel: null });
 
@@ -944,20 +961,9 @@ describe("joining", () => {
   });
 
   it("reruns the viewer's failed tasks that have a newer version", async () => {
-    const state = (newer: number) => ({
-      canRunAgain: true,
-      activeCount: 0,
-      pendingCount: 0,
-      retryableCount: 1,
-      unavailableCount: 0,
-      recoverableCount: 0,
-      retryableEstimatedUsd: "0",
-      regradableCount: 0,
-      voidRerunCount: 0,
-      newerVersionCount: newer,
-    });
+    const moved: Record<string, string[]> = { g1: [], g2: ["t2"], g3: ["t3"] };
     vi.spyOn(runGroupsApi, "fetchRunGroupRetryState").mockImplementation((groupId) =>
-      Promise.resolve(state(groupId === "g1" ? 0 : 1)),
+      Promise.resolve(retryState(moved[groupId] ?? [])),
     );
     const rerun = vi.spyOn(runGroupsApi, "rerunRunGroup").mockResolvedValue({} as never);
     renderBoard(campaign({ viewerGroupIds: ["g1", "g2", "g3"] }), [tile(0), OPEN_TILE]);
@@ -974,19 +980,31 @@ describe("joining", () => {
     await waitFor(() => expect(vi.mocked(campaignsApi.fetchCampaign).mock.calls.length).toBeGreaterThan(reads));
   });
 
-  it("offers no Use latest version when none of the viewer's tasks has a newer one", async () => {
-    vi.spyOn(runGroupsApi, "fetchRunGroupRetryState").mockResolvedValue({
-      canRunAgain: true,
-      activeCount: 0,
-      pendingCount: 0,
-      retryableCount: 1,
-      unavailableCount: 0,
-      recoverableCount: 0,
-      retryableEstimatedUsd: "0",
-      regradableCount: 0,
-      voidRerunCount: 0,
-      newerVersionCount: 0,
+  it("counts a task two of the viewer's runs failed once and reruns it once", async () => {
+    // Review finding: run 1 failed the task, its tile reopened, run 2 claimed and failed it.
+    let landed = false;
+    vi.spyOn(runGroupsApi, "fetchRunGroupRetryState").mockImplementation(() =>
+      Promise.resolve(retryState(landed ? [] : ["t1"])),
+    );
+    const rerun = vi.spyOn(runGroupsApi, "rerunRunGroup").mockImplementation(() => {
+      landed = true;
+      return Promise.resolve({} as never);
     });
+    renderBoard(campaign({ viewerGroupIds: ["g1", "g2"] }), [tile(0), OPEN_TILE]);
+
+    expect(await screen.findByText("1 of your failed tasks has a newer version.")).toBeInTheDocument();
+    const reads = vi.mocked(campaignsApi.fetchCampaign).mock.calls.length;
+    await userEvent.setup().click(screen.getByRole("button", { name: "Use latest version" }));
+
+    // The press ends by reading the campaign again, after every group had its turn.
+    await waitFor(() => expect(vi.mocked(campaignsApi.fetchCampaign).mock.calls.length).toBeGreaterThan(reads));
+    expect(rerun).toHaveBeenCalledTimes(1);
+    expect(rerun.mock.calls[0]?.[0]).toBe("g1");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("offers no Use latest version when none of the viewer's tasks has a newer one", async () => {
+    vi.spyOn(runGroupsApi, "fetchRunGroupRetryState").mockResolvedValue(retryState([]));
     renderBoard(campaign({ viewerGroupIds: ["g1"] }), [tile(0), OPEN_TILE]);
 
     await waitFor(() => expect(runGroupsApi.fetchRunGroupRetryState).toHaveBeenCalled());

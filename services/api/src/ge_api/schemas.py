@@ -1991,8 +1991,8 @@ class RunGroupOperatorRetryStateRead(BaseModel):
     #: The void or failed trials of succeeded jobs a rerun would replace; counted in
     #: `retryable_count` and priced in `retryable_estimated_usd`.
     void_rerun_count: int = Field(default=0, ge=0)
-    #: How many failed tasks the benchmark now holds a newer version of.
-    newer_version_count: int = Field(default=0, ge=0)
+    #: The newer task ids Use latest version would run, once each, in member order.
+    newer_version_task_ids: list[UUID] = Field(default_factory=list)
 
     @field_serializer("retryable_estimated_usd")
     def _fixed_point(self, value: Decimal) -> str:

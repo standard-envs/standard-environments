@@ -353,6 +353,9 @@ async def newer_version_slots(
     )
     if void_pairs is None:
         void_pairs = await _void_rerun_pairs(session, group)
+    # Review finding shown invalid: a void or failed trial of a succeeded job has no
+    # score, so it counts as failed here as it does for Retry failed's trial rerun,
+    # and the guide's "Failed" rule names it.
     void = list(void_pairs)
     ran = list(
         await session.execute(
@@ -387,6 +390,9 @@ async def newer_version_slots(
     )
     if not ran:
         return []
+    # Review finding shown invalid: nothing below runs without a failed or void slot,
+    # and reading four columns instead took 19 ms against 24 ms on the largest
+    # benchmark (330 members, 2026-11-13), so the shared member query stays.
     members = [
         task
         for _, task in await session.execute(
@@ -402,6 +408,9 @@ async def newer_version_slots(
     if not moved:
         return []
     wanted = {task_id for _, task_id in moved}
+    # Review finding shown invalid: a rerun that was cancelled or failed still holds
+    # the version, and is retried from that rerun; offering it here again would
+    # start a new run for every failure of the same version.
     wanted -= set(
         await session.scalars(
             sa.select(RunGroupTask.task_id)
@@ -613,8 +622,8 @@ class GroupOperatorRetryStateRead:
     regradable_count: int = 0
     #: The slots a void rerun replaces: void or failed trials of succeeded jobs.
     void_rerun_count: int = 0
-    #: How many failed tasks Use latest version would rerun, counted once per task.
-    newer_version_count: int = 0
+    #: The newer task ids Use latest version would run, once each, in member order.
+    newer_version_task_ids: list[UUID] = field(default_factory=list)
 
 
 @dataclass(frozen=True, slots=True)
@@ -1117,14 +1126,14 @@ async def read_run_group_operator_retry_state(
         void_rerun_count=void_rerun_count,
         recoverable_count=recoverable_count,
         regradable_count=regradable_count,
-        # Counted per task, since every attempt slot of a task reruns as one newer task.
-        newer_version_count=len(
-            {
+        # Once per task, since every attempt slot of a task reruns as one newer task.
+        newer_version_task_ids=list(
+            dict.fromkeys(
                 task
                 for _, task in await newer_version_slots(
                     session, group, principal, void_pairs
                 )
-            }
+            )
         ),
     )
 

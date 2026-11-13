@@ -323,7 +323,7 @@ const operatorRetryStateWireSchema = z.object({
   recoverable_count: z.number().int().nonnegative().optional().default(0),
   regradable_count: z.number().int().nonnegative().optional().default(0),
   void_rerun_count: z.number().int().nonnegative().optional().default(0),
-  newer_version_count: z.number().int().nonnegative().optional().default(0),
+  newer_version_task_ids: z.array(z.string()).optional().default([]),
   retryable_estimated_usd: z.string().optional().default("0"),
 });
 
@@ -629,7 +629,9 @@ export interface RunGroupOperatorRetryState {
   readonly regradableCount: number;
   /** The void or failed trials of succeeded jobs a rerun replaces; in `retryableCount`. */
   readonly voidRerunCount: number;
-  /** How many failed tasks the benchmark now holds a newer version of. */
+  /** The newer task ids Use latest version would run, in benchmark member order. */
+  readonly newerVersionTaskIds: readonly string[];
+  /** How many failed tasks the benchmark now holds a newer version of: the ids' length. */
   readonly newerVersionCount: number;
 }
 
@@ -1024,7 +1026,8 @@ export async function fetchRunGroupRetryState(
     retryableEstimatedUsd: wire.retryable_estimated_usd,
     regradableCount: wire.regradable_count,
     voidRerunCount: wire.void_rerun_count,
-    newerVersionCount: wire.newer_version_count,
+    newerVersionTaskIds: wire.newer_version_task_ids,
+    newerVersionCount: wire.newer_version_task_ids.length,
   };
 }
 

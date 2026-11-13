@@ -26212,11 +26212,13 @@
             "title": "Can Run Again",
             "type": "boolean"
           },
-          "newer_version_count": {
-            "default": 0,
-            "minimum": 0.0,
-            "title": "Newer Version Count",
-            "type": "integer"
+          "newer_version_task_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Newer Version Task Ids",
+            "type": "array"
           },
           "pending_count": {
             "minimum": 0.0,

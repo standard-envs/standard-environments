@@ -390,13 +390,13 @@ async def test_a_task_given_back_after_a_fix_runs_the_fix(
     )
 
 
-async def _newer_count(client, group_id: str) -> int:
-    """How many failed tasks of the starter's group have a newer version to run."""
+async def _newer_ids(client, group_id: str) -> list[str]:
+    """The failed tasks of the starter's group that have a newer version to run."""
     state = await client.get(
         f"/run-groups/{group_id}/retry-state", headers=as_user(USER)
     )
     assert state.status_code == 200, state.text
-    return state.json()["newer_version_count"]
+    return state.json()["newer_version_task_ids"]
 
 
 async def test_use_latest_version_rejoins_the_campaign_on_the_moved_tile(
@@ -409,7 +409,7 @@ async def test_use_latest_version_rejoins_the_campaign_on_the_moved_tile(
     await _fail_and_return(session, UUID(started["group_id"]))
     pushed = await _push_fix(client, session, tmp_path, tasks[0])
 
-    before = await _newer_count(client, started["group_id"])
+    before = await _newer_ids(client, started["group_id"])
     rerun = await client.post(
         f"/run-groups/{started['group_id']}/rerun",
         json={"idempotency_key": "latest", "scope": "newer_versions"},
@@ -421,7 +421,7 @@ async def test_use_latest_version_rejoins_the_campaign_on_the_moved_tile(
         headers=as_user(USER),
     )
 
-    assert before == 1
+    assert before == [str(pushed)]
     assert rerun.status_code == 202, rerun.text
     assert [child["task_id"] for child in rerun.json()["children"]] == [str(pushed)]
     assert replayed.status_code == 202, replayed.text
@@ -441,7 +441,7 @@ async def test_use_latest_version_rejoins_the_campaign_on_the_moved_tile(
         pushed,
         rerun.json()["group_id"],
     )
-    assert await _newer_count(client, started["group_id"]) == 0
+    assert await _newer_ids(client, started["group_id"]) == []
 
 
 async def test_a_moved_tile_someone_else_took_is_not_offered_again(
@@ -452,8 +452,8 @@ async def test_a_moved_tile_someone_else_took_is_not_offered_again(
     benchmark_id, run, tasks = await _community(client, session, fake_catalogs)
     started = await _start(client, benchmark_id, run)
     await _fail_and_return(session, UUID(started["group_id"]))
-    await _push_fix(client, session, tmp_path, tasks[0])
-    assert await _newer_count(client, started["group_id"]) == 1
+    pushed = await _push_fix(client, session, tmp_path, tasks[0])
+    assert await _newer_ids(client, started["group_id"]) == [str(pushed)]
 
     taken = await client.post(
         f"/campaigns/{started['campaign_id']}/joins",
@@ -462,7 +462,7 @@ async def test_a_moved_tile_someone_else_took_is_not_offered_again(
     )
 
     assert taken.status_code == 202, taken.text
-    assert await _newer_count(client, started["group_id"]) == 0
+    assert await _newer_ids(client, started["group_id"]) == []
 
 
 async def test_a_pinned_task_an_admin_removed_still_retries_in_its_campaign(
