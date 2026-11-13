@@ -39,14 +39,17 @@ class Filter:
 
 
 class QuotaExceeded(GmailError):
-    """Gmail refused the call for the mailbox's per-minute allowance (a 403 or 429 "Quota exceeded")."""
+    """Gmail refused the call for a rate limit: a 429, or the reason `rateLimitExceeded` its
+    403 for the mailbox's per-minute allowance carries (recorded 2026-11-12)."""
 
 
 def _refusal(body: dict[str, Any], response: httpx.Response) -> GmailError:
-    """The error for a refused call: `QuotaExceeded` for the allowance, else the API's own message."""
-    message = str(body.get("error", {}).get("message", response.text))
-    quota = response.status_code in (403, 429) and message.startswith("Quota exceeded")
-    return (QuotaExceeded if quota else GmailError)(message, response.status_code)
+    """The error for a refused call: `QuotaExceeded` for a rate limit, else the API's own message."""
+    error = body.get("error", {})
+    reasons = {item.get("reason") for item in error.get("errors", [])}
+    limited = response.status_code == 429 or "rateLimitExceeded" in reasons
+    kind = QuotaExceeded if limited else GmailError
+    return kind(str(error.get("message", response.text)), response.status_code)
 
 
 class HistoryExpired(GmailError):
@@ -196,7 +199,7 @@ class GmailClient:
         if self._labels is None:
             body = self._checked("GET", "/labels")
             self._labels = [Label(id=raw["id"], name=raw["name"]) for raw in body["labels"]]
-        return self._labels
+        return list(self._labels)
 
     def label_id(self, name: str) -> str | None:
         """Return the id of the label called `name`, if it exists."""
@@ -216,7 +219,8 @@ class GmailClient:
         body: dict[str, Any] = response.json()
         if response.is_error:
             raise _refusal(body, response)
-        self.labels().append(Label(id=str(body["id"]), name=name))
+        if self._labels is not None:
+            self._labels.append(Label(id=str(body["id"]), name=name))
         return str(body["id"])
 
     def label(self, message_id: str, label: str, *, remove: Sequence[str] = ()) -> None:

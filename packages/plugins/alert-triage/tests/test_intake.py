@@ -31,16 +31,18 @@ CURSOR_KEY = f"gmail-history:{MAILBOX}"
 AIKIDO_LABEL = "Label_3514298311578272133"
 GCP_LABEL = "Label_4938176943291652122"
 NOTICE = TriggerMessage({}, json.dumps({"emailAddress": MAILBOX, "historyId": "3867730"}).encode())
-#: Gmail's refusal as the worker logged it on 2026-11-12 (HTTP 403), the project number changed.
-QUOTA_REFUSAL = (
-    "Quota exceeded for quota metric 'Total Query Cost' and limit 'Units per minute per user' "
-    "of service 'gmail.googleapis.com' for consumer 'project_number:123456789012'."
-)
 
 
 def _recorded(name: str) -> Any:
     """A response Gmail returned, as recorded (history files carry their status)."""
     return json.loads((DATA / name).read_text())
+
+
+def _quota_refusal() -> httpx.Response:
+    """Gmail's refusal for the per-minute allowance, recorded 2026-11-12 on `GET /labels`
+    (project number changed; its trailing Help detail was not captured)."""
+    recorded = _recorded("quota-exceeded.json")
+    return httpx.Response(recorded["status"], json=recorded["body"])
 
 
 class Mailbox:
@@ -59,6 +61,9 @@ class Mailbox:
         #: Message ids Gmail refuses to read for quota, and each message's own history record id.
         self.over_quota: set[str] = set()
         self.all_over_quota = False
+        #: Messages whose label write Gmail refuses for quota, and a mailbox the token cannot read.
+        self.over_quota_labels: set[str] = set()
+        self.forbidden = False
         self.records: dict[str, int] = {}
 
     def handle(self, request: httpx.Request) -> httpx.Response:
@@ -67,7 +72,10 @@ class Mailbox:
         if self.down:
             raise httpx.ConnectError("gmail is down")
         if self.all_over_quota:
-            return httpx.Response(403, json={"error": {"code": 403, "message": QUOTA_REFUSAL}})
+            return _quota_refusal()
+        if self.forbidden:
+            error = {"code": 403, "message": "Request had insufficient authentication scopes."}
+            return httpx.Response(403, json={"error": {**error, "status": "PERMISSION_DENIED"}})
         path = request.url.path.removeprefix("/gmail/v1/users/me")
         if path == "/labels":
             if request.method == "POST":
@@ -95,10 +103,12 @@ class Mailbox:
             return httpx.Response(200, json={"messages": [{"id": i} for i in self.added[label]]})
         mail_id = path.removeprefix("/messages/")
         if mail_id.endswith("/modify"):
+            if mail_id.removesuffix("/modify") in self.over_quota_labels:
+                return _quota_refusal()
             self.modified.append(mail_id.removesuffix("/modify"))
             return httpx.Response(200, json={})
         if mail_id in self.over_quota:
-            return httpx.Response(403, json={"error": {"code": 403, "message": QUOTA_REFUSAL}})
+            return _quota_refusal()
         if mail_id not in self.messages:
             error = {"code": 404, "message": "Requested entity was not found."}
             return httpx.Response(404, json={"error": error})
@@ -331,6 +341,28 @@ def test_the_next_read_after_a_quota_cut_takes_up_where_it_stopped(ingest, mailb
 
     assert [e.key for e in batch.events] == ["m-3"]
     assert batch.retry_after is None
+
+
+def test_a_label_gmails_quota_refuses_stops_the_read_before_that_mail(ingest, mailbox) -> None:
+    """The mail whose label was refused is read again next time, so it still gets its label."""
+    _backlog(mailbox)
+    for mail in mailbox.messages:
+        mailbox.header(mail, "subject", GCP_SUBJECT)
+    mailbox.over_quota_labels = {"m-3"}
+
+    batch = ingest(_context(), [NOTICE])
+
+    assert ([e.key for e in batch.events], mailbox.modified) == (["m-1"], ["m-2"])
+    assert (batch.state, batch.retry_after) == ({CURSOR_KEY: "3862400"}, 60)
+
+
+def test_a_403_that_is_no_rate_limit_still_fails_the_read(ingest, mailbox) -> None:
+    """A missing permission is no allowance to wait for: the batch fails as before."""
+    _backlog(mailbox)
+    mailbox.forbidden = True
+
+    with pytest.raises(Exception, match="insufficient authentication scopes"):
+        ingest(_context(), [NOTICE])
 
 
 def test_a_quota_refusal_on_the_first_mail_waits_and_stores_nothing(ingest, mailbox) -> None:

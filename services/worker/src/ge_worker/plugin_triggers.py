@@ -39,6 +39,7 @@ from ge_worker.batch_events import PubSubSubscription, Received, Subscription
 logger = logging.getLogger(__name__)
 
 # polling-allowed: retry TriggerConsumer._wait failure-only backoff before the next pull
+# (a fault, or the wait a rate-limited source asked for in `TriggerBatch.retry_after`).
 #: Seconds to wait after a failed pull, intake or launch before the next try.
 _RETRY_SECONDS = 5.0
 
@@ -100,8 +101,7 @@ class TriggerConsumer:
         """Run the intake once for the batch and launch its events. While launching is
         off or the launcher unusable nothing is read; a refused launch keeps the
         intake's state, so the next message reads the same mail again. Any other
-        failure nacks the batch. A read the source cut short stores what it read,
-        nacks the batch and returns the seconds to wait before it is read again."""
+        failure nacks the batch. Returns the wait a cut-short read asked for, if any."""
         ack_ids = [message.ack_id for message in batch]
         async with self._sessions() as session:
             launcher, why = await event_launcher(session, trigger.plugin)
