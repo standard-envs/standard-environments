@@ -1,5 +1,6 @@
 # Standard Environments platform
 
+**Fake answers for:** none
 **Hosts:** dev.standardenvs.com (`src/config/settings.toml:10,14`). The plugin never sends a request to it. Both URLs are text the plugin puts in a Slack message or hands to Google and GitHub as a redirect.
 **Plugin code:** `packages/plugins/alert-triage/plugin.toml` (every entry point), `src/config/settings.toml`, `src/intake/ingest.py`, `renewal.py`, `slack_actions.py`, `sign_in.py`, `github_sign_in.py`, `sources.py`, `record.py`, `src/step/opening.py`, `closing.py`, `src/graph/alert_triage/triage_run.py:176-181`, `src/graph/alert_triage/execute/fixer.py:51-67`, `src/app/instruction.md`. Paths below drop the leading `packages/plugins/alert-triage/`.
 

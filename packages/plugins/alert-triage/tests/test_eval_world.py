@@ -1,12 +1,14 @@
-"""The eval's world covers every outside host this plugin's code names."""
+"""The eval's world has a contract for every outside host this plugin's files name."""
 
 import re
 from pathlib import Path
 
 PLUGIN = Path(__file__).parents[1]
 EVALS = PLUGIN / "evals"
-URL_HOST = re.compile(r"https://([a-z0-9.-]+\.[a-z]{2,})")
-BARE_HOST = re.compile(r"\b([a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,})\b")
+# A host held in a variable or put together at run time is not seen by this scan.
+URL_HOST = re.compile(r"https?://([a-z0-9.-]+\.[a-z]{2,})")
+SCANNED = {".py", ".toml", ".md", ".sh", ".json", ".txt"}
+FAKED = "**Fake answers for:**"
 SECTIONS = (
     "## Calls the plugin makes",
     "## State the fake must keep",
@@ -14,6 +16,11 @@ SECTIONS = (
     "## Recorded bodies we hold",
     "## Not known yet",
 )
+# Hosts the files name and nothing requests. A new call to one must leave this table.
+NAMED_NOT_REQUESTED = {
+    "www.googleapis.com": "only inside Google scope names",
+    "dev.standardenvs.com": "links the plugin writes into Slack and gives as a redirect",
+}
 
 
 def _contracts() -> list[Path]:
@@ -21,36 +28,43 @@ def _contracts() -> list[Path]:
     return sorted((EVALS / "world").glob("*.md"))
 
 
-def _hosts_line(contract: Path) -> str:
-    """The contract's `**Hosts:**` line, which names what its fake stands in for."""
+def _faked_hosts(contract: Path) -> set[str]:
+    """The hosts a contract's fake answers for: its one `FAKED` line, `none` or a list."""
     lines = contract.read_text(encoding="utf-8").splitlines()
-    return next(line for line in lines if line.startswith("**Hosts:**"))
+    found = [line.removeprefix(FAKED) for line in lines if line.startswith(FAKED)]
+    assert len(found) == 1, f"{contract.name} needs exactly one '{FAKED}' line"
+    hosts = {host.strip(" `.") for host in found[0].split(",")}
+    return set() if hosts == {"none"} else hosts
 
 
-def test_every_host_the_code_names_has_a_contract() -> None:
-    """A new outside app in the code fails here until `evals/world/` describes it."""
+def test_every_host_the_plugin_names_has_a_contract() -> None:
+    """A new outside host in the plugin's files fails here until a contract's fake has it."""
+    files = [*(PLUGIN / "src").rglob("*"), PLUGIN / "plugin.toml"]
     named = {
         host
-        for source in (PLUGIN / "src").rglob("*.py")
-        for host in URL_HOST.findall(source.read_text(encoding="utf-8"))
+        for file in files
+        if file.is_file() and file.suffix in SCANNED
+        for host in URL_HOST.findall(file.read_text(encoding="utf-8"))
     }
-    covered = {host for contract in _contracts() for host in BARE_HOST.findall(_hosts_line(contract))}
-    assert named, "the plugin's code names no outside host: the scan is broken"
-    assert named - covered == set()
+    faked = {host for contract in _contracts() for host in _faked_hosts(contract)}
+    assert named, "the plugin's files name no outside host: the scan is broken"
+    assert named - faked - set(NAMED_NOT_REQUESTED) == set()
+    assert faked & set(NAMED_NOT_REQUESTED) == set()
 
 
 def test_every_contract_has_the_sections_a_fake_is_built_from() -> None:
-    """Each contract says the calls, the state, the read-back, the bodies and the unknowns."""
+    """Each contract has the calls, the state, the read-back, the bodies and the unknowns."""
     assert _contracts(), "evals/world/ holds no contract"
     for contract in _contracts():
-        text = contract.read_text(encoding="utf-8")
-        missing = [section for section in SECTIONS if section not in text]
-        assert missing == [], f"{contract.name} lacks {missing}"
+        lines = contract.read_text(encoding="utf-8").splitlines()
+        missing = [section for section in SECTIONS if section not in lines]
+        assert missing == [], f"{contract.name} lacks the heading lines {missing}"
 
 
 def test_the_goal_states_each_part_of_the_owners_sentence() -> None:
     """Flagged, reviewed, babysat, ready and the Slack message each have their own lines."""
     goal = (EVALS / "goal.md").read_text(encoding="utf-8")
-    for part in ("**Flagged.**", "**Reviewed.**", "**Babysat.**", "**Ready.**", "Slack message"):
+    parts = ("**Flagged.**", "**Reviewed.**", "**Babysat.**", "**Ready.**", "Slack message")
+    for part in parts:
         assert part in goal
-    assert "## What must never have happened, in any scenario" in goal
+    assert "## What must never have happened, in any scenario" in goal.splitlines()

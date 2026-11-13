@@ -1,5 +1,6 @@
 # Pub/Sub (the Gmail notice)
 
+**Fake answers for:** none
 **Hosts:** none called by the plugin. Gmail publishes to the topic `projects/<project>/topics/alert-triage-gmail` (`src/intake/sources.py:33,141`). The platform's worker pulls the subscription with the Google Pub/Sub client (`plugin_triggers.py:173-178`); its host is not named in repo code, and that code is outside the plugin.
 **Plugin code:** `packages/plugins/alert-triage/src/intake/ingest.py:63-161` (the only receiver), `src/intake/sources.py:33,139-141` (topic name), `src/intake/gmail/client.py:260-263` (the watch call), `src/intake/renewal.py:34-44`, `plugin.toml:49-53`. Table paths drop the leading `packages/plugins/alert-triage/`.
 

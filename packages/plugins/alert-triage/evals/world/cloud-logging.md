@@ -1,5 +1,6 @@
 # Cloud Logging
 
+**Fake answers for:** logging.googleapis.com
 **Hosts:** logging.googleapis.com (logs.py:13, the default base URL).
 **Plugin code:** all paths below are relative to `packages/plugins/alert-triage/`.
 - `src/graph/alert_triage/monitoring/logs.py:13-119` (client, entry parse, paging, errors, continuation merge)

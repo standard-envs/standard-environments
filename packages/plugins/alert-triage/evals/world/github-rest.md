@@ -1,5 +1,6 @@
 # GitHub REST (api.github.com, called by the plugin's own Python)
 
+**Fake answers for:** api.github.com
 **Hosts:** `api.github.com`. Both the App client (`DEFAULT_BASE_URL`) and the pull request read (a literal URL) are hard-coded; no environment variable moves them.
 **Plugin code:**
 - `src/intake/github_app.py:12-62` (App installation tokens)

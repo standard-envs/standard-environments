@@ -1,5 +1,6 @@
 # GitHub MCP server (`github-mcp-server`, read tools only)
 
+**Fake answers for:** api.github.com
 **Hosts:** none directly. The plugin starts the local binary `github-mcp-server stdio` and talks MCP over its stdin and stdout. The binary talks to GitHub: `GITHUB_HOST` when set, else github.com (so `api.github.com`).
 **Plugin code:**
 - `src/graph/alert_triage/github/mcp.py:12-47` (tool list, `github_server`, `github_tools`)

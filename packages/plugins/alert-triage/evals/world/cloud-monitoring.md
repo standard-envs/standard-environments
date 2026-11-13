@@ -1,5 +1,6 @@
 # Cloud Monitoring
 
+**Fake answers for:** monitoring.googleapis.com
 **Hosts:** monitoring.googleapis.com (client.py:12, the default base URL).
 **Plugin code:** all paths below are relative to `packages/plugins/alert-triage/`.
 - `src/graph/alert_triage/monitoring/client.py:12-161` (client, parsing, paging, errors)

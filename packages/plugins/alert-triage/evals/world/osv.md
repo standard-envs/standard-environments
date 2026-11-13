@@ -1,5 +1,6 @@
 # OSV.dev
 
+**Fake answers for:** api.osv.dev
 **Hosts:** api.osv.dev (osv.py:9, the default base URL). No key, no auth header.
 **Plugin code:** all paths below are relative to `packages/plugins/alert-triage/`.
 - `src/graph/alert_triage/advisories/osv.py:9-111` (client, record parse, version-floor rule)

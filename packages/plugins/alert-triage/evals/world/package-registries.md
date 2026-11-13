@@ -1,5 +1,6 @@
 # Package registries (PyPI, npm and what uv, pnpm and npm talk to)
 
+**Fake answers for:** none
 **Hosts:** the plugin's Python code names none. The commands the actors are told to run reach these, as far as the files show:
 - PyPI: `pypi.org/simple` and `files.pythonhosted.org`. `uv.lock:52,56` records both for registry packages, and `tests/test_triage_locked.py:45` has the same `registry = "https://pypi.org/simple"` line inline.
 - npm: `registry.npmjs.org`. `services/zero/package-lock.json` has 442 `resolved` URLs on it. The pnpm lock `web/pnpm-lock.yaml` records no registry URL, and `web/.npmrc` and `web/pnpm-workspace.yaml` set no registry, so pnpm's default is assumed, not seen.

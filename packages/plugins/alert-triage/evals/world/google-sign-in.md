@@ -1,5 +1,6 @@
 # Google sign-in
 
+**Fake answers for:** oauth2.googleapis.com, accounts.google.com
 **Hosts:** oauth2.googleapis.com (`src/intake/gmail/consent.py:13`), accounts.google.com (`consent.py:14`). www.googleapis.com appears in the code only inside scope names (`consent.py:16,21`, `src/step/reader_token.py:9-18`); nothing is requested from it. The impersonation call in `reader_token.py` is made by the google-auth library, so its hosts are not visible in plugin code (see Not known yet).
 **Plugin code:** `packages/plugins/alert-triage/src/intake/gmail/consent.py` (whole file), `src/intake/gmail/mailbox.py:12-29`, `src/intake/sign_in.py:15-38`, `src/step/reader_token.py:15-26`, `src/step/opening.py:48`, `src/intake/sources.py:149`. Table paths drop the leading `packages/plugins/alert-triage/`.
 

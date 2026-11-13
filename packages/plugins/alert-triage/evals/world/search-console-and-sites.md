@@ -1,5 +1,6 @@
 # Google Search Console alerts and the public site pages they name
 
+**Fake answers for:** none
 **Hosts:** no Google host. The plugin has no Search Console or Webmasters API call (searching the plugin for "searchconsole" and "webmasters" finds nothing, tests included). The only outside requests are plain HTTP(S) GETs to the site hosts listed on the alert source's row, for example `standardenvs.com` and its subdomains.
 **Plugin code:** all paths below are relative to `packages/plugins/alert-triage/`.
 - `src/graph/alert_triage/web/__init__.py:35-119` (the fetches: `_get` 51-70, robots 72-93, `status` 95-119)

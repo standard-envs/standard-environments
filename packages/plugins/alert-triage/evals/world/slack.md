@@ -1,5 +1,6 @@
 # Slack
 
+**Fake answers for:** slack.com, hooks.slack.com
 **Hosts:** `slack.com/api` (outbound Web API), `hooks.slack.com` (reply URL, host side), and an inbound route that Slack calls.
 **Plugin code:**
 - `src/intake/slack.py:14-63` (the one client, `Slack.post`, `Slack.update`, `_call`, `escape`)

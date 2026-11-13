@@ -1,5 +1,6 @@
 # Secret Manager
 
+**Fake answers for:** secretmanager.googleapis.com
 **Hosts:** secretmanager.googleapis.com (`src/intake/secret_store.py:10`).
 **Plugin code:** `packages/plugins/alert-triage/src/intake/secret_store.py:54-71` (the only HTTP code), `src/step/credentials.py:13-18`. Callers are listed per secret below. Paths drop the leading `packages/plugins/alert-triage/`.
 

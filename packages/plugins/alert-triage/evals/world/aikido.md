@@ -1,5 +1,6 @@
 # Aikido
 
+**Fake answers for:** none
 **Hosts:** none are contacted. The email's links point at `app.aikido.dev` (and its footer at `help.aikido.dev`, `apidocs.aikido.dev`, `www.aikido.dev`), but no plugin code, tool or skill step requests any of them.
 **Plugin code:** all paths below are relative to `packages/plugins/alert-triage/`.
 - `src/intake/senders.toml:4-8` (the Aikido sender row and its `ref_pattern`)

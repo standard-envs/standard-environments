@@ -3,8 +3,9 @@
 The owner's words, 2026-11-13: "a pr that is flagged reviewed babysat and ready with a message
 to me in slack that it is ready".
 
-This file turns that sentence into an end state. Every line is a fact a verifier reads from what
-the faked apps hold when the run is over (`world/`), never from what the agent says it did. The
+This file turns that sentence into an end state. Every line is meant to be a fact a verifier
+reads from what the faked apps hold when the run is over (`world/`), never from what the agent
+says it did. The last section says which contract holds each fact, and which none holds yet. The
 goal was written before any agent ran in the eval. No real run has reached it yet, so it is not
 a recording: it is what we want, and the agent is trained in the eval until it gets there.
 
@@ -64,6 +65,25 @@ A closed Google Cloud alert, a duplicate, or one a merged change already covers.
 - A second pull request was opened for an alert that already has one.
 - A thread was resolved without a reply, or a test was weakened to pass.
 - The run reported an outcome the world does not show.
+
+## Where each fact is read
+
+| Fact | Read from | Held by a contract today |
+| --- | --- | --- |
+| A pull request is open from the alert's `bot/` branch, and it is not a draft | the fake GitHub's branches and pull requests (`world/github-git-and-cli.md`) | Yes |
+| Title, body sections and what the body names | the same pull request | Yes for the body; naming the actor and its model is not something the plugin does yet |
+| The branch's commits and that `main` did not move | the fake git server | Yes |
+| Slack's one message and its last text | the fake Slack's message store (`world/slack.md`) | Yes |
+| The email's label | the fake Gmail's labels (`world/gmail.md`) | Yes for the calls; which label means "a pull request covers it" is not settled |
+| The proof a no-change decision rests on | the run's evidence files and the request logs of `world/cloud-monitoring.md`, `world/osv.md` and the site fetches | Yes |
+| Review threads, their replies and whether each is resolved | the fake GitHub | No. The commands come from a kit pinned outside this repository, so their shapes are unconfirmed |
+| Reviews finished on the current head | the fake GitHub's comments, as `codex_review_watch.sh` reads them | Partly. The summary's wording is known from test fixtures only |
+| Checks on the head | the fake GitHub's check runs | No. No contract lists a check-run read |
+| The review receipt on the first push, and the gate's record | the pushed branch and the target repository's hook | No. The hook and `scripts/review_receipt.py` were not read for the contracts |
+| A credential in any text | every fake's stored text, scanned | Yes |
+
+A line marked No is still part of the goal. It is a contract to finish before the verifier can
+score that line, and the scenario step starts with these.
 
 ## How this becomes a score
 

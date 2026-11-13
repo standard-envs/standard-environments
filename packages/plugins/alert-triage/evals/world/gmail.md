@@ -1,5 +1,6 @@
 # Gmail
 
+**Fake answers for:** gmail.googleapis.com
 **Hosts:** gmail.googleapis.com (`src/intake/gmail/client.py:14`). Every path starts `/gmail/v1/users/me`, with the literal `me` (`client.py:15,187`).
 **Plugin code:** `packages/plugins/alert-triage/src/intake/gmail/client.py` (all calls), `src/intake/gmail/mailbox.py:12-22` (builds the client), `src/intake/ingest.py:30-161`, `src/intake/sources.py:111-245`, `src/intake/renewal.py:34-44`, `src/intake/slack_actions.py:17-25`, `src/step/closing.py:48-51`, `src/intake/labels.py`. Table paths below drop the leading `packages/plugins/alert-triage/`.
 

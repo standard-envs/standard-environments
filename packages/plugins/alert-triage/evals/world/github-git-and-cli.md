@@ -1,5 +1,6 @@
 # GitHub through `git` and the `gh` command line
 
+**Fake answers for:** github.com, api.github.com
 **Hosts:** `github.com` (git smart HTTP, `https://github.com/davidbzyk/general-environments.git`) and whatever `gh` calls behind the command (normally `api.github.com`; not shown in plugin code). No `GH_HOST`, `GH_TOKEN` or `GITHUB_TOKEN` is passed to children. The child env is `PATH HOME LANG SSL_CERT_FILE NODE_EXTRA_CA_CERTS` (`layout.py:4`), so a fake must be reached by DNS and a CA the child trusts.
 **Plugin code:**
 - `src/step/git.py:15-56` (clone), `src/step/opening.py:41`

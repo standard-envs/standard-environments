@@ -1,5 +1,6 @@
 # GitHub sign-in (github.com/login/oauth)
 
+**Fake answers for:** github.com
 **Hosts:** `github.com` (authorize page and token exchange). The token is then used on `api.github.com` (`GET /user`) and by `gh` and `git` (see the other files).
 **Plugin code:**
 - `src/intake/github_sign_in.py:17-74` (authorize link, code exchange, storing the token)
