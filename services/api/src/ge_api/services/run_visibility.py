@@ -6,7 +6,8 @@ same audience rule without creating a runs <-> dataset_reads import cycle.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+import copy
+from collections.abc import Collection, Iterable
 from typing import Any
 from uuid import UUID
 
@@ -105,23 +106,31 @@ class CountedBy:
     def __init__(self, jobs: Iterable[UUID]) -> None:
         """Remember the change's jobs; nothing is read until a builder is asked."""
         self.jobs = sorted(set(jobs))
-        self._seen: dict[str | None, bool] = {}
-        self._trials: list[UUID] | None = None
+        self.families: frozenset[tuple[str, str]] | None = None
+        # Shared by every `on` view of this change, so each read runs once.
+        self._memo: dict[Any, Any] = {}
+
+    def on(self, families: Collection[tuple[str, str]]) -> CountedBy:
+        """This change as boards holding *families* see it: only its trials on them or
+        on a returned fork of one count, so each task's run reaches its own boards."""
+        view = copy.copy(self)
+        view.families = frozenset(families)
+        return view
 
     async def stored_on(self, session: AsyncSession, table: Any) -> Any:
         """A filter on a stored board *table*: the row stores a trial of these jobs, so
         its readers already read it and a change to its privacy must reach it."""
-        if self._trials is None:
-            self._trials = sorted(
+        if "trials" not in self._memo:
+            self._memo["trials"] = sorted(
                 await session.scalars(
                     sa.select(Trial.trial_id).where(
                         Trial.job_id == sa.any_(uuid_array(self.jobs))
                     )
                 )
             )
-        if not self._trials:
+        if not self._memo["trials"]:
             return sa.false()
-        trials = uuid_array(self._trials)
+        trials = uuid_array(self._memo["trials"])
         stored = [table.trial_ids.op("&&")(trials)]
         if hasattr(table, "page_trial_ids"):
             stored.append(table.page_trial_ids.op("&&")(trials))
@@ -130,13 +139,14 @@ class CountedBy:
     async def __call__(self, session: AsyncSession, builder: str | None) -> bool:
         """Whether a board built as *builder* may count a trial of these jobs; a gone
         account counts nothing, since its board stores nothing."""
-        if builder not in self._seen:
-            self._seen[builder] = await self._reads(session, builder)
-        return self._seen[builder]
+        key = (builder, self.families)
+        if key not in self._memo:
+            self._memo[key] = await self._reads(session, builder)
+        return bool(self._memo[key])
 
     async def _reads(self, session: AsyncSession, builder: str | None) -> bool:
         """`trial_visible_to` for an account, the public pool's clause for None."""
-        if not self.jobs:
+        if not self.jobs or self.families == frozenset():
             return False
         if builder is None:
             rule = public_task_trial_clause()
@@ -147,8 +157,29 @@ class CountedBy:
             if principal is None:
                 return False
             rule = trial_visible_to(principal)
-        found = sa.exists().where(Trial.job_id == sa.any_(uuid_array(self.jobs)), rule)
+        found = sa.exists().where(
+            Trial.job_id == sa.any_(uuid_array(self.jobs)), rule, self._on_families()
+        )
         return bool(await session.scalar(sa.select(found)))
+
+    def _on_families(self) -> sa.ColumnElement[bool]:
+        """A trial on one of the held families or on a returned fork of one, which a
+        board files under the fork while its parent's holder counts it."""
+        if self.families is None:
+            return sa.true()
+        held = sorted(self.families)
+        own = aliased(Task)
+        return sa.or_(
+            sa.exists().where(
+                own.task_id == Trial.task_id, sa.tuple_(own.org, own.name).in_(held)
+            ),
+            sa.exists().where(
+                TaskRunReturn.fork_task_id == Trial.task_id,
+                sa.tuple_(TaskRunReturn.parent_org, TaskRunReturn.parent_name).in_(
+                    held
+                ),
+            ),
+        )
 
 
 def task_versions(

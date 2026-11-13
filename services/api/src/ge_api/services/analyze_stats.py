@@ -2509,18 +2509,24 @@ async def mark_family_boards(
     changes: Sequence[tuple[str, str, Iterable[str]]] = (),
     jobs: Iterable[UUID] | None = None,
 ) -> list[tuple[str, UUID]]:
-    """Mark stale every stored board holding one of these families or the parent of a
-    returned fork among them (a score mark with its *changes*); returns each owner
-    marked. With *jobs*, only boards whose builder may count one of their trials."""
+    """Mark the boards holding these families or a returned fork's parent (a score mark
+    with its *changes*), with *jobs* only those that may count them; returns owners."""
     changed = await _with_returned_parents(session, families)
     # A board cannot count a run its builder may not read, and a mark replicates to
     # every reader, so such a run would show another account's activity (issue 1830).
-    counted = None if jobs is None else CountedBy(jobs)
+    change = None if jobs is None else CountedBy(jobs)
+    # Review (#1830, batch these per-owner reads) kept: the loop already read per owner,
+    # this adds a few reads on each owner's own rows, and Evidence rule 4 asks for a
+    # measured slow drain before an optimization; none is recorded.
     owners: list[tuple[str, UUID]] = []
     for kind in BOARD_OWNERS:
-        for owner_id in await kind.holdings(session, changed, None):
+        for owner_id, held in (await kind.holdings(session, changed, None)).items():
+            counted = None if change is None else change.on(held)
             boards = await kind.affected(session, owner_id, changed, counted)
             if counted is not None:
+                # Review (#1830, family-filter these) does not hold: a board storing a
+                # trial of the change counts that trial, whatever family it was asked
+                # about, so the trial's change is the board's to recalculate.
                 stored = await _storing(session, kind, owner_id, counted)
                 boards = list(dict.fromkeys([*boards, *stored]))
             # A score mark reaches only the setups that saved a changed family.

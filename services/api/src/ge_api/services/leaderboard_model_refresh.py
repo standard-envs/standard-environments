@@ -136,9 +136,8 @@ async def mark_model_group_settings(
     families: Collection[tuple[str, str]] | None = None,
     counted: CountedBy | None = None,
 ) -> bool:
-    """Mark an owner's setups, personal ones too, for its rebuild; with *families*, only
-    those that saved one or read their tasks live, and with *counted*, only those whose
-    builder may count the change's jobs; True when one was marked."""
+    """Mark an owner's setups for its rebuild: with *families* those that saved one or
+    read tasks live, with *counted* those whose builder counts its jobs; True if one."""
     setup = SETUP_KINDS.get(kind)
     # A board kind with no settings owner column holds no model setups.
     if setup is None:

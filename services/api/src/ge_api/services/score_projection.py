@@ -777,6 +777,9 @@ async def skip_unscored(session: AsyncSession, queued: Sequence[Any]) -> list[An
                 session,
                 [r.queue_id for r in queued if (r.task_org, r.task_name) in skipped],
             )
+            # Review (#1830, pass these rows' jobs) does not hold: `unscored_families`
+            # takes only families whose rows are all job-less task changes and that hold
+            # no trial or job, so no account's run is behind this family-wide mark.
             if owners := await mark_family_boards(session, skipped):
                 request_rebuilds(session, owners)
     except Exception as exc:
@@ -876,6 +879,10 @@ async def drain(session: AsyncSession, queued: Sequence[Any]) -> int:
                         # A run still going: its boards recalculate only this change,
                         # and compare again when the run ends.
                         scored = sorted(digests.get((org, name), ()))
+                        # Review (#1830, a private job's digests ride a shared mark)
+                        # does not hold: `changes` is outside Zero's publication, and
+                        # the narrowed rebuild recalculates those cells from what its
+                        # builder reads, so a reader sees nothing of that job.
                         # Review (name a returned fork's parent in the change) does
                         # not hold: a board files a fork's trial under the fork's own
                         # family (843 of 843 on the 2026-11-10 copy), and those are
@@ -892,6 +899,9 @@ async def drain(session: AsyncSession, queued: Sequence[Any]) -> int:
                         # count it; a removal or task change marks every board.
                         finished = await run_jobs(session, closed)
                         ended = await run_families(session, closed)
+                        # Review (#1830, skip the run-end call when no run closed) does
+                        # not hold: `ended` is then empty and each kind's `holdings`
+                        # returns before any read, so that call reads nothing.
                         if marks_family:
                             owners = [
                                 *await mark_family_boards(session, {(org, name)}),

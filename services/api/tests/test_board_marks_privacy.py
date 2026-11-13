@@ -5,15 +5,24 @@ import pytest
 import sqlalchemy as sa
 from test_analyze_board import _boards, _scored
 from test_analyze_board_public import _board, _dataset, _group, _round
-from test_custom_benchmark_rounds_api import STRANGER, _trial
+from test_custom_benchmark_rounds_api import ADMIN, STRANGER, _benchmark, _trial
 from test_custom_benchmark_rounds_api import _group as _run_group
 from test_dataset_reads_api import READER, _run, _score
 from test_leaderboard_model_refresh import _current, _settings
 from test_watched_groups import _slot
 
-from ge_api.db.tables import JobSubmission, Task, Trial
+from ge_api.db.tables import (
+    AnalyzeDatasetJudgeStats,
+    JobSubmission,
+    LeaderboardModelSettings,
+    ScoreRefreshQueue,
+    Task,
+    Trial,
+)
 from ge_api.services import analyze_parts
 from ge_api.services.analyze_rebuild import rebuild_all_marked
+from ge_api.services.analyze_stats import mark_family_boards
+from ge_api.services.score_projection import QUEUE_COLUMNS, drain
 from ge_api.services.watched_groups import ask_after_retry_decisions
 from ge_api.testing import drain_score_queue, worker_sessions
 from ge_core.models.task import TaskVisibility
@@ -127,6 +136,32 @@ async def test_a_dataset_groups_board_is_marked_only_by_runs_it_may_count(
     assert bool(marks) is marked
 
 
+@pytest.mark.parametrize("owner_only", [True, False])
+async def test_a_datasets_judge_pairing_is_marked_only_by_runs_the_pool_reads(
+    session, users, owner_only
+):
+    """The judge pairing pairs public groups' boards, so it counts the community pool:
+    another account's owner-only run leaves it clean, a public one marks it."""
+    dataset, members, _ = await _dataset(session)
+    await _group(session, dataset, members)
+    await _round(session, members)
+    await drain_score_queue(session)
+    # A pairing that found graders, as `_store_judge` keeps it; this round has none.
+    judge = AnalyzeDatasetJudgeStats(dataset_id=dataset, trial_ids=[], run_group_ids=[])
+    session.add(judge)
+    await session.flush()
+    await session.refresh(judge)
+    job = await _run(
+        session, members[0], status=RunStatus.SUCCEEDED, submitted_by=STRANGER
+    )
+    trial = await _score(session, job, members[0], seed="late", config_version="1.0.0")
+    if owner_only:
+        await _private(session, job, trial)
+    await drain_score_queue(session, rebuild=False)
+    paired = await analyze_parts.marks_of(session, [judge.board_id])
+    assert bool(paired) is not owner_only
+
+
 async def test_a_counted_trial_turning_owner_only_still_marks_its_board(session, users):
     """A board already storing the trial is marked when it leaves the builder's view,
     so its readers stop reading it on the next build."""
@@ -157,3 +192,99 @@ async def test_another_accounts_private_run_leaves_a_model_setup_clean(session, 
     await _private(session, job, trial)
     await drain_score_queue(session, rebuild=False)
     assert not (await _current(session, settings)).dirty
+
+
+async def _two_benchmarks(session):
+    """The scored benchmark and a second one over one more task, all of them public."""
+    benchmark, tasks, _ = await _scored(session)
+    other, extra = await _benchmark(session, 1)
+    await _public(session, [*tasks, *extra])
+    await drain_score_queue(session)
+    return benchmark, tasks, other, extra[0]
+
+
+async def test_runs_ending_together_mark_only_boards_holding_a_counted_trial(
+    session, users
+):
+    """One call names every job of the runs that ended: a board holding only the task
+    of the private run stays clean although the public run's job is in the call."""
+    benchmark, tasks, other, extra = await _two_benchmarks(session)
+    seen = await _run_group(session, other, [extra], submitted_by=STRANGER)
+    public, _ = await _trial(session, seen, extra, submitted_by=STRANGER)
+    unseen = await _run_group(session, benchmark, tasks[:1], submitted_by=STRANGER)
+    hidden, trial = await _trial(session, unseen, tasks[0], submitted_by=STRANGER)
+    await _private(session, hidden, trial)
+    families = {(extra.org, extra.name), (tasks[0].org, tasks[0].name)}
+    await mark_family_boards(session, families, jobs=[public.job_id, hidden.job_id])
+    assert await _marked(session, benchmark) == {}
+
+
+async def test_a_private_run_ending_on_a_retry_decision_marks_no_board(session, users):
+    """A run that ends on a retry decision marks its boards there, by the same rule."""
+    benchmark, tasks, _ = await _scored(session)
+    await _public(session, tasks)
+    await drain_score_queue(session)
+    run = await _run_group(session, benchmark, tasks[:1], submitted_by=STRANGER)
+    job, trial = await _trial(session, run, tasks[0], submitted_by=STRANGER)
+    await _slot(session, run, tasks[0], job)
+    await _private(session, job, trial)
+    await ask_after_retry_decisions(session, [job.job_id])
+    assert await _marked(session, benchmark) == {}
+
+
+async def test_a_task_change_beside_a_private_runs_end_marks_only_that_task(
+    session, users
+):
+    """A family-wide row marks its own task's boards, and the run its job closes still
+    marks only the boards that may count that run."""
+    benchmark, tasks, other, extra = await _two_benchmarks(session)
+    run = await _run_group(session, other, [tasks[0], extra], submitted_by=STRANGER)
+    for task in (tasks[0], extra):
+        job, trial = await _trial(session, run, task, submitted_by=STRANGER)
+        await _slot(session, run, task, job)
+        await _private(session, job, trial)
+    session.add(ScoreRefreshQueue(task_org=extra.org, task_name=extra.name, xact_id=0))
+    await session.flush()
+    rows = await session.execute(
+        sa.select(*QUEUE_COLUMNS).where(
+            ScoreRefreshQueue.task_org == extra.org,
+            ScoreRefreshQueue.task_name == extra.name,
+        )
+    )
+    await drain(session, rows.all())
+    assert await _marked(session, benchmark) == {}
+
+
+@pytest.mark.parametrize(
+    ("kind", "creator", "submitter", "owner_only", "dirty"),
+    [
+        ("custom", READER, STRANGER, True, False),
+        ("custom", READER, READER, True, True),
+        ("public", ADMIN, STRANGER, True, False),
+        ("public", ADMIN, STRANGER, False, True),
+    ],
+)
+async def test_a_dataset_setup_is_marked_only_by_runs_its_builder_counts(
+    session, users, kind, creator, submitter, owner_only, dirty
+):
+    """A personal setup is built as its creator and a public one from the community
+    pool, so each is marked only by a run that builder reads."""
+    dataset, members, _ = await _dataset(session)
+    await drain_score_queue(session)
+    settings = LeaderboardModelSettings(
+        dataset_id=dataset,
+        kind=kind,
+        created_by=creator,
+        definition={"task_ids": [], "task_families": {}},
+        dirty=False,
+    )
+    session.add(settings)
+    await session.flush()
+    job = await _run(
+        session, members[0], status=RunStatus.SUCCEEDED, submitted_by=submitter
+    )
+    trial = await _score(session, job, members[0], seed="late", config_version="1.0.0")
+    if owner_only:
+        await _private(session, job, trial)
+    await drain_score_queue(session, rebuild=False)
+    assert (await _current(session, settings)).dirty is dirty

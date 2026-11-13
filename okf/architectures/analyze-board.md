@@ -151,7 +151,15 @@ the commit (see "Marks and the rebuild"). The writers:
   private-task run showed on a public board, or on someone else's benchmark board, when it
   was scored and when its run ended, though the rebuild counted nothing of it. A removal or
   a family-wide row still marks every board, since it can take data away. Boards stay one
-  build per group for every reader.
+  build per group for every reader. Only a trial on a family the owner holds counts, or on
+  a returned fork of one (`CountedBy.on`), so when two runs end in one call, a board holding
+  only the private run's task stays clean even though the public run's job is in that call.
+  A score mark's `changes` digests may name a job the board cannot count, which is harmless:
+  `changes` is outside Zero's publication, and the narrowed rebuild recalculates those
+  cells from what the builder reads. `skip_unscored` marks unfiltered because it only takes
+  job-less task changes on families that hold no trial or job. The watched-group ask
+  (`finished_watched_owners`) also stays unfiltered. It sets no mark and launches only
+  from trials the group's boards store, so a run those boards cannot count starts nothing.
   No stored row is compared: a corrected judge score, which no stored outcome holds, marks
   like any other, and a job with a trial but no real change costs one mark. A family-wide
   row a task's change or delete queued, or a gone or purged job, is a removal (`_removes`):
