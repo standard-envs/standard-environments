@@ -2,7 +2,7 @@
 /** Sorts each table an author wrapped in DataTable by its headers, colours its dollar amounts against the column's median, and scrolls rows past its row count. */
 ---
 <script>
-  import { cellValue, costScale, isDollarColumn, visibleHeight } from "../lib/data-table";
+  import { cellValue, costScale, fitFrame, isDollarColumn, markEdges } from "../lib/data-table";
 
   // Each click on a header moves it ascending, then descending, then back to the author's order.
   const NEXT: Record<string, "ascending" | "descending" | "none"> = { none: "ascending", ascending: "descending", descending: "none" };
@@ -14,23 +14,10 @@
     const original = Array.from(body.rows);
     const wrap = table.closest<HTMLElement>(".tableWrap")!;
     const rows = Number(table.closest<HTMLElement>(".dataTable")?.dataset.rows);
-    /** Marks the frame `atEnd` once its last row is in view, which turns the bottom fade off. */
-    const markEnd = () => wrap.classList.toggle("atEnd", wrap.scrollTop + wrap.clientHeight >= wrap.scrollHeight - 1);
+    /** Marks which edges of the frame still hide rows or columns; the fades follow those marks. */
+    const markEnd = () => markEdges(wrap);
     /** Caps the frame at the header and the first rows in their current order, so the rest scroll inside it. */
-    const fit = () => {
-      // A second pass, because the cap can itself create the horizontal scrollbar it must then make room for.
-      for (let pass = 0; pass < 2; pass++) {
-        const bar = Math.max(0, wrap.offsetHeight - wrap.clientHeight - 2); // A classic horizontal scrollbar; the frame's borders are the 2px.
-        // Inline one-expression callbacks, like the row-height map here, carry no docstring; named functions do.
-        const height = rows > 0 ? visibleHeight(table.tHead?.offsetHeight ?? 0, Array.from(body.rows, (r) => r.offsetHeight), rows, bar) : null;
-        wrap.classList.toggle("scrolls", height !== null);
-        // Plus 1, not the borders' 2px: the summed offsetHeights already overshoot by about 1px under border-collapse.
-        // Measured in Chrome, the tenth row of all three article tables sits inside the frame, with 0 to 2px to spare.
-        wrap.style.maxHeight = height === null ? "" : `${height + 1}px`;
-        wrap.parentElement?.style.setProperty("--bar", `${bar}px`);
-      }
-      markEnd();
-    };
+    const fit = () => fitFrame(wrap, rows);
     /** Appends rows in a new order and returns the frame to the top, so a sort shows its first rows. */
     const reorder = (ordered: HTMLTableRowElement[]) => {
       body.append(...ordered);

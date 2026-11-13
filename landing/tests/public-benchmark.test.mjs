@@ -5,8 +5,19 @@ import { test } from "node:test";
 import { parseHTML } from "linkedom";
 import { startPublicBenchmark } from "../src/lib/public-benchmark/client.ts";
 import {
-  connectionKind, formatDuration, formatTimestamp, meanLabel, mountCards, mountPage, nextSort, runChunks, usageCells,
+  connectionKind, coverageNote, formatDuration, formatTimestamp, meanLabel, mountCards, mountPage, nextSort, runChunks, usageCells,
 } from "../src/lib/public-benchmark/render.ts";
+
+/** Every frame a page asked to be told about on resize, with the callback a browser would run. */
+const observed = [];
+globalThis.ResizeObserver = class {
+  /** Keep the callback a resize runs. */
+  constructor(callback) { this.callback = callback; }
+  /** Record the target; the test fires the callback by hand. */
+  observe(target) { observed.push({ target, fire: this.callback }); }
+};
+/** Node has no frames, so a deferred callback runs at once unless a test holds it. */
+globalThis.requestAnimationFrame = callback => { callback(0); return 0; };
 
 /** The documents the real writer stored, fresh for each test. */
 const parts = () => JSON.parse(readFileSync(new URL("./fixtures/public-benchmark-parts.json", import.meta.url), "utf8"));
@@ -29,8 +40,36 @@ function page() {
   const root = document.querySelector("main");
   const asked = [];
   const view = mountPage(root, chunks => asked.push([...chunks]));
-  return { root, document, asked, view };
+  return { root, document, asked, view, HTMLElement };
 }
+
+/** Give every element a laid-out height of *row* px and no scrollbar until the test ends; linkedom lays nothing out. */
+function layout(t, HTMLElement, row = 30) {
+  const heights = { row };
+  Object.defineProperty(HTMLElement.prototype, "offsetHeight", { get: () => heights.row, configurable: true });
+  Object.defineProperty(HTMLElement.prototype, "clientHeight", { get: () => heights.row - 2, configurable: true });
+  t.after(() => {
+    delete HTMLElement.prototype.offsetHeight;
+    delete HTMLElement.prototype.clientHeight;
+  });
+  return heights;
+}
+
+/** Stored parts whose leaderboard holds `count` finished rows, each order listing them top to bottom. */
+function boardOf(count) {
+  const stored = parts();
+  const board = part(stored, "leaderboard").content;
+  const [row] = board.rows;
+  board.rows = Array.from({ length: count }, (_, index) => ({ ...row, rank: index + 1, model: `model-${index}` }));
+  const order = board.rows.map((_, index) => index);
+  board.orders = { "cost:desc": [...order].reverse(), "cost:asc": order, "harness:desc": [...order].reverse(), "harness:asc": order };
+  return stored;
+}
+
+/** The leaderboard's scrolling frame. */
+const boardFrame = root => table(root, "Leaderboard").closest(".tableWrap");
+/** The label of each sort control in the leaderboard's header. */
+const sortLabels = root => [...table(root, "Leaderboard").querySelectorAll("th .sortButton")].map(node => node.textContent);
 
 /** The cell text of each row of a table. */
 const cells = table => [...table.querySelectorAll(":scope > tbody > tr")].map(row => [...row.querySelectorAll(":scope > td")].map(cell => cell.textContent));
@@ -50,13 +89,99 @@ function manyTasks(count) {
   return stored;
 }
 
-test("the leaderboard shows every column with the app's values", () => {
+test("the leaderboard shows every value, with model, harness and reasoning in one cell", () => {
   const { root, view } = page();
   view.setParts(parts(), true);
   const board = table(root, "Leaderboard");
-  assert.deepEqual(heads(board), ["Rank", "Model", "Harness / version", "Reasoning", "Mean score", "Rounds", "Tasks",
-    "Tokens / round", "Completion time / round", "Cost / round", "pass@1"]);
-  assert.deepEqual(cells(board), [["1", "model-a", "codex / 1.0.0", "high", "0.7500", "1", "2/2", "2,400", "2:00", "$0.50", "50.00%"]]);
+  assert.equal(board.querySelectorAll("thead th").length, 9);
+  assert.deepEqual(sortLabels(root), ["Rank", "Model", "Harness", "Reasoning", "Mean score", "Rounds", "Tasks",
+    "Tokens per round", "Time per round", "Cost per round", "pass@1"]);
+  assert.deepEqual(cells(board), [["1", "model-acodex / 1.0.0 · high", "0.7500", "1", "2/2", "2.4K2,400", "2:00", "$0.50", "50.00%"]]);
+  const model = board.querySelector("tbody td.modelCell");
+  assert.deepEqual([...model.children].map(node => node.textContent), ["model-a", "codex / 1.0.0 · high"]);
+});
+
+test("token counts read compact, with the exact count on hover and for screen readers", () => {
+  const stored = parts();
+  part(stored, "leaderboard").content.rows[0].tokens_per_round = 454_728_459;
+  const { root, view } = page();
+  view.setParts(stored, true);
+  const tokens = table(root, "Leaderboard").querySelectorAll("tbody td")[5];
+  assert.equal(tokens.querySelector('[aria-hidden="true"]').textContent, "454.7M");
+  assert.equal(tokens.querySelector(".srOnly").textContent, "454,728,459");
+  assert.equal(tokens.getAttribute("title"), "454,728,459 tokens");
+  assert.deepEqual(usageCells({ rounds: 1, tokens_per_round: 812, completion_seconds_per_round: null, cost_per_round: null }).tokens, "812");
+});
+
+test("the leaderboard shows its header and five rows, and scrolls the rest inside its frame", t => {
+  const { root, view, HTMLElement } = page();
+  layout(t, HTMLElement);
+  view.setParts(boardOf(6), true);
+  const frame = boardFrame(root);
+  assert.equal(cells(table(root, "Leaderboard")).length, 6, "every row stays in the table");
+  assert.ok(frame.classList.contains("scrolls"));
+  assert.equal(frame.style.maxHeight, "181px", "30 header + 5 rows of 30 + 1");
+  assert.ok(observed.some(entry => entry.target === frame), "the frame is watched for resizes");
+});
+
+test("a leaderboard of five rows or fewer keeps its natural height", t => {
+  const { root, view, HTMLElement } = page();
+  layout(t, HTMLElement);
+  view.setParts(boardOf(5), true);
+  assert.equal(boardFrame(root).classList.contains("scrolls"), false);
+  assert.equal(boardFrame(root).style.maxHeight, "");
+});
+
+test("the five-row frame survives a sort, a second update and a resize", t => {
+  const { root, view, HTMLElement } = page();
+  const heights = layout(t, HTMLElement);
+  view.setParts(boardOf(8), true);
+  const frame = boardFrame(root);
+  frame.scrollTop = 120;
+  click(root, "Cost per round");
+  assert.equal(cells(table(root, "Leaderboard"))[0][1].startsWith("model-7"), true);
+  assert.equal(frame.style.maxHeight, "181px");
+  assert.equal(frame.scrollTop, 0, "a sort shows its first rows");
+  view.setParts(boardOf(8), true);
+  assert.equal(boardFrame(root), frame, "the frame is the same element after an update");
+  assert.equal(frame.style.maxHeight, "181px");
+  heights.row = 40;
+  const frames = [];
+  t.mock.method(globalThis, "requestAnimationFrame", callback => frames.push(callback));
+  observed.filter(entry => entry.target === frame).at(-1).fire();
+  // Refitting inside the callback would resize the watched frame, which Chrome reports as a ResizeObserver loop.
+  assert.equal(frame.style.maxHeight, "181px", "the refit waits for the next frame");
+  for (const callback of frames.splice(0)) callback();
+  assert.equal(frame.style.maxHeight, "241px", "40 header + 5 rows of 40 + 1");
+});
+
+test("an unfinished row states its partial coverage once, in its Tasks cell", () => {
+  const stored = parts();
+  const board = part(stored, "leaderboard").content;
+  const [row] = board.rows;
+  board.rows = [row, { ...row, rank: null, rounds: 0, covered_tasks: 1, unfinished: true, mean_score: 0.5 }];
+  const { root, view } = page();
+  view.setParts(stored, true);
+  const [done, partial] = [...table(root, "Leaderboard").querySelectorAll("tbody tr")];
+  assert.equal(done.querySelectorAll(".coverageNote").length, 0);
+  const notes = partial.querySelectorAll(".coverageNote");
+  assert.equal(notes.length, 1);
+  assert.equal(notes[0].closest("td"), partial.querySelectorAll("td")[4], "the note sits in the Tasks cell");
+  assert.equal(notes[0].textContent, "Tokens, time, cost: 1 task only");
+  assert.doesNotMatch(partial.textContent, / over \d+ of /);
+});
+
+test("the merged model cell still offers the model, harness and reasoning sorts", () => {
+  const { root, view } = page();
+  view.setParts(boardOf(3), true);
+  /** The model names, top to bottom. */
+  const models = () => cells(table(root, "Leaderboard")).map(line => line[1].split("codex")[0]);
+  click(root, "Harness");
+  assert.deepEqual(models(), ["model-2", "model-1", "model-0"]);
+  const heading = root.querySelector('button[data-focus="sort:harness"]').closest("th");
+  assert.equal(heading.getAttribute("aria-sort"), "descending");
+  assert.equal(root.querySelector('button[data-focus="sort:harness"]').dataset.sort, "descending");
+  assert.equal(root.querySelector('button[data-focus="sort:model"]'), null, "no stored model order, so no model sort");
 });
 
 test("the task list shows the app's columns, with its running position", () => {
@@ -77,8 +202,8 @@ test("a row with no rank shows a dash and keeps its stored order", () => {
   view.setParts(stored, true);
   const rows = cells(table(root, "Leaderboard"));
   assert.deepEqual(rows.map(line => line[0]), ["1", "—"]);
-  assert.deepEqual(rows.map(line => line[1]), ["model-a", "model-b"]);
-  assert.equal(rows[1][4], "");
+  assert.deepEqual(rows.map(line => line[1].split("codex")[0]), ["model-a", "model-b"]);
+  assert.equal(rows[1][2], "");
   assert.equal(root.querySelectorAll("tr.unfinished").length, 1);
 });
 
@@ -90,14 +215,14 @@ test("a header click reorders from the stored list, and a third click returns to
   const { root, view } = page();
   view.setParts(stored, true);
   /** The model column, top to bottom. */
-  const models = () => cells(table(root, "Leaderboard")).map(line => line[1]);
+  const models = () => cells(table(root, "Leaderboard")).map(line => line[1].split("codex")[0]);
   assert.deepEqual(models(), ["model-a", "model-b"]);
-  click(root, "Cost / round");
+  click(root, "Cost per round");
   assert.deepEqual(models(), ["model-b", "model-a"]);
   assert.equal(root.querySelector('button[data-focus="sort:cost"]').parentElement.getAttribute("aria-sort"), "descending");
-  click(root, "Cost / round");
+  click(root, "Cost per round");
   assert.deepEqual(models(), ["model-a", "model-b"]);
-  click(root, "Cost / round");
+  click(root, "Cost per round");
   assert.equal(root.querySelector('button[data-focus="sort:cost"]').parentElement.getAttribute("aria-sort"), "none");
   assert.equal(root.querySelector('button[data-focus="sort:model"]'), null);
 });
@@ -116,10 +241,13 @@ test("two rows that read the same at four places with different ranks show twelv
   assert.equal(meanLabel({ rank: 1, mean_score: 0.75 }, [{ rank: 1, mean_score: 0.75 }, { rank: 1, mean_score: 0.75 }]), "0.7500");
 });
 
-test("a row with no complete round labels what it summed, and shows dashes with nothing recorded", () => {
-  const row = { rounds: 0, covered_tasks: 1, task_count: 2, tokens_per_round: 1200, completion_seconds_per_round: null, cost_per_round: 0.005, cost_estimated: true };
-  assert.deepEqual(usageCells(row), { tokens: "1,200 · over 1 of 2 tasks", duration: "Not recorded", cost: "$0.0050 estimated · over 1 of 2 tasks" });
-  assert.deepEqual(usageCells({ ...row, tokens_per_round: null, cost_per_round: null }), { tokens: "—", duration: "—", cost: "—" });
+test("a row with no complete round names what it summed once, and shows dashes with nothing recorded", () => {
+  const row = { rounds: 0, covered_tasks: 184, task_count: 330, tokens_per_round: 1200, completion_seconds_per_round: null, cost_per_round: 0.005, cost_estimated: true };
+  assert.deepEqual(usageCells(row), { tokens: "1.2K", exactTokens: "1,200", duration: "Not recorded", cost: "$0.0050" });
+  assert.equal(coverageNote(row), "Tokens, time, cost: 184 tasks only");
+  assert.deepEqual(usageCells({ ...row, tokens_per_round: null, cost_per_round: null }), { tokens: "—", exactTokens: null, duration: "—", cost: "—" });
+  assert.equal(coverageNote({ ...row, tokens_per_round: null, cost_per_round: null }), null);
+  assert.equal(coverageNote({ ...row, rounds: 1 }), null);
 });
 
 test("durations and dates read as the app's", () => {
@@ -142,6 +270,11 @@ test("graded runs open with the app's columns and drop on hide", () => {
   view.setRuns(0, FIRST_RUNS());
   const [first] = part(parts(), "tasks:0").content.tasks;
   const runs = table(root, `Graded runs of ${first.name}`);
+  const region = runs.closest(".tableWrap");
+  assert.notEqual(region, table(root, "Benchmark tasks").closest(".tableWrap"), "the runs scroll sideways in a frame of their own");
+  assert.equal(region.getAttribute("role"), "region");
+  assert.equal(region.getAttribute("tabindex"), "0", "the runs frame is reachable from the keyboard");
+  assert.ok(region.parentElement.classList.contains("tableFade"), "the frame's host draws its edge cue");
   assert.deepEqual(heads(runs), ["Date ran", "Version", "Run elapsed", "Model", "Harness", "Reasoning", "Best grade", "pass@1", "Trials", "Tokens", "Cost"]);
   const row = cells(runs)[0];
   assert.deepEqual(row.slice(1), ["v1", "—", "openai/model-a", "codex 1.0.0", "high", "1.00", "100.00%", "1", "1,200 total", "$0.25"]);

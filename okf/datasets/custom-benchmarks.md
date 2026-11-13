@@ -387,6 +387,15 @@ numbers. Details, trial links, votes, selection, task contents, files, the Queue
 in the app. Tokens and cost on a run are finished text, because their wording carries how much was recorded. A run
 row of several rounds shows "N rounds" under Run elapsed, as the app does.
 
+On every lane, `render.ts` lays out the leaderboard part's values differently from the app's table
+(`web/src/components/leaderboard-table.tsx`, which keeps its layout). It shows the header and five rows and scrolls the rest inside the frame;
+every row stays reachable and print shows them all. One cell holds the model with its harness, version and reasoning
+beneath, and that heading offers the three stored sorts. Tokens per round read compact (454.7M), with the exact count
+in the cell's title and in screen-reader text. A row with no complete round states its coverage once, under its Tasks
+count ("Tokens, time, cost: 184 tasks only"), where the app repeats "over 184 of 330 tasks" in each of the three cells;
+those cells' titles still say they were summed over the covered tasks with no complete round. Each task's graded runs
+scroll sideways in a frame of their own.
+
 The worker refreshes a listing at the end of a benchmark's rebuild pass (`refresh_listed`), in its own transaction,
 after the watched-group check and even when that check raised, so a launch that keeps breaking cannot hold the page
 back. A refresh failure raises for the pass's retry and keeps `refreshed_at`, so an admin sees the stale time and presses "Refresh public page"; a `ge-ingest` command that fails its refresh logs that step. A pass locks its listing row (`FOR NO KEY UPDATE`) before it reads, so the worker's pass and a command's run in turn and the later one builds on what the first committed; the weaker lock leaves the row's key check free, so the status trigger can insert a listing's first `status` part while a pass holds it. A pass rewrites only the parts whose content changed. A leaderboard rebuild is gated on a digest

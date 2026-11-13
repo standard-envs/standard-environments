@@ -1,0 +1,28 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/feat-landing-benchmark-tables"
+  at: "2026-11-13T22:02:32Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body for landing, public site, listing, leaderboard, DataTable, render.ts and tables; its landing passages cover building, deploying and routing the se-landing Worker, not how the Benchmarks page or an article lays out its tables. Body not otherwise read."
+  details: "The public Benchmarks page's leaderboard shows five rows and scrolls the rest; the merged model cell, compact tokens and per-row coverage note change only the page's layout. No VM, deploy, routing or release step changes."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-landing-benchmark-tables"
+  at: "2026-11-13T22:02:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because okf/datasets/custom-benchmarks.md changed. Searched the body for landing, public site, listing, leaderboard and render.ts; it covers the app's stored Analyze statistics, not the public site's listing page. Body not otherwise read."
+  details: "Only the public listing page's presentation section of custom-benchmarks.md changed; no Analyze statistic, store or reader changes."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/feat-landing-benchmark-tables"
+  at: "2026-11-13T22:02:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because okf/datasets/custom-benchmarks.md changed. Searched the body for landing, public site, listing, leaderboard and render.ts; its listing and leaderboard_sort mentions are about the builder agent and the app, not the public page's layout. Body not otherwise read."
+  details: "Only the public listing page's presentation section of custom-benchmarks.md changed; the builder and the stored leaderboard orders it sets are unchanged."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-landing-benchmark-tables"
+  at: "2026-11-13T22:03:24Z"
+  kind: reread
+  status: pass
+  method: "Re-read the section 'The public site's listing' against landing/src/lib/public-benchmark/render.ts (boardTable, usageCells, coverageNote, runsTable, mountPage) and the app's per-cell wording in web/src/lib/leaderboard-usage.ts (leaderboardRoundUsageCells). Other sections not re-read."
+  details: "Added a paragraph: the public page shows five leaderboard rows then scrolls, merges model, harness and reasoning into one cell with its three sorts, shows compact tokens with the exact count in the title and screen-reader text, states partial coverage once under Tasks where the app repeats it per cell, and scrolls each task's graded runs in their own frame."
