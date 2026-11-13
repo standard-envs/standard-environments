@@ -531,4 +531,7 @@ def test_local_temporal_is_the_cli_the_vm_pins() -> None:
     assert [entry["version"] for entry in locked["aqua:temporalio/cli"]] == [
         release["temporal_cli"]["version"]
     ]
+    linux = locked["aqua:temporalio/cli"][0]["platforms.linux-x64"]
+    assert linux["checksum"] == "sha256:" + release["temporal_cli"]["sha256"]
+    assert linux["url"] == release["temporal_cli"]["url"]
     assert "temporal" not in locked

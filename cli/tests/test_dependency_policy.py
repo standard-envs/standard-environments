@@ -302,8 +302,9 @@ def _lock(terraform: str, *, platforms: tuple[str, ...] = PLATFORMS) -> str:
     ]
     lines += [
         f'[tools."aqua:temporalio/cli"."platforms.{name}"]\n'
-        f'checksum = "sha256:{"a" * 64}"\n'
+        f'checksum = "sha256:{"a" * 64}"\nchecksum_source = "mise-versions"\n'
         f'url = "https://example.test/temporal_cli_{name}.tar.gz"\n'
+        f'url_api = "https://api.example.test/assets/{name}"\n'
         for name in PLATFORMS
     ]
     lines.append(
