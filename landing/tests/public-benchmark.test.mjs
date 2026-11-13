@@ -218,6 +218,19 @@ test("a task's title line shows only when it says something the name does not", 
   assert.equal(second.querySelector(".taskTitle").textContent, "Stride piano in G major");
 });
 
+test("a long task name breaks after its owner's slash, never inside a hyphenated owner", () => {
+  const stored = parts();
+  const [task] = part(stored, "tasks:0").content.tasks;
+  task.org = "dev-admin";
+  task.name = "earth_science.farquhar_ballberry_photosynthesis__seed31415-fork";
+  const { root, view } = page();
+  view.setParts(stored, true);
+  const owner = table(root, "Benchmark tasks").querySelector("tbody td.taskCell .taskOrg");
+  assert.equal(owner.textContent, "dev-admin/");
+  // Measured at 1440px on 2026-11-13: with no break point after the slash, Chrome split "dev-" from "admin/".
+  assert.equal(owner.nextSibling?.nodeName, "WBR", "the slash offers no break point, so the owner's hyphen takes it");
+});
+
 test("a row with no rank shows a dash and keeps its stored order", () => {
   const stored = parts();
   const board = part(stored, "leaderboard").content;

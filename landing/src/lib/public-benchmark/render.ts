@@ -313,7 +313,7 @@ function runsTable(doc: Document, task: PublicTask, rows: PublicRun[], start: nu
 /** The task cell: org, name and version, with the title beneath when it differs from the name. */
 function taskCell(doc: Document, task: PublicTask): HTMLTableCellElement {
   return el(doc, "td", "taskCell",
-    el(doc, "span", "taskOrg", `${task.org}/`), el(doc, "span", "taskName", task.name), el(doc, "span", "taskVersion", `v${task.version}`),
+    el(doc, "span", "taskOrg", `${task.org}/`), el(doc, "wbr", ""), el(doc, "span", "taskName", task.name), el(doc, "span", "taskVersion", `v${task.version}`),
     ...(task.title && task.title !== task.name ? [el(doc, "div", "taskTitle", task.title)] : []));
 }
 

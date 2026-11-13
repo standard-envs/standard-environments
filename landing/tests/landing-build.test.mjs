@@ -64,6 +64,10 @@ test("on a phone the Benchmarks leaderboard pins Model alone, on one line, so tw
   assert.doesNotMatch(phone, /\.modelCell\{[^}]*overflow-wrap:anywhere/);
 });
 
+test("a task's owner prefix never breaks inside itself, even at its own hyphen", () => {
+  assert.match(readAssets(site.out, ".css"), /\.taskOrg\{[^}]*white-space:nowrap/);
+});
+
 test("a table frame contains its absolutely placed text, so screen-reader counts never widen the page", () => {
   // Measured at 390px: each exact token count escaped to the unclipped fade host and made the page 526px wide.
   assert.match(readAssets(site.out, ".css"), /(^|\})\.tableWrap\{[^}]*position:relative/);
