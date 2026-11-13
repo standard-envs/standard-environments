@@ -217,6 +217,11 @@ $5.91) in the pass at 00:30 UTC on the 7th, and registry inter-region egress of 
 ($7.33 against nothing) in the pass at 12:30 UTC on the 11th. The rest were the Spot
 lines appearing on the 10th and Cloud Run job spikes on the 6th. It moves no money.
 
+Each usage day is reported once, so a line that ramps up over several days is reported for each
+day that reaches the floor and three times the week before it. The Spot Preemptible N2 core and
+RAM lines did so for the 12th, after `gcpbatch` defaulted to Spot (#1729): $3.74 and $2.33
+against averages of $0.50 and $0.31, in the pass of 2026-11-13 00:30 UTC. Nothing was broken.
+
 ## The month close and the owner's page
 
 `POST /admin/compute-usage/months/{month}/close` (owner only) refuses a month that has
