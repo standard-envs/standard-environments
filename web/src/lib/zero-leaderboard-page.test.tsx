@@ -108,6 +108,27 @@ it("re-reads a page Zero cannot cut when the stored page changes under one stamp
   expect(invalidate).toHaveBeenCalledTimes(1);
 });
 
+/** An invalidation reuses a first read in flight and its answer clears the mark, so the change would be lost. */
+it("re-reads after a first read still in flight settles, when the stored page changed during it", async () => {
+  const replica = pageReplica((args) => pageRow(args, { scoresUpdating: true }));
+  synced.zero = replica;
+  const client = new QueryClient();
+  let answer: (page: unknown) => void = () => undefined;
+  const first = client.prefetchQuery({ queryKey: ["rest", "page"], queryFn: () => new Promise((resolve) => { answer = resolve; }) });
+  const invalidate = vi.spyOn(client, "invalidateQueries").mockResolvedValue();
+  /** Wire the follower as the leaderboard panels do. */
+  function Follower() {
+    useRestFollowsStoredRow(["rest", "page"], useZeroLeaderboardPage({ benchmarkId: PAGE_BENCHMARK, sort: ["mean_score:desc", "rank:asc"] }));
+    return null;
+  }
+  render(<QueryClientProvider client={client}><Follower /></QueryClientProvider>);
+  act(() => replica.publish((args) => pageRow(args, { scoresUpdating: true, total: 99 })));
+  expect(invalidate).not.toHaveBeenCalled();
+  // Stamped after the row, so the first-row check reads nothing and the page change alone re-reads.
+  await act(async () => { answer({ items: [], computed_at: "2099-01-01T00:00:00Z" }); await first; });
+  await vi.waitFor(() => expect(invalidate).toHaveBeenCalledTimes(1));
+});
+
 it("re-reads a page Zero cannot cut once when a pass that changed no number clears its flag", () => {
   const replica = pageReplica((args) => pageRow(args, { scoresUpdating: true }));
   synced.zero = replica;

@@ -275,6 +275,16 @@ def _gathered(changes: Any, value: Any) -> Any:
     )
 
 
+def _families(changes: Any) -> Any:
+    """Gathered changes as SQL cut to one entry per task family, its digests dropped."""
+    empty = sa.text("'[]'::jsonb")
+    each = sa.func.jsonb_array_elements(changes).column_valued("change")
+    org, name = (each.op("->")(sa.literal_column(at)) for at in ("0", "1"))
+    family = sa.func.jsonb_build_array(org, name, empty)
+    kept = sa.func.coalesce(sa.func.jsonb_agg(sa.distinct(family)), empty)
+    return sa.select(kept).scalar_subquery()
+
+
 async def mark_boards(
     session: AsyncSession,
     board_ids: Iterable[UUID],
@@ -429,10 +439,15 @@ async def hold_mark(session: AsyncSession, board_id: UUID, seen: str) -> None:
             AnalyzeBoardPart.content["why"].astext == SCORE,
             OWED,
         )
+        # A held mark lives as long as its run, and a hold reads only the families: kept
+        # whole, a long run's list is rewritten at every score it adds.
         .values(
-            content=AnalyzeBoardPart.content.op("||")(
-                sa.func.jsonb_build_object("held", True)
-            )
+            content=AnalyzeBoardPart.content.op("-")(sa.literal_column("'changes'")).op(
+                "||"
+            )(sa.func.jsonb_build_object("held", True)),
+            changes=_families(
+                _gathered(AnalyzeBoardPart.changes, AnalyzeBoardPart.content)
+            ),
         )
     )
 

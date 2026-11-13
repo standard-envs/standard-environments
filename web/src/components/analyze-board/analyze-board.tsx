@@ -185,7 +185,8 @@ export function useAnalyzeBoardStatus(source: BoardSource, userId: string, revis
 export const boardNotFound = (error: unknown) => failedStatus(error) === 404;
 
 /** The Analyze board for a custom leaderboard group, a public dataset or a saved model setup: every statistic was calculated
-    and stored when its scores changed, so the page only sorts and draws. The lineup is the page's
+    and stored when its scores changed (during a run only the leaderboard page moves, and the statistics are
+    calculated once at the run's end), so the page only sorts and draws. The lineup is the page's
     selection; `actions` draws controls (Export) for the lineup's stored run groups. `scores` are the shown
     page's flags, which a queued or failed refresh changes without a new calculation. */
 export function AnalyzeBoard({ source, revision, scores, userId, selected, select, limit, rowIdOf = boardRowId, actions, attention }: {

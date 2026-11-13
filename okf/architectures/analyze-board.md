@@ -858,7 +858,10 @@ writes `held` on the mark (`analyze_parts.hold_mark`, only if the digest is the 
 and a reader's asks leave such a mark out (`OWED`): the Zero permission pass, which runs
 every 5 seconds per open page, the stored-page reads and the status read ask no pass for
 a held board, where before each ask rebuilt its page again. The next score takes `held`
-off (`mark_boards`), so its pass is owed and asked for as any other. A pass that runs for
+off (`mark_boards`), so its pass is owed and asked for as any other. The hold also cuts
+the mark's `changes` to one entry per task family with no digests (2026-11-13): a hold
+reads only the families, and a held mark lives as long as its run, so kept whole the
+list grew with every score and was rewritten at each one. A pass that runs for
 the owner still reads a held board, so a score mark that outlived its run is built whole
 by the owner's next pass, no longer by a reader's ask. The run's
 end replaces it with a data mark, which the whole build clears, and a run whose last job

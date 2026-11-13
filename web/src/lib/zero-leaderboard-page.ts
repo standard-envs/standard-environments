@@ -228,7 +228,20 @@ export function useRestFollowsStoredRow(queryKey: QueryKey, live: { page?: unkno
   const changedAt = seen.key === key ? seen.changedAt : 0, first = seen.key === key && seen.first;
   const flagReads = seen.key === key ? seen.flagReads : 0;
   useEffect(/** Re-read the REST page once per cleared flag, stale change or page change under one stamp. */ () => {
-    if (flagReads) void client.invalidateQueries({ queryKey: JSON.parse(key) as QueryKey, exact: true });
+    if (!flagReads) return undefined;
+    const queryKey = JSON.parse(key) as QueryKey;
+    // An invalidation reuses a first read still in flight, whose answer may predate this change, so it waits.
+    const reread = (): boolean => {
+      const state = client.getQueryState(queryKey);
+      if (state?.fetchStatus === "fetching" && state.data === undefined) return false;
+      void client.invalidateQueries({ queryKey, exact: true });
+      return true;
+    };
+    if (reread()) return undefined;
+    const stop = client.getQueryCache().subscribe((event) => {
+      if (event.query.queryHash === key && reread()) stop();
+    });
+    return stop;
   }, [flagReads, key, client]);
   useEffect(/** Re-read the REST page once per stored-row change. */ () => {
     if (!changedAt) return undefined;

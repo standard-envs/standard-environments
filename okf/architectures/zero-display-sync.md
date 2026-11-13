@@ -76,7 +76,10 @@ changed no number clears its flags, and whenever `scores_stale` changes even whi
 `scores_updating` remains set. An `updating` mark alone reads nothing. It also re-reads when
 the row's stored page changes under one `computed_at` (2026-11-13): a board held for a run
 keeps its stamp and its flag while its page takes each score, so without this a page sorted
-by two keys or an unstored column stood still until the run ended.
+by two keys or an unstored column stood still until the run ended. A flag or page
+change that arrives while the first REST read is still in flight waits for that read to
+settle before it re-reads (2026-11-13): TanStack Query answers an invalidation of a query
+with no data with the read already in flight, whose answer may predate the change.
 On the row's first arrival it re-reads only
 when REST's answer, given or still in flight, carries a `computed_at` older than the row's; a
 named revision's page is not re-read,

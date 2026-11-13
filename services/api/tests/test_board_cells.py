@@ -304,8 +304,10 @@ async def test_a_trial_moved_to_another_digest_marks_both_digests(session, users
     trial = await _first(session, tasks, group, "model-a", tasks[0], 0.5, 90)
     old = await _digest(session, trial)
     await _pass(session, "benchmark", benchmark.benchmark_id)
-    # The run is still going: the held board keeps its mark and the digest it named.
-    assert old in await _marked_digests(session, board)
+    # The run is still going: the held board keeps its mark and the task it named,
+    # and the pass that read the digest drops it.
+    held = (await analyze_parts.scored_changes(session, [board]))[board]
+    assert held == [(tasks[0].org, tasks[0].name, [])]
     new = rekeyed("config-model-a-rekeyed")
     await session.execute(
         sa.update(Trial)
