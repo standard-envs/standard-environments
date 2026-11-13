@@ -91,14 +91,16 @@ export function SectorMix({ v }: { v: View }) {
 const pairKey = (p: { domain: string; capability: string }) => `${p.domain}|${p.capability}`;
 
 /** Each run group's mean reward on the tasks of one domain and capability pair, as bars, with a chip per pair to pick it.
-    The pick survives a lineup or pass-line change, and falls to the first pair when a rebuild drops it. */
-export function SectorScores({ v, draw }: { v: View; draw: (built: Built) => ReactNode }) {
+    The pick survives a lineup or pass-line change, and falls to the first pair when a rebuild drops it. *scope* is the card's All / Lineup switch.
+    Review finding (headless review, the chip row has no cap) does not hold: Code rule 12 allows no cap without a measured
+    incident, and `cross` lists only pairs of five or more tasks, so the row wraps rather than overflows. */
+export function SectorScores({ v, scope, draw }: { v: View; scope: string; draw: (built: Built) => ReactNode }) {
   const defs = useDefinitions();
   const [picked, setPicked] = useState<string>();
   const cross = v.m.d.sectors?.cross ?? [];
   const pair = cross.find((p) => pairKey(p) === picked) ?? cross[0];
-  // Keyed on the view, whose lineup and colours the bars read, and the pair.
-  const built = useMemo(() => (pair ? pairScores(v, pair) : null), [v, pair]);
+  // Keyed on the view, whose lineup and colours the bars read, and the pair and scope.
+  const built = useMemo(() => (pair ? pairScores(v, pair, scope) : null), [v, pair, scope]);
   if (!pair || !built) return <p className="text-sm text-muted">No pair of a domain and a capability has five or more tasks on this board.</p>;
   const labels = new Map(v.m.d.sectors!.axes.flatMap((a) => a.terms.map((t) => [`${a.axis}|${t.key}`, t.label] as const)));
   return <div className="space-y-2">

@@ -698,3 +698,23 @@ it("draws the scores card after the composition card through the board's own cha
   expect(within(card).getByRole("img", { name: "Scores by domain and capability" }).getAttribute("data-rows")).toBe("2");
   expect(within(card).getByText("Mean reward per run group; only pairs of five or more tasks are drawn.")).toBeTruthy();
 });
+
+/** The Sector section the board drew, for the docs reader's anchor. */
+const sectorSection = async () => (await screen.findByRole("heading", { level: 2, name: "Sector" })).closest("section")!;
+
+it("keeps the Sector section, and its docs anchor, on a board whose sector gate fails", async () => {
+  const gate = { ok: false, tasks: 12, labelled: 12, sectors: 1, min_tasks: 30, min_sectors: 3, thin: 5 };
+  serve({ board: { ...stored, sectors: { gate, axes: [], cross: [] } } });
+  mount([]);
+  const section = await sectorSection();
+  expect(section.getAttribute("data-docs-target")).toBe("analyze-sectors");
+  expect(within(section).getByText(/Sector figures need 30 tasks/)).toBeTruthy();
+});
+
+it("keeps the Sector section, and its docs anchor, on a board stored before sectors existed", async () => {
+  serve();
+  mount([]);
+  const section = await sectorSection();
+  expect(section.getAttribute("data-docs-target")).toBe("analyze-sectors");
+  expect(within(section).getByText("This board was stored before sectors; it is rebuilt with them.")).toBeTruthy();
+});

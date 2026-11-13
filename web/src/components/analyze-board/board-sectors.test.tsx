@@ -202,7 +202,8 @@ it("offers no pie on an axis without primaries, whose tasks count in several sec
 
 it("has no label columns: the table stops at the sector's tasks and share, though the board still stores the counts", () => {
   const v = view();
-  // The fixture's terms carry `low_confidence` and `also`, as the API still writes them.
+  // A precondition, not a schema test: the in-file fixture keeps the counts the API still writes, so the missing
+  // columns come from the render. The schema's strip of both fields is tested in data/analyze-board.test.ts.
   expect(v.m.d.sectors!.axes[0].terms[0]).toHaveProperty("low_confidence");
   render(<SectorMix v={v} />);
   expect(screen.getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Sector", "Tasks", "Share"]);
@@ -220,7 +221,7 @@ const chips = () => within(screen.getByRole("group", { name: "Domain and capabil
 
 it("offers a chip per domain and capability pair with its tasks, starts on the largest and draws its bars", () => {
   const v = view();
-  render(<SectorScores v={v} draw={draw} />);
+  render(<SectorScores v={v} scope="all" draw={draw} />);
   expect(chips().map((c) => [c.textContent, c.getAttribute("aria-pressed")])).toEqual([["First sector · First sector6", "true"], ["Second sector · First sector5", "false"]]);
   expect(bars()).toEqual([[v.m.order[0], 0.9]]);
 });
@@ -228,7 +229,7 @@ it("offers a chip per domain and capability pair with its tasks, starts on the l
 it("redraws the bars for the pair clicked, best first, and leaves out a run group with no cell for the pair", () => {
   const v = view();
   const [a, b] = v.m.order;
-  render(<SectorScores v={v} draw={draw} />);
+  render(<SectorScores v={v} scope="all" draw={draw} />);
   expect(bars().map(([id]) => id)).not.toContain(b);
   fireEvent.click(chips()[1]);
   expect(chips().map((c) => c.getAttribute("aria-pressed"))).toEqual(["false", "true"]);
@@ -238,25 +239,37 @@ it("redraws the bars for the pair clicked, best first, and leaves out a run grou
 it("keeps the chosen pair when only the lineup or the pass line changes", () => {
   const v = view();
   const [a, b] = v.m.order;
-  const { rerender } = render(<SectorScores v={v} draw={draw} />);
+  const { rerender } = render(<SectorScores v={v} scope="all" draw={draw} />);
   fireEvent.click(chips()[1]);
-  rerender(<SectorScores v={{ ...v, lineup: [a], tau: "0.8" }} draw={draw} />);
+  rerender(<SectorScores v={{ ...v, lineup: [a], tau: "0.8" }} scope="all" draw={draw} />);
   expect(chips()[1].getAttribute("aria-pressed")).toBe("true");
+  expect(bars()).toEqual([[b, 0.7], [a, 0.4]]);
+});
+
+it("follows the lineup as every ranked chart does: only its run groups under Lineup, every run group under All", () => {
+  const v = view();
+  const [a, b] = v.m.order;
+  const only = { ...v, lineup: [b] };
+  const { rerender } = render(<SectorScores v={v} scope="all" draw={draw} />);
+  fireEvent.click(chips()[1]);
+  rerender(<SectorScores v={only} scope="lineup" draw={draw} />);
+  expect(bars()).toEqual([[b, 0.7]]);
+  rerender(<SectorScores v={only} scope="all" draw={draw} />);
   expect(bars()).toEqual([[b, 0.7], [a, 0.4]]);
 });
 
 it("falls back to the first pair when the chosen one is gone after a rebuild", () => {
   const v = view();
-  const { rerender } = render(<SectorScores v={v} draw={draw} />);
+  const { rerender } = render(<SectorScores v={v} scope="all" draw={draw} />);
   fireEvent.click(chips()[1]);
   const [first] = v.m.d.sectors!.cross;
-  rerender(<SectorScores v={{ ...v, m: buildModel({ ...v.m.d, sectors: { ...v.m.d.sectors!, cross: [first] } } as Board) }} draw={draw} />);
+  rerender(<SectorScores v={{ ...v, m: buildModel({ ...v.m.d, sectors: { ...v.m.d.sectors!, cross: [first] } } as Board) }} scope="all" draw={draw} />);
   expect(chips().map((c) => [c.textContent, c.getAttribute("aria-pressed")])).toEqual([["First sector · First sector6", "true"]]);
   expect(bars()).toEqual([[v.m.order[0], 0.9]]);
 });
 
 it("says what each half of a pair means on hover of its name", () => {
-  render(<SectorScores v={view()} draw={draw} />);
+  render(<SectorScores v={view()} scope="all" draw={draw} />);
   const [first] = chips();
   expect(within(first).getByTitle("What the first sector covers.").textContent).toBe("First sector");
   expect(within(first).getByTitle("What the first capability covers.").textContent).toBe("First sector");
@@ -264,7 +277,7 @@ it("says what each half of a pair means on hover of its name", () => {
 
 it("says no pair reaches five tasks, and draws nothing, when the board has none", () => {
   const v = view();
-  render(<SectorScores v={{ ...v, m: buildModel({ ...v.m.d, sectors: { ...v.m.d.sectors!, cross: [] } } as Board) }} draw={draw} />);
+  render(<SectorScores v={{ ...v, m: buildModel({ ...v.m.d, sectors: { ...v.m.d.sectors!, cross: [] } } as Board) }} scope="all" draw={draw} />);
   expect(screen.getByText("No pair of a domain and a capability has five or more tasks on this board.")).toBeTruthy();
   expect(screen.queryByRole("button")).toBeNull();
   expect(screen.queryByRole("img")).toBeNull();
@@ -276,6 +289,7 @@ it("registers the scores card right after the composition card, shown only past 
   expect(ids[ids.indexOf("sec-mix") + 1]).toBe("sec-scores");
   const card = CARDS.find((c) => c.id === "sec-scores")!;
   expect(card.title).toBe("Scores by domain and capability");
+  expect(card.scope).toBe(true);
   expect(card.sub(v, "", "0.5")).toBe("Mean reward per run group; only pairs of five or more tasks are drawn.");
   expect(card.show!(v, null)).toBe(true);
   const closed = buildModel({ ...v.m.d, sectors: { ...v.m.d.sectors!, gate: { ...v.m.d.sectors!.gate, ok: false } } } as Board);

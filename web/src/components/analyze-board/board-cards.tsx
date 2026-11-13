@@ -301,10 +301,10 @@ export const CARDS: Card[] = [
   { sector: "sectors", id: "sec-mix", wide: true, title: "What the benchmark is made of", show: (v) => !!v.m.d.sectors?.gate.ok,
     sub: () => "Tasks per sector on the chosen axis, from each task's primary taxonomy label.",
     why: ["Table with shares, or a pie.", "Shows which sectors carry enough tasks to say anything."], table: (v) => <SectorMix v={v} /> },
-  { sector: "sectors", id: "sec-scores", wide: true, title: "Scores by domain and capability", info: "reward", show: (v) => !!v.m.d.sectors?.gate.ok,
+  { sector: "sectors", id: "sec-scores", wide: true, title: "Scores by domain and capability", info: "reward", scope: true, show: (v) => !!v.m.d.sectors?.gate.ok,
     sub: () => "Mean reward per run group; only pairs of five or more tasks are drawn.",
     why: ["Bars for one pair at a time.", "Shows where a run group scores high or low across domains and capabilities, which its mean over every task cannot show."],
-    table: (v, _c, _judge, draw) => <SectorScores v={v} draw={draw} /> },
+    table: (v, c, _judge, draw) => <SectorScores v={v} scope={c.scope} draw={draw} /> },
   { sector: "sectors", id: "sec-grid", wide: true, title: "Each run group in each sector", show: (v) => !!v.m.d.sectors?.gate.ok,
     // The measures the build stored sector cells for (`analyze_sectors.KEYS`), in its order.
     list: (v) => [...new Set(v.m.d.sectors?.axes.flatMap((a) => a.cells.map((c) => c.key)) ?? [])],
