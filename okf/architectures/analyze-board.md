@@ -519,7 +519,8 @@ The board build adds three sections to the document, and the status read adds on
   label is "unlabelled". Per axis (domain, capability, and environment only when half the
   tasks carry one), it stores:
   - terms with task counts, thin flags, low-confidence counts, and secondary counts (tasks
-    that carry the term but are not counted in it);
+    that carry the term but are not counted in it); the web reads neither count since
+    2026-11-13 (see "The composition card has no label columns" below);
   - per configuration and term, the mean of task means for `KEYS`, with a seeded bootstrap
     interval for reward;
   - strong or weak marks against the configuration's own other tasks, Benjamini-Hochberg over
@@ -534,7 +535,9 @@ The board build adds three sections to the document, and the status read adds on
   compared configurations ran, which `compared_set` admits, moves neither.
 
   `cross` holds each
-  domain-by-capability pair of five or more tasks. Term names come from `TAXONOMY_REGISTRY`.
+  domain-by-capability pair of five or more tasks, largest first, with each run group's mean
+  reward over the pair's tasks; the web's "Scores by domain and capability" card draws it.
+  Term names come from `TAXONOMY_REGISTRY`.
   The approved plan (`.notes/plans/2026-11-03-sector-analytics-plan.md`) stored per-cell
   sector tables written as each trial scores; the board build computes the section instead, as
   it computes every other section, and those tables wait for the incremental board pass.
@@ -1172,14 +1175,34 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   differ between boards. Slices of 4% or more carry a label, and
   every slice is named in the legend (an HTML list under the canvas, which wraps at any
   width) and on hover. A slice's hover card, and every sector name on the Sector tab (the
-  composition table, the legend, the domain·capability drill, the run group grid, the strong
-  and weak list and the order table), show the term's one-line registry definition
+  composition table, the legend, the pair chips of the scores card, the run group grid, the
+  strong and weak list and the order table), show the term's one-line registry definition
   (2026-11-06, one `SectorName` helper). The definitions come from the taxonomy endpoint the
   benchmark form uses (`GET /custom-benchmarks/taxonomy`, `useTaxonomyRegistry`); if that
-  read fails, the names show without them. The table's label columns are named
-  "Unsure labels" (primary label under `TAXONOMY_CONFIDENCE_BAR`, 0.75) and "Also tagged here"
-  (another sector's tasks carrying this term as a secondary at 0.90 or more), each with a "?"
-  card (`FieldHelp`, whose `enter` line is now optional). Every board kind with a Sector section.
+  read fails, the names show without them. Every board kind with a Sector section.
+- **The composition card has no label columns and no capability drill (2026-11-13).** The
+  table's columns are Sector, Tasks and Share, and the pie's hover card shows tasks and share.
+  The web dropped two columns, with their "?" cards. "Unsure labels" counted primary labels
+  under `TAXONOMY_CONFIDENCE_BAR` (0.75), a score the classifier reports for its own label and
+  not a measured accuracy. "Also tagged here" counted secondaries at 0.90 or more.
+  `analyze_sectors` still writes `low_confidence` and `also` on each term until a follow-up
+  change stops it. The web schema no longer names them, and zod strips unknown keys, so a
+  stored board with or without them parses. The scores card replaced the "Capability inside
+  each domain" switch and its table.
+- **"Scores by domain and capability" draws one pair's scores as bars (2026-11-13).** The card
+  follows the composition card on every board kind whose Sector section passes the gate. It
+  has one chip per `cross` pair, in `cross` order (largest first). A chip names the domain and
+  capability, gives the pair's task count and shows both registry definitions on hover
+  (`SectorName`). The largest pair is selected first. The pick is the card's own state, so a
+  lineup or pass-line change keeps it, and a pick a rebuild drops falls back to the first.
+  `board-charts.pairScores` builds the bars: each run group's pair mean goes through
+  `ranked(v, rows, "reward")`, so colours, labels, lineup marks and cross-card hover match
+  every other chart. A run group with no cell for the pair has no bar, and a lineup member
+  without one is named under the chart. `BoardCard` hands every `table` card a `draw`
+  function that renders a built chart with the key and notes a chart card gets, and this card
+  draws through it. With no pair of five tasks the card says so in place of the chips. The
+  Sector section carries `data-docs-target="analyze-sectors"`, the anchor for the Analyze
+  guide's Sectors section.
 
 - **A failed attempt changes only the failure figures.** The leaderboard samples graded
   attempts, so the board adds each counted configuration's errored attempts (the failed

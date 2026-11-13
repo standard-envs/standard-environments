@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import type { Board, BoardJudge } from "@/data/analyze-board";
+import type { DocsTargetKey } from "@/lib/docs-targets";
 import {
   curveLine, curves, frontierScatter, headToHead, judgeCases, judgeDumbbell, lengthBias, linesByTask, logScale, metricRows, outcomes,
   pairName, rankChart, ranked, REBUILDING, rerun, retriedTotals, roundTotals, scopeIds, spread, stacked, taskCorr, taskDifficulty, taskGrid, taskQuality, type Built, type View,
@@ -7,7 +8,7 @@ import {
 import { bad, DIRECTION, failedBy, fewN, fmt, fp, gapN, meta, pIs, rawP, say, setName, signed, whatWhy, type Model } from "./board-model";
 import { DuplicatePairs, JudgesCompared, TaskTable, ToolTable, WeakTasks } from "./board-tables";
 import { TD, TH } from "./board-ui";
-import { SectorBalanced, SectorGate, SectorGrid, SectorMarks, SectorMix, SectorRanks } from "./board-sectors";
+import { SectorBalanced, SectorGate, SectorGrid, SectorMarks, SectorMix, SectorRanks, SectorScores } from "./board-sectors";
 
 /** A card's own settings: rows shown, chosen metric, and the board's pass line. */
 export interface CardState { scope: string; metric: string; tau: string }
@@ -22,7 +23,8 @@ export interface Card {
   sub: (v: View, metric: string, tau: string) => string;
   show?: (v: View, judge: BoardJudge | null) => boolean;
   build?: (v: View, c: CardState, judge: BoardJudge | null) => Built;
-  table?: (v: View, c: CardState, judge: BoardJudge | null) => ReactNode;
+  /** A card of its own markup. *draw* puts a built chart in it, with the key and notes a chart card gets. */
+  table?: (v: View, c: CardState, judge: BoardJudge | null, draw: (built: Built) => ReactNode) => ReactNode;
   /** A card with both: it opens on the table, and a switch draws the chart instead. */
   views?: boolean;
 }
@@ -118,8 +120,8 @@ function relValue(v: View, id: string, field: string, tau: string): number | nul
   return own ? r[own] ?? null : null;
 }
 
-/** The board's sectors in reading order. */
-export const SECTORS = [
+/** The board's sectors in reading order. A sector with a guide section sets `docsTarget`, the anchor the docs reader reveals. */
+export const SECTORS: { id: string; name: string; blurb: string; docsTarget?: DocsTargetKey }[] = [
   { id: "cost", name: "Cost and tokens", blurb: "What each point of reward costs, and where the tokens go." },
   { id: "time", name: "Time and speed", blurb: "How long a trial takes, which phase the time goes to, and how fast the agent writes." },
   { id: "outcome", name: "Outcome and quality", blurb: "How well each run group did the work, how evenly across tasks, and how sure we can be." },
@@ -128,7 +130,7 @@ export const SECTORS = [
   { id: "behaviour", name: "Behaviour", blurb: "How each run group works: turns, tools, and the mix of reading, editing and running." },
   { id: "judge", name: "Grader agreement", blurb: "Whether two graders of the same cases agree, paired across this benchmark's groups by each task's case." },
   { id: "tasks", name: "Tasks", blurb: "Which tasks separate run groups, which are saturated, and which duplicate each other." },
-  { id: "sectors", name: "Sector", blurb: "What the benchmark is made of by each task's taxonomy sector, and where each run group is strong, weak or out of order." },
+  { id: "sectors", name: "Sector", docsTarget: "analyze-sectors", blurb: "What the benchmark is made of by each task's taxonomy sector, and where each run group is strong, weak or out of order." },
 ];
 
 /** Every card on the board. */
@@ -297,8 +299,12 @@ export const CARDS: Card[] = [
   { sector: "sectors", id: "sec-gate", wide: true, title: "Sectors", show: (v) => !v.m.d.sectors?.gate.ok, sub: () => "Why this board shows no sector figures.",
     why: ["Note.", "A sector figure on a few tasks is noise, so the section needs enough labelled tasks."], table: (v) => <SectorGate v={v} /> },
   { sector: "sectors", id: "sec-mix", wide: true, title: "What the benchmark is made of", show: (v) => !!v.m.d.sectors?.gate.ok,
-    sub: () => "Tasks per sector on the chosen axis, from each task's primary taxonomy label; the switch opens the capability inside each domain.",
-    why: ["Table with shares, or a pie.", "Shows which sectors carry enough tasks to say anything, and how sure their labels are."], table: (v) => <SectorMix v={v} /> },
+    sub: () => "Tasks per sector on the chosen axis, from each task's primary taxonomy label.",
+    why: ["Table with shares, or a pie.", "Shows which sectors carry enough tasks to say anything."], table: (v) => <SectorMix v={v} /> },
+  { sector: "sectors", id: "sec-scores", wide: true, title: "Scores by domain and capability", info: "reward", show: (v) => !!v.m.d.sectors?.gate.ok,
+    sub: () => "Mean reward per run group; only pairs of five or more tasks are drawn.",
+    why: ["Bars for one pair at a time.", "Shows where a run group scores high or low across domains and capabilities, which its mean over every task cannot show."],
+    table: (v, _c, _judge, draw) => <SectorScores v={v} draw={draw} /> },
   { sector: "sectors", id: "sec-grid", wide: true, title: "Each run group in each sector", show: (v) => !!v.m.d.sectors?.gate.ok,
     // The measures the build stored sector cells for (`analyze_sectors.KEYS`), in its order.
     list: (v) => [...new Set(v.m.d.sectors?.axes.flatMap((a) => a.cells.map((c) => c.key)) ?? [])],

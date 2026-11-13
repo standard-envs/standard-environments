@@ -844,7 +844,7 @@ const PIE_LABEL_SHARE = 0.04;
 const PIE_HEIGHT = 420;
 
 /** One slice of a sector pie: the sector, its primary tasks, its hue, the stripe drawn from the ninth slice on, and its registry definition. */
-export interface SectorSlice { key: string; name: string; tasks: number; low?: number; also?: number; color: string; stripe: string | null; definition?: string }
+export interface SectorSlice { key: string; name: string; tasks: number; color: string; stripe: string | null; definition?: string }
 
 /** Every sector of one axis as a pie slice, largest first as the table lists them, then the unlabelled tasks in grey.
     Each takes its registry definition from *definitions*, keyed `axis|key`; the pie and its legend both read these. */
@@ -853,7 +853,7 @@ export function sectorSlices(v: View, axis: SectorAxis, definitions?: ReadonlyMa
   const stripe = alpha(v.T.panel ?? "#ffffff", 0.55);
   // Hue by place, not by sector: the hues pass only as neighbours in this order (palette checker, 2026-11-06).
   return [
-    ...axis.terms.map((t, i) => ({ key: t.key, name: t.label, tasks: t.tasks, low: t.low_confidence, also: t.also,
+    ...axis.terms.map((t, i) => ({ key: t.key, name: t.label, tasks: t.tasks,
       color: hues[i % hues.length], stripe: i >= hues.length ? stripe : null, definition: definitions?.get(`${axis.axis}|${t.key}`) })),
     ...(axis.unlabelled ? [{ key: "", name: "No label", tasks: axis.unlabelled, color: v.T.grey, stripe: null }] : []),
   ];
@@ -866,13 +866,12 @@ export function sectorPie(v: View, axis: SectorAxis, definitions?: ReadonlyMap<s
   if (!total) return empty(v, "No task on this axis carries a label.");
   /** *n* tasks as a percentage of the axis's tasks. */
   const share = (n: number) => fmt("percent", n / total);
-  const data = slices.map((s) => ({ name: s.name, value: s.tasks, low: s.low, also: s.also, definition: s.definition, label: { show: s.tasks / total >= PIE_LABEL_SHARE },
+  const data = slices.map((s) => ({ name: s.name, value: s.tasks, definition: s.definition, label: { show: s.tasks / total >= PIE_LABEL_SHARE },
     itemStyle: { color: s.color, ...(s.stripe ? { decal: { symbol: "rect", symbolSize: 1, dashArrayX: [1, 0], dashArrayY: [3, 5], rotation: Math.PI / 4, color: s.stripe } } : {}) } }));
-  /** A slice's hover card: what the sector means, its tasks and share, then its unsure and also-tagged counts. */
+  /** A slice's hover card: what the sector means, then its tasks and share. */
   const card = (p: Params) => {
     const d = p.data as (typeof data)[number];
     const lines: [string, string][] = [["Tasks", String(d.value)], ["Share", share(d.value)]];
-    if (d.low !== undefined) lines.push(["Unsure labels", String(d.low)], ["Also tagged here", String(d.also ?? 0)]);
     const meaning = d.definition ? `<div style="color:${v.T.muted};margin:-2px 0 6px">${esc(d.definition)}</div>` : "";
     return `<div style="font-weight:600;margin-bottom:6px">${esc(d.name)}</div>${meaning}` + lines.map(([k, x]) =>
       `<div style="display:flex;justify-content:space-between;gap:18px"><span style="color:${v.T.muted}">${esc(k)}</span><span style="font-family:${v.T.mono}">${esc(x)}</span></div>`).join("");
@@ -884,4 +883,13 @@ export function sectorPie(v: View, axis: SectorAxis, definitions?: ReadonlyMap<s
       label: { formatter: (p: { name: string; value: number }) => `${p.name}\n${share(p.value)}`, color: v.T.ink, fontSize: 11, lineHeight: 14, width: 150, overflow: "break" },
       labelLine: { length: 10, length2: 10, lineStyle: { color: v.T.muted } }, labelLayout: { hideOverlap: true },
       emphasis: { scale: true, scaleSize: 5 } }] } };
+}
+
+/** One domain and capability pair of five or more tasks, with each run group's mean reward over its tasks. */
+export type SectorPair = NonNullable<View["m"]["d"]["sectors"]>["cross"][number];
+
+/** A pair's mean reward per run group as the board's ranked bars; a run group with no cell for the pair is left out. */
+export function pairScores(v: View, pair: SectorPair): Built {
+  const rows = v.m.ids.flatMap((id) => { const cell = pair.cells.find((c) => c.config === id); return cell ? [{ config: id, value: cell.mean }] : []; });
+  return ranked(v, rows, "reward");
 }

@@ -148,6 +148,9 @@ setup falls back to Evaluations (`/tasks`), including from the benchmark builder
 and `Build with agent` alongside `My benchmarks`, `Forks`, and `Evaluations`; Task QA falls
 back to the benchmark library, remains pending through the Community list, and
 appears on custom benchmark details. Other benchmark route families cancel it. Selecting its tab can follow that context.
+The Analyze board's Sector section carries `analyze-sectors` (the `/benchmarks` route family, bound to the
+Analyze guide's Sectors section). Where that section is not on screen, a reveal shows the target's notice, opens
+the benchmark library when the viewer is outside the benchmark routes, and stays pending until the section mounts.
 Choosing another guide through selection or browser history, or leaving the
 destination route family, cancels the pending reveal. The initial route transition
 and navigation within that family keep it pending. On narrow screens an explicit reveal closes the reader, while automatic

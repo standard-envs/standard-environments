@@ -1,0 +1,34 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/feat-sector-score-bars"
+  at: "2026-11-13T22:00:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because it lists analyze-board.md as a source. Searched it for analyze, sector, pie, low-confidence and unsure text: no Analyze-board text beyond the source entry. The rest of the note was not read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/feat-sector-score-bars"
+  at: "2026-11-13T22:00:21Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note against docs_seed/analyze.json (new analyze-sectors blocks and target), the analyze-sectors row in web/src/lib/docs-targets.ts, and test_docs_seed.py plus the docs-context seed-to-registry test, which pass. Its Initial guides passage on seeded guides and DOCS_TARGETS slugs still holds; the slug is analyze."
+  details: "A seeded guide gains a Sectors section and the analyze-sectors target; the note's rules did not change."
+- note: "okf/architectures/docs-rendering.md"
+  by: "claude/feat-sector-score-bars"
+  at: "2026-11-13T22:00:22Z"
+  kind: reread
+  status: pass
+  method: "Read the Following app context section against docs-context.tsx showInApp and the contextNotice handling, and the analyze-sectors row in docs-targets.ts. The rest of the note was searched for target and reveal text, not re-read."
+  details: "Names the analyze-sectors target and what a reveal does where the Sector section is not on screen."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-sector-score-bars"
+  at: "2026-11-13T22:00:23Z"
+  kind: reread
+  status: pass
+  method: "Read the Sector section bullets (terms, cross, composition card, scores card) against board-charts.sectorSlices, sectorPie and pairScores, board-sectors.SectorMix and SectorScores, board-cards.CARDS (sec-mix, sec-scores), analyze-board.BoardCard draw, and the sectors schema in data/analyze-board.ts. The rest of the note was not re-read."
+  details: "The composition card loses the label columns and the capability drill; a Scores by domain and capability card draws one pair's means as bars; the API still writes low_confidence and also."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/feat-sector-score-bars"
+  at: "2026-11-13T22:00:24Z"
+  kind: reread
+  status: pass
+  method: "Read the Analyze reads task labels by sector section against board-sectors.SectorMix column headers, the sectors zod schema in data/analyze-board.ts and analyze_sectors, which still writes low_confidence and also. The rest of the note was not re-read."
+  details: "The build still stores both counts; the web shows neither and its schema ignores them."

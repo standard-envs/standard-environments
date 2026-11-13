@@ -10,6 +10,8 @@ import stored from "./fixtures/stored-board.json";
 
 const ATTACK = `<img src=x onerror="alert(1)">`;
 const T = { ink: "#000", muted: "#666", rule: "#ccc", panel: "#fff", grey: "#999", dot: "#333", font: "sans-serif", mono: "monospace" };
+/** The `draw` a table card is handed, for the cards that draw no chart. */
+const noDraw = () => null;
 
 /** The stored board with a model and a task named as markup, as a user could name them. */
 function view(): View {
@@ -475,7 +477,7 @@ it("says the rank test and the ANOVA disagree, and that no pair holds, instead o
   const omnibus = { tasks: 3, configs: 3, holm_family: 3, friedman_chi2: 13.72, friedman_df: 2, friedman_p: 0.0329, kendall_w: 0.457, anova_f: 2.09, anova_df: [2, 4], anova_p: 0.092 };
   const card = CARDS.find((c) => c.id === "s-omnibus")!;
   /** Render the omnibus card for *v*. */
-  const show = (v: View) => render(createElement(Fragment, null, card.table!(v, {} as never, null)));
+  const show = (v: View) => render(createElement(Fragment, null, card.table!(v, {} as never, null, noDraw)));
   const none = show(threeGroups(omnibus, 0));
   expect(screen.getByText(/rank test finds a difference and the ANOVA does not/)).toBeTruthy();
   expect(screen.getByText(/No pair of the 3 holds after the Holm adjustment/)).toBeTruthy();
@@ -487,7 +489,7 @@ it("says the rank test and the ANOVA disagree, and that no pair holds, instead o
 
 it("writes each omnibus statistic and its p as `stat = x, p = y`, never joined by a dot read as times", () => {
   const omnibus = { tasks: 3, configs: 3, holm_family: 3, friedman_chi2: 13.72, friedman_df: 2, friedman_p: 0.0329, kendall_w: 0.457, anova_f: 2.09, anova_df: [2, 4], anova_p: 0.092 };
-  render(createElement(Fragment, null, CARDS.find((c) => c.id === "s-omnibus")!.table!(threeGroups(omnibus, 0), {} as never, null)));
+  render(createElement(Fragment, null, CARDS.find((c) => c.id === "s-omnibus")!.table!(threeGroups(omnibus, 0), {} as never, null, noDraw)));
   expect(screen.getByText(/^χ² = 13\.72\d*, p = 0\.033$/)).toBeTruthy();
   expect(screen.getByText(/^F = 2\.09\d*, p = 0\.092$/)).toBeTruthy();
   expect(screen.getByText(/\(Friedman p = 0\.033, ANOVA p = 0\.092\)/)).toBeTruthy();
@@ -495,7 +497,7 @@ it("writes each omnibus statistic and its p as `stat = x, p = y`, never joined b
 
 it("writes a p below 0.001 as `p < 0.001`, not `p = <0.001`", () => {
   const omnibus = { tasks: 3, configs: 3, holm_family: 3, friedman_chi2: 13.72, friedman_df: 2, friedman_p: 0.0004, kendall_w: 0.457, anova_f: 2.09, anova_df: [2, 4], anova_p: 0.092 };
-  render(createElement(Fragment, null, CARDS.find((c) => c.id === "s-omnibus")!.table!(threeGroups(omnibus, 0), {} as never, null)));
+  render(createElement(Fragment, null, CARDS.find((c) => c.id === "s-omnibus")!.table!(threeGroups(omnibus, 0), {} as never, null, noDraw)));
   expect(screen.getByText(/^χ² = 13\.72\d*, p < 0\.001$/)).toBeTruthy();
   expect(screen.getByText(/\(Friedman p < 0\.001, ANOVA p = 0\.092\)/)).toBeTruthy();
 });
@@ -503,7 +505,7 @@ it("writes a p below 0.001 as `p < 0.001`, not `p = <0.001`", () => {
 it("says the ANOVA could not be computed when the stored record has no ANOVA p, instead of calling it a disagreement", () => {
   // analyze_statistics stores anova_p null when no residual variance is left (sse 0).
   const omnibus = { tasks: 3, configs: 3, holm_family: 3, friedman_chi2: 6, friedman_df: 2, friedman_p: 0.0498, kendall_w: 1, anova_f: null, anova_df: [2, 4], anova_p: null };
-  render(createElement(Fragment, null, CARDS.find((c) => c.id === "s-omnibus")!.table!(threeGroups(omnibus, 0), {} as never, null)));
+  render(createElement(Fragment, null, CARDS.find((c) => c.id === "s-omnibus")!.table!(threeGroups(omnibus, 0), {} as never, null, noDraw)));
   expect(screen.getByText(/The rank test finds a difference, and the ANOVA could not be computed/)).toBeTruthy();
   expect(screen.queryByText(/ANOVA does not/)).toBeNull();
   // An uncomputed ANOVA says so in its fact, not `F = –, p = –`.
@@ -638,7 +640,7 @@ const usage = (b: number) => ({
   shared: [{ a: "c0", b: "c1", key: "cost_usd", tasks: 2, a_total: 2, b_total: b }],
 });
 /** A card's table rendered to the page, for the view *v*. */
-const table = (id: string, v: View) => render(createElement(Fragment, null, CARDS.find((c) => c.id === id)!.table!(v, { scope: "all", metric: "cost_usd", tau: "0.5" }, null)));
+const table = (id: string, v: View) => render(createElement(Fragment, null, CARDS.find((c) => c.id === id)!.table!(v, { scope: "all", metric: "cost_usd", tau: "0.5" }, null, noDraw)));
 
 it("ranks each run group's one-round cost from the stored usage, with the tasks it summed", () => {
   const v = patched({ usage: usage(1) });
@@ -980,7 +982,7 @@ it("reads the verdict's held pairs from the compared set when no run group is co
   const omnibus = { tasks: 3, configs: 3, holm_family: 3, friedman_chi2: 13.72, friedman_df: 2, friedman_p: 0.0329, kendall_w: 0.457, anova_f: 2.09, anova_df: [2, 4], anova_p: 0.092 };
   const d = threeGroups(omnibus, 2).m.d;
   const v = patched({ ...d, configurations: d.configurations.map((c) => ({ ...c, complete: false })), compared: { configs: ["c0", "c1", "c2"], tasks: 3 } });
-  render(createElement(Fragment, null, CARDS.find((c) => c.id === "s-omnibus")!.table!(v, {} as never, null)));
+  render(createElement(Fragment, null, CARDS.find((c) => c.id === "s-omnibus")!.table!(v, {} as never, null, noDraw)));
   expect(screen.getByText((text) => text.includes(`2 of the 3 pairs hold after the Holm adjustment: ${v.m.label.c0} over ${v.m.label.c1}`))).toBeTruthy();
 });
 
@@ -1254,7 +1256,8 @@ it("draws every sector of an axis as a slice in the board's order, stripes the n
   expect(series.data.map((d) => d.itemStyle.decal !== undefined)).toEqual([...Array(8).fill(false), true, true, false]);
   // 100 tasks: 4 or more is labelled on the slice.
   expect(series.data.map((d) => d.label.show)).toEqual([true, true, true, true, true, true, false, false, false, false, false]);
-  expect(tooltipHtml(sectorPie(v, axis).opt)).toContain("Unsure labels");
+  // The terms still carry the API's two label counts (`low_confidence`, `also`); the hover card shows neither.
+  expect(tooltipHtml(sectorPie(v, axis).opt)).not.toMatch(/Unsure labels|Also tagged here/);
   // The registry's definition, when the board has it, says what the sector means.
   expect(tooltipHtml(sectorPie(v, axis, new Map([["domain|s0", "Create or review software."]])).opt)).toContain("Create or review software.");
 });
