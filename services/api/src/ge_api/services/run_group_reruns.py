@@ -8,7 +8,6 @@ from dataclasses import dataclass
 from uuid import UUID
 
 import sqlalchemy as sa
-from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
@@ -31,14 +30,14 @@ from ge_api.schemas import (
     RunGroupSubmitRequest,
     RunGroupSubsetSelection,
 )
-from ge_api.services.campaigns import campaign_launch_key
+from ge_api.services.campaigns import campaign_launch_key, held_claims
 from ge_api.services.custom_benchmarks import member_rows_query, newest_by_name
 from ge_api.services.run_group_retries import (
     awaiting_automatic_retry,
     newer_version_task_ids,
+    stored_launch_runs,
 )
 from ge_api.services.run_groups import (
-    RunGroupForbidden,
     RunGroupNotFound,
     RunGroupRefused,
     can_read_run_group,
@@ -47,9 +46,6 @@ from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
 
 _FINAL = {RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED}
-#: Fields a launch no longer has that older stored launches still carry: a spend
-#: limit, and a forced continuation (each task decides its own).
-_RETIRED_LAUNCH_FIELDS = frozenset({"max_spend_per_run_usd", "continue_until_budget"})
 
 
 @dataclass(frozen=True)
@@ -77,15 +73,6 @@ class RerunReplay:
     """The group an earlier request under the same key already started."""
 
     group_id: UUID
-
-
-def _current_launch(run: object) -> object:
-    """A stored launch's run without the fields the launch form no longer has."""
-    if not isinstance(run, dict):
-        return run
-    return {
-        key: value for key, value in run.items() if key not in _RETIRED_LAUNCH_FIELDS
-    }
 
 
 async def rerun_request(
@@ -138,38 +125,7 @@ async def rerun_request(
     )
     if replayed is not None:
         return RerunReplay(replayed)
-    stored = [sibling.launch_request for sibling in siblings]
-    if any(launch is None for launch in stored):
-        raise RunGroupRefused(
-            "this run was launched before runs kept their launch; launch it from its "
-            "benchmark instead"
-        )
-    try:
-        runs = [
-            RunGroupLaunchRequest.model_validate(_current_launch(launch["run"]))  # type: ignore[index]
-            for launch in stored
-        ]
-    except (ValidationError, KeyError, TypeError) as exc:
-        raise RunGroupRefused(
-            "this run's stored launch no longer fits the launch form; launch it from "
-            "its benchmark instead"
-        ) from exc
-    if group.submitted_by != principal.user_id:
-        # A launch that named no credential still binds the ones it was given.
-        if any(run.credential_id or run.judge_credential_id for run in runs) or any(
-            sibling.agent_credential_id or sibling.judge_credential_id
-            for sibling in siblings
-        ):
-            raise RunGroupForbidden(
-                "this run used its submitter's stored credentials, so only they can "
-                "run it again"
-            )
-        # A draft runs for its owner alone, so the launch would only be refused later.
-        if any(run.task_drafts for run in runs):
-            raise RunGroupForbidden(
-                "this run ran its submitter's task drafts, so only they can run it "
-                "again"
-            )
+    runs = stored_launch_runs(group, siblings, principal)
     if newer:
         # Only settled failures qualify, so the rest of the run may still be going.
         # Review finding shown invalid: Retry failed pressed as well is a second run
@@ -229,9 +185,17 @@ async def _newer_versions_request(
     campaign's run rejoins its campaign for those tasks' open tiles."""
     # At most one launch's task limit, in member order; the rerun then holds those
     # tasks, so the next press selects the rest.
+    # Review finding shown invalid: a press that waited on the lock selects what no
+    # rerun holds yet, so it runs the next tasks in member order, as a second press
+    # does; every newer task still runs once, and the guide states the per-press limit.
     moved = (await newer_version_task_ids(session, group, principal))[
         :RUN_GROUP_SUBSET_LIMIT
     ]
+    if not moved and group.campaign_id is not None:
+        # A repeat of a press still launching finds its tiles claimed by its own join,
+        # which replays that launch, so those claims are its tasks.
+        held = await held_claims(session, group.campaign_id, key, principal.user_id)
+        moved = [task_id for task_id, _ in held]
     if not moved:
         raise RunGroupRefused(
             "no failed task of this run has a newer version in its benchmark"
@@ -248,8 +212,8 @@ async def _newer_versions_request(
     total = await session.scalar(
         sa.select(Campaign.task_total).where(Campaign.campaign_id == group.campaign_id)
     )
-    # Review finding shown invalid: only a `starting` campaign is ever deleted, and
-    # `newer_version_task_ids` just read this one live with an open tile, so its row
+    # Review finding shown invalid: only a `starting` campaign is ever deleted, and this
+    # one was just read live with an open tile, or holds this join's claims, so its row
     # exists; the assert narrows the type, as this package does throughout.
     assert total is not None
     return CampaignRejoin(

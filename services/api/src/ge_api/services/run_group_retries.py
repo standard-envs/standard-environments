@@ -16,6 +16,7 @@ from typing import Any, Literal
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
+from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, load_only, selectinload
 
@@ -49,7 +50,7 @@ from ge_api.db.tables import (
     User,
 )
 from ge_api.retry_spend import canonical_derived_retry_spend
-from ge_api.schemas import TrialOutcomeCountsRead, VoidTrialRead
+from ge_api.schemas import RunGroupLaunchRequest, TrialOutcomeCountsRead, VoidTrialRead
 from ge_api.services.benchmark_access import launch_access, may_read_shared_group
 from ge_api.services.credentials import (
     CredentialForbidden,
@@ -87,6 +88,7 @@ from ge_api.services.regrade import (
     task_toml_regrade_reasons,
 )
 from ge_api.services.run_groups import (
+    RunGroupForbidden,
     RunGroupNotFound,
     RunGroupRefused,
     can_read_run_group,
@@ -340,6 +342,60 @@ async def _void_rerun_pairs(
     return pairs
 
 
+#: Fields a launch no longer has that older stored launches still carry: a spend
+#: limit, and a forced continuation (each task decides its own).
+_RETIRED_LAUNCH_FIELDS = frozenset({"max_spend_per_run_usd", "continue_until_budget"})
+
+
+def _current_launch(run: object) -> object:
+    """A stored launch's run without the fields the launch form no longer has."""
+    if not isinstance(run, dict):
+        return run
+    return {
+        key: value for key, value in run.items() if key not in _RETIRED_LAUNCH_FIELDS
+    }
+
+
+def stored_launch_runs(
+    group: RunGroup, siblings: Sequence[RunGroup], principal: Principal
+) -> list[RunGroupLaunchRequest]:
+    """The siblings' stored launches as Run again replays them for *principal*; refused
+    when one is missing or no longer fits, or binds what only its submitter may use."""
+    stored = [sibling.launch_request for sibling in siblings]
+    if any(launch is None for launch in stored):
+        raise RunGroupRefused(
+            "this run was launched before runs kept their launch; launch it from its "
+            "benchmark instead"
+        )
+    try:
+        runs = [
+            RunGroupLaunchRequest.model_validate(_current_launch(launch["run"]))  # type: ignore[index]
+            for launch in stored
+        ]
+    except (ValidationError, KeyError, TypeError) as exc:
+        raise RunGroupRefused(
+            "this run's stored launch no longer fits the launch form; launch it from "
+            "its benchmark instead"
+        ) from exc
+    if group.submitted_by != principal.user_id:
+        # A launch that named no credential still binds the ones it was given.
+        if any(run.credential_id or run.judge_credential_id for run in runs) or any(
+            sibling.agent_credential_id or sibling.judge_credential_id
+            for sibling in siblings
+        ):
+            raise RunGroupForbidden(
+                "this run used its submitter's stored credentials, so only they can "
+                "run it again"
+            )
+        # A draft runs for its owner alone, so the launch would only be refused later.
+        if any(run.task_drafts for run in runs):
+            raise RunGroupForbidden(
+                "this run ran its submitter's task drafts, so only they can run it "
+                "again"
+            )
+    return runs
+
+
 # Review finding shown invalid: this stays here as its only readers are retry state here
 # and the rerun, and it shares `_void_rerun_pairs` and the failed-slot rule with them; a
 # module of its own would need those exported and would import campaign_cells into the
@@ -356,6 +412,11 @@ async def newer_version_task_ids(
         return []  # a Library dataset's task list never moves
     if group.comparison_id is not None:
         return []  # a compared run moves with its siblings, which only Run again does
+    try:
+        # The rerun refuses as Run again does, so it is offered only where it starts.
+        stored_launch_runs(group, [group], principal)
+    except (RunGroupRefused, RunGroupForbidden):
+        return []
     pending = (
         awaiting_automatic_retry() if group.cancel_requested_at is None else sa.false()
     )
@@ -363,6 +424,9 @@ async def newer_version_task_ids(
         JobSubmission.status == RunStatus.FAILED,
         JobSubmission.cancel_requested_at.is_(None),
         sa.not_(sa.func.coalesce(pending, sa.false())),
+        # A run the group's cancel stopped, stamped or left to finish, is no failure; a
+        # stamp after a reopen, or on another group, is left to the check above.
+        sa.not_(_cancel_stopped_clause(group)),
     )
     if void_pairs is None:
         void_pairs = await _void_rerun_pairs(session, group)
@@ -408,9 +472,10 @@ async def newer_version_task_ids(
         )
     except (CustomBenchmarkNotFound, CustomBenchmarkConflict):
         return []
-    # Review finding shown invalid: nothing below runs without a failed or void slot,
-    # and reading four columns instead took 19 ms against 24 ms on the largest
-    # benchmark (330 members, 2026-11-13), so the shared member query stays.
+    # Review finding shown invalid: this runs only with a failed or void slot and reads
+    # the whole membership as every launch does (`_select_custom_tasks`); the largest
+    # benchmark (330 members) took 24 ms (19 ms for four columns, 2026-11-13), and no
+    # incident asks for a narrower read, so the shared member query stays.
     rows = (
         await session.execute(
             member_rows_query(group.custom_benchmark_id, principal).add_columns(

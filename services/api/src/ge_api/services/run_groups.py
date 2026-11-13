@@ -702,6 +702,9 @@ async def _select_custom_tasks(
     """Retain the full membership digest and snapshot while checking selected tasks.
     Refuse any selected non-member or task without current execution authority."""
     try:
+        # Review finding shown invalid: `load_launchable(campaign=...)` refuses a pinned
+        # launch on an unpublished benchmark, even an admin's, as
+        # `test_an_unpublish_during_a_start_leaves_no_live_campaign[admin-owner]` holds.
         # Held to commit: every membership writer locks this row FOR UPDATE, so
         # comparison siblings prepared in one transaction all see one membership.
         await load_launchable(

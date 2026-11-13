@@ -3,12 +3,14 @@ path, a pinned task list an admin's edit never moves, and the close that ends on
 
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
 from run_groups_api_support import USER
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_campaign_cells import _land
 from test_campaigns_api import ADMIN, _bench, _cells, _other_run, _range
 from test_round_completion_api import OTHER, _own_api_key
@@ -23,9 +25,15 @@ from ge_api.db.tables import (
     RunGroupAttemptExecution,
     Task,
 )
+from ge_api.deps import get_session
 from ge_api.services.bundles import archive_dir
 from ge_api.services.campaign_reconcile import reconcile_campaigns
-from ge_api.testing import as_user, write_bundle
+from ge_api.testing import (
+    add_dev_users,
+    add_published_images,
+    as_user,
+    write_bundle,
+)
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.runner import RunStatus
 
@@ -463,6 +471,168 @@ async def test_a_moved_tile_someone_else_took_is_not_offered_again(
 
     assert taken.status_code == 202, taken.text
     assert await _newer_ids(client, started["group_id"]) == []
+
+
+async def test_an_ended_campaign_offers_no_newer_version_on_its_open_tile(
+    client, session, users, fake_catalogs, tmp_path
+) -> None:
+    """Ending a campaign leaves its benchmark published and the moved task's tile open;
+    its runs' cancel and its ended status each stop the failed run's newer version."""
+    benchmark_id, run, tasks = await _community(client, session, fake_catalogs)
+    started = await _start(client, benchmark_id, run)
+    await _fail_and_return(session, UUID(started["group_id"]))
+    pushed = await _push_fix(client, session, tmp_path, tasks[0])
+    offered = await _newer_ids(client, started["group_id"])
+
+    ended = await client.post(
+        f"/campaigns/{started['campaign_id']}/end", headers=as_user(ADMIN)
+    )
+
+    assert offered == [str(pushed)]
+    assert ended.status_code == 204, ended.text
+    [tile] = [
+        c for c in await _cells(session, started["campaign_id"]) if c.ordinal == 0
+    ]
+    assert (tile.state, tile.task_id) == ("open", pushed)
+    assert await _newer_ids(client, started["group_id"]) == []
+
+
+async def _use_latest(client, group_id: str, key: str):
+    """POST Use latest version for the starter's group under *key*."""
+    return await client.post(
+        f"/run-groups/{group_id}/rerun",
+        json={"idempotency_key": key, "scope": "newer_versions"},
+        headers=as_user(USER),
+    )
+
+
+async def _committed_campaign(
+    client, api_app, isolated_engine, monkeypatch, fake_catalogs, tmp_path
+):
+    """A campaign on committed sessions whose start's failed task moved, so two presses
+    run in two transactions; the session factory, the start and the newer task."""
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
+    )
+    monkeypatch.delitem(api_app.dependency_overrides, get_session)
+    monkeypatch.setattr(api_app.state, "sessionmaker", factory, raising=False)
+    async with factory() as seed:
+        await add_dev_users(seed)
+        await add_published_images(seed)
+        await seed.commit()
+        benchmark_id, run, tasks = await _community(client, seed, fake_catalogs)
+        started = await _start(client, benchmark_id, run)
+        await _fail_and_return(seed, UUID(started["group_id"]))
+        pushed = await _push_fix(client, seed, tmp_path, tasks[0])
+        await seed.commit()
+    return factory, started, pushed
+
+
+def _hold_launches(monkeypatch) -> tuple[asyncio.Queue[None], asyncio.Event]:
+    """Hold every rerun's campaign launch, once its join has committed its claim, until
+    the returned event is set; the queue gets one item per launch that arrived."""
+    from ge_api.routers import run_group_reruns
+
+    arrived: asyncio.Queue[None] = asyncio.Queue()
+    release = asyncio.Event()
+    launcher = run_group_reruns.campaign_launcher
+
+    def held_launcher(*args, **kwargs):
+        """The rerun's launch, held between the claim's commit and the launch."""
+        launch = launcher(*args, **kwargs)
+
+        async def held(*launch_args):
+            """Report the arrival, then wait for the release."""
+            arrived.put_nowait(None)
+            await release.wait()
+            return await launch(*launch_args)
+
+        return held
+
+    monkeypatch.setattr(run_group_reruns, "campaign_launcher", held_launcher)
+    return arrived, release
+
+
+async def _reruns_and_tile(factory, started: dict):
+    """The start's rerun group ids and its first tile, read fresh."""
+    async with factory() as check:
+        reruns = (
+            await check.scalars(
+                sa.select(RunGroup.group_id).where(
+                    RunGroup.launch_request["rerun_of"].astext == started["group_id"]
+                )
+            )
+        ).all()
+        [tile] = [
+            c for c in await _cells(check, started["campaign_id"]) if c.ordinal == 0
+        ]
+    return [str(group_id) for group_id in reruns], tile
+
+
+async def test_two_use_latest_presses_in_a_campaign_launch_one_rerun(
+    client, api_app, isolated_engine, monkeypatch, fake_catalogs, tmp_path
+) -> None:
+    """The first press commits its tile claim before its launch, ending the source's
+    lock; a second press then finds the tile claimed and is refused, then and later."""
+    factory, started, pushed = await _committed_campaign(
+        client, api_app, isolated_engine, monkeypatch, fake_catalogs, tmp_path
+    )
+    arrived, release = _hold_launches(monkeypatch)
+
+    first = asyncio.create_task(_use_latest(client, started["group_id"], "tab-1"))
+    await asyncio.wait_for(arrived.get(), 30)
+    second = await asyncio.wait_for(
+        _use_latest(client, started["group_id"], "tab-2"), 30
+    )
+    release.set()
+    landed = await asyncio.wait_for(first, 60)
+    later = await _use_latest(client, started["group_id"], "tab-3")
+
+    assert landed.status_code == 202, landed.text
+    assert [child["task_id"] for child in landed.json()["children"]] == [str(pushed)]
+    refusal = "no failed task of this run has a newer version in its benchmark"
+    for refused in (second, later):
+        assert refused.status_code == 409, refused.text
+        assert refused.json()["detail"] == refusal
+    assert arrived.empty()
+    reruns, tile = await _reruns_and_tile(factory, started)
+    assert reruns == [landed.json()["group_id"]]
+    assert (tile.state, tile.task_id, str(tile.group_id)) == (
+        "claimed",
+        pushed,
+        landed.json()["group_id"],
+    )
+
+
+async def test_a_repeat_of_a_launching_campaign_press_answers_its_run(
+    client, api_app, isolated_engine, monkeypatch, fake_catalogs, tmp_path
+) -> None:
+    """A press claimed its tile and is still launching when its request is repeated
+    under the same key; the repeat goes on to the join, which answers the same run."""
+    factory, started, pushed = await _committed_campaign(
+        client, api_app, isolated_engine, monkeypatch, fake_catalogs, tmp_path
+    )
+    arrived, release = _hold_launches(monkeypatch)
+
+    first = asyncio.create_task(_use_latest(client, started["group_id"], "tab-1"))
+    await asyncio.wait_for(arrived.get(), 30)
+    repeat = asyncio.create_task(_use_latest(client, started["group_id"], "tab-1"))
+    reached = asyncio.create_task(arrived.get())
+    await asyncio.wait({repeat, reached}, timeout=30, return_when="FIRST_COMPLETED")
+    release.set()
+    landed, again = await asyncio.wait_for(asyncio.gather(first, repeat), 60)
+    reached.cancel()
+
+    assert landed.status_code == 202, landed.text
+    assert again.status_code == 202, again.text
+    assert again.json()["group_id"] == landed.json()["group_id"]
+    reruns, tile = await _reruns_and_tile(factory, started)
+    assert reruns == [landed.json()["group_id"]]
+    assert (tile.state, tile.task_id, str(tile.group_id)) == (
+        "claimed",
+        pushed,
+        landed.json()["group_id"],
+    )
 
 
 async def test_a_pinned_task_an_admin_removed_still_retries_in_its_campaign(

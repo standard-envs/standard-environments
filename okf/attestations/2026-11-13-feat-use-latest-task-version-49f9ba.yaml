@@ -119,3 +119,10 @@
   status: pass
   method: "Read that sentence against campaign-join.tsx runLatest (latestVersionKey per group from the fresh fetchQuery) and run-groups-client.ts latestVersionKey; campaign-board.test.tsx's key test failed before round 3's change and passes now. The rest of the note was not re-read."
   details: "PR 1832 round 4 (2026-11-13): the campaign panel paragraph now says a group's key is kept only while its retry state names the same newer tasks, through latestVersionKey in run-groups-client.ts, which the runs table shares; this corrects the sentence round 3 left saying the key is kept until the rerun lands."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-use-latest-task-version"
+  at: "2026-11-13T22:52:44Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Use latest version paragraph against rerun_request and _newer_versions_request (run_group_reruns.py), stored_launch_runs and newer_version_task_ids (run_group_retries.py), held_claims, _claim_launch_bind and _claim (campaigns.py); the rest of the note was not re-read."
+  details: "Use latest version names nothing where Run again would refuse the stored launch (stored_launch_runs, shared with rerun_request); a same-key repeat of a campaign press still launching goes on to join_campaign through its own join's held_claims and answers the same group."

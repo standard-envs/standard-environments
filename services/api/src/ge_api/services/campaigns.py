@@ -391,9 +391,16 @@ async def _pin(session: AsyncSession, campaign_id: UUID, benchmark_id: UUID) -> 
 
 def _this_join(join: _Join, user_id: str) -> tuple[sa.ColumnElement[bool], ...]:
     """The claims one person's join key holds on one campaign."""
+    return _join_claims(join.campaign_id, join.key, user_id)
+
+
+def _join_claims(
+    campaign_id: UUID, key: str, user_id: str
+) -> tuple[sa.ColumnElement[bool], ...]:
+    """The claims *user_id*'s join under *key* holds on *campaign_id*."""
     return (
-        CampaignTask.campaign_id == join.campaign_id,
-        CampaignTask.join_key == join.key,
+        CampaignTask.campaign_id == campaign_id,
+        CampaignTask.join_key == key,
         CampaignTask.contributor_user_id == user_id,
     )
 
@@ -443,9 +450,17 @@ async def _held_claims(
     session: AsyncSession, join: _Join, principal: Principal
 ) -> list[tuple[UUID, int]]:
     """Tasks this join claimed in an earlier try, so a repeat replays the same tasks."""
+    return await held_claims(session, join.campaign_id, join.key, principal.user_id)
+
+
+async def held_claims(
+    session: AsyncSession, campaign_id: UUID, key: str, user_id: str
+) -> list[tuple[UUID, int]]:
+    """Each task, with its ordinal, that *user_id*'s join under *key* claimed on
+    *campaign_id*, in ordinal order; a repeat of that join replays these."""
     rows = await session.execute(
         sa.select(CampaignTask.task_id, CampaignTask.ordinal)
-        .where(*_this_join(join, principal.user_id))
+        .where(*_join_claims(campaign_id, key, user_id))
         .order_by(CampaignTask.ordinal)
     )
     return [(task_id, ordinal) for task_id, ordinal in rows]

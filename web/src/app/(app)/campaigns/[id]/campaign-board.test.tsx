@@ -979,8 +979,50 @@ describe("joining", () => {
     await waitFor(() => expect(vi.mocked(campaignsApi.fetchCampaign).mock.calls.length).toBeGreaterThan(reads));
   });
 
+  it("holds Use latest version while a join is in flight", async () => {
+    vi.spyOn(campaignsApi, "launchCampaignRange").mockReturnValue(new Promise(() => undefined));
+    vi.spyOn(runGroupsApi, "fetchRunGroupRetryState").mockResolvedValue(retryState(["t2"]));
+    renderBoard(campaign({ viewerGroupIds: ["g1"] }), [tile(0), OPEN_TILE]);
+    const user = userEvent.setup();
+
+    expect(await screen.findByRole("button", { name: "Use latest version" })).toBeEnabled();
+    await user.click(screen.getByRole("button", { name: "Set up my run" }));
+    await user.click(screen.getByRole("button", { name: "Join campaign" }));
+
+    expect(screen.getByRole("button", { name: "Use latest version" })).toBeDisabled();
+  });
+
+  it("holds the range and the form while Use latest version starts", async () => {
+    vi.spyOn(runGroupsApi, "fetchRunGroupRetryState").mockResolvedValue(retryState(["t2"]));
+    vi.spyOn(runGroupsApi, "rerunRunGroup").mockReturnValue(new Promise(() => undefined));
+    renderBoard(campaign({ viewerGroupIds: ["g1"] }), [tile(0), OPEN_TILE]);
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole("button", { name: "Use latest version" }));
+
+    await waitFor(() => expect(screen.getByRole("spinbutton", { name: "To" })).toBeDisabled());
+    const before = (screen.getByRole("spinbutton", { name: "From" }) as HTMLInputElement).value;
+    fireEvent.click(tileAt(7), { detail: 1 });
+    expect(screen.getByRole("spinbutton", { name: "From" })).toHaveValue(Number(before));
+  });
+
+  it("says when a run's retry state cannot be read and still offers the others", async () => {
+    vi.spyOn(runGroupsApi, "fetchRunGroupRetryState").mockImplementation((groupId) =>
+      groupId === "g1" ? Promise.reject(new Error("retry state unavailable")) : Promise.resolve(retryState(["t2"])),
+    );
+    const rerun = vi.spyOn(runGroupsApi, "rerunRunGroup").mockResolvedValue({} as never);
+    renderBoard(campaign({ viewerGroupIds: ["g1", "g2"] }), [tile(0), OPEN_TILE]);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("retry state unavailable");
+    expect(await screen.findByText("1 of your failed tasks has a newer version.")).toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole("button", { name: "Use latest version" }));
+
+    await waitFor(() => expect(rerun).toHaveBeenCalledTimes(1));
+    expect(rerun.mock.calls.map(([groupId, , scope]) => [groupId, scope])).toEqual([["g2", "newer_versions"]]);
+  });
+
   it("counts a task two of the viewer's runs failed once and reruns it once", async () => {
-    // Review finding: run 1 failed the task, its tile reopened, run 2 claimed and failed it.
+    // Run 1 failed the task, its tile reopened, run 2 claimed and failed it.
     let landed = false;
     vi.spyOn(runGroupsApi, "fetchRunGroupRetryState").mockImplementation(() =>
       Promise.resolve(retryState(landed ? [] : ["t1"])),

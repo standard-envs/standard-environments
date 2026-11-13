@@ -60,6 +60,8 @@ export function CampaignJoin({
   // while a tile is open; a batch endpoint or a limit has no incident behind it.
   const retryStates = useRunGroupRetryStates(devUserId, viewerGroupIds, anyOpen);
   const newer = new Map(viewerGroupIds.map((groupId, i) => [groupId, retryStates[i]?.data?.newerVersionTaskIds ?? []]));
+  // A read that failed says so, as the Runs row does; the groups read still offer theirs.
+  const retryStateError = retryStates.find((state) => state.error)?.error?.message ?? null;
   // Two of the viewer's runs can have failed one task, which still has one open tile.
   const newerTotal = new Set([...newer.values()].flat()).size;
   // A task fix moves open tiles and a claim takes one; both change what a retry state says.
@@ -95,6 +97,7 @@ export function CampaignJoin({
    *  its retry state again, since an earlier group's rerun may have taken the shared tile. */
   async function runLatest() {
     setMovingToLatest(true);
+    onInFlightChange(true);
     setLatestError(null);
     const moving = viewerGroupIds.filter((groupId) => (newer.get(groupId) ?? []).length > 0);
     let refused: unknown = null;
@@ -118,6 +121,7 @@ export function CampaignJoin({
       ...moving.map((groupId) => queryClient.invalidateQueries({ queryKey: runGroupRetryStateKey(devUserId, groupId) })),
     ]);
     setMovingToLatest(false);
+    onInFlightChange(false);
   }
 
   return (
@@ -150,12 +154,13 @@ export function CampaignJoin({
           <span className="text-warn">
             {newerTotal} of your failed tasks {newerTotal === 1 ? "has" : "have"} a newer version.
           </span>
-          <Button type="button" size="sm" disabled={movingToLatest} onClick={() => void runLatest()}>
+          <Button type="button" size="sm" disabled={movingToLatest || inFlight} onClick={() => void runLatest()}>
             {movingToLatest ? "Starting…" : "Use latest version"}
           </Button>
         </p>
       ) : null}
       {latestError ? <p role="alert" className="mt-2 font-mono text-[11px] text-err">{latestError}</p> : null}
+      {retryStateError ? <p role="alert" className="mt-2 font-mono text-[11px] text-err">{retryStateError}</p> : null}
       {setup === null ? null : launching ? (
         <div className="mt-4">
           <BenchmarkRunLauncher

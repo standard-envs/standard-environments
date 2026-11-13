@@ -991,6 +991,107 @@ async def test_a_submitter_who_lost_edit_access_is_offered_no_newer_version(
     assert await _newer_ids(client, first, STRANGER) == []
 
 
+async def test_a_failure_the_run_cancel_let_finish_offers_no_newer_version(
+    client, session, users
+) -> None:
+    """A task already running when its run was cancelled finishes unstamped; the cancel
+    stopped it, so it offers no newer version and Use latest version is refused."""
+    benchmark_id, forks = await _custom_benchmark(session, count=1)
+    first = await _launch(client, benchmark_id, {"mode": "all"}, "latest-cancelled")
+    job_id = (await _jobs(first))[forks[0].task_id]
+    job = await session.get(JobSubmission, job_id)
+    assert job is not None
+    # Launched: harbor_process writes its pid, so the cancel lets it finish.
+    job.status = RunStatus.RUNNING
+    job.external_ref = "48213"
+    await session.commit()
+    cancelled = await client.post(
+        f"/run-groups/{first['group_id']}/cancel", headers=as_user(OWNER)
+    )
+    await session.refresh(job)
+    await _fail(session, job_id)
+    await _repoint(session, forks[0])
+
+    offered = await _newer_ids(client, first)
+    refused = await _use_latest(client, first, "latest-cancelled-press")
+
+    assert cancelled.status_code == 202, cancelled.text
+    assert job.cancel_requested_at is None
+    assert offered == []
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"] == (
+        "no failed task of this run has a newer version in its benchmark"
+    )
+
+
+@pytest.mark.parametrize(
+    ("stored", "submitter_offered"),
+    [("credential", True), ("drafts", True), ("missing", False)],
+)
+async def test_use_latest_version_is_offered_only_where_run_again_would_launch(
+    client, session, users, stored, submitter_offered
+) -> None:
+    """Run again refuses a run with no stored launch, and an admin a run that bound its
+    submitter's credentials or drafts; retry state offers those callers nothing."""
+    benchmark_id, forks = await _custom_benchmark(session, count=1)
+    first = await _launch(client, benchmark_id, {"mode": "all"}, f"latest-{stored}")
+    await _finish(session, first)
+    await _fail(session, (await _jobs(first))[forks[0].task_id])
+    fixed = await _repoint(session, forks[0])
+    group = await session.get(RunGroup, UUID(first["group_id"]))
+    assert group is not None and group.launch_request is not None
+    run = group.launch_request["run"]
+    if stored == "credential":
+        group.launch_request = {
+            **group.launch_request,
+            "run": {**run, "credential_id": str(uuid4())},
+        }
+    elif stored == "drafts":
+        draft = {"draft_id": str(uuid4()), "expected_revision_id": str(uuid4())}
+        group.launch_request = {
+            **group.launch_request,
+            "run": {**run, "task_drafts": {str(forks[0].task_id): draft}},
+        }
+    else:
+        group.launch_request = None
+    await session.commit()
+
+    admin = await _newer_ids(client, first, ADMIN)
+    submitter = await _newer_ids(client, first, OWNER)
+
+    assert admin == []
+    assert submitter == ([str(fixed.task_id)] if submitter_offered else [])
+
+
+async def test_an_archived_benchmark_offers_no_newer_version_and_keeps_its_state(
+    client, session, users
+) -> None:
+    """Archiving refuses new runs on the benchmark, so the run's retry state still
+    answers, unchanged but for offering neither Run again nor a newer member."""
+    benchmark_id, forks = await _custom_benchmark(session, count=1)
+    first = await _launch(client, benchmark_id, {"mode": "all"}, "latest-archived")
+    await _finish(session, first)
+    await _fail(session, (await _jobs(first))[forks[0].task_id])
+    fixed = await _repoint(session, forks[0])
+    path = f"/run-groups/{first['group_id']}/retry-state"
+    before = (await client.get(path, headers=as_user(OWNER))).json()
+
+    archived = await client.post(
+        f"/custom-benchmarks/{benchmark_id}/archive", headers=as_user(OWNER)
+    )
+    after = await client.get(path, headers=as_user(OWNER))
+
+    assert archived.status_code == 200, archived.text
+    assert before["newer_version_task_ids"] == [str(fixed.task_id)]
+    assert before["can_run_again"] is True
+    assert after.status_code == 200, after.text
+    assert after.json() == {
+        **before,
+        "can_run_again": False,
+        "newer_version_task_ids": [],
+    }
+
+
 async def test_use_latest_version_reruns_a_void_trial_whose_task_moved(
     client, session, users
 ) -> None:
