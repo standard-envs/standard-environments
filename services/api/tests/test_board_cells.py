@@ -177,16 +177,14 @@ async def test_a_rebuild_that_changes_nothing_rewrites_no_stored_row(session, us
     assert {t: await _places(session, t, board) for t in tables} == before
 
 
-async def test_a_trial_in_a_going_run_writes_only_its_configurations_new_cell(
-    session, users
-):
-    """A first attempt on a task a configuration had not run joins its trials and
-    writes its cells there; every other configuration's rows stay as they were."""
+async def test_a_trial_in_a_going_run_writes_no_stored_row(session, users):
+    """A first attempt on a task a configuration had not run waits for the run's end:
+    the board's stored trials and cells stay as the last whole build left them."""
     benchmark, tasks, group = await _scored(session, SAMPLED)
     await _going(session, group, tasks[0])
     await drain_score_queue(session)
     board = await _board_id(session, benchmark)
-    _, members, before = await _stored(session, board)
+    configs, members, before = await _stored(session, board)
     await session.execute(
         sa.update(AnalyzeBoardCell)
         .values(mean=SENTINEL)
@@ -195,19 +193,12 @@ async def test_a_trial_in_a_going_run_writes_only_its_configurations_new_cell(
     # model-a never ran the last task: its first attempt there completes its row.
     trial = await _first(session, tasks, group, "model-a", tasks[3], 0.5, 90)
     await _pass(session, "benchmark", benchmark.benchmark_id)
-    configs, after_members, after = await _stored(session, board)
-    digest = await _digest(session, trial)
-    [mine] = [k for k, c in configs.items() if digest in c.digests]
-    assert trial.trial_id in after_members[mine]
-    assert configs[mine].complete
-    new = f"{tasks[3].org}/{tasks[3].name}"
-    assert after[(mine, new, "reward")].mean == pytest.approx(0.5)
-    untouched = {k: c for k, c in after.items() if k[0] != mine}
-    assert untouched and all(c.mean == SENTINEL for c in untouched.values())
-    own = {k: c for k, c in after.items() if k[0] == mine and k[1] != new}
-    assert own and all(c.mean == SENTINEL for c in own.values())
-    assert set(after_members) == set(members)
-    assert len(after) > len(before) - 1
+    after_configs, after_members, after = await _stored(session, board)
+    assert after_members == members
+    assert trial.trial_id not in set().union(*after_members.values())
+    assert set(after) == set(before)
+    assert all(c.mean == SENTINEL for c in after.values())
+    assert set(after_configs) == set(configs)
 
 
 async def test_an_attempt_that_completes_no_round_changes_nothing(session, users):
@@ -227,13 +218,16 @@ async def test_an_attempt_that_completes_no_round_changes_nothing(session, users
     }
 
 
-async def test_a_completed_round_rewrites_that_configurations_cells_only(
+async def test_a_round_completed_in_a_going_run_is_stored_when_the_run_ends(
     session, users
 ):
-    """The last task's second attempt completes model-a's second round: every one of
-    its cells now holds two trials, and model-b's rows are untouched."""
+    """model-a's second round completes while its run is going and no cell moves; the
+    run's last job builds the board, and each of its cells then holds two trials."""
     benchmark, tasks, group = await _scored(session, REWARDS)
-    await _going(session, group, tasks[0])
+    going, _ = await _trial(session, group, tasks[0], model="model-g")
+    going.status = RunStatus.RUNNING
+    await _slot(session, group, tasks[0], going, target=1)
+    await session.flush()
     await drain_score_queue(session)
     board = await _board_id(session, benchmark)
     await session.execute(
@@ -246,6 +240,11 @@ async def test_a_completed_round_rewrites_that_configurations_cells_only(
     for index, (task, reward) in enumerate(zip(tasks, second, strict=True)):
         last = await _first(session, tasks, group, "model-a", task, reward, 90 + index)
         await _pass(session, "benchmark", benchmark.benchmark_id)
+    _, _, held = await _stored(session, board)
+    assert all(c.mean == SENTINEL for c in held.values())
+    going.status = RunStatus.SUCCEEDED
+    await session.flush()
+    await drain_score_queue(session)
     configs, members, cells = await _stored(session, board)
     digest = await _digest(session, last)
     [mine] = [k for k, c in configs.items() if digest in c.digests]
@@ -256,8 +255,6 @@ async def test_a_completed_round_rewrites_that_configurations_cells_only(
     for index, task in enumerate(tasks):
         got = rewards[f"{task.org}/{task.name}"].mean
         assert got == pytest.approx((first[index] + second[index]) / 2)
-    others = [c for k, c in cells.items() if k[0] != mine]
-    assert others and all(c.mean == SENTINEL for c in others)
 
 
 async def test_deleting_a_board_deletes_its_stored_rows(session, users):
@@ -307,7 +304,10 @@ async def test_a_trial_moved_to_another_digest_marks_both_digests(session, users
     trial = await _first(session, tasks, group, "model-a", tasks[0], 0.5, 90)
     old = await _digest(session, trial)
     await _pass(session, "benchmark", benchmark.benchmark_id)
-    assert not await _marked_digests(session, board)
+    # The run is still going: the held board keeps its mark and the task it named,
+    # and the pass that read the digest drops it.
+    held = (await analyze_parts.scored_changes(session, [board]))[board]
+    assert held == [(tasks[0].org, tasks[0].name, [])]
     new = rekeyed("config-model-a-rekeyed")
     await session.execute(
         sa.update(Trial)
@@ -355,11 +355,11 @@ async def test_a_dataset_board_stores_and_recalculates_its_rows(session, users):
     assert families
 
 
-async def test_a_model_board_stores_one_row_per_group_and_recalculates_one(
+async def test_a_model_board_stores_one_row_per_group_and_holds_them_in_a_run(
     session, users
 ):
     """A model setup's board keys its rows by model group, and a trial scored in a run
-    still going changes only its group's rows."""
+    still going changes none of them."""
     from uuid import uuid4
 
     from test_analyze_board import THREE
@@ -420,15 +420,13 @@ async def test_a_model_board_stores_one_row_per_group_and_recalculates_one(
     await _first(session, tasks, run, "model-a", tasks[0], 0.5, 90)
     await _pass(session, "benchmark", benchmark.benchmark_id)
     configs, followed, after = await _stored(session, board)
-    # The pass keeps the stored rows of every group the trial did not touch.
-    assert set(followed) == set(members) and set(after) >= set(cells)
-    assert all(followed[key] >= members[key] for key in members)
+    # The pass keeps every stored row: the statistics wait for the run's end.
+    assert followed == members and set(after) == set(cells)
     assert {key: (c.covered_tasks, c.complete) for key, c in configs.items()} == held
-    mine = f"group:{ids['model-a'].hex}"
-    own_task = f"{tasks[0].org}/{tasks[0].name}"
-    # Its own group's cells on the scored task are recalculated; none else is.
-    rewritten = {k for k, c in after.items() if c.mean != SENTINEL}
-    assert rewritten and all(k[0] == mine and k[1] == own_task for k in rewritten)
+    assert all(c.mean == SENTINEL for c in after.values())
+    # The pass records its hold as a Standard board's does, so a reader asks no other.
+    assert await analyze_parts.marks_of(session, [board])
+    assert not await analyze_parts.owes_a_pass(session, [board])
 
 
 async def test_a_going_run_builds_only_the_setups_holding_a_changed_task(
@@ -593,19 +591,29 @@ async def test_a_group_losing_every_sample_keeps_no_trial_or_cell(session, users
     assert not any(k[0] == key for k in cells)
 
 
-async def test_a_board_with_no_stored_inputs_is_built_whole(session, users):
-    """A board built before these rows existed has nothing to recalculate from, so a
-    trial of a run still going builds it whole and writes every configuration."""
+async def test_a_board_with_no_stored_inputs_is_built_whole_when_its_run_ends(
+    session, users
+):
+    """A board built before these rows existed is held like any other while its run is
+    going, and the run's last job builds it whole and writes every configuration."""
     benchmark, tasks, group = await _scored(session, SAMPLED)
-    await _going(session, group, tasks[0])
+    going, _ = await _trial(session, group, tasks[0], model="model-g")
+    going.status = RunStatus.RUNNING
+    await _slot(session, group, tasks[0], going, target=1)
+    await session.flush()
     await drain_score_queue(session)
     board = await _board_id(session, benchmark)
     for model in (AnalyzeBoardCell, AnalyzeBoardTrial, AnalyzeBoardConfig):
         await session.execute(sa.delete(model).where(model.board_id == board))
     await _first(session, tasks, group, "model-a", tasks[3], 0.5, 90)
     await _pass(session, "benchmark", benchmark.benchmark_id)
+    assert await _stored(session, board) == ({}, {}, {})
+    going.status = RunStatus.SUCCEEDED
+    await session.flush()
+    await drain_score_queue(session)
     configs, members, cells = await _stored(session, board)
-    assert len(configs) == len(SAMPLED) and members and cells
+    # The models sampled before, and the run's own last job's.
+    assert len(configs) == len(SAMPLED) + 1 and members and cells
 
 
 async def test_a_board_built_with_no_configurations_is_not_marked_at_every_start(
