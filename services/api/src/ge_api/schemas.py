@@ -4286,6 +4286,9 @@ class AnalyzeBoardStatus(BaseModel):
     regrades: dict[str, int]
     #: Every grade of the board's runs this viewer may read, by judge (analyze_judging).
     judging: dict[str, Any] | None = None
+    #: The board is held for a run still going: its statistics are built at the run's
+    #: end, and the leaderboard page moves meanwhile.
+    run_in_progress: bool = False
     #: Whether Zero serves this board and its pairing to this viewer.
     replicated: bool
     #: A group saved or published whose first board is not built yet.

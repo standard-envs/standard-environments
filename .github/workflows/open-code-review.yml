@@ -13,12 +13,11 @@ permissions:
 
 jobs:
   review:
-    # code-review.yml's guards: forks, Dependabot and alert-triage's `bot/` branches get no secrets.
+    # code-review.yml's guards: drafts wait, and forks and Dependabot get no secrets.
     # No repository variable gates the job: the card's Off is its switch, and a card that is not
     # set up fails the check instead of skipping, as the Code review card does (the plan's rule 3).
     if: >-
       !github.event.pull_request.draft &&
-      !startsWith(github.event.pull_request.head.ref, 'bot/') &&
       github.event.pull_request.head.repo.full_name == github.repository &&
       github.event.pull_request.user.login != 'dependabot[bot]'
     concurrency:
@@ -28,10 +27,10 @@ jobs:
     timeout-minutes: 60
     steps:
       # The order client, the runner rows and the command table are this PR's own copies, as
-      # code-review.yml's action is: same-repository authors already have write access.
+      # code-review.yml's action is; a `bot/` branch gets the default branch's copies instead.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ startsWith(github.event.pull_request.head.ref, 'bot/') && github.event.repository.default_branch || github.event.pull_request.head.sha }}
           persist-credentials: false
           sparse-checkout: |
             packages/plugins/code-review

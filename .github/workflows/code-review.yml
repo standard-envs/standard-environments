@@ -15,11 +15,10 @@ permissions:
 
 jobs:
   review:
-    # Drafts wait; forks, Dependabot and alert-triage's `bot/` branches get no secrets. Dependabot is
+    # Drafts wait; forks and Dependabot get no secrets. Dependabot is
     # known by the PR's author, not the actor (a maintainer reopening its PR is the actor).
     if: >-
       !github.event.pull_request.draft &&
-      !startsWith(github.event.pull_request.head.ref, 'bot/') &&
       github.event.pull_request.head.repo.full_name == github.repository &&
       github.event.pull_request.user.login != 'dependabot[bot]'
     # A newer push or base change replaces the running review of the same pull request.
@@ -40,7 +39,26 @@ jobs:
       # branches secrets because their authors already have write access, and such an author can
       # add any workflow that reads any secret. Forks and Dependabot get none (see `if:` above).
       - uses: ./packages/plugins/code-review
+        if: ${{ !startsWith(github.event.pull_request.head.ref, 'bot/') }}
         with:
           # The Code review card in Settings, Plugins picks the CLI, model, effort and credential.
+          se-api-key: ${{ secrets.SE_API_KEY }}
+          github-token: ${{ github.token }}
+      # Alert triage's `bot/` branches are reviewed by the default branch's copy of the action:
+      # their author is an agent that read an alert, and its token cannot edit a workflow.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: ${{ startsWith(github.event.pull_request.head.ref, 'bot/') }}
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+          sparse-checkout: |
+            packages/plugins/code-review
+          path: .review-tool
+      # Review (PR 1827), not changed: a bot PR's text still reaches a reviewer that holds the
+      # card's login on a networked runner. The principal accepted that on 2026-11-13 so that
+      # no pull request is skipped by branch name (threat-model row TM-36).
+      - uses: ./.review-tool/packages/plugins/code-review
+        if: ${{ startsWith(github.event.pull_request.head.ref, 'bot/') }}
+        with:
           se-api-key: ${{ secrets.SE_API_KEY }}
           github-token: ${{ github.token }}

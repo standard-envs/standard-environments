@@ -1877,6 +1877,11 @@
             "title": "Replicated",
             "type": "boolean"
           },
+          "run_in_progress": {
+            "default": false,
+            "title": "Run In Progress",
+            "type": "boolean"
+          },
           "scores_stale": {
             "title": "Scores Stale",
             "type": "boolean"

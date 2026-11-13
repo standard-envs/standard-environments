@@ -208,7 +208,7 @@ function useOwnedZeroLeaderboardPage(input: ZeroPageInput, enabled: boolean) {
 
 /** Re-read a REST page each time the stored row it stands in for changes: a page Zero cannot cut
  *  (two sort keys, an unstored column) follows later scores as a cut page does. */
-export function useRestFollowsStoredRow(queryKey: QueryKey, live: { page?: unknown; updatedAt?: number; row?: { scoresUpdating: boolean; scoresStale: boolean } }, revision: string | null = null): void {
+export function useRestFollowsStoredRow(queryKey: QueryKey, live: { page?: unknown; updatedAt?: number; row?: { page?: unknown; scoresUpdating: boolean; scoresStale: boolean } }, revision: string | null = null): void {
   const client = useQueryClient();
   const key = hashKey(queryKey);
   // A named revision's REST page is not the stored row, which is the current revision's.
@@ -216,15 +216,36 @@ export function useRestFollowsStoredRow(queryKey: QueryKey, live: { page?: unkno
   const at = following ? live.updatedAt : undefined;
   const flagged = following && !!live.row && (live.row.scoresUpdating || live.row.scoresStale);
   const stale = following && !!live.row?.scoresStale;
-  const [seen, setSeen] = useState({ key, at, flagged, stale, changedAt: 0, first: false, flagReads: 0 });
-  if (seen.key !== key || seen.at !== at) setSeen({ key, at, flagged, stale, changedAt: seen.key === key && at !== undefined ? at : 0, first: seen.key === key && seen.at === undefined, flagReads: seen.key === key ? seen.flagReads : 0 });
+  // A board held for a run keeps its stamp while its page takes each score, so the page itself is watched.
+  const row = live.row;
+  const paged = useMemo(() => following && row ? hashKey([row.page]) : undefined, [following, row]);
+  const [seen, setSeen] = useState({ key, at, paged, flagged, stale, changedAt: 0, first: false, marked: false, flagReads: 0 });
+  if (seen.key !== key || seen.at !== at) setSeen({ key, at, paged, flagged, stale, changedAt: seen.key === key && at !== undefined ? at : 0, first: seen.key === key && seen.at === undefined, marked: flagged, flagReads: seen.key === key ? seen.flagReads : 0 });
   // A pass that changed no number keeps the stamp, so its flags are what retire a page's "updating" line
   // and update its stale warning; an "updating" mark alone reads nothing.
   else if (seen.flagged !== flagged || seen.stale !== stale) setSeen({ ...seen, flagged, stale, flagReads: seen.flagReads + ((seen.flagged && !flagged) || seen.stale !== stale ? 1 : 0) });
-  const changedAt = seen.key === key ? seen.changedAt : 0, first = seen.key === key && seen.first;
+  else if (seen.paged !== paged) setSeen({ ...seen, paged, flagReads: seen.flagReads + (seen.paged !== undefined && paged !== undefined ? 1 : 0) });
+  const changedAt = seen.key === key ? seen.changedAt : 0, first = seen.key === key && seen.first, marked = seen.key === key && seen.marked;
   const flagReads = seen.key === key ? seen.flagReads : 0;
-  useEffect(/** Re-read the REST page once per cleared flag or stale change. */ () => {
-    if (flagReads) void client.invalidateQueries({ queryKey: JSON.parse(key) as QueryKey, exact: true });
+  useEffect(/** Re-read the REST page once per cleared flag, stale change or page change under one stamp. */ () => {
+    if (!flagReads) return undefined;
+    const queryKey = JSON.parse(key) as QueryKey;
+    // An invalidation reuses a first read still in flight, whose answer may predate this change, so it waits.
+    /** Whether the first read is still in flight with no answer yet. */
+    const inFlight = (): boolean => {
+      const state = client.getQueryState(queryKey);
+      return state?.fetchStatus === "fetching" && state.data === undefined;
+    };
+    /** Ask for the REST page again. */
+    const reread = (): void => void client.invalidateQueries({ queryKey, exact: true });
+    if (!inFlight()) { reread(); return undefined; }
+    const stop = client.getQueryCache().subscribe(/** Re-read once, when the first read settles. */ (event) => {
+      if (event.query.queryHash !== key || inFlight()) return;
+      // Invalidating notifies this listener again while it runs, so it stops first.
+      stop();
+      reread();
+    });
+    return stop;
   }, [flagReads, key, client]);
   useEffect(/** Re-read the REST page once per stored-row change. */ () => {
     if (!changedAt) return undefined;
@@ -234,24 +255,29 @@ export function useRestFollowsStoredRow(queryKey: QueryKey, live: { page?: unkno
       return undefined;
     }
     // A first row matters only to a REST answer computed before it, one given or still in flight.
-    const settled = (): boolean => {
+    /** Whether a REST read is still in flight. */
+    const inFlight = (): boolean => client.getQueryState(queryKey)?.fetchStatus === "fetching";
+    /** Ask for the REST page again when its settled answer does not show it is current. */
+    const check = (): void => {
       const state = client.getQueryState(queryKey);
-      if (state?.fetchStatus === "fetching") return false;
-      if (state?.dataUpdatedAt && !computedSince(state.data, changedAt)) void client.invalidateQueries({ queryKey, exact: true });
-      return true;
+      if (state?.dataUpdatedAt && !computedSince(state.data, changedAt, marked)) void client.invalidateQueries({ queryKey, exact: true });
     };
-    if (settled()) return undefined;
-    const stop = client.getQueryCache().subscribe((event) => {
-      if (event.query.queryHash === key && settled()) stop();
+    if (!inFlight()) { check(); return undefined; }
+    const stop = client.getQueryCache().subscribe(/** Check once, when the read settles. */ (event) => {
+      if (event.query.queryHash !== key || inFlight()) return;
+      // Invalidating notifies this listener again while it runs, so it stops first.
+      stop();
+      check();
     });
     return stop;
-  }, [changedAt, first, key, client]);
+  }, [changedAt, first, marked, key, client]);
 }
 
-/** Whether a REST page was computed no earlier than the stored row Zero shows (both server stamps). */
-function computedSince(page: unknown, rowComputedAt: number): boolean {
+/** Whether a REST page was computed no earlier than the stored row Zero shows (both server stamps); a marked
+ *  row (a held board's, for its whole run) changes its page under one stamp, so only a later stamp proves it. */
+function computedSince(page: unknown, rowComputedAt: number, marked: boolean): boolean {
   const at = Date.parse((page as { computed_at?: string | null } | undefined)?.computed_at ?? "");
-  return Number.isFinite(at) && at >= rowComputedAt;
+  return Number.isFinite(at) && (marked ? at > rowComputedAt : at >= rowComputedAt);
 }
 
 /** The change signal of a group read: the Zero row's update time when a row is shown, else when REST last answered. */
