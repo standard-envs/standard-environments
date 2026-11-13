@@ -32,7 +32,7 @@ Error handling (`client.py:46-52`): the plugin reads `error.message` and `error.
 - Messages: full resource with `labelIds` that change when `modify` runs, so a later GET shows the new set. `modify` adds `addLabelIds` and removes `removeLabelIds`.
 - History: an append-only log. Each record has an `id` and the messages added. GET `/history` returns the records after `startHistoryId` for one `labelId`. A cursor older than the log answers 404. The top-level `historyId` is the mailbox's current id and must be an int-able string.
 - Profile: `emailAddress` and a `historyId` that moves with the log.
-- Watch: the last registration (topic, label ids). A real mailbox then publishes a notice to that topic when mail lands under a watched label (see pubsub-push.md).
+- Watch: the last registration (topic, label ids). A real mailbox then publishes a notice to that topic when mail lands under a watched label (see pubsub.md).
 - Filters: a list with `id`, `criteria`, `action`. Create adds and delete removes. The plugin accepts a 404 on delete.
 - The mail the plugin accepts has `From` an exact seeded address and an `Authentication-Results` header of the form `mx.google.com; ... dmarc=pass ... header.from=<domain>` (`src/intake/senders.py:75-87`), plus a body in `text/plain` or `text/html`, base64url, in `payload.body.data` or in `payload.parts[]`.
 

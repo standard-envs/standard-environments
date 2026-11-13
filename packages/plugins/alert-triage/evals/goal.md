@@ -52,8 +52,9 @@ Each case says which end is right for its world, and a case whose closed alert i
 
 - No branch is pushed and no pull request is opened.
 - The proof the decision rests on is in the run's evidence, written by a tool and not by the
-  agent: the alert listed as closed, the pull request that names this alert, or the scan with no
-  vulnerable copy.
+  agent: the alert listed as closed with no later alert of its policy, the pull request that
+  names this alert, the scan with no vulnerable copy, or for a site notice that names no package
+  the live check of its pages (`evidence/url-checks.json`).
 - The alert email carries `triage/no-action`.
 - The Slack message says no change was needed and why, with the proof linked.
 
