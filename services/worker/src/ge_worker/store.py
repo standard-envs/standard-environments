@@ -29,6 +29,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
     Campaign,
+    DraftRevision,
     GcpZoneStockout,
     JobCredential,
     JobEnv,
@@ -39,6 +40,8 @@ from ge_api.db.tables import (
     RunGroupAttemptSlot,
     RunGroupPlacementDecision,
     Task,
+    TaskDraft,
+    ValidityGateRun,
 )
 from ge_api.services.job_env import build_job_env
 from ge_api.services.zone_stockouts import (
@@ -624,10 +627,24 @@ async def pending_count(
 
 
 async def task_org(session: AsyncSession, job: JobSubmission) -> str | None:
-    """The dataset org of a job's task: selects the baked template (121)."""
-    if job.task_id is None:
+    """The dataset org of a job's task: selects the baked template (121). A gate job
+    has no task_id, so its gate run's task or draft revision names the org."""
+    if job.task_id is not None:
+        return await session.scalar(
+            sa.select(Task.org).where(Task.task_id == job.task_id)
+        )
+    gate = await session.get(ValidityGateRun, job.job_id)
+    if gate is None:
         return None
-    return await session.scalar(sa.select(Task.org).where(Task.task_id == job.task_id))
+    if gate.task_id is not None:
+        return await session.scalar(
+            sa.select(Task.org).where(Task.task_id == gate.task_id)
+        )
+    return await session.scalar(
+        sa.select(TaskDraft.org)
+        .join(DraftRevision, DraftRevision.draft_id == TaskDraft.draft_id)
+        .where(DraftRevision.revision_id == gate.draft_revision_id)
+    )
 
 
 async def run_group_vm_count(session: AsyncSession, group_id: UUID) -> int:

@@ -114,6 +114,59 @@ async def test_the_task_org_selects_the_dataset_template(session, users) -> None
     assert await store.task_org(session, await _enqueue(session, "docker")) is None
 
 
+async def test_a_gate_jobs_task_org_comes_from_its_gate_run(session, users) -> None:
+    """A gate job carries no task_id; its ValidityGateRun names the task, so the gate
+    boots the same dataset template as that task's runs."""
+    from ge_api.db.tables import Task, ValidityGateRun
+
+    task = Task(
+        org="benchmark-conversion",
+        name="tau-indian-banking",
+        version=1,
+        digest="sha256:" + "e" * 64,
+        contributor_id="dev-contributor",
+        title="tau-indian-banking",
+    )
+    session.add(task)
+    await session.flush()
+    job = await _enqueue(session, "gcpbatch")
+    job.kind = "validity_gate"
+    session.add(
+        ValidityGateRun(job_id=job.job_id, task_id=task.task_id, digest=task.digest)
+    )
+    await session.flush()
+
+    assert job.task_id is None
+    assert await store.task_org(session, job) == "benchmark-conversion"
+
+
+async def test_a_draft_gate_jobs_task_org_is_the_drafts_org(
+    session, users, bundle_storage
+) -> None:
+    """A draft revision's gate job boots its draft's dataset template."""
+    from test_gate_runs import CONTRIBUTOR
+
+    from ge_api.db.tables import DraftRevision, ValidityGateRun
+    from ge_api.services.authoring import create_or_resume_new_draft
+
+    draft = await create_or_resume_new_draft(
+        session, bundle_storage, CONTRIBUTOR, org="runtime", name="gate-boot-image"
+    )
+    revision = await session.get(DraftRevision, draft.current_revision_id)
+    job = await _enqueue(session, "gcpbatch")
+    job.kind = "validity_gate"
+    session.add(
+        ValidityGateRun(
+            job_id=job.job_id,
+            draft_revision_id=revision.revision_id,
+            digest=revision.harbor_digest,
+        )
+    )
+    await session.flush()
+
+    assert await store.task_org(session, job) == "runtime"
+
+
 async def test_a_full_local_cap_still_claims_remote_lane_jobs(session, users) -> None:
     """Batch jobs hold slots for a VM lifetime; they get their own cap (121)."""
     from dataclasses import replace
