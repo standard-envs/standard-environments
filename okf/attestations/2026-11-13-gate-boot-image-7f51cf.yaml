@@ -1,0 +1,35 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/gate-boot-image"
+  at: "2026-11-13T01:23:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed. Searched each for task_org, boot image, boot_image, sysbox, ValidityGateRun and 'gate run': no matches. Not re-read in full."
+  details: "run-submission.md gained one sentence: a gate job's dataset org (boot image) comes from its ValidityGateRun. Nothing in these notes describes boot image selection."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/gate-boot-image"
+  at: "2026-11-13T01:23:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed. Searched each for task_org, boot image, boot_image, sysbox, ValidityGateRun and 'gate run': no matches. Not re-read in full."
+  details: "run-submission.md gained one sentence: a gate job's dataset org (boot image) comes from its ValidityGateRun. Nothing in these notes describes boot image selection."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/gate-boot-image"
+  at: "2026-11-13T01:23:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed. Searched each for task_org, boot image, boot_image, sysbox, ValidityGateRun and 'gate run': no matches. Not re-read in full."
+  details: "run-submission.md gained one sentence: a gate job's dataset org (boot image) comes from its ValidityGateRun. Nothing in these notes describes boot image selection."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/gate-boot-image"
+  at: "2026-11-13T01:23:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed. Searched each for task_org, boot image, boot_image, sysbox, ValidityGateRun and 'gate run': no matches. Not re-read in full."
+  details: "run-submission.md gained one sentence: a gate job's dataset org (boot image) comes from its ValidityGateRun. Nothing in these notes describes boot image selection."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/gate-boot-image"
+  at: "2026-11-13T01:23:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed. Searched each for task_org, boot image, boot_image, sysbox, ValidityGateRun and 'gate run': no matches. Not re-read in full."
+  details: "run-submission.md gained one sentence: a gate job's dataset org (boot image) comes from its ValidityGateRun. Nothing in these notes describes boot image selection."
