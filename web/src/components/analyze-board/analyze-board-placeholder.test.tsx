@@ -10,6 +10,7 @@ const SOURCE = { kind: "custom", id: BENCHMARK, groupId: GROUP, partitionId: "" 
 const STATUS = { board_id: "11111111-1111-4111-8111-111111111111", judge_board_id: null, computed_at: "2026-10-23T14:00:00+00:00",
   scores_updating: true, scores_stale: false, regrades: stored.stats.regrades, replicated: true, building: true };
 const MARK = { part: '["stale"]', digest: "2026-10-30 21:00:00+00", content: { why: "definition" } };
+const SCORE_MARK = { ...MARK, content: { why: "score" } };
 
 const zero = vi.hoisted(() => ({ parts: [] as unknown[] }));
 vi.mock("./echart", () => ({
@@ -72,4 +73,44 @@ it("keeps a drawn board on screen while a rebuild of it runs", async () => {
   expect(await screen.findByText(/Scores are being recalculated/)).toBeTruthy();
   expect(screen.queryByText(/Building this board/)).toBeNull();
   expect(screen.getByRole("heading", { name: "Outcome and quality" })).toBe(heading);
+});
+
+/** The replica's score mark alone picks the held notice; the status read says nothing of it. */
+it("says a run is in progress, and not that scores are recalculated, under a score mark", async () => {
+  HTMLCanvasElement.prototype.getContext = () => null;
+  zero.parts = [SCORE_MARK, { part: '["board"]', digest: "1", content: stored }];
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ ...STATUS, scores_updating: false, building: false }), { status: 200, headers: { "content-type": "application/json" } })));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><AnalyzeBoard source={SOURCE} userId="owner" selected={[]} select={vi.fn()} limit={20} /></QueryClientProvider>);
+  expect(await screen.findByText(/A run is in progress\. The leaderboard updates as scores arrive/)).toBeTruthy();
+  expect(screen.queryByText(/Scores are being recalculated/)).toBeNull();
+});
+
+/** The run's end swaps the score mark for a data mark and refetches no status, so the mark's reason wins. */
+it("says scores are recalculated once the run's end replaces the score mark, whatever the cached status says", async () => {
+  HTMLCanvasElement.prototype.getContext = () => null;
+  zero.parts = [{ ...MARK, content: { why: "data" } }, { part: '["board"]', digest: "1", content: stored }];
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ ...STATUS, scores_updating: true, building: false, run_in_progress: true }), { status: 200, headers: { "content-type": "application/json" } })));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><AnalyzeBoard source={SOURCE} userId="owner" selected={[]} select={vi.fn()} limit={20} /></QueryClientProvider>);
+  expect(await screen.findByText(/Scores are being recalculated/)).toBeTruthy();
+  expect(screen.queryByText(/A run is in progress/)).toBeNull();
+});
+
+/** The build clears the mark and the status read it triggers has not answered: the delivered parts decide. */
+it("takes the run notice down when the mark goes, while the status read the change starts is still pending", async () => {
+  HTMLCanvasElement.prototype.getContext = () => null;
+  zero.parts = [SCORE_MARK, { part: '["board"]', digest: "1", content: stored }];
+  const held = new Response(JSON.stringify({ ...STATUS, scores_updating: true, building: false, run_in_progress: true }), { status: 200, headers: { "content-type": "application/json" } });
+  const answers: Promise<Response>[] = [Promise.resolve(held), new Promise<Response>(() => undefined)];
+  const fetchMock = vi.fn(async () => answers.shift());
+  vi.stubGlobal("fetch", fetchMock);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const page = () => <QueryClientProvider client={client}><AnalyzeBoard source={SOURCE} userId="owner" selected={[]} select={vi.fn()} limit={20} /></QueryClientProvider>;
+  const { rerender } = render(page());
+  expect(await screen.findByText(/A run is in progress/)).toBeTruthy();
+  zero.parts = [{ part: '["board"]', digest: "2", content: stored }];
+  rerender(page());
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+  expect(screen.queryByText(/A run is in progress/)).toBeNull();
 });

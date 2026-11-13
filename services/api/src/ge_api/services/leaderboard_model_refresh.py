@@ -17,8 +17,10 @@ from ge_api.db.tables import (
 )
 from ge_api.services.analyze_parts import (
     DATA,
+    HELD,
     SCORED,
     clear_mark,
+    hold_mark,
     mark_boards,
     marks_of,
     scored_changes,
@@ -169,16 +171,15 @@ async def mark_model_group_settings(
         )
         .where(column == owner_id)
     )
-    ids = [
-        setup
-        for setup, definition, builder in rows
-        if (
-            families is None
-            or (held := setup_families(definition)) is None
-            or held & set(families)
-        )
-        and (counted is None or setup in stored or await counted(session, builder))
-    ]
+    ids = []
+    for setup, definition, builder in rows:
+        held = setup_families(definition)
+        if families is not None and held is not None and not held & set(families):
+            continue
+        # A setup counts only the change's trials on the families it saved.
+        sees = counted if counted is None or held is None else counted.on(held)
+        if sees is None or setup in stored or await sees(session, builder):
+            ids.append(setup)
     if ids:
         await mark_setups(session, kind, ids, why, changes)
     return bool(ids)
@@ -247,15 +248,22 @@ async def rebuild_model_group_settings(
                 # Read before the build: a mark set while it runs moves the digest.
                 marks = await marks_of(session, boards)
                 token = SCORED.set(await scored_changes(session, boards))
+                kept: set[UUID] = set()
+                holding = HELD.set(kept)
                 try:
                     await store_model_group_settings(session, settings)
                 finally:
+                    HELD.reset(holding)
                     SCORED.reset(token)
+                # A held board keeps its mark and is not left over: its setup is built.
                 left = [
                     board
                     for board, (digest, _why) in marks.items()
-                    if not await clear_mark(session, board, digest)
+                    if board not in kept
+                    and not await clear_mark(session, board, digest)
                 ]
+                for board in kept & marks.keys():
+                    await hold_mark(session, board, marks[board][0])
                 stamp = settings.updated_at
             await _stamp_built(sessions, settings_id, stamp, bool(left))
         except Exception as exc:

@@ -29,7 +29,7 @@ from ge_api.schemas import (
     LeaderboardComparisonGroup,
     LeaderboardGroupsSummary,
 )
-from ge_api.services.analyze_parts import marks_of, serves_stored_page
+from ge_api.services.analyze_parts import marks_of, owes_a_pass, serves_stored_page
 from ge_api.services.analyze_rebuild import Owner, request_rebuilds, start_rebuilds
 from ge_api.services.group_owners import benchmark_owner
 from ge_api.services.identity import DatabasePrincipalRepository
@@ -318,7 +318,8 @@ async def answer_from_store[PageT: (BenchmarkLeaderboardPage, LeaderboardModelPa
         reads_live(owner, "viewer")
         return None
     marks = await marks_of(session, [stored.board_id])
-    if marks:
+    # A board held for a run asks for no pass: the next score or the run's end does.
+    if marks and await owes_a_pass(session, [stored.board_id]):
         start_rebuilds([owner])
     try:
         page = model.model_validate(stored.page)
@@ -505,9 +506,11 @@ async def stored_groups_summary(
         ):
             return None
         entries.append(LeaderboardComparisonGroup.model_validate(row.group_summary))
-    marks = await marks_of(session, [row.board_id for row in stored.values()])
+    boards = [row.board_id for row in stored.values()]
+    marks = await marks_of(session, boards)
     if marks:
-        start_rebuilds([("benchmark", benchmark.benchmark_id)])
+        if await owes_a_pass(session, boards):
+            start_rebuilds([("benchmark", benchmark.benchmark_id)])
         if not all(serves_stored_page(why) for _, why in marks.values()):
             return None
     return LeaderboardGroupsSummary(

@@ -5,6 +5,8 @@ import pytest
 import sqlalchemy as sa
 from test_analyze_board import _boards, _scored
 from test_analyze_board_public import _board, _dataset, _group, _round
+from test_analyze_hold_during_run import LATE, _going_run
+from test_custom_benchmark_leaderboard import _launch
 from test_custom_benchmark_rounds_api import ADMIN, STRANGER, _benchmark, _trial
 from test_custom_benchmark_rounds_api import _group as _run_group
 from test_dataset_reads_api import READER, _run, _score
@@ -271,11 +273,13 @@ async def test_a_dataset_setup_is_marked_only_by_runs_its_builder_counts(
     pool, so each is marked only by a run that builder reads."""
     dataset, members, _ = await _dataset(session)
     await drain_score_queue(session)
+    # The setup saves the run's task with its family, as a save stores it.
+    saved = {str(members[0].task_id): [members[0].org, members[0].name]}
     settings = LeaderboardModelSettings(
         dataset_id=dataset,
         kind=kind,
         created_by=creator,
-        definition={"task_ids": [], "task_families": {}},
+        definition={"task_ids": list(saved), "task_families": saved},
         dirty=False,
     )
     session.add(settings)
@@ -288,3 +292,69 @@ async def test_a_dataset_setup_is_marked_only_by_runs_its_builder_counts(
         await _private(session, job, trial)
     await drain_score_queue(session, rebuild=False)
     assert (await _current(session, settings)).dirty is dirty
+
+
+async def test_a_private_run_going_holds_no_board_once_its_scoring_run_ended(
+    session, users
+):
+    """A hold waits only for runs the board counts: once the scoring run ended with no
+    drain, another account's private run still going leaves the pass to build whole."""
+    benchmark, tasks, launch, going = await _going_run(session)
+    other = await _launch(session, benchmark, tasks, tasks)
+    other.submitted_by = STRANGER
+    theirs, hidden = await _trial(
+        session, other, tasks[1], model="model-h", submitted_by=STRANGER
+    )
+    theirs.status = RunStatus.RUNNING
+    await _slot(session, other, tasks[1], theirs)
+    await _private(session, theirs, hidden)
+    job, _ = await _trial(session, launch, tasks[1], model=LATE, reward=0.25)
+    await _slot(session, launch, tasks[1], job)
+    await session.flush()
+    await drain_score_queue(session, rebuild=False)
+    [before] = await _boards(session, benchmark)
+    going.status = RunStatus.SUCCEEDED
+    await session.flush()
+    await rebuild_all_marked(worker_sessions(session))
+    [after] = await _boards(session, benchmark)
+    assert after.computed_at > before.computed_at
+    # The ended run's own data mark may follow the build; a second pass clears it.
+    await rebuild_all_marked(worker_sessions(session))
+    assert not await analyze_parts.marks_of(session, [after.board_id])
+
+
+async def test_a_mixed_run_end_marks_only_boards_comparing_a_counted_trial(
+    session, users
+):
+    """One call ends a public run on the second task and another account's private run
+    on the first: a group or setup comparing only the first stays clean."""
+    dataset, members, _ = await _dataset(session)
+    first = await _group(session, dataset, members[:1])
+    second = await _group(session, dataset, members[1:])
+    await _round(session, members)
+    await drain_score_queue(session)
+    alone = {str(members[0].task_id): [members[0].org, members[0].name]}
+    setup = LeaderboardModelSettings(
+        dataset_id=dataset,
+        kind="public",
+        created_by=ADMIN,
+        definition={"task_ids": list(alone), "task_families": alone},
+        dirty=False,
+    )
+    session.add(setup)
+    await session.flush()
+    seen = await _run(
+        session, members[1], status=RunStatus.SUCCEEDED, submitted_by=STRANGER
+    )
+    await _score(session, seen, members[1], seed="seen", config_version="1.0.0")
+    hidden = await _run(
+        session, members[0], status=RunStatus.SUCCEEDED, submitted_by=STRANGER
+    )
+    trial = await _score(session, hidden, members[0], seed="h", config_version="1.0.0")
+    await _private(session, hidden, trial)
+    families = {(task.org, task.name) for task in members}
+    await mark_family_boards(session, families, jobs=[seen.job_id, hidden.job_id])
+    boards = [await _board(session, dataset, group) for group in (first, second)]
+    marks = await analyze_parts.marks_of(session, [b.board_id for b in boards])
+    assert set(marks) == {boards[1].board_id}
+    assert not (await _current(session, setup)).dirty

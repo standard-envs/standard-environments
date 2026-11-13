@@ -99,6 +99,14 @@ def job_visible_to(principal: Principal | None) -> sa.ColumnElement[bool]:
     )
 
 
+def counted_trials(builder: Principal | None) -> sa.ColumnElement[bool]:
+    """The trials a board built as *builder* counts: those it may read, or the community
+    pool's (`public_task_trial_clause`) for a public board (None)."""
+    if builder is None:
+        return public_task_trial_clause()
+    return trial_visible_to(builder)
+
+
 class CountedBy:
     """Which board builders may count a trial of one change's *jobs*: an account id, or
     None for the community pool a public board is built from; each read once."""
@@ -111,10 +119,11 @@ class CountedBy:
         self._memo: dict[Any, Any] = {}
 
     def on(self, families: Collection[tuple[str, str]]) -> CountedBy:
-        """This change as boards holding *families* see it: only its trials on them or
-        on a returned fork of one count, so each task's run reaches its own boards."""
+        """This change as boards holding *families* see it, within any families already
+        held: only its trials on them or on a returned fork of one count."""
         view = copy.copy(self)
-        view.families = frozenset(families)
+        narrowed = frozenset(families)
+        view.families = narrowed if self.families is None else self.families & narrowed
         return view
 
     async def stored_on(self, session: AsyncSession, table: Any) -> Any:
@@ -145,20 +154,20 @@ class CountedBy:
         return bool(self._memo[key])
 
     async def _reads(self, session: AsyncSession, builder: str | None) -> bool:
-        """`trial_visible_to` for an account, the public pool's clause for None."""
+        """`counted_trials` for the account, or for the community pool when None."""
         if not self.jobs or self.families == frozenset():
             return False
-        if builder is None:
-            rule = public_task_trial_clause()
-        else:
+        principal = None
+        if builder is not None:
             principal = await DatabasePrincipalRepository.read_principal(
                 session, builder
             )
             if principal is None:
                 return False
-            rule = trial_visible_to(principal)
         found = sa.exists().where(
-            Trial.job_id == sa.any_(uuid_array(self.jobs)), rule, self._on_families()
+            Trial.job_id == sa.any_(uuid_array(self.jobs)),
+            counted_trials(principal),
+            self._on_families(),
         )
         return bool(await session.scalar(sa.select(found)))
 

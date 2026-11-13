@@ -429,6 +429,7 @@ async def test_a_signed_in_viewer_reads_a_public_groups_board_naming_no_run(
         "computed_at",
         "scores_updating",
         "scores_stale",
+        "run_in_progress",
         "board",
         "judge",
     }
@@ -834,6 +835,36 @@ async def test_a_new_data_mark_keeps_the_page_and_a_definition_mark_reads_live(
     )
     await session.flush()
     assert (await _page(client, dataset, group, READER)).json()["computed_at"] is None
+
+
+async def test_a_held_boards_page_read_asks_for_no_rebuild(
+    client, session, users, monkeypatch
+):
+    """A page whose board a pass has held for a run is served and asks for nothing; the
+    next score makes its read ask again."""
+    asked = []
+    monkeypatch.setattr(
+        "ge_api.services.stored_leaderboard.start_rebuilds", asked.append
+    )
+    dataset, members, _ = await _dataset(session)
+    group = await _group(session, dataset, members)
+    await _round(session, members)
+    await drain_score_queue(session)
+    stored = await _board(session, dataset, group)
+    scored = [("org", "a", ["d1"])]
+    mark = analyze_parts.mark_boards
+    await mark(session, [stored.board_id], analyze_parts.SCORE, scored)
+    [(digest, _)] = (await analyze_parts.marks_of(session, [stored.board_id])).values()
+    await analyze_parts.hold_mark(session, stored.board_id, digest)
+    await session.flush()
+    session.info["score_projector"] = False
+    page = (await _page(client, dataset, group, READER)).json()
+    assert page["computed_at"] is not None
+    assert asked == []
+    await mark(session, [stored.board_id], analyze_parts.SCORE, scored)
+    await session.flush()
+    await _page(client, dataset, group, READER)
+    assert asked == [[("dataset", dataset)]]
 
 
 async def test_a_dataset_rows_flags_follow_the_queue_and_the_mark(session, users):

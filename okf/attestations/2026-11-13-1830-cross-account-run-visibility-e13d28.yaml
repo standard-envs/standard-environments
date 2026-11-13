@@ -31,3 +31,10 @@
   status: pass
   method: "Re-read the 'A run is scored' marking paragraph after the review follow-up against run_visibility.CountedBy.on/_on_families, analyze_stats.mark_family_boards, score_projection.skip_unscored/drain and watched_groups.finished_watched_owners; the rest of the note was not re-read."
   details: "Counting is restricted to trials on the owner's held families or their returned forks; skip_unscored and the watched-group ask stay unfiltered, with the reason stated."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/1830-cross-account-run-visibility"
+  at: "2026-11-13T23:53:45Z"
+  kind: reread
+  status: pass
+  method: "Re-read the marking paragraph against analyze_stats._benchmark_boards, _dataset_boards, mark_family_boards, leaderboard_model_refresh.mark_model_group_settings and run_visibility.CountedBy.on, and the hold paragraph against run_group_reruns.run_going_on and BoardSource.counted; the rest of the note was not re-read."
+  details: "Each group and setup counts only trials on families it compares, the judge pairing follows a public group, and a hold waits only for runs with a trial the board's builder counts."
