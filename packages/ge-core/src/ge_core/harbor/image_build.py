@@ -492,6 +492,8 @@ class TaskImageBuilder:
         platform = recipe.platform or await self._dependency_platform(recipe)
         if platform:
             args.extend(["--platform", platform])
+        # Review note: this probe is cached. A recipe with no platform ran the
+        # off-loop probe in _dependency_platform; build() runs recipes one at a time.
         self.platforms[recipe.key] = platform or host_platform()
         if self.offline_runs:
             args.extend(["--network", "none"])

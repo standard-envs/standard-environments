@@ -68,9 +68,8 @@ _HOST_PLATFORM_LOCK = threading.Lock()
 
 
 def host_platform() -> str:
-    """The Docker daemon's platform from `docker info`, else this process's machine
-    type (which a Rosetta-translated interpreter would misreport). Threads that ask
-    together run the one probe; the lock is what stops them each spawning it."""
+    """The daemon's platform from `docker info`, else the machine type; a lock keeps
+    threads that ask together from each running the probe."""
     with _HOST_PLATFORM_LOCK:
         return _cached_host_platform()
 
