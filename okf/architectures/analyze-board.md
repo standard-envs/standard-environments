@@ -179,8 +179,9 @@ the commit (see "Marks and the rebuild"). The writers:
 - **A rebuild fails.** `rebuild_benchmark` and `rebuild_dataset` commit each board apart;
   a board that fails keeps its mark (and the other boards clear theirs), so the next read
   or permission pass asks again. A mark clears only if its digest is the one the rebuild
-  saw, so a mark set during the rebuild survives and runs one more pass. A pass reads marks
-  before definitions, so a mark it saw has its group in the list it builds.
+  saw, so a `data` or `definition` mark set during the rebuild survives and runs one more
+  pass; scores gathered under it stay as a `score` mark (the mark's own section, below). A
+  pass reads marks before definitions, so a mark it saw has its group in the list it builds.
 
 `rebuild_benchmark` builds each marked group with `_refresh_group`, which reads the group's
 leaderboard as the benchmark owner and selects the trials it counts (`_selection`). Under
@@ -882,13 +883,32 @@ is removed with the coverage columns only it read (`sampled_tasks`, `sampled_ver
 ## Marks and the rebuild
 
 A mark is a reserved part, `["stale"]`, of the board's own `analyze_board_parts` rows. Its
-digest is the time it was set and its value says why: `score` (a job of a run still going,
-with the changes it gathered), `data` (a run's end, a removal or a member change) or
-`definition` (the group's own definition changed). A mark is never weakened: a `score`
-mark set over a `data` or `definition` one leaves it as it is. It is excluded from the split and
-assembled document, from the store's delete of vanished parts and from `read_documents`,
-and a delete trigger removes it with its board. Zero already publishes the table, so the
-open page sees the mark appear and clear.
+digest is the time it was set and its value says why: `score` (a job of a run still going),
+`data` (a run's end, a removal or a member change) or `definition` (the group's own
+definition changed). What a `score` gathered sits beside the value, in the row's `changes`
+column, which Zero does not publish (`services/zero/publication.json`): each change names a
+task and the evaluation-config digests of every trial the job's projection rewrote, and the
+same list goes to every board holding that task, so in the published value a board's readers
+could read the digest of a run they may not see (they sat there from 2026-11-12's light
+build until the release carrying migration `3b8f6d2a9e71`; the migration only adds the
+column, and a mark standing at that moment keeps its value, which the release running
+until the deploy still reads, until its next mark or clear moves it). A mark is never weakened: a `score` mark
+set over a `data` or `definition` one leaves its reason and its digest as they are and adds
+its changes to the column. The whole build that mark asks for can then still clear it,
+and when it does, `clear_mark` leaves the gathered changes as a `score` mark with a new
+digest, so the next pass recalculates only those. Before this (2026-11-12), a job scored
+while a whole build ran moved the digest, the build could not clear the mark, and it stayed
+`data`: in a four-minute production trace two of three busy boards never left whole builds.
+A `data` or `definition` mark set during a build still moves the digest and asks for another
+whole build. `clear_mark` deletes first, and only a mark with no gathered changes (or a
+`score` mark), then turns what is left into the `score` mark: a score that commits between
+the two statements fails the delete's test and the update takes it. A model setup's pass
+stores only dirty setups and its build clears `dirty`, so `rebuild_model_group_settings`
+sets `dirty` again when the clear leaves a mark, and the pass after takes it
+(`leaderboard_model_refresh.py`). It is excluded from the split and assembled document, from
+the store's delete of vanished parts and from `read_documents`, and a delete trigger removes
+it with its board. Zero already publishes the table, so the open page sees the mark appear
+and clear.
 
 A job end that marks a board asks for its owner's rebuild after the commit (`drain`,
 `request_rebuilds`), so a board moves with nobody viewing it, and a job with no trial asks

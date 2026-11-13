@@ -591,6 +591,62 @@ def test_catalog_app_slug_has_one_uniqueness_rule(migrated_database: str) -> Non
     assert unique_columns == {("slug",)}
 
 
+def test_a_standing_score_mark_stays_readable_across_the_changes_column(
+    migrated_database: str,
+) -> None:
+    """The column's migration leaves a standing mark's value as the running release
+    reads it (`value["changes"]`); its downgrade merges a column's changes back in."""
+    config = _alembic_config(migrated_database)
+    engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
+    standing, later, both = uuid4(), uuid4(), uuid4()
+    # As `mark_boards` wrote a score mark before the column: reason with changes.
+    scored = [["org", "task", ["sha256:d1"]]]
+    whole = {"why": "score", "changes": scored}
+    after = {"why": "score", "changes": [["org", "other", ["sha256:d2"]]]}
+    mark = (
+        "INSERT INTO analyze_board_parts (board_id, part, digest, value{also})"
+        " VALUES (:b, '[\"stale\"]', 'd', CAST(:v AS jsonb){cast})"
+    )
+    read = sa.text("SELECT value FROM analyze_board_parts WHERE board_id = :b")
+    try:
+        command.downgrade(config, "5d1a7c3e9b42")
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text(mark.format(also="", cast="")),
+                {"b": standing, "v": json.dumps(whole)},
+            )
+        command.upgrade(config, "head")
+        with engine.begin() as connection:
+            assert connection.scalar(read, {"b": standing}) == whole
+            connection.execute(
+                sa.text(mark.format(also=", changes", cast=", CAST(:c AS jsonb)")),
+                {"b": later, "v": '{"why": "score"}', "c": json.dumps(scored)},
+            )
+            # The older release scoring after the newer one: a list in each place.
+            connection.execute(
+                sa.text(mark.format(also=", changes", cast=", CAST(:c AS jsonb)")),
+                {"b": both, "v": json.dumps(after), "c": json.dumps(scored)},
+            )
+        command.downgrade(config, "5d1a7c3e9b42")
+        with engine.connect() as connection:
+            assert connection.scalar(read, {"b": later}) == whole
+            assert connection.scalar(read, {"b": standing}) == whole
+            assert connection.scalar(read, {"b": both}) == {
+                "why": "score",
+                "changes": scored + after["changes"],
+            }
+    finally:
+        command.upgrade(config, "head")
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text(
+                    "DELETE FROM analyze_board_parts WHERE board_id IN (:s, :l, :b)"
+                ),
+                {"s": standing, "l": later, "b": both},
+            )
+        engine.dispose()
+
+
 def test_saved_groups_move_into_rows_and_back(migrated_database: str) -> None:
     """Three saved groups become three rows in order, `task_families` kept; an untouched
     benchmark gets none; the downgrade restores each list exactly."""

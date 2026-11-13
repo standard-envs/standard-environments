@@ -183,8 +183,15 @@ async def rebuild_model_group_settings(
                     await refresh_model_group_settings(session, settings)
                 finally:
                     SCORED.reset(token)
-                for board, (digest, _why) in marks.items():
-                    await clear_mark(session, board, digest)
+                left = [
+                    board
+                    for board, (digest, _why) in marks.items()
+                    if not await clear_mark(session, board, digest)
+                ]
+                if left:
+                    # The build cleared `dirty`: a mark the clear left needs a pass.
+                    settings.dirty = True
+                    settings.updated_at = sa.func.clock_timestamp()
         except Exception as exc:
             logger.warning(
                 "model group rebuild failed kind=%s owner=%s settings=%s "

@@ -218,3 +218,40 @@ async def test_a_measure_the_job_brings_onto_the_board_builds_it_whole(session, 
     await rebuild_all_marked(worker_sessions(session))
     [after] = await _boards(session, benchmark)
     assert len([c for c in after.document["cells"] if c["key"] == "reward:late"]) == 3
+
+
+async def test_a_job_scored_while_a_whole_build_runs_gets_a_light_pass(
+    session, users, monkeypatch
+):
+    """A whole build under a data mark clears it though a going run's job scored
+    meanwhile; that job is left as a score mark and the next pass is a light one."""
+    benchmark, tasks, launch, _ = await _going_run(session)
+    [board] = await _boards(session, benchmark)
+    await analyze_parts.mark_boards(session, [board.board_id])
+    job, _ = await _trial(session, launch, tasks[1], model=LATE, reward=0.25)
+    await _slot(session, launch, tasks[1], job)
+    await session.flush()
+    read, landed = analyze_stats.scored_changes, []
+
+    async def scored_meanwhile(inner, boards):
+        """The job's commit lands just after the build has read its marks."""
+        found = await read(inner, boards)
+        if not landed:
+            landed.append(job.job_id)
+            await drain_score_queue(session, rebuild=False)
+        return found
+
+    monkeypatch.setattr(analyze_stats, "scored_changes", scored_meanwhile)
+    await rebuild_all_marked(worker_sessions(session))
+    marks = await analyze_parts.marks_of(session, [board.board_id])
+    assert [why for _, why in marks.values()] == ["score"]
+    with statement_log(session) as statements:
+        await rebuild_all_marked(worker_sessions(session))
+    assert [s for s in statements if "FROM analyze_board_cells c JOIN names" in s]
+    assert await analyze_parts.marks_of(session, [board.board_id]) == {}
+    [light] = await _boards(session, benchmark)
+    await analyze_parts.mark_boards(session, [light.board_id])
+    await rebuild_all_marked(worker_sessions(session))
+    [whole] = await _boards(session, benchmark)
+    for section in ("cells", "configs", "outcomes", "usage", "tasks"):
+        assert _same(light.document[section], whole.document[section]), section

@@ -2,10 +2,12 @@
 the document, a rebuild never erases one set during it, and it dies with its board."""
 
 import asyncio
+import json
 import re
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import timedelta
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
@@ -142,6 +144,116 @@ async def test_a_score_mark_gathers_changes_and_yields_to_a_data_mark(session, u
     await analyze_parts.mark_boards(session, [board], analyze_parts.SCORE, first)
     assert (await analyze_parts.marks_of(session, [board]))[board][1] == "data"
     assert await analyze_parts.scored_changes(session, [board]) == {}
+
+
+async def _mark(session, board) -> tuple[str, str]:
+    """A board's mark as (digest, why)."""
+    return (await analyze_parts.marks_of(session, [board]))[board]
+
+
+async def test_scores_under_a_data_mark_outlive_its_whole_build_as_a_score_mark(
+    session, users
+):
+    """A job scored under a data mark keeps the digest, so the whole build clears the
+    data mark; what was scored stays as a score mark for a light pass."""
+    _, stored = await _board(session)
+    board = stored.board_id
+    await analyze_parts.mark_boards(session, [board])
+    seen, _ = await _mark(session, board)
+    scored = [("org", "a", ["d1"])]
+    await analyze_parts.mark_boards(session, [board], analyze_parts.SCORE, scored)
+    assert await _mark(session, board) == (seen, "data")
+    assert await analyze_parts.scored_changes(session, [board]) == {}
+    assert not await analyze_parts.clear_mark(session, board, seen)
+    left, why = await _mark(session, board)
+    assert (why, left != seen) == ("score", True)
+    assert await analyze_parts.scored_changes(session, [board]) == {board: scored}
+    assert await analyze_parts.clear_mark(session, board, left)
+    assert await analyze_parts.marks_of(session, [board]) == {}
+
+
+async def test_a_data_mark_during_a_whole_build_still_asks_for_another(session, users):
+    """Data changing while a whole build runs moves the digest: the mark stays data."""
+    _, stored = await _board(session)
+    board = stored.board_id
+    await analyze_parts.mark_boards(session, [board])
+    seen, _ = await _mark(session, board)
+    scored = [("org", "a", ["d1"])]
+    await analyze_parts.mark_boards(session, [board], analyze_parts.SCORE, scored)
+    await analyze_parts.mark_boards(session, [board])
+    assert not await analyze_parts.clear_mark(session, board, seen)
+    digest, why = await _mark(session, board)
+    assert (why, digest != seen) == ("data", True)
+    assert await analyze_parts.scored_changes(session, [board]) == {}
+    # A job scored during that second build is what its clear leaves, and no more.
+    later = [("org", "b", ["d2"])]
+    await analyze_parts.mark_boards(session, [board], analyze_parts.SCORE, later)
+    assert not await analyze_parts.clear_mark(session, board, digest)
+    assert await analyze_parts.scored_changes(session, [board]) == {board: later}
+
+
+async def _stored_mark(session, board):
+    """A board's mark row as (published value, unpublished changes)."""
+    return (
+        await session.execute(
+            sa.select(AnalyzeBoardPart.content, AnalyzeBoardPart.changes).where(
+                AnalyzeBoardPart.board_id == board,
+                AnalyzeBoardPart.part == analyze_parts.MARK,
+            )
+        )
+    ).one()
+
+
+@pytest.mark.parametrize("under", [None, "data", "definition"])
+async def test_a_marks_published_value_never_holds_its_changes(session, users, under):
+    """Zero publishes a part's value to the board's readers: a mark's gathered changes,
+    with their configuration digests, stay in a column the publication leaves out."""
+    _, stored = await _board(session)
+    board, scored = stored.board_id, [("org", "a", ["sha256:private"])]
+    if under:
+        await analyze_parts.mark_boards(session, [board], under)
+    await analyze_parts.mark_boards(session, [board], analyze_parts.SCORE, scored)
+    value, changes = await _stored_mark(session, board)
+    assert value == {"why": under or "score"}
+    assert changes == [["org", "a", ["sha256:private"]]]
+    seen, _ = await _mark(session, board)
+    if under:
+        assert not await analyze_parts.clear_mark(session, board, seen)
+        value, changes = await _stored_mark(session, board)
+        assert value == {"why": "score"}
+    assert await analyze_parts.scored_changes(session, [board]) == {board: scored}
+    published = json.loads(
+        (Path(__file__).parents[2] / "zero" / "publication.json").read_text()
+    )
+    [parts] = [
+        t["columns"] for t in published["tables"] if t["table"] == "analyze_board_parts"
+    ]
+    assert "value" in parts and "changes" not in parts
+
+
+async def test_changes_an_older_release_left_in_a_marks_value_are_still_taken(
+    session, users
+):
+    """Between the migration and its deploy the older release still writes changes into
+    the value: the next mark moves them to the column and the build reads them."""
+    _, stored = await _board(session)
+    board = stored.board_id
+    session.add(
+        AnalyzeBoardPart(
+            board_id=board,
+            part=analyze_parts.MARK,
+            digest="2026-11-12 18:00:00+00",
+            content={"why": "score", "changes": [["org", "a", ["d1"]]]},
+        )
+    )
+    await session.flush()
+    old = [("org", "a", ["d1"])]
+    assert await analyze_parts.scored_changes(session, [board]) == {board: old}
+    new = ("org", "b", ["d2"])
+    await analyze_parts.mark_boards(session, [board], analyze_parts.SCORE, [new])
+    value, changes = await _stored_mark(session, board)
+    assert value == {"why": "score"}
+    assert changes == [["org", "a", ["d1"]], ["org", "b", ["d2"]]]
 
 
 async def test_a_definition_mark_is_never_weakened_to_a_data_mark(session, users):
@@ -641,6 +753,32 @@ async def test_two_commits_share_a_new_groups_placeholder(isolated_engine):
         await asyncio.sleep(0.3)
         await first.commit()
         assert await racing == board
+
+
+async def test_a_score_committing_as_a_whole_build_clears_is_kept(isolated_engine):
+    """A job's score commits while the build's clear waits on the mark row: the clear
+    reads the row again and leaves the score, where the digest alone deleted it."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        seed.add(User(user_id=OWNER, role=Role.CONTRIBUTOR, display_name="Owner"))
+        await seed.flush()
+        benchmark, _ = await _benchmark(seed, 1)
+        [board] = await analyze_stats._group_boards(
+            seed, benchmark.benchmark_id, [uuid4()]
+        )
+        await analyze_parts.mark_boards(seed, [board])
+        await seed.commit()
+    scored = [("org", "a", ["d1"])]
+    async with factory() as build, factory() as job:
+        seen, _ = await _mark(build, board)
+        await analyze_parts.mark_boards(job, [board], analyze_parts.SCORE, scored)
+        clearing = asyncio.create_task(analyze_parts.clear_mark(build, board, seen))
+        await asyncio.sleep(0.3)
+        await job.commit()
+        assert not await clearing
+        await build.commit()
+    async with factory() as after:
+        assert await analyze_parts.scored_changes(after, [board]) == {board: scored}
 
 
 async def test_a_partition_no_rebuild_stored_yet_reads_as_building(session, users):

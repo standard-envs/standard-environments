@@ -1,0 +1,14 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/fix-score-mark-during-whole-build"
+  at: "2026-11-12T22:38:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md changed (a score under a data or definition mark keeps the digest; clear_mark leaves gathered scores as a score mark). Searched the note for stale mark, digest, clear_mark, mark_boards and whole build; it was not re-read in full."
+  details: "analyze-board.md's mark section gained the score-under-a-stronger-mark rule; campaigns.md describes no board mark: its five hits for digest are round identity digests."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/fix-score-mark-during-whole-build"
+  at: "2026-11-13T01:41:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because test_migrations.py, one of its sources, gained test_a_standing_score_mark_stays_readable_across_the_changes_column. Searched the note for analyze, board, mark and stale outside its attestation history; it was not re-read in full."
+  details: "The new test steps analyze_board_parts across migration 3b8f6d2a9e71 (a board mark's changes column). The note describes Skill2Env authoring and names no Analyze board, mark or that table."

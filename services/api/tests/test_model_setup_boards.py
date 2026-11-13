@@ -8,6 +8,7 @@ import pytest
 import sqlalchemy as sa
 from test_analyze_board import THREE, _launch, _scored
 from test_analyze_board_public import _dataset, _round
+from test_analyze_light_build import _same
 from test_custom_benchmark_rounds_api import FINISHED, OWNER, STRANGER, _trial
 from test_dataset_reads_api import _digest, _run, _score
 from test_leaderboard_model_lifetime import _setup
@@ -43,8 +44,19 @@ from ge_api.services.leaderboard_model_groups import (
     allowed_setup_page_ids,
     reads_stored_setup,
 )
-from ge_api.services.leaderboard_model_refresh import backfill_model_setups
-from ge_api.testing import as_user, drain_score_queue, stored_setup, worker_sessions
+from ge_api.services.leaderboard_model_refresh import (
+    backfill_model_setups,
+    mark_setups,
+    rebuild_model_group_settings,
+)
+from ge_api.services.model_setup_tables import setup_kind
+from ge_api.testing import (
+    as_user,
+    drain_score_queue,
+    statement_log,
+    stored_setup,
+    worker_sessions,
+)
 from ge_core.harbor.attempt_outcome import ATTEMPT_OUTCOME_KEY
 from ge_core.models.task import TaskVisibility
 from ge_core.models.trial import RewardStatus
@@ -230,9 +242,9 @@ async def _attempts(session, board):
     }
 
 
-async def _score_one_more(session, benchmark, run, task, model):
+async def _score_one_more(session, benchmark, run, task, model, rebuild=True):
     """Score one more attempt of *model* on *task* in *run* while another of its jobs
-    is still running, and run the owner's pass over it."""
+    is still running, and run the owner's pass over it unless *rebuild* is off."""
     going, _ = await _trial(session, run, task, model="model-g")
     going.status = RunStatus.RUNNING
     await _slot(session, run, task, going, target=1)
@@ -247,7 +259,42 @@ async def _score_one_more(session, benchmark, run, task, model):
     await _slot(session, run, task, job)
     await session.flush()
     await drain_score_queue(session, rebuild=False)
-    await rebuild_owner(worker_sessions(session), "benchmark", benchmark.benchmark_id)
+    if rebuild:
+        await rebuild_owner(
+            worker_sessions(session), "benchmark", benchmark.benchmark_id
+        )
+
+
+async def test_a_job_scored_under_a_model_groups_data_mark_reaches_its_board(
+    session, users
+):
+    """A going run's job scores while a model group's data mark stands: the owner's
+    passes leave no mark and store what a whole build of the same trials stores."""
+    (
+        benchmark,
+        tasks,
+        run,
+        context,
+    ) = await _error_on_a_version_only_the_other_group_sampled(session)
+    board = (await stored_setup(session, context.row)).board_id
+    owner, sessions = benchmark.benchmark_id, worker_sessions(session)
+    await mark_setups(session, "benchmark", [context.row.id])
+    await _score_one_more(session, benchmark, run, tasks[1], "model-a", rebuild=False)
+    [(_, why)] = (await analyze_parts.marks_of(session, [board])).values()
+    assert why == "data"
+    assert await rebuild_owner(sessions, "benchmark", owner)
+    [(_, why)] = (await analyze_parts.marks_of(session, [board])).values()
+    assert why == "score"
+    with statement_log(session) as statements:
+        assert not await rebuild_owner(sessions, "benchmark", owner)
+    assert [s for s in statements if "FROM analyze_board_cells c JOIN names" in s]
+    assert await analyze_parts.marks_of(session, [board]) == {}
+    await session.refresh(context.row)
+    assert not context.row.dirty
+    light = await analyze_parts.read_document(session, board)
+    await mark_setups(session, "benchmark", [context.row.id])
+    await rebuild_owner(sessions, "benchmark", owner)
+    assert _same(light, await analyze_parts.read_document(session, board))
 
 
 async def test_a_going_run_keeps_an_error_on_a_version_another_group_sampled(
@@ -740,6 +787,31 @@ async def test_stored_model_flags_follow_the_queue_and_the_mark(
     await session.flush()
     stored = await stored_setup(session, context.row)
     assert (stored.scores_updating, stored.scores_stale) == (True, False)
+
+
+@pytest.mark.parametrize("why", ["data", "definition"])
+@pytest.mark.parametrize("audience", ["benchmark", "public"])
+async def test_scores_gathered_under_a_setups_stronger_mark_get_its_next_pass(
+    session, users, audience, why
+):
+    """A setup's whole build leaves the scores gathered under its data or definition
+    mark as a score mark, and stays marked for the pass that takes them (both kinds)."""
+    _, context = await _setup(session, audience, evidence=True)
+    stored = await stored_setup(session, context.row)
+    kind, setup = setup_kind(context.row), context.row.id
+    owner = context.row.custom_benchmark_id or context.row.dataset_id
+    task = await session.get(Task, stored.task_ids[0])
+    await mark_setups(session, kind, [setup], why)
+    scored = [(task.org, task.name, [])]
+    await mark_setups(session, kind, [setup], analyze_parts.SCORE, scored)
+    sessions = worker_sessions(session)
+    assert await rebuild_model_group_settings(sessions, kind, owner)
+    marks = await analyze_parts.marks_of(session, [stored.board_id])
+    assert [why for _, why in marks.values()] == ["score"]
+    assert not await rebuild_model_group_settings(sessions, kind, owner)
+    assert await analyze_parts.marks_of(session, [stored.board_id]) == {}
+    await session.refresh(context.row)
+    assert not context.row.dirty
 
 
 async def _board_reads(client, path, settings_id, user):
