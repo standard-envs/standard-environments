@@ -73,7 +73,10 @@ is not re-read on a timer (2026-11-03, `okf/architectures/live-events.md`). When
 row but cannot cut it (two sort keys, a column with no stored order), `useRestFollowsStoredRow`
 re-reads the REST page each time that row's `computed_at` moves, and once when a pass that
 changed no number clears its flags, and whenever `scores_stale` changes even while
-`scores_updating` remains set. An `updating` mark alone reads nothing.
+`scores_updating` remains set. An `updating` mark alone reads nothing. It also re-reads when
+the row's stored page changes under one `computed_at` (2026-11-13): a board held for a run
+keeps its stamp and its flag while its page takes each score, so without this a page sorted
+by two keys or an unstored column stood still until the run ended.
 On the row's first arrival it re-reads only
 when REST's answer, given or still in flight, carries a `computed_at` older than the row's; a
 named revision's page is not re-read,

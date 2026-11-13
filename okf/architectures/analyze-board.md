@@ -853,7 +853,14 @@ A board is held only while a run that ran one of the changed tasks still has a j
 (`run_group_reruns.run_going_on`, beside `unsettled`); a score mark that outlived its run, as one gathered under
 a stronger mark can, builds whole on its next pass, so no board stays held after its run.
 The held board's score mark is not cleared by the pass that held it (`analyze_parts.HELD`),
-so the notice stays up between scores; a model setup is still stamped built. The run's
+so the notice stays up between scores; a model setup is still stamped built. That pass
+writes `held` on the mark (`analyze_parts.hold_mark`, only if the digest is the one it saw),
+and a reader's asks leave such a mark out (`OWED`): the Zero permission pass, which runs
+every 5 seconds per open page, the stored-page reads and the status read ask no pass for
+a held board, where before each ask rebuilt its page again. The next score takes `held`
+off (`mark_boards`), so its pass is owed and asked for as any other. A pass that runs for
+the owner still reads a held board, so a score mark that outlived its run is built whole
+by the owner's next pass, no longer by a reader's ask. The run's
 end replaces it with a data mark, which the whole build clears, and a run whose last job
 fails or is cancelled ends the same way. What a held board does not show until then: a
 run group whose first trial lands mid-run is on the leaderboard page at once and in the
@@ -863,7 +870,8 @@ document they describe, so the "Worth analyzing" count does too. The row's page 
 pass, so during a run the page covers trials the document does not: a leaderboard read
 is checked against the page's set, a board read against the document's. The status read
 says `run_in_progress` for a held board, so a viewer Zero does not serve gets the same
-notice, and it asks for no rebuild; a watched group's launch waits on a score mark where
+notice, and it asks for no rebuild once a pass has held the board (a score mark no pass
+has held yet is asked for, which recovers a lost start); a watched group's launch waits on a score mark where
 any other mark fails it.
 
 From 2026-11-12 to 2026-11-13 a score mark took a light build instead (`_light_document`,
@@ -927,7 +935,7 @@ nothing. A REST read (`/analyze`, `/analyze/status`, the stored leaderboard page
 groups summary) that sees a mark, once the viewer's read rule has passed, and the Zero
 permission pass (`/sync/authorize`) for each marked board it allows, start one too
 (`start_marked`, `request_rebuilds`) and answer at once with what is stored; those two are the
-retry for a lost start. The start is `AnalyzeBoardRebuildWorkflow` on the control queue, id
+retry for a lost start, and skip a board a pass has already held for a run (below). The start is `AnalyzeBoardRebuildWorkflow` on the control queue, id
 `analyze-rebuild-{kind}-{owner}` with `USE_EXISTING` and an `ask` signal, so any number of asks
 share one run. The first ask runs at once. After each pass the run stays open for `REBUILD_GAP`
 (30 s), so the asks of a run's job ends share the next pass, and a mark or an ask that arrived

@@ -19,6 +19,7 @@ from ge_api.services.analyze_parts import (
     HELD,
     SCORED,
     clear_mark,
+    hold_mark,
     mark_boards,
     marks_of,
     scored_changes,
@@ -221,6 +222,8 @@ async def rebuild_model_group_settings(
                     if board not in kept
                     and not await clear_mark(session, board, digest)
                 ]
+                for board in kept & marks.keys():
+                    await hold_mark(session, board, marks[board][0])
                 stamp = settings.updated_at
             await _stamp_built(sessions, settings_id, stamp, bool(left))
         except Exception as exc:

@@ -78,6 +78,25 @@ async def test_a_job_in_a_going_run_holds_the_statistics_and_moves_the_page(
     assert [why for _, why in marks.values()] == ["score"]
 
 
+async def test_a_held_board_is_asked_for_once(session, users):
+    """The pass that held a board records it on the mark, so a reader's access check
+    asks for nothing more; recovery still finds it, and the next score owes a pass."""
+    benchmark, tasks, launch, _ = await _going_run(session)
+    job, _ = await _trial(session, launch, tasks[1], model=LATE, reward=0.25)
+    await _slot(session, launch, tasks[1], job)
+    await session.flush()
+    await drain_score_queue(session)
+    [board] = await _boards(session, benchmark)
+    owners = analyze_stats.marked_owners
+    assert await owners(session, [board.board_id], owed=True) == set()
+    assert len(await owners(session, [board.board_id])) == 1
+    scored = [("org", "a", ["d1"])]
+    await analyze_parts.mark_boards(
+        session, [board.board_id], analyze_parts.SCORE, scored
+    )
+    assert len(await owners(session, [board.board_id], owed=True)) == 1
+
+
 async def test_the_runs_last_job_builds_the_statistics_once(session, users):
     """The run's end marks the boards it touched, and their pass is a whole build: the
     pairs then count the task the going run added."""

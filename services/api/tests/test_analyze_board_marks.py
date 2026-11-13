@@ -852,7 +852,7 @@ async def test_a_held_boards_status_says_a_run_is_in_progress_and_asks_no_rebuil
     session, users, monkeypatch
 ):
     """A score mark reads as a run in progress, for a viewer Zero does not serve too,
-    and starts no pass: the next score or the run's end does. Any other mark asks."""
+    and once a pass has held it starts no other: the next score or run's end does."""
     benchmark, stored = await _board(session)
     principal = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
     asked: list[object] = []
@@ -862,9 +862,23 @@ async def test_a_held_boards_status_says_a_run_is_in_progress_and_asks_no_rebuil
     await analyze_parts.mark_boards(
         session, [stored.board_id], analyze_parts.SCORE, scored
     )
+    # No pass has held it yet, so the read asks: a lost ask is recovered here.
+    status = await read(session, principal, benchmark, stored.group_id, None)
+    assert (status["run_in_progress"], status["scores_updating"]) == (True, True)
+    assert len(asked) == 1
+    [(digest, _)] = (await analyze_parts.marks_of(session, [stored.board_id])).values()
+    await analyze_parts.hold_mark(session, stored.board_id, digest)
+    asked.clear()
     status = await read(session, principal, benchmark, stored.group_id, None)
     assert (status["run_in_progress"], status["scores_updating"]) == (True, True)
     assert asked == []
+    # The next score makes the mark owed again.
+    await analyze_parts.mark_boards(
+        session, [stored.board_id], analyze_parts.SCORE, scored
+    )
+    await read(session, principal, benchmark, stored.group_id, None)
+    assert len(asked) == 1
+    asked.clear()
     await analyze_parts.mark_boards(session, [stored.board_id])
     status = await read(session, principal, benchmark, stored.group_id, None)
     assert status["run_in_progress"] is False

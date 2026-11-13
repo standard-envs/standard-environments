@@ -302,7 +302,10 @@ async def mark_boards(
     table = statement.table
     kept, given = table.c.value["why"].astext, statement.excluded.value["why"].astext
     held = _gathered(table.c.changes, table.c.value)
-    plain = table.c.value.op("-")(sa.literal_column("'changes'"))
+    # A new score drops `held`, so the board's next pass is asked for again.
+    plain = table.c.value.op("-")(sa.literal_column("'changes'")).op("-")(
+        sa.literal_column("'held'")
+    )
     # A score under a stronger mark keeps its digest, so the whole build that mark asks
     # for can still clear it (2026-11-12: two busy boards never left whole builds).
     under_stronger = sa.and_(given == SCORE, kept != SCORE)
@@ -398,6 +401,40 @@ async def clear_mark(session: AsyncSession, board_id: UUID, seen: str) -> bool:
         )
     )
     return False
+
+
+#: A mark a reader may ask a pass for: a held one waits for the next score or run's end.
+OWED = AnalyzeBoardPart.content["held"].astext.is_(None)
+
+
+async def owes_a_pass(session: AsyncSession, board_ids: Sequence[UUID]) -> bool:
+    """Whether a board among these carries a mark a reader may ask a pass for."""
+    owed = sa.exists().where(
+        AnalyzeBoardPart.board_id.in_(list(board_ids)),
+        AnalyzeBoardPart.part == MARK,
+        OWED,
+    )
+    return bool(await session.scalar(sa.select(owed)))
+
+
+async def hold_mark(session: AsyncSession, board_id: UUID, seen: str) -> None:
+    """Record that a pass held this board under the score mark it saw; a score that
+    landed meanwhile moved the digest, so its mark stays owed."""
+    await session.execute(
+        sa.update(AnalyzeBoardPart)
+        .where(
+            AnalyzeBoardPart.board_id == board_id,
+            AnalyzeBoardPart.part == MARK,
+            AnalyzeBoardPart.digest == seen,
+            AnalyzeBoardPart.content["why"].astext == SCORE,
+            OWED,
+        )
+        .values(
+            content=AnalyzeBoardPart.content.op("||")(
+                sa.func.jsonb_build_object("held", True)
+            )
+        )
+    )
 
 
 async def built_boards(session: AsyncSession, board_ids: Sequence[UUID]) -> set[UUID]:

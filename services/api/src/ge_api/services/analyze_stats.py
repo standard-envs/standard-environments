@@ -67,12 +67,15 @@ from ge_api.services.analyze_parts import (
     DEFINITION,
     HELD,
     MARK,
+    OWED,
     SCORE,
     SCORED,
     built_boards,
     clear_mark,
+    hold_mark,
     mark_boards,
     marks_of,
+    owes_a_pass,
     read_documents,
     read_groups,
     scored_changes,
@@ -1841,8 +1844,10 @@ async def _rebuild_step(
                 HELD.reset(holding)
                 SCORED.reset(token)
             for board in held:
-                if board in marks and board not in kept:
-                    await clear_mark(session, board, marks[board][0])
+                if board not in marks:
+                    continue
+                settle = hold_mark if board in kept else clear_mark
+                await settle(session, board, marks[board][0])
     except Exception as exc:
         logger.warning(
             "analyze board rebuild failed kind=%s owner=%s step=%s type=%s error=%s",
@@ -2150,11 +2155,15 @@ BOARD_OWNERS = (
 
 
 async def marked_owners(
-    session: AsyncSession, board_ids: Iterable[UUID] | None = None
+    session: AsyncSession,
+    board_ids: Iterable[UUID] | None = None,
+    owed: bool = False,
 ) -> set[tuple[str, UUID]]:
     """The (kind, owner) of every owner holding a marked board among *board_ids*, or
-    anywhere when none are named."""
+    anywhere when none are named; *owed* leaves out a board held for a run."""
     marked = sa.select(AnalyzeBoardPart.board_id).where(AnalyzeBoardPart.part == MARK)
+    if owed:
+        marked = marked.where(OWED)
     if board_ids is not None:
         named = list(board_ids)
         if not named:
@@ -2177,7 +2186,9 @@ async def marked_owners(
 async def start_marked(session: AsyncSession, board_ids: Iterable[UUID]) -> None:
     """Ask for the rebuild of every owner holding a marked board among these; the
     permission pass and the reads call it after their read rule has passed."""
-    start_rebuilds(await marked_owners(session, board_ids))
+    # A held board asks for nothing: its pass stored its page, and the next score or
+    # its run's end asks, where the 5 s access check would rebuild it each time.
+    start_rebuilds(await marked_owners(session, board_ids, owed=True))
 
 
 async def start_marked_pages(session: AsyncSession, page_ids: Iterable[UUID]) -> None:
@@ -2810,7 +2821,7 @@ async def _status(
     marks = await marks_of(session, boards)
     marked = bool(marks)
     # A board held for a run asks for no pass: the next score or the run's end does.
-    if any(why != SCORE for _, why in marks.values()):
+    if marks and await owes_a_pass(session, boards):
         start_rebuilds([owner_of(stored)])
     return {
         "board_id": str(stored.board_id),

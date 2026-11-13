@@ -90,6 +90,24 @@ it.each([
   expect(invalidate.mock.calls).toEqual(reads ? [[{ queryKey: ["rest", "page"], exact: true }]] : []);
 });
 
+/** A board held for a run: the stamp, the id and the flag stay while the stored page takes a score. */
+it("re-reads a page Zero cannot cut when the stored page changes under one stamp", () => {
+  const replica = pageReplica((args) => pageRow(args, { scoresUpdating: true }));
+  synced.zero = replica;
+  const client = new QueryClient();
+  const invalidate = vi.spyOn(client, "invalidateQueries").mockResolvedValue();
+  /** Wire the follower as the leaderboard panels do. */
+  function Follower() {
+    useRestFollowsStoredRow(["rest", "page"], useZeroLeaderboardPage({ benchmarkId: PAGE_BENCHMARK, sort: ["mean_score:desc", "rank:asc"] }));
+    return null;
+  }
+  render(<QueryClientProvider client={client}><Follower /></QueryClientProvider>);
+  act(() => replica.publish((args) => pageRow(args, { scoresUpdating: true, total: 99 })));
+  expect(invalidate).toHaveBeenCalledTimes(1);
+  act(() => replica.publish((args) => pageRow(args, { scoresUpdating: true, total: 99 })));
+  expect(invalidate).toHaveBeenCalledTimes(1);
+});
+
 it("re-reads a page Zero cannot cut once when a pass that changed no number clears its flag", () => {
   const replica = pageReplica((args) => pageRow(args, { scoresUpdating: true }));
   synced.zero = replica;

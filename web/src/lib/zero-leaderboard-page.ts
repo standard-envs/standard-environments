@@ -208,7 +208,7 @@ function useOwnedZeroLeaderboardPage(input: ZeroPageInput, enabled: boolean) {
 
 /** Re-read a REST page each time the stored row it stands in for changes: a page Zero cannot cut
  *  (two sort keys, an unstored column) follows later scores as a cut page does. */
-export function useRestFollowsStoredRow(queryKey: QueryKey, live: { page?: unknown; updatedAt?: number; row?: { scoresUpdating: boolean; scoresStale: boolean } }, revision: string | null = null): void {
+export function useRestFollowsStoredRow(queryKey: QueryKey, live: { page?: unknown; updatedAt?: number; row?: { page?: unknown; scoresUpdating: boolean; scoresStale: boolean } }, revision: string | null = null): void {
   const client = useQueryClient();
   const key = hashKey(queryKey);
   // A named revision's REST page is not the stored row, which is the current revision's.
@@ -216,14 +216,18 @@ export function useRestFollowsStoredRow(queryKey: QueryKey, live: { page?: unkno
   const at = following ? live.updatedAt : undefined;
   const flagged = following && !!live.row && (live.row.scoresUpdating || live.row.scoresStale);
   const stale = following && !!live.row?.scoresStale;
-  const [seen, setSeen] = useState({ key, at, flagged, stale, changedAt: 0, first: false, flagReads: 0 });
-  if (seen.key !== key || seen.at !== at) setSeen({ key, at, flagged, stale, changedAt: seen.key === key && at !== undefined ? at : 0, first: seen.key === key && seen.at === undefined, flagReads: seen.key === key ? seen.flagReads : 0 });
+  // A board held for a run keeps its stamp while its page takes each score, so the page itself is watched.
+  const row = live.row;
+  const paged = useMemo(() => following && row ? hashKey([row.page]) : undefined, [following, row]);
+  const [seen, setSeen] = useState({ key, at, paged, flagged, stale, changedAt: 0, first: false, flagReads: 0 });
+  if (seen.key !== key || seen.at !== at) setSeen({ key, at, paged, flagged, stale, changedAt: seen.key === key && at !== undefined ? at : 0, first: seen.key === key && seen.at === undefined, flagReads: seen.key === key ? seen.flagReads : 0 });
   // A pass that changed no number keeps the stamp, so its flags are what retire a page's "updating" line
   // and update its stale warning; an "updating" mark alone reads nothing.
   else if (seen.flagged !== flagged || seen.stale !== stale) setSeen({ ...seen, flagged, stale, flagReads: seen.flagReads + ((seen.flagged && !flagged) || seen.stale !== stale ? 1 : 0) });
+  else if (seen.paged !== paged) setSeen({ ...seen, paged, flagReads: seen.flagReads + (seen.paged !== undefined && paged !== undefined ? 1 : 0) });
   const changedAt = seen.key === key ? seen.changedAt : 0, first = seen.key === key && seen.first;
   const flagReads = seen.key === key ? seen.flagReads : 0;
-  useEffect(/** Re-read the REST page once per cleared flag or stale change. */ () => {
+  useEffect(/** Re-read the REST page once per cleared flag, stale change or page change under one stamp. */ () => {
     if (flagReads) void client.invalidateQueries({ queryKey: JSON.parse(key) as QueryKey, exact: true });
   }, [flagReads, key, client]);
   useEffect(/** Re-read the REST page once per stored-row change. */ () => {

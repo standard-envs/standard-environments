@@ -422,6 +422,9 @@ async def test_a_model_board_stores_one_row_per_group_and_holds_them_in_a_run(
     assert followed == members and set(after) == set(cells)
     assert {key: (c.covered_tasks, c.complete) for key, c in configs.items()} == held
     assert all(c.mean == SENTINEL for c in after.values())
+    # The pass records its hold as a Standard board's does, so a reader asks no other.
+    assert await analyze_parts.marks_of(session, [board])
+    assert not await analyze_parts.owes_a_pass(session, [board])
 
 
 async def test_a_going_run_builds_only_the_setups_holding_a_changed_task(
