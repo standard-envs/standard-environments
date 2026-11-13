@@ -155,6 +155,7 @@ def test_every_case_names_its_right_end_and_a_world_a_fake_can_build() -> None:
         assert alert.get("fired_again", False) is closed_and_real, (
             f"{slug}: a closed alert is real only if it fired again"
         )
+        assert not closed_and_real or alert.get("policy"), f"{slug}: the later alert needs the policy it shares"
         assert re.fullmatch(r"[0-9a-f]{40}", case["repository"]["commit"]), slug
         assert world["gate"] in {"passes", "fails"} and world["codex"] in {"finishes", "quota"}, slug
         assert ("failing_test" in world) == (world["gate"] == "fails"), f"{slug}: a failing gate names its test"
