@@ -15,11 +15,10 @@ permissions:
 
 jobs:
   review:
-    # Drafts wait; forks, Dependabot and alert-triage's `bot/` branches get no secrets. Dependabot is
+    # Drafts wait; forks and Dependabot get no secrets; no branch name is skipped. Dependabot is
     # known by the PR's author, not the actor (a maintainer reopening its PR is the actor).
     if: >-
       !github.event.pull_request.draft &&
-      !startsWith(github.event.pull_request.head.ref, 'bot/') &&
       github.event.pull_request.head.repo.full_name == github.repository &&
       github.event.pull_request.user.login != 'dependabot[bot]'
     # A newer push or base change replaces the running review of the same pull request.
