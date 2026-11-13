@@ -164,11 +164,19 @@ argv = [
 ]
 stdin = "closed"
 metadata = "codex_rollout"
+# The card pick this row serves (Settings, Plugins), and how its reviewers are run.
+harness = "codex"
+credential = "sign_in"
+cli = "Codex"
+team = "one"
+install = "npm install -g @openai/codex@0.161.0"
+# The order's login is copied into the run's own home; Codex refuses a home that is missing.
+make_dirs = ["{home}/.codex"]
 pass_env = ["PATH", "LANG", "LC_ALL", "TERM", "TZ", "SSL_CERT_FILE", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY"]
 
 [codex-ci.env]
 HOME = "{home}"
-CODEX_HOME = "{codex_home}"
+CODEX_HOME = "{home}/.codex"
 
 [codex-ci.skills]
 copy_to = "{home}/.agents/skills"
@@ -180,7 +188,9 @@ network = false
 
 [codex-ci-key]
 argv = [
-  "codex", "exec", "--json", "--ignore-user-config", "--skip-git-repo-check",
+  # No --ignore-user-config: the order's `.codex/config.toml`, the only file in this home, is how
+  # Codex learns the gateway (probed 2026-11-12: with the flag it calls api.openai.com and gets 401).
+  "codex", "exec", "--json", "--skip-git-repo-check",
   "--disable", "plugins", "-c", "skills.bundled.enabled=false",
   "--disable", "apps", "--disable", "remote_plugin", "--disable", "computer_use",
   "--disable", "browser_use", "--disable", "browser_use_external", "--disable", "memories",
@@ -194,6 +204,12 @@ argv = [
 ]
 stdin = "closed"
 metadata = "codex_rollout"
+# The card pick this row serves (Settings, Plugins), and how its reviewers are run.
+harness = "codex"
+credential = "api_key"
+cli = "Codex"
+team = "one"
+install = "npm install -g @openai/codex@0.161.0"
 pass_env = ["PATH", "LANG", "LC_ALL", "TERM", "TZ", "SSL_CERT_FILE", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY"]
 # Codex refuses a CODEX_HOME that does not exist, so the launcher makes it.
 make_dirs = ["{home}/.codex"]
@@ -202,9 +218,6 @@ make_dirs = ["{home}/.codex"]
 HOME = "{home}"
 CODEX_HOME = "{home}/.codex"
 
-[codex-ci-key.secrets]
-CODEX_API_KEY = "OPENAI_API_KEY"
-
 [codex-ci-key.skills]
 copy_to = "{home}/.agents/skills"
 
@@ -212,3 +225,88 @@ copy_to = "{home}/.agents/skills"
 sandbox = "workspace-write"
 writable_roots = ["{workdir}"]
 network = false
+
+
+# Claude Code, for either pick: a sign-in arrives as CLAUDE_CODE_OAUTH_TOKEN and an API key as the
+# gateway's address beside the runner's own SE key, both in the order's variables. Each reviewer
+# is its own process (team separate), the shape the evals measure. Its commands have network,
+# unlike the Codex rows': the permissions table below says so.
+[claude-ci]
+argv = [
+  "claude", "--print", "--verbose", "--output-format", "stream-json",
+  "--permission-mode", "bypassPermissions", "--model", "{model}", "--effort", "{effort}",
+  "--", "{prompt}",
+]
+stdin = "closed"
+metadata = "claude_session"
+harness = "claude-code"
+cli = "Claude Code"
+team = "separate"
+install = "npm install -g @anthropic-ai/claude-code@2.1.322"
+
+[claude-ci.env]
+HOME = "{home}"
+# Claude Code's own switch, so the installed version is the one that reviews.
+DISABLE_AUTOUPDATER = "1"
+
+[claude-ci.files]
+# Probed 2026-11-12 on 2.1.322 (macOS): these confine a reviewer's commands to writing inside
+# the checkout. They do not block its network: a stricter file tried the same day (strictAllowlist,
+# credentials.envVars, failIfUnavailable) switched the whole sandbox off, so it is not used.
+".claude/settings.json" = """
+{"sandbox": {"enabled": true, "allowUnsandboxedCommands": false, "network": {"allowedDomains": []}},
+ "permissions": {"deny": ["WebFetch", "WebSearch"]}}
+"""
+
+[claude-ci.skills]
+copy_to = "{home}/.claude/skills"
+
+[claude-ci.permissions]
+sandbox = "workspace-write"
+writable_roots = ["{workdir}"]
+network = true
+
+# Antigravity on a platform sign-in, started as Harbor's adapter starts it (probed 2026-11-12 on
+# 1.4.2). agy has no sandbox of its own here: the GitHub runner is the boundary.
+[agy-ci]
+argv = [
+  "agy", "--dangerously-skip-permissions", "--print-timeout", "24h",
+  "--output-format", "stream-json", "--add-dir", "{workdir}",
+  "--model", "{model}", "--effort", "{effort}", "--prompt={prompt}",
+]
+stdin = "closed"
+metadata = "agy_stream"
+harness = "antigravity-cli"
+credential = "sign_in"
+cli = "Antigravity"
+team = "separate"
+# agy's stream names its model but neither its effort nor its version.
+unrecorded = ["effort", "cli_version"]
+# The release and digests of the `agy` row in ge_core/pinned_clis.toml. The tool is copied to
+# other repositories, so it cannot read that file; `test_open_code_review_package.py` holds the two
+# together, and this tool pins its own Codex and Claude Code versions, each probed here.
+install = """
+case "$(uname -m)" in
+  x86_64) asset=agy_cli_linux_x64 sum=6395837ac0e193dd3fe50f1228e1c4aea345ca99636d54404ab7e74397d4091c ;;
+  aarch64|arm64) asset=agy_cli_linux_arm64 sum=08dd4a2ca52d531fef1dfae4ec2fbafcd56342bfa694c8193a60da2b26fb1898 ;;
+  *) echo "agy: unsupported architecture $(uname -m)" >&2; exit 1 ;;
+esac
+got=${RUNNER_TEMP:-$HOME/.cache/code-review-ci}/agy && mkdir -p "$got"
+curl -fsSL --retry 5 --retry-delay 2 -o "$got/agy.tar.gz" "https://github.com/google-antigravity/antigravity-cli/releases/download/1.4.2/$asset.tar.gz"
+echo "$sum  $got/agy.tar.gz" | sha256sum -c -
+tar -xzf "$got/agy.tar.gz" -C "$got" antigravity
+sudo -n install -m 755 "$got/antigravity" /usr/local/bin/agy
+"""
+
+[agy-ci.env]
+HOME = "{home}"
+GEMINI_CLI_TRUST_WORKSPACE = "true"
+AGY_CLI_DISABLE_AUTO_UPDATE = "true"
+
+[agy-ci.skills]
+copy_to = "{home}/.gemini/antigravity-cli/skills"
+
+[agy-ci.permissions]
+sandbox = "none"
+writable_roots = ["{workdir}"]
+network = true

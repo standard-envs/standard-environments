@@ -1,4 +1,4 @@
-"""Read run metadata from Codex rollout files. Standard library only."""
+"""Read run metadata from each agent CLI's own session record. Standard library only."""
 
 from __future__ import annotations
 
@@ -165,4 +165,140 @@ def parse_codex_rollout(events: list[dict], env: dict[str, str]) -> RunMeta | No
         sandbox=_joined(sandboxes - {None}),
         subagents=tuple(sorted(subagents)),
         usage=_read_usage(paths),
+    )
+
+
+def _claude_init(events: list[dict]) -> dict | None:
+    """The `system`/`init` event Claude Code prints first: session id, model, version."""
+    return next(
+        (e for e in list(events) if e.get("type") == "system" and e.get("subtype") == "init"), None
+    )
+
+
+def _claude_records(init: dict, env: dict[str, str]) -> list[Path]:
+    """The session's record files under the run's own HOME, one folder per start directory."""
+    projects = Path(env["HOME"]) / ".claude" / "projects"
+    return sorted(projects.glob(f"*/{init.get('session_id')}.jsonl"))
+
+
+class ClaudeActivity:
+    """When one Claude Code run last wrote to its session record."""
+
+    def __init__(self, env: dict[str, str]) -> None:
+        """Remember the run's environment, which names its HOME."""
+        self.env = env
+
+    def latest(self, events: list[dict]) -> float | None:
+        """Newest modification time of the session's records, or None before it has any."""
+        init = _claude_init(events)
+        times = []
+        for path in _claude_records(init, self.env) if init else []:
+            try:
+                times.append(path.stat().st_mtime)
+            except OSError:
+                continue
+        return max(times, default=None)
+
+
+def _claude_usage(result: dict) -> dict | None:
+    """The result event's token counts in the fields a Codex run reports; None without them."""
+    spent = result.get("usage")
+    if not isinstance(spent, dict):
+        return None
+    cached = int(spent.get("cache_read_input_tokens") or 0)
+    read = int(spent.get("input_tokens") or 0) + int(spent.get("cache_creation_input_tokens") or 0)
+    written = int(spent.get("output_tokens") or 0)
+    thought = int((spent.get("output_tokens_details") or {}).get("thinking_tokens") or 0)
+    counts = (read + cached, cached, written, thought, read + cached + written)
+    main = dict(zip(TOKEN_FIELDS, counts, strict=True))
+    return {"sessions": {"main": main}, "total": dict(main), "allowance": None}
+
+
+def parse_claude_session(events: list[dict], env: dict[str, str]) -> RunMeta | None:
+    """Read a Claude Code run's metadata from its printed events and its session record.
+
+    The model, CLI version and permission mode come from the `init` event; the effort is on the
+    record's assistant lines only, with the model each asked for. None when no `init` was printed.
+    """
+    init = _claude_init(events)
+    if init is None:
+        return None
+    models, efforts = {init.get("model")}, set()
+    versions = {init.get("claude_code_version")}
+    for path in _claude_records(init, env):
+        for line in path.read_text().splitlines():
+            try:
+                item = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if item.get("type") != "assistant":
+                continue
+            models.add(item.get("requestedModel"))
+            efforts.add(item.get("effort"))
+            versions.add(item.get("version"))
+    result = next((e for e in reversed(list(events)) if e.get("type") == "result"), {})
+    return RunMeta(
+        model=_joined(models - {None}),
+        effort=_joined(efforts - {None}),
+        cli_version=_joined(versions - {None}),
+        sandbox=init.get("permissionMode"),
+        subagents=(),
+        usage=_claude_usage(result),
+    )
+
+
+def _agy_init(events: list[dict]) -> dict | None:
+    """The `init` event agy prints first; its `init` field names the model."""
+    return next((e for e in list(events) if e.get("event") == "init"), None)
+
+
+class AgyActivity:
+    """When one Antigravity run last wrote under its own home's conversation folders."""
+
+    def __init__(self, env: dict[str, str]) -> None:
+        """Remember the run's environment, which names its HOME."""
+        self.env = env
+
+    def latest(self, events: list[dict]) -> float | None:
+        """Newest modification time under the home's `brain` folder, or None before any."""
+        times = []
+        # Review (PR 1816): this is read by the launcher's existing idle watch, the liveness check
+        # that stops a stalled child, as the Codex and Claude Code readers are; no new timer.
+        # Each reviewer has a home of its own, so every conversation in it is this run's.
+        for path in (Path(self.env["HOME"]) / ".gemini" / "antigravity-cli" / "brain").rglob("*"):
+            try:
+                times.append(path.stat().st_mtime)
+            except OSError:
+                continue
+        return max(times, default=None)
+
+
+def _agy_usage(result: dict) -> dict | None:
+    """The result event's token counts in the fields a Codex run reports; None without them."""
+    spent = result.get("usage")
+    if not isinstance(spent, dict):
+        return None
+    names = ("input_tokens", "cache_read_tokens", "output_tokens", "thinking_tokens",
+             "total_tokens")  # fmt: skip
+    main = dict(zip(TOKEN_FIELDS, (int(spent.get(n) or 0) for n in names), strict=True))
+    return {"sessions": {"main": main}, "total": dict(main), "allowance": None}
+
+
+def parse_agy_stream(events: list[dict], env: dict[str, str]) -> RunMeta | None:
+    """Read an Antigravity run's model, permission mode and tokens from its printed stream.
+
+    agy 1.4.2 prints neither its effort nor its version (probed 2026-11-12), so both stay None.
+    """
+    init = _agy_init(events)
+    if init is None:
+        return None
+    said = init.get("init") or {}
+    results = (e.get("result") for e in reversed(list(events)) if e.get("event") == "result")
+    return RunMeta(
+        model=said.get("model"),
+        effort=None,
+        cli_version=None,
+        sandbox=said.get("permission_mode"),
+        subagents=(),
+        usage=_agy_usage(next(results, None) or {}),
     )

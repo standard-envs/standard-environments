@@ -1,5 +1,6 @@
 # Alibaba's Open Code Review on our own pull requests, beside the code-review plugin, so the two
-# can be compared. Off unless the repository variable OPEN_CODE_REVIEW_ENABLED is true.
+# can be compared. The Open Code Review card in Settings, Plugins picks its CLI, model, effort
+# and credential, and switches it off.
 name: Open Code Review
 
 on:
@@ -13,8 +14,9 @@ permissions:
 jobs:
   review:
     # code-review.yml's guards: forks, Dependabot and alert-triage's `bot/` branches get no secrets.
+    # No repository variable gates the job: the card's Off is its switch, and a card that is not
+    # set up fails the check instead of skipping, as the Code review card does (the plan's rule 3).
     if: >-
-      vars.OPEN_CODE_REVIEW_ENABLED == 'true' &&
       !github.event.pull_request.draft &&
       !startsWith(github.event.pull_request.head.ref, 'bot/') &&
       github.event.pull_request.head.repo.full_name == github.repository &&
@@ -24,42 +26,63 @@ jobs:
       cancel-in-progress: true
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    env:
-      # Each model call is one headless session of this command, on the regular reviewer's login,
-      # with its codex-ci flags: no account apps, and no network for the session's commands.
-      OCR_AGENT_CLI_COMMAND: >-
-        codex exec --ignore-user-config --skip-git-repo-check
-        --disable plugins -c skills.bundled.enabled=false --disable apps --disable remote_plugin
-        --disable computer_use --disable browser_use --disable browser_use_external
-        --disable memories --disable image_generation -s workspace-write -m {model}
-        -c model_reasoning_effort=${{ vars.OPEN_CODE_REVIEW_EFFORT || 'high' }} {prompt} </dev/null
     steps:
-      # Pinned here, not read from the code-review action: this job has no checkout to read it from,
-      # and each reviewer is a complete install that works at its own version.
-      - name: Install Codex
+      # The order client, the runner rows and the command table are this PR's own copies, as
+      # code-review.yml's action is: same-repository authors already have write access.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            packages/plugins/code-review
+            packages/plugins/open-code-review
+          path: .review-tool
+      # Asks the platform for the card's pick, puts a login where its CLI reads it, installs the
+      # CLI its runner row names, and builds the session command. A card set to Off ends the job.
+      - name: Read the card
+        id: card
         env:
-          CODEX_VERSION: 0.161.0
-        run: npm install -g "@openai/codex@${CODEX_VERSION}" && codex --version
+          SE_API_KEY: ${{ secrets.SE_API_KEY }}
+          CR_API_URL: https://dev.standardenvs.com/api/ge
+          CR_PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          tool="$RUNNER_TEMP/review-tool" order="$RUNNER_TEMP/open-code-review-order"
+          # Out of the workspace, which the Open Code Review action checks out afresh.
+          # Review (PR 1816): a sign-in goes under the runner's own HOME, where the session's CLI
+          # reads it, as the earlier `Sign in Codex` step wrote it; the runner ends with the job.
+          mv .review-tool/packages/plugins "$tool" && rm -rf .review-tool && mkdir -p "$order"
+          cd "$tool"
+          PYTHONPATH="$tool/code-review/src" python3 -P -m review_core.ci.order \
+            --api-url "$CR_API_URL" --plugin open-code-review --home "$HOME" \
+            --env-file "$order/run.env" --out "$order/order.json" \
+            --repo "$GITHUB_REPOSITORY" --pr "$CR_PR"
+          fact() {
+            python3 -P -c 'import json, sys; print(json.load(open(sys.argv[1])).get(sys.argv[2]) or "")' \
+              "$order/order.json" "$1"
+          }
+          if [ "$(fact status)" = off ]; then echo "off=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          install=$(fact install)
+          if [ -n "$install" ]; then env -u SE_API_KEY bash -ec "$install"; fi
+          # The session is a later step's child, so the pick's variables go to the job.
+          cat "$order/run.env" >> "$GITHUB_ENV" && rm -f "$order/run.env"
+          echo "OCR_AGENT_CLI_COMMAND=$(python3 -P open-code-review/agent_cli.py "$order/order.json")" >> "$GITHUB_ENV"
+          echo "model=$(fact model)" >> "$GITHUB_OUTPUT"
       # Ubuntu 24.04 blocks the user namespaces Codex's sandbox needs, as in the code-review action.
       - name: Let Codex sandbox its commands
+        if: steps.card.outputs.off != 'true'
         run: |
           if [ "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null)" = 1 ]; then
             sudo -n sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           fi
-      - name: Sign in Codex
-        env:
-          CODEX_AUTH_JSON_B64: ${{ secrets.CODEX_AUTH_JSON_B64 }}
-        run: |
-          umask 077
-          mkdir -p "$HOME/.codex"
-          printf '%s' "$CODEX_AUTH_JSON_B64" | base64 -d > "$HOME/.codex/auth.json"
       # Our fork, pinned by commit, because upstream's release has no agent-cli protocol.
-      # The action checks out the repository itself, so this job has no checkout step.
+      # The action checks out the repository itself.
       - uses: davidbzyk/open-code-review@bc7b189da8dd3455a2780302840c22cdd474332b # agent-cli-protocol, from v1.13.6
+        if: steps.card.outputs.off != 'true'
         with:
           ocr_version: source
           llm_protocol: agent-cli
-          llm_model: ${{ vars.OPEN_CODE_REVIEW_MODEL || 'gpt-6-luna' }}
+          llm_model: ${{ steps.card.outputs.model }}
           # Seconds for one whole session, which runs many model turns.
           llm_timeout: "1200"
           github_token: ${{ github.token }}

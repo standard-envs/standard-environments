@@ -1,24 +1,17 @@
 name: code-review
-description: Review a pull request with a team of Codex review agents and post the findings.
+description: Review a pull request with a team of review agents and post the findings.
 inputs:
-  auth:
-    description: "How Codex signs in: subscription (a ChatGPT login) or api-key."
-    default: subscription
-  model:
-    description: Codex model for every agent of the review.
-    default: gpt-6-luna
-  effort:
-    description: Reasoning effort.
-    default: high
-  codex-version:
-    description: The Codex CLI version to install.
-    default: "0.161.0"
-  codex-auth-json-b64:
-    description: base64 of a signed-in ~/.codex/auth.json (auth subscription).
-    default: ""
-  openai-api-key:
-    description: An OpenAI API key (auth api-key).
-    default: ""
+  se-api-key:
+    description: >-
+      An SE API key of the admin who saved the plugin's card in Settings, Plugins. The card says
+      which CLI, model and credential review the pull request.
+    required: true
+  api-url:
+    description: The platform API the card is read from.
+    default: https://dev.standardenvs.com/api/ge
+  plugin:
+    description: The plugin whose card is read.
+    default: code-review
   github-token:
     description: Token that may write pull request reviews and comments.
     required: true
@@ -39,11 +32,6 @@ inputs:
 runs:
   using: composite
   steps:
-    - name: Install Codex
-      shell: bash
-      env:
-        CODEX_VERSION: ${{ inputs.codex-version }}
-      run: npm install -g "@openai/codex@${CODEX_VERSION}" && codex --version
     - name: Let Codex sandbox its commands
       if: runner.os == 'Linux'
       shell: bash
@@ -56,9 +44,9 @@ runs:
     - name: Review and post
       shell: bash
       env:
-        CR_AUTH: ${{ inputs.auth }}
-        CR_MODEL: ${{ inputs.model }}
-        CR_EFFORT: ${{ inputs.effort }}
+        CR_API_URL: ${{ inputs.api-url }}
+        CR_PLUGIN: ${{ inputs.plugin }}
+        SE_API_KEY: ${{ inputs.se-api-key }}
         CR_BASE: ${{ github.event.pull_request.base.sha }}
         CR_HEAD: ${{ github.event.pull_request.head.sha }}
         CR_REPO: ${{ github.repository }}
@@ -66,8 +54,6 @@ runs:
         CR_DRY_RUN: ${{ inputs.dry-run }}
         CR_TITLE: ${{ inputs.title }}
         CR_BOT: ${{ inputs.bot-login }}
-        CODEX_AUTH_JSON_B64: ${{ inputs.codex-auth-json-b64 }}
-        OPENAI_API_KEY: ${{ inputs.openai-api-key }}
         GITHUB_TOKEN: ${{ inputs.github-token }}
       run: bash "$GITHUB_ACTION_PATH/run-review.sh"
     - name: Keep the run folder

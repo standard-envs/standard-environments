@@ -86,7 +86,7 @@ A plugin whose `plugin.toml` says `external = true` runs outside the app. The ap
   - an API key is returned as the gateway address of that saved key with the picked model in it (`<gateway>/k/<saved key name>/<model>`), set where the CLI's own protocol reads it (`gateway_env`, and `gateway_file_texts` for Codex's settings file), plus `key_env`, the variable the runner fills with its own SE key. The saved key is never in the answer. Both OpenAI protocols were probed against an Anthropic saved key on 2026-11-12 (`/v1/chat/completions` and `/v1/responses`, HTTP 200), so a key of another provider works through the CLI's own protocol.
 - **Log and caching.** Each order, served or refused, writes one line naming the plugin, the caller and the repository and pull request the runner gave (`uvicorn.error.ge_api.plugin_order`; the API's own root logger is at WARNING). The answer carries `Cache-Control: no-store`, and the request body is optional.
 - **Refusals.** 409 with a code: `off` (the runner skips), `not_set_up`, `not_external` (a plugin the app runs has no order), `credential_unusable`, `gateway_required`. 403 `not_yours` when the card's credential is not the caller's: an SE key reaches only its owner's saved keys, and a login goes only to its owner. 404 for no such plugin.
-- **What reads it.** Nothing yet: the two workflows still read their repository variables and the `CODEX_AUTH_JSON_B64` secret, and switch to the order in the change that follows this one.
+- **What reads it.** The two pull-request workflows, `code-review.yml` and `open-code-review.yml`, at the start of every review ([the code-review plugin](code-review-plugin.md)).
 
 ## Roles (2026-11-08)
 

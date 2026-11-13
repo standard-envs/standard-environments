@@ -31,6 +31,23 @@ def test_stderr_lines_are_shown_with_long_tokens_blanked(tmp_path: Path) -> None
     assert agent_errors(tmp_path) == ["starting", "Error: login failed for [redacted]"]
 
 
+def test_a_separate_teams_failed_sessions_say_why_and_the_others_stay_quiet(tmp_path: Path) -> None:
+    """Each reviewer keeps its files under agents/<name>/; only a failed one's lines are shown."""
+    rows = [{"agent": "security", "exit_code": 1, "stopped": None},
+            {"agent": "tests", "exit_code": 0, "stopped": None},
+            {"agent": "validator", "exit_code": None, "stopped": "idle"}]  # fmt: skip
+    (tmp_path / "team.json").write_text(json.dumps({"team": "separate", "agents": rows}))
+    for name, text in (("security", "Please sign in\n"), ("tests", "noise\n")):
+        (tmp_path / "agents" / name).mkdir(parents=True)
+        (tmp_path / "agents" / name / "stderr.txt").write_text(text)
+    # Claude Code's own last event of a failed session, as its stream-json output prints it.
+    failed = {"type": "result", "subtype": "success", "is_error": True, "result": "Invalid API key"}
+    (tmp_path / "agents" / "validator").mkdir()
+    (tmp_path / "agents" / "validator" / "events.jsonl").write_text(json.dumps(failed) + "\n")
+
+    assert agent_errors(tmp_path) == ["security: Please sign in", "validator: Invalid API key"]
+
+
 def test_a_run_with_nothing_recorded_gives_nothing(tmp_path: Path) -> None:
     """A missing run folder or empty files give no lines, never an exception."""
     assert agent_errors(tmp_path / "missing") == []
