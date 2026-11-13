@@ -1,0 +1,14 @@
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/bot-gcp-0.oeyetg1ds01q"
+  at: "2026-11-13T01:32:13Z"
+  kind: reread
+  status: pass
+  method: "Re-read the cost-jump paragraph in compute-usage-metering.md against cost_jumps.py (_jumped, usage-day judging) and the alert runbook entry in main-vm.md against alerting.tf's log match; checked #1729 and #1792 on GitHub for the Spot default and the alert. The 2026-11-13 pass's figures come from the triage record of the ge-billing log, not re-read here; the rest of both notes was not re-read"
+  details: "Spot N2 core and RAM lines reported for 2026-11-12 as a ramp-up, not a fault"
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/bot-gcp-0.oeyetg1ds01q"
+  at: "2026-11-13T01:32:13Z"
+  kind: reread
+  status: pass
+  method: "Re-read the cost-jump paragraph in compute-usage-metering.md against cost_jumps.py (_jumped, usage-day judging) and the alert runbook entry in main-vm.md against alerting.tf's log match; checked #1729 and #1792 on GitHub for the Spot default and the alert. The 2026-11-13 pass's figures come from the triage record of the ge-billing log, not re-read here; the rest of both notes was not re-read"
+  details: "Spot N2 core and RAM lines reported for 2026-11-12 as a ramp-up, not a fault"

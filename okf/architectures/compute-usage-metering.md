@@ -215,7 +215,11 @@ Replayed read-only over production's imported bill, pass by pass from 2026-11-04
 it reports 12 jumps in 6 of 35 passes, none of them twice: Cloud NAT data processing of the 6th ($19.49 against
 $5.91) in the pass at 00:30 UTC on the 7th, and registry inter-region egress of the 10th
 ($7.33 against nothing) in the pass at 12:30 UTC on the 11th. The rest were the Spot
-lines appearing on the 10th and Cloud Run job spikes on the 6th. It moves no money.
+lines appearing on the 10th and Cloud Run job spikes on the 6th. A line that ramps up is judged
+once per usage day: the Spot Preemptible N2 core and RAM lines, new on the 10th when `gcpbatch`
+defaulted to Spot (#1729), were reported again for the 12th, the first full day on Spot ($3.74
+and $2.33 against averages of $0.50 and $0.31, in the pass of 2026-11-13 00:30 UTC), since
+the seven days before still held mostly days without them. It moves no money.
 
 ## The month close and the owner's page
 
