@@ -15,9 +15,10 @@ description: Triage a Google Cloud Monitoring alert email (metric threshold, log
 3. Read the metric from before that start through the close with `metric_summary`, using the
    alert's metric type and resource labels in the filter. An alert that has since closed is
    still real when anything in the repository should change: say in `reason` how often it
-   reopened. Only a closed alert that needs no change (its cause is an approved, merged change,
-   or its policy says nothing is broken) is `already_fixed`; code checks the state you listed and
-   treats it as real if the same policy fired again afterwards.
+   reopened. A merged pull request that names the alert supports `already_fixed` whatever the
+   alert's state. Without one, only a closed alert that needs no change (its cause is an approved,
+   merged change, or its policy says nothing is broken) is `already_fixed`; code checks the state
+   you listed and treats it as real if the same policy fired again afterwards.
 4. For a log-based metric (`logging.googleapis.com/user/...`), find its filter where the
    repository defines it (search `/repo/infra/` for the metric name), then read the matching
    records with `log_records` over the window. The records say what actually failed: a
