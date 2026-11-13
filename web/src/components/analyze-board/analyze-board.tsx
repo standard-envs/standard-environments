@@ -184,11 +184,8 @@ export function useAnalyzeBoardStatus(source: BoardSource, userId: string, revis
 /** Whether a board read was refused as not found: no board stored yet, or not this viewer's to read. */
 export const boardNotFound = (error: unknown) => failedStatus(error) === 404;
 
-/** The Analyze board for a custom leaderboard group, a public dataset or a saved model setup: every statistic was calculated
-    and stored when its scores changed (during a run only the leaderboard page moves, and the statistics are
-    calculated once at the run's end), so the page only sorts and draws. The lineup is the page's
-    selection; `actions` draws controls (Export) for the lineup's stored run groups. `scores` are the shown
-    page's flags, which a queued or failed refresh changes without a new calculation. */
+/** The Analyze board for a custom leaderboard group, a public dataset or a saved model setup: its statistics are stored when scores change,
+    or once at a run's end, so the page only sorts and draws its lineup, the `actions` controls and the shown page's `scores` flags. */
 export function AnalyzeBoard({ source, revision, scores, userId, selected, select, limit, rowIdOf = boardRowId, actions, attention }: {
   source: BoardSource; revision?: number; scores?: { scores_updating?: boolean; scores_stale?: boolean }; userId: string;
   selected: readonly string[]; select: (ids: string[]) => void; limit: number;

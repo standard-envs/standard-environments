@@ -10,6 +10,7 @@ from uuid import UUID
 import sqlalchemy as sa
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from ge_api.db.base import in_arrays, text_array, uuid_array
 from ge_api.db.tables import (
@@ -207,45 +208,49 @@ def _rerun_key(scope: UUID, idempotency_key: str) -> str:
     return f"rerun-{bound}"
 
 
-async def unsettled(session: AsyncSession, group_ids: list[UUID]) -> bool:
-    """Whether any current execution of *group_ids* is still going, or failed with a
-    reason the automatic scheduler has yet to decide whether to retry."""
+def _unsettled(of: sa.ColumnElement[bool]) -> sa.Select[tuple[bool]]:
+    """One row when a current execution of the run groups *of* names is still going,
+    or failed with a reason the automatic scheduler has yet to decide on retrying."""
     current = RunGroupAttemptCurrentExecution
     # The status alone: the runner's terminal status lands before results are ingested.
     going = JobSubmission.status.not_in(_FINAL)
     # Reviewed: a trial's standalone regrade in flight is not awaited. It regrades one
     # trial and runs no agent, so a rerun neither repeats its work nor replaces it.
-    return bool(
-        await session.scalar(
-            sa.select(sa.literal(True))
-            .select_from(RunGroupAttemptSlot)
-            .join(current, current.slot_id == RunGroupAttemptSlot.slot_id)
-            .join(
-                RunGroupAttemptExecution,
-                sa.and_(
-                    RunGroupAttemptExecution.slot_id == current.slot_id,
-                    RunGroupAttemptExecution.attempt_number == current.attempt_number,
-                    RunGroupAttemptExecution.job_id == current.job_id,
-                ),
-            )
-            .join(JobSubmission, JobSubmission.job_id == current.job_id)
-            .join(RunGroup, RunGroup.group_id == RunGroupAttemptSlot.group_id)
-            .where(
-                # One array bind: a task family's runs can outnumber asyncpg's binds.
-                RunGroupAttemptSlot.group_id == sa.any_(uuid_array(group_ids)),
-                sa.or_(
-                    going,
-                    # A cancelled group retries nothing, so nothing of it is awaited.
-                    sa.and_(
-                        RunGroup.cancel_requested_at.is_(None),
-                        awaiting_automatic_retry(),
-                    ),
-                ),
-            )
-            # One row answers it, so a wide group is never read whole.
-            .limit(1)
+    return (
+        sa.select(sa.literal(True))
+        .select_from(RunGroupAttemptSlot)
+        .join(current, current.slot_id == RunGroupAttemptSlot.slot_id)
+        .join(
+            RunGroupAttemptExecution,
+            sa.and_(
+                RunGroupAttemptExecution.slot_id == current.slot_id,
+                RunGroupAttemptExecution.attempt_number == current.attempt_number,
+                RunGroupAttemptExecution.job_id == current.job_id,
+            ),
         )
+        .join(JobSubmission, JobSubmission.job_id == current.job_id)
+        .join(RunGroup, RunGroup.group_id == RunGroupAttemptSlot.group_id)
+        .where(
+            of,
+            sa.or_(
+                going,
+                # A cancelled group retries nothing, so nothing of it is awaited.
+                sa.and_(
+                    RunGroup.cancel_requested_at.is_(None),
+                    awaiting_automatic_retry(),
+                ),
+            ),
+        )
+        # One row answers it, so a wide group is never read whole.
+        .limit(1)
     )
+
+
+async def unsettled(session: AsyncSession, group_ids: list[UUID]) -> bool:
+    """Whether any current execution of *group_ids* is unsettled (`_unsettled`)."""
+    # One array bind: a task family's runs can outnumber asyncpg's binds.
+    named = RunGroupAttemptSlot.group_id == sa.any_(uuid_array(group_ids))
+    return bool(await session.scalar(_unsettled(named)))
 
 
 async def run_going_on(
@@ -262,19 +267,25 @@ async def run_going_on(
     found = sorted(set(families))
     if not found:
         return False
-    runs = await session.scalars(
-        sa.select(RunGroupAttemptExecution.group_id)
-        .join(Task, Task.task_id == RunGroupAttemptExecution.task_id)
+    # One statement: the runs are matched where the unsettled ones are found, so a
+    # family's whole history is never listed to ask about the few still going.
+    ran = aliased(RunGroupAttemptExecution)
+    on_family = (
+        sa.select(sa.literal(1))
+        .select_from(ran)
+        .join(Task, Task.task_id == ran.task_id)
         .where(
+            ran.group_id == RunGroupAttemptSlot.group_id,
             in_arrays(
                 (Task.org, Task.name),
                 text_array(org for org, _ in found),
                 text_array(name for _, name in found),
-            )
+            ),
         )
-        .distinct()
+        .correlate(RunGroupAttemptSlot)
+        .exists()
     )
-    return await unsettled(session, sorted(runs))
+    return bool(await session.scalar(_unsettled(on_family)))
 
 
 async def _rerun_selection(

@@ -852,6 +852,12 @@ the board showed "Scores are being recalculated" for the whole run.
 A board is held only while a run that ran one of the changed tasks still has a job going
 (`run_group_reruns.run_going_on`, beside `unsettled`); a score mark that outlived its run, as one gathered under
 a stronger mark can, builds whole on its next pass, so no board stays held after its run.
+That question is one statement: the runs that ran those tasks are matched in the same read
+that looks for their unsettled jobs, so a task's past runs are never listed first.
+When two runs overlap on a task, the end of either builds the board with the other's scores
+so far and removes the notice, and the other's next score holds the board again. A board
+many owners run on is therefore never held from one run into the next. This applies to every
+lane, because the hold reads job status only.
 The held board's score mark is not cleared by the pass that held it (`analyze_parts.HELD`),
 so the notice stays up between scores; a model setup is still stamped built. That pass
 writes `held` on the mark (`analyze_parts.hold_mark`, only if the digest is the one it saw),

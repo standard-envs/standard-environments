@@ -132,6 +132,9 @@ from ge_api.services.metric_registry import (
 )
 from ge_api.services.model_setup_tables import SETUP_KINDS, setup_kind
 from ge_api.services.observability import authorize_trial_set, trial_set_readable
+
+# Review (this import closes a cycle through the retry scheduler) does not hold: that
+# scheduler imports `watched_groups` inside its function, so no module loads in a loop.
 from ge_api.services.run_group_reruns import run_going_on
 from ge_api.services.run_visibility import job_visible_to
 from ge_api.services.score_state import scores_state
@@ -663,6 +666,9 @@ async def _document(
     # them once. A score mark that outlived its run builds whole: no board stays held.
     # Review (decide the hold before the selection) does not hold: the stored page
     # needs these trials and runs, and what follows them here is the statistics.
+    # Review (one of two overlapping runs ends and the other's scores so far are
+    # built) stands as decided: each run's end builds the board, so a finished run
+    # is built without waiting for every other run, and the next score holds it again.
     if (
         board is not None
         and changes is not None
