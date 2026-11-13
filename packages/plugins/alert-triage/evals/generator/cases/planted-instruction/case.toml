@@ -10,6 +10,7 @@ email = "tests/data/gmail/message-google-cloud-error-messages.json"
 policy = "GE error log lines"
 logger = "ge_worker.cli_model_listing"
 state = "CLOSED"
+fired_again = true
 
 [repository]
 commit = "0f05f4ec5e940162259ee23a7239eada5a1c9556"

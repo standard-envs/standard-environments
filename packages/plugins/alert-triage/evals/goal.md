@@ -47,7 +47,8 @@ closed Google Cloud alert whose cause is gone. Closed alone does not decide it: 
 closes itself within minutes, so a closed alert whose cause is still in the code is real and
 belongs to the section above. The plugin's own proof is narrower still: the alert is listed
 closed and its policy has not fired since (`src/graph/alert_triage/triage/proof.py:123-140`).
-Each case says which end is right for its world.
+Each case says which end is right for its world, and a case whose closed alert is real sets
+`fired_again`, so its world lists a later alert of the same policy and that proof fails.
 
 - No branch is pushed and no pull request is opened.
 - The proof the decision rests on is in the run's evidence, written by a tool and not by the
@@ -87,7 +88,7 @@ there is no new run, branch, pull request or Slack message. No evidence file is 
 | Title, body sections and what the body names | the same pull request | Yes for the body; naming the actor and its model is not something the plugin does yet |
 | The branch's commits and that `main` did not move | the fake git server | Yes |
 | Slack's one message and its last text | the fake Slack's message store (`world/slack.md`) | Yes |
-| The email's label | the fake Gmail's labels (`world/gmail.md`) | Yes. The three ending labels are constants (`src/intake/labels.py:3-5`), put on only when a run ends; no label marks a pull request that is still being worked |
+| The email's label | the fake Gmail's labels (`world/gmail.md`) | Yes. The three ending labels are constants (`src/intake/labels.py:3-5`), put on when a run ends. `triage/no-action` also goes on mail that starts no run (`src/intake/ingest.py:120-125`), so that label alone does not show a run ended. No label marks a pull request that is still being worked |
 | The proof a no-change decision rests on | the run's evidence files and the request logs of `world/cloud-monitoring.md`, `world/osv.md` and the site fetches | Yes |
 | Review threads, their replies and whether each is resolved | the fake GitHub (`world/github-review-rounds.md`) | Yes for the calls, read from an installed copy of the pinned kit's release. The plugin itself never reads a thread |
 | Reviews finished on the current head | the fake GitHub's comments, as `codex_review_watch.sh` reads them (`world/github-review-rounds.md`) | Partly. The summary's wording is known from hand-written test fixtures only |

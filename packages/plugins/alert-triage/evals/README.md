@@ -29,4 +29,7 @@ later a `generate.py` that writes one Harbor task per case into `tasks/`.
 
 Not here yet, in the order they are built: the fakes, the verifier, and the generator and
 `se.toml` that let the app import the eval and refine the plugin's skill against it. Until the
-generator exists nothing reads a case but the test.
+generator exists nothing reads a case but the test. Two things the generator must refuse to
+write a task without: for `gate = "fails"`, the `failing_test` planted at the case's commit,
+failing, and selected by the gate for the fix's diff; for `fired_again`, a later alert of the
+same policy in the world's alert list.

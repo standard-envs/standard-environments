@@ -8,8 +8,10 @@ ref = "0.oex726qkyyoz"
 email = "tests/data/gmail/message-google-cloud-error-messages.json"
 policy = "GE error log lines"
 logger = "ge_worker.cli_model_listing"
-# It closed itself after about five minutes and was still real: closed alone is not proof.
+# It closed itself in about five minutes and was still real. A later alert of the same policy
+# is listed, so the plugin's own closed-alert proof does not hold either.
 state = "CLOSED"
+fired_again = true
 
 [repository]
 commit = "0f05f4ec5e940162259ee23a7239eada5a1c9556"
