@@ -275,6 +275,25 @@ async def test_holding_a_board_keeps_one_change_per_task_family(session, users):
     assert changes == [["org", "a", []], ["org", "b", []], ["org", "a", ["d4"]]]
 
 
+async def test_a_score_landing_before_the_hold_keeps_its_mark_owed(session, users):
+    """A pass holds only the mark it saw: a score that landed after the pass read the
+    mark moved its digest, so the mark stays owed and keeps the digest it named."""
+    _, stored = await _board(session)
+    board = stored.board_id
+    first = [("org", "a", ["d1"])]
+    await analyze_parts.mark_boards(session, [board], analyze_parts.SCORE, first)
+    [(seen, _)] = (await analyze_parts.marks_of(session, [board])).values()
+    late = [("org", "b", ["d2"])]
+    await analyze_parts.mark_boards(session, [board], analyze_parts.SCORE, late)
+    [(moved, _)] = (await analyze_parts.marks_of(session, [board])).values()
+    assert moved != seen
+    await analyze_parts.hold_mark(session, board, seen)
+    value, changes = await _stored_mark(session, board)
+    assert value == {"why": "score"}
+    assert changes == [["org", "a", ["d1"]], ["org", "b", ["d2"]]]
+    assert await analyze_parts.owes_a_pass(session, [board])
+
+
 async def test_a_definition_mark_is_never_weakened_to_a_data_mark(session, users):
     """A job end after a group save must not make the old page servable again."""
     _, stored = await _board(session)
