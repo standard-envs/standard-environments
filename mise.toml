@@ -11,7 +11,8 @@
 locked = true
 
 [tools]
-temporal = "1.31.2"
+# The CLI that runs `temporal server start-dev`, the version infra/temporal/release.toml pins.
+"aqua:temporalio/cli" = "1.8.2"
 # Every infra/ stack requires exactly this version; a Homebrew upgrade must not move it.
 terraform = "1.16.4"
 "aqua:GoogleCloudPlatform/cloud-sql-proxy" = "2.25.0"

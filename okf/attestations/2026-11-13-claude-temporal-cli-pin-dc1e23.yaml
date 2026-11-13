@@ -1,0 +1,49 @@
+- note: "okf/architectures/live-events.md"
+  by: "claude/temporal-cli-pin"
+  at: "2026-11-13T23:55:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for 'mise run temporal', 'start-dev', 'temporal CLI', 'aqua:temporalio' and the [tools] table; none describes the Temporal tool pin. Named only because they cover mise.toml; bodies not re-read."
+  details: "mise.toml's local Temporal pin moves from the server bundle (temporal 1.31.2, which has no temporal command) to the CLI aqua:temporalio/cli 1.8.2 that infra/temporal/release.toml pins, and mise.lock relocks; a new test in test_aikido_dependency_floors.py holds the two pins equal."
+- note: "okf/runbooks/harbor-update.md"
+  by: "claude/temporal-cli-pin"
+  at: "2026-11-13T23:55:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for 'mise run temporal', 'start-dev', 'temporal CLI', 'aqua:temporalio' and the [tools] table; none describes the Temporal tool pin. Named only because they cover mise.toml; bodies not re-read."
+  details: "mise.toml's local Temporal pin moves from the server bundle (temporal 1.31.2, which has no temporal command) to the CLI aqua:temporalio/cli 1.8.2 that infra/temporal/release.toml pins, and mise.lock relocks; a new test in test_aikido_dependency_floors.py holds the two pins equal."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/temporal-cli-pin"
+  at: "2026-11-13T23:55:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for 'mise run temporal', 'start-dev', 'temporal CLI', 'aqua:temporalio' and the [tools] table; none describes the Temporal tool pin. Named only because they cover mise.toml; bodies not re-read."
+  details: "mise.toml's local Temporal pin moves from the server bundle (temporal 1.31.2, which has no temporal command) to the CLI aqua:temporalio/cli 1.8.2 that infra/temporal/release.toml pins, and mise.lock relocks; a new test in test_aikido_dependency_floors.py holds the two pins equal."
+- note: "okf/runbooks/nightly-database-dumps.md"
+  by: "claude/temporal-cli-pin"
+  at: "2026-11-13T23:55:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for 'mise run temporal', 'start-dev', 'temporal CLI', 'aqua:temporalio' and the [tools] table; none describes the Temporal tool pin. Named only because they cover mise.toml; bodies not re-read."
+  details: "mise.toml's local Temporal pin moves from the server bundle (temporal 1.31.2, which has no temporal command) to the CLI aqua:temporalio/cli 1.8.2 that infra/temporal/release.toml pins, and mise.lock relocks; a new test in test_aikido_dependency_floors.py holds the two pins equal."
+- note: "okf/runbooks/aikido-findings.md"
+  by: "claude/temporal-cli-pin"
+  at: "2026-11-13T23:55:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for test_aikido_dependency_floors.py and Temporal; they describe Aikido floor rows and past runs, not the Temporal pin. Named only because they cover the test file; bodies not re-read."
+  details: "mise.toml's local Temporal pin moves from the server bundle (temporal 1.31.2, which has no temporal command) to the CLI aqua:temporalio/cli 1.8.2 that infra/temporal/release.toml pins, and mise.lock relocks; a new test in test_aikido_dependency_floors.py holds the two pins equal."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "claude/temporal-cli-pin"
+  at: "2026-11-13T23:55:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for test_aikido_dependency_floors.py and Temporal; they describe Aikido floor rows and past runs, not the Temporal pin. Named only because they cover the test file; bodies not re-read."
+  details: "mise.toml's local Temporal pin moves from the server bundle (temporal 1.31.2, which has no temporal command) to the CLI aqua:temporalio/cli 1.8.2 that infra/temporal/release.toml pins, and mise.lock relocks; a new test in test_aikido_dependency_floors.py holds the two pins equal."
+- note: "okf/research/aikido-undici-2026-11-03.md"
+  by: "claude/temporal-cli-pin"
+  at: "2026-11-13T23:55:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for test_aikido_dependency_floors.py and Temporal; they describe Aikido floor rows and past runs, not the Temporal pin. Named only because they cover the test file; bodies not re-read."
+  details: "mise.toml's local Temporal pin moves from the server bundle (temporal 1.31.2, which has no temporal command) to the CLI aqua:temporalio/cli 1.8.2 that infra/temporal/release.toml pins, and mise.lock relocks; a new test in test_aikido_dependency_floors.py holds the two pins equal."

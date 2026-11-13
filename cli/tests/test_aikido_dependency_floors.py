@@ -520,3 +520,15 @@ def test_a_setup_uv_step_reads_only_its_own_version() -> None:
 def test_the_setup_uv_reader_sees_every_form(text: str, versions: list[str]) -> None:
     """Quoted and unquoted versions are read; another step's `version:` is not."""
     assert _setup_uv_versions(text) == versions
+
+
+def test_local_temporal_is_the_cli_the_vm_pins() -> None:
+    """`mise run temporal` needs the `temporal` CLI, at the version the VM installs."""
+    tools = tomllib.loads((ROOT / "mise.toml").read_text())["tools"]
+    release = tomllib.loads((ROOT / "infra/temporal/release.toml").read_text())
+    assert tools.get("aqua:temporalio/cli") == release["temporal_cli"]["version"]
+    locked = tomllib.loads((ROOT / "mise.lock").read_text())["tools"]
+    assert [entry["version"] for entry in locked["aqua:temporalio/cli"]] == [
+        release["temporal_cli"]["version"]
+    ]
+    assert "temporal" not in locked
