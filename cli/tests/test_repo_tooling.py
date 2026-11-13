@@ -464,6 +464,12 @@ def test_review_workflows_run_the_default_branch_tool_on_bot_branches() -> None:
         (workflows / "open-code-review.yml").read_text(encoding="utf-8")
     )["jobs"]["review"]["steps"][0]
     assert ocr["with"]["path"] == ".review-tool"
+    # The card step imports review_core from the first and runs agent_cli.py from
+    # the second.
+    assert ocr["with"]["sparse-checkout"].split() == [
+        "packages/plugins/code-review",
+        "packages/plugins/open-code-review",
+    ]
     assert ocr["with"]["ref"] == (
         f"${{{{ {is_bot} && {trusted} || github.event.pull_request.head.sha }}}}"
     )
