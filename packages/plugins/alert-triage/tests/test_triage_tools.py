@@ -61,16 +61,25 @@ def test_the_agent_gets_read_tools_only():
     }
 
 
-def test_gcp_alerts_lists_each_alert_with_its_policy_name_then():
+def test_gcp_alerts_lists_each_alert_with_its_policy_name_then(tmp_path):
     """Gcp alerts lists each alert with its policy name then."""
     out = json.loads(
-        _tools({"/alerts": "monitoring/alerts-2026-11-02_03.json"})["gcp_alerts"].invoke(
+        _tools({"/alerts": "monitoring/alerts-2026-11-02_03.json"}, run_dir=tmp_path)["gcp_alerts"].invoke(
             {"opened_after": "2026-11-02T00:00:00Z"}
         )
     )
     assert len(out) == 47
     assert out[0]["policy"] == "ge-dev-pg disk above 80 percent"
     assert out[0]["state"] == "CLOSED"
+
+
+def test_gcp_alerts_keeps_each_alerts_state_as_evidence(tmp_path):
+    """The state a closed-alert verdict is proved from is written by code, keyed by the alert's name."""
+    tools = _tools({"/alerts": "monitoring/alerts-2026-11-02_03.json"}, run_dir=tmp_path)
+    tools["gcp_alerts"].invoke({"opened_after": "2026-11-02T00:00:00Z"})
+    kept = json.loads((tmp_path / "evidence" / "gcp-alerts.json").read_text())
+    row = kept["projects/general-envs-poc-20260824/alerts/0.oel5p6ajwc2u"]
+    assert row["state"] == "CLOSED" and row["policy"].startswith("projects/general-envs-poc-20260824/alertPolicies/")
 
 
 def test_metric_summary_reports_counts_extremes_and_false_samples():

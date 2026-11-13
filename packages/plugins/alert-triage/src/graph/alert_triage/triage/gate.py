@@ -13,6 +13,8 @@ from .policy import Policy
 DECISION_FILE = "decision.json"
 LOCKED_COPIES_FILE = "evidence/locked-copies.json"
 URL_CHECKS_FILE = "evidence/url-checks.json"
+#: Each Google Cloud alert `gcp_alerts` listed, by its name: state, open and close time.
+GCP_ALERTS_FILE = "evidence/gcp-alerts.json"
 
 
 @dataclass(frozen=True)

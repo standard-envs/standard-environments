@@ -27,11 +27,11 @@ def pull_tool(body: dict | None):
     return StructuredTool.from_function(read, name="pull_request_read", description="read a pull request")
 
 
-def decide(tmp_path, tool_body: dict | None, alert: str = ALERT_TEXT, **fields) -> TriageDecision:
+def decide(tmp_path, tool_body: dict | None, alert: str = ALERT_TEXT, ref: str = REF, **fields) -> TriageDecision:
     """Settle a decision over a run folder and a GitHub tool answering *tool_body*."""
     decision = TriageDecision(**{**BASE, "packages": [], **fields})
     (tmp_path / "decision.json").write_text(decision.model_dump_json())
-    settled = asyncio.run(settle(decision, tmp_path, [pull_tool(tool_body)], "o/r", REF, alert))
+    settled = asyncio.run(settle(decision, tmp_path, [pull_tool(tool_body)], "o/r", ref, alert))
     assert settled is not None
     return settled
 
@@ -265,3 +265,72 @@ def test_every_site_url_the_alert_names_must_be_checked(tmp_path) -> None:
     alert = f"{SITE_ALERT} Example: https://standardenvs.com/docs/old"
     checked(tmp_path, answer(HOME, 200, canonical=HOME))
     assert decide(tmp_path, None, alert, verdict="already_fixed", urls=[HOME]).verdict == "real"
+
+
+#: A Google Cloud incident id as the email's link carries it, and the alert name Monitoring gives it.
+INCIDENT = "0.oeyetg1ds01q"
+INCIDENT_NAME = f"projects/general-envs-poc-20260824/alerts/{INCIDENT}"
+GCP_ALERT = "[ALERT - No severity] GE bill line jumped for Cloud Run Job. Nothing is broken."
+
+
+BILL_POLICY = "projects/general-envs-poc-20260824/alertPolicies/1"
+OPENED = "2026-11-13T00:33:15+00:00"
+
+
+def listed(tmp_path, later: dict[str, str] | None = None, **states: str) -> None:
+    """Write the alerts the `gcp_alerts` tool leaves, by name; `later` maps a policy to when it fired again."""
+    (tmp_path / "evidence").mkdir(exist_ok=True)
+    rows = {name: {"state": state, "opened": OPENED, "policy": BILL_POLICY} for name, state in states.items()}
+    for index, (policy, opened) in enumerate((later or {}).items()):
+        name = f"projects/general-envs-poc-20260824/alerts/0.later{index}"
+        rows[name] = {"state": "CLOSED", "opened": opened, "policy": policy}
+    (tmp_path / "evidence" / "gcp-alerts.json").write_text(json.dumps(rows))
+
+
+def test_already_fixed_stands_on_a_google_cloud_alert_that_has_closed(tmp_path) -> None:
+    """2026-11-12: a closed alert triage judged already handled opened a docs pull request (#1819, #1820)."""
+    listed(tmp_path, **{INCIDENT_NAME: "CLOSED"})
+    settled = decide(tmp_path, None, GCP_ALERT, INCIDENT, verdict="already_fixed", covered_by=1729)
+    assert (settled.verdict, settled.covered_by) == ("already_fixed", None)
+
+
+def test_already_fixed_on_an_alert_still_open_is_treated_as_real(tmp_path) -> None:
+    """An alert that is still firing is not handled, whatever triage concluded."""
+    listed(tmp_path, **{INCIDENT_NAME: "OPEN"})
+    assert decide(tmp_path, None, GCP_ALERT, INCIDENT, verdict="already_fixed").verdict == "real"
+
+
+def test_another_alert_having_closed_proves_nothing_about_this_one(tmp_path) -> None:
+    """The closed alert must be the one the email names, not one whose id merely ends the same."""
+    listed(tmp_path, **{f"projects/general-envs-poc-20260824/alerts/9{INCIDENT}": "CLOSED"})
+    assert decide(tmp_path, None, GCP_ALERT, INCIDENT, verdict="already_fixed").verdict == "real"
+
+
+def test_a_closed_alert_whose_policy_fired_again_is_treated_as_real(tmp_path) -> None:
+    """2026-11-13: all 84 alerts of 14 hours read CLOSED, and one policy fired 40 times; closed alone is no proof."""
+    listed(tmp_path, {BILL_POLICY: "2026-11-13T06:32:58+00:00"}, **{INCIDENT_NAME: "CLOSED"})
+    assert decide(tmp_path, None, GCP_ALERT, INCIDENT, verdict="already_fixed").verdict == "real"
+
+
+def test_another_policy_firing_later_says_nothing_about_this_alert(tmp_path) -> None:
+    """Only the same policy firing again shows the cause is still live."""
+    other = "projects/general-envs-poc-20260824/alertPolicies/2"
+    listed(tmp_path, {other: "2026-11-13T06:32:58+00:00"}, **{INCIDENT_NAME: "CLOSED"})
+    assert decide(tmp_path, None, GCP_ALERT, INCIDENT, verdict="already_fixed").verdict == "already_fixed"
+
+
+def test_the_same_policy_having_fired_earlier_does_not_count_as_again(tmp_path) -> None:
+    """An earlier alert of the policy is history the triage reads, not a sign it is firing now."""
+    listed(tmp_path, {BILL_POLICY: "2026-11-12T20:00:00+00:00"}, **{INCIDENT_NAME: "CLOSED"})
+    assert decide(tmp_path, None, GCP_ALERT, INCIDENT, verdict="already_fixed").verdict == "already_fixed"
+
+
+def test_a_closed_alert_does_not_make_a_duplicate(tmp_path) -> None:
+    """A duplicate needs its open pull request; the alert's own state says nothing about one."""
+    listed(tmp_path, **{INCIDENT_NAME: "CLOSED"})
+    assert decide(tmp_path, None, GCP_ALERT, INCIDENT, verdict="duplicate").verdict == "real"
+
+
+def test_already_fixed_on_an_alert_that_was_never_listed_is_treated_as_real(tmp_path) -> None:
+    """No `gcp_alerts` call, no state in code, so no proof."""
+    assert decide(tmp_path, None, GCP_ALERT, INCIDENT, verdict="already_fixed").verdict == "real"

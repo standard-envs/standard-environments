@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Sequence
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -13,7 +14,7 @@ from langchain_core.tools import BaseTool
 
 from ..layout import TRIAGE
 from .decision import TriageDecision
-from .gate import DECISION_FILE, LOCKED_COPIES_FILE, URL_CHECKS_FILE
+from .gate import DECISION_FILE, GCP_ALERTS_FILE, LOCKED_COPIES_FILE, URL_CHECKS_FILE
 
 PULL_TOOL = "pull_request_read"
 _URL = re.compile(r"https?://[^\s<>\"')\]]+")
@@ -119,6 +120,26 @@ def _points_to(row: dict[str, Any]) -> str | None:
     return row.get("location") if row["status"] in (301, 302, 307, 308) else row.get("canonical")
 
 
+def _alert_has_closed(out: Path, ref: str) -> bool:
+    """Whether `gcp_alerts` listed the Google Cloud alert this email names as closed, and listed no
+    later alert of the same policy: one that fired again is still live."""
+    # Review (2026-11-13): no source check is needed. Only a Google Cloud email carries a ref of this
+    # shape (live list that day: `.../alerts/0.oeyetg1ds01q`); Aikido ids are bare numbers and Search
+    # Console has none. A broken file fails the run, as for the other evidence, and nothing is closed.
+    path = out / GCP_ALERTS_FILE
+    if not ref or not path.exists():
+        return False
+    rows: dict[str, dict[str, Any]] = json.loads(path.read_text())
+    mine = next((row for name, row in rows.items() if name.rsplit("/", 1)[-1] == ref), None)
+    if mine is None or mine.get("state") != "CLOSED":
+        return False
+    # 2026-11-13: all 84 alerts of 14 hours read CLOSED (log-based policies close themselves) and one
+    # policy fired 40 times, so closed alone proves little; the principal chose this narrower rule.
+    opened = datetime.fromisoformat(mine["opened"])
+    again = (row for row in rows.values() if row.get("policy") == mine.get("policy"))
+    return not any(datetime.fromisoformat(row["opened"]) > opened for row in again)
+
+
 async def settle(
     decision: TriageDecision | None, out: Path, tools: Sequence[BaseTool], repo: str, ref: str, alert_text: str
 ) -> TriageDecision | None:
@@ -128,7 +149,9 @@ async def settle(
     site = not decision.packages and _site_is_as_intended(
         out, decision.urls, alert_text
     )  # a package alert needs its scan
-    proved = _scan_is_clean(out, decision.packages, alert_text) or site
+    # Principal, 2026-11-12: a closed alert triage judged handled ends with no change (#1819 and #1820
+    # were docs pull requests for two of them). Open, fired again, or never listed: treated as real.
+    proved = _scan_is_clean(out, decision.packages, alert_text) or site or _alert_has_closed(out, ref)
     if decision.verdict == "already_fixed" and proved:
         kept = decision.model_copy(update={"covered_by": None})
         (out / DECISION_FILE).write_text(kept.model_dump_json(indent=1))

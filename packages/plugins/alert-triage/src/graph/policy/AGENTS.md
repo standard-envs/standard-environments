@@ -29,8 +29,10 @@ on your decision, picked by code from your decision, not by you.
 
 ## Verdicts
 
-Every alert is real unless a pull request or a merged change already covers it, or no vulnerable copy is left.
+Every alert is real unless a pull request or a merged change already covers it, no vulnerable copy is
+left, or a Google Cloud alert has closed and needs no change.
 
 - `real`: it needs a change in the repository.
 - `duplicate`: an open pull request already addresses it.
-- `already_fixed`: a merged change already addresses it, or no vulnerable copy is left.
+- `already_fixed`: a merged change already addresses it, or no vulnerable copy is left, or a
+  Google Cloud alert has closed and nothing in the repository should change.
