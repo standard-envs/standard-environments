@@ -858,7 +858,13 @@ end replaces it with a data mark, which the whole build clears, and a run whose 
 fails or is cancelled ends the same way. What a held board does not show until then: a
 run group whose first trial lands mid-run is on the leaderboard page at once and in the
 statistics at the run's end, and the row's `trial_ids` and `run_group_ids` wait with the
-document they describe, so the "Worth analyzing" count does too.
+document they describe, so the "Worth analyzing" count does too. The row's page columns
+(`page_trial_ids`, `named_run_group_ids`, `task_ids`, `page_id`) do move with each held
+pass, so during a run the page covers trials the document does not: a leaderboard read
+is checked against the page's set, a board read against the document's. The status read
+says `run_in_progress` for a held board, so a viewer Zero does not serve gets the same
+notice, and it asks for no rebuild; a watched group's launch waits on a score mark where
+any other mark fails it.
 
 From 2026-11-12 to 2026-11-13 a score mark took a light build instead (`_light_document`,
 `store_light`, `store_inputs(whole=False)`), which recalculated the touched run group's

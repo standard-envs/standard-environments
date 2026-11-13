@@ -2817,8 +2817,10 @@ async def _status(
         session, [t for t in task_ids if t is not None]
     )
     boards = [stored.board_id, *([judge.board_id] if judge else [])]
-    marked = bool(await marks_of(session, boards))
-    if marked:
+    marks = await marks_of(session, boards)
+    marked = bool(marks)
+    # A board held for a run asks for no pass: the next score or the run's end does.
+    if any(why != SCORE for _, why in marks.values()):
         start_rebuilds([owner_of(stored)])
     return {
         "board_id": str(stored.board_id),
@@ -2826,6 +2828,7 @@ async def _status(
         "computed_at": stored.computed_at.isoformat(),
         "scores_updating": updating or marked,
         "scores_stale": stale,
+        "run_in_progress": marks.get(stored.board_id, ("", ""))[1] == SCORE,
         "building": await _building(session, stored, pending),
         # Per viewer, so the count reveals no grade from a job this viewer cannot read.
         "regrades": await _regrades(session, principal, stored.trial_ids),

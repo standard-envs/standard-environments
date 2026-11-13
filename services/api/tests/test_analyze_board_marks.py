@@ -846,3 +846,26 @@ async def test_a_board_whose_owner_is_gone_keeps_its_mark(session, users, monkey
     assert set(await analyze_parts.marks_of(session, [stored.board_id])) == {
         stored.board_id
     }
+
+
+async def test_a_held_boards_status_says_a_run_is_in_progress_and_asks_no_rebuild(
+    session, users, monkeypatch
+):
+    """A score mark reads as a run in progress, for a viewer Zero does not serve too,
+    and starts no pass: the next score or the run's end does. Any other mark asks."""
+    benchmark, stored = await _board(session)
+    principal = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
+    asked: list[object] = []
+    monkeypatch.setattr(analyze_stats, "start_rebuilds", asked.append)
+    read = analyze_stats.read_group_status
+    scored = [("org", "a", ["d1"])]
+    await analyze_parts.mark_boards(
+        session, [stored.board_id], analyze_parts.SCORE, scored
+    )
+    status = await read(session, principal, benchmark, stored.group_id, None)
+    assert (status["run_in_progress"], status["scores_updating"]) == (True, True)
+    assert asked == []
+    await analyze_parts.mark_boards(session, [stored.board_id])
+    status = await read(session, principal, benchmark, stored.group_id, None)
+    assert status["run_in_progress"] is False
+    assert len(asked) == 1

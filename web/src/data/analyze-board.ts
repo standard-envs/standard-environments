@@ -138,6 +138,8 @@ export const judgeSchema = z.object({
 const statusSchema = z.object({
   board_id: z.string(), judge_board_id: z.string().nullable(), computed_at: z.string(),
   scores_updating: z.boolean(), scores_stale: z.boolean(), regrades: z.object({ regraded: z.number(), graded: z.number() }),
+  // The board is held for a run still going; a viewer Zero does not serve reads it here.
+  run_in_progress: z.boolean().optional(),
   judging: judgingSchema.nullable().optional(),
   // Whether Zero serves this viewer the board and its pairing; otherwise the page reads REST at once.
   replicated: z.boolean(),

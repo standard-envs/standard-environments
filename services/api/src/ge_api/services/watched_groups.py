@@ -25,7 +25,7 @@ from ge_api.db.tables import (
 )
 from ge_api.services.analyses import target_spec
 from ge_api.services.analyze_new_trials import new_trials
-from ge_api.services.analyze_parts import marks_of
+from ge_api.services.analyze_parts import SCORE, marks_of
 from ge_api.services.analyze_rebuild import request_rebuilds
 from ge_api.services.analyze_stats import (
     BOARD_OWNERS,
@@ -144,6 +144,9 @@ async def run_families(session: AsyncSession, runs: Collection[UUID]) -> set[Fam
 
 async def run_going_on(session: AsyncSession, families: Iterable[Family]) -> bool:
     """Whether a run that ran one of these task *families* still has a job going."""
+    # Review (PR 1828, another owner's run on a shared task holds this board) does not
+    # hold: a run on a family marks every board holding it and its end sets their data
+    # mark, which is never held, so any run counted here ends this board's hold itself.
     found = sorted(set(families))
     if not found:
         return False
@@ -292,7 +295,12 @@ async def _launch_group(
     covered, runs, boards = await _covered(session, kind, owner_id, group.group_id)
     if await unsettled(session, sorted(runs)):
         return
-    if await marks_of(session, boards):
+    marks = await marks_of(session, boards)
+    # A score mark is a board held for a run still going, one this board's stored
+    # runs may not name yet: its end asks again, so this waits and does not fail.
+    if any(why == SCORE for _, why in marks.values()):
+        return
+    if marks:
         raise RuntimeError("the group's board still holds a mark")
     # TM-30 accepts a planted run reaching the watcher's own credential only when the
     # admin lets everyone launch; otherwise no one else's run files go without a click.

@@ -211,7 +211,7 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
   // so a job end that only bumps it refetches nothing, and its clearing does.
   const boardId = ids?.board_id;
   const marked = Array.isArray(parts) && isMarked(parts);
-  const heldForRun = Array.isArray(parts) && isHeldForRun(parts);
+  const heldForRun = (Array.isArray(parts) && isHeldForRun(parts)) || status.data?.run_in_progress === true;
   const digest = Array.isArray(parts)
     ? `${marked}:${documentParts(parts).map((p) => `${p.part}=${p.digest}`).sort().join("|")}` : undefined;
   const seen = useRef<{ boardId: string; digest: string }>(undefined);
