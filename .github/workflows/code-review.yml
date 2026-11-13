@@ -46,6 +46,9 @@ jobs:
           github-token: ${{ github.token }}
       # Alert triage's `bot/` branches are reviewed by the default branch's copy of the action:
       # their author is an agent that read an alert, and its token cannot edit a workflow.
+      # Review (PR 1827): this stops a bot PR's code running, not its text reaching a reviewer
+      # that holds the card's login on a networked runner. The principal accepted that on
+      # 2026-11-13 so that no pull request is skipped by branch name (threat-model row TM-36).
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: ${{ startsWith(github.event.pull_request.head.ref, 'bot/') }}
         with:
