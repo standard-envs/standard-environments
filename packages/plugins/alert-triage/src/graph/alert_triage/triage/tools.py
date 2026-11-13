@@ -17,7 +17,7 @@ from ..monitoring import MonitoringClient, MonitoringError, Series
 from ..monitoring.iam import IamClient, IamError
 from ..monitoring.logs import LoggingClient, LoggingError, merge_continuations
 from ..web import WebClient, WebError
-from .gate import LOCKED_COPIES_FILE, URL_CHECKS_FILE
+from .gate import GCP_ALERTS_FILE, LOCKED_COPIES_FILE, URL_CHECKS_FILE
 from .locked import locked_copies as find_locked_copies
 
 _REPORTED = (ValueError, MonitoringError, LoggingError, IamError, OSVError, WebError)
@@ -82,6 +82,14 @@ def read_tools(
         """List Google Cloud alerts, open and closed, opened at or after `opened_after`, each with its policy name then.
         `opened_after` is RFC 3339 with a timezone, e.g. 2026-11-05T00:00:00Z."""
         alerts = monitoring.alerts(opened_after=_when(opened_after))
+        with evidence_lock:
+            evidence = run_dir / GCP_ALERTS_FILE
+            kept = json.loads(evidence.read_text()) if evidence.exists() else {}
+            for a in alerts:
+                closed = a.close_time.isoformat() if a.close_time else None
+                kept[a.name] = {"state": a.state, "opened": a.open_time.isoformat(), "closed": closed}
+            evidence.parent.mkdir(parents=True, exist_ok=True)
+            evidence.write_text(json.dumps(kept, indent=1))
         return json.dumps(
             [
                 {

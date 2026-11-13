@@ -13,7 +13,7 @@ from langchain_core.tools import BaseTool
 
 from ..layout import TRIAGE
 from .decision import TriageDecision
-from .gate import DECISION_FILE, LOCKED_COPIES_FILE, URL_CHECKS_FILE
+from .gate import DECISION_FILE, GCP_ALERTS_FILE, LOCKED_COPIES_FILE, URL_CHECKS_FILE
 
 PULL_TOOL = "pull_request_read"
 _URL = re.compile(r"https?://[^\s<>\"')\]]+")
@@ -119,6 +119,15 @@ def _points_to(row: dict[str, Any]) -> str | None:
     return row.get("location") if row["status"] in (301, 302, 307, 308) else row.get("canonical")
 
 
+def _alert_has_closed(out: Path, ref: str) -> bool:
+    """Whether `gcp_alerts` listed the Google Cloud alert this email names and Monitoring had closed it."""
+    path = out / GCP_ALERTS_FILE
+    if not ref or not path.exists():
+        return False
+    rows: dict[str, dict[str, Any]] = json.loads(path.read_text())
+    return any(name.rsplit("/", 1)[-1] == ref and row.get("state") == "CLOSED" for name, row in rows.items())
+
+
 async def settle(
     decision: TriageDecision | None, out: Path, tools: Sequence[BaseTool], repo: str, ref: str, alert_text: str
 ) -> TriageDecision | None:
@@ -128,7 +137,9 @@ async def settle(
     site = not decision.packages and _site_is_as_intended(
         out, decision.urls, alert_text
     )  # a package alert needs its scan
-    proved = _scan_is_clean(out, decision.packages, alert_text) or site
+    # Principal, 2026-11-12: a closed alert triage judged handled ends with no change (#1819 and
+    # #1820 were docs pull requests for two of them). Still open, or never listed: treated as real.
+    proved = _scan_is_clean(out, decision.packages, alert_text) or site or _alert_has_closed(out, ref)
     if decision.verdict == "already_fixed" and proved:
         kept = decision.model_copy(update={"covered_by": None})
         (out / DECISION_FILE).write_text(kept.model_dump_json(indent=1))

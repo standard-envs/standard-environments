@@ -20,7 +20,7 @@ from ..layout import EXECUTOR_PROMPT, GRADES, OUTCOME
 from ..masking import MaskToolResults, masked_subagents
 from ..targets import Target
 from .decision import TriageDecision
-from .gate import DECISION_FILE, LOCKED_COPIES_FILE, URL_CHECKS_FILE, run_checks
+from .gate import DECISION_FILE, GCP_ALERTS_FILE, LOCKED_COPIES_FILE, URL_CHECKS_FILE, run_checks
 from .policy import load_policy
 
 SYSTEM_PROMPT = """Triage the alert in the user message. Follow /policy/AGENTS.md and the skill \
@@ -98,6 +98,7 @@ def build_triage_agent(
             f"/{DECISION_FILE}",
             f"/{LOCKED_COPIES_FILE}",
             f"/{URL_CHECKS_FILE}",
+            f"/{GCP_ALERTS_FILE}",
             *(f"/{name}" for name in (EXECUTOR_PROMPT, GRADES, OUTCOME)),  # only code makes something act
         ],
         mode="deny",
