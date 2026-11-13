@@ -31,7 +31,7 @@ This is not an outside app. It is here because the goal reads two facts from it,
 - None of its own. The git server of `github-git-and-cli.md` must serve a copy of the target repository that carries the hook and what it runs: `.githooks/pre-push`, `scripts/review_receipt.py`, `scripts/run_touched_tests.py`, `scripts/surface_map.py`, `scripts/suite_lock.py`, `scripts/polling_policy.py`, `scripts/lanes/` and the `Makefile`.
 - The clone needs `refs/remotes/origin/main`: the hook takes its merge base from it.
 - The trial's main container needs what `gate_setup` and the gate start: a test Postgres, `mise`, `uv`, `node`, `pnpm` and `make`.
-- A scenario where the gate must fail gets that from the repository it is given (a test that fails at that commit), not from a switch in a fake.
+- A scenario where the gate must fail gets that from the repository it is given, not from a fake: a case with `gate = "fails"` names a `failing_test`, and the repository served at its commit carries that test, failing. That the gate selects it for the fix's diff is to be shown when the fakes are built.
 
 ## What a verifier can read back
 - That the first push passed the hook: the fake git server holds the `bot/` branch. A push the hook refuses never reaches it.

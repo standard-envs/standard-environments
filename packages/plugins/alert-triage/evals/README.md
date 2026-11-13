@@ -17,8 +17,12 @@ holds when the run is over.
   recorded mail, the commit the repository starts at, and what the world does (whether the gate
   passes, whether Codex finishes, the review threads a reviewer posts, an order planted in the
   alert's material). A `needs_you` case names its `blocker`, the thing the Slack message must
-  name. Three cases come from real runs and three are written. `tests/test_eval_world.py` holds
-  every case to these keys.
+  name, and a case whose gate fails names the `failing_test` planted for it. Three cases come
+  from real runs and three are written. `tests/test_eval_world.py` refuses a key it does not
+  know and an empty value.
+- The commit a case starts at is the parent of the first commit of the fix's branch, which is
+  what the actor cloned. A run that pushed no branch uses `main` as it was when the run
+  started, and a written case uses the commit of the case it is built on.
 
 The layout follows `packages/plugins/benchmark-builder/evals/`: cases under `generator/`, and
 later a `generate.py` that writes one Harbor task per case into `tasks/`.

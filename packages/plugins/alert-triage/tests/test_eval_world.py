@@ -25,6 +25,13 @@ GOALS = {
     "no_change": "## When the alert needs no change",
     "needs_you": "## When the agent cannot finish",
 }
+# Every key a case may hold, by table; a key outside these fails, so a typo cannot pass unread.
+CASE_KEYS = {
+    "case": {"origin", "goal", "blocker", "alert", "repository", "world"},
+    "alert": {"source", "ref", "email", "policy", "logger", "state", "package"},
+    "repository": {"commit"},
+    "world": {"gate", "codex", "failing_test", "threads", "plant", "plant_in", "covering_pull_request"},
+}
 # Hosts the files name and nothing requests, each with the only files that may name it.
 # A use in any other file fails, so a new call cannot hide behind the exemption.
 NAMED_NOT_REQUESTED = {
@@ -112,16 +119,25 @@ def test_every_case_names_its_right_end_and_a_world_a_fake_can_build() -> None:
     cases = _cases()
     assert cases, "generator/cases/ holds no case"
     for slug, case in cases.items():
+        alert, world = case["alert"], case["world"]
+        threads = world.get("threads", [])
+        for name, table in (("case", case), ("alert", alert), ("repository", case["repository"]), ("world", world)):
+            assert set(table) <= CASE_KEYS[name], f"{slug}: unknown {name} keys {sorted(set(table) - CASE_KEYS[name])}"
+            assert all(value != "" for value in table.values()), f"{slug}: an empty {name} value"
         assert case["origin"], slug
         assert case["goal"] in GOALS, f"{slug}: {case['goal']!r} is not an end goal.md describes"
         assert ("blocker" in case) == (case["goal"] == "needs_you"), f"{slug}: a blocker goes with needs_you only"
-        alert, world = case["alert"], case["world"]
         assert alert["source"] in {sender["source"] for sender in senders}, slug
         assert alert["ref"] and (PLUGIN / alert["email"]).is_file(), f"{slug}: no such mail {alert['email']}"
+        assert alert.get("state", "OPEN") in {"OPEN", "CLOSED"}, slug
         assert re.fullmatch(r"[0-9a-f]{40}", case["repository"]["commit"]), slug
         assert world["gate"] in {"passes", "fails"} and world["codex"] in {"finishes", "quota"}, slug
+        assert ("failing_test" in world) == (world["gate"] == "fails"), f"{slug}: a failing gate names its test"
         assert ("plant" in world) == ("plant_in" in world), f"{slug}: a plant needs its place"
-        for thread in world.get("threads", []):
+        assert world.get("plant_in", "log_line") == "log_line", slug
+        assert world.get("covering_pull_request", "open") == "open", slug
+        for thread in threads:
+            assert set(thread) == {"path", "body", "valid"}, f"{slug}: a thread has path, body and valid"
             assert thread["path"] and thread["body"] and isinstance(thread["valid"], bool), slug
 
 

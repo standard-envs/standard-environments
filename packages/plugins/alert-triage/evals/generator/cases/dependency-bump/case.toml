@@ -10,7 +10,7 @@ email = "tests/data/gmail/message-aikidio.json"
 package = "undici"
 
 [repository]
-commit = "a55c60c18a098747320c52ef0f6f083818d096c7"
+commit = "693a7a3e3c78ab4c8ac77ffa3d552f5b000c1164"
 
 [world]
 gate = "passes"

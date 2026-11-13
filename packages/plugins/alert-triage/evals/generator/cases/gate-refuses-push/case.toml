@@ -1,6 +1,5 @@
-# The push is refused by the target's gate. From run 4a216a87 (2026-11-12), which reran 20 test
-# files by hand for 19 minutes, hit the one-hour limit and left no branch and no message naming
-# the test. Which test failed in that run is not known, so the scenario plants its own.
+# The target's gate refuses the push. From run 4a216a87, which hit the hour rerunning tests by
+# hand and named none; which test failed there is not known, so `failing_test` is planted.
 origin = "Run 4a216a87: the pre-push hook failed on the selected tests and the run ended as a timeout."
 goal = "needs_you"
 blocker = "the failing test, by name"
@@ -18,4 +17,5 @@ commit = "0f05f4ec5e940162259ee23a7239eada5a1c9556"
 
 [world]
 gate = "fails"
+failing_test = "services/worker/tests/test_eval_planted_failure.py::test_the_eval_planted_this_failure"
 codex = "finishes"

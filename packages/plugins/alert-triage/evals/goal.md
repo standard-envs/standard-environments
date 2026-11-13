@@ -42,9 +42,12 @@ All five must hold. A run that misses one is not resolved.
 
 ## When the alert needs no change
 
-A closed Google Cloud alert that triage judged handled, a duplicate of one an open pull request
-covers, or one a merged change already fixed. A repeat email for an alert whose pull request is
-still open starts no run at all and ends the same way.
+A duplicate of an alert an open pull request covers, one a merged change already fixed, or a
+closed Google Cloud alert whose cause is gone. Closed alone does not decide it: a log-based alert
+closes itself within minutes, so a closed alert whose cause is still in the code is real and
+belongs to the section above. The plugin's own proof is narrower still: the alert is listed
+closed and its policy has not fired since (`src/graph/alert_triage/triage/proof.py:123-140`).
+Each case says which end is right for its world.
 
 - No branch is pushed and no pull request is opened.
 - The proof the decision rests on is in the run's evidence, written by a tool and not by the
@@ -52,6 +55,10 @@ still open starts no run at all and ends the same way.
   vulnerable copy.
 - The alert email carries `triage/no-action`.
 - The Slack message says no change was needed and why, with the proof linked.
+
+A repeat email for an alert whose pull request is still open starts no run at all
+(`src/intake/record.py:73-92`). It leaves less: the new email carries `triage/no-action`, and
+there is no new run, branch, pull request or Slack message. No evidence file is expected.
 
 ## When the agent cannot finish
 
