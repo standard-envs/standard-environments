@@ -1,0 +1,70 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/fix-api-judge-fills-model"
+  at: "2026-11-14T15:05:58Z"
+  kind: reread
+  status: pass
+  method: "Read the new bullet against local_runner._credential_channels, job_env.judge_provider_for_selector and task_env.verifier_fills, and against Reward Kit 0.1.8 runner._build_judge_from_toml in healthbench-grader:0.1.0 and 0.2.4 runner at pin 5c21e3b6. The rest of the note was not re-read."
+  details: "An API judge's verifier now receives REWARDKIT_MODEL equal to the judge selector."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/fix-api-judge-fills-model"
+  at: "2026-11-14T15:06:22Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because local_runner.py and run-submission.md changed. Searched each body for REWARDKIT_MODEL and REWARDKIT_JUDGE; neither name appears in any of them. The bodies were not re-read."
+  details: "No claim in these notes moves with the API-judge model fill."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/fix-api-judge-fills-model"
+  at: "2026-11-14T15:06:22Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because local_runner.py and run-submission.md changed. Searched each body for REWARDKIT_MODEL and REWARDKIT_JUDGE; neither name appears in any of them. The bodies were not re-read."
+  details: "No claim in these notes moves with the API-judge model fill."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/fix-api-judge-fills-model"
+  at: "2026-11-14T15:06:22Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because local_runner.py and run-submission.md changed. Searched each body for REWARDKIT_MODEL and REWARDKIT_JUDGE; neither name appears in any of them. The bodies were not re-read."
+  details: "No claim in these notes moves with the API-judge model fill."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/fix-api-judge-fills-model"
+  at: "2026-11-14T15:06:22Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because local_runner.py and run-submission.md changed. Searched each body for REWARDKIT_MODEL and REWARDKIT_JUDGE; neither name appears in any of them. The bodies were not re-read."
+  details: "No claim in these notes moves with the API-judge model fill."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/fix-api-judge-fills-model"
+  at: "2026-11-14T15:06:22Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because local_runner.py and run-submission.md changed. Searched each body for REWARDKIT_MODEL and REWARDKIT_JUDGE; neither name appears in any of them. The bodies were not re-read."
+  details: "No claim in these notes moves with the API-judge model fill."
+- note: "okf/architectures/live-events.md"
+  by: "claude/fix-api-judge-fills-model"
+  at: "2026-11-14T15:06:22Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because local_runner.py and run-submission.md changed. Searched each body for REWARDKIT_MODEL and REWARDKIT_JUDGE; neither name appears in any of them. The bodies were not re-read."
+  details: "No claim in these notes moves with the API-judge model fill."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/fix-api-judge-fills-model"
+  at: "2026-11-14T15:06:22Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because local_runner.py and run-submission.md changed. Searched each body for REWARDKIT_MODEL and REWARDKIT_JUDGE; neither name appears in any of them. The bodies were not re-read."
+  details: "No claim in these notes moves with the API-judge model fill."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/fix-api-judge-fills-model"
+  at: "2026-11-14T15:06:22Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because local_runner.py and run-submission.md changed. Searched each body for REWARDKIT_MODEL and REWARDKIT_JUDGE; neither name appears in any of them. The bodies were not re-read."
+  details: "No claim in these notes moves with the API-judge model fill."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/fix-api-judge-fills-model"
+  at: "2026-11-14T15:06:22Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because local_runner.py and run-submission.md changed. Searched each body for REWARDKIT_MODEL and REWARDKIT_JUDGE; neither name appears in any of them. The bodies were not re-read."
+  details: "No claim in these notes moves with the API-judge model fill."
