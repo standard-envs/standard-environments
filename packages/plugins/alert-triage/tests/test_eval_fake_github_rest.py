@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import threading
 import time
 
 import httpx
@@ -150,8 +151,9 @@ def test_the_plugin_reads_an_open_pull_request_and_its_head_with_a_token_it_mint
     assert [line["call"] for line in wired.logged()] == ["mint", "pull", "pull"]
     wired.fake.close_pull(REPO, 7, merged=True)
     assert states(PULL) == "merged"
-    wired.fake.close_pull(REPO, 7, merged=False)
-    assert states(PULL) == "closed"
+    wired.fake.open_pull(REPO, 8, head="bot/gcp-0.def", title="Another")
+    wired.fake.close_pull(REPO, 8, merged=False)
+    assert states(PULL.replace("/pull/7", "/pull/8")) == "closed"
 
 
 def test_a_pull_request_answer_has_only_fields_githubs_recorded_one_has(wired):
@@ -253,3 +255,65 @@ def test_the_world_cannot_set_up_a_state_github_could_not_be_in(wired, tmp_path)
         wired.fake.open_pull(REPO, 7, head="bot/y", title="t")
     with pytest.raises(ValueError, match="has no pull request 9"):
         wired.fake.close_pull(REPO, 9, merged=True)
+    wired.fake.close_pull(REPO, 7, merged=True)
+    with pytest.raises(ValueError, match="pull request 7 is already closed"):
+        wired.fake.close_pull(REPO, 7, merged=False)
+
+
+@pytest.mark.parametrize("claim", ["iat", "exp"])
+@pytest.mark.parametrize("value", ["1794175346", {"at": 1}, None, True])
+def test_a_signed_assertion_whose_date_is_not_a_number_is_refused_and_logged(wired, claim, value):
+    """The App's own key over a string, an object, null or a boolean date is a 401, not a crash."""
+    assert wired.fake.answer(_mint_call(wired, _assertion(**{claim: value}))).status == 401
+    assert [line["status"] for line in wired.logged()] == [401]
+
+
+@pytest.mark.parametrize("permissions", [{"pull_requests": "none"}, {"contents": "admin"}, {"contents": 1}, {}])
+def test_a_mint_asking_for_a_level_github_does_not_have_is_refused(wired, permissions):
+    """A level is `read` or `write`; anything else, or no permission at all, mints nothing."""
+    body = json.dumps({"repositories": ["general-environments"], "permissions": permissions}).encode()
+    headers = {"authorization": f"Bearer {_assertion()}"}
+    call = Call("POST", "api.github.com", "/app/installations/169715718/access_tokens", headers, body)
+    assert wired.fake.answer(call).status == 422
+
+
+def test_a_credential_sent_without_the_bearer_scheme_is_refused_everywhere(wired):
+    """A bare assertion, a bare minted token and a bare sign-in are each 401."""
+    wired.fake.open_pull(REPO, 7, head="bot/x", title="t")
+    token = wired.app().token(REPO, READ)
+    bare_mint = _mint_call(wired, _assertion())
+    bare_mint = Call(bare_mint.method, bare_mint.host, bare_mint.path, {"authorization": _assertion()}, bare_mint.body)
+    calls = [
+        bare_mint,
+        Call("GET", "api.github.com", f"/repos/{REPO}/pulls/7", {"authorization": token}, b""),
+        Call("GET", "api.github.com", "/user", {"authorization": OAUTH}, b""),
+        Call("GET", "api.github.com", "/user", {"authorization": f"token {OAUTH}"}, b""),
+    ]
+    assert [wired.fake.answer(call).status for call in calls] == [401] * 4
+
+
+def test_mints_arriving_together_each_get_a_token_that_works_for_its_own_repository(tmp_path):
+    """The server answers in threads; two mints must not share a token or swap repositories."""
+    repos = [f"davidbzyk/repo-{index}" for index in range(8)]
+    fake = FakeGithub(Log(tmp_path / "calls.jsonl"), app_id="42", public_key=PUBLIC, installations={1: repos}, users={})
+    minted: dict[str, str] = {}
+
+    def mint(repo: str) -> None:
+        """Mint for one repository and keep the token under its name."""
+        body = json.dumps({"repositories": [repo.split("/")[1]], "permissions": READ}).encode()
+        headers = {"authorization": f"Bearer {_assertion()}"}
+        call = Call("POST", "api.github.com", "/app/installations/1/access_tokens", headers, body)
+        minted[repo] = fake.answer(call).body["token"]
+
+    for repo in repos:
+        fake.open_pull(repo, 1, head="bot/x", title="t")
+    threads = [threading.Thread(target=mint, args=(repo,)) for repo in repos]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert len(set(minted.values())) == 8
+    for repo, token in minted.items():
+        headers = {"authorization": f"Bearer {token}"}
+        assert fake.answer(Call("GET", "api.github.com", f"/repos/{repo}/pulls/1", headers, b"")).status == 200

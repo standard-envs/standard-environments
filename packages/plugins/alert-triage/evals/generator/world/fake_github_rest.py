@@ -70,6 +70,8 @@ class GithubRest:
         with self._lock:
             if (repo, number) not in self._pulls:
                 raise ValueError(f"{repo} has no pull request {number}")
+            if self._pulls[(repo, number)]["state"] == "closed":
+                raise ValueError(f"{repo} pull request {number} is already closed")
             self._pulls[(repo, number)].update(state="closed", merged=merged)
 
     def answer(self, call: Call) -> Answer:
@@ -83,7 +85,8 @@ class GithubRest:
         """Find the call's handler; a host or a path nothing serves is a logged 404."""
         if call.host not in self.HOSTS:
             return {"call": "unknown_host", "host": call.host}, Answer(404, NOT_FOUND)
-        bearer = call.headers.get("authorization", "").removeprefix("Bearer ")
+        sent = call.headers.get("authorization", "")
+        bearer = sent.removeprefix("Bearer ") if sent.startswith("Bearer ") else ""
         mint, pull = MINT.fullmatch(call.path), PULL.fullmatch(call.path)
         if call.method == "POST" and mint:
             return self._mint(int(mint.group(1)), bearer, call.json())
@@ -105,8 +108,10 @@ class GithubRest:
             )
         except jwt.PyJWTError:
             return False
-        now = self._clock()
-        in_date = claims["iat"] <= now < claims["exp"] <= now + ASSERTION_LIMIT
+        now, issued, expires = self._clock(), claims["iat"], claims["exp"]
+        if type(issued) not in (int, float) or type(expires) not in (int, float):
+            return False
+        in_date = issued <= now < expires <= now + ASSERTION_LIMIT
         return claims.get("iss") == self._app_id and in_date
 
     def _mint(self, installation: int, assertion: str, body: Any) -> tuple[dict[str, Any], Answer]:
@@ -123,6 +128,8 @@ class GithubRest:
         if (
             not asked
             or not isinstance(permissions, dict)
+            or not permissions
+            or any(level not in ("read", "write") for level in permissions.values())
             or any(not isinstance(name, str) or name not in held for name in asked)
         ):
             return entry, Answer(422, {"message": "Validation Failed", "status": "422"})
