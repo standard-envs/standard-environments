@@ -748,3 +748,19 @@ def test_a_replace_ref_does_not_change_the_commits_the_fake_reports(world):
     listed = world.fake.commits(REPO, main, real)
 
     assert [(row["oid"], row["headline"]) for row in listed] == [(real, "Fix: real")]
+
+
+def test_the_fake_will_not_start_on_a_git_that_ignores_its_settings(world, monkeypatch):
+    """Git before 2.31 reads no settings from the environment, so it would run no push hook."""
+    module = world_module("fake_github_git")
+    assert module.git_version() >= module.ENV_SETTINGS == (2, 31)
+
+    def build() -> object:
+        """A git fake over the world's served folder."""
+        return GithubGit(world.log, root=world.tmp / "served", access=lambda s, r: None, workflows=lambda s, r: None)
+
+    monkeypatch.setattr(module, "git_version", lambda: (2, 30))
+    with pytest.raises(ValueError, match="2.31"):
+        build()
+    monkeypatch.setattr(module, "git_version", lambda: (2, 31))
+    build()
