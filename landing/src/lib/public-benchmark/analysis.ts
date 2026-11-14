@@ -48,6 +48,12 @@ const SECTOR_HUES = {
   light: ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#6250d6", "#e34948"],
   dark: ["#3987e5", "#d95926", "#199e70", "#c98500", "#d55181", "#008300", "#9085e9", "#e66767"],
 };
+/** A second lightness step of each sector hue, for bar rows nine to sixteen; by the dataviz validator, each sits at least ΔE 16
+ *  (OKLab ×100) from its own hue, and 9.7 under simulated colour blindness, in each theme. */
+const SECOND_STEPS = {
+  light: ["#84b9fe", "#6e2a0d", "#006745", "#93640c", "#aa025e", "#4ad144", "#3d3975", "#93423e"],
+  dark: ["#214c81", "#80361a", "#20f3ad", "#f7c684", "#fd9cb9", "#3cc637", "#6440d6", "#c00129"],
+};
 /** The px each bar's slot needs so its two slanted label lines clear the next; a layout size that limits no data, so a
  *  tile narrower than the slots scrolls the plot sideways inside its frame. */
 const BAR_SLOT = 48;
@@ -67,7 +73,7 @@ const span = (style: string, text: string) =>
 /** One bar's point: the model's mean on the pair, with its name, harness, reasoning and scored tasks. */
 interface Bar {
   value: number; model: string; harness: string; reasoning: string; scored: number;
-  label?: { position: string }; itemStyle: ReturnType<typeof fill> & { borderRadius: number[] };
+  label?: { position: string }; itemStyle: ReturnType<typeof barFill> & { borderRadius: number[] };
 }
 
 /** The page's colours and type, read from its tokens so the charts follow the theme. */
@@ -75,10 +81,11 @@ function tokens(section: HTMLElement) {
   const style = section.ownerDocument.defaultView!.getComputedStyle(section);
   /** One token's value. */
   const token = (name: string) => style.getPropertyValue(name).trim();
+  const theme = section.ownerDocument.documentElement.dataset.theme === "dark" ? "dark" : "light";
   return {
     fg: token("--fg"), muted: token("--muted"), rule: token("--rule"), raised: token("--raised"), grid: token("--grid"),
     font: token("font-family"),
-    hues: SECTOR_HUES[section.ownerDocument.documentElement.dataset.theme === "dark" ? "dark" : "light"],
+    hues: SECTOR_HUES[theme], steps: SECOND_STEPS[theme],
   };
 }
 type Tokens = ReturnType<typeof tokens>;
@@ -88,6 +95,11 @@ const fill = (index: number, t: Tokens) => ({
   color: t.hues[index % t.hues.length],
   ...(index >= t.hues.length ? { decal: { symbol: "rect", symbolSize: 1, dashArrayX: [1, 0], dashArrayY: [3, 5], rotation: Math.PI / 4, color: t.raised } } : {}),
 });
+/** A bar row's fill in slot *index*: the sector hues, then their second steps, solid, then the pie's striped hues. */
+const barFill = (index: number, t: Tokens) => {
+  const solids = [...t.hues, ...t.steps];
+  return index < solids.length ? { color: solids[index] } : fill(index, t);
+};
 /** A row's identity: its model, harness and reasoning. */
 const rowKey = (row: { model: string; harness: string; reasoning: string }) => [row.model, row.harness, row.reasoning].join("\u0000");
 /** Each row's colour slot, from its identity's place among the part's rows sorted, so a rank or a pick never moves it. */
@@ -187,7 +199,7 @@ function barOption(analysis: PublicAnalysis, pair: AnalysisPair, t: Tokens, anim
       label: { show: true, position: "top", distance: 4, color: t.fg, fontFamily: t.font, fontSize: 12, fontWeight: 600, formatter: (point: { value: number }) => point.value.toFixed(2) },
       data: rows.map((row): Bar => ({
         value: row.mean, model: row.model, harness: row.harness, reasoning: row.reasoning, scored: row.scored,
-        itemStyle: { ...fill(slots.get(rowKey(row))!, t), borderRadius: row.mean < 0 ? [0, 0, 3, 3] : [3, 3, 0, 0] },
+        itemStyle: { ...barFill(slots.get(rowKey(row))!, t), borderRadius: row.mean < 0 ? [0, 0, 3, 3] : [3, 3, 0, 0] },
         ...(row.mean < 0 ? { label: { position: "bottom" } } : {}),
       })),
     }],

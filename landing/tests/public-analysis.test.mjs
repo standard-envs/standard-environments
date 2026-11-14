@@ -779,17 +779,25 @@ test("two rows of one model on different harnesses get different bar fills", asy
   assert.notEqual(JSON.stringify(same[0].itemStyle), JSON.stringify(same[1].itemStyle));
 });
 
-test("each bar takes a sector hue, a row past the eighth repeats one under a stripe, and its value stays in the text colour", async () => {
+test("rows one to eight take the sector hues, nine to sixteen a solid second step of them, and stripes start at the seventeenth", async () => {
+  const content = fixture("public-analysis-part.json");
+  const extra = Array.from({ length: 7 }, (_, n) => ({ ...content.models[0], model: `model-x${n}` }));
+  content.models.push(...extra);
+  for (const pair of content.pairs) pair.means.push(...extra.map((_, n) => ({ mean: 0.2 + n / 100, scored: pair.tasks })));
   const { view, charts } = page();
-  view.setParts([...parts(), analysisPart()], true);
+  view.setParts([...parts(), analysisPart(content)], true);
   await settle();
   const bar = chartOf(charts, "bar").last;
   const of = model => bar.series[0].data.find(point => point.model === model).itemStyle;
   assert.equal(of("model-0").color, appHues("light")[0]);
   assert.equal(of("model-7").color, appHues("light")[7]);
   assert.equal(of("model-0").decal, undefined);
-  assert.equal(of("model-8").color, appHues("light")[0]);
-  assert.ok(of("model-8").decal);
+  assert.equal(of("model-8").color, "#84b9fe");
+  assert.equal(of("model-x5").color, "#93423e");
+  for (const model of ["model-8", "model-9", "model-x0", "model-x5"]) assert.equal(of(model).decal, undefined, model);
+  assert.equal(new Set(["model-0", "model-7", "model-8", "model-9", "model-x0", "model-x5"].map(model => of(model).color)).size, 6);
+  assert.equal(of("model-x6").color, appHues("light")[0]);
+  assert.ok(of("model-x6").decal);
   assert.equal(bar.series[0].label.color, bar.xAxis.axisLabel.rich.name.color);
   assert.ok(!appHues("light").includes(bar.series[0].label.color));
 });
