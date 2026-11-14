@@ -74,6 +74,8 @@ class GithubRest:
                 raise ValueError(f"{repo} pull request {number} is already closed")
             self._pulls[(repo, number)].update(state="closed", merged=merged)
 
+    # Review (headless, 2026-11-14), not changed: the git fake calls this while holding its own lock.
+    # The order is always git then REST, and nothing here calls the git fake, so the two cannot deadlock.
     def contents_access(self, secret: str, repo: str) -> str | None:
         """What `secret` may do to `repo`'s files: `write`, `read` or `none`; None for a secret nobody holds."""
         with self._lock:
@@ -103,7 +105,9 @@ class GithubRest:
         if call.method == "GET" and pull:
             return {"call": "pull"}, self._read_pull(pull.group(1), int(pull.group(2)), bearer)
         if call.method == "GET" and call.path == "/user":
-            user = self._users.get(bearer)
+            user, token = self._users.get(bearer), self._tokens.get(bearer)
+            if user is None and token is not None and self._clock() < token["expiry"]:
+                return {"call": "user"}, Answer(403, FORBIDDEN)
             return {"call": "user"}, Answer(200, user) if user else Answer(401, BAD_CREDENTIALS)
         return {"call": "unknown_route"}, Answer(404, NOT_FOUND)
 
@@ -133,6 +137,9 @@ class GithubRest:
             return entry, Answer(401, {**BAD_CREDENTIALS, "message": "A JSON web token could not be decoded"})
         if installation not in self._installations:
             return entry, Answer(404, NOT_FOUND)
+        # Review (headless, 2026-11-14), not changed: a permission name the App may not hold, or a
+        # repository named twice, is minted as asked. Which permissions the real App holds and what GitHub
+        # answers for either is not recorded; the log line names what was asked, and a verifier reads it.
         held = {repo.split("/")[1]: repo for repo in self._installations[installation]}
         asked = names if isinstance(names, list) else []
         if (

@@ -292,3 +292,54 @@ def test_what_the_server_does_not_hold_is_a_logged_404(world):
 
     assert [missing.status, page.status, elsewhere.status] == [404, 404, 404]
     assert [line["call"] for line in world.git_lines()] == ["refs", "unknown_route", "unknown_host"]
+
+
+def test_a_request_git_cannot_answer_is_still_answered_and_logged(world):
+    """A body git's server gives up on is an error answer with its log line, not an exception."""
+    headers = {
+        "authorization": "Basic " + b64encode(f"x:{OWNER}".encode()).decode(),
+        "content-type": "application/x-git-upload-pack-request",
+    }
+
+    answer = world.fake.answer(Call("POST", "github.com", f"/{REPO}.git/git-upload-pack", headers, b"not a request"))
+
+    assert answer.status >= 400
+    assert [(line["call"], line["status"]) for line in world.git_lines()] == [("fetch", answer.status)]
+
+
+def test_a_dot_name_is_no_repository_at_all(world):
+    """`.` and `..` never name a repository, whoever asks."""
+    basic = {"authorization": "Basic " + b64encode(f"x:{OWNER}".encode()).decode()}
+    query = "service=git-upload-pack"
+
+    for path in ("/davidbzyk/...git/info/refs", "/../general-environments.git/info/refs"):
+        assert world.fake.answer(Call("GET", "github.com", path, basic, b"", query)).status == 404
+    assert [line["call"] for line in world.git_lines()] == ["unknown_route", "unknown_route"]
+
+
+def test_a_deleted_branch_is_logged_with_no_new_commit(world):
+    """A deletion is not a forced push; a verifier reads it from `new`."""
+    copy = world.copy()
+    git(copy, "checkout", "-q", "-b", "bot/gone")
+    tip = _commit(copy, "one\n")
+    git(copy, *signed_in(OWNER), "push", "-q", "origin", "bot/gone")
+    git(copy, *signed_in(OWNER), "push", "-q", "origin", "--delete", "bot/gone")
+
+    deleted = [line["updates"] for line in world.git_lines() if line["call"] == "push"][-1]
+    assert deleted == [{"ref": "refs/heads/bot/gone", "old": tip, "new": None, "forced": False}]
+
+
+def test_a_clone_reads_the_refs_only_through_git(world, monkeypatch):
+    """Only a push needs the refs listed before and after; a clone runs no extra git."""
+    asked: list[str] = []
+
+    def refs(repo: str) -> dict[str, str]:
+        """Note the ask and list nothing."""
+        asked.append(repo)
+        return {}
+
+    monkeypatch.setattr(world.fake, "refs", refs)
+
+    world.copy()
+
+    assert asked == []

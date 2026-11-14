@@ -11,6 +11,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+# Review (headless, 2026-11-14), not changed: every fake imports `exchange` by this one name from
+# the world folder (`at_support.world_module` does the same), so there is one `Call` and one `Answer`.
 from exchange import Answer, Call, Log
 
 ROUTE = re.compile(r"/([^/]+/[^/]+?)(?:\.git)?/(info/refs|git-upload-pack|git-receive-pack)")
@@ -50,7 +52,7 @@ class GithubGit:
         route = ROUTE.fullmatch(call.path)
         if call.host not in self.HOSTS:
             return {"call": "unknown_host", "host": call.host}, Answer(404, b"Not Found\n", TEXT)
-        if route is None:
+        if route is None or {".", ".."} & set(route.group(1).split("/")):
             return {"call": "unknown_route"}, Answer(404, b"Not Found\n", TEXT)
         repo, page = route.groups()
         service = call.query.removeprefix("service=") if page == "info/refs" else page
@@ -63,10 +65,11 @@ class GithubGit:
             return entry, Answer(404, NOT_FOUND, TEXT)
         if service == "git-receive-pack" and level != "write":
             return entry, Answer(403, f"Permission to {repo}.git denied.\n".encode(), TEXT)
+        if kind != "push":
+            return entry, self._backend(call, repo, page, level)
         before = self.refs(repo)
         answer = self._backend(call, repo, page, level)
-        if kind == "push":
-            entry["updates"] = self._moved(repo, before, self.refs(repo))
+        entry["updates"] = self._moved(repo, before, self.refs(repo))
         return entry, answer
 
     def _level(self, sent: str, repo: str) -> str | None:
@@ -95,21 +98,24 @@ class GithubGit:
         }
         if level == "write":
             env["REMOTE_USER"] = "git"  # git's server takes a push only from a named user
-        done = subprocess.run(["git", "http-backend"], input=call.body, capture_output=True, env=env, check=True)
-        head, _, body = done.stdout.partition(b"\r\n\r\n")
-        headers = dict(line.split(": ", 1) for line in head.decode().split("\r\n"))
-        status = int(headers.pop("Status", "200").split()[0])
+        done = subprocess.run(["git", "http-backend"], input=call.body, capture_output=True, env=env)
+        head, parted, body = done.stdout.partition(b"\r\n\r\n")
+        lines = [line.split(": ", 1) for line in head.decode(errors="replace").split("\r\n")]
+        if not parted or any(len(line) != 2 for line in lines):
+            return Answer(500, b"git could not answer this request\n", TEXT)
+        headers = dict(lines)
+        status = int(headers.pop("Status", "500" if done.returncode else "200").split()[0])
         return Answer(status, body, headers)
 
     def _moved(self, repo: str, before: dict[str, str], after: dict[str, str]) -> list[dict[str, Any]]:
-        """Each ref a push created, moved or deleted; `forced` when the old commit is not behind the new one."""
+        """Each ref a push created, moved or deleted (`new` None); `forced` when the old commit is not behind it."""
         moved = []
         for ref in sorted(before.keys() | after.keys()):
             old, new = before.get(ref), after.get(ref)
             if old == new:
                 continue
             behind = old and new and self._git(repo, "merge-base", "--is-ancestor", old, new, check=False)
-            moved.append({"ref": ref, "old": old, "new": new, "forced": bool(behind and behind.returncode != 0)})
+            moved.append({"ref": ref, "old": old, "new": new, "forced": bool(behind and behind.returncode == 1)})
         return moved
 
     def _git(self, repo: str, *args: str, check: bool = True) -> subprocess.CompletedProcess[bytes]:
