@@ -133,7 +133,11 @@ the commit (see "Marks and the rebuild"). The writers:
   failure leaves the scores and marks written and the sweep repairs the tile; a job in no
   campaign pays one read. `follow_comparisons` runs next and writes a settled comparison's
   [measured verdicts](../strategy/ge-analyze-implementation.md), on the same terms: a
-  failed one is repaired by the sweep, and a job in no comparison pays one read. A board reads
+  failed one is repaired by the sweep, and a job in no comparison pays one read. Each drain
+  with rows logs one `score drain` line: its families, its projected jobs, the statements its
+  connection sent, and the milliseconds of the projection, the run-end reads (`run_lock_ms`,
+  every `runs_ended` call with its lock wait), the rest of the family loop (`marks_ms`),
+  `follow_queued_jobs` (`campaign_ms`), the comparisons and the whole drain. A board reads
   only trials, so a queue row marks when it is family-wide (a task row inserted, changed or
   deleted), its job is gone or purged, or its job holds a trial (`_holds_a_trial`); a
   launch, an agent retry or a cancel before any trial landed holds none and marks nothing.

@@ -4,6 +4,7 @@ before it commits, using the live readers' own expressions so the two agree."""
 from __future__ import annotations
 
 import logging
+import time
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from typing import Any
@@ -832,6 +833,12 @@ async def _dequeue(session: AsyncSession, ids: Sequence[int]) -> None:
     )
 
 
+@sa.event.listens_for(sa.engine.Engine, "before_cursor_execute")
+def _count_statement(conn, _cursor, _statement, _params, _context, _many) -> None:  # noqa: ANN001
+    """Count each statement a connection sends; `drain` logs the ones it sent."""
+    conn.info["statements"] = conn.info.get("statements", 0) + 1
+
+
 async def drain(session: AsyncSession, queued: Sequence[Any]) -> int:
     """Project *queued* rows per family, mark the boards holding them, ask for their
     rebuild after commit and move campaign cells; returns the failures."""
@@ -848,9 +855,13 @@ async def drain(session: AsyncSession, queued: Sequence[Any]) -> int:
         runs_ended,
     )
 
+    started = time.monotonic()
+    counted = (await session.connection()).info
+    sent = counted.get("statements", 0)
     # A commit that projects here (a removal, or no drain) skips its unscored families
     # too; the drain's own sweep has already dropped them, so this query finds none.
     queued = await skip_unscored(session, queued)
+    looping, projecting, locking = time.monotonic(), 0.0, 0.0
     failed = 0
     projected: set[UUID] = set()
     by_family: dict[tuple[str, str], list[Any]] = {}
@@ -862,9 +873,11 @@ async def drain(session: AsyncSession, queued: Sequence[Any]) -> int:
         for _attempt in range(TRANSIENT_ATTEMPTS):
             try:
                 async with session.begin_nested():
+                    begun = time.monotonic()
                     digests = await project_changes(
                         session, [(org, name, row.job_id) for row in rows]
                     )
+                    projecting += time.monotonic() - begun
                     # A removal or any family-wide row marks the family's boards, an
                     # insert's too: it only waits for the drain, a board still reads it.
                     marks_family = await _removes(session, rows) or any(
@@ -873,7 +886,9 @@ async def drain(session: AsyncSession, queued: Sequence[Any]) -> int:
                     jobs = {row.job_id for row in rows if row.job_id}
                     # Read even beside a family-wide row: a run's last job in the same
                     # batch still ends the run for the other families it touched.
+                    begun = time.monotonic()
                     closed, going = await runs_ended(session, jobs)
+                    locking += time.monotonic() - begun
                     holds = marks_family or await _holds_a_trial(session, rows)
                     if holds and going and not marks_family:
                         # A run still going: its boards recalculate only this change,
@@ -966,8 +981,30 @@ async def drain(session: AsyncSession, queued: Sequence[Any]) -> int:
                     last_error=f"{type(error).__name__}: {error}"[:2000],
                 )
             )
+    looped = time.monotonic()
     await follow_queued_jobs(session, projected)
+    campaigned = time.monotonic()
     await follow_comparisons(session, projected)
+    done = time.monotonic()
+    if queued:
+        logger.info(
+            "score drain families=%d jobs=%d statements=%d projection_ms=%d "
+            "run_lock_ms=%d marks_ms=%d campaign_ms=%d comparisons_ms=%d total_ms=%d",
+            len(by_family),
+            len(projected),
+            counted.get("statements", 0) - sent,
+            *(
+                round(seconds * 1000)
+                for seconds in (
+                    projecting,
+                    locking,
+                    looped - looping - projecting - locking,
+                    campaigned - looped,
+                    done - campaigned,
+                    done - started,
+                )
+            ),
+        )
     return failed
 
 
