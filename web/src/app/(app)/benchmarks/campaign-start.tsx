@@ -18,7 +18,7 @@ import {
   type SubmitRunGroupInput,
 } from "@/data/run-groups-client";
 import { prettyBenchmarkName } from "@/lib/benchmark-name";
-import { OWN_ROUTE_NOTE, PLEDGE_NOTE, PUBLIC_NAME_NOTE, RUN_NOW_NOTE } from "@/lib/campaign-copy";
+import { PUBLIC_NAME_NOTE } from "@/lib/campaign-copy";
 import { FIRST_RANGE, nextOpenRange, type CampaignRange } from "@/lib/campaign-range";
 import { opensCampaign } from "@/lib/campaign-target";
 
@@ -188,7 +188,7 @@ export function CampaignStart({
               setup: null,
               action: "Start campaign",
               intent: `start:${sourceKey(source)}:${range.first}-${range.last}:${runNow ? "now" : "fill"}`,
-              notice: `${runNow ? RUN_NOW_NOTE : PLEDGE_NOTE} ${OWN_ROUTE_NOTE} ${PUBLIC_NAME_NOTE}`,
+              notice: PUBLIC_NAME_NOTE,
               // Review finding shown invalid: `launching` trails Start campaign by one effect, as the
               // old checkbox's fieldset did, and an in-flight submit keeps its own render's `runNow`.
               beside: <RunNowToggle pressed={runNow} disabled={launching} onChange={setRunNow} />,

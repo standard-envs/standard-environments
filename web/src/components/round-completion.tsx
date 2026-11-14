@@ -29,14 +29,7 @@ import { queryKeys, usePickerRoster } from "@/data/hooks";
 import { customBenchmarkSource, datasetSource, submitRunGroupBody } from "@/data/run-groups-client";
 import { judgeConfigurationRefusal, judgeSelectionEnvironment } from "@/data/run-setup";
 import { retryTrialGrading } from "@/data/trial-stream";
-import {
-  CONVERT_NOTE,
-  CONVERT_OWN_ROUTE,
-  OWN_ROUTE_NOTE,
-  PLEDGE_NOTE,
-  PUBLIC_NAME_NOTE,
-  RUN_NOW_NOTE,
-} from "@/lib/campaign-copy";
+import { CONVERT_OWN_ROUTE, PUBLIC_NAME_NOTE } from "@/lib/campaign-copy";
 import { KIND_LABEL } from "@/lib/credential-catalog";
 import { cardRowKey, listingStalledMessage } from "@/lib/harness-versions";
 import { useIdentity } from "@/lib/identity";
@@ -409,7 +402,7 @@ function CompleteRoundAction({
         <p>
           {state.changed ? "The round changed since you opened this. " : ""}
           {converting
-            ? `${CONVERT_NOTE} The campaign locks the round's model`
+            ? "The campaign locks the round's model"
             : `Launches the ${tasks} this round is missing with its model locked`}
           {` (${shown.harness} ${shown.harnessVersion}, ${effortLabel(shown)})`}
           {converting ? "." : plan !== null && planOnPlatform(plan) ? " on platform funding." : " on your own credential."}
@@ -762,7 +755,7 @@ function ConvertRound({
             />
             at a time
           </label>
-          <p className="text-faint">{`${runNow ? RUN_NOW_NOTE : PLEDGE_NOTE} ${OWN_ROUTE_NOTE} ${PUBLIC_NAME_NOTE}`}</p>
+          <p className="text-faint">{PUBLIC_NAME_NOTE}</p>
         </>
       ) : null}
       <div className="flex flex-wrap items-center gap-2">

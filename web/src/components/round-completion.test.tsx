@@ -473,6 +473,9 @@ describe("RowRoundProgress", /** The panel a private or model-group page shows. 
     const runNow = within(confirm).getByRole("button", { name: "Run immediately", pressed: false });
     expect(runNow.parentElement).toBe(within(confirm).getByRole("button", { name: "Start campaign" }).parentElement);
     expect(within(confirm).queryByRole("checkbox", { name: "Run immediately" })).not.toBeInTheDocument();
+    // Dave, 2026-11-14: no explanatory paragraphs in the UI, only the one-line public notice.
+    expect(within(confirm).getByText("Your display name, transcripts and scores are public to signed-in users.")).toBeInTheDocument();
+    expect(within(confirm).queryByText(/Pledged tasks wait|Starts a campaign on this round's setup/)).not.toBeInTheDocument();
     await user.click(runNow);
     expect(runNow).toHaveAttribute("aria-pressed", "true");
     await user.click(within(confirm).getByRole("button", { name: "Start campaign" }));

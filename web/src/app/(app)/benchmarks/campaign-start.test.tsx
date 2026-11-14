@@ -142,7 +142,6 @@ describe("CampaignStart", () => {
     const launch = vi.spyOn(campaignsApi, "launchCampaignRange").mockResolvedValue({ campaignId: "c1", claimed: 10 });
     renderStart();
     const user = userEvent.setup();
-    expect(screen.getByText(/Pledged tasks wait/)).toBeInTheDocument();
     const runNow = screen.getByRole("button", { name: "Run immediately", pressed: false });
     expect(runNow.parentElement).toBe(screen.getByRole("button", { name: "Start campaign" }).parentElement);
     expect(screen.queryByRole("checkbox", { name: "Run immediately" })).not.toBeInTheDocument();
@@ -150,17 +149,16 @@ describe("CampaignStart", () => {
     await user.click(runNow);
 
     expect(runNow).toHaveAttribute("aria-pressed", "true");
-    expect(screen.queryByText(/Pledged tasks wait/)).not.toBeInTheDocument();
-    expect(screen.getByText(/start as soon as you press Start campaign/)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Start campaign" }));
     await waitFor(() => expect(launch).toHaveBeenCalled());
     expect(launch.mock.calls[0]?.[0]).toMatchObject({ runImmediately: true });
   });
 
-  it("tells each pledger the key is their own and the judge is the campaign's", () => {
+  it("says in one line that names, transcripts and scores are public, with no explanation paragraph", /** Dave, 2026-11-14: no explanatory paragraphs in the UI. */ () => {
     renderStart();
 
-    expect(screen.getByText(/your own API key or sign-in\. The judge and its reasoning level are set when the campaign starts/)).toBeInTheDocument();
+    expect(screen.getByText("Your display name, transcripts and scores are public to signed-in users.")).toBeInTheDocument();
+    expect(screen.queryByText(/Pledged tasks wait|Each pledge runs on your own|Compute is metered/)).not.toBeInTheDocument();
   });
 
   it("lands a duplicate on the open campaign, carrying what differs", async () => {
@@ -222,7 +220,7 @@ describe("CampaignStart", () => {
   it("states the name rule before anything launches", () => {
     renderStart();
 
-    expect(screen.getByText(/Your display name, these tasks' transcripts and their scores are public/)).toBeInTheDocument();
+    expect(screen.getByText("Your display name, transcripts and scores are public to signed-in users.")).toBeInTheDocument();
   });
 
   it("switches to Community benchmarks in place, clearing the pick", async () => {
