@@ -2,7 +2,7 @@ import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import groupPage from "@/data/__fixtures__/code-review-leaderboard-group-page.json";
 import { pageKey } from "../../../services/zero/src/queries";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { groupChangedAt, pageForRead, ROW_HOLD_MS, useRestFollowsStoredRow, useZeroLeaderboardPage, type ZeroPageInput } from "./zero-leaderboard-page";
 import { PAGE_BENCHMARK, pageReplica, pageRow } from "./zero-leaderboard-page.test-support";
 import { ZeroReadStartingContext } from "./zero-connection";
@@ -16,6 +16,17 @@ vi.mock("@/lib/zero-reads", () => ({ useZeroReadClient: () => synced.zero, zeroR
   modelPage: /** Name the benchmark model table the query reads. */ (args: object) => ({ ...args, table: "analyze_model_stats" }),
   datasetModelPage: /** Name the dataset model table the query reads. */ (args: object) => ({ ...args, table: "analyze_dataset_model_stats" }),
 } } }));
+
+/** A REST read the test holds open: each `read` is one counted request, and `answer` settles the latest one. */
+class HeldRead {
+  requests = 0;
+  answer: (page: object) => void = /** Nothing to settle before the first request. */ () => undefined;
+  /** Start one request that stays open until `answer` settles it. */
+  read = (): Promise<object> => {
+    this.requests += 1;
+    return new Promise<object>(/** Keep this request's settle as `answer`. */ (resolve) => { this.answer = resolve; });
+  };
+}
 
 /** Show what the hook gives a page: its row ids, rows, the line it was calculated, and when REST may answer. */
 function Probe({ input }: { input: ZeroPageInput }) {
@@ -265,8 +276,8 @@ it("re-reads once when a first marked row's page also changes before the read in
   const replica = pageReplica(() => undefined);
   synced.zero = replica;
   const client = new QueryClient();
-  let answer: (page: unknown) => void = () => undefined;
-  const first = client.prefetchQuery({ queryKey: ["rest", "page"], queryFn: () => new Promise((resolve) => { answer = resolve; }) });
+  const rest = new HeldRead();
+  const first = client.prefetchQuery({ queryKey: ["rest", "page"], queryFn: rest.read });
   // Not mocked: the real invalidation is what notifies the cache.
   const invalidate = vi.spyOn(client, "invalidateQueries");
   /** Wire the follower as the leaderboard panels do. */
@@ -278,7 +289,7 @@ it("re-reads once when a first marked row's page also changes before the read in
   act(() => replica.publish((args) => pageRow(args, { calculation: 1, scoresUpdating: true })));
   act(() => replica.publish((args) => pageRow(args, { calculation: 1, scoresUpdating: true, total: 99 })));
   expect(invalidate).not.toHaveBeenCalled();
-  await act(async () => { answer({ items: [], computed_at: new Date(1000).toISOString() }); await first; });
+  await act(async () => { rest.answer({ items: [], computed_at: new Date(1000).toISOString() }); await first; });
   await vi.waitFor(() => expect(invalidate).toHaveBeenCalled());
   expect(invalidate).toHaveBeenCalledTimes(1);
 });
@@ -293,7 +304,7 @@ it("re-reads for a change delivered while a re-read is being asked for, and for 
   const real = client.invalidateQueries.bind(client);
   let delivered = false;
   // Not mocked: the real invalidation runs after the first call delivers its change.
-  const invalidate = vi.spyOn(client, "invalidateQueries").mockImplementation((...args) => {
+  const invalidate = vi.spyOn(client, "invalidateQueries").mockImplementation(/** Deliver a change on the first call only, then invalidate. */ (...args) => {
     if (!delivered) { delivered = true; replica.publish((row) => pageRow(row, { scoresUpdating: true, total: 98 })); }
     return real(...args);
   });
@@ -331,12 +342,36 @@ it("re-reads a page whose query key switched away and back", () => {
 });
 
 /** TanStack cancels and restarts a re-read that has data, so waiting for it would only delay the fresh page. */
-it("re-reads at once when the stamp moves during a re-read that already has data", () => {
+it("re-reads at once when the stamp moves during a re-read that already has data", async () => {
   const replica = pageReplica((args) => pageRow(args, { calculation: 1 }));
   synced.zero = replica;
   const client = new QueryClient();
   client.setQueryData(["rest", "page"], { items: [], computed_at: new Date(1000).toISOString() });
-  void client.fetchQuery({ queryKey: ["rest", "page"], queryFn: () => new Promise<object>(() => undefined) });
+  const rest = new HeldRead();
+  /** A panel reading REST, whose cached page is stale on mount, with the follower wired as the panels do. */
+  function Panel() {
+    const query = useQuery<object>({ queryKey: ["rest", "page"], queryFn: rest.read });
+    useRestFollowsStoredRow(["rest", "page"], useZeroLeaderboardPage({ benchmarkId: PAGE_BENCHMARK, sort: ["mean_score:desc", "rank:asc"] }));
+    return <output data-testid="rest">{(query.data as { computed_at?: string } | undefined)?.computed_at}</output>;
+  }
+  render(<QueryClientProvider client={client}><Panel /></QueryClientProvider>);
+  expect(rest.requests).toBe(1);
+  expect(client.getQueryState(["rest", "page"])?.fetchStatus).toBe("fetching");
+  act(() => replica.publish((args) => pageRow(args, { calculation: 2 })));
+  expect(rest.requests).toBe(2);
+  await act(async () => { rest.answer({ items: [], computed_at: new Date(2000).toISOString() }); });
+  expect(screen.getByTestId("rest").textContent).toBe(new Date(2000).toISOString());
+  expect(rest.requests).toBe(2);
+});
+
+/** A first row's check needs the answer of a re-read under way, not the page cached before it. */
+it("checks a first row arriving during a re-read that already has data against that re-read's answer", async () => {
+  const replica = pageReplica(() => undefined);
+  synced.zero = replica;
+  const client = new QueryClient();
+  client.setQueryData(["rest", "page"], { items: [], computed_at: new Date(500).toISOString() });
+  const rest = new HeldRead();
+  void client.fetchQuery({ queryKey: ["rest", "page"], queryFn: rest.read });
   // Not mocked: the real invalidation is what notifies the cache.
   const invalidate = vi.spyOn(client, "invalidateQueries");
   /** Wire the follower as the leaderboard panels do. */
@@ -346,8 +381,10 @@ it("re-reads at once when the stamp moves during a re-read that already has data
   }
   render(<QueryClientProvider client={client}><Follower /></QueryClientProvider>);
   expect(client.getQueryState(["rest", "page"])?.fetchStatus).toBe("fetching");
-  act(() => replica.publish((args) => pageRow(args, { calculation: 2 })));
-  expect(invalidate).toHaveBeenCalledTimes(1);
+  act(() => replica.publish((args) => pageRow(args, { calculation: 1 })));
+  expect(invalidate).not.toHaveBeenCalled();
+  await act(async () => { rest.answer({ items: [], computed_at: new Date(1000).toISOString() }); });
+  expect(invalidate).not.toHaveBeenCalled();
 });
 
 /** The first row needs nothing, since REST already answered with its stamp; the stale flip still re-reads, once. */
