@@ -1562,6 +1562,18 @@ async def read_run_group_cohort(
         .group_by(Trial.job_id)
         .subquery()
     )
+    # Dataset cohorts pool every account's groups. `shared_group` admits no dataset
+    # group, so the NULL arm is that pooling rather than a copy of it. Benchmark cohorts
+    # keep groups the viewer still reads; an admin's cohort matches the admin's group
+    # list, which hides no draft or unapproved group.
+    readable_member = (
+        sa.or_(
+            RunGroup.custom_benchmark_id.is_(None),
+            benchmark_evaluation_access(principal),
+        )
+        if can_read_run_group(anchor, principal)
+        else shared_group(principal)
+    )
     eligible = (
         sa.select(current_jobs.c.group_id.label("group_id"))
         .join(receipts, receipts.c.job_id == current_jobs.c.job_id)
@@ -1574,14 +1586,7 @@ async def read_run_group_cohort(
         )
         .join(RunGroup, RunGroup.group_id == current_jobs.c.group_id)
         .where(
-            # Dataset cohorts pool every account's groups. Benchmark cohorts keep only
-            # groups the viewer still reads, so unpublishing or unsharing drops others.
-            sa.or_(
-                RunGroup.custom_benchmark_id.is_(None),
-                benchmark_evaluation_access(principal),
-            )
-            if can_read_run_group(anchor, principal)
-            else shared_group(principal),
+            readable_member,
             RunGroup.comparison_fingerprint_version
             == anchor.comparison_fingerprint_version,
             RunGroup.comparison_fingerprint_digest

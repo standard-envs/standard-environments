@@ -47,6 +47,7 @@ from ge_api.db.tables import (
     Trial,
     TrialReward,
 )
+from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.schemas import RunGroupSubmitRequest
 from ge_api.services import run_groups as run_groups_service
 from ge_api.services.jobs import JobSubmissionRefused
@@ -567,11 +568,12 @@ async def test_receipt_eligible_groups_pool_across_attributed_users(
         ]
 
 
-async def test_an_unpublished_benchmarks_cohort_keeps_only_groups_the_viewer_reads(
-    client, session, users
+@pytest.mark.parametrize("closing", ["unpublish", "revoke"])
+async def test_a_closed_benchmarks_cohort_keeps_only_groups_the_viewer_reads(
+    client, session, users, closing
 ) -> None:
-    """Issue 1830: once a benchmark is unpublished, another account's group leaves the
-    cohort of the viewer's own group, as it leaves their group list."""
+    """Issue 1830: when a benchmark is unpublished or the viewer's share revoked,
+    another account's group leaves the viewer's cohort, as it leaves their list."""
     _, tasks = await _benchmark(session, count=1)
     benchmark = CustomBenchmark(
         owner_id="dev-admin",
@@ -592,12 +594,22 @@ async def test_an_unpublished_benchmarks_cohort_keeps_only_groups_the_viewer_rea
                 task_digest=task.digest,
             )
         )
+    if closing == "revoke":
+        session.add(
+            CustomBenchmarkShare(
+                benchmark_id=benchmark.benchmark_id,
+                user_id=USER,
+                granted_by="dev-admin",
+                can_edit=True,
+            )
+        )
     await session.commit()
     benchmark_id = str(benchmark.benchmark_id)
-    published = await client.post(
-        f"/custom-benchmarks/{benchmark_id}/publish", headers=as_user("dev-admin")
-    )
-    assert published.status_code == 200, published.text
+    if closing == "unpublish":
+        published = await client.post(
+            f"/custom-benchmarks/{benchmark_id}/publish", headers=as_user("dev-admin")
+        )
+        assert published.status_code == 200, published.text
     groups = {}
     for submitter in (USER, "dev-admin"):
         body = _request(benchmark.benchmark_id, tasks, key=f"cohort-{submitter}")
@@ -617,15 +629,22 @@ async def test_an_unpublished_benchmarks_cohort_keeps_only_groups_the_viewer_rea
         mine,
         theirs,
     }
-    unpublished = await client.post(
-        f"/custom-benchmarks/{benchmark_id}/unpublish", headers=as_user("dev-admin")
-    )
-    assert unpublished.status_code == 200, unpublished.text
+    if closing == "unpublish":
+        ended = await client.post(
+            f"/custom-benchmarks/{benchmark_id}/unpublish", headers=as_user("dev-admin")
+        )
+    else:
+        ended = await client.delete(
+            f"/custom-benchmarks/{benchmark_id}/shares/{USER}",
+            headers=as_user("dev-admin"),
+        )
+    assert ended.status_code == (200 if closing == "unpublish" else 204), ended.text
     listed = await client.get(
         "/run-groups",
         params={"custom_benchmark_id": benchmark_id},
         headers=as_user(USER),
     )
+    assert listed.status_code == 200, listed.text
     assert [group["group_id"] for group in listed.json()["items"]] == [mine]
 
     closed = await client.get(cohort, headers=as_user(USER))
