@@ -76,10 +76,13 @@ changed no number clears its flags, and whenever `scores_stale` changes even whi
 `scores_updating` remains set. An `updating` mark alone reads nothing. It also re-reads when
 the row's stored page changes under one `computed_at` (2026-11-13): a board held for a run
 keeps its stamp and its flag while its page takes each score, so without this a page sorted
-by two keys or an unstored column stood still until the run ended. A flag or page
-change that arrives while the first REST read is still in flight waits for that read to
-settle before it re-reads (2026-11-13): TanStack Query answers an invalidation of a query
-with no data with the read already in flight, whose answer may predate the change.
+by two keys or an unstored column stood still until the run ended. One effect and one
+query-cache listener decide every re-read (2026-11-14). A reason that arrives while a REST
+read is in flight waits for that read to settle: TanStack Query answers an invalidation of a
+query with no data with the read already in flight, whose answer may predate the change, and
+cancels and restarts a re-read already under way. However many reasons gather during one
+read, its settling is followed by one re-read; before, the stored-row and flag paths each
+kept a listener, so a first row and a page change arriving during the first read re-read twice.
 The follower stops listening to the query cache before that re-read, because the
 invalidation notifies the cache while it runs and a listener still installed re-read twice.
 On the row's first arrival it re-reads only
