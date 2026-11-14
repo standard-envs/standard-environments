@@ -129,6 +129,9 @@ class CountedBy:
     async def stored_on(self, session: AsyncSession, table: Any) -> Any:
         """A filter on a stored board *table*: the row stores a trial of these jobs, so
         its readers already read it and a change to its privacy must reach it."""
+        # Review (#1830, a subquery instead of this id list) kept: the list is read once
+        # per change and shared by every table, and Evidence rule 4 asks for a measured
+        # slow drain before an optimization; none is recorded.
         if "trials" not in self._memo:
             self._memo["trials"] = sorted(
                 await session.scalars(

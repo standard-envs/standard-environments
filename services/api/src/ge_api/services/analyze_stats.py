@@ -2314,6 +2314,9 @@ async def mark_family_boards(
     # this adds a few reads on each owner's own rows, and Evidence rule 4 asks for a
     # measured slow drain before an optimization; none is recorded.
     owners: list[tuple[str, UUID]] = []
+    # Review (#1830, a stored trial on a family no longer held) does not hold: a save
+    # that stops comparing a family marks the group's boards (`DEFINITION`), and
+    # their rebuild stops storing its trials, so no board keeps serving one unmarked.
     for kind in BOARD_OWNERS:
         for owner_id, held in (await kind.holdings(session, changed, None)).items():
             counted = None if change is None else change.on(held)

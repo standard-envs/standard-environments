@@ -903,6 +903,9 @@ async def drain(session: AsyncSession, queued: Sequence[Any]) -> int:
                         # not hold: `ended` is then empty and each kind's `holdings`
                         # returns before any read, so that call reads nothing.
                         if marks_family:
+                            # Review (#1830, merge these two calls) kept: an owner named
+                            # twice is asked once (`request_rebuilds` keeps a set), and
+                            # Evidence rule 4 asks for a measured slow drain first.
                             owners = [
                                 *await mark_family_boards(session, {(org, name)}),
                                 *await mark_family_boards(

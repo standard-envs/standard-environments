@@ -176,9 +176,9 @@ async def finished_watched_owners(
     if not ended:
         return []
     # Review (PR 1381, #1830), kept: another owner's run on a shared task wakes this
-    # owner too. The pass sets no mark and launches only from trials the group's boards
-    # store and the watcher reads, so a run those boards cannot count starts nothing and
-    # shows nothing, while a counted one launches without waiting for a reader.
+    # owner's pass too, but that pass sets no mark and launches only from trials the
+    # boards store and the watcher reads, so for a run they cannot count it changes
+    # nothing a reader sees; a counted run launches without waiting for a reader.
     return sorted(watched & await family_owners(session, families))
 
 

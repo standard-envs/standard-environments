@@ -172,14 +172,14 @@ async def mark_model_group_settings(
         .where(column == owner_id)
     )
     ids = []
-    for setup, definition, builder in rows:
+    for settings_id, definition, builder in rows:
         held = setup_families(definition)
         if families is not None and held is not None and not held & set(families):
             continue
         # A setup counts only the change's trials on the families it saved.
         sees = counted if counted is None or held is None else counted.on(held)
-        if sees is None or setup in stored or await sees(session, builder):
-            ids.append(setup)
+        if sees is None or settings_id in stored or await sees(session, builder):
+            ids.append(settings_id)
     if ids:
         await mark_setups(session, kind, ids, why, changes)
     return bool(ids)
