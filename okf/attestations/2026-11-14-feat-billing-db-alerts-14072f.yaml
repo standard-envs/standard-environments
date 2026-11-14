@@ -1,0 +1,21 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/feat-billing-db-alerts"
+  at: "2026-11-14T18:10:53Z"
+  kind: reread
+  status: pass
+  method: "Read step 1, the Alerts list and the Memory, CPU and Lock pile-ups sections against main_vm.tf (cloud_sql_memory, cloud_sql_cpu, cloud_sql_lock_waits) and alerting.tf (cost_line_jump, billing_failures); the incident figures come from read-only Monitoring timeSeries reads of cloudsql.googleapis.com/database/cpu/utilization (60 s mean, 2026-11-07 18:00 to 2026-11-14 18:00 UTC) and run.googleapis.com/job/completed_execution_count, and from the Cloud Run v2 executions list. main_vm.tftest.hcl a_pinned_database_cpu_reaches_the_operator and billing_job.tftest.hcl a_failed_or_timed_out_pass_reaches_the_operator failed before and pass after. The rest of the runbook was not re-read."
+  details: "Alerts (2026-11-14): step 1 names the CPU alert; the Alerts list adds 'ge-dev-pg CPU above 90%' and 'GE billing pass failed'; a new CPU section says what the CPU alert means and what to do when it fires."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/feat-billing-db-alerts"
+  at: "2026-11-14T18:10:55Z"
+  kind: reread
+  status: pass
+  method: "Read the main VM paragraph's alert sentences against main_vm.tf (cloud_sql_memory, cloud_sql_cpu, cloud_sql_lock_waits) and alerting.tf (billing_failures). The rest of the note was not re-read."
+  details: "The main VM paragraph counts three Cloud SQL alerts, adding CPU above 90% for 15 minutes, and names the failed ge-billing execution alert in alerting.tf."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/feat-billing-db-alerts"
+  at: "2026-11-14T18:10:58Z"
+  kind: reread
+  status: pass
+  method: "Read that sentence against alerting.tf billing_failures and billing_job.tf (max_retries 0, 21600 s timeout, watermark comment). The rest of the note, including the 2026-11-14 'two passes ran to the timeout' sentence from #1869, was not re-read or changed."
+  details: "The billing job paragraph says a failed or timed-out execution now emails the 'GE billing pass failed' alert instead of showing only in the execution list."

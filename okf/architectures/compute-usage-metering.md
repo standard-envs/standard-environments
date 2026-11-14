@@ -165,8 +165,8 @@ hours from Cloud Scheduler with its own CPU and connections: it imports the bill
 prices the books. It starts half an hour after the worker's `usage-close` sweep, which
 stays on the worker because only the worker reads a lane's phase report. Accounting left
 the worker on 2026-10-30, after a pass starved the dispatcher and no job started for 22
-minutes. A failed execution shows only in the job's execution list; the next pass starts
-from the import's watermark.
+minutes. Since 2026-11-14 a failed or timed-out execution emails the "GE billing pass
+failed" alert in `alerting.tf`; the next pass starts from the import's watermark.
 
 The import writes each window with one bulk insert, and `write_billed` reads every
 waiting line's attempts in one query, so neither costs a round trip per row.

@@ -46,6 +46,25 @@ run "the_job_runs_one_pass_and_keeps_its_released_image" {
   }
 }
 
+run "a_failed_or_timed_out_pass_reaches_the_operator" {
+  command = plan
+
+  variables {
+    alert_email = "ops@example.com"
+  }
+
+  assert {
+    condition = (
+      length(google_monitoring_alert_policy.billing_failures["ge-dev-main"].notification_channels) == 1
+      && google_monitoring_alert_policy.billing_failures["ge-dev-main"].conditions[0].condition_threshold[0].filter == "resource.type = \"cloud_run_job\" AND resource.labels.job_name = \"ge-billing\" AND metric.type = \"run.googleapis.com/job/completed_execution_count\" AND metric.label.result = \"failed\""
+      && google_monitoring_alert_policy.billing_failures["ge-dev-main"].conditions[0].condition_threshold[0].comparison == "COMPARISON_GT"
+      && google_monitoring_alert_policy.billing_failures["ge-dev-main"].conditions[0].condition_threshold[0].threshold_value == 0
+      && google_monitoring_alert_policy.billing_failures["ge-dev-main"].conditions[0].condition_threshold[0].duration == "0s"
+    )
+    error_message = "Cloud Run counts a timed-out execution as failed, so one failed execution of either kind emails the operator."
+  }
+}
+
 run "the_schedule_follows_the_worker_sweep" {
   command = plan
 

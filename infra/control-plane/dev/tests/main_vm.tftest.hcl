@@ -305,6 +305,27 @@ run "running_out_of_memory_reaches_the_operator" {
   }
 }
 
+run "a_pinned_database_cpu_reaches_the_operator" {
+  command = plan
+
+  variables {
+    main_vm_enabled = true
+    alert_email     = "ops@example.com"
+  }
+
+  assert {
+    condition = (
+      length(google_monitoring_alert_policy.cloud_sql_cpu["ge-dev-main"].notification_channels) == 1
+      && strcontains(google_monitoring_alert_policy.cloud_sql_cpu["ge-dev-main"].conditions[0].condition_threshold[0].filter, "resource.labels.database_id = \"${var.project_id}:ge-dev-pg\"")
+      && strcontains(google_monitoring_alert_policy.cloud_sql_cpu["ge-dev-main"].conditions[0].condition_threshold[0].filter, "metric.type = \"cloudsql.googleapis.com/database/cpu/utilization\"")
+      && google_monitoring_alert_policy.cloud_sql_cpu["ge-dev-main"].conditions[0].condition_threshold[0].comparison == "COMPARISON_GT"
+      && google_monitoring_alert_policy.cloud_sql_cpu["ge-dev-main"].conditions[0].condition_threshold[0].threshold_value == 0.9
+      && google_monitoring_alert_policy.cloud_sql_cpu["ge-dev-main"].conditions[0].condition_threshold[0].duration == "900s"
+    )
+    error_message = "CPU above 90% for fifteen minutes emails the operator."
+  }
+}
+
 run "a_lock_pileup_reaches_the_operator" {
   command = plan
 
@@ -402,6 +423,8 @@ run "every_production_alert_reaches_the_operator" {
         google_monitoring_alert_policy.job_failures["ge-dev-main"],
         google_monitoring_alert_policy.missed_events["ge-dev-main"],
         google_monitoring_alert_policy.cloud_sql_lock_waits["ge-dev-main"],
+        google_monitoring_alert_policy.cloud_sql_cpu["ge-dev-main"],
+        google_monitoring_alert_policy.billing_failures["ge-dev-main"],
         google_monitoring_alert_policy.uptime["site"],
         google_monitoring_alert_policy.uptime["api"],
       ] : length(policy.notification_channels) == 1
