@@ -339,6 +339,35 @@ async def test_taxonomy_route_serves_the_registry(client, users) -> None:
     assert "software_computing" in {term["key"] for term in axes["domain"]["terms"]}
 
 
+async def test_a_benchmark_spanning_every_domain_is_labelled_multiple(
+    client, users
+) -> None:
+    """Multiple is a benchmark domain the form offers, alone or beside real ones, and
+    a benchmark may name every capability."""
+    registry = (
+        await client.get("/custom-benchmarks/taxonomy", headers=as_user(OWNER))
+    ).json()
+    axes = {axis["axis"]: axis for axis in registry["axes"]}
+    labels = {term["key"]: term["label"] for term in axes["domain"]["terms"]}
+    assert labels.get("multiple") == "Multiple"
+    every_capability = [term["key"] for term in axes["capability"]["terms"]]
+    assert axes["capability"]["max_selections"] == len(every_capability) > 5
+
+    alone = await _create(client, {**BODY, "domain_keys": ["multiple"]})
+    assert alone["domain_keys"] == ["multiple"]
+    beside = await _create(
+        client,
+        {
+            **BODY,
+            "name": "Multiple beside two",
+            "domain_keys": ["multiple", "finance_accounting", "mathematics"],
+            "capability_keys": every_capability,
+        },
+    )
+    assert beside["domain_keys"] == ["multiple", "finance_accounting", "mathematics"]
+    assert beside["capability_keys"] == every_capability
+
+
 async def test_custom_benchmarks_never_enter_the_catalog(
     session, client, users
 ) -> None:

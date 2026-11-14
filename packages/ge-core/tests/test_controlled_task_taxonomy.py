@@ -6,6 +6,7 @@ import pytest
 
 from ge_core.ports import TaxonomyClassifier
 from ge_core.task_taxonomy import (
+    BENCHMARK_TAXONOMY_REGISTRY,
     TAXONOMY_CONFIDENCE_BAR,
     TAXONOMY_REGISTRY,
     AxisDecision,
@@ -116,6 +117,21 @@ def test_v1_registry_is_closed_ordered_and_uses_expected_limits() -> None:
     assert len({term.key for term in TAXONOMY_REGISTRY.terms}) == len(
         TAXONOMY_REGISTRY.terms
     )
+
+
+def test_benchmark_registry_adds_multiple_and_every_capability() -> None:
+    """A benchmark may say Multiple and name every capability; a task can do neither."""
+    benchmark = BENCHMARK_TAXONOMY_REGISTRY
+    multiple = benchmark.term(TaxonomyAxis.DOMAIN, "multiple")
+    assert multiple is not None and multiple.label == "Multiple"
+    assert multiple.sort_order == len(EXPECTED_LABELS[TaxonomyAxis.DOMAIN])
+    assert TAXONOMY_REGISTRY.term(TaxonomyAxis.DOMAIN, "multiple") is None
+    assert set(benchmark.terms) - set(TAXONOMY_REGISTRY.terms) == {multiple}
+    assert benchmark.version == TAXONOMY_REGISTRY.version
+    capability = benchmark.policy_for(TaxonomyAxis.CAPABILITY)
+    assert capability.max_selections == len(EXPECTED_LABELS[TaxonomyAxis.CAPABILITY])
+    for axis in (TaxonomyAxis.DOMAIN, TaxonomyAxis.ENVIRONMENT):
+        assert benchmark.policy_for(axis) == TAXONOMY_REGISTRY.policy_for(axis)
 
 
 def test_contracts_are_immutable_and_classifier_port_is_structural() -> None:

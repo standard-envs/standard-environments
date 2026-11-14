@@ -22,6 +22,26 @@ export const TEST_TAXONOMY: TaxonomyRegistry = {
   ],
 };
 
+/** Four capabilities, enough to show a list is not cut to its first one or first three. */
+export const WIDE_CAPABILITIES = [
+  { key: "coding_software_maintenance", label: "Software maintenance", definition: "Create, modify, debug, test, or review software." },
+  { key: "data_analysis_modeling", label: "Data Analysis & Modeling", definition: "Analyze or model structured data." },
+  { key: "research_information_retrieval", label: "Research & Information Retrieval", definition: "Find and synthesize information." },
+  { key: "memory_context_management", label: "Memory & Context Management", definition: "Retain information across interactions." },
+] as const;
+
+/** TEST_TAXONOMY as the benchmark registry serves it: with Multiple, and a capability cap of all its capabilities. */
+export const BENCHMARK_TAXONOMY: TaxonomyRegistry = {
+  ...TEST_TAXONOMY,
+  axes: TEST_TAXONOMY.axes.map((axis) =>
+    axis.axis === "domain"
+      ? { ...axis, terms: [...axis.terms, { key: "multiple", label: "Multiple", definition: "Spans more domains than three." }] }
+      : axis.axis === "capability"
+        ? { ...axis, maxSelections: WIDE_CAPABILITIES.length, terms: WIDE_CAPABILITIES }
+        : axis,
+  ),
+};
+
 /** A custom benchmark as the client reads it, with any field overridden. */
 export function customBenchmark(overrides: Partial<CustomBenchmark> = {}): CustomBenchmark {
   return {

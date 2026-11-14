@@ -6,7 +6,12 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import * as customBenchmarksApi from "@/data/custom-benchmarks-client";
 import * as datasetApi from "@/data/dataset-client";
-import { TEST_TAXONOMY, customBenchmark } from "@/data/custom-benchmarks.test-support";
+import {
+  BENCHMARK_TAXONOMY,
+  TEST_TAXONOMY,
+  WIDE_CAPABILITIES,
+  customBenchmark,
+} from "@/data/custom-benchmarks.test-support";
 import * as identityStore from "@/lib/identity-store";
 
 import CommunityBenchmarksPage from "./page";
@@ -51,6 +56,27 @@ it("lists published benchmarks with their owner, never the caller's private ones
   expect(screen.getByRole("link", { name: "Library" })).toHaveAttribute("href", "/benchmarks");
   expect(community).toHaveBeenCalledWith({}, expect.anything());
   expect(mine).not.toHaveBeenCalled();
+});
+
+it("shows a Multiple benchmark's card with every capability, not just the first", async () => {
+  vi.spyOn(customBenchmarksApi, "fetchTaxonomyRegistry").mockResolvedValue(BENCHMARK_TAXONOMY);
+  vi.spyOn(customBenchmarksApi, "fetchCommunityBenchmarks").mockResolvedValue([
+    customBenchmark({
+      name: "RandomBench",
+      visibility: "public",
+      taskCount: 330,
+      domainKeys: ["multiple"],
+      capabilityKeys: WIDE_CAPABILITIES.map((term) => term.key),
+    }),
+  ]);
+
+  renderPage();
+
+  expect(
+    await screen.findByText(
+      `330 tasks · Multiple · ${WIDE_CAPABILITIES.map((term) => term.label).join(", ")}`,
+    ),
+  ).toBeInTheDocument();
 });
 
 it("narrows the list by domain and says when nothing matches", async () => {

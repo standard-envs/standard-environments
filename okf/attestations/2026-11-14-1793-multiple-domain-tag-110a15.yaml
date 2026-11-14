@@ -1,0 +1,56 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/1793-multiple-domain-tag"
+  at: "2026-11-14T00:25:07Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Membership paragraph's taxonomy sentences against services/custom_benchmarks._axis_keys, routers/custom_benchmarks.read_taxonomy, benchmark_builder_tools.taxonomy and ge_core.task_taxonomy.BENCHMARK_TAXONOMY_REGISTRY, and the Community paragraph's card sentence against custom-benchmark-cards.tsx and the detail header dl in custom-benchmark-detail.tsx. Checked the opening paragraph's 32-key bound still sits above every registry cap (16 capability terms). test_a_benchmark_spanning_every_domain_is_labelled_multiple and the community-index and detail component tests cover it. The rest of the note was not re-read."
+  details: "Membership: keys validate against BENCHMARK_TAXONOMY_REGISTRY (task registry plus benchmark-only domain multiple, capability cap of every term); tasks keep the task registry. Community: a card shows primary domain and every capability; covers lists task_taxonomy.py."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/1793-multiple-domain-tag"
+  at: "2026-11-14T00:25:08Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Controlled benchmark taxonomy section against task_taxonomy.py: TAXONOMY_REGISTRY is unchanged (12 domains, 16 capabilities, 9 environments; caps 3, 5, 3) and BENCHMARK_TAXONOMY_REGISTRY adds only multiple and the capability cap. The seeded-table claim holds by test_controlled_taxonomy_registry_matches_core_v1, which passed unchanged. The rest of the note was not re-read."
+  details: "New paragraph: custom benchmarks label from BENCHMARK_TAXONOMY_REGISTRY; neither change reaches tasks, facets, sectors or the seeded table."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/1793-multiple-domain-tag"
+  at: "2026-11-14T00:25:10Z"
+  kind: reread
+  status: pass
+  method: "Re-read the taxonomy tool row against BenchmarkBuilderTools.taxonomy and dataset_filters.taxonomy_match (a filter key passes through, so multiple matches no labelled task). test_taxonomy_offers_every_axis_with_its_terms covers it. The rest of the note was not re-read."
+  details: "Tool table: taxonomy serves BENCHMARK_TAXONOMY_REGISTRY (every capability, domain multiple); filtering on multiple matches no labelled task."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/1793-multiple-domain-tag"
+  at: "2026-11-14T00:25:11Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because okf/datasets/custom-benchmarks.md changed. Searched the note for taxonomy, sector, definition and custom-benchmarks.md: its Sector text reads task assignments through analyze_sectors.py, which still uses TAXONOMY_REGISTRY, and its custom-benchmarks link is the Model not allowed rule, unchanged. The note body was not re-read."
+  details: "No change: sectors read task labels, which never carry multiple."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/1793-multiple-domain-tag"
+  at: "2026-11-14T00:25:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because docs_seed/custom-benchmarks.json changed. Searched the note for custom-benchmarks, block id and seed format: no rule names this guide. The change adds three blocks (a Labels heading and two paragraphs) with new unique ids; targets, source_refs and the seed format are unchanged, and test_docs_seed.py passed. The note body was not re-read."
+  details: "No change: one guide gains a Labels section."
+- note: "okf/architectures/benchmark-builder-evals.md"
+  by: "claude/1793-multiple-domain-tag"
+  at: "2026-11-14T00:28:15Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because okf/architectures/benchmark-builder.md changed (its taxonomy tool row). Searched the note for the taxonomy tool, max_selections, multiple and capability caps: no hits. Search filters and the catalog index still read TAXONOMY_REGISTRY. The note body was not re-read."
+  details: "No change: only the builder's taxonomy listing moved to BENCHMARK_TAXONOMY_REGISTRY."
+- note: "okf/architectures/catalog-search-index.md"
+  by: "claude/1793-multiple-domain-tag"
+  at: "2026-11-14T00:28:17Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because okf/architectures/benchmark-builder.md changed (its taxonomy tool row). Searched the note for the taxonomy tool, max_selections, multiple and capability caps: no hits. Search filters and the catalog index still read TAXONOMY_REGISTRY. The note body was not re-read."
+  details: "No change: only the builder's taxonomy listing moved to BENCHMARK_TAXONOMY_REGISTRY."
+- note: "okf/research/catalog-search-bakeoff-2026-11-09.md"
+  by: "claude/1793-multiple-domain-tag"
+  at: "2026-11-14T00:28:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because okf/architectures/benchmark-builder.md changed (its taxonomy tool row). Searched the note for the taxonomy tool, max_selections, multiple and capability caps: no hits. Search filters and the catalog index still read TAXONOMY_REGISTRY. The note body was not re-read."
+  details: "No change: only the builder's taxonomy listing moved to BENCHMARK_TAXONOMY_REGISTRY."

@@ -157,6 +157,12 @@ substantive subject, capability follows the evaluated behavior, and environment
 follows the interface and external state. Incidental tool use, arithmetic and
 answer formatting do not replace the subject.
 
+A user's custom benchmark takes its labels from `BENCHMARK_TAXONOMY_REGISTRY`: this
+registry plus the benchmark-only domain `multiple`, with a capability cap of all 16
+capability terms (#1793, 2026-11-13). Neither change reaches tasks. The classifier,
+facets and Analyze sectors read this registry only, and the seeded
+`task_taxonomy_registry_terms` table holds its terms only (`okf/datasets/custom-benchmarks.md`).
+
 New dataset publications classify a shared, bounded task record after curation
 and before publication. The record is the exact model-visible input and its
 canonical JSON bytes define the evidence digest. The instruction text is the first sorted declared step's `steps/<name>/instruction.md` for a task that declares `[[steps]]`, else the root

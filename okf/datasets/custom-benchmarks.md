@@ -238,6 +238,7 @@ covers:
   - "services/api/src/ge_api/custom_benchmark_limits.py"
   - "services/api/src/ge_api/schemas.py"
   - "services/api/src/ge_api/services/custom_benchmarks.py"
+  - "packages/ge-core/src/ge_core/task_taxonomy.py"
   - "services/api/src/ge_api/services/forks.py"
   - "services/api/src/ge_api/services/fork_run_returns.py"
   - "services/api/src/ge_api/db/tables/task_run_returns.py"
@@ -334,7 +335,8 @@ meaning Edit and Share access while published; `locked` says the fields and memb
 client reads it before offering a change.
 
 The Community page (`/benchmarks/custom`) lists them as cards naming their owner, with a search box and
-one domain and one capability select. A Library | Community switch sits beside Start A Campaign on the
+one domain and one capability select. A card, here and under My benchmarks, shows its task count, primary
+domain and every capability, joined by commas. The detail header lists every domain and capability. A Library | Community switch sits beside Start A Campaign on the
 Library and on the Community page, and the same switch inside Start A Campaign picks either kind of
 benchmark; each Community card the viewer can launch that holds a task offers Start A Campaign too.
 A campaign on a published benchmark pins its members at start, and unpublishing, archiving or
@@ -489,8 +491,14 @@ reorder deletes dropped members and renumbers the rest with one `UPDATE` over
 pass Postgres's 32,767 limit), never re-inserting a row, so it takes no lock on a member task; the `(benchmark_id,
 ordinal)` key is `DEFERRABLE INITIALLY IMMEDIATE` so one statement can permute
 it. Taxonomy keys are validated against
-`TAXONOMY_REGISTRY` (domain and capability need a primary, the registry's caps
-apply) and stored with its version. `visibility: public` is refused with 422 on create
+`BENCHMARK_TAXONOMY_REGISTRY` (domain and capability need a primary, the registry's caps
+apply) and stored with its version. That registry is the task registry `TAXONOMY_REGISTRY` with
+two changes (#1793, 2026-11-13). It adds the benchmark-only domain `multiple` ("Multiple"), for a
+benchmark spanning more domains than its 3 domain slots. Its capability cap equals the number of
+capability terms, so an owner can name every capability. The task classifier, catalog facets and
+Analyze sectors read the task registry only, and the seeded `task_taxonomy_registry_terms` table
+holds its terms only, so no task carries Multiple and a task still takes at most 5 capabilities.
+`GET /custom-benchmarks/taxonomy` and the builder's `taxonomy` tool serve the benchmark registry. `visibility: public` is refused with 422 on create
 and update; an admin publishes with `POST /custom-benchmarks/{id}/publish` (Publishing). Names are unique per owner among live benchmarks;
 archiving frees the name and refuses further edits, forks and launches (409).
 `GET /custom-benchmarks` is a `Page` (`limit`, `offset`) of the caller's live

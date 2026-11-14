@@ -127,6 +127,9 @@ async def test_taxonomy_offers_every_axis_with_its_terms(session) -> None:
     assert {axis["axis"] for axis in found["axes"]} == set(TaxonomyAxis)
     domain = next(row for row in found["axes"] if row["axis"] == "domain")
     assert domain["terms"][0].keys() == {"key", "label", "definition"}
+    assert domain["terms"][-1]["key"] == "multiple"
+    capability = next(row for row in found["axes"] if row["axis"] == "capability")
+    assert capability["max_selections"] == len(capability["terms"])
 
 
 async def test_search_tasks_returns_what_the_agent_chooses_by(session, users) -> None:
