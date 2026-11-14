@@ -188,7 +188,7 @@ export function useRunGroupRetryStates(
   groupIds: readonly string[],
   enabled: boolean,
 ) {
-  // 2026-11-14: one key for all groups re-read every group on any group's event, back to back.
+  // Each group has its own subscription, so one group's event re-reads only that group.
   useLiveReads(groupIds.map((groupId) => ({
     subjects: [enabled && liveSubject.runGroupRetry(groupId)],
     queryKey: runGroupRetryStateKey(devUserId, groupId),
