@@ -31,7 +31,7 @@ from ge_core.runner_publications import (
 )
 
 # Libraries and settings, not workflow code: re-importing them per run held the loop
-# past Temporal's 2 s deadlock timer (#1075); ge_worker.settings needs its libraries.
+# past Temporal's 2 s deadlock timer (#1075).
 WORKFLOW_RUNNER = SandboxedWorkflowRunner(
     restrictions=SandboxRestrictions.default.with_passthrough_modules(
         "ge_core",
