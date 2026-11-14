@@ -61,3 +61,17 @@
   status: unknown
   method: "Dependency-only: searched the body for retry-and-rerun, regrade, void and rerun; none matched. The diff adds one paragraph block with a fresh id to docs_seed/retry-and-rerun.json and no target or seed mechanics; test_docs_seed.py passes. The rest of the note was not read."
   details: "Attestation only: retry-and-rerun.json gains a paragraph on regrading, not rerunning, a trial whose agent left its result; the authoring flow this note describes is unchanged."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/1870-regrade-not-rerun"
+  at: "2026-11-14T19:22:48Z"
+  kind: reread
+  status: pass
+  method: "Re-read the void_trial bullet of run-submission.md and the failed attempt (verifier) row of run-outcome-classification.md against trial_policy._run_tree_kept, regradable_trial and rerunnable_trial, jobs.grading_source_refusal and grading_evidence_refusal (output_dir, LOCAL_SHIP_PHASE output_digest, retained_output_ref), regrade.recorded_version_refusal and regrade_task_choices/latest_regrade_choice; test_a_trial_whose_run_kept_no_tree_is_rerun_not_regraded fails before and passes after, and a read-only production cross-tab of _run_tree_kept against grading_evidence_refusal agreed on all 1,065 group trials with agent output. The rest of each note was not re-read."
+  details: "Both texts now say a trial is regraded instead of rerun only while its run kept the tree a regrade reads (a worker-local lane's output_dir and shipped grader tree, or a remote lane's retained_output_ref, _run_tree_kept); otherwise it is rerun. run-submission.md also says a Harbor RegradeError leaves the trial marked, since that refusal binds one version under one Harbor commit."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/1870-regrade-not-rerun"
+  at: "2026-11-14T19:22:48Z"
+  kind: reread
+  status: pass
+  method: "Re-read the void_trial bullet of run-submission.md and the failed attempt (verifier) row of run-outcome-classification.md against trial_policy._run_tree_kept, regradable_trial and rerunnable_trial, jobs.grading_source_refusal and grading_evidence_refusal (output_dir, LOCAL_SHIP_PHASE output_digest, retained_output_ref), regrade.recorded_version_refusal and regrade_task_choices/latest_regrade_choice; test_a_trial_whose_run_kept_no_tree_is_rerun_not_regraded fails before and passes after, and a read-only production cross-tab of _run_tree_kept against grading_evidence_refusal agreed on all 1,065 group trials with agent output. The rest of each note was not re-read."
+  details: "Both texts now say a trial is regraded instead of rerun only while its run kept the tree a regrade reads (a worker-local lane's output_dir and shipped grader tree, or a remote lane's retained_output_ref, _run_tree_kept); otherwise it is rerun. run-submission.md also says a Harbor RegradeError leaves the trial marked, since that refusal binds one version under one Harbor commit."

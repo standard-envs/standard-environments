@@ -6,15 +6,17 @@ from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import JSONB, JSONPATH
-from sqlalchemy.orm import InstrumentedAttribute
+from sqlalchemy.orm import InstrumentedAttribute, aliased
 
 from ge_api.db.tables import (
     Job,
+    JobProviderPhase,
     JobSubmission,
     Trial,
     TrialReward,
 )
 from ge_api.services.reward_policy import PREFERRED_REWARD_DIMENSION
+from ge_api.services.run_outputs import LOCAL_SHIP_PHASE
 from ge_core.harbor.attempt_outcome import (
     ATTEMPT_FAILURE_KEY,
     ATTEMPT_OUTCOME_KEY,
@@ -24,6 +26,7 @@ from ge_core.harbor.attempt_outcome import (
 )
 from ge_core.harbor.step_agents import STEPS_WITH_AGENT_JSONPATH
 from ge_core.harbor.trajectory_metrics import metric_number
+from ge_core.lanes import WORKER_LOCAL_ENVIRONMENTS
 from ge_core.models.trial import RewardStatus
 from ge_core.ports.runner import RunStatus
 
@@ -308,12 +311,38 @@ def missing_trial(trial: type[Trial] = Trial) -> sa.ColumnElement[bool]:
     )
 
 
+def _run_tree_kept(trial: type[Trial]) -> sa.ColumnElement[bool]:
+    """`grading_evidence_refusal`'s data rule in SQL: the run kept the tree a regrade
+    reads, a worker-local lane's shipped tree or a remote lane's `cas:` output."""
+    job = aliased(JobSubmission)
+    shipped = sa.exists().where(
+        JobProviderPhase.job_id == job.job_id,
+        JobProviderPhase.phase == LOCAL_SHIP_PHASE,
+        JobProviderPhase.output_digest.is_not(None),
+    )
+    return (
+        sa.exists()
+        .where(
+            job.job_id == trial.job_id,
+            sa.case(
+                (
+                    job.environment.in_(WORKER_LOCAL_ENVIRONMENTS),
+                    sa.and_(job.output_dir.is_not(None), shipped),
+                ),
+                else_=job.retained_output_ref.is_not(None),
+            ),
+        )
+        .correlate(trial)
+    )
+
+
 def regradable_trial(trial: type[Trial] = Trial) -> sa.ColumnElement[bool]:
     """Of a missing trial, whether the trial Regrade grades it again instead of a rerun:
-    its agent output is recorded, and it is void or its grader did not score (1870)."""
+    it kept its agent output and run tree, and is void or its grader did not score."""
     payload = trial.harbor_payload
     return sa.and_(
         agent_output(trial),
+        _run_tree_kept(trial),
         sa.or_(
             payload[ATTEMPT_OUTCOME_KEY].astext.is_distinct_from("failed"),
             # Code, not phase (review, issue 1870): the issue names only this code, and

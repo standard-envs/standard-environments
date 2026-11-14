@@ -1160,8 +1160,15 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   target, matched from the agent entry Harbor writes into `config.agent`. A trial
   whose agent produced a result (`agent_output`) is not rerun when it is void or when its
   grader did not score (a `verifier_not_scored` failed attempt); `regradable_trial`
-  decides this (issue 1870). The card marks such a trial for Regrade on its trial page,
-  and it counts as void or failed, never a 0, until a regrade scores it. Before 2026-11-14
+  decides this (issue 1870). It also needs the tree a regrade reads, the
+  `output_dir` and shipped `grader` phase tree of a worker-local lane or the
+  `retained_output_ref` of a remote one (`_run_tree_kept`, the SQL form of
+  `grading_evidence_refusal`'s data rule); a trial whose run kept neither is rerun,
+  since its regrade would be refused. A trial Harbor already refused
+  (`RegradeError`) stays marked: that refusal binds one version under one Harbor
+  commit (`recorded_version_refusal`). The card marks such a trial for Regrade on its
+  trial page, and it counts as void or failed, never a 0, until a regrade scores it.
+  Before 2026-11-14
   every failed attempt was rerun, and the rerun discarded an answer that only needed
   grading. When such an attempt demoted its one-slot job to FAILED, the job takes the
   failed-run path below (Retry failed, Regrade) instead. The slot's execution moves
