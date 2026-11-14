@@ -19,3 +19,10 @@
   status: pass
   method: "Read that sentence against alerting.tf billing_failures and billing_job.tf (max_retries 0, 21600 s timeout, watermark comment). The rest of the note, including the 2026-11-14 'two passes ran to the timeout' sentence from #1869, was not re-read or changed."
   details: "The billing job paragraph says a failed or timed-out execution now emails the 'GE billing pass failed' alert instead of showing only in the execution list."
+- note: "okf/adrs/adr-0011-main-vm-hosting.md"
+  by: "claude/feat-billing-db-alerts"
+  at: "2026-11-14T18:23:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the ADR for alert, cpu, monitor, memory and lock: no line outside the frontmatter matches, so it says nothing about the alert policies this PR adds to main_vm.tf. The ADR's body was not re-read."
+  details: "main_vm.tf gained the cloud_sql_cpu alert policy; the ADR does not describe alerting and is unchanged."
