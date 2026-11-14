@@ -226,6 +226,8 @@ async def job_database(isolated_engine, monkeypatch) -> AsyncIterator[None]:
         "GE_WORKER_BILLING_EXPORT_TABLE",
         "ge-billing-dev.billing_export.gcp_billing_export_resource_v1_0A1B2C_3D4E5F_6A7B8C",
     )
+    # Review note: the suite's autouse `_reset_settings_cache` clears this cache at each
+    # test's setup and teardown, so no later test reads these settings.
     get_api_settings.cache_clear()
     await dispose_engine()
     try:

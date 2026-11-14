@@ -22,6 +22,9 @@ logger = logging.getLogger(__name__)
 
 #: Postgres cancels a pass's statement that runs longer. On 2026-11-14 one statement
 #: held both Cloud SQL cores for hours; after #1869 the slowest takes 0.6 to 3 s.
+# Review note: no statement grows with a run of missed passes. The import writes one
+# export day per transaction, Postgres times each executemany row alone, `allocate_day`
+# reads one day, and the waiting-row reads scale with whole tables (0.06 to 3 s today).
 STATEMENT_LIMIT: Final = timedelta(minutes=5)
 
 
@@ -34,6 +37,10 @@ def billing_sessions(
 
     sessions = get_sessionmaker()
     setting = f"{limit // timedelta(milliseconds=1)}ms"
+    # Review note: one listener per engine; only `_main` calls this, once per process,
+    # and `dispose_engine` drops the engine with its listeners.
+    # Review note: not asyncpg `server_settings` in `connect_args`: on Cloud SQL the
+    # engine's `async_creator` is called with no arguments, so the setting never lands.
     event.listen(
         get_engine().sync_engine, "connect", partial(_limit_statements, setting)
     )
