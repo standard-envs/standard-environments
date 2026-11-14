@@ -36,3 +36,10 @@
   status: pass
   method: "Re-read the merged Claims bullet (N of M open), the Names bullet, the launcher paragraph and the Convert paragraph against campaign-copy.ts, campaign-start.tsx, campaign-join.tsx, round-completion.tsx, run-now-toggle.tsx, range-fields.tsx and the campaign prop (notice optional, rendered only when set; beside) in benchmark-run-launcher.tsx. Did not re-read the API, worker, reconcile, board, standings or leaderboard sections, which this merge did not touch."
   details: "Merged main (PR 1844, RunNowToggle beside Start campaign, notes removed) into fix/campaign-open-count. The launcher paragraph now takes main's Run immediately toggle wording and says no start, join or Convert form passes a notice or shows a notice paragraph, the public-name disclosure included; PUBLIC_NAME_NOTE is gone. The N of M open explanation from this branch stays."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/fix-campaign-open-count"
+  at: "2026-11-14T06:30:18Z"
+  kind: reread
+  status: pass
+  method: "After the merge with main: re-read the launcher paragraph against campaign-start.tsx, campaign-join.tsx, round-completion.tsx and campaign-copy.ts. Removed one sentence claiming the Campaigns guide carries what the removed notices said, which was not checked note by note against docs_seed/campaigns.json. The rest of the note was not re-read in this pass."
+  details: "Dropped the unverified claim about the guide from the launcher paragraph."
