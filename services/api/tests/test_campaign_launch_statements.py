@@ -71,7 +71,7 @@ async def test_a_start_runs_no_statement_per_pledged_task(
 
     two, eight = await start(1, "two"), await start(7, "eight")
 
-    assert eight - two <= 2
+    assert eight == two
     assert await session.scalar(sa.select(sa.func.count()).select_from(JobEnv)) >= 10
 
 
@@ -91,7 +91,7 @@ async def test_a_join_runs_no_statement_per_pledged_task(
     joined, eight = await _counted(client, session, url, _range(run, 3, 10, "eight"))
 
     assert joined["claimed"] == 8
-    assert eight - two <= 2
+    assert eight == two
     bound = await session.scalar(
         sa.select(sa.func.count())
         .select_from(CampaignTask)

@@ -2353,8 +2353,8 @@ one INSERT for the whole launch (`JobSubmission.job_id` takes a client `uuid4` d
 is the insert sentinel). A job on a priced gateway route still flushes on its own, so a
 failed insert rolls back before its route is abandoned, and so does a job running a draft
 revision, since no relationship orders its `DraftRevisionRun` insert after the job. The loop also holds the launch's
-credential row, since a session holds rows weakly and each child's `session.get` would
-otherwise read a collected row again. An added task now adds no statement
+agent and judge credential rows, since a session holds rows weakly and each child's
+`session.get` would otherwise read a collected row again. An added task now adds no statement
 (`test_each_added_task_adds_no_statement`): a local 500-task campaign start with a judge
 went from 1,591 statements to 94, and production starts ran about 2,400 (2026-11-14). Comparisons share
 the same cover and admission across their versions.

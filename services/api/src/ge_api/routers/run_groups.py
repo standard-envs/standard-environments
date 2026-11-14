@@ -389,13 +389,13 @@ async def _fan_out_group(
     skill_overlay = await launch_overlay_record(
         session, principal, launch.skill_overlay_id
     )
-    # A session holds loaded rows weakly; holding the launch's key here lets each
-    # child's `session.get` find it rather than read it again after collection.
-    held_key = (
-        await session.get(UserCredential, launch.credential_id)
-        if launch.credential_id is not None
-        else None
-    )
+    # A session holds loaded rows weakly; holding the launch's keys here lets each
+    # child's `session.get` find them rather than read them again after collection.
+    _held_keys = [
+        await session.get(UserCredential, credential_id)
+        for credential_id in (launch.credential_id, launch.judge_credential_id)
+        if credential_id is not None
+    ]
     jobs = []
     for selected, resolved in zip(prepared.tasks, resolved_sandboxes, strict=True):
         pending: ImagePublishPending | None = None
@@ -467,8 +467,10 @@ async def _fan_out_group(
         )
         jobs.append(job)
     # One flush writes every child's rows, a statement per table rather than per task.
+    # Review finding shown invalid: this flush needs no rollback of its own. A job with
+    # gateway state (a prepared route) flushed in `submit_task_job`, and a failure here
+    # reaches `_release` or the request's rollback, as before.
     await session.flush()
-    del held_key
     group = await finalize_run_group(
         session,
         principal,
