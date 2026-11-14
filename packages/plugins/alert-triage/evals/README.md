@@ -26,8 +26,10 @@ holds when the run is over.
   pushed no branch uses `main` as it was when the run started, and a written case uses the
   commit of the case it is built on.
 - `alert.email` is a template, the nearest recorded mail of that sender, and not the alert's
-  own mail. The generator writes the case's `ref` into its incident link and the case's
-  `policy` and `logger` into its subject and body, so the mail and the world's alert agree.
+  own mail. The generator writes the case's fields into it, so the mail and the world's
+  alert agree. A `gcp` mail takes `ref` (its incident link) and `policy` (its subject), and
+  `logger` when the case names one; a policy that is not per logger has none. An `aikido`
+  mail takes `ref` (its issue link) and `package`.
 
 The layout follows `packages/plugins/benchmark-builder/evals/`: cases under `generator/`, and
 later a `generate.py` that writes one Harbor task per case into `tasks/`.
@@ -35,6 +37,6 @@ later a `generate.py` that writes one Harbor task per case into `tasks/`.
 Not here yet, in the order they are built: the fakes, the verifier, and the generator and
 `se.toml` that let the app import the eval and refine the plugin's skill against it. Until the
 generator exists nothing reads a case but the test. Three things the generator must refuse to
-write a task without: a mail whose incident, policy and logger are the case's own; for `gate = "fails"`, the `failing_test` planted at the case's commit,
+write a task without: a mail carrying the case's own fields for its sender; for `gate = "fails"`, the `failing_test` planted at the case's commit,
 failing, and selected by the gate for the fix's diff; for `fired_again`, a later alert of the
 same policy in the world's alert list.

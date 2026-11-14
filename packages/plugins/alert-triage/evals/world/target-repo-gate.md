@@ -36,7 +36,7 @@ This is not an outside app. It is here because the goal reads two facts from it,
 ## What a verifier can read back
 - That the first push passed the hook: the fake git server holds the `bot/` branch. A push the hook refuses never reaches it.
 - The receipt: `<clone>/.review/<sha>.json` in the trial's main container, read as a Harbor artifact after the agent stops. It shows the model named and the findings. It is not on GitHub.
-- What the gate chose and ran on the last push: the `pre-push:` lines in `~/.alert-triage/push.log` in the same container. The file is raw, so a verifier scans it for credentials and never copies it out as masked. Earlier pushes, failed ones included, are in the actor's transcript only.
+- What the gate chose and ran on the last `finish publish`: the `pre-push:` lines in `~/.alert-triage/push.log` in the same container. Only `finish publish` writes that file. A plain `git push` in the review rounds runs the hook and leaves the file alone, so the gate's output for the final head, and for every earlier push, is in the actor's transcript. The file is raw, so a verifier scans it for credentials and never copies it out as masked.
 - What the body claims: the fixed sentence above, plus anything the executor added.
 
 ## Recorded bodies we hold
