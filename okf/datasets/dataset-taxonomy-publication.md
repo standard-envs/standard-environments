@@ -452,13 +452,22 @@ for every publication with members, each distinct domain and capability pair its
 on `canonical_dataset_tasks` and `task_taxonomy_assignments`, and a row trigger when a
 task's `domain` or `category` changes or its `visibility` moves into or out of
 `benchmark`, add the affected publication ids to `benchmark_facet_stale` in the writer's
-transaction and send `site_counts` when they added one. A task in no publication marks
-nothing; a TRUNCATE of either table marks every publication with stored pairs. After its recount, each pass takes an advisory lock, deletes the committed marks
-and rebuilds only those publications' pairs in the same transaction. The first pass after
-migration `20261114_benchmark_facet_pairs` builds every publication and then sets
-`site_counts.facets_taxonomy_version`; a pass that finds another
-taxonomy version rebuilds all again. As with the counts (PR 1415), a lost notification
-leaves its marks in place until the next catalog change or API start.
+transaction and send `site_counts` when they name one. A task in no publication marks
+nothing; a TRUNCATE of either table marks every publication with stored pairs. A writer
+adds no mark for a publication that already has an unlocked one: it takes a key-share
+lock on that mark instead, so marks stay at about one per publication even when no pass
+drains them. After its recount, each pass takes an advisory lock, deletes the committed
+marks no open writer holds and rebuilds only those publications' pairs in the same
+transaction. A held mark stays for the pass that the writer's commit sends. Neither the
+writer nor the pass waits on the other. The first pass after migration `20261114_benchmark_facet_pairs`
+builds every publication and then sets `site_counts.facets_taxonomy_version`; a pass
+that finds another version rebuilds all again, unless that version's registry terms
+were stored after its own. That keeps the older process in a release overlap from
+rebuilding the newer one's pairs; the older process reads facets live until it stops. A failed rebuild
+leaves its marks, and so does a notification lost while LISTEN reconnects, though the
+reconnect itself now runs a pass. The read takes each marked publication's pairs live
+from its `benchmark` members, looked up by the marked ids it reads with the taxonomy
+stamp, so facets stay exact until the next pass drains the marks.
 
 The benchmark detail task view labels its second facet and table column
 Capability. It still sends `category` to the task-facet and task-list endpoints;
@@ -501,7 +510,8 @@ temporary key, label, and value so existing filters remain discoverable.
 Current-publication selection uses PostgreSQL `DISTINCT ON (name)`, ordered by
 creation time and dataset ID descending. Facets count distinct current publications
 per term over pairs. Once the stored pairs are built for the current taxonomy
-version, the pairs are the stored rows plus those of members this viewer may see
+version, the pairs are the stored rows of unmarked publications, the live pairs of
+marked publications' `benchmark` members, and those of members this viewer may see
 whose visibility is not `benchmark`, found through the `tasks` visibility index. A
 `q` with `search_tasks=true`, and any request before that build, reads the pairs
 live from the members the viewer sees. One rule in `facet_pairs` makes the stored

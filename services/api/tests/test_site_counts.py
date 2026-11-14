@@ -293,6 +293,21 @@ async def test_a_burst_of_notifications_runs_one_more_recount(monkeypatch) -> No
     assert passes == [False, False]
 
 
+async def test_a_listener_reconnect_runs_a_pass(monkeypatch) -> None:
+    """A notice sent while LISTEN reconnects is lost, so the reconnect runs a pass."""
+    passes: list[bool] = []
+
+    async def recorded_pass(start: bool) -> None:
+        """Stands in for a recount and facet rebuild."""
+        passes.append(start)
+
+    publisher = site_counts_service.SiteCountsPublisher(None, None)  # type: ignore[arg-type]
+    monkeypatch.setattr(publisher, "_pass", recorded_pass)
+    publisher.resync()
+    await _settle(publisher)
+    assert passes == [False]
+
+
 async def test_a_library_failure_keeps_the_last_count(
     session: AsyncSession, monkeypatch
 ) -> None:

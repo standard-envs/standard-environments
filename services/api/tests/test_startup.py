@@ -568,6 +568,8 @@ async def test_lifespan_listens_for_task_qa_events(monkeypatch) -> None:
     assert seen["on_disconnect"] == (command_wakes.resync, worker_wakes.disconnect)
     # The landing's counts recount on catalog notifications through the same connection.
     assert channels[SITE_COUNTS_CHANNEL].__func__ is SiteCountsPublisher.receive
+    # A lost notice would leave facet marks waiting, so a reconnect runs a pass too.
+    assert seen["on_reconnect"][4].__func__ is SiteCountsPublisher.resync
 
 
 async def test_lifespan_counts_only_while_listening(monkeypatch, tmp_path):

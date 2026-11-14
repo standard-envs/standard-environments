@@ -26,3 +26,24 @@
   status: unknown
   method: "Dependency-only: Named only because db/tables/__init__.py now exports BenchmarkFacetPair and BenchmarkFacetStale. Searched each note for facet, site_counts, benchmark_facet and db/tables/__init__; the only hits are their source lists and older attestation text. The notes' bodies were not re-read."
   details: "db/tables/__init__.py exports the two new facet tables; nothing these notes describe changed."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/perf-dataset-facets"
+  at: "2026-11-14T23:06:24Z"
+  kind: reread
+  status: pass
+  method: "Re-read the stored facet pairs paragraph (site counts pass) and the facet read paragraph (current-publication selection) against migration 20261114_benchmark_facet_pairs (mark function, triggers, stale index), services/dataset_facets.py (rebuild_benchmark_facets, _registered, _stored_pairs, benchmark_facets) and services/site_counts.py (resync, _pass), and checked them with test_benchmark_facets.py red then green. The rest of the note was not re-read."
+  details: "Marks dedupe against an unlocked existing mark under a key-share lock; the rebuild skips held marks; an older taxonomy's process leaves newer pairs alone; reads take marked publications live; facets_built_at removed; LISTEN reconnect runs a pass."
+- note: "okf/architectures/live-events.md"
+  by: "claude/perf-dataset-facets"
+  at: "2026-11-14T23:06:36Z"
+  kind: reread
+  status: pass
+  method: "Re-read the task_qa_wakes.py bullet (listener supervision and reconnect resync) against main.py's on_reconnect tuple and SiteCountsPublisher.resync, checked with test_startup.py::test_lifespan_listens_for_task_qa_events and test_site_counts.py::test_a_listener_reconnect_runs_a_pass red then green. The rest of the note was not re-read."
+  details: "The reconnect hooks now include SiteCountsPublisher.resync."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/perf-dataset-facets"
+  at: "2026-11-14T23:07:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because live-events.md, which it lists as a resource, gained one sentence on SiteCountsPublisher.resync. Searched the note for live-events, reconnect, site_counts and resync; the only hit is its resource list. The note's body was not re-read."
+  details: "live-events.md says the LISTEN reconnect hooks now include the site counts pass; nothing this note describes changed."

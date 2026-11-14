@@ -174,10 +174,25 @@ async def rebuild_benchmark_facets(session: AsyncSession) -> None:
     )
 
 
-def _stored_pairs(principal: Principal | None) -> sa.CompoundSelect:
-    """The stored pairs plus the pairs of members only this viewer may see."""
-    viewer_only = _members(Task.visibility.in_(NOT_STORED), visible_to(principal))
-    return sa.union_all(sa.select(*_STORED), facet_pairs(viewer_only))
+def _stored_pairs(principal: Principal | None, marked: list[UUID]) -> sa.CompoundSelect:
+    """Unmarked publications' stored pairs, the *marked* ones' benchmark members read
+    live, and the members only this viewer may see."""
+    stored = sa.select(*_STORED)
+    viewer_only = facet_pairs(
+        _members(Task.visibility.in_(NOT_STORED), visible_to(principal))
+    )
+    if not marked:
+        return sa.union_all(stored, viewer_only)
+    ids = sa.bindparam("marked", marked, type_=ARRAY(sa.Uuid))
+    waiting = _members(
+        Task.visibility == TaskVisibility.BENCHMARK,
+        Membership.dataset_id == sa.any_(ids),
+    )
+    return sa.union_all(
+        stored.where(Pair.dataset_id != sa.all_(ids)),
+        facet_pairs(waiting),
+        viewer_only,
+    )
 
 
 def _live_pairs(
@@ -204,13 +219,20 @@ async def benchmark_facets(
     if filters.q and filters.search_tasks:
         filters = await with_text_task_ids(filters)
         source = _live_pairs(principal, filters)
-    elif (
-        await session.scalar(sa.select(SiteCounts.facets_taxonomy_version))
-        == TAXONOMY_REGISTRY.version
-    ):
-        source = _stored_pairs(principal)
     else:
-        source = _live_pairs(principal, filters)
+        # Review: folding this read into the facet query was weighed and rejected.
+        # The marked ids shape that query: planned without them, the marked branch
+        # seq-scanned tasks, memberships and assignments (measured 2026-11-14).
+        marks = sa.select(sa.func.array_agg(sa.distinct(Stale.dataset_id)))
+        built, marked = (
+            await session.execute(
+                sa.select(SiteCounts.facets_taxonomy_version, marks.scalar_subquery())
+            )
+        ).one()
+        if built == TAXONOMY_REGISTRY.version:
+            source = _stored_pairs(principal, marked or [])
+        else:
+            source = _live_pairs(principal, filters)
     pairs = source.cte("facet_pairs")
     selected = {
         TaxonomyAxis.DOMAIN: filters.domains,

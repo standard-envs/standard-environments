@@ -138,6 +138,10 @@ class SiteCountsPublisher:
         """A catalog commit notified: recount now, or once more after this pass."""
         self._wake(start=False)
 
+    def resync(self) -> None:
+        """LISTEN reconnected, so a notice may have been lost meanwhile: run a pass."""
+        self._wake(start=False)
+
     def _wake(self, *, start: bool) -> None:
         """Start a pass, or mark the running one to repeat once when it ends."""
         self._starting = self._starting or start
@@ -178,7 +182,8 @@ class SiteCountsPublisher:
                 await rebuild_benchmark_facets(session)
                 await session.commit()
         except Exception:
-            # The marks roll back with it; the next change or API start rebuilds them.
+            # The marks roll back with it, and reads take those publications live until
+            # the next change, reconnect or API start rebuilds them (Code rule 10).
             logger.warning("could not rebuild the benchmark facets", exc_info=True)
 
     async def close(self) -> None:

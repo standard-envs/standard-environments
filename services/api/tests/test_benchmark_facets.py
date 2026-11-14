@@ -495,6 +495,20 @@ async def test_a_truncate_marks_every_stored_publication(session, users) -> None
     assert await _stored(session) == set()
 
 
+async def test_marked_publications_read_live_until_a_rebuild_drains_them(
+    session, users
+) -> None:
+    """A failed rebuild, or a notice lost while LISTEN reconnects, leaves the marks
+    and the old pairs; every viewer still reads what the live statement reads."""
+    catalog = await _catalog(session)
+    await rebuild_benchmark_facets(session)
+    catalog["authored"].visibility = TaskVisibility.PRIVATE
+    catalog["authored"].domain = "mathematics"
+    await session.flush()
+    assert await _marked(session) == {catalog["alpha"]}
+    await _assert_parity(session)
+
+
 async def _register_version(session: AsyncSession, version: str, at: str) -> None:
     """Copy the registry's terms under *version*, registered at *at*."""
     term = TaskTaxonomyRegistryTerm
@@ -824,3 +838,30 @@ async def test_the_stored_read_reaches_members_only_for_viewer_only_tasks(
         ), (name, plan)
         indexed = [node for node in _plan_nodes(plan) if "Index Name" in node]
         assert any("visibility" in node["Index Name"] for node in indexed), (name, plan)
+
+
+async def test_a_marked_publication_is_read_live_by_index(session, users) -> None:
+    """While its mark waits for a rebuild, the read looks up only the marked
+    publication's members, by index."""
+    small = await _sized_catalog(session)
+    await rebuild_benchmark_facets(session)
+    pinned = sa.select(CanonicalDatasetTask.task_id).where(
+        CanonicalDatasetTask.dataset_id == small
+    )
+    await session.execute(
+        sa.update(Task).where(Task.task_id.in_(pinned)).values(category="Mathematics")
+    )
+    assert await _marked(session) == {small}
+    for name, principal in PRINCIPALS.items():
+        (plan,) = await _plans(
+            session,
+            partial(benchmark_facets, principal, session, PublicationFilters()),
+            "benchmark_facet_pairs",
+        )
+        scans = _member_scans(plan)
+        assert all(
+            node["Node Type"] in ("Index Scan", "Index Only Scan", "Bitmap Heap Scan")
+            for node in scans
+        ), (name, plan)
+        members = [n for n in scans if n["Relation Name"] == "canonical_dataset_tasks"]
+        assert any("dataset_id" in n.get("Index Cond", "") for n in members), plan
