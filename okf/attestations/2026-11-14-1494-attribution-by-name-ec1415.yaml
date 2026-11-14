@@ -96,3 +96,17 @@
   status: unknown
   method: "Dependency-only: Searched the body for Recent conversations, owner and Settings > Plugins; no claim rests on the conversation label. Not re-read otherwise."
   details: "Named because benchmark-builder.md's Recent conversations bullet now says chats are named by owner."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/1494-attribution-by-name"
+  at: "2026-11-14T05:58:51Z"
+  kind: reread
+  status: pass
+  method: "Review round (2026-11-14): read the Profiles and names paragraph against review.py claim, services/profile.py UNNAMED and person-name.tsx; read the proposal-attribution paragraph against docs-feedback.tsx and docs-discussion.tsx. The rest of each note was not re-read."
+  details: "Docs suggestion and comment authors with no stored name read Unnamed, not Contributor; the review queue refusal names the holder by saved name or Unnamed."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/1494-attribution-by-name"
+  at: "2026-11-14T05:58:51Z"
+  kind: reread
+  status: pass
+  method: "Review round (2026-11-14): read the Profiles and names paragraph against review.py claim, services/profile.py UNNAMED and person-name.tsx; read the proposal-attribution paragraph against docs-feedback.tsx and docs-discussion.tsx. The rest of each note was not re-read."
+  details: "Docs suggestion and comment authors with no stored name read Unnamed, not Contributor; the review queue refusal names the holder by saved name or Unnamed."

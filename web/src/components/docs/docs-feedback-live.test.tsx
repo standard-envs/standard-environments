@@ -71,12 +71,14 @@ describe("proposal live updates", /** Group proposal live updates checks. */ () 
     expect(line).not.toHaveTextContent("operator-id");
   });
 
-  it("reads Unnamed for a decider who saved no name, never their account id", /** A decider with no saved name reads Unnamed. */ async () => {
+  it("reads Unnamed for an author and a decider who saved no name, never their account id", /** People with no saved name read Unnamed. */ async () => {
     await openProposals();
-    state.items = [{ ...proposal("Reviewed change"), status: "rejected", decided_by: "operator-id", decided_by_name: null, decided_at: "2026-11-05T12:00:00Z" }];
+    state.items = [{ ...proposal("Reviewed change"), status: "rejected", author_name: null, decided_by: "operator-id", decided_by_name: null, decided_at: "2026-11-05T12:00:00Z" }];
     fireEvent.change(screen.getByLabelText("Status"), { target: { value: "rejected" } });
     const line = await screen.findByText(/^Decided by Unnamed/);
     expect(line).not.toHaveTextContent("operator-id");
+    expect(screen.getByText("Unnamed")).toBeVisible();
+    expect(screen.queryByText("Contributor")).toBeNull();
   });
 
 });

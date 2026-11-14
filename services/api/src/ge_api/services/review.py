@@ -57,8 +57,8 @@ from ge_api.services.bundles import (
     parse_bundle_off_loop,
 )
 from ge_api.services.controlled_taxonomy import inherit_task_taxonomy
-from ge_api.services.dataset_leaderboard import contributor_label
 from ge_api.services.orgs import org_refusal
+from ge_api.services.profile import UNNAMED
 from ge_api.services.submission_eligibility import (
     SubmissionEligibilityCode,
     SubmissionEligibilityError,
@@ -456,9 +456,7 @@ async def claim(
                 User.user_id == submission.assigned_reviewer_id
             )
         )
-        raise ReviewForbidden(
-            f"already assigned to {contributor_label(holder, attributed=True)}"
-        )
+        raise ReviewForbidden(f"already assigned to {holder or UNNAMED}")
     submission.assigned_reviewer_id = principal.user_id
     return await transition(session, submission, ReviewState.IN_REVIEW)
 

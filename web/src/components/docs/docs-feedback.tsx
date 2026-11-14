@@ -101,7 +101,7 @@ function ProposalCard({ proposal, page, pages, expanded, onToggle, returnTo }: {
   });
   const stale = Boolean(draft.data && draft.data.revision_id !== proposal.base_revision_id);
   return <article className="space-y-3 rounded border border-border-soft p-3 text-sm">
-    <div className="flex flex-wrap items-center gap-2 text-xs text-muted"><span className="font-medium text-text">{proposal.author_name || "Contributor"}</span>
+    <div className="flex flex-wrap items-center gap-2 text-xs text-muted"><span className="font-medium text-text">{proposal.author_name || UNNAMED}</span>
       <span>{proposal.kind === "new_page" ? `New page: ${proposal.title}` : proposal.kind === "replace" ? "Replace section" : "Insert section"}</span><span>{proposal.status}</span>
     </div>
     {proposal.kind === "new_page" && <div className="text-xs text-muted">

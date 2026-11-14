@@ -592,7 +592,8 @@ interface KeptFile {
 interface KeptRow {
   readonly id: string;
   readonly createdAt: string;
-  /** What the row is, or the account it belongs to, which the line names by `PersonName`. */
+  /** What the row is, or the account it belongs to, which the line names by `PersonName`.
+   *  Review note: one union, not an optional owner field, so no row carries both or neither. */
   readonly what: string | { readonly userId: string };
   readonly detail: string;
   readonly status: string;

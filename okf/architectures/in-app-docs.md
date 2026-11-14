@@ -238,7 +238,8 @@ into a private draft or reject it with a nonblank reason; stale bases cannot ove
 newer draft. Each new decision stores the
 operator's user ID, display name if available, and time. The proposal card shows
 "Decided by" with that stored name, or "Unnamed" when none was stored, and never the user
-ID (since #1494). Pre-existing decisions have
+ID (since #1494); the card's author and a discussion comment's author also read "Unnamed"
+with no stored name, where they read "Contributor" before. Pre-existing decisions have
 unknown audit fields; the migration does not invent attribution. Readers cannot see
 private proposals or accepted draft revision IDs.
 Proposal pages share the discussion collection's encoded-content budget and contiguous

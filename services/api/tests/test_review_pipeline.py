@@ -908,7 +908,7 @@ async def test_a_taken_submission_names_its_reviewer_never_their_account_id(
     )
     with pytest.raises(ReviewForbidden) as unnamed:
         await claim(session, submission, second)
-    assert str(unnamed.value) == "already assigned to Contributor"
+    assert str(unnamed.value) == "already assigned to Unnamed"
 
 
 async def test_approval_moves_the_submission_and_credits_the_contributor(
