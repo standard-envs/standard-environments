@@ -16,7 +16,7 @@ from ge_api.db.tables import (
     PublicBenchmark,
     PublicBenchmarkPart,
 )
-from ge_api.public_benchmark_schemas import PublicRunChunk
+from ge_api.public_benchmark_schemas import PublicAnalysis, PublicRunChunk
 
 
 async def _benchmark(session, owner: str) -> CustomBenchmark:
@@ -214,3 +214,40 @@ def test_a_document_model_refuses_an_unknown_field() -> None:
     """A new field on the app's read cannot reach the page by accident."""
     with pytest.raises(ValidationError, match="job_id"):
         PublicRunChunk(runs=[], job_id="anything")
+
+
+@pytest.mark.parametrize(
+    ("path", "field"),
+    [
+        ((), "gate"),
+        (("terms", "a"), "color"),
+        (("domains", 0), "thin"),
+        (("pairs", 0), "cells"),
+        (("pairs", 0, "means", 0), "tasks"),
+        (("models", 0), "rank"),
+    ],
+)
+def test_the_analysis_model_is_closed_at_every_level(path, field) -> None:
+    """A new field on the app's sector section reaches the page only by being named."""
+    document: dict = {
+        "terms": {"a": {"label": "A", "definition": "What A is."}},
+        "domains": [{"key": "a", "tasks": 5}],
+        "unlabelled": 0,
+        "pairs": [
+            {
+                "domain": "a",
+                "capability": "a",
+                "tasks": 5,
+                "means": [{"mean": 0.5, "scored": 4}, None],
+            }
+        ],
+        "models": [
+            {"model": "m", "harness": "h / 1", "reasoning": "high", "unfinished": False}
+        ],
+    }
+    node = document
+    for step in path:
+        node = node[step]
+    node[field] = 1
+    with pytest.raises(ValidationError, match=field):
+        PublicAnalysis(**document)

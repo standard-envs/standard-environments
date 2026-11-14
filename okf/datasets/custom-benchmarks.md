@@ -375,10 +375,47 @@ and no domain or capability. A card opens `/benchmarks/?listing=<id>`, the bench
 build, so one page serves both, and a listing's id in the query string is what names it.
 
 `public_benchmarks` holds each listing and its saved setup. `public_benchmark_parts` holds the documents the pages
-read: `card`, `leaderboard`, `status`, `tasks:<n>` and `runs:<n>`, split on `ordinal // 50`, so removing a member
+read: `card`, `leaderboard`, `status`, `analysis`, `tasks:<n>` and `runs:<n>`, split on `ordinal // 50`, so removing a member
 shifts no other part. `services/public_benchmarks.py` builds them as `STRANGER`, a contributor with no grant, through
 the reads any other signed-in account gets, and writes them through closed models in
 `public_benchmark_schemas.py`, so a new field on an app read cannot reach the page by accident.
+
+The `analysis` part (2026-11-13) holds what the landing's two charts draw. It lists each domain with its task count,
+the count of tasks with no domain, and every domain and capability pair of five or more tasks, largest first and equal
+pairs by key. Each pair gives each model's mean reward over it (four decimals) with `scored`, how many of the pair's
+tasks that model has a reward for, or null where it has none, in the order of `models`. A task the model never ran and a
+task it ran and only failed are both unscored, so a page words the count as tasks scored, never tasks run (the app's
+"scored on 4 of 6 tasks"). It also holds each term's label
+and definition from `TAXONOMY_REGISTRY`, the registry `GET /custom-benchmarks/taxonomy` reads; that route needs a
+session, which a signed-out visitor lacks. `models` follows the leaderboard's rows and gives each row's model, harness,
+reasoning and `unfinished`, built by the same `_public_row`.
+
+The figures are the stranger's own. `analyze_stats.public_sectors` runs `board_sectors` over the trials of the
+stranger's leaderboard rows and their reward cells, and never reads the stored Analyze board, which is the owner's and
+counts owner-only and draft-revision runs a stranger cannot see. A task is grouped by the labels of its pinned member
+version, the ones the task list shows: `_member_labels` reads them from the same `task_reads` the `tasks` parts come
+from, taking the newest member version when a family has two. The app's board groups by the newest version among its
+counted trials instead, so while the owner has runs a stranger cannot see, or runs on a version a stranger cannot
+read, the charts can differ from the app's Analyze sectors.
+
+The charts hold during a run, as the app's Analyze statistics do ("Stored inputs, and a trial scored in a run still
+going" in `okf/architectures/analyze-board.md`), while the `leaderboard` part follows every pass. When the part's
+source has moved and `run_going_on` finds a run on one of the members' task families still going (a job running, or a
+failed one awaiting its automatic retry), the pass keeps the stored part and its remembered source. The run's end
+marks every board holding a family it ran, and the pass that mark asks for builds the part once. A listing's first
+build is never held. With no run going, the pass that rewrites the `leaderboard` part rewrites this one too.
+
+A domain carries its task count only, never a mean, and a pair under five tasks is not listed. A model's mean covers only the
+pair's tasks it scored, given as its `scored`, so it can rest on fewer than five. The stranger's pool counts a run in
+the benchmark's groups whatever its task version's visibility, as the leaderboard does, so a round run on a member's
+private newer version moves the means as it moves the leaderboard, but that version's labels are never read: the task
+stays in its member's domain and pairs. A pinned version never classified under the registry shows its legacy label
+(written by `task_taxonomy.resolve_taxonomy`) in the task list and counts in `unlabelled` in the charts, which group by
+registry keys alone; a family run in the groups that is no longer a member counts in `unlabelled` too. The app's `_trim_hidden_sectors` is not applied: the part reads no hidden version's
+label and carries no figure per term and no pair under five. The part is absent while the app's
+sector gate fails (fewer than 30 tasks with a domain, or fewer than 3 domains of 5 or more) or the domain axis is not
+offered. A pass that finds this stores `none:<digest>` in `source_digests`, so the next pass over the same source does
+no sector work. These rules hold on every lane alike.
 
 The page hides the same results on every lane. Owner-only runs and draft-revision runs are neither counted nor
 listed, as for any other account. The page never shows a saved model group's name or a Group column, and a row names
@@ -401,7 +438,8 @@ The worker refreshes a listing at the end of a benchmark's rebuild pass (`refres
 after the watched-group check and even when that check raised, so a launch that keeps breaking cannot hold the page
 back. A refresh failure raises for the pass's retry and keeps `refreshed_at`, so an admin sees the stale time and presses "Refresh public page"; a `ge-ingest` command that fails its refresh logs that step. A pass locks its listing row (`FOR NO KEY UPDATE`) before it reads, so the worker's pass and a command's run in turn and the later one builds on what the first committed; the weaker lock leaves the row's key check free, so the status trigger can insert a listing's first `status` part while a pass holds it. A pass rewrites only the parts whose content changed. A leaderboard rebuild is gated on a digest
 of the stored page and orders, and a `runs` part on a fingerprint of its members' places and runs and of which benchmarks running those tasks are
-published; both hashes live in `public_benchmarks.source_digests`,
+published; the `analysis` part is gated on the leaderboard's digest plus the labels of each member version and the
+registry's wording of its terms, and held while a run is going. All of these hashes live in `public_benchmarks.source_digests`,
 which Zero does not replicate. The `public_benchmark_status` triggers copy the setup's `scores_updating` and `scores_stale` flags into the
 `status` part in the transaction that changes either, and when the setup's stored page row is inserted or deleted (no row
 reads as neither), so "Updating", or the app's "Scores may be stale: their last update failed." after a failed score

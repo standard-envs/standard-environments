@@ -4,10 +4,10 @@ app's own reads, and a document is rewritten only when its content changed."""
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Container, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any, cast
+from typing import Any, NamedTuple, cast
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -30,6 +30,12 @@ from ge_api.db.tables import (
     User,
 )
 from ge_api.public_benchmark_schemas import (
+    PublicAnalysis,
+    PublicAnalysisDomain,
+    PublicAnalysisMean,
+    PublicAnalysisModel,
+    PublicAnalysisPair,
+    PublicAnalysisTerm,
     PublicCard,
     PublicLeaderboard,
     PublicLeaderboardRow,
@@ -46,6 +52,7 @@ from ge_api.schemas import (
     TaskRead,
 )
 from ge_api.services.analyze_parts import Part
+from ge_api.services.analyze_stats import public_sectors
 from ge_api.services.custom_benchmarks import MemberRow, list_members, load_owned
 from ge_api.services.leaderboard_model_groups import (
     ModelGroupOwner,
@@ -61,6 +68,7 @@ from ge_api.services.public_run_labels import (
     tokens_label,
 )
 from ge_api.services.public_run_labels import model_label as run_model_label
+from ge_api.services.run_group_reruns import run_going_on
 from ge_api.services.run_totals import TaskRunTotals, task_run_totals
 from ge_api.services.runs import (
     RunRow,
@@ -72,6 +80,7 @@ from ge_api.services.stored_leaderboard import page_orders
 from ge_api.services.task_access import public_benchmark
 from ge_api.services.task_reads import task_reads
 from ge_core.ports.identity import Principal, Role
+from ge_core.task_taxonomy import TAXONOMY_REGISTRY, TaxonomyAxis
 
 #: A signed-in account with no runs of its own, so the page counts what any other
 #: account sees; owner-only and draft runs fall out with no filter of their own.
@@ -86,6 +95,9 @@ LEADERBOARD = "leaderboard"
 STATUS = "status"
 TASKS = "tasks"
 RUNS = "runs"
+ANALYSIS = "analysis"
+#: Starts a source digest with no stored part: the sector gate failed on that source.
+_ABSENT = "none:"
 #: The status part's digest, the literal the migration's trigger writes too; nothing
 #: compares it.
 _STATUS_DIGEST = "flag"
@@ -173,8 +185,8 @@ def _public_task(member: MemberRow, read: TaskRead) -> PublicTask:
 
 async def _task_documents(
     session: AsyncSession, chunks: Mapping[int, Sequence[MemberRow]]
-) -> list[_Document]:
-    """Each chunk's task list."""
+) -> tuple[list[_Document], list[TaskRead]]:
+    """Each chunk's task list, and the member reads it was drawn from."""
     members = [member for chunk in chunks.values() for member in chunk]
     reads = await task_reads(session, [member.task for member in members])
     by_id = {read.task_id: read for read in reads}
@@ -188,6 +200,33 @@ async def _task_documents(
             ).model_dump(mode="json"),
         )
         for number, chunk in chunks.items()
+    ], reads
+
+
+class _Label(NamedTuple):
+    """A `LABELS` row: one term a task carries on one axis."""
+
+    task: str
+    axis: str
+    term_key: str
+    is_primary: bool
+    confidence: float
+
+
+def _member_labels(reads: Sequence[TaskRead]) -> list[_Label]:
+    """The terms of each family's newest member version: the labels the task list
+    shows, never those of a version the stranger cannot read."""
+    ordered = sorted(reads, key=lambda read: read.version)
+    newest = {read.qualified_name: read for read in ordered}
+    return [
+        _Label(task, axis.value, term.key, term.primary, term.confidence)
+        for task, read in sorted(newest.items())
+        for axis, terms in (
+            (TaxonomyAxis.DOMAIN, read.domains),
+            (TaxonomyAxis.CAPABILITY, read.capabilities),
+            (TaxonomyAxis.ENVIRONMENT, read.environments),
+        )
+        for term in terms
     ]
 
 
@@ -443,21 +482,27 @@ def _public_row(row: BenchmarkLeaderboardRow) -> PublicLeaderboardRow:
     )
 
 
-async def _leaderboard(
-    session: AsyncSession, listing: PublicBenchmark, name: str, task_count: int
-) -> PublicLeaderboard:
-    """The saved setup's board built as the stranger, with the sort orders it shows."""
+async def _stranger_items(
+    session: AsyncSession, listing: PublicBenchmark
+) -> Sequence[BenchmarkLeaderboardRow]:
+    """The saved setup's leaderboard rows as the stranger reads them."""
     benchmark = await load_owned(session, STRANGER, listing.benchmark_id, edit=False)
     settings = await session.get(LeaderboardModelSettings, listing.settings_id)
     assert settings is not None
     owner = ModelGroupOwner(listing.benchmark_id, STRANGER, benchmark, settings.kind)
     context = await model_group_context(session, owner)
-    items: Sequence[BenchmarkLeaderboardRow] = []
-    if context.groups:
-        page = await model_group_page(
-            session, context, limit=len(context.groups), use_prepared=False
-        )
-        items = page.items
+    if not context.groups:
+        return []
+    page = await model_group_page(
+        session, context, limit=len(context.groups), use_prepared=False
+    )
+    return page.items
+
+
+def _leaderboard(
+    items: Sequence[BenchmarkLeaderboardRow], name: str, task_count: int
+) -> PublicLeaderboard:
+    """The stranger's rows with the sort orders the page shows."""
     return PublicLeaderboard(
         name=name,
         task_count=task_count,
@@ -468,6 +513,93 @@ async def _leaderboard(
             if key.rpartition(":")[0] in _SHOWN_ORDERS
         },
     )
+
+
+def _analysis(
+    sectors: Mapping[str, Any],
+    keys: Sequence[str],
+    items: Sequence[BenchmarkLeaderboardRow],
+) -> PublicAnalysis | None:
+    """The part built from a sector section; *keys* name the rows of *items* in order.
+    None when the section has no domain axis, as after a failed gate."""
+
+    def means(pair: Mapping[str, Any]) -> list[PublicAnalysisMean | None]:
+        """Each model's mean over the pair with how many of its tasks it has a reward
+        for, the mean rounded so float noise moves no digest."""
+        found = {
+            cell["config"]: PublicAnalysisMean(
+                mean=round(cell["mean"], 4), scored=cell["n_tasks"]
+            )
+            for cell in pair["cells"]
+        }
+        return [found.get(key) for key in keys]
+
+    domain = next(
+        (axis for axis in sectors["axes"] if axis["axis"] == TaxonomyAxis.DOMAIN), None
+    )
+    if domain is None:
+        return None
+    pairs = sectors["cross"]
+    named = [(TaxonomyAxis.DOMAIN, term["key"]) for term in domain["terms"]] + [
+        (TaxonomyAxis.CAPABILITY, pair["capability"]) for pair in pairs
+    ]
+    terms: dict[str, PublicAnalysisTerm] = {}
+    for axis, key in named:
+        term = TAXONOMY_REGISTRY.term(axis, key)
+        assert term is not None
+        terms[key] = PublicAnalysisTerm(label=term.label, definition=term.definition)
+    rows = [_public_row(row) for row in items]
+    return PublicAnalysis(
+        terms=terms,
+        domains=[
+            PublicAnalysisDomain(key=term["key"], tasks=term["tasks"])
+            for term in domain["terms"]
+        ],
+        unlabelled=domain["unlabelled"],
+        pairs=[
+            PublicAnalysisPair(
+                domain=pair["domain"],
+                capability=pair["capability"],
+                tasks=pair["tasks"],
+                means=means(pair),
+            )
+            for pair in pairs
+        ],
+        models=[
+            PublicAnalysisModel(
+                model=row.model,
+                harness=row.harness,
+                reasoning=row.reasoning,
+                unfinished=row.unfinished,
+            )
+            for row in rows
+        ],
+    )
+
+
+def _analysis_source(leaderboard: str, labels: Sequence[_Label]) -> str:
+    """Digest of the part's inputs: the leaderboard's source, the members' labels and
+    the registry's wording of its terms."""
+    return _digest(
+        [
+            leaderboard,
+            [list(label) for label in labels],
+            TAXONOMY_REGISTRY.version,
+            [
+                [term.axis.value, term.key, term.label, term.definition]
+                for term in TAXONOMY_REGISTRY.terms
+            ],
+        ]
+    )
+
+
+def _remembered(sources: Mapping[str, str], parts: Container[str]) -> dict[str, str]:
+    """Source digests to keep: a stored part's, and one that marks an absent part."""
+    return {
+        part: source
+        for part, source in sources.items()
+        if part in parts or source.startswith(_ABSENT)
+    }
 
 
 async def _store(
@@ -541,14 +673,10 @@ async def refresh_listing(session: AsyncSession, listing: PublicBenchmark) -> in
     """Bring a listing's stored documents up to date; returns how many it wrote. A
     benchmark the stranger can no longer read raises, and leaves every part in place."""
     stored = await _stored(session, listing.listing_id)
-    sources = {
-        part: source
-        for part, source in listing.source_digests.items()
-        if part in stored
-    }
+    sources = _remembered(listing.source_digests, stored)
     members = await _members(session, listing.benchmark_id)
     chunks = _chunks(members)
-    documents = await _task_documents(session, chunks)
+    documents, reads = await _task_documents(session, chunks)
     fingerprints = await _fingerprints(session, chunks)
     for number, chunk in chunks.items():
         part, fingerprint = _part(RUNS, number), fingerprints[number]
@@ -577,20 +705,45 @@ async def refresh_listing(session: AsyncSession, listing: PublicBenchmark) -> in
         [benchmark.name, len(members)]
         + ([page.page, page.page_orders] if page is not None else [])
     )
-    if sources.get(LEADERBOARD) != source:
-        board = await _leaderboard(session, listing, benchmark.name, len(members))
+    labels = _member_labels(reads)
+    wanted = _analysis_source(source, labels)
+    absent = _ABSENT + wanted
+    kept = sources.get(ANALYSIS)
+    families = {(member.task.org, member.task.name) for member in members}
+    # As the owner's board holds its statistics, a built part waits for a run's end;
+    # that end marks the board, and the pass it asks for builds the part once.
+    held = kept not in (None, wanted, absent) and await run_going_on(session, families)
+    stale = {
+        LEADERBOARD: sources.get(LEADERBOARD) != source,
+        ANALYSIS: kept not in (wanted, absent) and not held,
+    }
+    items = await _stranger_items(session, listing) if any(stale.values()) else []
+    if stale[LEADERBOARD]:
+        board = _leaderboard(items, benchmark.name, len(members))
         documents.append(_Document(LEADERBOARD, board.model_dump(mode="json")))
         sources[LEADERBOARD] = source
+    if stale[ANALYSIS]:
+        analysis = None
+        if items:
+            sectors, keys = await public_sectors(
+                session, benchmark, listing.settings_id, STRANGER, items, labels
+            )
+            analysis = _analysis(sectors, keys, items)
+        if analysis is None:
+            sources[ANALYSIS] = absent
+        else:
+            documents.append(_Document(ANALYSIS, analysis.model_dump(mode="json")))
+            sources[ANALYSIS] = wanted
     await _store_status(session, listing)
     named = {CARD, LEADERBOARD, STATUS} | {
         _part(kind, number) for kind in (TASKS, RUNS) for number in chunks
     }
+    if sources.get(ANALYSIS) == wanted or (held and ANALYSIS in stored):
+        named.add(ANALYSIS)
     written = await _store(
         session, listing.listing_id, documents, set(stored) - named, stored
     )
-    listing.source_digests = {
-        part: source for part, source in sources.items() if part in named
-    }
+    listing.source_digests = _remembered(sources, named)
     listing.refreshed_at = datetime.now(UTC)
     await session.flush()
     return written

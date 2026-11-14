@@ -125,6 +125,16 @@ SELECT config, task, key, mean, n, lo, hi, sd FROM cells ORDER BY key, config, t
 """
 )
 
+#: `CELLS` for the reward key only, without the joins the other measures need.
+REWARD_CELLS = f"""
+WITH {MEMBERS_FROM_ARRAYS}
+SELECT m.config, o.task_org || '/' || o.task_name AS task, 'reward' AS key,
+       avg(o.score_reward) AS mean
+  FROM m JOIN trial_outcomes o ON o.trial_id = m.trial_id
+ WHERE o.outcome_class = 'scored' AND o.score_reward IS NOT NULL
+ GROUP BY 1, 2
+"""
+
 #: Every counted trial value, for the statistics that need trials, not means.
 TRIALS = (
     BASE

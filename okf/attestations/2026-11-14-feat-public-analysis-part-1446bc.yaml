@@ -1,0 +1,46 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/feat-public-analysis-part"
+  at: "2026-11-14T00:17:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact only because notes they depend on changed. Searched each for public_benchmark, analysis part, sectors, public listing, publicBenchmark, board_sectors and LABELS: campaigns.md mentions public_benchmark() and private_group_scope for campaign reads, which this PR does not change; the other two have no match. The notes were not re-read in full."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/feat-public-analysis-part"
+  at: "2026-11-14T00:17:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact only because notes they depend on changed. Searched each for public_benchmark, analysis part, sectors, public listing, publicBenchmark, board_sectors and LABELS: campaigns.md mentions public_benchmark() and private_group_scope for campaign reads, which this PR does not change; the other two have no match. The notes were not re-read in full."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/feat-public-analysis-part"
+  at: "2026-11-14T00:17:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact only because notes they depend on changed. Searched each for public_benchmark, analysis part, sectors, public listing, publicBenchmark, board_sectors and LABELS: campaigns.md mentions public_benchmark() and private_group_scope for campaign reads, which this PR does not change; the other two have no match. The notes were not re-read in full."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-public-analysis-part"
+  at: "2026-11-14T03:33:50Z"
+  kind: reread
+  status: pass
+  method: "Re-read the sections this PR edits against the code: refresh_listing, _member_labels, _analysis_source, _analysis and the run_going_on hold in services/public_benchmarks.py; public_sectors and _document in services/analyze_stats.py; board_sectors and LABELS in services/analyze_sectors.py; run_going_on in services/run_group_reruns.py; attach_task_taxonomy in services/task_reads.py; controlled_taxonomy._write_labels and task_taxonomy.resolve_taxonomy for the legacy-label caveat; publicBenchmark.page in services/zero/src/public-schema.ts. Sections of these notes this PR does not touch were not re-read."
+  details: "custom-benchmarks.md: the analysis part, its shape, member-version labels, the run hold and its gate digest. analyze-board.md: public_sectors over member label rows and the shared hold. security-threat-model.md: the analysis part reads no label of a version a stranger cannot see. zero-display-sync.md: the analysis part's measured size."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-public-analysis-part"
+  at: "2026-11-14T03:33:50Z"
+  kind: reread
+  status: pass
+  method: "Re-read the sections this PR edits against the code: refresh_listing, _member_labels, _analysis_source, _analysis and the run_going_on hold in services/public_benchmarks.py; public_sectors and _document in services/analyze_stats.py; board_sectors and LABELS in services/analyze_sectors.py; run_going_on in services/run_group_reruns.py; attach_task_taxonomy in services/task_reads.py; controlled_taxonomy._write_labels and task_taxonomy.resolve_taxonomy for the legacy-label caveat; publicBenchmark.page in services/zero/src/public-schema.ts. Sections of these notes this PR does not touch were not re-read."
+  details: "custom-benchmarks.md: the analysis part, its shape, member-version labels, the run hold and its gate digest. analyze-board.md: public_sectors over member label rows and the shared hold. security-threat-model.md: the analysis part reads no label of a version a stranger cannot see. zero-display-sync.md: the analysis part's measured size."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/feat-public-analysis-part"
+  at: "2026-11-14T03:33:50Z"
+  kind: reread
+  status: pass
+  method: "Re-read the sections this PR edits against the code: refresh_listing, _member_labels, _analysis_source, _analysis and the run_going_on hold in services/public_benchmarks.py; public_sectors and _document in services/analyze_stats.py; board_sectors and LABELS in services/analyze_sectors.py; run_going_on in services/run_group_reruns.py; attach_task_taxonomy in services/task_reads.py; controlled_taxonomy._write_labels and task_taxonomy.resolve_taxonomy for the legacy-label caveat; publicBenchmark.page in services/zero/src/public-schema.ts. Sections of these notes this PR does not touch were not re-read."
+  details: "custom-benchmarks.md: the analysis part, its shape, member-version labels, the run hold and its gate digest. analyze-board.md: public_sectors over member label rows and the shared hold. security-threat-model.md: the analysis part reads no label of a version a stranger cannot see. zero-display-sync.md: the analysis part's measured size."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/feat-public-analysis-part"
+  at: "2026-11-14T03:33:50Z"
+  kind: reread
+  status: pass
+  method: "Re-read the sections this PR edits against the code: refresh_listing, _member_labels, _analysis_source, _analysis and the run_going_on hold in services/public_benchmarks.py; public_sectors and _document in services/analyze_stats.py; board_sectors and LABELS in services/analyze_sectors.py; run_going_on in services/run_group_reruns.py; attach_task_taxonomy in services/task_reads.py; controlled_taxonomy._write_labels and task_taxonomy.resolve_taxonomy for the legacy-label caveat; publicBenchmark.page in services/zero/src/public-schema.ts. Sections of these notes this PR does not touch were not re-read."
+  details: "custom-benchmarks.md: the analysis part, its shape, member-version labels, the run hold and its gate digest. analyze-board.md: public_sectors over member label rows and the shared hold. security-threat-model.md: the analysis part reads no label of a version a stranger cannot see. zero-display-sync.md: the analysis part's measured size."

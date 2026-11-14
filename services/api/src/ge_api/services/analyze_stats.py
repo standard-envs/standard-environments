@@ -740,6 +740,67 @@ async def _document(
     return [UUID(t) for t in trials], runs, clean(document), inputs
 
 
+async def _group_windows(
+    session: AsyncSession, settings_id: UUID
+) -> dict[UUID, tuple[int, int]]:
+    """The task versions each saved model group of a setup admits."""
+    return {
+        saved.group_id: (
+            saved.definition["task_version_from"],
+            saved.definition["task_version_to"],
+        )
+        for saved in await session.scalars(
+            sa.select(LeaderboardModelGroup).where(
+                LeaderboardModelGroup.settings_id == settings_id
+            )
+        )
+    }
+
+
+async def public_sectors(
+    session: AsyncSession,
+    benchmark: CustomBenchmark,
+    settings_id: UUID,
+    viewer: Principal,
+    items: Sequence[BenchmarkLeaderboardRow],
+    labels: Sequence[Any],
+) -> tuple[dict[str, Any], list[str]]:
+    """`_document`'s sector section over *viewer*'s page *items* and *labels* rows,
+    reward cells only, with each item's config key; the owner's board is not read."""
+    source = BoardSource(
+        private_group_scope(benchmark.benchmark_id, benchmark.owner_id, viewer),
+        runs=True,
+    )
+    chosen = _selection(
+        [row for row in items if row.completed_rounds],
+        [row for row in items if not row.completed_rounds],
+        await _group_windows(session, settings_id),
+    )
+    # As in `_document`: a task the rows only failed on is still a counted task.
+    for key, trial, _ in await _failed_attempts(session, source, chosen):
+        chosen["configs"].append(key)
+        chosen["trials"].append(trial)
+    trials = chosen["trials"]
+    binds = {"configs": chosen["configs"], "trials": trials}
+    cells = [
+        dict(row._mapping)
+        for row in await session.execute(sa.text(q.REWARD_CELLS), binds)
+    ]
+    compared, shared = _compared(cells, chosen["complete"])
+    tasks = await session.scalars(sa.text(q.TASKS), {"trials": trials})
+    sectors = await asyncio.to_thread(
+        board_sectors,
+        labels,
+        cells,
+        list(tasks),
+        [m["key"] for m in chosen["meta"]],
+        compared,
+        shared,
+    )
+    keys = {row_id: key for key, row_id in chosen["row_ids"].items()}
+    return clean(sectors), [keys[_row_id(row)] for row in items]
+
+
 def undeferred_page(table: Any) -> list[Any]:
     """Load options for a stored page row's deferred page columns."""
     return [undefer(table.page), undefer(table.page_orders)]
@@ -1339,17 +1400,6 @@ async def store_model_setup(
         source = BoardSource(scope, runs=False, counted=counted_trials(viewer))
     # Model groups lists an unranked group among its items too: it counts once.
     ranked = [row for row in page.items if row.completed_rounds]
-    windows = {
-        saved.group_id: (
-            saved.definition["task_version_from"],
-            saved.definition["task_version_to"],
-        )
-        for saved in await session.scalars(
-            sa.select(LeaderboardModelGroup).where(
-                LeaderboardModelGroup.settings_id == settings.id
-            )
-        )
-    }
     trials, runs, document, inputs = await _document(
         session,
         source,
@@ -1363,7 +1413,7 @@ async def store_model_setup(
             "default": True,
             "kind": "model",
         },
-        windows,
+        await _group_windows(session, settings.id),
         kept.board_id if kept else None,
     )
     covered, named = _carried(trials, page.items)

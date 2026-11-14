@@ -41,6 +41,57 @@ class PublicLeaderboard(_Closed):
     orders: dict[str, list[int]]
 
 
+class PublicAnalysisTerm(_Closed):
+    """A domain or capability as the registry words it."""
+
+    label: str
+    definition: str
+
+
+class PublicAnalysisDomain(_Closed):
+    """One domain and the tasks whose primary domain it is."""
+
+    key: str
+    tasks: int
+
+
+class PublicAnalysisMean(_Closed):
+    """One model's mean reward over a pair and `scored`, how many of the pair's tasks it
+    has a reward for; a task it ran and only failed counts as unscored."""
+
+    mean: float
+    scored: int
+
+
+class PublicAnalysisPair(_Closed):
+    """A domain and capability of five or more tasks, with each model's mean in the
+    order of `PublicAnalysis.models`; null where that model ran none."""
+
+    domain: str
+    capability: str
+    tasks: int
+    means: list[PublicAnalysisMean | None]
+
+
+class PublicAnalysisModel(_Closed):
+    """A model as the leaderboard names it, so a mean finds its row."""
+
+    model: str
+    harness: str
+    reasoning: str
+    unfinished: bool
+
+
+class PublicAnalysis(_Closed):
+    """The stranger's sector figures; `terms` words each key as the registry does."""
+
+    terms: dict[str, PublicAnalysisTerm]
+    domains: list[PublicAnalysisDomain]
+    unlabelled: int
+    pairs: list[PublicAnalysisPair]
+    models: list[PublicAnalysisModel]
+
+
 class PublicCard(_Closed):
     """One benchmark in the public list."""
 
