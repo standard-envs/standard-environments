@@ -4818,6 +4818,30 @@ async def test_benchmark_filters_preserve_legacy_scalar_values(
     assert page["items"][0]["matching_task_count"] == 1
 
 
+async def test_a_benchmark_only_domain_filters_out_every_benchmark(
+    client, session, filter_corpus, index_catalog
+) -> None:
+    """Multiple labels benchmarks, so a task with that legacy domain matches none."""
+    task = await session.scalar(sa.select(Task).where(Task.summary == "annual outlook"))
+    assert task is not None
+    task.domain = "multiple"
+    await session.execute(
+        sa.delete(TaskTaxonomyAssignment).where(
+            TaskTaxonomyAssignment.task_id == task.task_id
+        )
+    )
+    await session.commit()
+    await index_catalog(session)
+
+    for query in ("", "&q=annual&search_tasks=true"):
+        page = (
+            await client.get(
+                f"/datasets?domain=multiple{query}", headers=as_user(READER)
+            )
+        ).json()
+        assert page["total"] == 0
+
+
 async def test_controlled_assignments_override_stale_legacy_filter_scalars(
     client, session, filter_corpus
 ) -> None:

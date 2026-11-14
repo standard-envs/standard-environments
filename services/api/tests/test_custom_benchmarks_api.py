@@ -381,6 +381,15 @@ async def test_a_benchmark_spanning_every_domain_is_labelled_multiple(
     )
     assert beside["domain_keys"] == ["multiple", "finance_accounting", "mathematics"]
     assert beside["capability_keys"] == every_capability
+    after = await _create(
+        client,
+        {
+            **BODY,
+            "name": "Multiple after a real domain",
+            "domain_keys": ["finance_accounting", "multiple"],
+        },
+    )
+    assert after["domain_keys"] == ["finance_accounting", "multiple"]
 
 
 async def test_custom_benchmarks_never_enter_the_catalog(

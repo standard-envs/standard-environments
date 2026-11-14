@@ -54,3 +54,24 @@
   status: unknown
   method: "Dependency-only: named because okf/architectures/benchmark-builder.md changed (its taxonomy tool row). Searched the note for the taxonomy tool, max_selections, multiple and capability caps: no hits. Search filters and the catalog index still read TAXONOMY_REGISTRY. The note body was not re-read."
   details: "No change: only the builder's taxonomy listing moved to BENCHMARK_TAXONOMY_REGISTRY."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/1793-multiple-domain-tag"
+  at: "2026-11-14T17:37:39Z"
+  kind: reread
+  status: pass
+  method: "Re-read the three paragraphs this round edited (Controlled benchmark taxonomy in dataset-taxonomy-publication.md, the taxonomy tool row in benchmark-builder.md, the Taxonomy keys paragraph in custom-benchmarks.md) against dataset_filters.controlled_filter_keys and its callers taxonomy_match and taxonomy_facet_terms (task_catalog_search._members and _index_query, the builder's search_tasks, the domain filter of GET /datasets). test_a_benchmark_only_domain_matches_no_task_legacy_label_included and test_a_benchmark_only_domain_filters_out_every_benchmark cover it, with and without a text query. The rest of each note was not re-read."
+  details: "Task filters drop the benchmark-only multiple, so a search or filter on it matches no task, an unclassified one with legacy domain multiple included; the registry reference names TAXONOMY_REGISTRY."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/1793-multiple-domain-tag"
+  at: "2026-11-14T17:37:39Z"
+  kind: reread
+  status: pass
+  method: "Re-read the three paragraphs this round edited (Controlled benchmark taxonomy in dataset-taxonomy-publication.md, the taxonomy tool row in benchmark-builder.md, the Taxonomy keys paragraph in custom-benchmarks.md) against dataset_filters.controlled_filter_keys and its callers taxonomy_match and taxonomy_facet_terms (task_catalog_search._members and _index_query, the builder's search_tasks, the domain filter of GET /datasets). test_a_benchmark_only_domain_matches_no_task_legacy_label_included and test_a_benchmark_only_domain_filters_out_every_benchmark cover it, with and without a text query. The rest of each note was not re-read."
+  details: "Task filters drop the benchmark-only multiple, so a search or filter on it matches no task, an unclassified one with legacy domain multiple included; the registry reference names TAXONOMY_REGISTRY."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/1793-multiple-domain-tag"
+  at: "2026-11-14T17:37:39Z"
+  kind: reread
+  status: pass
+  method: "Re-read the three paragraphs this round edited (Controlled benchmark taxonomy in dataset-taxonomy-publication.md, the taxonomy tool row in benchmark-builder.md, the Taxonomy keys paragraph in custom-benchmarks.md) against dataset_filters.controlled_filter_keys and its callers taxonomy_match and taxonomy_facet_terms (task_catalog_search._members and _index_query, the builder's search_tasks, the domain filter of GET /datasets). test_a_benchmark_only_domain_matches_no_task_legacy_label_included and test_a_benchmark_only_domain_filters_out_every_benchmark cover it, with and without a text query. The rest of each note was not re-read."
+  details: "Task filters drop the benchmark-only multiple, so a search or filter on it matches no task, an unclassified one with legacy domain multiple included; the registry reference names TAXONOMY_REGISTRY."
