@@ -166,7 +166,7 @@ def test_a_rolled_back_release_keeps_its_older_build() -> None:
     assert "sha256:b-index" in gone
 
 
-#: Tonight's five merges, oldest first; each descends from the one before it on `main`.
+#: The 2026-11-14 merges, oldest first; each descends from the one before it on `main`.
 _NIGHT = {
     "9f94": "9f94d45df66a7421a838ada14b433d1bb77ad4f0",
     "00e5": "00e5f16a8402d75c1c25ea8f0544541cdc09b304",
@@ -188,6 +188,11 @@ def _pushed(commit: str, at: str) -> list[dict]:
 
 def _replay(monkeypatch, versions: list[dict], release: str) -> set[str]:
     """Run Deploy's prune over *versions*; returns the `sha-` tags it leaves listed."""
+    import subprocess
+
+    for commit in _NIGHT.values():
+        found = subprocess.run(["git", "cat-file", "-e", commit], cwd=SCRIPTS.parent)
+        assert found.returncode == 0, f"needs main's history ({commit}): fetch it"
     module = _load()
     gone: list[str] = []
     monkeypatch.setattr(module, "list_versions", lambda package: versions)
@@ -274,6 +279,47 @@ def test_a_tag_whose_commit_git_cannot_place_falls_back_to_the_newest_builds(
     kept = _replay(monkeypatch, versions, _NIGHT["9f94"])
 
     assert kept == {f"sha-{_NIGHT[c]}" for c in ("9f94", "7106", "99c3")}
+
+
+def test_only_a_full_commit_in_a_tag_is_asked_of_git(monkeypatch) -> None:
+    """Review: `sha-main` reached git's argv, named the branch and kept an old build."""
+    branch = [
+        {**v, "tags": ["sha-main"] if v["tags"] else []}
+        for v in _pushed("ab" * 20, "05:01:00")
+    ]
+    versions = [
+        *branch,
+        *_pushed(_NIGHT["9f94"], "05:00:50"),
+        *_pushed(_NIGHT["7106"], "05:19:28"),
+        *_pushed(_NIGHT["99c3"], "05:24:14"),
+    ]
+
+    kept = _replay(monkeypatch, versions, _NIGHT["9f94"])
+
+    assert "sha-main" not in kept
+
+
+def test_a_checkout_that_cannot_place_the_release_prunes_nothing(monkeypatch) -> None:
+    """Review: a shallow or broken checkout answered every ancestry question no, so the
+    prune fell back to age and deleted the builds it protects; the image is skipped."""
+    import subprocess
+
+    import pytest
+
+    module = _load()
+    gone: list[str] = []
+    versions = [
+        *_pushed(_NIGHT["7106"], "05:19:28"),
+        *_pushed(_NIGHT["99c3"], "05:24:14"),
+    ]
+    versions += _pushed(_NIGHT["9f94"], "05:00:50")
+    monkeypatch.setattr(module, "list_versions", lambda package: versions)
+    monkeypatch.setattr(module, "index_children", lambda package, token: _children)
+    monkeypatch.setattr(module, "delete", lambda package, d: gone.append(d))
+
+    with pytest.raises(subprocess.CalledProcessError):
+        module.prune("r/ge/zero", "token", 2, 2, "sha-" + "deadbeef" * 5)
+    assert gone == []
 
 
 def test_a_failed_delete_with_no_message_is_still_reported(monkeypatch) -> None:

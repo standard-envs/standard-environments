@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import subprocess
 import sys
 import urllib.request
@@ -30,6 +31,8 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 KEEP_BUILDS = 2
 #: A release build's tag, `sha-<commit>` (`build-images.yml`).
 BUILD_TAG_PREFIX = "sha-"
+#: The full commit a release tag names; anything else never reaches git's argv.
+_COMMIT = re.compile(r"[0-9a-f]{40}")
 #: Asked for together: a kept build may be an index or one plain image.
 _MANIFEST_TYPES = (
     "application/vnd.oci.image.index.v1+json",
@@ -53,14 +56,27 @@ def later_than(release: str | None, cwd: Path = REPO_ROOT) -> Callable[[str], bo
     """Whether a `sha-` tag's commit descends from *release*'s; a tag whose commit this
     checkout cannot place (`git merge-base` exits 128) is judged by age alone."""
     since = (release or "").removeprefix(BUILD_TAG_PREFIX)
+    if since:
+        # A checkout that cannot place the release raises, so the image prunes nothing.
+        placed = ["git", "cat-file", "-e", f"{since}^{{commit}}"]
+        subprocess.run(placed, cwd=cwd, check=True, capture_output=True)
 
     def descends(tag: str) -> bool:
-        """True when *tag*'s commit descends from the release's in git history."""
+        """True when *tag* names a full commit that descends from the release's."""
         commit = tag.removeprefix(BUILD_TAG_PREFIX)
         if not since or not tag.startswith(BUILD_TAG_PREFIX) or commit == since:
             return False
+        if not _COMMIT.fullmatch(commit):
+            return False
+        # Review note (one fork per tag): a pass reads about five tags per image and a
+        # fork takes milliseconds, so the Deploy step gains under a second (2026-11-14).
         ancestry = ["git", "merge-base", "--is-ancestor", since, commit]
-        return subprocess.run(ancestry, cwd=cwd, capture_output=True).returncode == 0
+        done = subprocess.run(ancestry, cwd=cwd, capture_output=True)
+        if done.returncode not in (0, 1, 128):
+            raise subprocess.CalledProcessError(
+                done.returncode, ancestry, stderr=done.stderr
+            )
+        return done.returncode == 0
 
     return descends
 
@@ -79,6 +95,8 @@ def superseded(
         return []
     # A rollback releases an older build; the VM pins it by digest, so it stays.
     # A queued later commit reuses its push even when an older one's rebuild is newer.
+    # Review note: a rollback keeps every later build, its way forward, until the next
+    # forward release prunes them; *release* matches by tag, so holds when git cannot.
     kept = [
         *newest,
         *(v for v in versions if release in v.get("tags", ())),
