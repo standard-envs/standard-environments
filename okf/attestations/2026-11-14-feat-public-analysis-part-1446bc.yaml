@@ -1,0 +1,88 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/feat-public-analysis-part"
+  at: "2026-11-14T00:17:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact only because notes they depend on changed. Searched each for public_benchmark, analysis part, sectors, public listing, publicBenchmark, board_sectors and LABELS: campaigns.md mentions public_benchmark() and private_group_scope for campaign reads, which this PR does not change; the other two have no match. The notes were not re-read in full."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/feat-public-analysis-part"
+  at: "2026-11-14T00:17:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact only because notes they depend on changed. Searched each for public_benchmark, analysis part, sectors, public listing, publicBenchmark, board_sectors and LABELS: campaigns.md mentions public_benchmark() and private_group_scope for campaign reads, which this PR does not change; the other two have no match. The notes were not re-read in full."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/feat-public-analysis-part"
+  at: "2026-11-14T00:17:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact only because notes they depend on changed. Searched each for public_benchmark, analysis part, sectors, public listing, publicBenchmark, board_sectors and LABELS: campaigns.md mentions public_benchmark() and private_group_scope for campaign reads, which this PR does not change; the other two have no match. The notes were not re-read in full."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-public-analysis-part"
+  at: "2026-11-14T03:33:50Z"
+  kind: reread
+  status: pass
+  method: "Re-read the sections this PR edits against the code: refresh_listing, _member_labels, _analysis_source, _analysis and the run_going_on hold in services/public_benchmarks.py; public_sectors and _document in services/analyze_stats.py; board_sectors and LABELS in services/analyze_sectors.py; run_going_on in services/run_group_reruns.py; attach_task_taxonomy in services/task_reads.py; controlled_taxonomy._write_labels and task_taxonomy.resolve_taxonomy for the legacy-label caveat; publicBenchmark.page in services/zero/src/public-schema.ts. Sections of these notes this PR does not touch were not re-read."
+  details: "custom-benchmarks.md: the analysis part, its shape, member-version labels, the run hold and its gate digest. analyze-board.md: public_sectors over member label rows and the shared hold. security-threat-model.md: the analysis part reads no label of a version a stranger cannot see. zero-display-sync.md: the analysis part's measured size."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-public-analysis-part"
+  at: "2026-11-14T03:33:50Z"
+  kind: reread
+  status: pass
+  method: "Re-read the sections this PR edits against the code: refresh_listing, _member_labels, _analysis_source, _analysis and the run_going_on hold in services/public_benchmarks.py; public_sectors and _document in services/analyze_stats.py; board_sectors and LABELS in services/analyze_sectors.py; run_going_on in services/run_group_reruns.py; attach_task_taxonomy in services/task_reads.py; controlled_taxonomy._write_labels and task_taxonomy.resolve_taxonomy for the legacy-label caveat; publicBenchmark.page in services/zero/src/public-schema.ts. Sections of these notes this PR does not touch were not re-read."
+  details: "custom-benchmarks.md: the analysis part, its shape, member-version labels, the run hold and its gate digest. analyze-board.md: public_sectors over member label rows and the shared hold. security-threat-model.md: the analysis part reads no label of a version a stranger cannot see. zero-display-sync.md: the analysis part's measured size."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/feat-public-analysis-part"
+  at: "2026-11-14T03:33:50Z"
+  kind: reread
+  status: pass
+  method: "Re-read the sections this PR edits against the code: refresh_listing, _member_labels, _analysis_source, _analysis and the run_going_on hold in services/public_benchmarks.py; public_sectors and _document in services/analyze_stats.py; board_sectors and LABELS in services/analyze_sectors.py; run_going_on in services/run_group_reruns.py; attach_task_taxonomy in services/task_reads.py; controlled_taxonomy._write_labels and task_taxonomy.resolve_taxonomy for the legacy-label caveat; publicBenchmark.page in services/zero/src/public-schema.ts. Sections of these notes this PR does not touch were not re-read."
+  details: "custom-benchmarks.md: the analysis part, its shape, member-version labels, the run hold and its gate digest. analyze-board.md: public_sectors over member label rows and the shared hold. security-threat-model.md: the analysis part reads no label of a version a stranger cannot see. zero-display-sync.md: the analysis part's measured size."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/feat-public-analysis-part"
+  at: "2026-11-14T03:33:50Z"
+  kind: reread
+  status: pass
+  method: "Re-read the sections this PR edits against the code: refresh_listing, _member_labels, _analysis_source, _analysis and the run_going_on hold in services/public_benchmarks.py; public_sectors and _document in services/analyze_stats.py; board_sectors and LABELS in services/analyze_sectors.py; run_going_on in services/run_group_reruns.py; attach_task_taxonomy in services/task_reads.py; controlled_taxonomy._write_labels and task_taxonomy.resolve_taxonomy for the legacy-label caveat; publicBenchmark.page in services/zero/src/public-schema.ts. Sections of these notes this PR does not touch were not re-read."
+  details: "custom-benchmarks.md: the analysis part, its shape, member-version labels, the run hold and its gate digest. analyze-board.md: public_sectors over member label rows and the shared hold. security-threat-model.md: the analysis part reads no label of a version a stranger cannot see. zero-display-sync.md: the analysis part's measured size."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-public-analysis-part"
+  at: "2026-11-14T04:01:48Z"
+  kind: reread
+  status: pass
+  method: "Re-read the analysis-part paragraphs edited after review against the code: PublicAnalysisTerms, PublicAnalysisMean and PublicAnalysisModel in public_benchmark_schemas.py; _analysis's worded fallback and the run_going_on hold in services/public_benchmarks.py; term_label in services/analyze_sectors.py; _store_status there and the scores_updating meaning in schemas.py and analyze-board.md. Other sections were not re-read."
+  details: "Review findings: terms split per axis, a key the registry lacks keeps the key as its label, scored defined as the leaderboard's covered_tasks, models is the part's own list, and the hold stated as a delayed result naming the page and lanes."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/feat-public-analysis-part"
+  at: "2026-11-14T04:10:45Z"
+  kind: reread
+  status: pass
+  method: "Re-read the analysis-part size sentence against the cold-pass output of the current code (TIMING part bytes: analysis 18338 on the 330-task, 10-model fixture, 2026-11-13). Other sections were not re-read."
+  details: "The part's measured size moves to 18,338 bytes after terms became one map per axis."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-public-analysis-part"
+  at: "2026-11-14T04:16:31Z"
+  kind: reread
+  status: pass
+  method: "Re-read the label-rule and run-hold sentences edited for the second review against _member_labels and the held/stale logic in services/public_benchmarks.py and LABELS in services/analyze_sectors.py (DISTINCT ON task, newest version that ran). Other sections were not re-read."
+  details: "Second review: the label rule says the means come from whichever versions ran and the owner's board labels by the newest version that ran; a listing with no part yet builds once from the scores so far, then holds."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-public-analysis-part"
+  at: "2026-11-14T05:41:23Z"
+  kind: reread
+  status: pass
+  method: "Re-read the run-hold paragraph after rebasing onto main 99c39c6fb9 against run_going_on's new counted argument (run_group_reruns.py, #1830), counted_trials in run_visibility.py and the hold call in public_benchmarks.refresh_listing. Other sections were not re-read."
+  details: "Rebase onto main: the hold counts only runs with a trial the stranger counts (counted_trials(STRANGER)), so an owner-only run holds nothing."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-public-analysis-part"
+  at: "2026-11-14T07:27:58Z"
+  kind: reread
+  status: pass
+  method: "Read the new start-up sentence against public_benchmarks.SOURCED and ask_unsourced_listings, analyze_stats.backfill_board_sections (which calls it) and refresh_listing (every committing pass keeps the leaderboard digest and the analysis digest or none: marker); test_a_gate_failed_listing_is_asked_one_pass_across_two_startups and test_a_listing_asked_mid_run_builds_once_then_holds pass and fail with the call removed. The rest of the body was not re-read."
+  details: "Existing listings get a new part on the first deployment that writes it, without waiting for a run."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-public-analysis-part"
+  at: "2026-11-14T07:27:59Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentence against analyze_stats.backfill_board_sections, which now ends by calling public_benchmarks.ask_unsourced_listings (request_rebuilds, no mark_boards). The rest of the body was not re-read."
+  details: "The start-up board-section step also asks a pass, marking no board, of each public listing missing a part's digest."

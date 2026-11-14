@@ -23,6 +23,14 @@ SIGN_IN = {**TEXT, "WWW-Authenticate": 'Basic realm="GitHub"'}
 NOT_FOUND = b"Repository not found.\n"
 #: Hooks every served repository runs on a push; a repository's own hooks never run.
 HOOKS = Path(__file__).parent / "git_hooks"
+#: The first git that reads settings from `GIT_CONFIG_COUNT`; an older one would run no push hook.
+ENV_SETTINGS = (2, 31)
+
+
+def git_version() -> tuple[int, int]:
+    """The major and minor version of the `git` on PATH; (0, 0) when it names none."""
+    found = re.search(r"(\d+)\.(\d+)", subprocess.run(["git", "version"], capture_output=True).stdout.decode())
+    return (int(found[1]), int(found[2])) if found else (0, 0)
 
 
 class GithubGit:
@@ -47,6 +55,8 @@ class GithubGit:
         self._workflows = workflows
         if not os.access(HOOKS / "pre-receive", os.X_OK):
             raise ValueError(f"{HOOKS / 'pre-receive'} must be a program git can run, or no push is checked")
+        if git_version() < ENV_SETTINGS:
+            raise ValueError("git before 2.31 ignores the settings sent with a push, or no push is checked")
         self._lock = threading.Lock()
 
     def refs(self, repo: str) -> dict[str, str]:
@@ -109,9 +119,8 @@ class GithubGit:
         if kind != "push":
             return entry, self._backend(call, repo, page, level)
         before = self.refs(repo)
-        # The push hook leaves this file when it refuses; it sits in the repository's own git folder.
-        refused = self._root / f"{repo}.git" / "workflow-refused"
-        answer = self._backend(call, repo, page, level, self._workflows(secret, repo), refused)
+        refused = self._marker(repo)
+        answer = self._backend(call, repo, page, level, self._workflows(secret, repo))
         entry["updates"] = self._moved(repo, before, self.refs(repo))
         if refused.exists():
             entry["refused"] = "workflow"
@@ -126,11 +135,13 @@ class GithubGit:
             return ""
         return secret if sent.startswith("Basic ") else ""
 
-    def _backend(
-        self, call: Call, repo: str, page: str, level: Access, refusal: str | None = None, refused: Path | None = None
-    ) -> Answer:
+    def _marker(self, repo: str) -> Path:
+        """The file the push hook leaves when it refuses; it sits in the repository's own git folder."""
+        return self._root / f"{repo}.git" / "workflow-refused"
+
+    def _backend(self, call: Call, repo: str, page: str, level: Access, refusal: str | None = None) -> Answer:
         """Run git's own HTTP server program on the request and return what it wrote. `refusal` is what
-        the push hook says to a push that changes a workflow file, and `refused` the file it then leaves."""
+        the push hook says to a push that changes a workflow file; with none it refuses no file."""
         env = {
             "PATH": os.environ.get("PATH", ""),
             "GIT_NO_REPLACE_OBJECTS": "1",
@@ -151,7 +162,7 @@ class GithubGit:
             "GIT_CONFIG_KEY_1": "receive.fsckObjects",  # a pushed object git calls malformed is refused
             "GIT_CONFIG_VALUE_1": "true",
             "EVAL_WORKFLOW_REFUSAL": refusal or "",
-            "EVAL_WORKFLOW_REFUSED": str(refused or ""),
+            "EVAL_WORKFLOW_REFUSED": str(self._marker(repo)),
         }
         if level == "write":
             env["REMOTE_USER"] = "git"  # git's server takes a push only from a named user

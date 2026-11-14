@@ -540,6 +540,10 @@
         "env": {}
       },
       {
+        "command": "set -o pipefail; test -x /installed-agent/codex-home || printf \"\\nCODEX_HOME_UNREACHABLE\\n\"",
+        "env": {}
+      },
+      {
         "command": "set -o pipefail; mkdir -p \"$CODEX_HOME\" /tmp/codex-secrets /logs/agent",
         "env": {
           "CODEX_API_KEY": "",
@@ -605,6 +609,10 @@
         "env": {}
       },
       {
+        "command": "set -o pipefail; test -x /installed-agent/codex-home || printf \"\\nCODEX_HOME_UNREACHABLE\\n\"",
+        "env": {}
+      },
+      {
         "command": "set -o pipefail; mkdir -p \"$CODEX_HOME\" /tmp/codex-secrets /logs/agent",
         "env": {
           "CODEX_API_KEY": "",
@@ -666,6 +674,10 @@
       },
       {
         "command": "set -o pipefail; mkdir -p /installed-agent/codex-home && chown -R 1000:1000 /installed-agent/codex-home && chmod 700 /installed-agent/codex-home",
+        "env": {}
+      },
+      {
+        "command": "set -o pipefail; test -x /installed-agent/codex-home || printf \"\\nCODEX_HOME_UNREACHABLE\\n\"",
         "env": {}
       },
       {

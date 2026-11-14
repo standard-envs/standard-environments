@@ -258,6 +258,19 @@ async def test_a_push_commits_exactly_the_edits_and_opens_one_pull(
     }
 
 
+async def test_the_pull_body_names_the_product_and_each_edited_path(
+    client, session, users, api_app, repo, writes
+) -> None:
+    """The pull's body starts with "Edited on Standard Environments:", then lists
+    each edited path."""
+    benchmark_id = await _ready(client, api_app, repo, writes)
+    assert (await _push(client, benchmark_id)).status_code == 200
+    [pull] = writes.sent("POST", "/pulls")
+    lines = json.loads(pull.content)["body"].splitlines()
+    assert lines[:2] == ["Edited on Standard Environments:", ""]
+    assert sorted(lines[2:]) == [f"- `{ALPHA}`", f"- `{ORCHESTRATOR}`"]
+
+
 async def test_a_second_push_adds_a_commit_to_the_open_pull(
     client, session, users, api_app, repo, writes
 ) -> None:

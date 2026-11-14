@@ -1,0 +1,256 @@
+"""Pins for harbor-patches#98, read from the installed Harbor, so a replay that loses
+one of its rules fails at the pin move."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import AsyncMock
+
+import pytest
+
+_GRAMMAR_REFUSAL = (
+    "The compiled grammar is too large, which would cause performance issues."
+)
+_SYSTEM_ONLY_REFUSAL = "Anthropic requires at least one non-system message."
+# Anthropic's strict-schema limit on Haiku 5.5, as measured in harbor-patches#98
+# (2026-11-13); the stub provider refuses a schema past it.
+_MAX_SCHEMA_PROPERTIES = 24
+# What each criterion an accepted request grades reports, so usage can be summed.
+_TOKENS_IN = 100
+_TOKENS_OUT = 10
+_COST = 0.001
+
+
+def _bad_request(message: str) -> Any:
+    """A LiteLLM bad-request error carrying a provider's refusal text."""
+    import litellm
+
+    return litellm.BadRequestError(message=message, model="m", llm_provider="openai")
+
+
+def _refusing_judge(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
+    """Stub the judge call as an Anthropic-like provider; return what it receives."""
+    from rewardkit import judges
+
+    sent: list[dict[str, Any]] = []
+
+    async def answer(**kwargs: Any) -> SimpleNamespace:
+        """Record the request, refuse a system-only one or a schema over 24 criteria."""
+        roles = [message["role"] for message in kwargs["messages"]]
+        schema = kwargs["response_format"]["json_schema"]["schema"]
+        names = list(schema["properties"])
+        sent.append({"roles": roles, "names": names})
+        if roles == ["system"]:
+            raise _bad_request(_SYSTEM_ONLY_REFUSAL)
+        if len(names) > _MAX_SCHEMA_PROPERTIES:
+            raise _bad_request(_GRAMMAR_REFUSAL)
+        reply = {name: {"score": "yes", "reasoning": "ok"} for name in names}
+        message = SimpleNamespace(content=json.dumps(reply))
+        usage = SimpleNamespace(
+            prompt_tokens=_TOKENS_IN * len(names),
+            completion_tokens=_TOKENS_OUT * len(names),
+        )
+        return SimpleNamespace(
+            choices=[SimpleNamespace(message=message)],
+            usage=usage,
+            _hidden_params={"response_cost": _COST * len(names)},
+        )
+
+    monkeypatch.setattr(judges.litellm, "acompletion", answer)
+    return sent
+
+
+@pytest.mark.parametrize(
+    ("count", "request_sizes"),
+    [
+        (25, [25, 12, 13]),
+        (49, [49, 24, 25, 12, 13]),
+        (58, [58, 29, 14, 15, 29, 14, 15]),
+    ],
+)
+async def test_the_pinned_rewardkit_grades_a_part_too_large_for_one_grammar_in_halves(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    count: int,
+    request_sizes: list[int],
+) -> None:
+    """A refused part is graded as two halves, each split again while it is refused;
+    every criterion is graded once, in order, and usage sums the accepted requests."""
+    from rewardkit import judges
+    from rewardkit.models import Criterion, LLMJudge
+
+    sent = _refusing_judge(monkeypatch)
+    answer = tmp_path / "answer.md"
+    answer.write_text("the agent's final report")
+    criteria = [Criterion(description=f"r{i}", name=f"r{i:02d}") for i in range(count)]
+    weights = [float(i + 1) for i in range(count)]
+    model = "openai/byok/acme/claude-haiku"
+
+    result = await judges.arun_llm(
+        LLMJudge(model=model, files=(str(answer),)), criteria, weights
+    )
+
+    assert [len(request["names"]) for request in sent] == request_sizes
+    names = [criterion.name for criterion in criteria]
+    graded = [
+        name
+        for request in sent
+        if len(request["names"]) <= _MAX_SCHEMA_PROPERTIES
+        for name in request["names"]
+    ]
+    assert graded == names
+    assert [score.name for score in result.scores] == names
+    assert [score.weight for score in result.scores] == weights
+    assert all(score.value == 1.0 for score in result.scores)
+    # Refused requests report no usage, so the total is one pass over every criterion.
+    assert result.usage["input_tokens"] == _TOKENS_IN * count
+    assert result.usage["output_tokens"] == _TOKENS_OUT * count
+    assert result.usage["cost_usd"] == pytest.approx(_COST * count)
+    assert result.usage["models"][model]["input_tokens"] == _TOKENS_IN * count
+
+
+async def test_the_pinned_rewardkit_does_not_split_any_other_bad_request(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Only the grammar refusal splits a part; a replay that splits on any bad request
+    would hide a real error behind a retry."""
+    import litellm
+    from rewardkit import judges
+    from rewardkit.models import Criterion, LLMJudge
+
+    refusal = AsyncMock(side_effect=_bad_request("prompt is too long"))
+    monkeypatch.setattr(judges.litellm, "acompletion", refusal)
+
+    with pytest.raises(litellm.BadRequestError, match="prompt is too long"):
+        await judges.arun_llm(
+            LLMJudge(model="openai/byok/acme/claude-haiku"),
+            [Criterion(description=f"r{i}", name=f"r{i}") for i in range(30)],
+        )
+
+    assert refusal.await_count == 1
+
+
+async def test_the_pinned_rewardkit_retries_a_system_only_refusal_with_a_user_turn(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A criterion with no files sends only the system prompt, which LiteLLM refuses for
+    Anthropic; the user turn is added after that refusal and never before it."""
+    from rewardkit import judges
+    from rewardkit.models import Criterion, LLMJudge
+
+    sent = _refusing_judge(monkeypatch)
+
+    result = await judges.arun_llm(
+        LLMJudge(model="openai/byok/acme/claude-haiku", mode="individual"),
+        [Criterion(description="rate it", name="score")],
+    )
+
+    assert [request["roles"] for request in sent] == [["system"], ["system", "user"]]
+    assert result.scores[0].value == 1.0
+
+
+async def test_the_pinned_codex_uses_tmp_when_the_agent_cannot_enter_installed_agent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A task that makes /installed-agent private to root left Codex no home; the
+    agent now gets /tmp/codex-home, made afresh by root."""
+    from harbor.agents.installed.codex import Codex
+    from harbor.environments.base import ExecResult
+
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    for name in ("CODEX_AUTH_JSON_PATH", "CODEX_FORCE_AUTH_JSON", "OPENAI_BASE_URL"):
+        monkeypatch.delenv(name, raising=False)
+
+    async def exec_(command: str, **_: Any) -> ExecResult:
+        """Answer the identity probe, and the home probe as an agent locked out."""
+        stdout = ""
+        if "CODEX_RUNTIME_ID" in command:
+            stdout = "CODEX_RUNTIME_ID 500 500\n"
+        elif "test -x /installed-agent/codex-home" in command:
+            stdout = "\nCODEX_HOME_UNREACHABLE\n"
+        return ExecResult(return_code=0, stdout=stdout, stderr="")
+
+    environment = AsyncMock()
+    environment.default_user = "agent"
+    environment.exec.side_effect = exec_
+
+    agent = Codex(logs_dir=tmp_path, model_name="openai/o3")
+    await agent.run("do something", environment, AsyncMock())
+
+    calls = environment.exec.call_args_list
+    root = [
+        call.kwargs["command"] for call in calls if call.kwargs.get("user") == "root"
+    ]
+    fresh = [
+        command for command in root if "rm -rf /installed-agent/codex-home" in command
+    ]
+    assert len(fresh) == 1
+    assert fresh[0].endswith(
+        "rm -rf /installed-agent/codex-home /tmp/codex-home"
+        " && mkdir -m 700 /tmp/codex-home && chown -h 500:500 /tmp/codex-home"
+    )
+    agent_envs = [call.kwargs["env"] for call in calls if call.kwargs.get("env")]
+    assert agent_envs
+    assert all(env["CODEX_HOME"] == "/tmp/codex-home" for env in agent_envs)
+    assert agent.remote_session_logs_dir.as_posix() == "/tmp/codex-home/sessions"
+
+
+_FROZEN = {
+    "LD_PRELOAD": "/usr/lib/x86_64-linux-gnu/faketime/libfaketime.so.1",
+    "FAKETIME": "@2026-02-12 10:00:00",
+}
+
+
+async def _claude_launch(logs_dir: Path, task_env: dict[str, str]) -> Any:
+    """Run the installed Claude Code on a task with this env; return its launch."""
+    from harbor.agents.installed.claude_code import ClaudeCode
+
+    environment = AsyncMock()
+    environment.task_env_config.env = task_env
+    environment.exec.return_value = AsyncMock(return_code=0, stdout="", stderr="")
+
+    await ClaudeCode(logs_dir=logs_dir).run("do something", environment, AsyncMock())
+
+    return next(
+        call
+        for call in environment.exec.call_args_list
+        if "claude --verbose" in call.kwargs["command"]
+    )
+
+
+async def test_the_pinned_claude_code_runs_clear_of_a_task_preload_and_its_tools_get_it(
+    tmp_path: Path,
+) -> None:
+    """Claude's Bun binary exits at start under a task's libfaketime; it now runs with
+    LD_PRELOAD cleared and the task's values go to its tools through settings.json."""
+    launch = await _claude_launch(tmp_path, _FROZEN)
+
+    assert launch.kwargs["env"]["LD_PRELOAD"] == ""
+    command = launch.kwargs["command"]
+    target = '> "$CLAUDE_CONFIG_DIR/settings.json";'
+    assert target in command
+    # Run the write in a real shell and read back what Claude's tools would get.
+    subprocess.run(
+        ["bash", "-c", command[: command.index(target) + len(target)]],
+        env={"CLAUDE_CONFIG_DIR": str(tmp_path), "PATH": os.environ["PATH"]},
+        check=True,
+        timeout=5,
+    )
+    assert json.loads((tmp_path / "settings.json").read_text()) == {"env": _FROZEN}
+
+
+@pytest.mark.parametrize("task_env", [{}, {"LD_PRELOAD": ""}])
+async def test_the_pinned_claude_code_runs_a_task_without_a_preload_as_before(
+    tmp_path: Path, task_env: dict[str, str]
+) -> None:
+    """A task with no preload gets the same command and env as before: nothing cleared,
+    no settings file written."""
+    launch = await _claude_launch(tmp_path, task_env)
+
+    assert "LD_PRELOAD" not in launch.kwargs["env"]
+    assert "settings.json" not in launch.kwargs["command"]

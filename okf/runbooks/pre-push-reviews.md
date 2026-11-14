@@ -202,7 +202,7 @@ A generic guard that scans many files runs for the input patterns listed beside 
 `cli/tests/test_gateway_runtime_pin.py`, which runs for a change to the gateway facade's
 source, a workspace package's `src` or `pyproject.toml`, `images/gateway-runtime/` or
 `uv.lock`, and fails when the pinned facade image was built from different source.
-Since 2026-11-11 a `uv.lock` change also selects the seven tests that compare the installed
+Since 2026-11-11 a `uv.lock` change also selects the eight tests that compare the installed
 Harbor with what GE records about it (`HARBOR_READERS`): a Harbor pin move changes the
 lock, and no Harbor test names it. A package's `pyproject.toml` alone selects none of
 them. They are listed in "Moving this repo's pin" in `okf/runbooks/harbor-update.md`.
@@ -245,6 +245,8 @@ a web change runs motion's check only when it touches a web file motion imports
 (`NODE_PACKAGE_INPUTS["motion/"]` in `scripts/run_touched_tests.py`, held to motion's `@/` imports by
 `test_every_web_file_motion_imports_is_a_registered_motion_input`, 2026-11-12: PR 1804 added two required
 props to `CampaignSetupFields` and broke motion's type check with no check selected).
+Landing's check and tests run for two web files it copies (`NODE_PACKAGE_INPUTS["landing/"]`): the brand mark
+`web/src/components/brand-mark.tsx` and the sector hues `web/src/components/analyze-board/board-theme.ts`.
 An unknown renamed-away Python source can
 use its present destination's confirmed reader, but generic fallbacks, copies,
 true deletions, test/document destinations and unlinked replacements supply no
@@ -257,8 +259,8 @@ A red test is never a reason to bypass, even one unrelated to the change: fix it
 the hook again, then push. Necessary language checks such as `tsc` may still
 require project context; state that scope separately from test selection. The hook
 runs its selection through its own `scripts/lanes/bounded_suite.py` on the gate budget,
-never `-n auto`: five-file chunks of one pytest process per lane, each lane within 1 GB
-and one core. It takes one lane up to 25 test files and one more for each further 25,
+never `-n auto`: five-file chunks of one pytest process per lane, each lane within 1.5 GB (15 GB
+across all ten slots) and one core. It takes one lane up to 25 test files and one more for each further 25,
 up to four. It waits for the first lane's slot of ten
 (`~/.cache/ge-gate/ge-lane-<n>.lock`) as before and takes the others only if they are
 free at that moment, never waiting for one. Its memory and CPU scope is sized from the
@@ -269,7 +271,7 @@ drop it.
 Pushes in one clone queue on a kernel lock through `scripts/suite_lock.py` on Mac and Linux. A contended push prints one waiting message and blocks without polling; it keeps its collected outbound SHA, which the classifier rechecks after admission. A waiter checks its parent once after admission and skips execution if that hook has exited. A gate already verifying retains the lock if its hook shell exits. Updated hooks serialize on `ge-prepush.lock.queue` in the clone git directory, then acquire `ge-prepush.lock` for compatibility with an already-running legacy gate. Both descriptors remain open through verification. The queue inode is retained, so delayed legacy cleanup of the compatibility path cannot split updated gates. A live owner left by the older macOS `shlock` backend is refused until it exits; a stale PID does not block admission. Pytest does not keep that clone lock. It releases the lock for the whole pytest stage, holds only its lane slot, and takes the clone lock back when pytest ends. Contract, static and web stages keep the clone for their whole command. Two worktrees can therefore run pytest at once, on different slots. An eleventh run blocks until a slot is released or its holder exits, and that wake reaches every waiter, so a run that needs two slots cannot leave a free slot with a one-slot run still asleep. A killed holder wakes those waiters too, because the wait watches the holder's exit and not only a byte the holder would have written. The runner names itself the holder before it cleans an exited lane, so a waiter never watches the unreaped leader, whose exit is already readable. A queued run treats `SIGTERM` and `SIGHUP` as a stop and reaps its lock helpers first, except a `SIGHUP` the caller ignores. A new run holds the legacy suite lock shared for the whole lane, so an older exclusive run and a new lane do not use one worker database. It does not poll. `suite_lock.py --` takes one slot and exports that `gw<n>` for the command, so a plain pytest does not use the unsuffixed shared database. The Zero gate appends that `gw<n>` to `ge_test_zero_gate` before it builds the migration template, so two Zero gates do not rename one template.
 
 An optional positive `GE_TEST_MAX_LANES` lowers a run's lanes and cannot raise them above what its test files ask for or the pool above ten.
-`GE_TEST_MAX_LANES=1` holds a gate to one lane, 1 GB and one core.
+`GE_TEST_MAX_LANES=1` holds a gate to one lane, 1.5 GB and one core.
 Invalid caps fail before execution.
 The bounded runner takes its slots after resource setup and target expansion, including `make test-py`, `test-api`, `test-worker`, `test-orchestrator`, `test-cli` and the current Makefile's `contracts-temp` guard. A run holds its slot until the run ends, rather than handing it over between chunks.
 `clone_gate` leaves its queue and lock descriptors open and puts their numbers in `GE_PRE_PUSH_CLONE_FDS`. The classifier passes them to its one `bounded_suite.py gate --suite-lock --clone-lock PATH` child, which checks that they still name the files at PATH. A push queued behind the clone lock, during contracts or static checks, holds `ge-prepush.lock.turn` while it waits. The pytest child releases that clone lock before it waits for a slot. It stops with "push again" if the lock file was replaced or a legacy gate now owns it when pytest takes the lock back.
