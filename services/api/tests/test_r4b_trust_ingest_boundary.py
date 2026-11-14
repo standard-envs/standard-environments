@@ -36,8 +36,13 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
+import pytest
+
 REPO = Path(__file__).resolve().parents[3]
 
+# Finding shown invalid (headless review, 2026-11-14): the old comment said nothing
+# outside `results` references the name, but `cli_run_artifacts.py` and
+# `cli_run_import.py` import it, and six roots are listed, not four.
 #: Every production source root: a second ingest door is one wherever it is opened,
 #: so all are scanned, not only `ge_api.services.results`, which owns the type.
 PRODUCTION_ROOTS = (
@@ -95,19 +100,28 @@ def _calls(tree: ast.Module, name: str) -> list[ast.Call]:
 
 
 def _builds_its_own_evidence(relative: str, tree: ast.Module) -> bool:
-    """A non-owner module defining its own `_TrialEvidence` and importing none from
-    `results`: its bare calls build that local class, not the ingest type."""
-    defines = any(
-        isinstance(node, ast.ClassDef) and node.name == "_TrialEvidence"
-        for node in tree.body
-    )
-    imports = any(
-        isinstance(node, ast.ImportFrom)
-        and (node.module or "").split(".")[-1] == "results"
-        and any(alias.name == "_TrialEvidence" for alias in node.names)
+    """A non-owner module whose only `_TrialEvidence` is its own top-level class, with
+    no import, attribute, rebinding or base of that name: its calls build that class."""
+    name = "_TrialEvidence"
+    own = [n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == name]
+    bases = [part for node in own for base in node.bases for part in ast.walk(base)]
+    definitions = (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
+    other = [
+        node
         for node in ast.walk(tree)
-    )
-    return relative != EVIDENCE_SOURCE[0] and defines and not imports
+        if node not in own
+        and (
+            (isinstance(node, definitions) and node.name == name)
+            or (isinstance(node, ast.Attribute) and node.attr == name)
+            or (isinstance(node, ast.alias) and name in (node.name, node.asname))
+            or (
+                isinstance(node, ast.Name)
+                and node.id == name
+                and (not isinstance(node.ctx, ast.Load) or node in bases)
+            )
+        )
+    ]
+    return relative != EVIDENCE_SOURCE[0] and len(own) == 1 and not other
 
 
 def test_r4b_only_the_classifier_reader_builds_evidence_with_an_authority() -> None:
@@ -205,24 +219,58 @@ def test_r4b_guard_would_notice_a_second_door() -> None:
     ] == ["backfill"]
 
 
-def test_r4b_a_same_named_local_class_is_not_a_door() -> None:
-    """A module's own `_TrialEvidence` is skipped; the owner, an aliased subclass of the
-    ingest type and a bare second site are still read."""
-    local = ast.parse(
-        "class _TrialEvidence:\n    trials: dict\n"
-        "def page():\n    return _TrialEvidence(trials={})\n"
-    )
-    subclass = ast.parse(
-        "from ge_api.services.results import _TrialEvidence as _Base\n"
-        "class _TrialEvidence(_Base):\n    pass\n"
-        "def backfill():\n    return _TrialEvidence(authority='host_attested')\n"
-    )
-    second_source = ast.parse(
-        "def backfill():\n"
-        "    return _TrialEvidence(authority='host_attested', reason=None)\n"
-    )
+#: The unrelated class #1848 added to `ge_api/services/runs.py`, in its own shape.
+LOCAL_CLASS = (
+    "from dataclasses import dataclass, field as dataclass_field\n"
+    "@dataclass(frozen=True, slots=True)\n"
+    "class _TrialEvidence:\n"
+    "    trials: dict = dataclass_field(default_factory=dict)\n"
+    "def _trial_evidence_by_job():\n"
+    "    return _TrialEvidence(trials={})\n"
+)
+FORGED = "    return _TrialEvidence(authority='host_attested')\n"
 
-    assert _builds_its_own_evidence("ge_api/services/runs.py", local)
-    assert not _builds_its_own_evidence(EVIDENCE_SOURCE[0], local)
-    assert not _builds_its_own_evidence("ge_api/services/pages.py", subclass)
-    assert not _builds_its_own_evidence("ge_api/services/pages.py", second_source)
+
+@pytest.mark.parametrize(
+    ("relative", "source", "skipped"),
+    [
+        ("ge_api/services/runs.py", LOCAL_CLASS, True),
+        (EVIDENCE_SOURCE[0], LOCAL_CLASS, False),
+        (
+            "ge_api/services/pages.py",
+            "from ge_api.services.results import _TrialEvidence as _Base\n"
+            "class _TrialEvidence(_Base):\n    pass\n"
+            "def backfill():\n" + FORGED,
+            False,
+        ),
+        (
+            "ge_api/services/pages.py",
+            "import ge_api.services.results as r\n"
+            "class _TrialEvidence(r._TrialEvidence):\n    pass\n"
+            "def backfill():\n" + FORGED,
+            False,
+        ),
+        (
+            "ge_api/services/pages.py",
+            LOCAL_CLASS + "def backfill():\n"
+            "    from ge_api.services import results as _r\n"
+            "    _TrialEvidence = _r._TrialEvidence\n" + FORGED,
+            False,
+        ),
+        ("ge_api/services/pages.py", "def backfill():\n" + FORGED, False),
+    ],
+    ids=[
+        "own-class",
+        "owner-module",
+        "aliased-subclass",
+        "attribute-subclass",
+        "rebound-in-a-function",
+        "bare-second-site",
+    ],
+)
+def test_r4b_a_same_named_local_class_is_not_a_door(
+    relative: str, source: str, skipped: bool
+) -> None:
+    """Only a module whose sole `_TrialEvidence` is its own class is skipped; every
+    way of reaching the ingest type under that name is still read."""
+    assert _builds_its_own_evidence(relative, ast.parse(source)) is skipped
