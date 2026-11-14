@@ -2901,6 +2901,10 @@ class GcpBatchRunner:
             # declared, so a sidecar cannot turn an unsized `main` into a smaller VM.
             need_cpus, need_mib = max(cpus, compose[0]), max(memory_mib, compose[1])
             # A GPU phase runs on its GPU shape, never on the family sized here.
+            # Finding shown invalid (headless review, 2026-11-14): a named type
+            # stopped overriding this by decision (#1785); a regrade re-reads the
+            # same digest, and a family that cannot hold it could not run the
+            # task's declared limits either.
             if phase in gpu_phases or not (need_cpus or need_mib):
                 return base
             sized = sized_for(
@@ -2918,8 +2922,11 @@ class GcpBatchRunner:
                     f"the task needs {need_cpus} vCPUs, {need_mib} MiB; "
                     f"no {base.split('-')[0]} machine type holds that{named}"
                 )
-            if floor and sized and _holds_less(sized, floor):
-                return floor
+            if floor and sized and (sized := _at_least(sized, floor)) is None:
+                raise GcpBatchRefused(
+                    f"the task needs {need_cpus} vCPUs, {need_mib} MiB beside the "
+                    f"named {floor}; no {base.split('-')[0]} machine type holds both"
+                )
             return sized or base
 
         compose = (declared.compose_cpus, declared.compose_memory_mib)
@@ -2936,9 +2943,7 @@ class GcpBatchRunner:
         # Only the grader drops to what it measured: an agent's run is what scores
         # compare, so it keeps its declared size and limits.
         peak = kwargs.get(GRADER_PEAK)
-        if isinstance(peak, Mapping) and not (
-            in_place or _job_named_machine_type(kwargs)
-        ):
+        if isinstance(peak, Mapping) and not (in_place or floor):
             measured = sized_from_peak(
                 base,
                 declared.grader_cpus,
@@ -2987,6 +2992,9 @@ class GcpBatchRunner:
             }
             # A disk the launch names replaces the default as the floor, raised to what
             # the task needs; with no images and no declared storage nothing is derived.
+            # Finding shown invalid (headless review, 2026-11-14): storage alone, an
+            # image size unread, never shrinks the disk, since `boot_disk_gb` returns at
+            # least its floor (the default or the named disk), the old answer or more.
             disk = (
                 derive_boot_disk_gb(
                     declared,
@@ -3987,6 +3995,18 @@ def _with_compose(task: DeclaredTask, files: Mapping[str, bytes]) -> DeclaredTas
         logger.warning("environment Compose sizes unreadable; task.toml sizes kept")
         return task
     return replace(task, compose_cpus=cpus, compose_memory_mib=memory)
+
+
+def _at_least(machine_type: str, floor: str) -> str | None:
+    """*machine_type* when it holds *floor*'s vCPUs and memory, *floor* when it holds
+    no more, else the cheapest type of the family holding both; None when none does."""
+    mine = (machine_vcpus(machine_type), type_memory_mib(machine_type))
+    least = (machine_vcpus(floor), type_memory_mib(floor))
+    if mine[0] >= least[0] and mine[1] >= least[1]:
+        return machine_type
+    if mine[0] <= least[0] and mine[1] <= least[1]:
+        return floor
+    return sized_like(floor, max(mine[0], least[0]), max(mine[1], least[1]))
 
 
 def _holds_less(machine_type: str, than: str) -> bool:

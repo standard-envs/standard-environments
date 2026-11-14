@@ -157,10 +157,12 @@ The Two-VM GCP Batch Execution Architecture provides cryptographic isolation, an
    before. Its trials share that one VM, so each does not get its own declared size: CPUs are
    floored at the type's vCPUs and memory is not summed across trials. Since 2026-11-14 (#1785), when the
    launch names a CPU `machine_type`, each CPU phase is sized in that type's family as from a run
-   group's type, and never below the named type. The job is refused (`GcpBatchRefused`, naming the
-   type) when no type in that family holds the need. A GPU shape the
-   launch names leaves its CPU phases sized from the configured family, as in a GPU job naming
-   none. Before, any named type won even below what the task declares, and a named GPU shape left
+   group's type, and never with fewer vCPUs or less memory than the named type (`_at_least` takes
+   the cheapest type holding both when sizing gives more of one and less of the other). The job is
+   refused (`GcpBatchRefused`, naming the type) when no type in that family holds the need, and a
+   measured grader peak never shrinks a phase of such a job. A GPU shape the
+   launch names leaves its CPU phases sized from the configured family, a measured grader peak
+   included, as in a GPU job naming none. Before, any named type won even below what the task declares, and a named GPU shape left
    its CPU grader unsized (no job named a type in the 60 days to 2026-11-14). A derived type's
    fallbacks resize within their
    family, smaller as well as larger. A group decision of the other kind, GPU against CPU, reaches

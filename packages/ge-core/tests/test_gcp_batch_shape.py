@@ -357,6 +357,62 @@ async def test_a_named_machine_type_is_never_sized_below(tmp_path, monkeypatch):
     assert request.machine_type == "e2-standard-16"
 
 
+async def test_a_named_type_floors_both_vcpus_and_memory(tmp_path, monkeypatch):
+    """Headless review of f121f6073: one 2-CPU, 200 GiB trial sizes to n2-highmem-32,
+    more memory but fewer vCPUs than the named n2-standard-48; neither may drop."""
+    from ge_core.gcp_batch.placement import machine_vcpus
+    from ge_core.gcp_batch.shape import type_memory_mib
+    from ge_core.gcp_batch.testing import Harness
+
+    big = (
+        b"[agent]\ntimeout_sec = 1800.0\n[environment]\ncpus = 2\nmemory_mb = 204800\n"
+    )
+
+    async def fake_read(_storage, _digest, _patterns):
+        """*big* as every digest's task.toml."""
+        return {"task.toml": big}
+
+    monkeypatch.setattr(
+        "ge_core.adapters.gcp_batch_runner.read_bundle_files", fake_read
+    )
+    h = Harness(tmp_path)
+    spec = h.spec(machine_type="n2-standard-48")
+    spec = spec.model_copy(
+        update={"harbor_job_config": {**spec.harbor_job_config, "n_attempts": 1}}
+    )
+    await h.launch(spec)
+    [request] = h.batch.requests
+    assert machine_vcpus(request.machine_type) >= 48
+    assert type_memory_mib(request.machine_type) >= 204800
+
+
+async def test_a_named_gpu_shapes_cpu_grader_shrinks_to_its_peak(tmp_path, monkeypatch):
+    """Headless review of f121f6073: naming the agent's T4 shape still kept the CPU
+    grader from its measured peak, unlike a GPU job naming no shape."""
+    from ge_core.gcp_batch.manifest import GRADER_PEAK
+
+    peak = {GRADER_PEAK: {"cores": 0.9, "memory_mib": 1800}}
+    agent_gpu = {"agent": {"count": 1, "types": ["T4"]}}
+    t4 = "n1-standard-4+nvidia-tesla-t4:1"
+    _, plain, _ = await _graded_with(
+        tmp_path / "plain", monkeypatch, FOUR, 2, gpus=agent_gpu, **peak
+    )
+    _, named, _ = await _graded_with(
+        tmp_path / "named",
+        monkeypatch,
+        FOUR,
+        2,
+        gpus=agent_gpu,
+        machine_type=t4,
+        **peak,
+    )
+    assert plain.grader_limits is not None
+    assert (named.grader_machine_type, named.grader_limits) == (
+        plain.grader_machine_type,
+        plain.grader_limits,
+    )
+
+
 async def test_a_named_gpu_shape_still_sizes_the_cpu_grader(tmp_path, monkeypatch):
     """#1785: naming the agent's T4 shape left the 8-CPU grader on the 4-vCPU default;
     it gets the type it gets when no shape is named."""

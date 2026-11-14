@@ -62,3 +62,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: #1785 (2026-11-14): named because the run-setup and task-format seed guides changed one table cell each (text only, no block, slug or binding change). Searched for run-setup, task-format and table; the note covers the seed import and bindings, which these edits do not touch. Body not re-read."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/1785-task-sizing"
+  at: "2026-11-14T23:32:21Z"
+  kind: reread
+  status: pass
+  method: "#1785 review round (2026-11-14): re-read the named-type sentences and the grader-peak paragraph against gcp_batch_runner.py phase_type, _at_least and the GRADER_PEAK guard (now 'in_place or floor'); nothing else in the note re-read."
+  details: "A named CPU type floors both vCPUs and memory (_at_least); a named GPU shape's CPU grader takes its measured peak like an unnamed GPU job's."
