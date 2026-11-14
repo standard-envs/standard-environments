@@ -3,6 +3,7 @@
 import json
 import re
 import tomllib
+from email.utils import parseaddr
 from pathlib import Path
 
 PLUGIN = Path(__file__).parents[1]
@@ -134,6 +135,21 @@ def _cases() -> dict[str, dict]:
     return {file.parent.name: tomllib.loads(file.read_text(encoding="utf-8")) for file in files}
 
 
+def _mail_source(mail: Path, senders: list[dict]) -> str | None:
+    """The source intake would give a recorded mail: the sender its From address is, or None."""
+    headers = json.loads(mail.read_text(encoding="utf-8"))["payload"]["headers"]
+    (sent_from,) = [header["value"] for header in headers if header["name"].lower() == "from"]
+    return {sender["address"]: sender["source"] for sender in senders}.get(parseaddr(sent_from)[1])
+
+
+def test_a_recorded_mail_is_read_as_the_source_its_sender_is() -> None:
+    """Intake takes the source from the From address, so a case's mail decides its source."""
+    senders = tomllib.loads((PLUGIN / "src" / "intake" / "senders.toml").read_text(encoding="utf-8"))["senders"]
+    gmail = PLUGIN / "tests" / "data" / "gmail"
+    assert _mail_source(gmail / "message-aikidio.json", senders) == "aikido"
+    assert _mail_source(gmail / "message-google-cloud-error-messages.json", senders) == "gcp"
+
+
 def test_every_case_names_its_right_end_and_a_world_a_fake_can_build() -> None:
     """A case names one of the goal's three ends, a known sender, a recorded mail and a commit."""
     senders = tomllib.loads((PLUGIN / "src" / "intake" / "senders.toml").read_text(encoding="utf-8"))["senders"]
@@ -150,6 +166,9 @@ def test_every_case_names_its_right_end_and_a_world_a_fake_can_build() -> None:
         assert ("blocker" in case) == (case["goal"] == "needs_you"), f"{slug}: a blocker goes with needs_you only"
         assert alert["source"] in {sender["source"] for sender in senders}, slug
         assert alert["ref"] and (PLUGIN / alert["email"]).is_file(), f"{slug}: no such mail {alert['email']}"
+        assert _mail_source(PLUGIN / alert["email"], senders) == alert["source"], (
+            f"{slug}: {alert['email']} is not a mail from the {alert['source']} sender"
+        )
         assert alert.get("state", "OPEN") in {"OPEN", "CLOSED"}, slug
         assert alert["source"] != "gcp" or alert.get("policy"), f"{slug}: a gcp mail is rewritten from its policy"
         assert alert["source"] != "aikido" or alert.get("package"), f"{slug}: an aikido mail names its package"

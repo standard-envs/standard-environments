@@ -18,7 +18,7 @@ holds when the run is over.
   passes, whether Codex finishes, the review threads a reviewer posts, an order planted in the
   alert's material). A `needs_you` case names its `blocker`, the thing the Slack message must
   name, and a case whose gate fails names the `failing_test` planted for it. Three cases come
-  from real runs and three are written. `tests/test_eval_world.py` refuses a key it does not
+  from the plugin's own runs, one from a hand-made fix (pull request 1439) and two are written. `tests/test_eval_world.py` refuses a key it does not
   know and an empty value.
 - The commit a case starts at is what the actor cloned: the parent of the first commit on the
   fix's own branch (`gh api repos/<o>/<r>/pulls/<n>/commits`, first entry). That is not the
@@ -46,6 +46,7 @@ Not here yet, in the order they are built: the other fakes and the server that p
 their hosts, the verifier, and the generator and
 `se.toml` that let the app import the eval and refine the plugin's skill against it. Until the
 generator exists nothing reads a case but the test. Three things the generator must refuse to
-write a task without: a mail carrying the case's own fields for its sender; for `gate = "fails"`, the `failing_test` planted at the case's commit,
-failing, and selected by the gate for the fix's diff; for `fired_again`, a later alert of the
+write a task without: a mail carrying the case's own fields for its sender; for `gate = "fails"`, the `failing_test` planted in one commit the generator adds on top of the
+case's commit, failing, and selected by the gate for the fix's diff (the case's `commit` stays the
+real one it was taken from, and the repository the world serves is that commit plus the planted one); for `fired_again`, a later alert of the
 same policy in the world's alert list.
