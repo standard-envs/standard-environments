@@ -79,7 +79,10 @@ from ge_api.schemas import (
     UnrecordedReasonCountRead,
     VoidTrialRead,
 )
-from ge_api.services.benchmark_access import shared_group
+from ge_api.services.benchmark_access import (
+    benchmark_evaluation_access,
+    shared_group,
+)
 from ge_api.services.custom_benchmarks import (
     CustomBenchmarkConflict,
     CustomBenchmarkNotFound,
@@ -1571,7 +1574,12 @@ async def read_run_group_cohort(
         )
         .join(RunGroup, RunGroup.group_id == current_jobs.c.group_id)
         .where(
-            sa.true()
+            # Dataset cohorts pool every account's groups. Benchmark cohorts keep only
+            # groups the viewer still reads, so unpublishing or unsharing drops others.
+            sa.or_(
+                RunGroup.custom_benchmark_id.is_(None),
+                benchmark_evaluation_access(principal),
+            )
             if can_read_run_group(anchor, principal)
             else shared_group(principal),
             RunGroup.comparison_fingerprint_version

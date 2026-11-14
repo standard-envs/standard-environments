@@ -29,6 +29,8 @@ from run_groups_api_support import (
 )
 
 from ge_api.db.tables import (
+    CustomBenchmark,
+    CustomBenchmarkTask,
     EnvironmentImage,
     Job,
     JobGatewayRoute,
@@ -563,6 +565,74 @@ async def test_receipt_eligible_groups_pool_across_attributed_users(
         assert [member["group_id"] for member in restricted.json()["members"]] == [
             first.json()["group_id"]
         ]
+
+
+async def test_an_unpublished_benchmarks_cohort_keeps_only_groups_the_viewer_reads(
+    client, session, users
+) -> None:
+    """Issue 1830: once a benchmark is unpublished, another account's group leaves the
+    cohort of the viewer's own group, as it leaves their group list."""
+    _, tasks = await _benchmark(session, count=1)
+    benchmark = CustomBenchmark(
+        owner_id="dev-admin",
+        name="Community cohort",
+        domain_keys=["software_computing"],
+        capability_keys=["coding_software_maintenance"],
+        taxonomy_version="v1",
+    )
+    session.add(benchmark)
+    await session.flush()
+    for ordinal, task in enumerate(tasks):
+        task.visibility = TaskVisibility.PRIVATE
+        session.add(
+            CustomBenchmarkTask(
+                benchmark_id=benchmark.benchmark_id,
+                ordinal=ordinal,
+                task_id=task.task_id,
+                task_digest=task.digest,
+            )
+        )
+    await session.commit()
+    benchmark_id = str(benchmark.benchmark_id)
+    published = await client.post(
+        f"/custom-benchmarks/{benchmark_id}/publish", headers=as_user("dev-admin")
+    )
+    assert published.status_code == 200, published.text
+    groups = {}
+    for submitter in (USER, "dev-admin"):
+        body = _request(benchmark.benchmark_id, tasks, key=f"cohort-{submitter}")
+        body["custom_benchmark_id"] = body.pop("dataset_id")
+        launched = await client.post(
+            "/run-groups", json=body, headers=as_user(submitter)
+        )
+        assert launched.status_code == 202, launched.text
+        await _finish_with_receipt_evidence(session, launched.json(), tasks)
+        groups[submitter] = launched.json()
+    mine, theirs = groups[USER]["group_id"], groups["dev-admin"]["group_id"]
+    cohort = f"/run-groups/{mine}/cohort"
+
+    shared = await client.get(cohort, headers=as_user(USER))
+    assert shared.status_code == 200, shared.text
+    assert {member["group_id"] for member in shared.json()["members"]} == {
+        mine,
+        theirs,
+    }
+    unpublished = await client.post(
+        f"/custom-benchmarks/{benchmark_id}/unpublish", headers=as_user("dev-admin")
+    )
+    assert unpublished.status_code == 200, unpublished.text
+    listed = await client.get(
+        "/run-groups",
+        params={"custom_benchmark_id": benchmark_id},
+        headers=as_user(USER),
+    )
+    assert [group["group_id"] for group in listed.json()["items"]] == [mine]
+
+    closed = await client.get(cohort, headers=as_user(USER))
+    assert closed.status_code == 200, closed.text
+    assert [member["group_id"] for member in closed.json()["members"]] == [mine]
+    assert closed.json()["run_count"] == 1
+    assert closed.json()["contributor_count"] == 1
 
 
 @pytest.mark.parametrize(

@@ -1,0 +1,35 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/1830-run-visibility"
+  at: "2026-11-14T23:16:45Z"
+  kind: reread
+  status: pass
+  method: "Read the two cohort paragraphs (admission and the new access paragraph) against read_run_group_cohort in services/run_groups.py, benchmark_evaluation_access and shared_group in services/benchmark_access.py, and test_an_unpublished_benchmarks_cohort_keeps_only_groups_the_viewer_reads (failed before the fix, passes after) and test_receipt_eligible_groups_pool_across_attributed_users (passes before and after). The rest of the note was not re-read."
+  details: "Cohort access (2026-11-14, issue 1830): a new paragraph after the cohort admission rule says a cohort lists only groups its viewer may read: every account's non-owner-only dataset groups, and for a custom benchmark the viewer's own groups plus those shared_group admits, so unpublishing or a revoked share drops other accounts' groups."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/1830-run-visibility"
+  at: "2026-11-14T23:16:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the survey for cohort and run group: it cites run-outcome-classification.md only for the reward contract (2026-10-28), which the new paragraph does not change. The survey was not otherwise re-read."
+  details: "Dependency only: run-outcome-classification.md, which this survey cites, gained a cohort access paragraph."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/1830-run-visibility"
+  at: "2026-11-14T23:16:48Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for source_refs, docs_seed and unpublish: it states how guides are authored and seeded, not any one guide's text, so one added paragraph and source ref change nothing it says. The note was not otherwise re-read."
+  details: "Dependency only: docs_seed/custom-benchmarks.json gained one paragraph in Share it and a source ref to run-outcome-classification.md."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/1830-run-visibility"
+  at: "2026-11-14T23:16:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the ADR for test_run_groups_api.py and cohort: it names the file for request-digest emulations, which the new test does not touch. The ADR was not otherwise re-read."
+  details: "Dependency only: test_run_groups_api.py gained a cohort access test and two table imports."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/1830-run-visibility"
+  at: "2026-11-14T23:16:51Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for test_run_groups_api.py and cohort: it lists the file as a source only, and no passage describes cohorts. The note was not otherwise re-read."
+  details: "Dependency only: test_run_groups_api.py, a listed source, gained a cohort access test and two table imports."
