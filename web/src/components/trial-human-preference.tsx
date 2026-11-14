@@ -38,7 +38,7 @@ export function TrialHumanPreference({ trialId, role, reviewEnabled, taskId, tas
     queryFn: () => fetchJob(jobId as string),
     enabled: integrity && jobId !== null && preference?.reviewEnabled === true,
   });
-  const reviewers = usePersonNames(read.data?.decisions.map((decision) => decision.reviewer_id) ?? []);
+  const reviewers = usePersonNames(read.data?.decisions.map(/** The reviewer behind one decision. */ (decision) => decision.reviewer_id) ?? []);
   if (!integrity) return null;
   if (read.isError) {
     return <p role="alert" className="border-t border-border-soft px-3.5 py-3 text-xs text-warn">Saved review decisions could not be loaded.</p>;

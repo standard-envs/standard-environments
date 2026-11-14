@@ -43,7 +43,7 @@ export function ReviewedRuns({ runs }: { runs: readonly VotedRun[] }) {
  *  reviewer's current decision with the runs it chose, then the winner so far. */
 export function PreferenceVotesRow({ trialId, colSpan }: { trialId: string; colSpan: number }) {
   const votes = usePreferenceVotes(trialId, true);
-  const reviewers = usePersonNames(votes.data?.decisions.map((decision) => decision.reviewer_id) ?? []);
+  const reviewers = usePersonNames(votes.data?.decisions.map(/** The reviewer behind one decision. */ (decision) => decision.reviewer_id) ?? []);
   return (
     <tr className="border-b border-border-soft bg-elev" data-preference-votes={trialId}>
       <td colSpan={colSpan} className="border-l-2 border-border py-2 pl-6 pr-3 text-xs">

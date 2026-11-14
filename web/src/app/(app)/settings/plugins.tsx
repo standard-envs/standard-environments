@@ -654,7 +654,7 @@ function PluginRuns({ plugin, conversational }: { plugin: string; conversational
         ? (await fetchPluginConversations(plugin, signal)).map(conversationRow)
         : (await fetchPluginRuns(plugin, signal)).map(runRow),
   });
-  const owners = usePersonNames((rows.data ?? []).flatMap((row) => (typeof row.what === "string" ? [] : [row.what.userId])));
+  const owners = usePersonNames((rows.data ?? []).flatMap(/** The row's owner id, or none for a row that names no owner. */ (row) => (typeof row.what === "string" ? [] : [row.what.userId])));
   return (
     <Panel title={`Recent ${noun}`}>
       {rows.isError ? <p role="alert" className="text-[12px] text-err">Could not read the {noun}.</p> : null}
