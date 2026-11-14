@@ -167,6 +167,7 @@ export function CampaignBoard({
   const standing = useMemo(() => campaignStanding(tiles, rows ?? []), [tiles, rows]);
   const [picked, setPicked] = useState<CampaignRange | null>(null);
   const [joining, setJoining] = useState(false);
+  const [started, setStarted] = useState<CampaignRange | null>(null);
 
   // A board with no tiles has nothing true to say, so a failed read replaces it whole.
   const failure = stored.error ?? (tilesLoaded ? null : storedTiles.error);
@@ -188,7 +189,10 @@ export function CampaignBoard({
   const { status, taskTotal, viewerCanEnd, viewerRef } = campaign;
   const filling = status === "filling";
   const isLive = filling || status === "open";
-  const range = picked ?? nextOpenRange(tiles, taskTotal, FIRST_RANGE) ?? { first: 1, last: 1 };
+  const nextRange = nextOpenRange(tiles, taskTotal, FIRST_RANGE) ?? { first: 1, last: 1 };
+  // A join's own claims move the automatic range, so a running join keeps the one it started on.
+  if (joining !== (started !== null)) setStarted(joining ? (picked ?? nextRange) : null);
+  const range = picked ?? started ?? nextRange;
   const running = tiles.filter((tile) => tile.state === "running").length;
   const pledged = tiles.filter((tile) => tile.state !== "open").length;
   // Ending a campaign lets its started tasks finish, so its score can still move.

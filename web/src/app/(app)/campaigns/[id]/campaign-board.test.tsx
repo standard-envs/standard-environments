@@ -900,6 +900,28 @@ describe("joining", () => {
     expect(screen.getByRole("spinbutton", { name: "From" })).toHaveValue(Number(before));
   });
 
+  // Issue 1871 review: a launch's own claims moved the automatic range, so the form lost its count.
+  it.each([
+    ["moves the default range on", 20],
+    ["leaves no open task to start the default range from", 10],
+  ])("keeps the default range a join started on while its own claims %s", async (_case, taskTotal) => {
+    vi.spyOn(campaignsApi, "launchCampaignRange").mockReturnValue(new Promise(() => undefined));
+    const { rerender, client } = renderBoard(campaign({ taskTotal }), []);
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole("button", { name: "Set up my run" }));
+    await user.click(screen.getByRole("button", { name: "Join campaign" }));
+    zero.tiles = Array.from({ length: 10 }, (_unused, ordinal) => tile(ordinal));
+    rerender(
+      <QueryClientProvider client={client}>
+        <CampaignBoard campaignId={ID} duplicateOf={null} />
+      </QueryClientProvider>,
+    );
+
+    expect(screen.getByRole("spinbutton", { name: "From" })).toHaveValue(1);
+    expect(screen.getByRole("spinbutton", { name: "To" })).toHaveValue(10);
+  });
+
   it("shows no notice under a running campaign's join, and no note on keys or what is public", async () => {
     renderBoard(campaign(), []);
 
