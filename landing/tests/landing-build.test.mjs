@@ -78,6 +78,8 @@ test("the run step names local hardware beside subscriptions and keys", () => {
 
 test("the credential copy says where a saved key and sign-in go, and what a revoke clears", () => {
   const html = readBuilt(site.out, "index.html");
+  assert.match(html, /Every key and sign-in you save is encrypted with AES-256-GCM under its own key, which Google Cloud KMS wraps, and we never show the full key again\./);
+  assert.match(html, /Credential-shaped text is masked in logs and transcripts\./);
   assert.match(html, /A run on an API key usually goes through our gateway and gets a short-lived key for that job; a harness that can only use its provider's own key is given yours\./);
   assert.doesNotMatch(html, /and never yours/, "the copy says no run ever receives the saved key");
   assert.match(html, /A saved sign-in is sent only to a run or plugin runner you start with it, and to its own provider when we refresh it\./);
