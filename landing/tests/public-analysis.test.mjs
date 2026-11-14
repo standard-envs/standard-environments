@@ -754,7 +754,7 @@ test("each bar prints its mean above it, over dotted gridlines with no value-axi
   assert.equal(bar.yAxis.axisLabel.show, false);
 });
 
-/** Each bar's fill (colour and any stripe) by its row's model, harness and reasoning. */
+/** Each bar's fill (colour and any outline) by its row's model, harness and reasoning. */
 const fills = bar => new Map(bar.series[0].data.map(point => [`${point.model}|${point.harness}|${point.reasoning}`, JSON.stringify(point.itemStyle)]));
 
 test("a row keeps its bar's fill when its rank, its place in the part's models or the picked chip changes", async () => {
@@ -786,7 +786,7 @@ test("two rows of one model on different harnesses get different bar fills", asy
   assert.notEqual(JSON.stringify(same[0].itemStyle), JSON.stringify(same[1].itemStyle));
 });
 
-test("rows one to eight take the sector hues, nine to sixteen a solid second step of them, and stripes start at the seventeenth", async () => {
+test("rows one to eight take the sector hues, nine to sixteen a solid second step of them, and the seventeenth starts the sixteen over", async () => {
   const content = fixture("public-analysis-part.json");
   const extra = Array.from({ length: 7 }, (_, n) => ({ ...content.models[0], model: `model-x${n}` }));
   content.models.push(...extra);
@@ -804,8 +804,7 @@ test("rows one to eight take the sector hues, nine to sixteen a solid second ste
   assert.equal(of("model-x0").color, "#956a25", "the steps take slots nine to sixteen in STEP_ORDER");
   for (const model of ["model-8", "model-9", "model-x0", "model-x5"]) assert.equal(of(model).decal, undefined, model);
   assert.equal(new Set(["model-0", "model-7", "model-8", "model-9", "model-x0", "model-x5"].map(model => of(model).color)).size, 6);
-  assert.equal(of("model-x6").color, appHues("light")[0]);
-  assert.ok(of("model-x6").decal);
+  assert.deepEqual(of("model-x6"), of("model-0"), "the seventeenth row takes the first row's solid fill, with no stripe");
   assert.equal(bar.series[0].label.color, bar.xAxis.axisLabel.rich.name.color);
   assert.ok(!appHues("light").includes(bar.series[0].label.color));
 });

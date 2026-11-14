@@ -37,3 +37,10 @@
   status: pass
   method: "Re-read the pie sentences of the public Analysis paragraph against pieOption, solid and domainRows in landing/src/lib/public-benchmark/analysis.ts and the ring test in landing/tests/public-analysis.test.mjs. The rest of the note was not re-read."
   details: "Public Analysis ring: each slice takes its own solid colour (sector hues, then second steps in STEP_ORDER), with no stripe."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-landing-analysis-vertical-bars"
+  at: "2026-11-14T19:47:58Z"
+  kind: reread
+  status: pass
+  method: "Re-read the public Analysis paragraph's colour sentences against solid, barFill, rowSlots and scores in landing/src/lib/public-benchmark/analysis.ts and the bar and ring colour tests in landing/tests/public-analysis.test.mjs. The rest of the note was not re-read."
+  details: "Public Analysis charts: sixteen solid colours, then they start over, with no stripe on the ring or the bars; rows with the same model, harness and reasoning take neighbouring slots."

@@ -96,21 +96,16 @@ function tokens(section: HTMLElement) {
 type Tokens = ReturnType<typeof tokens>;
 
 /** The solid colour of slot *index* among sixteen: a sector hue, then a second step in `STEP_ORDER`, starting over at the
- *  seventeenth. The ring takes it for every slice, so no slice is striped or shares a fill with another of the sixteen. */
+ *  seventeenth. Every slice and bar takes it, so no chart draws a stripe and no fill repeats within sixteen. */
 const solid = (index: number, t: Tokens) => {
   const slot = index % (2 * t.hues.length);
   return slot < t.hues.length ? t.hues[slot] : t.steps[STEP_ORDER[slot - t.hues.length]];
 };
-/** A bar row's fill in slot *index*: the sixteen solids, then a sector hue under a stripe; a faint hue's bar takes an outline
- *  in its own second step, so every bar's edge holds 3:1 against the tile. */
+/** A bar row's fill in slot *index*: its solid colour, and for a faint hue an outline in that hue's second step, so every
+ *  bar's edge holds 3:1 against the tile. */
 const barFill = (index: number, t: Tokens) => {
-  const hue = index % t.hues.length;
-  if (index >= t.hues.length && index < 2 * t.hues.length) return { color: solid(index, t) };
-  return {
-    color: t.hues[hue],
-    ...(index >= 2 * t.hues.length ? { decal: { symbol: "rect", symbolSize: 1, dashArrayX: [1, 0], dashArrayY: [3, 5], rotation: Math.PI / 4, color: t.raised } } : {}),
-    ...(t.faint.includes(hue) ? { borderColor: t.steps[hue], borderWidth: 2 } : {}),
-  };
+  const slot = index % (2 * t.hues.length);
+  return { color: solid(index, t), ...(t.faint.includes(slot) ? { borderColor: t.steps[slot], borderWidth: 2 } : {}) };
 };
 /** A row's identity: its model, harness and reasoning. */
 const rowKey = (row: { model: string; harness: string; reasoning: string }) => [row.model, row.harness, row.reasoning].join("\u0000");
