@@ -72,7 +72,7 @@ describe("typing a range", () => {
 
 describe("the open count", () => {
   it("counts what the range claims out of every open task in the campaign, not the range's width", () => {
-    // Production 2026-11-14: 330 tasks, 294 held, so 36 open; range 2-69 holds the next 10 of them.
+    // A production campaign's shape: 330 tasks, 294 held, so 36 open; range 2-69 holds the next 10.
     const open = new Set([2, 3, 5, 8, 13, 21, 34, 55, 60, 69, ...Array.from({ length: 26 }, (_, i) => 300 + i)]);
     const tiles = Array.from({ length: 330 }, (_, i) => ({ ordinal: i, state: open.has(i + 1) ? "open" : "claimed" }));
     render(<CampaignRangeFields range={{ first: 2, last: 69 }} taskTotal={330} tiles={tiles} onChange={() => undefined} />);

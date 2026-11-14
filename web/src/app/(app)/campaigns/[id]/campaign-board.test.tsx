@@ -909,6 +909,10 @@ describe("joining", () => {
     expect(join).not.toHaveTextContent("your own API key or sign-in");
     expect(join).not.toHaveTextContent("public to every signed-in user");
     expect(screen.getByRole("button", { name: "Set up my run" }).nextElementSibling).toBeNull();
+
+    // The opened launcher gets no notice either; the mock renders it right after its count line.
+    await userEvent.setup().click(screen.getByRole("button", { name: "Set up my run" }));
+    expect(screen.getByText(/^launching \d+ of \d+$/).nextElementSibling).toBeEmptyDOMElement();
   });
 
   it("keeps the pledge notice under a filling campaign's join", async () => {
