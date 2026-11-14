@@ -79,7 +79,9 @@ class GhWorld:
         git(self.work, "clone", "-q", "--bare", self.commit("main", "base"), str(self.bare))
         self.commit(BASE, "Fix: the first thing", new=True)
         self.commit(HEAD, "Fix: the second thing", new=True)
-        self.git = GithubGit(self.log, root=tmp_path / "served", access=lambda secret, repo: None)
+        self.git = GithubGit(
+            self.log, root=tmp_path / "served", access=lambda secret, repo: None, workflows=lambda secret, repo: None
+        )
         self.fake = GithubRest(
             self.log,
             app_id="42",

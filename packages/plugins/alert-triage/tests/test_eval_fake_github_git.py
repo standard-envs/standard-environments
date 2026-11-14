@@ -138,7 +138,9 @@ class GitWorld:
         git(seed, "add", "-A")
         git(seed, "commit", "-q", "-m", "base")
         git(seed, "clone", "-q", "--bare", str(seed), str(bare))
-        self.fake = GithubGit(self.log, root=root, access=self.github.contents_access)
+        self.fake = GithubGit(
+            self.log, root=root, access=self.github.contents_access, workflows=self.github.workflow_refusal
+        )
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
         self.server.fake = self.fake  # type: ignore[attr-defined]
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
@@ -347,7 +349,9 @@ def test_a_clone_reads_the_refs_only_through_git(world, monkeypatch):
 
 def test_a_level_the_server_does_not_know_reads_nothing(world):
     """Only `read` and `write` open a repository; any other answer from the access check is no access."""
-    fake = GithubGit(world.log, root=world.tmp / "served", access=lambda secret, repo: "admin")
+    fake = GithubGit(
+        world.log, root=world.tmp / "served", access=lambda secret, repo: "admin", workflows=lambda secret, repo: None
+    )
     basic = {"authorization": "Basic " + b64encode(b"x:anything").decode()}
     path = f"/{REPO}.git/info/refs"
 
@@ -378,3 +382,68 @@ def test_a_token_minted_without_contents_cannot_see_the_repository(world):
 
     assert done.returncode != 0 and "Repository not found" in done.stderr
     assert [(line["call"], line["status"]) for line in world.git_lines()] == [("refs", 404)]
+
+
+def _workflow(copy: Path, text: str = "on: push\n") -> str:
+    """Add or change a workflow file, commit, and return the new commit."""
+    (copy / ".github" / "workflows").mkdir(parents=True, exist_ok=True)
+    (copy / ".github" / "workflows" / "ci.yml").write_text(text)
+    git(copy, "add", "-A")
+    git(copy, "commit", "-q", "-m", "Fix: the workflow")
+    return git(copy, "rev-parse", "HEAD").stdout.strip()
+
+
+def test_the_owners_sign_in_cannot_push_a_workflow_change_and_the_rest_of_the_branch_still_can(world):
+    """The sign-in holds `repo` only: a commit touching a workflow is refused whole, and without it the push lands."""
+    before = world.fake.refs(REPO)
+    copy = world.copy()
+    git(copy, "checkout", "-q", "-b", "bot/gcp-0.abc")
+    kept = _commit(copy, "one\n")
+    _workflow(copy)
+
+    refused = git(copy, *signed_in(OWNER), "push", "origin", "bot/gcp-0.abc", check=False)
+
+    assert refused.returncode != 0
+    assert "workflow `.github/workflows/ci.yml` without `workflow` scope" in refused.stderr
+    assert world.fake.refs(REPO) == before
+    line = [line for line in world.git_lines() if line["call"] == "push"][-1]
+    assert (line["updates"], line["refused"]) == ([], "workflow")
+
+    git(copy, "reset", "-q", "--hard", kept)
+    git(copy, *signed_in(OWNER), "push", "-q", "origin", "bot/gcp-0.abc")
+    assert world.fake.refs(REPO)["refs/heads/bot/gcp-0.abc"] == kept
+    assert "refused" not in [line for line in world.git_lines() if line["call"] == "push"][-1]
+
+
+def test_an_app_token_pushes_a_workflow_change_only_with_the_workflows_permission(world):
+    """`contents: write` alone is refused in the App's own words; with `workflows: write` the push lands."""
+    copy = world.copy()
+    tip = _workflow(copy)
+    without = world.app_token(REPO, {"contents": "write"})
+    held = world.app_token(REPO, {"contents": "write", "workflows": "write"})
+
+    refused = git(copy, *with_header(world.remote, without), "push", "origin", "main", check=False)
+    assert refused.returncode != 0 and "without `workflows` permission" in refused.stderr
+    git(copy, *with_header(world.remote, held), "push", "-q", "origin", "main")
+
+    assert world.fake.refs(REPO)["refs/heads/main"] == tip
+
+
+def test_a_branch_made_from_commits_the_server_already_holds_is_no_workflow_change(world):
+    """Once a workflow is on `main`, the owner's sign-in can still branch from it and push other work."""
+    copy = world.copy()
+    _workflow(copy)
+    git(
+        copy,
+        *with_header(world.remote, world.app_token(REPO, {"contents": "write", "workflows": "write"})),
+        "push",
+        "-q",
+        "origin",
+        "main",
+    )
+    git(copy, "checkout", "-q", "-b", "bot/gcp-0.def")
+    tip = _commit(copy, "other work\n")
+
+    git(copy, *signed_in(OWNER), "push", "-q", "origin", "bot/gcp-0.def")
+
+    assert world.fake.refs(REPO)["refs/heads/bot/gcp-0.def"] == tip
