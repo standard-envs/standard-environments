@@ -458,9 +458,10 @@ a chip for every pair the part lists ("Domain · Capability" and its task count,
 domain ring beside the picked pair's bars, or chips, ring, bars stacked on a phone. `analysisLayout` in
 `landing/src/lib/public-benchmark/analysis.ts` sizes that row from its width and bar count: the bars frame against the right edge
 as wide as its bars need, each slot 40 to 64px (a bar three quarters of it), the ring 300 to 460px centred left of it, and bars
-past the 40px floor scroll inside their frame. The chips are the tile's only control.
+past the 40px floor scroll inside their frame. The bars column is as tall as the ring, its plot never under 240px,
+with a shorter ring centred against it. The chips are the tile's only control.
 The ring counts each domain's tasks, each slice in its own solid colour with no stripe, prints its share on each slice with
-room for it in whichever of the text and tile colours reads better there, and its centre counts only the labelled tasks. It takes no click; a hover or tap shows the domain's name,
+room for it in whichever of the theme's darkest and lightest tokens reads better there, and its centre counts only the labelled tasks. It takes no click; a hover or tap shows the domain's name,
 definition, tasks and share, and the picked pair's domain has an outlined slice. Tasks with no domain stay out of the ring
 with no line printed about them (`unlabelled` stays in the part). A screen reader reads the ring's figures from a hidden
 domain table and the bars' from a hidden scores table. A bar

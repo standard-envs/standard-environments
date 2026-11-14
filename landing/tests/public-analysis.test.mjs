@@ -549,7 +549,7 @@ test("the tile gives an unscored pair's notice the bars' room and a part with no
   }
 });
 
-test("the tile lays its row out from the row's width: bars frame against the right edge, the ring centred left of it, the plot as tall as the ring", async () => {
+test("the tile lays its row out from the row's width: bars frame against the right edge, the ring centred left of it, the bars column as tall as the layout says", async () => {
   const observers = [];
   const kept = globalThis.ResizeObserver;
   globalThis.ResizeObserver = class {
@@ -569,20 +569,22 @@ test("the tile lays its row out from the row's width: bars frame against the rig
     const rows = chartOf(charts, "bar").last.series[0].data.length;
     Object.defineProperty(row, "clientWidth", { value: ROW[1440], configurable: true });
     for (const callback of observers) callback([]);
-    const wide = analysisLayout(ROW[1440], rows);
+    const names = chartOf(charts, "bar").last.grid.bottom;
+    const wide = analysisLayout(ROW[1440], rows, false, names);
     assert.equal(row.style.gridTemplateColumns, `minmax(0, 1fr) ${wide.frameWidth}px`);
     assert.equal(ring.style.width, `${wide.ring}px`);
     assert.equal(box.style.width, `${wide.barsWidth}px`);
-    assert.equal(parseFloat(box.style.height) - parseFloat(ring.style.width) > 26, true, "the plot is the ring's height under the means' room");
+    assert.equal(box.style.height, `${wide.height}px`);
     assert.equal(chartOf(charts, "bar").last.series[0].barWidth, wide.bar);
     for (const name of ["tabindex", "role", "aria-label"]) assert.equal(frame.hasAttribute(name), false, name);
     Object.defineProperty(row, "clientWidth", { value: ROW[390], configurable: true });
     Object.defineProperty(frame, "clientWidth", { value: ROW[390], configurable: true });
     for (const callback of observers) callback([]);
-    const phone = analysisLayout(ROW[390], rows);
+    const phone = analysisLayout(ROW[390], rows, false, names);
     assert.equal(row.style.gridTemplateColumns, "minmax(0, 1fr)");
     assert.equal(ring.style.width, `${phone.ring}px`);
     assert.equal(box.style.width, `${phone.barsWidth}px`);
+    assert.equal(box.style.height, `${phone.height}px`);
     assert.deepEqual(["tabindex", "role"].map(name => frame.getAttribute(name)), ["0", "group"]);
     assert.match(frame.getAttribute("aria-label"), /^Mean score by model on /);
   } finally {
@@ -590,15 +592,29 @@ test("the tile lays its row out from the row's width: bars frame against the rig
   }
 });
 
-test("the bars' plot is exactly the ring's height, starting where the ring starts, with the names below it", async () => {
+test("the row's heights: the bars column is the ring's height, its plot never under 240px, and a shorter ring centred against it", () => {
+  /** The heights of a layout at *width* with *rows* bars over a 163px names band. */
+  const seen = (width, rows) => { const { ring, height, plot, ringTop } = analysisLayout(width, rows, false, 163); return { ring, height, plot, ringTop }; };
+  assert.deepEqual(seen(ROW[1440], 11), { ring: 460, height: 460, plot: 271, ringTop: 0 });
+  assert.deepEqual(seen(ROW[1440], 20), { ring: 318, height: 429, plot: 240, ringTop: 55 });
+  assert.deepEqual(seen(ROW[1440], 30), { ring: 300, height: 429, plot: 240, ringTop: 64 });
+  assert.deepEqual(seen(ROW[390], 11), { ring: 316, height: 429, plot: 240, ringTop: 0 });
+});
+
+test("the tile sizes the bars box, its plot and the ring's offset from the row's heights", async () => {
   const { root, view, charts } = page();
   view.setParts([...parts(), analysisPart()], true);
   await settle();
-  const ring = parseFloat(section(root).querySelector(".pieFrame").style.width);
+  const ring = section(root).querySelector(".pieFrame");
   const box = parseFloat(section(root).querySelector(".barChart").style.height);
-  const { grid } = chartOf(charts, "bar").last;
+  const { grid, series } = chartOf(charts, "bar").last;
+  const layout = analysisLayout(1254, series[0].data.length, false, grid.bottom);
   assert.equal(grid.containLabel, false);
-  assert.equal(box - grid.top - grid.bottom, ring);
+  assert.equal(grid.top, 26);
+  assert.equal(box, layout.height);
+  assert.equal(box - grid.top - grid.bottom, layout.plot);
+  assert.equal(ring.style.width, `${layout.ring}px`);
+  assert.equal(ring.style.marginTop, `${layout.ringTop}px`);
 });
 
 /** A token's hex in *mode*, read from `tokens.css`, for a value the test page gives as `var(--name)`. */
@@ -609,7 +625,7 @@ const hexOf = (value, mode) => {
   return found[mode === "dark" ? 1 : 0][1];
 };
 
-test("each slice prints its share in whichever ink, the page's text or the tile colour, reads best on that slice, in both themes", async () => {
+test("each slice prints its share in whichever ink, the theme's darkest or lightest token, reads best on that slice, in both themes", async () => {
   const { document, view, charts } = page();
   view.setParts([...parts(), analysisPart()], true);
   await settle();
@@ -618,7 +634,8 @@ test("each slice prints its share in whichever ink, the page's text or the tile 
     await settle();
     for (const slice of chartOf(charts, "pie").last.series[0].data) {
       const fill = slice.itemStyle.color;
-      const inks = ["var(--fg)", "var(--raised)"];
+      // The darker ink is the darkest token the theme has: the text in light, the page in dark.
+      const inks = mode === "dark" ? ["var(--bg)", "var(--fg)"] : ["var(--fg)", "var(--raised)"];
       assert.ok(inks.includes(slice.label.color), `${mode} ${slice.key}: ${slice.label.color}`);
       const best = Math.max(...inks.map(ink => contrast(hexOf(ink, mode), fill)));
       const got = contrast(hexOf(slice.label.color, mode), fill);

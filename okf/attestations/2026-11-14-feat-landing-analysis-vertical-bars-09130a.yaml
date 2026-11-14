@@ -100,3 +100,31 @@
   status: unknown
   method: "Dependency-only: dependency check"
   details: "Named only through custom-benchmarks.md. Searched it for the public Benchmarks page, analysisLayout and the landing ring: it covers the app's board, not the landing tile. Not read in full."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-landing-analysis-vertical-bars"
+  at: "2026-11-14T21:30:06Z"
+  kind: reread
+  status: pass
+  method: "read against code"
+  details: "Read the public Analysis paragraph's new height and ink sentences against analysisLayout (height, plot, ringTop), namesHeight and the per-slice ink in landing/src/lib/public-benchmark/analysis.ts, in the commit that makes the bars column as tall as the ring."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/feat-landing-analysis-vertical-bars"
+  at: "2026-11-14T21:30:08Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: dependency check"
+  details: "Named only because landing files changed. Searched it for landing Analysis, analysisLayout and public-benchmark: no text describes the tile. Not read in full."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-landing-analysis-vertical-bars"
+  at: "2026-11-14T21:30:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: dependency check"
+  details: "Named only through custom-benchmarks.md. Searched it for landing Analysis, analysisLayout and public-benchmark: no text describes the landing tile. Not read in full."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/feat-landing-analysis-vertical-bars"
+  at: "2026-11-14T21:30:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: dependency check"
+  details: "Named only through custom-benchmarks.md. Searched it for landing Analysis, analysisLayout and public-benchmark: no text describes the landing tile. Not read in full."
