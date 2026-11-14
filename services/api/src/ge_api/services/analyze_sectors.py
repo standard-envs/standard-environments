@@ -208,10 +208,10 @@ def _axis(
     return {
         "axis": str(axis),
         "primaries": primaries,
-        # Review finding (an old tab's parse throws without `low_confidence` and `also`)
-        # holds only for a tab loaded before 99c39c6fb9 went live and never navigated
-        # since: a navigation reloads the page on a new build ID (Next's
-        # fetch-server-response), so the web that needs them is gone after one click.
+        # Terms omit `low_confidence` and `also`; no web since 99c39c6fb9 reads them. A
+        # tab loaded earlier that never navigated still needs them and fails on its next
+        # rebuilt board, Zero parts included; a navigation reloads it on the new build
+        # ID (Next's fetch-server-response), so keeping them would serve only that tab.
         "terms": [
             {
                 "key": t,
