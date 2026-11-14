@@ -90,6 +90,18 @@ test("markEdges keeps a frame a tab stop only while it hides rows or columns", (
   assert.equal(tall.getAttribute("tabindex"), "0");
 });
 
+test("markEdges marks a capped frame's end only once its last row is in view, so the bottom fade goes at the end", () => {
+  const { frame } = frameDom({ scrollHeight: 400 });
+  markEdges(frame);
+  assert.equal(frame.classList.contains("atEnd"), false, "rows still sit below, so the fade stays");
+  frame.scrollTop = 279;
+  markEdges(frame);
+  assert.equal(frame.classList.contains("atEnd"), true, "1px short of the end counts as the end, for subpixel scroll positions");
+  frame.scrollTop = 200;
+  markEdges(frame);
+  assert.equal(frame.classList.contains("atEnd"), false, "scrolling back up brings the fade back");
+});
+
 test("watchFrame refits once, a frame after the resizes, so a refit never resizes a target inside its own callback", t => {
   const callbacks = [], targets = [], frames = [];
   // Node has neither, so they are set for this test and removed after it.

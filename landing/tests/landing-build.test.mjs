@@ -64,6 +64,19 @@ test("on a phone the Benchmarks leaderboard pins Model alone, on one line, so tw
   assert.doesNotMatch(phone, /\.modelCell\{[^}]*overflow-wrap:anywhere/);
 });
 
+test("on a phone the Rank heading stays stuck to the top while the leaderboard scrolls down", () => {
+  const phone = [...readAssets(site.out, ".css").matchAll(/@media \(width<=600px\)\{((?:[^{}]*\{[^}]*\})*)\}/g)].map((m) => m[1]).join("");
+  // Measured at 390px on 2026-11-14: after a 200px scroll the Rank heading sat at -199px, every other heading at 1px.
+  assert.doesNotMatch(phone, /[ ,]\.pinRank\{[^}]*position:static/, "a static rule on every .pinRank unsticks the heading too");
+  assert.match(phone, /th\.pinRank\{[^}]*left:auto/, "the heading drops only its sideways pin");
+});
+
+test("a sort control looks like a button: a visible border and padding around its label", () => {
+  const rule = readAssets(site.out, ".css").match(/\.tableWrap \.sortButton\{[^}]*\}/)?.[0] ?? "";
+  assert.match(rule, /border:1px solid/, "UI rule 1: a clickable heading must not read as plain heading text");
+  assert.match(rule, /padding:/);
+});
+
 test("a task's owner prefix never breaks inside itself, even at its own hyphen", () => {
   assert.match(readAssets(site.out, ".css"), /\.taskOrg\{[^}]*white-space:nowrap/);
 });

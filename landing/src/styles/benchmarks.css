@@ -31,10 +31,14 @@
 .tableWrap .boardTable th.pinRank, .tableWrap .boardTable th.pinModel { z-index: 2; background: var(--raised); }
 .tableWrap.scrollsX .boardTable .pinModel { box-shadow: inset -1px 0 var(--rule); }
 .tableWrap.scrollsX.scrolls .boardTable th.pinModel { box-shadow: inset -1px 0 var(--rule), inset 0 -1px var(--rule); }
-/* On a phone the pinned pair would fill the frame: Model alone stays pinned, its name on one line, and Rank scrolls with the data. */
+/* On a phone the pinned pair would fill the frame: Model alone stays pinned, its name on one line, and Rank scrolls sideways
+   with the data; its heading keeps the sticky top every heading has. */
 @media (max-width: 600px) {
-  .tableWrap .boardTable th, .tableWrap .boardTable td { padding: 8px; }
-  .tableWrap .boardTable .pinRank { position: static; width: auto; min-width: 0; }
+  /* Tighter cells and sort buttons keep Mean score and Rounds whole beside Model at 390px. */
+  .tableWrap .boardTable th, .tableWrap .boardTable td { padding: 8px 5px; }
+  .tableWrap .boardTable .sortButton { padding: 1px 3px; }
+  .tableWrap .boardTable td.pinRank { position: static; width: auto; min-width: 0; }
+  .tableWrap .boardTable th.pinRank { left: auto; width: auto; min-width: 0; }
   .tableWrap .boardTable .pinModel { left: 0; }
   .modelCell { white-space: normal; }
   .modelName { white-space: nowrap; }

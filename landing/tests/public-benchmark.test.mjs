@@ -335,6 +335,31 @@ test("a runs frame wider than the page is a tab stop, so the keyboard can scroll
   assert.ok(region.classList.contains("scrollsX"), "its right edge shows the fade");
 });
 
+test("an opened runs frame keeps its sideways scroll when a live update redraws the task list", () => {
+  const { root, view } = page();
+  view.setParts(parts(), true);
+  click(root, "Show all graded runs");
+  view.setRuns(0, FIRST_RUNS());
+  const [first] = part(parts(), "tasks:0").content.tasks;
+  const region = () => table(root, `Graded runs of ${first.name}`).closest(".tableWrap");
+  const opened = region();
+  opened.scrollLeft = 150;
+  view.setRuns(0, FIRST_RUNS());
+  assert.notEqual(region(), opened, "the update rebuilds the frame");
+  assert.equal(region().scrollLeft, 150, "a reader comparing pass rates would be thrown back to the first column");
+});
+
+test("an estimated cost says so under the value, and a recorded one does not", () => {
+  const stored = parts();
+  const [row] = part(stored, "leaderboard").content.rows;
+  part(stored, "leaderboard").content.rows = [{ ...row, cost_estimated: true }, { ...row, model: "model-b", cost_estimated: false }];
+  const { root, view } = page();
+  view.setParts(stored, true);
+  const costs = [...table(root, "Leaderboard").querySelectorAll("tbody tr")].map(tr => tr.querySelectorAll("td")[7]);
+  assert.equal(costs[0].querySelector(".cellNote")?.textContent, "estimated");
+  assert.equal(costs[1].querySelector(".cellNote"), null, "a recorded cost would read as an estimate");
+});
+
 test("a task with two pass@k levels shows both, and a grouped row counts rounds", () => {
   const [run] = FIRST_RUNS();
   const { root, view } = page();

@@ -15,13 +15,15 @@ const PASS_RATE_COLUMNS = 10;
 const PAGE_SIZES = [50, 100, 200, 500];
 const DEFAULT_PAGE_SIZE = 100;
 /** The leaderboard's sorts by the id its stored orders use, each a label and the unit set beneath it. */
-const COLUMNS: Record<string, [string, string?]> = {
+const COLUMNS = {
   rank: ["Rank"], model: ["Model"], harness: ["Harness"], reasoning: ["Reasoning"], mean_score: ["Mean score"],
   rounds: ["Rounds"], tasks: ["Tasks"], tokens: ["Tokens", "per round"], completion: ["Time", "per round"],
   cost: ["Cost", "per round"], "pass@1": ["pass@1"],
-};
+} satisfies Record<string, [string, string?]>;
+/** A leaderboard sort id, so a heading can name only a sort `COLUMNS` describes. */
+type SortId = keyof typeof COLUMNS;
 /** The leaderboard's header cells in order, each the sorts it offers; the model cell merges three. */
-const HEADINGS = [["rank"], ["model", "harness", "reasoning"], ["mean_score"], ["rounds"], ["tasks"], ["tokens"], ["completion"], ["cost"], ["pass@1"]];
+const HEADINGS: SortId[][] = [["rank"], ["model", "harness", "reasoning"], ["mean_score"], ["rounds"], ["tasks"], ["tokens"], ["completion"], ["cost"], ["pass@1"]];
 // Review note: not a rule 12 cap. Every row stays in the table, reachable by scrolling and printed whole;
 // this sets how tall the frame is drawn, as `data-rows` does for an article's DataTable.
 /** The leaderboard shows its header and this many rows, then scrolls inside its frame: a view height, never a limit on rows. */
@@ -208,23 +210,29 @@ function showStatus(status: HTMLElement, text: string): void {
   status.hidden = !text;
 }
 
-/** Replace *frame*'s contents, returning keyboard focus to the control with the same `data-focus`, or to the enabled one beside it. */
+/** Replace *frame*'s contents, keeping each inner frame's scroll by its `data-scroll` key and returning keyboard
+ *  focus to the control with the same `data-focus`, or to the enabled one beside it. */
 function redraw(frame: HTMLElement, ...children: Node[]): void {
   const key = (frame.ownerDocument.activeElement as HTMLElement | null)?.dataset?.focus;
+  const scrolled = new Map([...frame.querySelectorAll<HTMLElement>("[data-scroll]")].map(inner => [inner.dataset.scroll, [inner.scrollLeft, inner.scrollTop]]));
   frame.replaceChildren(...children);
+  for (const inner of frame.querySelectorAll<HTMLElement>("[data-scroll]")) {
+    const [left, top] = scrolled.get(inner.dataset.scroll) ?? [];
+    if (left !== undefined) [inner.scrollLeft, inner.scrollTop] = [left, top];
+  }
   const control = key ? frame.querySelector<HTMLButtonElement>(`[data-focus="${key}"]`) : null;
   const beside = [...(control?.parentElement?.querySelectorAll("button") ?? [])].find(sibling => !sibling.disabled);
   (control?.disabled ? beside : control)?.focus();
 }
 
 /** A leaderboard heading offering *ids*' sorts, each a button where a stored order exists; the first sort leads, the rest sit beneath. */
-function boardHeading(doc: Document, ids: string[], board: Leaderboard, sort: string | null, onSort: (column: string) => void): HTMLTableCellElement {
+function boardHeading(doc: Document, ids: SortId[], board: Leaderboard, sort: string | null, onSort: (column: string) => void): HTMLTableCellElement {
   const cell = el(doc, "th", ids[0] === "rank" ? "num pinRank" : ids[0] === "model" ? "pinModel" : "num");
   cell.setAttribute("scope", "col");
   /** The direction the current sort gives *id*. */
-  const direction = (id: string) => sort === `${id}:asc` ? "ascending" : sort === `${id}:desc` ? "descending" : "none";
+  const direction = (id: SortId) => sort === `${id}:asc` ? "ascending" : sort === `${id}:desc` ? "descending" : "none";
   /** *id*'s sort control: a button when a stored order exists, else its plain label. */
-  const sortControl = (id: string) => {
+  const sortControl = (id: SortId) => {
     const [label, unit] = COLUMNS[id];
     const text = [label, ...(unit ? [el(doc, "span", "headUnit", ` ${unit}`)] : [])];
     if (!board.orders[`${id}:desc`]) return el(doc, "span", "", ...text);
@@ -298,7 +306,8 @@ function runsTable(doc: Document, task: PublicTask, rows: PublicRun[], start: nu
       String(row.trials), row.tokens, row.cost,
     ]))));
   table.setAttribute("aria-label", `Graded runs of ${task.name}`);
-  const { host } = tableFrame(doc, `Graded runs table of ${task.name}`, table);
+  const { frame, host } = tableFrame(doc, `Graded runs table of ${task.name}`, table);
+  frame.dataset.scroll = `runs:${task.ordinal}`;
   host.classList.add("runsFade");
   if (ladder.length <= PASS_RATE_COLUMNS) return host;
   const previous = button(doc, "pageButton", "Previous pass rates", () => onStart(rateStart - PASS_RATE_COLUMNS));
