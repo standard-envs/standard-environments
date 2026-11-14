@@ -111,6 +111,7 @@ function campaignLauncher(
   submit: () => Promise<void>,
   open: number,
   beside?: ReactNode,
+  range = "1-5",
 ) {
   return (
     <QueryClientProvider client={client}>
@@ -120,7 +121,7 @@ function campaignLauncher(
         taskSelection={{ mode: "all" }}
         selectedTaskCount={open}
         totalTaskCount={10}
-        resultKey="1-5"
+        resultKey={range}
         campaign={{
           setup,
           action: "Join campaign",
@@ -347,8 +348,47 @@ describe("a join's count while its own launch claims the tasks it counted", () =
     expect(screen.queryByText("Select at least one task.")).not.toBeInTheDocument();
 
     settle();
-    expect(await screen.findByText("Select at least one task.")).toBeInTheDocument();
-    expect(screen.getByText("0 of 10 tasks selected")).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Join campaign" })).toBeInTheDocument();
+  });
+
+  // Review finding (2026-11-14): a page that does not hold its picks mid-launch must not keep a stale count.
+  it("lets go of the held count when the selection it was launched for changes", async () => {
+    stubAgentRoster({ items: [rosterRow()], total: 1, limit: 100, offset: 0 });
+    const submit = vi.fn(() => new Promise<void>(() => undefined));
+    const client = testClient();
+    const view = render(campaignLauncher(client, SETUP, submit, 5));
+    const join = await screen.findByRole("button", { name: "Join campaign" });
+    await waitFor(() => expect(join).toBeEnabled());
+
+    await userEvent.setup().click(join);
+    await screen.findByRole("button", { name: "Launching…" });
+    view.rerender(campaignLauncher(client, SETUP, submit, 3, undefined, "1-3"));
+
+    expect(screen.getByText("3 of 10 tasks selected")).toBeInTheDocument();
+  });
+
+  it("follows the live count again once a launch that claimed its tiles fails, so Retry launch shows the real one", async () => {
+    stubAgentRoster({ items: [rosterRow()], total: 1, limit: 100, offset: 0 });
+    let fail: (cause: Error) => void = () => undefined;
+    const submit = vi.fn(() => new Promise<void>((_resolve, reject) => { fail = reject; }));
+    const client = testClient();
+    const view = render(campaignLauncher(client, SETUP, submit, 5));
+    const join = await screen.findByRole("button", { name: "Join campaign" });
+    await waitFor(() => expect(join).toBeEnabled());
+
+    await userEvent.setup().click(join);
+    await screen.findByRole("button", { name: "Launching…" });
+    view.rerender(campaignLauncher(client, SETUP, submit, 0));
+    fail(new Error("credential refused"));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("credential refused");
+    // The server gave the claims back, so the board's tiles are open again.
+    view.rerender(campaignLauncher(client, SETUP, submit, 5));
+    expect(screen.getByText("5 of 10 tasks selected")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retry launch" })).toBeEnabled();
+    expect(screen.queryByText("Select at least one task.")).not.toBeInTheDocument();
+    view.rerender(campaignLauncher(client, SETUP, submit, 3));
+    expect(screen.getByText("3 of 10 tasks selected")).toBeInTheDocument();
   });
 
   it("refuses a launch over no open task with that message", async () => {
