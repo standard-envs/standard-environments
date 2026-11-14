@@ -11,7 +11,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 import jwt
-from exchange import Answer, Call, Log
+from exchange import Access, Answer, Call, Log
 
 # Review (headless, 2026-11-14), not changed: this is no cap of ours. It is GitHub's rule for an
 # assertion ("The time must be no more than 10 minutes into the future", its JWT page), the one
@@ -76,7 +76,7 @@ class GithubRest:
 
     # Review (headless, 2026-11-14), not changed: the git fake calls this while holding its own lock.
     # The order is always git then REST, and nothing here calls the git fake, so the two cannot deadlock.
-    def contents_access(self, secret: str, repo: str) -> str | None:
+    def contents_access(self, secret: str, repo: str) -> Access | None:
         """What `secret` may do to `repo`'s files: `write`, `read` or `none`; None for a secret nobody holds."""
         with self._lock:
             token, user = self._tokens.get(secret), self._users.get(secret)
@@ -84,7 +84,8 @@ class GithubRest:
                 return "write" if repo.split("/")[0] == user["login"] else "none"
             if token is None or self._clock() >= token["expiry"]:
                 return None
-            return token["permissions"].get("contents", "none") if repo in token["repositories"] else "none"
+            level: Access = token["permissions"].get("contents", "none")  # a mint takes `read` or `write` only
+            return level if repo in token["repositories"] else "none"
 
     def answer(self, call: Call) -> Answer:
         """Answer one request, one at a time, and log it without any token it carried or returned."""

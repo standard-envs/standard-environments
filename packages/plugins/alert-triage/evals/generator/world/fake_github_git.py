@@ -13,7 +13,7 @@ from typing import Any
 
 # Review (headless, 2026-11-14), not changed: every fake imports `exchange` by this one name from
 # the world folder (`at_support.world_module` does the same), so there is one `Call` and one `Answer`.
-from exchange import Answer, Call, Log
+from exchange import Access, Answer, Call, Log
 
 ROUTE = re.compile(r"/([^/]+/[^/]+?)(?:\.git)?/(info/refs|git-upload-pack|git-receive-pack)")
 TEXT = {"Content-Type": "text/plain; charset=utf-8"}
@@ -28,7 +28,7 @@ class GithubGit:
     #: The host this fake answers for, one of the contract's `Fake answers for:` hosts.
     HOSTS = ("github.com",)
 
-    def __init__(self, log: Log, *, root: Path, access: Callable[[str, str], str | None]) -> None:
+    def __init__(self, log: Log, *, root: Path, access: Callable[[str, str], Access | None]) -> None:
         """Serve `root/<owner>/<name>.git`; `access` says what a secret may do to a repository."""
         self._log = log
         self._root = root
@@ -61,7 +61,7 @@ class GithubGit:
         level = self._level(call.headers.get("authorization", ""), repo)
         if level is None:
             return entry, Answer(401, b"Invalid username or token.\n", SIGN_IN)
-        if level == "none" or not (self._root / f"{repo}.git").is_dir():
+        if level not in ("read", "write") or not (self._root / f"{repo}.git").is_dir():
             return entry, Answer(404, NOT_FOUND, TEXT)
         if service == "git-receive-pack" and level != "write":
             return entry, Answer(403, f"Permission to {repo}.git denied.\n".encode(), TEXT)
@@ -72,7 +72,7 @@ class GithubGit:
         entry["updates"] = self._moved(repo, before, self.refs(repo))
         return entry, answer
 
-    def _level(self, sent: str, repo: str) -> str | None:
+    def _level(self, sent: str, repo: str) -> Access | None:
         """What the Basic credential's password may do to `repo`; None when there is no such credential."""
         try:
             _, _, secret = b64decode(sent.removeprefix("Basic "), validate=True).decode().partition(":")
@@ -80,7 +80,7 @@ class GithubGit:
             return None
         return self._access(secret, repo) if sent.startswith("Basic ") and secret else None
 
-    def _backend(self, call: Call, repo: str, page: str, level: str) -> Answer:
+    def _backend(self, call: Call, repo: str, page: str, level: Access) -> Answer:
         """Run git's own HTTP server program on the request and return what it wrote."""
         env = {
             "PATH": os.environ.get("PATH", ""),

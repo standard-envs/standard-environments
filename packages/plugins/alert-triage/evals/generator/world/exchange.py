@@ -8,7 +8,10 @@ import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
+
+#: What a credential may do to a repository's files.
+Access = Literal["none", "read", "write"]
 
 
 @dataclass(frozen=True)

@@ -343,3 +343,12 @@ def test_a_clone_reads_the_refs_only_through_git(world, monkeypatch):
     world.copy()
 
     assert asked == []
+
+
+def test_a_level_the_server_does_not_know_reads_nothing(world):
+    """Only `read` and `write` open a repository; any other answer from the access check is no access."""
+    fake = GithubGit(world.log, root=world.tmp / "served", access=lambda secret, repo: "admin")
+    basic = {"authorization": "Basic " + b64encode(b"x:anything").decode()}
+    path = f"/{REPO}.git/info/refs"
+
+    assert fake.answer(Call("GET", "github.com", path, basic, b"", "service=git-upload-pack")).status == 404
