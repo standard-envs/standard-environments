@@ -224,6 +224,8 @@ class BuilderTools:
     async def taxonomy(self, args: dict[str, Any]) -> dict[str, Any]:
         """The controlled vocabulary a benchmark's fields use; the search filters take
         the same keys, but no task carries a benchmark-only one such as `multiple`."""
+        # Review note: the model reads each term's definition below, and `multiple`'s
+        # says no task carries it, so the agent learns a search on it finds nothing.
         return {
             "version": BENCHMARK_TAXONOMY_REGISTRY.version,
             "axes": [

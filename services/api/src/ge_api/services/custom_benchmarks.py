@@ -104,6 +104,8 @@ class MemberRow:
 def _axis_keys(axis: TaxonomyAxis, keys: Sequence[str]) -> tuple[str, ...]:
     """Validate one axis against the benchmark registry: known keys, its cap and a
     required primary."""
+    # Review note: `multiple` is an ordinary key, taken alone or beside real domains in
+    # any order the owner picks; Dave chose that over replacing the list (#1793).
     ordered = tuple(dict.fromkeys(key.strip() for key in keys if key.strip()))
     policy = BENCHMARK_TAXONOMY_REGISTRY.policy_for(axis)
     unknown = [
