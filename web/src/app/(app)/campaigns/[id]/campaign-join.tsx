@@ -1,14 +1,15 @@
 "use client";
 
 import { useQueryClient } from "@tanstack/react-query";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { BenchmarkRunLauncher } from "@/app/(app)/runs/benchmark-run-launcher";
 import { CampaignRangeFields } from "@/components/campaign-board/range-fields";
 import { Button } from "@/components/ui/button";
 import { launchCampaignRange, type Campaign, type CampaignTask } from "@/data/campaigns-client";
 import { campaignKeys } from "@/data/campaigns-hooks";
-import { cancelRunGroup } from "@/data/run-groups-client";
+import { cancelRunGroup, latestVersionKey, rerunRunGroup, type LatestVersionKey } from "@/data/run-groups-client";
+import { runGroupRetryStateKey, runGroupRetryStateQuery, useRunGroupRetryStates } from "@/data/run-groups-hooks";
 import { OWN_ROUTE_NOTE, PLEDGE_NOTE, PUBLIC_NAME_NOTE } from "@/lib/campaign-copy";
 import { openInRange, type CampaignRange } from "@/lib/campaign-range";
 import { campaignSource } from "@/lib/campaign-target";
@@ -46,6 +47,33 @@ export function CampaignJoin({
   const open = openInRange(tiles, range);
   // A retry replays its claimed pieces under their keys, so it keeps the count first shown.
   const approved = useRef({ key: "", tasks: 0 });
+  const [movingToLatest, setMovingToLatest] = useState(false);
+  const [latestError, setLatestError] = useState<string | null>(null);
+  // Review finding shown invalid: a group's key is kept until its rerun lands, for the newer
+  // tasks it named, only so a lost response replays the run it made; a refused rerun stored
+  // nothing, so resending its key launches afresh, and other tasks get a fresh key (`latestVersionKey`).
+  const latestKeys = useRef(new Map<string, LatestVersionKey>());
+  // Use latest version needs an open tile, so with none open no retry state is read.
+  const anyOpen = tiles.some((tile) => tile.state === "open");
+  // Review finding shown invalid: one read per viewer group is not batched. Production
+  // (2026-11-13) has 20 viewer and campaign pairs, at most 9 groups, mean 1.9, read only
+  // while a tile is open; a batch endpoint or a limit has no incident behind it.
+  const retryStates = useRunGroupRetryStates(devUserId, viewerGroupIds, anyOpen);
+  const newer = new Map(viewerGroupIds.map((groupId, i) => [groupId, retryStates[i]?.data?.newerVersionTaskIds ?? []]));
+  // A read that failed says so, as the Runs row does; the groups read still offer theirs.
+  const retryStateError = retryStates.find((state) => state.error)?.error?.message ?? null;
+  // Two of the viewer's runs can have failed one task, which still has one open tile.
+  const newerTotal = new Set([...newer.values()].flat()).size;
+  // A task fix moves open tiles and a claim takes one; both change what a retry state says.
+  const openTaskIds = tiles.filter((tile) => tile.state === "open").map((tile) => tile.taskId).sort().join(" ");
+  const seenOpenTaskIds = useRef(openTaskIds);
+  useEffect(() => {
+    if (seenOpenTaskIds.current === openTaskIds) return;
+    seenOpenTaskIds.current = openTaskIds;
+    for (const groupId of viewerGroupIds) {
+      void queryClient.invalidateQueries({ queryKey: runGroupRetryStateKey(devUserId, groupId) });
+    }
+  }, [openTaskIds, viewerGroupIds, devUserId, queryClient]);
 
   /** Bring this viewer's own fields and the stored tiles up to date. */
   function refresh() {
@@ -63,6 +91,37 @@ export function CampaignJoin({
     }
     await refresh();
     setGivingBack(false);
+  }
+
+  /** Rerun the viewer's groups with a moved failed task one at a time, each after reading
+   *  its retry state again, since an earlier group's rerun may have taken the shared tile. */
+  async function runLatest() {
+    setMovingToLatest(true);
+    onInFlightChange(true);
+    setLatestError(null);
+    const moving = viewerGroupIds.filter((groupId) => (newer.get(groupId) ?? []).length > 0);
+    let refused: unknown = null;
+    for (const groupId of moving) {
+      try {
+        const state = await queryClient.fetchQuery({ ...runGroupRetryStateQuery(devUserId, groupId), staleTime: 0 });
+        if (state.newerVersionTaskIds.length === 0) continue;
+        const kept = latestVersionKey(latestKeys.current.get(groupId), state.newerVersionTaskIds);
+        latestKeys.current.set(groupId, kept);
+        await rerunRunGroup(groupId, kept.key, "newer_versions");
+        latestKeys.current.delete(groupId);
+      } catch (error) {
+        refused ??= error;
+      }
+    }
+    if (refused !== null) {
+      setLatestError(refused instanceof Error ? refused.message : "The latest versions could not be started.");
+    }
+    await Promise.all([
+      refresh(),
+      ...moving.map((groupId) => queryClient.invalidateQueries({ queryKey: runGroupRetryStateKey(devUserId, groupId) })),
+    ]);
+    setMovingToLatest(false);
+    onInFlightChange(false);
   }
 
   return (
@@ -90,6 +149,18 @@ export function CampaignJoin({
         </p>
       ) : null}
       {giveBackError ? <p role="alert" className="mt-2 font-mono text-[11px] text-err">{giveBackError}</p> : null}
+      {anyOpen && newerTotal > 0 ? (
+        <p className="mt-3 flex flex-wrap items-center gap-3 font-mono text-[11px]">
+          <span className="text-warn">
+            {newerTotal} of your failed tasks {newerTotal === 1 ? "has" : "have"} a newer version.
+          </span>
+          <Button type="button" size="sm" disabled={movingToLatest || inFlight} onClick={() => void runLatest()}>
+            {movingToLatest ? "Starting…" : "Use latest version"}
+          </Button>
+        </p>
+      ) : null}
+      {latestError ? <p role="alert" className="mt-2 font-mono text-[11px] text-err">{latestError}</p> : null}
+      {retryStateError ? <p role="alert" className="mt-2 font-mono text-[11px] text-err">{retryStateError}</p> : null}
       {setup === null ? null : launching ? (
         <div className="mt-4">
           <BenchmarkRunLauncher

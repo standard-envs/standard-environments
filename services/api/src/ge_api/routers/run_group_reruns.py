@@ -19,9 +19,12 @@ from ge_api.deps import (
 
 # Reviewed: a route reusing a peer router's submit flow is how this API shares one
 # (rounds.py, forks.py, tasks.py do); a rerun must submit exactly as a launch does.
+from ge_api.routers.campaigns import campaign_launcher
 from ge_api.routers.run_groups import http_refusals, submit_comparison, submit_group
 from ge_api.schemas import RunGroupRead, RunGroupRerunRequest
+from ge_api.services.campaigns import join_campaign
 from ge_api.services.run_group_reruns import (
+    CampaignRejoin,
     ComparisonRerun,
     RerunReplay,
     require_rerun_of,
@@ -53,9 +56,36 @@ async def rerun_run_group(
     """A new group from the stored launch over its source's current tasks; a comparison
     sibling reruns the whole comparison, linked again, and answers with its new self."""
     with http_refusals():
-        submit = await rerun_request(session, group_id, principal, body.idempotency_key)
+        submit = await rerun_request(
+            session, group_id, principal, body.idempotency_key, body.scope
+        )
         if isinstance(submit, RerunReplay):
             return await read_run_group(session, submit.group_id, principal)
+        if isinstance(submit, CampaignRejoin):
+            launch = campaign_launcher(
+                principal,
+                session,
+                services,
+                settings,
+                catalogs,
+                harness_registry,
+                image_publisher,
+                image_liveness,
+                rerun_of=group_id,
+            )
+            joined = await join_campaign(
+                session,
+                principal,
+                submit.campaign_id,
+                submit.request,
+                launch=launch,
+                only=submit.only,
+            )
+            # Review finding shown invalid: a refusal here leaves no new run. A group
+            # already under this key is replayed by the join before any tile is
+            # claimed, and a group the join launches carries the marker.
+            await require_rerun_of(session, [joined.group_id], group_id)
+            return await read_run_group(session, joined.group_id, principal)
         if isinstance(submit, ComparisonRerun):
             from ge_api.services.task_qa_proposals import (
                 record_experiment_result,
