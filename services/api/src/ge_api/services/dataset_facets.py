@@ -4,6 +4,7 @@ catalog writes mark the publications they change, and the site counts pass rebui
 from __future__ import annotations
 
 from dataclasses import replace
+from datetime import datetime
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -116,6 +117,16 @@ _STORED = (
 )
 
 
+def _registered(version: str) -> sa.ScalarSelect[datetime]:
+    """When the migration that added *version* stored its registry terms."""
+    term = TaskTaxonomyRegistryTerm
+    return (
+        sa.select(sa.func.max(term.created_at))
+        .where(term.taxonomy_version == version)
+        .scalar_subquery()
+    )
+
+
 async def rebuild_benchmark_facets(session: AsyncSession) -> None:
     """Rebuild the marked publications' pairs, or all of them when none are built for
     this taxonomy version; the caller commits, so marks and pairs move together."""
@@ -123,6 +134,15 @@ async def rebuild_benchmark_facets(session: AsyncSession) -> None:
         sa.select(sa.func.pg_advisory_xact_lock(sa.func.hashtext(REBUILD_LOCK)))
     )
     built = await session.scalar(sa.select(SiteCounts.facets_taxonomy_version))
+    if (
+        built is not None
+        and built != TAXONOMY_REGISTRY.version
+        and await session.scalar(
+            sa.select(_registered(built) > _registered(TAXONOMY_REGISTRY.version))
+        )
+    ):
+        # A release overlap: the newer release's process rebuilds these pairs and marks.
+        return
     # Only committed marks: a writer still open keeps its mark for the next pass.
     marked = set(
         (await session.scalars(sa.delete(Stale).returning(Stale.dataset_id))).all()

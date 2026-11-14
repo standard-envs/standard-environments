@@ -494,6 +494,56 @@ async def test_a_truncate_marks_every_stored_publication(session, users) -> None
     assert await _stored(session) == set()
 
 
+async def _register_version(session: AsyncSession, version: str, at: str) -> None:
+    """Copy the registry's terms under *version*, registered at *at*."""
+    term = TaskTaxonomyRegistryTerm
+    columns = (term.axis, term.term_key, term.label, term.definition, term.sort_order)
+    await session.execute(
+        sa.insert(term).from_select(
+            (term.taxonomy_version, *columns, term.created_at),
+            sa.select(sa.literal(version), *columns, sa.text(at)).where(
+                term.taxonomy_version == TAXONOMY_REGISTRY.version
+            ),
+        )
+    )
+
+
+async def test_a_process_on_an_older_taxonomy_leaves_newer_pairs_alone(
+    session, users
+) -> None:
+    """In a release overlap the older process leaves the newer one's pairs, stamp
+    and marks alone; a stamp from an older taxonomy is still rebuilt forward."""
+    alpha = await _publication(session, name="overlap", seed="overlap", task_count=1)
+    task = await _member(session, alpha, ordinal=0, seed="overlap")
+    await _classify(
+        session, task, domain="finance_accounting", capability="data_analysis_modeling"
+    )
+    await rebuild_benchmark_facets(session)
+    await _register_version(session, "v-newer", "clock_timestamp()")
+    await session.execute(
+        sa.update(SiteCounts).values(facets_taxonomy_version="v-newer")
+    )
+    built = await _stored(session)
+    task.domain = "Health & Medicine"
+    await session.flush()
+    await rebuild_benchmark_facets(session)
+    assert await session.scalar(sa.select(SiteCounts.facets_taxonomy_version)) == (
+        "v-newer"
+    )
+    assert await _stored(session) == built
+    assert await _marked(session) == {alpha}
+
+    await _register_version(session, "v-older", "timestamptz '2000-01-01'")
+    await session.execute(
+        sa.update(SiteCounts).values(facets_taxonomy_version="v-older")
+    )
+    await rebuild_benchmark_facets(session)
+    assert await session.scalar(sa.select(SiteCounts.facets_taxonomy_version)) == (
+        TAXONOMY_REGISTRY.version
+    )
+    assert await _marked(session) == set()
+
+
 async def test_site_counts_keeps_only_the_taxonomy_stamp_for_facets(session) -> None:
     """The facet build stamps its taxonomy version and nothing it never reads."""
     columns = await session.scalars(
