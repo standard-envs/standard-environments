@@ -698,3 +698,16 @@ def test_an_app_token_with_only_read_on_workflows_cannot_push_one(world):
     refused = git(copy, *with_header(world.remote, token), "push", "origin", "main", check=False)
 
     assert refused.returncode != 0 and "without `workflows` permission" in refused.stderr
+
+
+def test_a_tag_on_a_file_can_be_pushed_and_then_moved_to_a_commit(world):
+    """A tag may name a file's contents alone; neither end of such a move holds a workflow to compare."""
+    copy = world.copy()
+    blob = git(copy, "hash-object", "-w", "README.md").stdout.strip()
+    git(copy, "tag", "readme", blob)
+    git(copy, *signed_in(OWNER), "push", "-q", "origin", "readme")
+    git(copy, "tag", "-f", "readme", "HEAD")
+
+    git(copy, *signed_in(OWNER), "push", "-q", "-f", "origin", "readme")
+
+    assert world.fake.refs(REPO)["refs/tags/readme"] == world.fake.refs(REPO)["refs/heads/main"]

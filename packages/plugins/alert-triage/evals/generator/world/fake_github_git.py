@@ -40,7 +40,7 @@ class GithubGit:
         workflows: Callable[[str, str], str | None],
     ) -> None:
         """Serve `root/<owner>/<name>.git`; `access` says what a secret may do to a repository, and
-        `workflows` gives the refusal (`%s` for the file) of a push of its that changes a workflow file."""
+        `workflows` gives the refusal (`%s` for the file) a secret gets for a push that changes a workflow file."""
         self._log = log
         self._root = root
         self._access = access

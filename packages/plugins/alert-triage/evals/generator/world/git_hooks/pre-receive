@@ -40,6 +40,12 @@ def refused(new: bytes) -> bytes | None:
     return None
 
 
+def commit(named: bytes) -> bytes:
+    """The commit an object is or, for a tag, leads to; empty for a file or a folder, which hold none."""
+    git("cat-file", "-e", named)  # an object the repository lacks ends the push
+    return git("rev-parse", "-q", "--verify", named + b"^{commit}", check=False).stdout.strip()
+
+
 def removed(old: bytes, new: bytes) -> bytes | None:
     """The first workflow file the ref's old commit holds and its new one does not, however it went."""
     listed = git("diff-tree", "-r", "--name-only", "--diff-filter=D", "-z", old, new, "--", WORKFLOWS)
@@ -54,9 +60,9 @@ def main() -> int:
     try:
         for line in sys.stdin.buffer:
             old, new, _ = line.split()
-            if not new.strip(b"0"):
-                continue  # all zeroes is git's word for a deleted ref: no commit comes with it
-            path = refused(new) or (removed(old, new) if old.strip(b"0") else None)
+            if not new.strip(b"0") or not commit(new):
+                continue  # all zeroes is git's word for a deleted ref; like a tag on a file, it brings no commit
+            path = refused(new) or (removed(old, new) if old.strip(b"0") and commit(old) else None)
             if path is not None:
                 print(refusal % path.decode(errors="replace"), file=sys.stderr)
                 open(os.environ["EVAL_WORKFLOW_REFUSED"], "w").close()
