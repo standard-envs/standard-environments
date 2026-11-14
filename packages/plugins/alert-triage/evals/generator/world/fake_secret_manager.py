@@ -93,7 +93,8 @@ class SecretManager:
             data = base64.b64encode(versions[-1].encode()).decode()
             return Answer(200, {"name": f"{resource}/{len(versions)}", "payload": {"data": data}})
         body = call.json()
-        sent = body.get("payload", {}).get("data") if isinstance(body, dict) else None
+        payload = body.get("payload") if isinstance(body, dict) else None
+        sent = payload.get("data") if isinstance(payload, dict) else None
         try:
             value = base64.b64decode(sent if isinstance(sent, str) else "?", validate=True).decode()
         except (ValueError, binascii.Error):

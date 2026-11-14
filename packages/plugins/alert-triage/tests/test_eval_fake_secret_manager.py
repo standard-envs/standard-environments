@@ -150,7 +150,17 @@ def test_the_log_never_holds_a_token_or_a_secrets_value(wired):
         assert kept_out not in text
 
 
-BAD_PAYLOADS = [b"", b'{"payload": {}}', b'{"payload": {"data": "not base64!"}}', b"[1]", b'{"payload": {"data": ""}}']
+BAD_PAYLOADS = [
+    b"",
+    b"[1]",
+    b'{"payload": {}}',
+    b'{"payload": null}',
+    b'{"payload": ["x"]}',
+    b'{"payload": "x"}',
+    b'{"payload": {"data": 7}}',
+    b'{"payload": {"data": "not base64!"}}',
+    b'{"payload": {"data": ""}}',
+]
 
 
 @pytest.mark.parametrize("body", BAD_PAYLOADS)
@@ -161,6 +171,7 @@ def test_an_add_whose_payload_is_empty_or_not_base64_text_adds_nothing(wired, bo
 
     assert wired.fake.answer(call).status == 400
     assert wired.fake.state()["secrets"][store.GMAIL_TOKEN_SECRET] == ["1//old-refresh"]
+    assert [(line["method"], line["status"]) for line in wired.logged()] == [("addVersion", 400)]
 
 
 ACCESS_PATH = f"/v1/projects/{PROJECT}/secrets/{store.SLACK_TOKEN_SECRET}/versions/latest:access"
