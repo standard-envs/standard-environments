@@ -31,10 +31,17 @@ holds when the run is over.
   `logger` when the case names one; a policy that is not per logger has none. An `aikido`
   mail takes `ref` (its issue link) and `package`.
 
+- `generator/world/` holds the fakes, one module per contract, each built from its contract and
+  tested by driving the plugin's own code against it. `exchange.py` is what they share: a
+  request as a fake sees it, its answer, and the one request log, which is only added to and
+  never holds a token. `fake_slack.py` is the first: the two chat calls, the channel's messages
+  and Slack's refusals. It sends no button press yet, so a reply URL is logged and refused.
+
 The layout follows `packages/plugins/benchmark-builder/evals/`: cases under `generator/`, and
 later a `generate.py` that writes one Harbor task per case into `tasks/`.
 
-Not here yet, in the order they are built: the fakes, the verifier, and the generator and
+Not here yet, in the order they are built: the other fakes and the server that puts them on
+their hosts, the verifier, and the generator and
 `se.toml` that let the app import the eval and refine the plugin's skill against it. Until the
 generator exists nothing reads a case but the test. Three things the generator must refuse to
 write a task without: a mail carrying the case's own fields for its sender; for `gate = "fails"`, the `failing_test` planted at the case's commit,
