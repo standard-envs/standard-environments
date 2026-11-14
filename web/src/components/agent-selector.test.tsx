@@ -1111,6 +1111,76 @@ describe("AgentSelector", () => {
     ]);
   });
 
+  it("moves a card onto an unlisted own key only after reading its row naming that key (#1784)", async () => {
+    const listedModel = "cheaperinference/acme-model";
+    const otherModel = "cheaperinference/other-model";
+    const ownKey = (credentialId: string, label: string, choices: string[]) => ({
+      fundingRoute: "byo_api_key" as const,
+      provider: "cheaperinference" as const,
+      credentialId,
+      credentialLabel: label,
+      gateway: "litellm" as const,
+      catalog: {
+        state: "gateway_proven" as const,
+        choices,
+        ...(choices.length ? { freshness: "fresh" as const } : {}),
+      },
+    });
+    const routed = (other: string[]): AgentRosterEntry => ({
+      ...openRouterAgent("goose", []),
+      credentialProvider: undefined,
+      satisfyingCredentialId: undefined,
+      satisfyingCredentialSource: undefined,
+      modelCatalog: { state: "gateway_proven", choices: [], models: [] },
+      modelRoutes: [
+        ownKey(CREDENTIAL_ID, "Default CI", [listedModel]),
+        // The read named no other key, so its route carries no list.
+        ownKey(OTHER_CREDENTIAL_ID, "Personal CI", other),
+      ],
+    });
+    const waiting: Array<() => void> = [];
+    const load = vi.fn(
+      () => new Promise<AgentRosterEntry>((settle) => waiting.push(() => settle(routed([otherModel])))),
+    );
+    const onChange = vi.fn();
+    render(
+      <AgentSelector
+        {...selectorRoster([routed([])])}
+        onLoadAgentModels={load}
+        targets={[
+          {
+            harness: "goose",
+            providerModelId: listedModel,
+            gateway: "litellm",
+            credentialId: CREDENTIAL_ID,
+            credentialSource: "byo_api_key",
+          },
+        ]}
+        onTargetsChange={onChange}
+        // No key's own listing arrives, so only the row read can list the key.
+        loadCredentialModels={() => new Promise(() => undefined)}
+      />,
+    );
+    const route = screen.getByRole("combobox", { name: "goose route" });
+    expect(within(route).getByRole("option", { name: /Personal CI$/ })).toBeEnabled();
+
+    await userEvent.selectOptions(route, `byok:${OTHER_CREDENTIAL_ID}`);
+
+    expect(load).toHaveBeenCalledWith("goose", OTHER_CREDENTIAL_ID, undefined);
+    expect(onChange).not.toHaveBeenCalled();
+    expect(route).toBeDisabled();
+    await act(async () => waiting.splice(0).forEach((answer) => answer()));
+    await waitFor(() => expect(route).toBeEnabled());
+    expect(onChange).toHaveBeenLastCalledWith([
+      expect.objectContaining({
+        harness: "goose",
+        providerModelId: otherModel,
+        credentialId: OTHER_CREDENTIAL_ID,
+        credentialSource: "byo_api_key",
+      }),
+    ]);
+  });
+
   it("disables a BYOK route whose fresh listing has no available model (Codex r4)", async () => {
     const rosterModel = "cheaperinference/acme-model";
     const routed: AgentRosterEntry = {

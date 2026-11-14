@@ -61,6 +61,7 @@ import {
   carryHarnessVersions,
   catalogIsListing,
   LISTING_DEADLINE_MS,
+  listedCredential,
   listingStalledMessage,
   MAX_COMPARED_VERSIONS,
   resolvedHarnessVersion,
@@ -663,6 +664,8 @@ function byokRouteRefusal(
   if (route.catalog.freshness === "unavailable") {
     return route.catalog.reason ?? "catalog unavailable";
   }
+  // A key the read left unlisted (no freshness) is listed by picking it (#1784).
+  if (!listing && !route.catalog.freshness) return undefined;
   const selectable =
     listing?.freshness === "fresh"
       ? listing.items.some((model) => model.available)
@@ -1056,6 +1059,38 @@ export function AgentSelector({
     }
   }
 
+  /** Moves card `index` onto an own key's route from its row read naming that key,
+   *  as a sign-in switch does, since a read lists only the keys it names (#1784). */
+  async function pickByokRoute(index: number, route: AgentModelRoute) {
+    const card = latest.current.targets[index];
+    if (!card || !route.credentialId) return;
+    const seq = ++credentialSwitchSeq.current;
+    setPickRefusal(null);
+    setSwitchingCredential(true);
+    try {
+      const row = await onLoadAgentModels(card.harness, route.credentialId, card.harnessVersion);
+      if (unmounted.current || seq !== credentialSwitchSeq.current) return;
+      const listed =
+        row.modelRoutes?.find(
+          (candidate) =>
+            candidate.fundingRoute === "byo_api_key" &&
+            candidate.credentialId === route.credentialId,
+        ) ?? route;
+      onTargetsChange(
+        latest.current.targets.map((item, itemIndex) =>
+          itemIndex === index && cardRowKey(item) === cardRowKey(card)
+            ? targetForByokRoute(row, item, listed, credentialListings.get(route.credentialId!))
+            : item,
+        ),
+      );
+    } catch (error) {
+      if (seq !== credentialSwitchSeq.current) return;
+      setPickRefusal(error instanceof Error ? error.message : String(error));
+    } finally {
+      if (seq === credentialSwitchSeq.current) setSwitchingCredential(false);
+    }
+  }
+
   async function pickHarness(name: string) {
     setPickRefusal(null);
     const key = maxTargets === 1 ? "" : name;
@@ -1064,8 +1099,8 @@ export function AgentSelector({
     pickWaits.current.get(key)?.abort();
     pickWaits.current.delete(key);
     let wait: AbortController | undefined;
-    // A new card uses the sign-in the run's cards are on, so its read names that sign-in (#1784).
-    const join = peers[0] && !peers[0].gateway ? peers[0].credentialId : undefined;
+    // A new card uses the sign-in or own key the run's cards are on, so its read names it (#1784).
+    const join = peers[0] ? listedCredential(peers[0]) : undefined;
     const loaded = rowNamed(rows, name);
     // Review (#1784) said this re-reads where an add was instant: a choice's list is loaded
     // only once a read names it, so `join`'s list needs this read; a harness that cannot use
@@ -1646,20 +1681,7 @@ export function AgentSelector({
                             (r) => `byok:${r.credentialId}` === event.target.value,
                           );
                           if (!byok) return;
-                          onTargetsChange(
-                            targets.map((item, itemIndex) =>
-                              itemIndex === index
-                                ? targetForByokRoute(
-                                    agent,
-                                    item,
-                                    byok,
-                                    byok.credentialId
-                                      ? credentialListings.get(byok.credentialId)
-                                      : undefined,
-                                  )
-                                : item,
-                            ),
-                          );
+                          void pickByokRoute(index, byok);
                           return;
                         }
                         if (event.target.value.startsWith("self-hosted:")) {

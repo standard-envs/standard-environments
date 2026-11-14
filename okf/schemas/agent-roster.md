@@ -119,6 +119,9 @@ Every runnable API key of a provider with an own-key row (CheaperInference, Deep
 since 460, and Anthropic, OpenAI and OpenRouter since 2026-10-22) adds one `byo_api_key`
 route to each gateway-proven harness, its `provider` the key's own and its `choices` the
 key's live catalog, e.g. `deepseek/deepseek-flash` or `anthropic/claude-haiku-5-5`.
+Since 2026-11-13 (#1784) a full read lists only each provider's default key and the keys
+a `credential=<id>` names; every other key's route is still offered, with empty `choices`
+and no `freshness`, and costs no listing.
 These routes are absent while the server kill switch is off. A harness that takes the
 key's provider natively gets no such route for that provider: claude-code shows no
 Anthropic own-key route, codex and qwen-coder no OpenAI one, the archipelago family no
@@ -156,7 +159,8 @@ and the Harbor checks pick. Without the flag the roster is unchanged. With it, a
 pinned CLI reads its API key from a gateway channel (`plugin_runs.plugin_gateway_channel`) is
 `available` when the caller holds a runnable API key the gateway can call
 (`plugin_runs.own_key_gateway_pair`, the rule `_gateway_pair` admits a save and a launch by), and
-the full row adds one `byo_api_key` route per such key whose catalog is fresh. Both need
+the full row adds one `byo_api_key` route per such key whose catalog is fresh or that the
+read did not list (#1784). Both need
 `cheaperinference_byok_enabled` and a gateway, as a plugin launch does. A key the harness takes
 natively is left to its credential path. With the flag those are the row's only own-key routes:
 a trial's gateway proof adds none, so a harness a plugin runs on a sign-in only (`grok-build`,
@@ -166,7 +170,8 @@ plugin pick with no credential of the caller's own is never saved (`routeRefusal
 `check_pick_credential` on the API). A harness with a gateway channel, no native credential path and no such key stays
 `unavailable` with the reason "<name> runs plugins on an API key the gateway can call; add one
 in Settings › Credentials." The deferred read loads no catalog, so it gives that verdict from the
-credentials alone. The full row needs one such key whose catalog is fresh: with none, it stays
+credentials alone. The full row needs one such key whose catalog is fresh or that the read did
+not list, which it also judges by the key: with none, it stays
 `unavailable` with the reason "None of your API keys lists its models right now, so <name> has
 nothing to pick; check them in Settings › Credentials." A key its provider refuses can still read
 usable (three of the owner's did on 2026-11-12), and the picker shows that reason when the row is
@@ -200,16 +205,18 @@ It reads the roster twice, both through `GET /agents` and one assembly
   preferred choice and each credential a repeatable `credential=<id>` names. Every other
   choice is still offered, with an empty catalog and no `reason`, and costs no provider
   fetch and queues no main-VM listing, so a read's work no longer grows with the number of
-  saved keys.
+  saved keys. Own-key routes follow the same rule (see "Contract Overview" above).
 
 The web client (`usePickerRoster` in `web/src/data/hooks.ts`) renders the
 deferred list and fetches `agent=<name>` on every pick, with no client-side
 reuse. The selector adds the target only once that row arrives, so a default
 model always comes from a full row. The selector enables deferred options that
 depend on model data and runs those checks when the option is picked.
-Each card row's read names the native sign-ins of the cards on it (`rowCredentials` in
-`web/src/lib/harness-versions.ts`, part of the query key), so a card on a non-default key
-reads that key's list. A new card's read names the sign-in the run's cards are already on.
+Each card row's read names the native sign-in or own API key of each card on it
+(`rowCredentials` in `web/src/lib/harness-versions.ts`, part of the query key), so a card on a
+non-default key reads that key's list. A new card's read names the sign-in or own key the run's
+cards are already on. Picking an own key's route reads the card's row naming that key first, as
+a sign-in switch does, and an unlisted own-key route is not refused as having no model.
 When the user moves the cards to another sign-in, the selector first reads each card's row
 naming it. Every card's route select is disabled until those reads arrive, and a failed read
 shows as the pick refusal. The switch then applies to the cards as they are at that point,

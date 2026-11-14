@@ -438,16 +438,21 @@ def _compaction_facts(harness: str) -> dict[str, Any]:
 
 
 def _own_key_route(
-    credential: UserCredential, catalog: ModelCatalog
+    credential: UserCredential, catalog: ModelCatalog | None
 ) -> AgentModelRouteRead:
-    """The gateway route one of the caller's API keys funds, with that key's models."""
+    """The gateway route one of the caller's API keys funds, with that key's models,
+    or none when this read did not list them (#1784)."""
     return AgentModelRouteRead(
         funding_route="byo_api_key",
         provider=credential.provider,
         credential_id=credential.credential_id,
         credential_label=credential.label,
         gateway="litellm",
-        catalog=_own_key_choices(
+        catalog=AgentModelCatalogRead(
+            state=ModelCatalogState.GATEWAY_PROVEN, choices=[]
+        )
+        if catalog is None
+        else _own_key_choices(
             _live_catalog(
                 catalog,
                 list(catalog.models),
@@ -555,7 +560,8 @@ async def list_agent_roster(
     # The platform's own public OpenRouter catalog (193): served regardless of
     # whether this caller holds a BYO credential, unlike `openrouter_catalog`.
     platform_openrouter_catalog: ModelCatalog | None = served.get(_OPENROUTER)
-    byok_catalogs: list[tuple[UserCredential, ModelCatalog]] = []
+    # None marks a key this read offers without listing its models.
+    byok_catalogs: list[tuple[UserCredential, ModelCatalog | None]] = []
     if cheaperinference_byok_enabled and include_models:
         byok_credentials = [
             (credential, row)
@@ -565,19 +571,38 @@ async def list_agent_roster(
             and credential.kind is CredentialKind.API_KEY
             and credential_health(credential) in RUNNABLE_HEALTH
         ]
-        credential_catalogs = await asyncio.gather(
-            *(
-                catalogs.own_key_catalog(
-                    row.id,
-                    credential=credential_ref(credential),
-                    freshness=FreshnessRequirement.DISPLAY_ALLOW_STALE,
-                )
-                for credential, row in byok_credentials
+        by_provider: dict[CredentialProvider, list[UserCredential]] = {}
+        for credential, _row in byok_credentials:
+            by_provider.setdefault(credential.provider, []).append(credential)
+        # Every key is a route; only each provider's default and the named keys
+        # cost a listing (#1784), as with sign-in choices.
+        listed = credential_ids | {
+            selected.credential_id
+            for keys in by_provider.values()
+            if (selected := preferred_credential(keys)) is not None
+        }
+        read = [pair for pair in byok_credentials if pair[0].credential_id in listed]
+        fetched = dict(
+            zip(
+                (credential.credential_id for credential, _row in read),
+                await asyncio.gather(
+                    *(
+                        catalogs.own_key_catalog(
+                            row.id,
+                            credential=credential_ref(credential),
+                            freshness=FreshnessRequirement.DISPLAY_ALLOW_STALE,
+                        )
+                        for credential, row in read
+                    )
+                ),
+                strict=True,
             )
         )
-        for (credential, _row), cheaper_catalog in zip(
-            byok_credentials, credential_catalogs, strict=True
-        ):
+        for credential, _row in byok_credentials:
+            cheaper_catalog = fetched.get(credential.credential_id)
+            if cheaper_catalog is None:
+                byok_catalogs.append((credential, None))
+                continue
             await session.refresh(credential)
             if (
                 credential_health(credential) in RUNNABLE_HEALTH
@@ -757,7 +782,9 @@ async def list_agent_roster(
             else []
         )
         for cheaper_credential, cheaper in byok_catalogs:
-            if cheaper.freshness is not CatalogFreshness.FRESH or not cheaper.models:
+            if cheaper is not None and (
+                cheaper.freshness is not CatalogFreshness.FRESH or not cheaper.models
+            ):
                 continue
             if cheaper_credential.provider is native_key_provider(definition):
                 continue  # this harness takes that provider's key natively
@@ -905,8 +932,8 @@ async def list_agent_roster(
             state = AgentAvailability.AVAILABLE
             reason = None
 
-        # The verdict list loads no model list, so it goes by the keys; the picked row
-        # needs one key that lists its models, or there is nothing to pick.
+        # The verdict list and a key this read left unlisted count by the key alone;
+        # a listed key counts only when it lists models (#1784).
         key_routed = any(route.funding_route == "byo_api_key" for route in model_routes)
         if plugin_keys and state is AgentAvailability.UNAVAILABLE:
             if key_routed or not include_models:

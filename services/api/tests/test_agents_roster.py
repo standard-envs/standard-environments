@@ -611,6 +611,134 @@ async def test_a_deepseek_key_adds_its_own_byok_route_to_gateway_agents(
     ]
 
 
+async def test_the_roster_lists_only_the_preferred_and_named_own_keys(
+    client: httpx.AsyncClient,
+    api_app,
+    monkeypatch: pytest.MonkeyPatch,
+    users: dict[str, str],
+) -> None:
+    """Issue 1784: every own key is still a route, but a read lists the models of
+    the default key and the ones it names, whatever the key count."""
+    from ge_api.deps import get_harness_registry, get_model_catalogs
+    from ge_core.adapters.model_catalogs import ModelCatalogService
+    from ge_core.adapters.provider_http_catalogs import OpenAICompatibleModelsCatalog
+    from ge_core.models.model_providers import MODEL_PROVIDERS
+
+    observed = datetime.now(UTC)
+    monkeypatch.setattr(harness_registry, "_utcnow", lambda: observed)
+
+    async def retained_registry() -> HarnessRegistryView:
+        """A fresh registry where goose is gateway-proven."""
+        return HarnessRegistryView.from_snapshot(
+            {
+                "freshness": "fresh",
+                "generated_at": observed.isoformat(),
+                "harnesses": [
+                    {
+                        "name": "goose",
+                        "classification": "shared-routing",
+                        "routing_mechanism": "resolved_model_connection",
+                        "accepted_providers": ["openai"],
+                        "model_name_separator": "/",
+                        "credential_channel": "model_connection",
+                        "source_sha256": "a" * 64,
+                        "gateway_protocol": "openai_compatible",
+                        "gateway_smoke_proven": True,
+                        "gateway_smoke_model": "openrouter/openai/gpt-5-mini",
+                    }
+                ],
+            }
+        )
+
+    class _PlatformCatalog:
+        """A gateway with no operator-funded models."""
+
+        async def platform_models(self, provider):
+            """No platform models."""
+            return ()
+
+    class _Recorded(ModelCatalogService):
+        """The real service, noting each key an own-key listing is asked for."""
+
+        listed: list[str] = []
+
+        async def own_key_catalog(self, provider_id, *, credential, freshness):
+            """Note the key, then list it as the real service does."""
+            self.listed.append(str(credential.credential_id))
+            return await super().own_key_catalog(
+                provider_id, credential=credential, freshness=freshness
+            )
+
+    async def accept(*args, **kwargs):
+        """Accept any key without a live check."""
+        return None
+
+    monkeypatch.setattr("ge_api.routers.settings.validate_credential_material", accept)
+    api_app.state.services = dataclasses.replace(
+        api_app.state.services,
+        settings=api_app.state.services.settings.model_copy(
+            update={"cheaperinference_byok_enabled": True}
+        ),
+    )
+    ids = [
+        await _register(
+            client,
+            users,
+            provider="deepseek",
+            kind="api_key",
+            label=f"deepseek_{index}",
+            secret="sk-deepseek-" + f"Rd{index}Lst9" * 4,
+        )
+        for index in range(6)
+    ]
+    designated = await client.put(
+        f"/settings/credentials/{ids[0]}/default",
+        headers=as_user(users["contributor"]),
+    )
+    assert designated.status_code == 200, designated.text
+    body = (
+        Path(__file__).resolve().parents[3]
+        / "packages/ge-core/tests/fixtures/deepseek-models-2026-09-22.json"
+    ).read_bytes()
+    source = OpenAICompatibleModelsCatalog(
+        MODEL_PROVIDERS["deepseek"],
+        api_app.state.services.secrets,
+        transport=httpx.AsyncClient(
+            transport=httpx.MockTransport(lambda r: httpx.Response(200, content=body))
+        ),
+    )
+    service = _Recorded({"deepseek": source}, MODEL_PROVIDERS)
+    api_app.dependency_overrides[get_harness_registry] = retained_registry
+    api_app.dependency_overrides[get_model_catalogs] = lambda: service
+    api_app.state.services = dataclasses.replace(
+        api_app.state.services,
+        gateway_route_lifecycle=object(),
+        litellm_proxy=_PlatformCatalog(),
+    )
+    try:
+        response = await client.get(
+            "/agents",
+            params={"credential": ids[4]},
+            headers=as_user(users["contributor"]),
+        )
+    finally:
+        api_app.dependency_overrides.pop(get_harness_registry)
+        api_app.dependency_overrides.pop(get_model_catalogs)
+
+    assert response.status_code == 200, response.text
+    goose = next(row for row in response.json()["items"] if row["name"] == "goose")
+    assert goose["state"] == "available"
+    routes = {
+        r["credential_id"]: r["catalog"]["choices"]
+        for r in goose["model_routes"]
+        if r["funding_route"] == "byo_api_key"
+    }
+    assert set(routes) == set(ids)
+    assert sorted(service.listed) == sorted([ids[0], ids[4]])
+    listed = ["deepseek/deepseek-flash", "deepseek/deepseek-v4-pro"]
+    assert [routes[key] for key in ids] == [listed, [], [], [], listed, []]
+
+
 async def test_an_anthropic_key_adds_an_own_key_route_except_where_it_is_native(
     client: httpx.AsyncClient,
     api_app,
@@ -1024,7 +1152,12 @@ async def test_agents_keep_platform_and_cheaperinference_byok_routes_distinct(
         litellm_proxy=_PlatformCatalog(),
     )
     try:
-        response = await client.get("/agents", headers=as_user(users["contributor"]))
+        # Neither key is the default, so the read names both lists (#1784).
+        response = await client.get(
+            "/agents",
+            params={"credential": [first_credential_id, second_credential_id]},
+            headers=as_user(users["contributor"]),
+        )
         api_app.state.services = dataclasses.replace(
             api_app.state.services,
             settings=api_app.state.services.settings.model_copy(
