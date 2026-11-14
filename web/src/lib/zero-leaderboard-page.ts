@@ -224,6 +224,9 @@ export function useRestFollowsStoredRow(queryKey: QueryKey, live: { page?: unkno
   const [seen, setSeen] = useState({ key, at, paged, flagged, stale, asks: 0, owedAsk: 0, firstAsk: 0, firstAt: 0, marked: false });
   /** The state after a change that always re-reads, when `due`. */
   const owe = (due: boolean) => due ? { asks: seen.asks + 1, owedAsk: seen.asks + 1 } : {};
+  // Review (a first marked row's page change owes its own re-read) does not hold: REST's `computed_at`
+  // is the stored row's own stamp, so an answer stamped later was read from a later whole build, which
+  // holds every page change made under the older stamp; an equal stamp already re-reads.
   if (seen.key !== key || seen.at !== at) {
     const same = seen.key === key, arrived = same && seen.at === undefined && at !== undefined;
     setSeen({ ...seen, key, at, paged, flagged, stale, owedAsk: same ? seen.owedAsk : 0, ...owe(same && at !== undefined && !arrived),
