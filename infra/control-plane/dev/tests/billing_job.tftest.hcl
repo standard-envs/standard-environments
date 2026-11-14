@@ -61,6 +61,8 @@ run "a_failed_or_timed_out_pass_reaches_the_operator" {
       && google_monitoring_alert_policy.billing_failures["ge-dev-main"].conditions[0].condition_threshold[0].comparison == "COMPARISON_GT"
       && google_monitoring_alert_policy.billing_failures["ge-dev-main"].conditions[0].condition_threshold[0].threshold_value == 0
       && google_monitoring_alert_policy.billing_failures["ge-dev-main"].conditions[0].condition_threshold[0].duration == "0s"
+      && google_monitoring_alert_policy.billing_failures["ge-dev-main"].conditions[0].condition_threshold[0].aggregations[0].alignment_period == "300s"
+      && google_monitoring_alert_policy.billing_failures["ge-dev-main"].conditions[0].condition_threshold[0].aggregations[0].per_series_aligner == "ALIGN_SUM"
     )
     error_message = "Cloud Run counts a timed-out execution as failed, so one failed execution of either kind emails the operator."
   }
