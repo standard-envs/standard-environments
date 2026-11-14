@@ -5,15 +5,15 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { fetchJob } from "@/data/client";
 import { fetchRunHumanReview, fetchTrialHumanReview, humanReviewKeys, type TrialHumanReview } from "@/data/human-reviews-client";
 import { fetchPersonNames } from "@/data/person-names-client";
+import { answerNames } from "@/data/person-names.test-support";
 
 import { TrialHumanPreference } from "./trial-human-preference";
 
-vi.mock("@/lib/identity", async (importOriginal) => ({
+vi.mock("@/lib/identity", /** The real identity module, with only the signed-in reviewer replaced. */ async (importOriginal) => ({
   ...await importOriginal<typeof import("@/lib/identity")>(),
   useIdentity: () => ({ identity: { userId: "reviewer" }, capabilities: { canWrite: true, isAdmin: false } }),
 }));
-// The names request has its own fetch-level test; here it answers from the fixture accounts.
-vi.mock("@/data/person-names-client", () => ({ fetchPersonNames: vi.fn() }));
+vi.mock("@/data/person-names-client", /** The names request has its own fetch-level test; each test answers for the ids asked. */ () => ({ fetchPersonNames: vi.fn() }));
 vi.mock("@/lib/use-human-review-events", () => ({ useHumanReviewEvents: vi.fn() }));
 vi.mock("@/data/client", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/data/client")>(), fetchJob: vi.fn(),
@@ -47,10 +47,10 @@ beforeEach(() => {
   // The section reads only a job's status, to offer the review once it finished.
   vi.mocked(fetchJob).mockResolvedValue({ jobId: JOB, status: "succeeded" } as unknown as Awaited<ReturnType<typeof fetchJob>>);
   vi.mocked(fetchRunHumanReview).mockRejectedValue(new Error("Review is not ready"));
-  vi.mocked(fetchPersonNames).mockResolvedValue(new Map([
+  vi.mocked(fetchPersonNames).mockImplementation(answerNames(new Map([
     ["dev-admin", { name: "Dev Admin", role: "admin" }],
     ["dev-reviewer", { name: null, role: "contributor" }],
-  ]));
+  ])));
 });
 
 /** Render the trial page's preference section, for a trial read declaring *role*. */

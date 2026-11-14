@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import * as reviewsApi from "@/data/human-reviews-client";
 import * as namesApi from "@/data/person-names-client";
+import { answerNames } from "@/data/person-names.test-support";
 import type { ConfigurationTotal, Run } from "@/data/runs-client";
 import * as runsApi from "@/data/runs-client";
 import * as skill2env from "@/data/skill2env-client";
@@ -977,7 +978,7 @@ const PICK = { trial_id: "be08699e-0000-4000-8000-000000000001", agent: "grok-bu
 
 it("opens a preference run's votes under its row, naming each vote's reviewer, pick and the winner so far", async () => {
   const user = userEvent.setup();
-  vi.spyOn(namesApi, "fetchPersonNames").mockResolvedValue(new Map([["dev-admin", { name: "Dev Admin", role: "admin" }]]));
+  vi.spyOn(namesApi, "fetchPersonNames").mockImplementation(answerNames(new Map([["dev-admin", { name: "Dev Admin", role: "admin" }]])));
   const read = vi.spyOn(reviewsApi, "fetchTrialHumanReview").mockResolvedValue({
     trial_id: "9102d13f-0000-4000-8000-000000000001", job_id: null,
     human_preference: { machine_result_role: "execution_integrity", review_enabled: true, preferred_count: 0, decided_count: 1, leading: false },

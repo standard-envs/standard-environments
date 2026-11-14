@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { AgentCatalogModel, AgentRosterEntry, Credential } from "@/contracts";
 import * as api from "@/data/client";
 import * as namesApi from "@/data/person-names-client";
+import { answerNames } from "@/data/person-names.test-support";
 import * as pluginsApi from "@/data/plugin-settings-client";
 import { stubAgentRoster } from "@/data/roster.test-support";
 import * as download from "@/lib/download";
@@ -47,11 +48,11 @@ beforeEach(() => {
   vi.spyOn(pluginsApi, "fetchPluginRuns").mockResolvedValue([]);
   vi.spyOn(pluginsApi, "fetchPluginConversations").mockResolvedValue([]);
   vi.spyOn(pluginsApi, "fetchHarborChecksPick").mockResolvedValue(NO_CHECKER);
-  // The names request has its own fetch-level test; here it answers for the fixture accounts.
-  vi.spyOn(namesApi, "fetchPersonNames").mockResolvedValue(new Map([
+  // The names request has its own fetch-level test; here it answers, as the endpoint does, only for the ids asked.
+  vi.spyOn(namesApi, "fetchPersonNames").mockImplementation(answerNames(new Map([
     ["dev-contributor", { name: "Dev Contributor", role: "contributor" }],
     ["dev-admin", { name: null, role: "admin" }],
-  ]));
+  ])));
   identityStore.setIdentity(identityStore.PRESETS.admin);
   nav.go("/settings?section=plugins&plugin=run-analysis");
 });
@@ -663,6 +664,7 @@ it("offers Everyone for a chat plugin, names each conversation's owner and downl
 
   await user.click(await within(panel).findByRole("button", { name: /Dev Contributor.*claude-sonnet-5-5.*idle/ }));
   expect(panel).not.toHaveTextContent(/dev-contributor|dev-admin/);
+  expect(namesApi.fetchPersonNames).toHaveBeenCalledWith(["dev-admin", "dev-contributor"], expect.anything());
   expect(await within(panel).findByText("ATIF")).toBeInTheDocument();
   expect(within(panel).queryByRole("link", { name: "open the report" })).not.toBeInTheDocument();
   await user.click(within(panel).getByRole("button", { name: atif.path }));
