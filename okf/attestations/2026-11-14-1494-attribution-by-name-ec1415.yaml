@@ -110,3 +110,10 @@
   status: pass
   method: "Review round (2026-11-14): read the Profiles and names paragraph against review.py claim, services/profile.py UNNAMED and person-name.tsx; read the proposal-attribution paragraph against docs-feedback.tsx and docs-discussion.tsx. The rest of each note was not re-read."
   details: "Docs suggestion and comment authors with no stored name read Unnamed, not Contributor; the review queue refusal names the holder by saved name or Unnamed."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/1494-attribution-by-name"
+  at: "2026-11-14T16:55:51Z"
+  kind: reread
+  status: pass
+  method: "Review round (2026-11-14): read the Profiles and names paragraph's account-id sentences against person-name.tsx and services/profile.py UNNAMED, cli._ensure_user and migration 20261007_user_profile_columns.py; the rest of the note was not re-read."
+  details: "The account-id claim is limited to the screens named in the paragraph and says accounts a CLI import created earlier still read \"<id> (import)\"."
