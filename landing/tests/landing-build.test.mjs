@@ -75,12 +75,13 @@ test("a sort heading has no border but tints on hover and keyboard focus, so it 
   const css = readAssets(site.out, ".css");
   const rule = css.match(/\.tableWrap \.sortButton\{[^}]*\}/)?.[0] ?? "";
   // The owner's word, 2026-11-14, over UI rule 1's visible button border for these headings.
-  assert.doesNotMatch(rule, /border:[^;}]*solid/, "the owner asked for the heading border to go");
+  assert.doesNotMatch(rule, /[{;]border(-(top|right|bottom|left|width|style|color))?:/, "no border of any style: the owner asked for it to go");
+  assert.doesNotMatch(rule, /[{;]background(-color)?:/, "the resting heading stays transparent, so the tint shows");
   assert.match(rule, /padding:/);
   assert.match(rule, /cursor:pointer/);
   // A selector list may share one rule, so each pseudo-class may be followed by more selectors.
-  assert.match(css, /\.tableWrap \.sortButton:hover[^{}]*\{[^}]*background:/, "hover must still show the heading is pressable");
-  assert.match(css, /\.tableWrap \.sortButton:focus-visible[^{}]*\{[^}]*background:/, "keyboard focus tints too");
+  assert.match(css, /\.tableWrap \.sortButton:hover[^{}]*\{[^}]*background:var\(--rule\)/, "hover tints with the rule colour");
+  assert.match(css, /\.tableWrap \.sortButton:focus-visible[^{}]*\{[^}]*background:var\(--rule\)/, "keyboard focus tints too");
   assert.match(css, /\.tableWrap \.sortButton:focus-visible\{[^}]*outline:2px solid/, "the focus ring stays");
 });
 

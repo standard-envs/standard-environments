@@ -105,8 +105,6 @@ export function usageCells(row: LeaderboardRow): { tokens: string; exactTokens: 
   };
 }
 
-// Review note (name): still a note, one only a screen reader reads; a rename would only churn
-// a file another open PR edits.
 /** What a row with no complete round tells a screen reader in its Tasks cell: its usage covers only the tasks it reached. */
 export function coverageNote(row: LeaderboardRow): string | null {
   return summedUsage(row) ? `Tokens, time, cost: ${taskCount(row.covered_tasks)} only` : null;
@@ -285,6 +283,8 @@ function boardTable(doc: Document, board: Leaderboard, sort: string | null, onSo
       cell(doc, "pinModel modelCell", null, el(doc, "span", "modelName", row.model), el(doc, "span", "modelMeta", `${row.harness} · ${row.reasoning}`)),
       cell(doc, "num", null, meanLabel(row, board.rows)),
       cell(doc, "num", null, String(row.rounds)),
+      // Review note (visible cue for partial usage): the owner wants no note here; a sighted visitor
+      // still reads a partial row from its count (184/330), its dash for a rank and its muted text.
       cell(doc, "num", null, `${row.covered_tasks}/${row.task_count}`, ...(note ? [el(doc, "span", "srOnly", ` ${note}`)] : [])),
       cell(doc, "num", usage.exactTokens ? `${usage.exactTokens} tokens${summed ? `. ${summed}` : ""}` : summed, ...tokenText(doc, usage)),
       cell(doc, "num", summed, usage.duration),
