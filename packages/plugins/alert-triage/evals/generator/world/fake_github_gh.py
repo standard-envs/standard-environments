@@ -26,6 +26,10 @@ class Git(Protocol):
         """Every ref of `repo` with its commit."""
         ...
 
+    def holds(self, repo: str) -> bool:
+        """Whether a copy of `repo` is served."""
+        ...
+
     def default_branch(self, repo: str) -> str:
         """The branch `repo` opens on."""
         ...
@@ -89,30 +93,39 @@ class Gh:
     def graphql(self, viewer: Mapping[str, Any], body: Any) -> tuple[dict[str, Any], Answer]:
         """Run one of the operations `gh` sends and cut the answer to the fields the query selects."""
         fields = body if isinstance(body, dict) else {}
-        query, variables = fields.get("query"), fields.get("variables") or {}
+        query, variables = fields.get("query"), fields.get("variables")
         entry: dict[str, Any] = {"call": "graphql", "operation": ""}
+        before = set(self._pulls)
         try:
             name, top, fragments = read(query if isinstance(query, str) else "")
             entry["operation"] = name
             if name not in self._operations:
                 raise Refused("NOT_FOUND", f"this fake has no operation named {name!r}")
-            data, said = self._operations[name](viewer, variables)
-            entry.update(said)
-            return entry, Answer(200, {"data": cut(data, top, fragments)})
+            if not isinstance(variables, dict | None):
+                raise Refused("BAD_VARIABLE", "the variables must be an object")
+            data, said = self._operations[name](viewer, variables or {})
+            answer = Answer(200, {"data": cut(data, top, fragments)})
+            return entry | said, answer
         except IndexError:
             refused = Refused("PARSE", "the query could not be read")
         except NoSuchField as missing:
             refused = Refused("undefinedField", f"Field {missing.args[0]!r} is not held by this fake")
         except Refused as said_no:
             refused = said_no
+        for opened in set(self._pulls) - before:
+            del self._pulls[opened]  # a create whose answer could not be given opened nothing
         entry["refused"] = refused.kind
         errors = [{"type": refused.kind, "message": refused.message}]
         return entry, Answer(200, {"data": refused.data, "errors": errors})
 
     def _repo(self, viewer: Mapping[str, Any], owner: Any, name: Any, data: Any = None) -> str:
         """The repository's full name, when it exists and the viewer's login owns it."""
+        if not isinstance(owner, str) or not isinstance(name, str):
+            raise Refused("BAD_VARIABLE", "an owner and a name must each be a string", data)
+        # Review (headless, 2026-11-14), not changed: names are matched by exact case, where GitHub
+        # ignores case. `gh` is given the one spelling in the plugin's target row.
         repo = f"{owner}/{name}"
-        if repo not in self._repos or owner != viewer["login"]:
+        if repo not in self._repos or owner != viewer["login"] or not self._git.holds(repo):
             raise Refused("NOT_FOUND", f"Could not resolve to a Repository with the name '{repo}'.", data)
         return repo
 
@@ -140,6 +153,8 @@ class Gh:
 
     def _account(self, login: str) -> dict[str, Any]:
         """A signed-in account as a User with its name; any other author is a Bot with a login only."""
+        # Review (headless, 2026-11-14), not changed: a repository's owner is never a Bot here. Only its
+        # owner's sign-in can resolve a repository (`_repo`), so the owner is always one of `users`.
         for user in self._users.values():
             if user["login"] == login:
                 return {"__typename": "User", "id": f"U_eval{user['id']}", "login": login, "name": user["name"]}
@@ -224,14 +239,12 @@ class Gh:
     def _for_branch(self, viewer: Mapping[str, Any], asked: Mapping[str, Any]) -> tuple[Any, dict[str, Any]]:
         """Pull requests whose head is one branch, newest first, in the asked states or in any."""
         repo = self._repo(viewer, asked.get("owner"), asked.get("repo"), {"repository": None})
-        states = asked.get("states")
+        states, head = asked.get("states"), asked.get("headRefName")
+        if not isinstance(states, list | None) or not isinstance(head, str):
+            raise Refused("BAD_VARIABLE", "the head must be a string and the states a list")
         mine = sorted(
-            (
-                number
-                for (owner, number), row in self._pulls.items()
-                if owner == repo and row["head"] == asked.get("headRefName")
-            ),
-            key=lambda number: self._pulls[(repo, number)]["created"],
+            (number for (owner, number), row in self._pulls.items() if owner == repo and row["head"] == head),
+            key=lambda number: (self._pulls[(repo, number)]["created"], number),
             reverse=True,
         )
         nodes = [self._pull(viewer, repo, number) for number in mine]
@@ -242,10 +255,12 @@ class Gh:
         """One pull request by its number."""
         repo = self._repo(viewer, asked.get("owner"), asked.get("repo"), {"repository": None})
         number = asked.get("pr_number")
+        if type(number) is not int:
+            raise Refused("BAD_VARIABLE", "the pull request number must be a whole number")
         if (repo, number) not in self._pulls:
             message = f"Could not resolve to a PullRequest with the number of {number}."
             raise Refused("NOT_FOUND", message, {"repository": {"pullRequest": None}})
-        pull = self._pull(viewer, repo, int(number))  # type: ignore[arg-type]
+        pull = self._pull(viewer, repo, number)
         return {"repository": {**self._repository(repo), "pullRequest": pull}}, {"repo": repo, "number": number}
 
     def _create(self, viewer: Mapping[str, Any], asked: Mapping[str, Any]) -> tuple[Any, dict[str, Any]]:

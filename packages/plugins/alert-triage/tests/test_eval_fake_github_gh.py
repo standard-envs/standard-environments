@@ -76,7 +76,7 @@ class GhWorld:
             self.log,
             app_id="42",
             public_key="",
-            installations={1: [REPO]},
+            installations={1: [REPO, "davidbzyk/never-seeded"]},
             users={
                 OWNER: {"login": "davidbzyk", "id": 7, "name": "Owner"},
                 STRANGER: {"login": "octo", "id": 42, "name": "Octo Cat"},
@@ -283,3 +283,86 @@ def test_gh_auth_status_gets_the_front_page_and_the_scopes(world):
     assert signed.status == 200 and set(signed.body) <= set(recorded("root")["answer"])
     assert "repo" in signed.headers["X-Oauth-Scopes"] and unsigned.status == 401
     assert [(line["call"], line["status"]) for line in world.logged()] == [("root", 200), ("root", 401)]
+
+
+def test_a_create_the_fake_cannot_answer_opens_nothing(world):
+    """A mutation that selects a field the fake does not hold is an error and leaves the table as it was."""
+    repository = world.replay("repository-info")["data"]["repository"]["id"]
+    call = recorded("create-pull-request")
+    sent = call["variables"]["input"] | {"repositoryId": repository}
+
+    refused = world.ask(call["query"].replace("url", "mergeStateStatus"), {"input": sent})
+
+    assert refused["errors"][0]["type"] == "undefinedField" and "number" not in world.logged()[-1]
+    assert world.replay("create-pull-request-for-branch")["data"]["repository"]["pullRequests"]["nodes"] == []
+    assert world.replay("create-pull-request", input=sent)["data"]["createPullRequest"]["pullRequest"]["url"].endswith(
+        "/pull/1"
+    )
+
+
+@pytest.mark.parametrize(
+    ("name", "variables"),
+    [
+        ("view-head", {"pr_number": [1855]}),
+        ("view-head", {"pr_number": "1855"}),
+        ("view-pull-request-for-branch", {"states": 7}),
+        ("view-pull-request-for-branch", {"headRefName": {"a": 1}}),
+        ("repository-info", {"owner": ["davidbzyk"]}),
+    ],
+)
+def test_a_variable_of_the_wrong_type_is_an_error_and_not_a_crash(world, name, variables):
+    """`gh` sends a number, a list of states and names; anything else is refused and logged."""
+    world.fake.open_pull(REPO, 1855, head=BASE, title="t")
+
+    assert world.replay(name, **variables)["errors"]
+    assert world.logged()[-1]["refused"]
+
+
+def test_variables_that_are_no_object_and_a_fragment_nobody_defined_are_errors(world):
+    """Both are answered and logged like any other query the fake cannot run."""
+    call = recorded("repository-info")
+    body = json.dumps({"query": call["query"], "variables": [1]}).encode()
+    headers = {"authorization": f"token {OWNER}"}
+
+    no_object = world.fake.answer(Call("POST", "api.github.com", "/graphql", headers, body))
+    undefined = world.ask("query RepositoryInfo { repository { ...nobody } }", call["variables"])
+    interface = world.ask("query RepositoryInfo { repository { owner { ... on Actor { login } } } }", call["variables"])
+
+    assert no_object.status == 200 and no_object.body["errors"]
+    assert [answer["errors"][0]["type"] for answer in (undefined, interface)] == ["undefinedField", "undefinedField"]
+
+
+def test_a_repository_listed_but_never_seeded_cannot_be_resolved(world):
+    """An installation may name a repository the world holds no copy of; `gh` is told it is not there."""
+    call = recorded("repository-info")
+    answer = world.ask(call["query"], call["variables"] | {"name": "never-seeded"})
+
+    assert answer["data"] == {"repository": None} and answer["errors"][0]["type"] == "NOT_FOUND"
+
+
+def test_a_field_selected_twice_is_answered_with_both_selections(world):
+    """GraphQL merges two selections of one field; the cut does too."""
+    query = "query RepositoryInfo { repository { owner { login } name owner { login } defaultBranchRef { name } } }"
+    world.fake.open_pull(REPO, 1855, head=BASE, title="t")
+    twice = recorded("view-head")["query"].replace("headRefOid", "headRepositoryOwner{id} headRepositoryOwner{login}")
+
+    assert world.ask(query, recorded("repository-info")["variables"])["data"]["repository"]["owner"] == {
+        "login": "davidbzyk"
+    }
+    owner = world.ask(twice, recorded("view-head")["variables"])["data"]["repository"]["pullRequest"][
+        "headRepositoryOwner"
+    ]
+    assert owner == {"id": "U_eval7", "login": "davidbzyk"}
+
+
+def test_two_pull_requests_opened_in_the_same_instant_still_come_newest_first(world):
+    """The clock may not move between two opens; the higher number is the newer one."""
+    world.fake.open_pull(REPO, 3, head=HEAD, base=BASE, title="old")
+    world.fake.close_pull(REPO, 3, merged=False)
+    world.fake.open_pull(REPO, 4, head=HEAD, base=BASE, title="new")
+
+    nodes = world.replay("view-pull-request-for-branch", headRefName=HEAD)["data"]["repository"]["pullRequests"][
+        "nodes"
+    ]
+
+    assert [node["number"] for node in nodes] == [4, 3]

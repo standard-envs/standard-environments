@@ -8,13 +8,13 @@ import subprocess
 import threading
 from base64 import b64decode
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 # Review (headless, 2026-11-14), not changed: every fake imports `exchange` by this one name from
 # the world folder (`at_support.world_module` does the same), so there is one `Call` and one `Answer`.
-from exchange import Access, Answer, Call, Log
+from exchange import Access, Answer, Call, Log, stamp
 
 ROUTE = re.compile(r"/([^/]+/[^/]+?)(?:\.git)?/(info/refs|git-upload-pack|git-receive-pack)")
 TEXT = {"Content-Type": "text/plain; charset=utf-8"}
@@ -41,6 +41,10 @@ class GithubGit:
         listed = self._git(repo, "for-each-ref", "--format=%(refname) %(objectname)").stdout.decode()
         return dict(line.split(" ") for line in listed.splitlines())
 
+    def holds(self, repo: str) -> bool:
+        """Whether a copy of `repo` is served here."""
+        return (self._root / f"{repo}.git").is_dir()
+
     def default_branch(self, repo: str) -> str:
         """The branch `repo` opens on: where its HEAD points."""
         return self._git(repo, "symbolic-ref", "--short", "HEAD").stdout.decode().strip()
@@ -56,7 +60,7 @@ class GithubGit:
         ]
         for row in rows:
             for date in ("authored", "committed"):
-                row[date] = datetime.fromisoformat(row[date]).astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+                row[date] = stamp(datetime.fromisoformat(row[date]).timestamp())
         return rows
 
     def answer(self, call: Call) -> Answer:
@@ -85,7 +89,7 @@ class GithubGit:
         level = self._level(call.headers.get("authorization", ""), repo)
         if level is None:
             return entry, Answer(401, b"Invalid username or token.\n", SIGN_IN)
-        if level not in ("read", "write") or not (self._root / f"{repo}.git").is_dir():
+        if level not in ("read", "write") or not self.holds(repo):
             return entry, Answer(404, NOT_FOUND, TEXT)
         if service == "git-receive-pack" and level != "write":
             return entry, Answer(403, f"Permission to {repo}.git denied.\n".encode(), TEXT)

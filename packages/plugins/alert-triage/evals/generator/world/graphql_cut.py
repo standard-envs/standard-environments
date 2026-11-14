@@ -6,6 +6,8 @@ import re
 from typing import Any
 
 WORD = re.compile(r"\.\.\.|[A-Za-z_]\w*|[{}()]")
+#: The object types a fragment may name here; one on any other type is not something this cut can judge.
+OBJECTS = ("Repository", "PullRequest", "User", "Bot", "Organization", "Mannequin", "EnterpriseUserAccount")
 #: One selected field or fragment: ("field", name, selection), ("on", type, selection) or ("spread", name, None).
 Pick = tuple[str, str, Any]
 
@@ -72,13 +74,19 @@ def cut(data: Any, picks: list[Pick] | None, fragments: dict[str, tuple[str, lis
     out: dict[str, Any] = {}
     for kind, name, inner in picks:
         if kind == "spread":
+            if name not in fragments:
+                raise NoSuchField(f"...{name}")
             kind, name, inner = "on", *fragments[name]
         if kind == "on":
+            if name not in OBJECTS:
+                raise NoSuchField(f"... on {name}")
             if data.get("__typename") == name:
                 out.update(cut(data, inner, fragments))
         elif name not in data:
             raise NoSuchField(name)
         else:
             value = data[name]
-            out[name] = cut(value() if callable(value) else value, inner, fragments)
+            found = cut(value() if callable(value) else value, inner, fragments)
+            both = isinstance(found, dict) and isinstance(out.get(name), dict)
+            out[name] = out[name] | found if both else found
     return out

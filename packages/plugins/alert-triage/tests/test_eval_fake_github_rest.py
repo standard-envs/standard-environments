@@ -336,3 +336,11 @@ def test_an_assertion_issued_in_the_future_is_refused(wired):
 
     assert wired.fake.answer(_mint_call(wired, _assertion(iat=ahead, exp=ahead + 300))).status == 401
     assert [line["status"] for line in wired.logged()] == [401]
+
+
+def test_an_app_assertion_sent_with_the_token_scheme_mints_nothing(wired):
+    """GitHub takes the App's assertion as `Bearer` only; `token` is for a sign-in or a minted token."""
+    call = _mint_call(wired, _assertion())
+    wrong = Call(call.method, call.host, call.path, {"authorization": f"token {_assertion()}"}, call.body)
+
+    assert wired.fake.answer(wrong).status == 401

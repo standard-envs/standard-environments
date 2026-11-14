@@ -7,11 +7,10 @@ import re
 import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
-from datetime import UTC, datetime
 from typing import Any
 
 import jwt
-from exchange import Access, Answer, Call, Log
+from exchange import Access, Answer, Call, Log, stamp
 from fake_github_gh import Gh, Git, new_pull
 
 # Review (headless, 2026-11-14), not changed: this is no cap of ours. It is GitHub's rule for an
@@ -81,8 +80,7 @@ class GithubRest:
             if (repo, number) not in self._pulls:
                 raise ValueError(f"{repo} has no pull request {number}")
             self._comments += 1
-            created = datetime.fromtimestamp(self._clock(), UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-            row = {"id": self._comments, "author": author, "body": body, "created": created}
+            row = {"id": self._comments, "author": author, "body": body, "created": stamp(self._clock())}
             self._pulls[(repo, number)]["comments"].append(row)
 
     def close_pull(self, repo: str, number: int, *, merged: bool) -> None:
@@ -123,7 +121,7 @@ class GithubRest:
         bearer = bearer if scheme in ("Bearer", "token") else ""
         mint, pull = MINT.fullmatch(call.path), PULL.fullmatch(call.path)
         if call.method == "POST" and mint:
-            return self._mint(int(mint.group(1)), bearer, call.json())
+            return self._mint(int(mint.group(1)), bearer if scheme == "Bearer" else "", call.json())
         if call.method == "GET" and pull:
             return {"call": "pull"}, self._read_pull(pull.group(1), int(pull.group(2)), bearer)
         asked = (call.method, call.path)
@@ -185,7 +183,7 @@ class GithubRest:
         expiry = self._clock() + TOKEN_SECONDS
         self._tokens[token] = {"repositories": [held[name] for name in asked], "permissions": granted, "expiry": expiry}
         rows = [{"id": index, "name": name, "full_name": held[name]} for index, name in enumerate(asked, start=1)]
-        expires = datetime.fromtimestamp(expiry, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        expires = stamp(expiry)
         return entry, Answer(
             201,
             {
