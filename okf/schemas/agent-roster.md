@@ -119,9 +119,11 @@ Every runnable API key of a provider with an own-key row (CheaperInference, Deep
 since 460, and Anthropic, OpenAI and OpenRouter since 2026-10-22) adds one `byo_api_key`
 route to each gateway-proven harness, its `provider` the key's own and its `choices` the
 key's live catalog, e.g. `deepseek/deepseek-flash` or `anthropic/claude-haiku-5-5`.
-Since 2026-11-13 (#1784) a full read lists only each provider's default key and the keys
-a `credential=<id>` names; every other key's route is still offered, with empty `choices`
-and no `freshness`, and costs no listing.
+Since 2026-11-13 (#1784) a full read lists only the keys a `credential=<id>` names and
+each provider's default key. A provider with no default key has its newest key listed
+instead, because a fresh pick takes the first route, so a first pick still gets a model.
+Every other key's route is still offered, with empty `choices` and no `freshness`, and
+costs no listing.
 These routes are absent while the server kill switch is off. A harness that takes the
 key's provider natively gets no such route for that provider: claude-code shows no
 Anthropic own-key route, codex and qwen-coder no OpenAI one, the archipelago family no
@@ -216,7 +218,10 @@ Each card row's read names the native sign-in or own API key of each card on it
 (`rowCredentials` in `web/src/lib/harness-versions.ts`, part of the query key), so a card on a
 non-default key reads that key's list. A new card's read names the sign-in or own key the run's
 cards are already on. Picking an own key's route reads the card's row naming that key first, as
-a sign-in switch does, and an unlisted own-key route is not refused as having no model.
+a sign-in switch does, and an unlisted own-key route is not refused as having no model. When
+that read offers the key no model, the card keeps its route and the pick shows "no model
+available". Card removal is disabled while the read runs, because the pick finds its card by
+index.
 When the user moves the cards to another sign-in, the selector first reads each card's row
 naming it. Every card's route select is disabled until those reads arrive, and a failed read
 shows as the pick refusal. The switch then applies to the cards as they are at that point,

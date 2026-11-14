@@ -611,14 +611,16 @@ async def test_a_deepseek_key_adds_its_own_byok_route_to_gateway_agents(
     ]
 
 
+@pytest.mark.parametrize("designated", [True, False])
 async def test_the_roster_lists_only_the_preferred_and_named_own_keys(
     client: httpx.AsyncClient,
     api_app,
     monkeypatch: pytest.MonkeyPatch,
     users: dict[str, str],
+    designated: bool,
 ) -> None:
-    """Issue 1784: every own key is still a route, but a read lists the models of
-    the default key and the ones it names, whatever the key count."""
+    """Issue 1784: every own key is a route, but a read lists only the default key
+    (else the first route, which a first pick takes) and the named ones."""
     from ge_api.deps import get_harness_registry, get_model_catalogs
     from ge_core.adapters.model_catalogs import ModelCatalogService
     from ge_core.adapters.provider_http_catalogs import OpenAICompatibleModelsCatalog
@@ -691,11 +693,12 @@ async def test_the_roster_lists_only_the_preferred_and_named_own_keys(
         )
         for index in range(6)
     ]
-    designated = await client.put(
-        f"/settings/credentials/{ids[0]}/default",
-        headers=as_user(users["contributor"]),
-    )
-    assert designated.status_code == 200, designated.text
+    if designated:
+        default = await client.put(
+            f"/settings/credentials/{ids[0]}/default",
+            headers=as_user(users["contributor"]),
+        )
+        assert default.status_code == 200, default.text
     body = (
         Path(__file__).resolve().parents[3]
         / "packages/ge-core/tests/fixtures/deepseek-models-2026-09-22.json"
@@ -718,7 +721,7 @@ async def test_the_roster_lists_only_the_preferred_and_named_own_keys(
     try:
         response = await client.get(
             "/agents",
-            params={"credential": ids[4]},
+            params={"credential": ids[4]} if designated else {},
             headers=as_user(users["contributor"]),
         )
     finally:
@@ -734,9 +737,15 @@ async def test_the_roster_lists_only_the_preferred_and_named_own_keys(
         if r["funding_route"] == "byo_api_key"
     }
     assert set(routes) == set(ids)
-    assert sorted(service.listed) == sorted([ids[0], ids[4]])
     listed = ["deepseek/deepseek-flash", "deepseek/deepseek-v4-pro"]
-    assert [routes[key] for key in ids] == [listed, [], [], [], listed, []]
+    if designated:
+        assert sorted(service.listed) == sorted([ids[0], ids[4]])
+        assert [routes[key] for key in ids] == [listed, [], [], [], listed, []]
+    else:
+        # With no default, the first route is listed, since a first pick takes it.
+        first = next(iter(routes))
+        assert service.listed == [first]
+        assert [routes[key] for key in routes] == [listed, [], [], [], [], []]
 
 
 async def test_an_anthropic_key_adds_an_own_key_route_except_where_it_is_native(

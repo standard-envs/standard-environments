@@ -1070,16 +1070,22 @@ export function AgentSelector({
     try {
       const row = await onLoadAgentModels(card.harness, route.credentialId, card.harnessVersion);
       if (unmounted.current || seq !== credentialSwitchSeq.current) return;
-      const listed =
-        row.modelRoutes?.find(
-          (candidate) =>
-            candidate.fundingRoute === "byo_api_key" &&
-            candidate.credentialId === route.credentialId,
-        ) ?? route;
+      const listed = row.modelRoutes?.find(
+        (candidate) =>
+          candidate.fundingRoute === "byo_api_key" &&
+          candidate.credentialId === route.credentialId,
+      );
+      const listing = credentialListings.get(route.credentialId);
+      // The read drops a key whose listing has no model, so the card keeps its current route.
+      const refusal = listed && byokRouteRefusal(listed, listing);
+      if (!listed || refusal) {
+        setPickRefusal(`${card.harness}: ${refusal || "no model available"}`);
+        return;
+      }
       onTargetsChange(
         latest.current.targets.map((item, itemIndex) =>
           itemIndex === index && cardRowKey(item) === cardRowKey(card)
-            ? targetForByokRoute(row, item, listed, credentialListings.get(route.credentialId!))
+            ? targetForByokRoute(row, item, listed, listing)
             : item,
         ),
       );
@@ -1339,6 +1345,7 @@ export function AgentSelector({
                     type="button"
                     className="font-mono text-[10px] text-faint hover:text-err"
                     aria-label={`Remove ${target.harness} target`}
+                    disabled={switchingCredential}
                     onClick={() =>
                       onTargetsChange(targets.filter((_item, itemIndex) => itemIndex !== index))
                     }
@@ -2192,6 +2199,8 @@ export function AgentSelector({
                   type="button"
                   className="font-mono text-[10px] text-faint hover:text-err"
                   aria-label={`Remove ${target.harness} target`}
+                  // An own-key pick finds its card by index after its read, so a removal would drop it (#1784).
+                  disabled={switchingCredential}
                   onClick={() =>
                     onTargetsChange(
                       targets.filter((_item, itemIndex) => itemIndex !== index),

@@ -574,12 +574,11 @@ async def list_agent_roster(
         by_provider: dict[CredentialProvider, list[UserCredential]] = {}
         for credential, _row in byok_credentials:
             by_provider.setdefault(credential.provider, []).append(credential)
-        # Every key is a route; only each provider's default and the named keys
-        # cost a listing (#1784), as with sign-in choices.
+        # Only named keys and each provider's default key (newest if none) are listed;
+        # every key is still a route, and a first pick takes the newest (#1784).
         listed = credential_ids | {
-            selected.credential_id
+            (preferred_credential(keys) or keys[0]).credential_id
             for keys in by_provider.values()
-            if (selected := preferred_credential(keys)) is not None
         }
         read = [pair for pair in byok_credentials if pair[0].credential_id in listed]
         fetched = dict(

@@ -1181,6 +1181,65 @@ describe("AgentSelector", () => {
     ]);
   });
 
+  it("keeps the card and refuses an own key whose row read lists no model, with removal off meanwhile (#1784)", async () => {
+    const listedModel = "cheaperinference/acme-model";
+    const ownKey = (credentialId: string, label: string, choices: string[]) => ({
+      fundingRoute: "byo_api_key" as const,
+      provider: "cheaperinference" as const,
+      credentialId,
+      credentialLabel: label,
+      gateway: "litellm" as const,
+      catalog: {
+        state: "gateway_proven" as const,
+        choices,
+        ...(choices.length ? { freshness: "fresh" as const } : {}),
+      },
+    });
+    const routed = (routes: ReturnType<typeof ownKey>[]): AgentRosterEntry => ({
+      ...openRouterAgent("goose", []),
+      credentialProvider: undefined,
+      satisfyingCredentialId: undefined,
+      satisfyingCredentialSource: undefined,
+      modelCatalog: { state: "gateway_proven", choices: [], models: [] },
+      modelRoutes: routes,
+    });
+    const listedKey = ownKey(CREDENTIAL_ID, "Default CI", [listedModel]);
+    const waiting: Array<() => void> = [];
+    // The named read drops the key's route: its listing came back with no model.
+    const load = vi.fn(
+      () => new Promise<AgentRosterEntry>((settle) => waiting.push(() => settle(routed([listedKey])))),
+    );
+    const onChange = vi.fn();
+    render(
+      <AgentSelector
+        {...selectorRoster([routed([listedKey, ownKey(OTHER_CREDENTIAL_ID, "Personal CI", [])])])}
+        onLoadAgentModels={load}
+        targets={[
+          {
+            harness: "goose",
+            providerModelId: listedModel,
+            gateway: "litellm",
+            credentialId: CREDENTIAL_ID,
+            credentialSource: "byo_api_key",
+          },
+        ]}
+        onTargetsChange={onChange}
+        loadCredentialModels={() => new Promise(() => undefined)}
+      />,
+    );
+    const route = screen.getByRole("combobox", { name: "goose route" });
+
+    await userEvent.selectOptions(route, `byok:${OTHER_CREDENTIAL_ID}`);
+
+    // A removal during the read would shift the card the pick applies to.
+    expect(screen.getByRole("button", { name: "Remove goose target" })).toBeDisabled();
+    await act(async () => waiting.splice(0).forEach((answer) => answer()));
+    await waitFor(() => expect(route).toBeEnabled());
+    expect(screen.getByRole("button", { name: "Remove goose target" })).toBeEnabled();
+    expect(onChange).not.toHaveBeenCalled();
+    expect(screen.getByText("goose: no model available")).toBeInTheDocument();
+  });
+
   it("disables a BYOK route whose fresh listing has no available model (Codex r4)", async () => {
     const rosterModel = "cheaperinference/acme-model";
     const routed: AgentRosterEntry = {

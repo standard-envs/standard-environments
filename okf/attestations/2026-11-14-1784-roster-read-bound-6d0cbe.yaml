@@ -19,3 +19,17 @@
   status: unknown
   method: "Dependency-only: named because run-submission.md changed. Searched this note for credential select, route select, usePickerRoster, agent-selector, model list, another key/credential and switch; lines 59 (locks) and 111 (Convert to Campaign) read in full, and neither describes how a card's model list loads. Not re-read otherwise."
   details: "run-submission.md's Native credential choice at launch gains one paragraph: each card's roster read names its sign-in, and switching credential reads first."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/1784-roster-read-bound"
+  at: "2026-11-14T05:55:40Z"
+  kind: reread
+  status: pass
+  method: "Re-read the own-key paragraph and the web client paragraph against services/agents.py (the listed set: named keys plus preferred_credential(keys) or keys[0] per provider, list_credentials newest first) and agent-selector.tsx (pickByokRoute's refusal, both remove buttons' disabled flag)."
+  details: "PR 1851 review: with no default own key the newest key is listed so a first pick gets a model; an own-key pick whose read lists no model keeps the card and shows no model available; card removal is off while that read runs."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/1784-roster-read-bound"
+  at: "2026-11-14T05:55:42Z"
+  kind: reread
+  status: pass
+  method: "Re-read the card-row read paragraph (Lazy picker reads, line 729) against agent-selector.tsx pickByokRoute and switchCredential and harness-versions.ts rowCredentials; did not re-read the Harbor pin sections."
+  details: "The card read names the own API key as well as the native sign-in; picking another own key reads the row first and a key offering no model leaves the card unchanged."
