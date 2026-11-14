@@ -664,6 +664,44 @@ test("a chart module that fails to load shows the scores as a visible table in p
   assert.equal(section(root).querySelector(".pieFrame").hidden, false);
 });
 
+test("charts that fail leave the tables the row's whole width, and the bars' column comes back once the charts draw", async t => {
+  t.mock.method(console, "error", () => {});
+  const { root, view } = page(fakeCharts(1));
+  view.setParts([...parts(), analysisPart()], true);
+  await settle();
+  const row = section(root).querySelector(".analysisRow");
+  assert.equal(row.style.gridTemplateColumns, "minmax(0, 1fr)");
+  const changed = fixture("public-analysis-part.json");
+  changed.unlabelled += 1;
+  view.setParts([...parts(), analysisPart(changed)], true);
+  await settle();
+  assert.match(row.style.gridTemplateColumns, /^minmax\(0, 1fr\) \d+px$/);
+});
+
+test("a chip taking keyboard focus opens its domain's card on the ring, and leaving it closes the card", async () => {
+  const content = fixture("public-analysis-part.json");
+  const { root, view, charts } = page();
+  view.setParts([...parts(), analysisPart(content)], true);
+  await settle();
+  const pie = chartOf(charts, "pie");
+  const domainAt = pair => content.domains.findIndex(domain => domain.key === pair.domain);
+  const sorted = [...content.pairs].sort((a, b) => b.tasks - a.tasks);
+  const index = sorted.findIndex((pair, at) => at > 0 && domainAt(pair) > 0);
+  const node = section(root).querySelectorAll(".pairChip")[index];
+  node.matches = selector => selector === ":focus-visible";
+  node.dispatchEvent(new root.ownerDocument.defaultView.Event("focus"));
+  const at = domainAt(sorted[index]);
+  assert.ok(at > 0);
+  assert.deepEqual(pie.actions.at(-1), { type: "showTip", seriesIndex: 0, dataIndex: at });
+  node.dispatchEvent(new root.ownerDocument.defaultView.Event("blur"));
+  assert.deepEqual(pie.actions.at(-1), { type: "hideTip" });
+  const clicked = section(root).querySelector(".pairChip");
+  clicked.matches = () => false;
+  const before = pie.actions.length;
+  clicked.dispatchEvent(new root.ownerDocument.defaultView.Event("focus"));
+  assert.equal(pie.actions.length, before, "a pointer's focus leaves the card to the pointer");
+});
+
 test("a bar chart that fails to start throws away the pie made before it and shows the scores as a table", async t => {
   t.mock.method(console, "error", () => {});
   const charts = fakeCharts();

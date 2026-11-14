@@ -1,6 +1,5 @@
-// The Analysis section of one benchmark's results, drawn from the listing's `analysis` part as one tile: a chip per domain
-// and capability pair, then its tasks by domain as a ring beside each model's mean score on the picked pair as bars.
-// Every value goes in as text or escaped markup.
+// The Analysis section of one benchmark's results as one tile: a chip per domain and capability pair, tasks by domain as a
+// ring, and each model's mean score on the picked pair as bars. Every value goes in as text or escaped markup.
 import { watchFrame } from "../data-table.ts";
 import { button, el, redraw } from "./dom.ts";
 
@@ -24,6 +23,8 @@ interface Chart {
   setOption(option: object, notMerge?: boolean): void;
   /** Fit the chart to its box. */
   resize(): void;
+  /** Run *action*, such as opening or closing a hover card. */
+  dispatchAction(action: object): void;
   /** Free the chart and its canvas. */
   dispose(): void;
 }
@@ -377,6 +378,12 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader) {
       chip.setAttribute("aria-label", `${name}, ${tasksText(each.tasks)}`);
       chip.setAttribute("aria-pressed", String(each === pair));
       chip.dataset.focus = `pair:${pairKey(each)}`;
+      // The ring's card opens only under a pointer, so a chip reached by keyboard opens its domain's card instead.
+      const slice = analysis.domains.findIndex(domain => domain.key === each.domain);
+      chip.addEventListener("focus", () => {
+        if (chip.matches(":focus-visible")) charts?.pie.dispatchAction({ type: "showTip", seriesIndex: 0, dataIndex: slice });
+      });
+      chip.addEventListener("blur", () => charts?.pie.dispatchAction({ type: "hideTip" }));
       return chip;
     }));
     const empty = pair && !scored
@@ -411,7 +418,8 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader) {
     const rows = pair ? scores(analysis, pair) : [];
     const names = rows.length ? namesHeight(rows, tokens(section).font, pen) : 0;
     const layout = analysisLayout(row.clientWidth || ROW_UNMEASURED, rows.length, noPairs.childElementCount > 0, names);
-    row.style.gridTemplateColumns = layout.stacked ? "minmax(0, 1fr)" : `minmax(0, 1fr) ${layout.frameWidth}px`;
+    // Failed charts leave only the tables, which take the row's whole width.
+    row.style.gridTemplateColumns = layout.stacked || failed ? "minmax(0, 1fr)" : `minmax(0, 1fr) ${layout.frameWidth}px`;
     pieFrame.style.width = `${layout.ring}px`;
     pieFrame.style.marginTop = `${layout.ringTop}px`;
     if (pair) {

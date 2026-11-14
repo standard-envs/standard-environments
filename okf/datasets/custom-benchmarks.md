@@ -461,7 +461,7 @@ as wide as its bars need, each slot 40 to 64px (a bar three quarters of it), the
 past the 40px floor scroll inside their frame. The bars column is as tall as the ring, its plot never under 240px,
 with a shorter ring centred against it. The chips are the tile's only control.
 The ring counts each domain's tasks, each slice in its own solid colour with no stripe, prints its share on each slice with
-room for it in whichever of the theme's darkest and lightest tokens reads better there, and its centre counts only the labelled tasks. It takes no click; a hover or tap shows the domain's name,
+room for it in whichever of the theme's darkest and lightest tokens reads better there, and its centre counts only the labelled tasks. It takes no click; a hover or tap, or a chip reached by keyboard, shows the domain's name,
 definition, tasks and share, and the picked pair's domain has an outlined slice. Tasks with no domain stay out of the ring
 with no line printed about them (`unlabelled` stays in the part). A screen reader reads the ring's figures from a hidden
 domain table and the bars' from a hidden scores table. A bar
