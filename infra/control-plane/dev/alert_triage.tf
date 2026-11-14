@@ -44,8 +44,8 @@ resource "google_service_account_iam_member" "plugin_run_mints_alert_triage_read
   member             = local.plugin_run_member
 }
 
-# Marking an Error Reporting group resolved is a write, so it has an account and a role of its own.
-# `roles/errorreporting.user` also deletes error events and edits notification rules; this role does neither.
+# Marking an Error Reporting group resolved is a write, so it has an account and a role of its own. The role
+# updates a whole group (status, muting, issue links); `roles/errorreporting.user` also deletes error events.
 resource "google_service_account" "alert_triage_resolver" {
   account_id   = "alert-triage-resolver"
   display_name = "Alert triage resolves error groups"
