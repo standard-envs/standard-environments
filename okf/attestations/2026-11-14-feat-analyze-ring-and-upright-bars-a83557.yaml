@@ -118,3 +118,16 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only because analyze-board.md changed; searched campaigns.md for inkOn, share ink and --bg: no mention. Not re-read otherwise."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-analyze-ring-and-upright-bars"
+  at: "2026-11-14T22:41:22Z"
+  kind: reread
+  status: pass
+  method: "Read the Sector composition upright-bars paragraph against board-charts.ts (NAME_LEAN, nameReach, rowFit's chars and lean, ranked's rotate 90 - NAME_LEAN, grid left 8 + lean and outerBoundsMode auto, the taller-chart rule) and board-sectors.tsx's rowFit call; did not re-read paragraphs outside the Sector cards."
+  details: "Names lean 20 degrees off vertical; rowFit reserves their reach left of the bars out of the ring's room; the grid holds names inside the canvas with outerBounds instead of containLabel."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/feat-analyze-ring-and-upright-bars"
+  at: "2026-11-14T22:41:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because docs_seed/analyze.json changed; the change rewords one Analyze guide sentence (names lean as they read up) and adds no authoring rule; searched docs-authoring.md for analyze.json, lean and upright: no rule touched. Not re-read otherwise."

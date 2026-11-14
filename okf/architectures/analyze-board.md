@@ -1332,20 +1332,27 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   its tasks carry an axis, which then is not offered. The largest pair is selected first. The pick is the card's own state, so a
   lineup or pass-line change keeps it, and a pick a rebuild drops falls back to the first.
   `board-charts.pairScores` builds the bars: each run group's pair mean goes through
-  `ranked(v, rows, "reward", { upright: fit })`, where `fit(n)` is the card's `rowFit` for the
-  `n` bars drawn and comes back on `Built.fit`, so colours (`colorOf`, by the run group's
+  `ranked(v, rows, "reward", { upright: fit })`, where `fit(n, chars)` is the card's `rowFit` for the
+  `n` bars drawn and their names' lengths, and comes back on `Built.fit`, so colours (`colorOf`, by the run group's
   place on the board, grey only for an id not on it), labels, lineup marks and cross-card
   hover match every other chart. Since 2026-11-14 the bars stand upright, taken from the
   upright bar design drafted for the public Benchmarks page (main's landing `barOption`
   still draws its bars sideways, so the two share no code): best first from the left, the
   mean above each bar (below one under zero, which hangs from the line), each run group's
-  whole name hanging under it, turned to read up (rotated 90 degrees, never cut) and ending
+  whole name hanging under it, leaning to read up (`NAME_LEAN`, 20 degrees off vertical, so ECharts
+  rotates it 70; never cut) and ending
   at its swatch (`nameMarkup(v, id, true)` puts the swatch after the name, with the `nu` and
   `bu` styles' gap on the name's far side), so the swatches make one row under the axis, a 0 to 1 axis with
   dotted lines every 0.25 and no tick labels, in a 472 px chart whose name band is what the
-  longest name needs; a name long enough to leave the plot under 200 px makes the chart taller
-  instead (`PLOT_MIN`, about 7 px a character plus 25 for the margin, swatch and gap). The bar and slot are `rowFit`'s, so `Built.w` is its `chart`, the run
-  groups times the slot plus 16; `EChart` draws a chart that names its
+  longest name needs, about cos 20 degrees of its length; a name long enough to leave the plot under 200 px makes the
+  chart taller instead (`PLOT_MIN`; `nameReach` counts about 7 px a character plus 15 for the gap and swatch, a 14 px
+  line and the 10 px margin). A leaning name reaches left of its bar by about sin 20 degrees of its length, so `rowFit`
+  takes each name's length, left to right, and widens the bars by `lean`, what the first names reach past the plot's
+  8 px side; the slots stay as they were and beside the ring the room comes out of the ring's, which can go under its
+  320 px least size by that much. The grid starts `lean` px in and drops `containLabel` for ECharts 6's
+  `outerBoundsMode: "auto"`, which keeps the names inside the canvas (so never under the ring or past the card) and
+  shrinks only the plot's bottom for them. The bar and slot are `rowFit`'s, so `Built.w` is its `chart`, the run
+  groups times the slot plus 16 plus `lean`; `EChart` draws a chart that names its
   width at exactly that width, not stretched to the card, in a frame that scrolls sideways
   when the card is narrower. `upright` changes only `ranked`'s bar
   series; its log and interval charts draw dots sideways as before. The card has the board's All / Lineup switch (`scope: true`) and follows

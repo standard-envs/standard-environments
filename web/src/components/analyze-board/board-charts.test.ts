@@ -1339,7 +1339,7 @@ const withPair = (cells: Record<string, unknown>[]) => patched({ sectors: {
   cross: [{ domain: "s1", capability: "s1", tasks: 6, cells }] } });
 /** A pair's bars: each bar's label as drawn and its hover card, by run group. */
 function pairBars(v: View) {
-  const built = pairScores(v, v.m.d.sectors!.cross[0], "all", (n) => rowFit(n, 1440));
+  const built = pairScores(v, v.m.d.sectors!.cross[0], "all", (n, chars) => rowFit(n, 1440, true, chars));
   const series =(built.opt.series as { data: { cfg: string; value: number }[]; label: { formatter: (p: unknown) => string } }[])[0];
   const tooltip = built.opt.tooltip as { formatter: (p: unknown) => string };
   return Object.fromEntries(series.data.map((d, dataIndex) =>
@@ -1360,11 +1360,11 @@ it("draws a pair's bars upright as the public page does: best first from the lef
   const [a, b] = stored.configurations.map((c) => c.key);
   const v = withPair([{ config: a, mean: 0.5, n_tasks: 6 }, { config: b, mean: 0.9, n_tasks: 6 }]);
   const colours: Record<string, string> = { [a]: PALETTE[3], [b]: PALETTE[5] };
-  const built = pairScores({ ...v, colorOf: (id) => colours[id] ?? null }, v.m.d.sectors!.cross[0], "all", (n) => rowFit(n, 1440));
+  const built = pairScores({ ...v, colorOf: (id) => colours[id] ?? null }, v.m.d.sectors!.cross[0], "all", (n, chars) => rowFit(n, 1440, true, chars));
   const x = built.opt.xAxis as { type: string; data: string[]; axisLabel: { rotate: number; interval: number; overflow: string; width?: number; formatter: (name: string) => string } };
   const y = built.opt.yAxis as { type: string; min: number; max: number; interval: number; axisLabel: { show: boolean } };
-  // Names stand whole under the axis, reading up to one row of swatches under it: no width to cut them to.
-  expect([x.type, x.data, x.axisLabel.rotate, x.axisLabel.interval]).toEqual(["category", [v.m.label[b], v.m.label[a]], 90, 0]);
+  // Names stand whole under the axis, leaning 20 degrees off upright to one row of swatches under it: no width to cut them to.
+  expect([x.type, x.data, x.axisLabel.rotate, x.axisLabel.interval]).toEqual(["category", [v.m.label[b], v.m.label[a]], 70, 0]);
   expect([x.axisLabel.overflow, x.axisLabel.width]).toEqual(["none", undefined]);
   // The swatch ends the name, so with the name turned to read up every swatch sits at the axis.
   expect(x.axisLabel.formatter(v.m.label[b])).toMatch(new RegExp(`^\\{[bn]u\\|${v.m.label[b]}\\}\\{s5\\|\\}$`));
@@ -1374,20 +1374,25 @@ it("draws a pair's bars upright as the public page does: best first from the lef
   const [bars] = built.opt.series as { type: string; barWidth: number; barMaxWidth?: number; label: { position: string }; data: { cfg: string; itemStyle: { color: string; borderRadius: number[] } }[] }[];
   expect([bars.type, bars.barWidth, bars.barMaxWidth, bars.label.position]).toEqual(["bar", 48, undefined, "top"]);
   expect(bars.data.map((d) => [d.cfg, d.itemStyle.color, d.itemStyle.borderRadius])).toEqual([[b, PALETTE[5], [3, 3, 0, 0]], [a, PALETTE[3], [3, 3, 0, 0]]]);
-  // Two 64 px slots, plus the plot's 8 px sides: the chart is as wide as its bars need, and as tall as the row.
-  expect([built.w, built.h, built.fit]).toEqual([2 * 64 + 16, 472, rowFit(2, 1440)]);
+  // Two 64 px slots, the plot's 8 px sides and the first names' lean: the chart is as wide as its bars need, as tall as the row.
+  const fit = rowFit(2, 1440, true, [v.m.label[b].length, v.m.label[a].length]);
+  expect([built.w, built.h, built.fit]).toEqual([2 * 64 + 16 + fit.lean, 472, fit]);
+  // The plot starts past the lean, and the names are held inside the canvas rather than inside the plot.
+  const grid = built.opt.grid as { left: number; containLabel?: boolean; outerBoundsMode: string };
+  expect([grid.left, grid.containLabel, grid.outerBoundsMode]).toEqual([8 + fit.lean, undefined, "auto"]);
 });
 
 it("grows the upright chart for a name too long for the row, so the plot keeps its least height under the means", () => {
   const [a, b] = stored.configurations.map((c) => c.key);
   const v = withPair([{ config: a, mean: 0.5, n_tasks: 6 }, { config: b, mean: 0.9, n_tasks: 6 }]);
   /** The pair's upright chart with run group *a* named *name*. */
-  const named = (name: string) => pairScores({ ...v, m: { ...v.m, label: { ...v.m.label, [a]: name } } }, v.m.d.sectors!.cross[0], "all", (n) => rowFit(n, 1440));
+  const named = (name: string) => pairScores({ ...v, m: { ...v.m, label: { ...v.m.label, [a]: name } } }, v.m.d.sectors!.cross[0], "all", (n, chars) => rowFit(n, 1440, true, chars));
   // A 31 character name fits the 472 px row.
   expect(named("Opus 5.5 high · antigravity-cli").h).toBe(472);
-  // An 80 character name (harness, provider, version and saved name) takes 7 px a character plus its swatch and margins;
-  // the chart grows so 200 px of plot stay above it, under the 26 px the means use.
-  expect(named("x".repeat(80)).h).toBe(26 + 200 + 10 + 9 + 6 + 80 * 7);
+  // An 80 character name takes 7 px a character plus its gap and swatch, leaning 20 degrees, and half its 14 px line;
+  // the chart grows so 200 px of plot stay above it, under the 26 px the means use and the 10 px margin.
+  const lean = Math.PI / 9;
+  expect(named("x".repeat(80)).h).toBe(Math.ceil(26 + 200 + 10 + Math.cos(lean) * (80 * 7 + 6 + 9) + Math.sin(lean) * 7));
 });
 
 it("sizes the card's row by run group count and width: the bars as wide as they need against the right edge, the ring the rest", () => {
@@ -1420,10 +1425,26 @@ it("sizes the card's row by run group count and width: the bars as wide as they 
   expect(rowFit(0, 1440)).toMatchObject({ beside: true, bars: 0, chart: 0, ring: 472 });
 });
 
+it("reserves a leaning name's reach left of the bars out of the ring's room, never out of the slots", () => {
+  // A 31 character name first reaches sin 20 deg of its 232 px plus cos 20 deg of half its line left of its tick: 86 px,
+  // past the first half slot and the plot's 8 px side by 46 px at 64 px slots, and by 54 px at 49 px slots.
+  const long = [31, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20];
+  expect(rowFit(11, 1374, true, long)).toMatchObject({ slot: 64, bar: 48, lean: 46, chart: 11 * 64 + 16 + 46, bars: 766, ring: 472, scrolls: false });
+  const twenty = [31, 31, ...Array(18).fill(20)];
+  expect(rowFit(20, 1374)).toMatchObject({ slot: 49, ring: 338, scrolls: false });
+  expect(rowFit(20, 1374, true, twenty)).toMatchObject({ slot: 49, lean: 54, chart: 20 * 49 + 16 + 54, bars: 1050, ring: 338 - 54, scrolls: false });
+  // Stacked on a phone the bars keep the row's width and scroll; a name that ends past the first slots adds nothing.
+  expect(rowFit(11, 390, true, long)).toMatchObject({ beside: false, slot: 40, lean: 58, bars: 390, ring: 390, scrolls: true });
+  expect(rowFit(11, 1374, true, [6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 31])).toMatchObject({ lean: 0, chart: 11 * 64 + 16 });
+  // Neighbouring names lie slot x cos 20 deg apart across their lines: past their 14 px line by 20 px or more at every fit.
+  for (const [n, width] of [[11, 1374], [15, 1374], [20, 1374], [11, 390], [30, 390]])
+    expect(rowFit(n, width).slot * Math.cos(Math.PI / 9) - 14).toBeGreaterThan(20);
+});
+
 it("hangs a negative upright bar below the line with its value under it, and leaves both ends of an unbounded axis to the chart", () => {
   const v = view();
   const [first, ...rest] = v.m.ids;
-  const built = ranked(v, [{ config: first, value: -0.3 }, ...rest.map((config) => ({ config, value: 0.4 }))], "reward", { unit: "fraction", upright: (n) => rowFit(n, 1440) });
+  const built = ranked(v, [{ config: first, value: -0.3 }, ...rest.map((config) => ({ config, value: 0.4 }))], "reward", { unit: "fraction", upright: (n, chars) => rowFit(n, 1440, true, chars) });
   const [bars] = built.opt.series as { data: { cfg: string; label?: { position: string }; itemStyle: { borderRadius: number[] } }[] }[];
   const low = bars.data.find((d) => d.cfg === first)!;
   expect([low.label?.position, low.itemStyle.borderRadius]).toEqual(["bottom", [0, 0, 3, 3]]);

@@ -129,6 +129,8 @@ it("heads its run group columns plainly and says model group on a model board", 
 const ring = () => echartProps.at(-1)!;
 /** The ring last built, as the stand-in was handed it. */
 const ringBuilt = () => handed.filter(isRing).at(-1) as Built;
+/** The characters in each of the last drawn bars' names, left to right, which `rowFit` leans them by. */
+const barChars = () => ((handed.filter((b) => !isRing(b)).at(-1) as Built).opt.xAxis as { data: string[] }).data.map((name) => name.length);
 /** The bars last drawn, as run group and value, best first. */
 const bars = () => ((handed.filter((b) => !isRing(b)).at(-1) as Built).opt.series as { data: { cfg: string; value: number }[] }[])[0].data.map((d) => [d.cfg, d.value]);
 /** The pair chips, in order. */
@@ -159,7 +161,7 @@ it("draws one card: tight pair chips on top, then a row of the ring (its axis sw
   expect(ringBox.contains(axisSwitch)).toBe(true);
   // A 1376 px row with one bar (the first pair has one cell): the bars block is exactly as wide as its bar needs and is
   // the row's last part, and the ring is as big as the row's height allows, centred in the space left of the bars.
-  const fit = rowFit(1, 1376);
+  const fit = rowFit(1, 1376, true, barChars());
   const row = ringChart.closest<HTMLElement>("[data-sector-row]")!;
   expect(row.className.split(" ")).toEqual(expect.arrayContaining(["flex", "flex-row", "items-center"]));
   expect(row.style.columnGap).toBe("40px");
@@ -180,7 +182,7 @@ it("stacks the ring over the bars on a phone, each sized by the same rule agains
   render(<SectorMix v={view()} scope="all" draw={draw} />);
   const row = screen.getByRole("img", { name: "Bars" }).closest<HTMLElement>("[data-sector-row]")!;
   expect(row.className.split(" ")).toEqual(expect.arrayContaining(["flex", "flex-col", "items-center"]));
-  const fit = rowFit(1, 324);
+  const fit = rowFit(1, 324, true, barChars());
   expect(fit.beside).toBe(false);
   expect(screen.getByRole("img", { name: "What the benchmark is made of, by domain" }).parentElement!.style.width).toBe("324px");
   expect(screen.getByRole("img", { name: "Bars" }).parentElement!.style.width).toBe(`${fit.bars}px`);
@@ -202,12 +204,12 @@ it("lays the row out again when its width changes: beside at a desktop width, st
     const ringBox = () => screen.getByRole("img", { name: "What the benchmark is made of, by domain" }).parentElement!;
     const row = () => ringBox().closest<HTMLElement>("[data-sector-row]")!;
     expect(row().className.split(" ")).toContain("flex-row");
-    expect(ringBox().style.width).toBe(`${rowFit(1, 1376).ring}px`);
+    expect(ringBox().style.width).toBe(`${rowFit(1, 1376, true, barChars()).ring}px`);
     width = 324;
     act(() => observed());
     expect(row().className.split(" ")).toContain("flex-col");
     expect(ringBox().style.width).toBe("324px");
-    expect(screen.getByRole("img", { name: "Bars" }).parentElement!.style.width).toBe(`${rowFit(1, 324).bars}px`);
+    expect(screen.getByRole("img", { name: "Bars" }).parentElement!.style.width).toBe(`${rowFit(1, 324, true, barChars()).bars}px`);
   } finally {
     vi.unstubAllGlobals();
   }
@@ -308,7 +310,7 @@ it("offers only the axes whose tasks have a primary, since only their shares sum
   expect(chips()).toHaveLength(2);
   expect(screen.getByRole("img", { name: "Bars" })).toBeTruthy();
   // The bars then measure their slots against the whole row, with no ring's room held back.
-  expect(screen.getByRole("img", { name: "Bars" }).parentElement!.style.width).toBe(`${rowFit(1, 1376, false).bars}px`);
+  expect(screen.getByRole("img", { name: "Bars" }).parentElement!.style.width).toBe(`${rowFit(1, 1376, false, barChars()).bars}px`);
   expect(screen.getByRole("img", { name: "Bars" }).closest("[data-sector-row]")!.className).toMatch(/flex-col/);
 });
 

@@ -185,26 +185,38 @@ const BARS_PAD = 16;
 /** The upright plot's least height under the means, in pixels: a layout size that limits no data, since a longer name
     makes the chart taller instead. */
 const PLOT_MIN = 200;
-/** About the px one character of a 12 px upright name takes, and the px its margin, swatch and gap add. */
-const NAME_CHAR = 7, NAME_EXTRA = 10 + 9 + 6;
+/** How far each upright name leans off vertical, in degrees: it reads up and a little to the right, ending at its swatch. */
+const NAME_LEAN = 20;
+/** About the px one character of a 12 px upright name takes, the px its gap and swatch add, and its line's px across. */
+const NAME_CHAR = 7, NAME_PAD = 6 + 9, NAME_LINE = 14;
+/** The px between the axis and the row of swatches. */
+const NAME_MARGIN = 10;
+/** How far a leaning name of *chars* characters reaches left of its tick and down from its swatch, in pixels. */
+function nameReach(chars: number) {
+  const lean = (NAME_LEAN * Math.PI) / 180, len = chars * NAME_CHAR + NAME_PAD;
+  return { left: Math.sin(lean) * len + Math.cos(lean) * NAME_LINE / 2, down: Math.cos(lean) * len + Math.sin(lean) * NAME_LINE / 2 };
+}
 
-/** How the composition card's row is laid out: ring beside the bars or over them, each slot's bar and gap, the bars'
-    chart and frame widths, the ring's size, and whether the bars scroll. */
-export interface RowFit { beside: boolean; slot: number; bar: number; gap: number; chart: number; bars: number; ring: number; scrolls: boolean }
-/** The row for *n* upright bars in a row *width* px wide: the bars as wide as they need against the right edge, a ring
-    (when *ringed*) as big as the space left and the row's height allow, beside them once the row holds twice its least size and the gap. */
-export function rowFit(n: number, width: number, ringed = true): RowFit {
+/** How the composition card's row is laid out: ring beside the bars or over them, each slot's bar and gap, the px the names
+    lean past the bars' left side, the bars' chart and frame widths, the ring's size, and whether the bars scroll. */
+export interface RowFit { beside: boolean; slot: number; bar: number; gap: number; lean: number; chart: number; bars: number; ring: number; scrolls: boolean }
+/** The row for *n* upright bars named *chars* characters long, left to right, in a row *width* px wide: the bars as wide as they need
+    against the right edge, a ring (when *ringed*) in the space left, beside them once the row holds twice its least size and the gap. */
+export function rowFit(n: number, width: number, ringed = true, chars: number[] = []): RowFit {
   const beside = ringed && width >= 2 * RING_MIN + ROW_GAP;
   const room = beside ? width - RING_MIN - ROW_GAP : width;
   const slot = n ? Math.min(SLOT_MAX, Math.max(SLOT_MIN, Math.floor((room - BARS_PAD) / n))) : SLOT_MAX;
-  const bar = Math.round(slot * 0.75), chart = n ? n * slot + BARS_PAD : 0, bars = Math.min(chart, room);
+  // A leaning name reaches left of its tick; what the first names reach past the plot's side widens the bars, beside a ring
+  // out of the ring's room rather than out of the slots.
+  const lean = Math.max(0, Math.ceil(Math.max(0, ...chars.map((c, i) => nameReach(c).left - slot * (i + 0.5))) - BARS_PAD / 2));
+  const bar = Math.round(slot * 0.75), chart = n ? n * slot + BARS_PAD + lean : 0, bars = Math.min(chart, beside ? room + lean : room);
   const ring = !ringed ? 0 : Math.min(UPRIGHT_HEIGHT, beside && bars ? width - ROW_GAP - bars : width);
-  return { beside, slot, bar, gap: slot - bar, chart, bars, ring, scrolls: chart > room };
+  return { beside, slot, bar, gap: slot - bar, lean, chart, bars, ring, scrolls: chart > bars };
 }
 
 /** One value per run group: bars on a linear scale, dots on a log scale or with intervals. *upright* stands the bars up at
     the fit it gives for their count, best first, each whole name hanging under its bar; dots stay as they are. */
-export function ranked(v: View, input: Row[], key: string, o: { log?: boolean; unit?: string; dir?: string; ci?: boolean; label?: string; max?: number; upright?: (n: number) => RowFit } = {}): Built {
+export function ranked(v: View, input: Row[], key: string, o: { log?: boolean; unit?: string; dir?: string; ci?: boolean; label?: string; max?: number; upright?: (n: number, chars: number[]) => RowFit } = {}): Built {
   const unit = o.unit ?? unitOf(v, key);
   const rows = sortBest(input.filter((r) => !bad(r.value) && (!o.log || r.value! > 0)), o.dir ?? meta(v.m, key).direction, (r) => r.value!);
   // A recorded zero (a self-hosted $0) has no place on a log axis; the card names it instead.
@@ -253,14 +265,15 @@ export function ranked(v: View, input: Row[], key: string, o: { log?: boolean; u
     // A negative bar hangs below the line with its lower corners rounded and its value under it.
     bars.data = bars.data.map((d) => ({ ...d, itemStyle: { ...d.itemStyle, borderRadius: d.value < 0 ? [0, 0, 3, 3] : [3, 3, 0, 0] },
       ...(d.value < 0 ? { label: { position: "bottom" } } : {}) }));
-    const fit = o.upright(ids.length);
+    const chars = ids.map((id) => v.m.label[id].length), fit = o.upright(ids.length, chars);
     // The row's height, or taller when the longest name would leave the plot under its least height.
-    const names = Math.max(0, ...ids.map((id) => v.m.label[id].length)) * NAME_CHAR + NAME_EXTRA;
-    return { h: Math.max(UPRIGHT_HEIGHT, 26 + PLOT_MIN + names), w: fit.chart, fit, skipped, missing, opt: { ...base(v),
-      grid: { left: BARS_PAD / 2, right: BARS_PAD / 2, top: 26, bottom: 0, containLabel: true },
-      // Turned to read up, every name ends at its swatch, so the swatches make one row under the axis.
+    const names = NAME_MARGIN + nameReach(Math.max(0, ...chars)).down;
+    return { h: Math.max(UPRIGHT_HEIGHT, Math.ceil(26 + PLOT_MIN + names)), w: fit.chart, fit, skipped, missing, opt: { ...base(v),
+      // The plot starts past the names' lean, and the names stay inside the canvas: the bottom gives way to them.
+      grid: { left: BARS_PAD / 2 + fit.lean, right: BARS_PAD / 2, top: 26, bottom: 0, outerBoundsMode: "auto" },
+      // Leaning to read up, every name ends at its swatch, so the swatches make one row under the axis.
       xAxis: { type: "category", data: ids.map((id) => v.m.label[id]), triggerEvent: true, ...groupNames(v), axisTick: { show: false }, axisLine: { lineStyle: { color: v.T.rule } },
-        axisLabel: { interval: 0, rotate: 90, margin: 10, overflow: "none", formatter: (name: string) => nameMarkup(v, v.m.byLabel[name], true), rich: richNames(v) } },
+        axisLabel: { interval: 0, rotate: 90 - NAME_LEAN, margin: NAME_MARGIN, overflow: "none", formatter: (name: string) => nameMarkup(v, v.m.byLabel[name], true), rich: richNames(v) } },
       // A 0 to 1 measure keeps its axis at 0 to 1 with a line every 0.25; any other leaves both ends to the chart.
       yAxis: { type: "value", min: bounded ? 0 : undefined, max: bounded ? 1 : undefined, interval: bounded ? 0.25 : undefined,
         axisLabel: { show: false }, axisLine: { show: false }, axisTick: { show: false }, splitLine: { lineStyle: { color: v.T.rule, type: "dotted" } } },
@@ -950,7 +963,7 @@ export type SectorPair = NonNullable<View["m"]["d"]["sectors"]>["cross"][number]
 
 /** A pair's mean reward per run group in *scope* (the lineup or all) as upright bars sized by *fit*, leaving out a run group
     with no cell; a cell averages the pair's tasks its run group was scored on, and hover gives that count. */
-export function pairScores(v: View, pair: SectorPair, scope: string, fit: (n: number) => RowFit): Built {
+export function pairScores(v: View, pair: SectorPair, scope: string, fit: (n: number, chars: number[]) => RowFit): Built {
   const rows = scopeIds(v, scope).flatMap((id) => {
     const cell = pair.cells.find((c) => c.config === id);
     if (!cell) return [];

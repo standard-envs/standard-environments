@@ -114,7 +114,7 @@ export function SectorMix({ v, scope, draw }: { v: View; scope: string; draw: (b
   }, []);
   const ringed = axis !== undefined;
   // Keyed on the view, whose lineup and colours the bars read, the pair and scope, and the row they are sized to.
-  const built = useMemo(() => (pair ? pairScores(v, pair, scope, (n) => rowFit(n, width, ringed)) : null), [v, pair, scope, width, ringed]);
+  const built = useMemo(() => (pair ? pairScores(v, pair, scope, (n, chars) => rowFit(n, width, ringed, chars)) : null), [v, pair, scope, width, ringed]);
   const fit = built?.fit ?? rowFit(0, width, ringed);
   const labels = new Map((v.m.d.sectors?.axes ?? []).flatMap((a) => a.terms.map((t) => [`${a.axis}|${t.key}`, t.label] as const)));
   /** A term's label on *axis*: the board's, else the registry's (a pair outlives an axis under half the tasks carry), else its key. */
