@@ -413,8 +413,9 @@ async def backfill_grader_refusals(
 ) -> GraderRefusalBackfillReport:
     """1545: fail stored attempts whose grader said its run did not score, one commit
     per trial. An errored criterion row picks a candidate; its retained files decide."""
-    # Review (1545): ingest stores the errored rows read here and fails new refusals;
-    # one with no crashed check has no such row (run-outcome-classification.md).
+    # Review (1545): ingest stores the errored rows read here and fails new refusals.
+    # A refusal with no crashed check has no such row and is never picked: production
+    # stored none (run-outcome-classification.md), and ingest fails new ones itself.
     query = (
         sa.select(Trial.trial_id)
         .where(

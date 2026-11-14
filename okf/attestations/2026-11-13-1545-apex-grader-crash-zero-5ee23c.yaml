@@ -116,3 +116,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named because run-outcome-classification.md changed in round 5 (the refusal backfill skips protected and unattested candidates). Searched this survey for unattested, protected, grade_details, grader refusal and apex-agents: none appear, and its only apex row is apex-swe pass_fraction scoring. Not re-read otherwise."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/1545-apex-grader-crash-zero"
+  at: "2026-11-14T18:27:49Z"
+  kind: reread
+  status: pass
+  method: "Read 'A grader that says it did not score' (registry paragraph) against _grading_run_refusal in verifier_details.py, which refuses a present, non-completed grading_run_status and names the crashed checks or else the scoring error; and the backfill sentence 'A run-status-only refusal with no crashed check is never a candidate' against backfill_grader_refusals, whose query requires an ERRORED criterion row. Both match; the code changes in range are comments only (the #1870 note and the expanded candidate comment). The rest of the note was not re-read."
+  details: "Review round 6 (PR 1846): comment-only notes answering three bot findings; no behaviour change."

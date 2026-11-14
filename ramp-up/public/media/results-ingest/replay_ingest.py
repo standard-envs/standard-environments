@@ -202,6 +202,7 @@ def classify(trial_dir: Path, trial: dict):
             trajectory_model_calls=None,
         )  # untrusted off the Batch lane
         or classify_verifier_phase(trial, stdout)
+        # Mirrors results.py; test_reward_details covers the crashed-apex case there.
         or classify_grader_refusal(reward_details)
         or classify_grader_attestation(None, verifier_stdout=stdout)
     )
