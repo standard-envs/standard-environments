@@ -1,10 +1,6 @@
 import type { Campaign } from "@/data/campaigns-client";
 import { DEFAULT_EFFORT_LABEL, effortLabel } from "@/lib/effort-label";
 
-/** What every contributor agrees to by launching; the form says so before they do. */
-export const PUBLIC_NAME_NOTE =
-  "Your display name, these tasks' transcripts and their scores are public to every signed-in user. Your email never is. Compute is metered and not charged yet.";
-
 /** The setup a campaign runs, as one line. */
 export function campaignSetupLine(campaign: Pick<Campaign, "harness" | "harnessVersion" | "provider" | "model" | "reasoningEffort">): string {
   const effort = campaign.reasoningEffort ? ` · ${effortLabel(campaign)}` : "";
@@ -18,10 +14,6 @@ export const PLEDGE_NOTE =
 /** What a start that runs immediately says in place of the pledge note. */
 export const RUN_NOW_NOTE =
   "Your tasks start as soon as you press Start campaign, and every later pledge starts as it is sent.";
-
-/** What a pledge brings and what the campaign fixes, stated on every start and join form. */
-export const OWN_ROUTE_NOTE =
-  "Each pledge runs on your own API key or sign-in. The judge and its reasoning level are set when the campaign starts and are the same for every pledge. To use a different key, make another pledge.";
 
 /** What converting an incomplete round does, said above its Start campaign. */
 export const CONVERT_NOTE =

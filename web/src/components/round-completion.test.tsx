@@ -469,7 +469,11 @@ describe("RowRoundProgress", /** The panel a private or model-group page shows. 
     await user.click(screen.getByRole("button", { name: "Convert to Campaign" }));
     const confirm = await screen.findByRole("group", { name: "Convert round to campaign" });
     expect(within(confirm).getByRole("spinbutton", { name: "Tasks to pledge" })).toHaveValue(1);
+    expect(confirm).toHaveTextContent("Pledged tasks wait, ready on this credential, until every task is pledged.");
+    expect(confirm).not.toHaveTextContent("your own API key or sign-in");
+    expect(confirm).not.toHaveTextContent("public to every signed-in user");
     await user.click(within(confirm).getByRole("checkbox", { name: "Run immediately" }));
+    expect(confirm).toHaveTextContent("Your tasks start as soon as you press Start campaign");
     await user.click(within(confirm).getByRole("button", { name: "Start campaign" }));
 
     await waitFor(() => expect(push).toHaveBeenCalledWith("/campaigns/camp-1"));

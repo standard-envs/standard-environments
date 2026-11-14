@@ -324,7 +324,7 @@ describe("the task grid", () => {
 
     expect(screen.getByRole("spinbutton", { name: "From" })).toHaveValue(1);
     expect(screen.getByRole("spinbutton", { name: "To" })).toHaveValue(5);
-    expect(screen.getByText("4 of 5 open")).toBeInTheDocument();
+    expect(screen.getByText("4 of 9 open")).toBeInTheDocument();
     expect(push).not.toHaveBeenCalled();
   });
 
@@ -821,11 +821,10 @@ describe("joining", () => {
     await screen.findByText("1 task claimed.");
   });
 
-  it("says the name is public before anything launches, and starts on the next open tasks", async () => {
+  it("starts on the next open tasks", async () => {
     renderBoard(campaign(), [tile(0), tile(1)]);
 
-    const join = await screen.findByRole("region", { name: "Join this campaign" });
-    expect(join).toHaveTextContent("Your display name, these tasks' transcripts and their scores are public");
+    await screen.findByRole("region", { name: "Join this campaign" });
     expect(screen.getByRole("spinbutton", { name: "From" })).toHaveValue(3);
     expect(screen.getByRole("spinbutton", { name: "To" })).toHaveValue(10);
     expect(screen.getByText("8 of 8 open")).toBeInTheDocument();
@@ -901,12 +900,24 @@ describe("joining", () => {
     expect(screen.getByRole("spinbutton", { name: "From" })).toHaveValue(Number(before));
   });
 
-  it("says compute is metered and not charged before anyone joins", async () => {
+  it("shows no notice under a running campaign's join, and no note on keys or what is public", async () => {
     renderBoard(campaign(), []);
 
     const join = await screen.findByRole("region", { name: "Join this campaign" });
 
-    expect(join).toHaveTextContent("Compute is metered and not charged yet.");
+    expect(join).not.toHaveTextContent("Compute is metered and not charged yet.");
+    expect(join).not.toHaveTextContent("your own API key or sign-in");
+    expect(join).not.toHaveTextContent("public to every signed-in user");
+    expect(screen.getByRole("button", { name: "Set up my run" }).nextElementSibling).toBeNull();
+  });
+
+  it("keeps the pledge notice under a filling campaign's join", async () => {
+    renderBoard(campaign({ status: "filling", firedAt: null }), []);
+
+    const join = await screen.findByRole("region", { name: "Join this campaign" });
+
+    expect(join).toHaveTextContent("Pledged tasks wait, ready on this credential, until every task is pledged.");
+    expect(join).not.toHaveTextContent("your own API key or sign-in");
   });
 
   it("caps a join at the count the form showed, however stale its tiles are", async () => {

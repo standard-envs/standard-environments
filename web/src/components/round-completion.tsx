@@ -31,9 +31,7 @@ import { retryTrialGrading } from "@/data/trial-stream";
 import {
   CONVERT_NOTE,
   CONVERT_OWN_ROUTE,
-  OWN_ROUTE_NOTE,
   PLEDGE_NOTE,
-  PUBLIC_NAME_NOTE,
   RUN_NOW_NOTE,
 } from "@/lib/campaign-copy";
 import { KIND_LABEL } from "@/lib/credential-catalog";
@@ -769,7 +767,7 @@ function ConvertRound({
             />
             Run immediately
           </label>
-          <p className="text-faint">{`${runNow ? RUN_NOW_NOTE : PLEDGE_NOTE} ${OWN_ROUTE_NOTE} ${PUBLIC_NAME_NOTE}`}</p>
+          <p className="text-faint">{runNow ? RUN_NOW_NOTE : PLEDGE_NOTE}</p>
         </>
       ) : null}
       <div className="flex flex-wrap items-center gap-2">

@@ -10,7 +10,7 @@ import { launchCampaignRange, type Campaign, type CampaignTask } from "@/data/ca
 import { campaignKeys } from "@/data/campaigns-hooks";
 import { cancelRunGroup, latestVersionKey, rerunRunGroup, type LatestVersionKey } from "@/data/run-groups-client";
 import { runGroupRetryStateKey, runGroupRetryStateQuery, useRunGroupRetryStates } from "@/data/run-groups-hooks";
-import { OWN_ROUTE_NOTE, PLEDGE_NOTE, PUBLIC_NAME_NOTE } from "@/lib/campaign-copy";
+import { PLEDGE_NOTE } from "@/lib/campaign-copy";
 import { openInRange, type CampaignRange } from "@/lib/campaign-range";
 import { campaignSource } from "@/lib/campaign-target";
 
@@ -40,9 +40,7 @@ export function CampaignJoin({
   const [givingBack, setGivingBack] = useState(false);
   const { campaignId, setup, taskTotal, viewerRef, viewerGroupIds } = campaign;
   const filling = campaign.status === "filling";
-  const notice = filling
-    ? `${PLEDGE_NOTE} ${OWN_ROUTE_NOTE} ${PUBLIC_NAME_NOTE}`
-    : `${OWN_ROUTE_NOTE} ${PUBLIC_NAME_NOTE}`;
+  const notice = filling ? PLEDGE_NOTE : null;
   const waiting = tiles.filter((tile) => tile.contributorRef === viewerRef && tile.state === "claimed").length;
   const open = openInRange(tiles, range);
   // A retry replays its claimed pieces under their keys, so it keeps the count first shown.
@@ -204,7 +202,7 @@ export function CampaignJoin({
           <Button type="button" variant="primary" disabled={open === 0} onClick={() => setLaunching(true)}>
             {filling ? "Pledge tasks" : "Set up my run"}
           </Button>
-          <p className="mt-2 max-w-xl font-mono text-[11px] text-muted">{notice}</p>
+          {notice ? <p className="mt-2 max-w-xl font-mono text-[11px] text-muted">{notice}</p> : null}
         </div>
       )}
     </section>

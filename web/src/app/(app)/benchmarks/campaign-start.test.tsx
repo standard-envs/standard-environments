@@ -109,7 +109,7 @@ describe("CampaignStart", () => {
     const launch = vi.spyOn(campaignsApi, "launchCampaignRange").mockResolvedValue({ campaignId: "c1", claimed: 63 });
     renderStart();
 
-    expect(screen.getByText("10 of 10 open")).toBeInTheDocument();
+    expect(screen.getByText("10 of 63 open")).toBeInTheDocument();
     await userEvent.setup().click(screen.getByRole("button", { name: "Start campaign" }));
 
     await waitFor(() => expect(push).toHaveBeenCalledWith("/campaigns/c1"));
@@ -150,10 +150,12 @@ describe("CampaignStart", () => {
     expect(launch.mock.calls[0]?.[0]).toMatchObject({ runImmediately: true });
   });
 
-  it("tells each pledger the key is their own and the judge is the campaign's", () => {
+  it("says only when tasks start, with no note on keys, the judge or what is public", () => {
     renderStart();
 
-    expect(screen.getByText(/your own API key or sign-in\. The judge and its reasoning level are set when the campaign starts/)).toBeInTheDocument();
+    expect(screen.getByText(/Pledged tasks wait/)).toBeInTheDocument();
+    expect(screen.queryByText(/your own API key or sign-in/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/are public to every signed-in user/)).not.toBeInTheDocument();
   });
 
   it("lands a duplicate on the open campaign, carrying what differs", async () => {
@@ -210,12 +212,6 @@ describe("CampaignStart", () => {
     expect(screen.getByRole("combobox", { name: "Benchmark" })).toBeDisabled();
     expect(screen.getByRole("spinbutton", { name: "To" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Close" })).toBeDisabled();
-  });
-
-  it("states the name rule before anything launches", () => {
-    renderStart();
-
-    expect(screen.getByText(/Your display name, these tasks' transcripts and their scores are public/)).toBeInTheDocument();
   });
 
   it("switches to Community benchmarks in place, clearing the pick", async () => {
