@@ -328,3 +328,11 @@ def test_an_installation_token_asking_who_it_is_gets_a_403_and_not_bad_credentia
     dead = wired.fake.answer(Call("GET", "api.github.com", "/user", {"authorization": f"Bearer {token}"}, b""))
 
     assert [live.status, dead.status] == [403, 401]
+
+
+def test_an_assertion_issued_in_the_future_is_refused(wired):
+    """`iat` ahead of the fake's clock mints nothing, though the rest of the assertion is good."""
+    ahead = int(wired.now) + 60
+
+    assert wired.fake.answer(_mint_call(wired, _assertion(iat=ahead, exp=ahead + 300))).status == 401
+    assert [line["status"] for line in wired.logged()] == [401]
