@@ -257,8 +257,8 @@ A red test is never a reason to bypass, even one unrelated to the change: fix it
 the hook again, then push. Necessary language checks such as `tsc` may still
 require project context; state that scope separately from test selection. The hook
 runs its selection through its own `scripts/lanes/bounded_suite.py` on the gate budget,
-never `-n auto`: five-file chunks of one pytest process per lane, each lane within 1.5 GB
-and one core. It takes one lane up to 25 test files and one more for each further 25,
+never `-n auto`: five-file chunks of one pytest process per lane, each lane within 1.5 GB (15 GB
+across all ten slots) and one core. It takes one lane up to 25 test files and one more for each further 25,
 up to four. It waits for the first lane's slot of ten
 (`~/.cache/ge-gate/ge-lane-<n>.lock`) as before and takes the others only if they are
 free at that moment, never waiting for one. Its memory and CPU scope is sized from the
