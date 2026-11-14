@@ -1251,8 +1251,23 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   pair's bars (2026-11-14; a table beside a ring, and a separate scores card, until then).** Its
   title is its only text about its figures: the card registry's `why` is optional and the frame
   draws no empty `sub` line, so this card has neither. The chips use `chip(on, tight)`, with less
-  padding than the board's other chips. From `md` up the row is a 320 px column holding the
-  Axis switch and the ring, with the bars in the rest; on a phone the bars stack under it. The
+  padding than the board's other chips. One function sizes the row, `board-charts.rowFit(n,
+  width, ringed)` (2026-11-14, the owner's fourth round: bars against the right edge, a ring
+  that grows into the space they leave, room for 20 run groups). `SectorMix` measures the
+  row's width with a `ResizeObserver` before paint and lays it out from the fit: ring and
+  bars side by side, 40 px apart (`ROW_GAP`), when the row holds the ring's 320 px least
+  twice plus the gap (680 px); stacked, ring over bars, below that. A run group's slot is the
+  room for bars (the row less the ring's 320 px and the gap when side by side, the whole row
+  when stacked or without a ring axis) less the plot's 16 px sides, split by `n`, held to 40
+  to 64 px; each bar is three quarters of its slot, rounded, and the gap the rest. The bars
+  block is the row's last part, exactly `n` slots plus 16 px wide, or the room when its bars
+  need more, and only then (slots at 40 px) its frame scrolls sideways. The ring is the
+  space left of the bars, at most the row's 472 px height (`UPRIGHT_HEIGHT`), centred in
+  that space; stacked, it is the row's width or 472 px. At a 1440 px page (a 1376 px row)
+  11 run groups get 64 px slots and a 472 px ring, 15 a 360 px ring, and 20 fit unscrolled
+  at 50 px slots with the ring at 320 px. The Axis switch sits in the ring's hole under the
+  task total, so the ring takes the row's whole height (it sat above a 440 px ring until
+  then). The
   chips are its one control: a pick redraws the bars and lights the pair's slice in the ring,
   its domain on Domain and its capability on Capability (`board-sectors.pairSlice`, handed to
   `EChart`'s `highlight`). Nothing in the ring is a click target. The ring shows only on an
@@ -1262,9 +1277,8 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   are gone. Every sector is a slice, plus a grey "No label" slice for unlabelled tasks, so the
   slices sum to the board's tasks (`board-charts.sectorSlices`), and that total sits in the
   ring's middle. `board-charts.sectorPie(v, axis, size, definitions)` draws the ring from 56%
-  to 88% of its radius, starting at 90 degrees, `size` pixels square: `SectorRing` measures
-  its box with a `ResizeObserver` (the 320 px column, or the card's width on a phone) and
-  draws at 200 px until measured. Each slice carries its share as an inside label; ECharts'
+  to 88% of its radius, starting at 90 degrees, `size` pixels square, the `ring` `rowFit`
+  gives `SectorRing`. Each slice carries its share as an inside label; ECharts'
   `minShowLabelAngle`, set to the angle a 28 px label spans on the ring's middle circle,
   hides the label of a slice too narrow for it, and `labelLayout.hideOverlap` drops any that
   still collide. Hover, or a tap on touch, shows the original pie's card: the sector's name,
@@ -1292,7 +1306,7 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   a board stored before then, which carries them, parses as a rebuilt one does.
   The pair bars replaced the "Capability inside each domain" switch and its table.
 - **The composition card draws one pair's scores as bars (2026-11-13; its own "Scores by
-  domain and capability" card until 2026-11-14).** The bars sit under the ring on every board
+  domain and capability" card until 2026-11-14).** The bars sit beside the ring (under it on a phone) on every board
   kind whose Sector section passes the gate. The card has one chip per `cross` pair, in `cross` order (largest first). A chip names the domain and
   capability, gives the pair's task count and shows both registry definitions on hover
   (`SectorName`). A term's name is the board axis's label, else the taxonomy registry's
@@ -1300,16 +1314,21 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   its tasks carry an axis, which then is not offered. The largest pair is selected first. The pick is the card's own state, so a
   lineup or pass-line change keeps it, and a pick a rebuild drops falls back to the first.
   `board-charts.pairScores` builds the bars: each run group's pair mean goes through
-  `ranked(v, rows, "reward", { upright: true })`, so colours (`colorOf`, by the run group's
+  `ranked(v, rows, "reward", { upright: fit })`, where `fit(n)` is the card's `rowFit` for the
+  `n` bars drawn and comes back on `Built.fit`, so colours (`colorOf`, by the run group's
   place on the board, grey only for an id not on it), labels, lineup marks and cross-card
   hover match every other chart. Since 2026-11-14 the bars stand upright, taken from the
   upright bar design drafted for the public Benchmarks page (main's landing `barOption`
-  still draws its bars sideways, so the two share no code): best first from the left, 34 px
-  at most, the mean above each bar (below one under zero, which hangs from the line), each
-  run group's swatch and name slanted 60 degrees under it, a 0 to 1 axis with dotted lines
-  every 0.25 and no tick labels, in a 400 px chart. Each bar asks 48 px (the board's own
-  `BAR_SLOT`), returned as `Built.w`; `EChart` gives the chart that least width in a frame
-  that scrolls sideways when the card is narrower. `upright` changes only `ranked`'s bar
+  still draws its bars sideways, so the two share no code): best first from the left, the
+  mean above each bar (below one under zero, which hangs from the line), each run group's
+  whole name hanging under it, turned to read up (rotated 90 degrees, never cut) and ending
+  at its swatch (`nameMarkup(v, id, true)` puts the swatch after the name, with the `nu` and
+  `bu` styles' gap on the name's far side), so the swatches make one row under the axis, a 0 to 1 axis with
+  dotted lines every 0.25 and no tick labels, in a 472 px chart whose name band is what the
+  longest name needs. The bar and slot are `rowFit`'s, so `Built.w` is its `chart`, the run
+  groups times the slot plus 16; `EChart` draws a chart that names its
+  width at exactly that width, not stretched to the card, in a frame that scrolls sideways
+  when the card is narrower. `upright` changes only `ranked`'s bar
   series; its log and interval charts draw dots sideways as before. The card has the board's All / Lineup switch (`scope: true`) and follows
   the lineup until it is pressed, so `pairScores` takes the run groups from `scopeIds` as
   the ranked cards do. A run group with no cell for the pair has no bar, and a lineup member

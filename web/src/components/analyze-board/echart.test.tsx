@@ -59,11 +59,12 @@ it("holds a highlight named before a lazy chart starts and lights it once the ch
   }
 });
 
-it("gives a chart wider than its card its least width, in a frame that scrolls it sideways", () => {
+it("draws a chart that names its width at exactly that width, in a frame that scrolls it sideways when the card is narrower", () => {
   const props = { hub: new Set() as ChartHub, onPick: () => undefined, label: "bars", configOf: () => null, labelOf: (key: string) => key };
   render(<EChart {...props} built={{ h: 100, w: 480, opt: {} }} />);
   const chart = screen.getByRole("img", { name: "bars" });
-  expect(chart.style.minWidth).toBe("480px");
+  // Not stretched to a wider card, so bars keep their gap instead of spreading.
+  expect([chart.style.width, chart.style.minWidth, chart.className]).toEqual(["480px", "", ""]);
   expect(chart.parentElement!.className).toBe("overflow-x-auto");
   cleanup();
   render(<EChart {...props} built={{ h: 100, opt: {} }} />);

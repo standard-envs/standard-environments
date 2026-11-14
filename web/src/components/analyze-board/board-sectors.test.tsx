@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { buildModel } from "./board-model";
-import type { Built, View } from "./board-charts";
+import { rowFit, type Built, type View } from "./board-charts";
 import { SectorBalanced, SectorGate, SectorGrid, SectorMarks, SectorMix, SectorRanks } from "./board-sectors";
 import { CARDS } from "./board-cards";
 import stored from "./fixtures/stored-board.json";
@@ -30,7 +30,7 @@ const registry = vi.hoisted(() => ({ data: { version: "v1", axes: [
   { axis: "capability", maxSelections: 5, requiresPrimary: true, terms: [{ key: "s1", label: "First sector", definition: "What the first capability covers." }] }] } }));
 vi.mock("@/data/custom-benchmarks-hooks", () => ({ useTaxonomyRegistry: () => registry }));
 
-afterEach(() => { cleanup(); handed.length = 0; echartProps.length = 0; });
+afterEach(() => { cleanup(); handed.length = 0; echartProps.length = 0; vi.restoreAllMocks(); });
 
 /** The stored fixture with a sector section shaped as `analyze_sectors` writes it; *axes* false is a board past the
     gate where under half its tasks carry a domain or capability, so the build offers no axis but still writes pairs. */
@@ -131,32 +131,56 @@ const bars = () => ((handed.filter((b) => !isRing(b)).at(-1) as Built).opt.serie
 /** The pair chips, in order. */
 const chips = () => within(screen.getByRole("group", { name: "Domain and capability" })).getAllByRole("button");
 
-it("draws one card: tight pair chips on top, then a row of the ring (its axis switch above it) beside the pair's bars", () => {
+/** Lays the card's row out *width* px wide, as a browser measures it; jsdom measures every box at 0. */
+function rowWidth(width: number) {
+  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (this: HTMLElement) { return this.hasAttribute("data-sector-row") ? width : 0; });
+}
+
+it("draws one card: tight pair chips on top, then a row of the ring (its axis switch in its hole) beside the bars at the right edge", () => {
+  rowWidth(1376);
   const { container } = render(<SectorMix v={view()} scope="all" draw={draw} />);
   const chipRow = screen.getByRole("group", { name: "Domain and capability" });
   const axisSwitch = screen.getByRole("group", { name: "Axis" });
   const ringChart = screen.getByRole("img", { name: "What the benchmark is made of, by domain" });
   const barChart = screen.getByRole("img", { name: "Bars" });
   // DOCUMENT_POSITION_FOLLOWING (4): each part comes after the one before it.
-  expect(chipRow.compareDocumentPosition(axisSwitch) & 4).toBe(4);
-  expect(axisSwitch.compareDocumentPosition(ringChart) & 4).toBe(4);
-  expect(ringChart.compareDocumentPosition(barChart) & 4).toBe(4);
+  expect(chipRow.compareDocumentPosition(ringChart) & 4).toBe(4);
+  expect(ringChart.compareDocumentPosition(axisSwitch) & 4).toBe(4);
+  expect(axisSwitch.compareDocumentPosition(barChart) & 4).toBe(4);
   expect(ringChart.getAttribute("data-rows")).toBe("4");
   // Chips sit closer, with less padding than the board's other chips.
   expect(chipRow.className.split(" ")).toContain("gap-1");
   expect(within(chipRow).getAllByRole("button").every((b) => b.className.includes("py-px"))).toBe(true);
-  // One row from `md` up: a 320 px column holding the switch and the ring, the bars in the rest; stacked on a phone.
-  const row = ringChart.closest("[data-sector-row]")!;
-  expect(row.className.split(" ")).toEqual(expect.arrayContaining(["grid", "md:grid-cols-[320px_minmax(0,1fr)]"]));
-  expect(row.contains(axisSwitch) && row.contains(barChart)).toBe(true);
-  expect(ringChart.parentElement!.className.split(" ")).toContain("w-full");
-  expect(ringChart.parentElement!.className).not.toMatch(/max-w-\[400px\]/);
+  // The switch sits in the ring's hole beside the task total, so the ring has the row's whole height.
+  const ringBox = ringChart.parentElement!;
+  expect(ringBox.contains(axisSwitch)).toBe(true);
+  // A 1376 px row with one bar (the first pair has one cell): the bars block is exactly as wide as its bar needs and is
+  // the row's last part, and the ring is as big as the row's height allows, centred in the space left of the bars.
+  const fit = rowFit(1, 1376);
+  const row = ringChart.closest<HTMLElement>("[data-sector-row]")!;
+  expect(row.className.split(" ")).toEqual(expect.arrayContaining(["flex", "flex-row", "items-center"]));
+  expect(row.style.columnGap).toBe("40px");
+  expect(barChart.parentElement!.style.width).toBe(`${fit.bars}px`);
+  expect(barChart.parentElement!.nextElementSibling).toBeNull();
+  expect([ringBox.style.width, ringBuilt().h]).toEqual([`${fit.ring}px`, 472]);
+  expect(ringBox.parentElement!.className.split(" ")).toEqual(expect.arrayContaining(["flex-1", "justify-center"]));
   // 20 + 8 + 3 sector tasks and 2 unlabelled.
   expect(screen.getByText("33").nextSibling?.textContent).toBe("tasks");
   // Nothing in the ring's part is a click target: no table of sectors and no card naming one.
   expect(container.querySelector("table")).toBeNull();
   expect(screen.queryByRole("group", { name: "Sector shown" })).toBeNull();
   expect(screen.queryByRole("button", { name: "First sector" })).toBeNull();
+});
+
+it("stacks the ring over the bars on a phone, each sized by the same rule against the phone's width", () => {
+  rowWidth(324);
+  render(<SectorMix v={view()} scope="all" draw={draw} />);
+  const row = screen.getByRole("img", { name: "Bars" }).closest<HTMLElement>("[data-sector-row]")!;
+  expect(row.className.split(" ")).toEqual(expect.arrayContaining(["flex", "flex-col", "items-center"]));
+  const fit = rowFit(1, 324);
+  expect(fit.beside).toBe(false);
+  expect(screen.getByRole("img", { name: "What the benchmark is made of, by domain" }).parentElement!.style.width).toBe("324px");
+  expect(screen.getByRole("img", { name: "Bars" }).parentElement!.style.width).toBe(`${fit.bars}px`);
 });
 
 it("hands the ring the picked pair's slice to highlight: its domain on the Domain axis, its capability on the Capability axis", () => {
@@ -210,6 +234,7 @@ it("carries no sentence about its figures: the No label slice's hover card gives
 });
 
 it("offers only the axes whose tasks have a primary, since only their shares sum to the board's tasks", () => {
+  rowWidth(1376);
   const v = view();
   v.m.d.sectors!.axes[1].primaries = false;
   const { rerender } = render(<SectorMix v={v} scope="all" draw={draw} />);
@@ -221,8 +246,9 @@ it("offers only the axes whose tasks have a primary, since only their shares sum
   expect(screen.queryByRole("img", { name: /What the benchmark is made of/ })).toBeNull();
   expect(chips()).toHaveLength(2);
   expect(screen.getByRole("img", { name: "Bars" })).toBeTruthy();
-  // The bars then take the whole row, not the ring's 320 px column.
-  expect(screen.getByRole("img", { name: "Bars" }).closest("[data-sector-row]")!.className).not.toMatch(/grid-cols/);
+  // The bars then measure their slots against the whole row, with no ring's room held back.
+  expect(screen.getByRole("img", { name: "Bars" }).parentElement!.style.width).toBe(`${rowFit(1, 1376, false).bars}px`);
+  expect(screen.getByRole("img", { name: "Bars" }).closest("[data-sector-row]")!.className).toMatch(/flex-col/);
 });
 
 it("offers a chip per domain and capability pair with its tasks, starts on the largest and draws its bars", () => {

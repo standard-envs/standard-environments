@@ -4,7 +4,7 @@ import { expect, it } from "vitest";
 import { boardSchema } from "@/data/analyze-board";
 import { buildModel, fmt, gapN, graderName, labelFor, meta, pIs, rawP, say, whatWhy } from "./board-model";
 import { CARDS, SECTORS } from "./board-cards";
-import { curveLine, curves, frontierScatter, outliers, spread, taskDifficulty, stacked, headToHead, judgeCases, judgeDumbbell, lengthBias, linesByTask, metricRows, outcomes, rankChart, ranked, taskCorr, taskGrid, taskQuality, tick, type Option, type View, pairScores, sectorPie, type SectorAxis } from "./board-charts";
+import { curveLine, curves, frontierScatter, outliers, spread, taskDifficulty, stacked, headToHead, judgeCases, judgeDumbbell, lengthBias, linesByTask, metricRows, outcomes, rankChart, ranked, taskCorr, taskGrid, taskQuality, tick, type Option, type View, pairScores, rowFit, sectorPie, type SectorAxis } from "./board-charts";
 import { PALETTE, SECTOR_HUES, SECTOR_SECOND_STEPS } from "./board-theme";
 import stored from "./fixtures/stored-board.json";
 
@@ -1305,8 +1305,8 @@ const withPair = (cells: Record<string, unknown>[]) => patched({ sectors: {
   cross: [{ domain: "s1", capability: "s1", tasks: 6, cells }] } });
 /** A pair's bars: each bar's label as drawn and its hover card, by run group. */
 function pairBars(v: View) {
-  const built = pairScores(v, v.m.d.sectors!.cross[0], "all");
-  const series = (built.opt.series as { data: { cfg: string; value: number }[]; label: { formatter: (p: unknown) => string } }[])[0];
+  const built = pairScores(v, v.m.d.sectors!.cross[0], "all", (n) => rowFit(n, 1440));
+  const series =(built.opt.series as { data: { cfg: string; value: number }[]; label: { formatter: (p: unknown) => string } }[])[0];
   const tooltip = built.opt.tooltip as { formatter: (p: unknown) => string };
   return Object.fromEntries(series.data.map((d, dataIndex) =>
     [d.cfg, { label: series.label.formatter({ dataIndex, value: d.value }), tip: tooltip.formatter({ dataIndex, data: d }) }]));
@@ -1326,22 +1326,58 @@ it("draws a pair's bars upright as the public page does: best first from the lef
   const [a, b] = stored.configurations.map((c) => c.key);
   const v = withPair([{ config: a, mean: 0.5, n_tasks: 6 }, { config: b, mean: 0.9, n_tasks: 6 }]);
   const colours: Record<string, string> = { [a]: PALETTE[3], [b]: PALETTE[5] };
-  const built = pairScores({ ...v, colorOf: (id) => colours[id] ?? null }, v.m.d.sectors!.cross[0], "all");
-  const x = built.opt.xAxis as { type: string; data: string[]; axisLabel: { rotate: number; interval: number } };
+  const built = pairScores({ ...v, colorOf: (id) => colours[id] ?? null }, v.m.d.sectors!.cross[0], "all", (n) => rowFit(n, 1440));
+  const x = built.opt.xAxis as { type: string; data: string[]; axisLabel: { rotate: number; interval: number; overflow: string; width?: number; formatter: (name: string) => string } };
   const y = built.opt.yAxis as { type: string; min: number; max: number; interval: number; axisLabel: { show: boolean } };
-  expect([x.type, x.data, x.axisLabel.rotate, x.axisLabel.interval]).toEqual(["category", [v.m.label[b], v.m.label[a]], 60, 0]);
+  // Names stand whole under the axis, reading up to one row of swatches under it: no width to cut them to.
+  expect([x.type, x.data, x.axisLabel.rotate, x.axisLabel.interval]).toEqual(["category", [v.m.label[b], v.m.label[a]], 90, 0]);
+  expect([x.axisLabel.overflow, x.axisLabel.width]).toEqual(["none", undefined]);
+  // The swatch ends the name, so with the name turned to read up every swatch sits at the axis.
+  expect(x.axisLabel.formatter(v.m.label[b])).toMatch(new RegExp(`^\\{[bn]u\\|${v.m.label[b]}\\}\\{s5\\|\\}$`));
+  const rich = x.axisLabel as unknown as { rich: Record<string, { padding: number[] }> };
+  expect([rich.rich.nu.padding, rich.rich.bu.padding]).toEqual([[0, 6, 0, 0], [0, 6, 0, 0]]);
   expect([y.type, y.min, y.max, y.interval, y.axisLabel.show]).toEqual(["value", 0, 1, 0.25, false]);
-  const [bars] = built.opt.series as { type: string; barMaxWidth: number; label: { position: string }; data: { cfg: string; itemStyle: { color: string; borderRadius: number[] } }[] }[];
-  expect([bars.type, bars.barMaxWidth, bars.label.position]).toEqual(["bar", 34, "top"]);
+  const [bars] = built.opt.series as { type: string; barWidth: number; barMaxWidth?: number; label: { position: string }; data: { cfg: string; itemStyle: { color: string; borderRadius: number[] } }[] }[];
+  expect([bars.type, bars.barWidth, bars.barMaxWidth, bars.label.position]).toEqual(["bar", 48, undefined, "top"]);
   expect(bars.data.map((d) => [d.cfg, d.itemStyle.color, d.itemStyle.borderRadius])).toEqual([[b, PALETTE[5], [3, 3, 0, 0]], [a, PALETTE[3], [3, 3, 0, 0]]]);
-  // Each bar asks 48 px, the public page's slot, so a card narrower than that scrolls the bars sideways.
-  expect(built.w).toBe(96);
+  // Two 64 px slots, plus the plot's 8 px sides: the chart is as wide as its bars need, and as tall as the row.
+  expect([built.w, built.h, built.fit]).toEqual([2 * 64 + 16, 472, rowFit(2, 1440)]);
+});
+
+it("sizes the card's row by run group count and width: the bars as wide as they need against the right edge, the ring the rest", () => {
+  // [groups, row width, beside, slot, bar, gap, ring, scrolls]; widths are the row's own, not the page's.
+  const table = [
+    [1, 390, 0, 64, 48, 16, 390, 0], [5, 390, 0, 64, 48, 16, 390, 0], [11, 390, 0, 40, 30, 10, 390, 1],
+    [15, 390, 0, 40, 30, 10, 390, 1], [20, 390, 0, 40, 30, 10, 390, 1], [30, 390, 0, 40, 30, 10, 390, 1],
+    [1, 1024, 1, 64, 48, 16, 472, 0], [5, 1024, 1, 64, 48, 16, 472, 0], [11, 1024, 1, 58, 44, 14, 330, 0],
+    [15, 1024, 1, 43, 32, 11, 323, 0], [20, 1024, 1, 40, 30, 10, 320, 1], [30, 1024, 1, 40, 30, 10, 320, 1],
+    [1, 1440, 1, 64, 48, 16, 472, 0], [5, 1440, 1, 64, 48, 16, 472, 0], [11, 1440, 1, 64, 48, 16, 472, 0],
+    [15, 1440, 1, 64, 48, 16, 424, 0], [20, 1440, 1, 53, 40, 13, 324, 0], [30, 1440, 1, 40, 30, 10, 320, 1],
+    [1, 1920, 1, 64, 48, 16, 472, 0], [5, 1920, 1, 64, 48, 16, 472, 0], [11, 1920, 1, 64, 48, 16, 472, 0],
+    [15, 1920, 1, 64, 48, 16, 472, 0], [20, 1920, 1, 64, 48, 16, 472, 0], [30, 1920, 1, 51, 38, 13, 334, 0],
+  ];
+  for (const [n, width, ...want] of table) {
+    const f = rowFit(n, width);
+    expect([n, width, Number(f.beside), f.slot, f.bar, f.gap, f.ring, Number(f.scrolls)]).toEqual([n, width, ...want]);
+    // Beside the ring, the ring, the 40 px gap and the bars fill the row exactly, with no band left empty after the bars;
+    // stacked on a phone, each takes the row's width or less.
+    expect(f.chart).toBe(n * f.slot + 16);
+    expect(f.bars).toBe(Math.min(f.chart, f.beside ? width - 360 : width));
+    if (f.beside) expect(f.ring <= width - 40 - f.bars && (f.ring === 472 || f.ring === width - 40 - f.bars)).toBe(true);
+    else expect(f.ring).toBeLessThanOrEqual(width);
+  }
+  // A 1440 px page's row is 1376 px wide: 20 run groups fit unscrolled at 50 px a slot, with the ring at its least.
+  expect(rowFit(20, 1376)).toMatchObject({ slot: 50, bar: 38, gap: 12, ring: 320, scrolls: false });
+  expect(rowFit(11, 1376)).toMatchObject({ slot: 64, bar: 48, gap: 16, ring: 472, scrolls: false });
+  // With no ring the bars measure their slots against the whole row; with no bars the ring takes the row.
+  expect(rowFit(30, 1440, false)).toMatchObject({ beside: false, slot: 47, ring: 0, scrolls: false });
+  expect(rowFit(0, 1440)).toMatchObject({ beside: true, bars: 0, chart: 0, ring: 472 });
 });
 
 it("hangs a negative upright bar below the line with its value under it, and leaves both ends of an unbounded axis to the chart", () => {
   const v = view();
   const [first, ...rest] = v.m.ids;
-  const built = ranked(v, [{ config: first, value: -0.3 }, ...rest.map((config) => ({ config, value: 0.4 }))], "reward", { unit: "fraction", upright: true });
+  const built = ranked(v, [{ config: first, value: -0.3 }, ...rest.map((config) => ({ config, value: 0.4 }))], "reward", { unit: "fraction", upright: (n) => rowFit(n, 1440) });
   const [bars] = built.opt.series as { data: { cfg: string; label?: { position: string }; itemStyle: { borderRadius: number[] } }[] }[];
   const low = bars.data.find((d) => d.cfg === first)!;
   expect([low.label?.position, low.itemStyle.borderRadius]).toEqual(["bottom", [0, 0, 3, 3]]);

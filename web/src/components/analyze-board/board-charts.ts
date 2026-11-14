@@ -10,7 +10,7 @@ export interface KeyItem { mark: "dashed" | "hollow"; text: string }
 /** A built chart: its height in pixels, its option, and anything left off a log axis. */
 /** A drawn chart; `missing` lists lineup run groups it has no value for, which the card names, and
     `listed` a long list the card opens from a one-line count, and `w` the least width it needs, which a narrower card scrolls. */
-export interface Built { h: number; w?: number; opt: Option; skipped?: { config: string; value: number | null; why: string }[]; missing?: string[]; note?: string; empty?: string; listed?: { summary: string; items: string[] }; key?: KeyItem[] }
+export interface Built { h: number; w?: number; fit?: RowFit; opt: Option; skipped?: { config: string; value: number | null; why: string }[]; missing?: string[]; note?: string; empty?: string; listed?: { summary: string; items: string[] }; key?: KeyItem[] }
 /** What every chart reads: the indexed board, the lineup, the theme and the pass line. */
 export interface View { m: Model; lineup: string[]; colorOf: (id: string) => string | null; T: Theme; tau: string }
 
@@ -74,6 +74,8 @@ function richNames(v: View): Option {
   const rich: Option = {
     g: { width: 9, height: 9, borderRadius: 2, backgroundColor: v.T.grey }, n: { color: v.T.muted, padding: [0, 0, 0, 6], fontSize: 12 },
     b: { color: v.T.ink, fontWeight: 600, padding: [0, 0, 0, 6], fontSize: 12 },
+    // An upright name comes before its swatch, so its gap to the swatch is on its right.
+    nu: { color: v.T.muted, padding: [0, 6, 0, 0], fontSize: 12 }, bu: { color: v.T.ink, fontWeight: 600, padding: [0, 6, 0, 0], fontSize: 12 },
   };
   PALETTE.forEach((c, i) => { rich[`s${i}`] = { width: 9, height: 9, borderRadius: 2, backgroundColor: c }; });
   return rich;
@@ -84,11 +86,12 @@ const coverage = (v: View, id: string) => (v.m.cfg[id].complete ? "" : ` (${v.m.
 const NAME_WIDTH = 180;
 /** About how wide one character of a 10.5 to 11.5 px chart label prints, in pixels. */
 const CHAR_PX = 6.5;
-/** A run group's axis label in `richNames` markup: its own colour swatch, bold when it is in the lineup. */
-function nameMarkup(v: View, id: string | undefined): string {
+/** A run group's axis label in `richNames` markup: its own colour swatch, bold when it is in the lineup. *upward* puts
+    the swatch after the name, for a name turned to read up so that every swatch sits at the axis. */
+function nameMarkup(v: View, id: string | undefined, upward = false): string {
   if (!id) return "";
-  const k = PALETTE.indexOf(v.colorOf(id) ?? "");
-  return `${k < 0 ? "{g|}" : `{s${k}|}`}{${hot(v, id) ? "b" : "n"}|${v.m.label[id]}}`;
+  const k = PALETTE.indexOf(v.colorOf(id) ?? ""), swatch = k < 0 ? "{g|}" : `{s${k}|}`, style = hot(v, id) ? "b" : "n";
+  return upward ? `{${style}u|${v.m.label[id]}}${swatch}` : `${swatch}{${style}|${v.m.label[id]}}`;
 }
 
 /** The what/why note under a tooltip. */
@@ -164,18 +167,39 @@ const median = (xs: number[]) => {
 /** A fraction's interval end held to 0 to 1, as the board shows it; a missing end stays missing. */
 const held = (n: number | null | undefined) => (bad(n) ? n : Math.min(1, Math.max(0, n)));
 
-/** An upright bar chart's height: a layout size that limits no data, leaving room under the plot for slanted names. */
-const UPRIGHT_HEIGHT = 400;
-/** The px each upright bar's slot needs so its value and slanted name clear the next; a layout size that limits no data,
-    so a card narrower than the slots scrolls the bars sideways. */
-// Review finding (a canvas 48 px per run group grows past canvas limits at about a thousand) does not hold: no board has
+/** The composition card's row height, its bars' chart and its ring's largest size: a layout size that limits no data,
+    keeping the card on one 1440x900 screen with the lineup collapsed. */
+const UPRIGHT_HEIGHT = 472;
+/** The ring's least size beside the bars: a layout size that limits no data. */
+const RING_MIN = 320;
+/** The gap between the ring and the bars beside it, in pixels. */
+export const ROW_GAP = 40;
+/** A run group's slot under upright bars, least and most: layout sizes that limit no data, since past the least the bars
+    scroll sideways in their own frame. */
+// Review finding (a canvas per run group grows past canvas limits at about a thousand) does not hold: no board has
 // come near it, Code rule 12 allows no cap or window without a measured incident, and the ranked charts grow per run group
 // the same way (46 px a row).
-const BAR_SLOT = 48;
+const SLOT_MIN = 40, SLOT_MAX = 64;
+/** The upright plot's left and right sides together, in pixels. */
+const BARS_PAD = 16;
 
-/** One value per run group: bars on a linear scale, dots on a log scale or with intervals. *upright* stands the bars
-    up, best first from the left with the names slanted under them, as the public page draws them; dots stay as they are. */
-export function ranked(v: View, input: Row[], key: string, o: { log?: boolean; unit?: string; dir?: string; ci?: boolean; label?: string; max?: number; upright?: boolean } = {}): Built {
+/** How the composition card's row is laid out: ring beside the bars or over them, each slot's bar and gap, the bars'
+    chart and frame widths, the ring's size, and whether the bars scroll. */
+export interface RowFit { beside: boolean; slot: number; bar: number; gap: number; chart: number; bars: number; ring: number; scrolls: boolean }
+/** The row for *n* upright bars in a row *width* px wide: the bars as wide as they need against the right edge, a ring
+    (when *ringed*) as big as the space left and the row's height allow, beside them once the row holds twice its least size and the gap. */
+export function rowFit(n: number, width: number, ringed = true): RowFit {
+  const beside = ringed && width >= 2 * RING_MIN + ROW_GAP;
+  const room = beside ? width - RING_MIN - ROW_GAP : width;
+  const slot = n ? Math.min(SLOT_MAX, Math.max(SLOT_MIN, Math.floor((room - BARS_PAD) / n))) : SLOT_MAX;
+  const bar = Math.round(slot * 0.75), chart = n ? n * slot + BARS_PAD : 0, bars = Math.min(chart, room);
+  const ring = !ringed ? 0 : Math.min(UPRIGHT_HEIGHT, beside && bars ? width - ROW_GAP - bars : width);
+  return { beside, slot, bar, gap: slot - bar, chart, bars, ring, scrolls: chart > room };
+}
+
+/** One value per run group: bars on a linear scale, dots on a log scale or with intervals. *upright* stands the bars up at
+    the fit it gives for their count, best first, each whole name hanging under its bar; dots stay as they are. */
+export function ranked(v: View, input: Row[], key: string, o: { log?: boolean; unit?: string; dir?: string; ci?: boolean; label?: string; max?: number; upright?: (n: number) => RowFit } = {}): Built {
   const unit = o.unit ?? unitOf(v, key);
   const rows = sortBest(input.filter((r) => !bad(r.value) && (!o.log || r.value! > 0)), o.dir ?? meta(v.m, key).direction, (r) => r.value!);
   // A recorded zero (a self-hosted $0) has no place on a log axis; the card names it instead.
@@ -224,15 +248,17 @@ export function ranked(v: View, input: Row[], key: string, o: { log?: boolean; u
     // A negative bar hangs below the line with its lower corners rounded and its value under it.
     bars.data = bars.data.map((d) => ({ ...d, itemStyle: { ...d.itemStyle, borderRadius: d.value < 0 ? [0, 0, 3, 3] : [3, 3, 0, 0] },
       ...(d.value < 0 ? { label: { position: "bottom" } } : {}) }));
-    return { h: UPRIGHT_HEIGHT, w: ids.length * BAR_SLOT, skipped, missing, opt: { ...base(v),
-      grid: { left: 8, right: 8, top: 26, bottom: 0, containLabel: true },
+    const fit = o.upright(ids.length);
+    return { h: UPRIGHT_HEIGHT, w: fit.chart, fit, skipped, missing, opt: { ...base(v),
+      grid: { left: BARS_PAD / 2, right: BARS_PAD / 2, top: 26, bottom: 0, containLabel: true },
+      // Turned to read up, every name ends at its swatch, so the swatches make one row under the axis.
       xAxis: { type: "category", data: ids.map((id) => v.m.label[id]), triggerEvent: true, ...groupNames(v), axisTick: { show: false }, axisLine: { lineStyle: { color: v.T.rule } },
-        axisLabel: { ...groupNames(v).axisLabel, interval: 0, rotate: 60, margin: 10, formatter: (name: string) => nameMarkup(v, v.m.byLabel[name]), rich: richNames(v) } },
+        axisLabel: { interval: 0, rotate: 90, margin: 10, overflow: "none", formatter: (name: string) => nameMarkup(v, v.m.byLabel[name], true), rich: richNames(v) } },
       // A 0 to 1 measure keeps its axis at 0 to 1 with a line every 0.25; any other leaves both ends to the chart.
       yAxis: { type: "value", min: bounded ? 0 : undefined, max: bounded ? 1 : undefined, interval: bounded ? 0.25 : undefined,
         axisLabel: { show: false }, axisLine: { show: false }, axisTick: { show: false }, splitLine: { lineStyle: { color: v.T.rule, type: "dotted" } } },
       tooltip: tooltip(v, { formatter: (p: Params) => tipFor(rows[p.dataIndex]) }),
-      series: [{ ...bars, barWidth: undefined, barMaxWidth: 34, barCategoryGap: "30%",
+      series: [{ ...bars, barWidth: fit.bar,
         label: { ...bars.label, position: "top", distance: 4, fontSize: 12, fontWeight: 600 } }] } };
   }
   const right = o.log || o.ci ? rightValues(v, rows.map((r) => fv(r.value) + (o.ci && !bad(r.low) ? `   ${fv(end(r.low))}–${fv(end(r.high))}` : "") + (r.note ? ` · ${r.note}` : ""))) : null;
@@ -913,8 +939,9 @@ export function sectorPie(v: View, axis: SectorAxis, size: number, definitions?:
 export type SectorPair = NonNullable<View["m"]["d"]["sectors"]>["cross"][number];
 
 /** A pair's mean reward per run group in *scope* (the lineup or all) as ranked bars, leaving out a run group with no cell.
-    A cell averages the pair's tasks its run group was scored on (a task it only failed has no reward); hover gives the count. */
-export function pairScores(v: View, pair: SectorPair, scope: string): Built {
+    A cell averages the pair's tasks its run group was scored on (a task it only failed has no reward); hover gives the count.
+    *fit* sizes the card's row for the number of bars drawn. */
+export function pairScores(v: View, pair: SectorPair, scope: string, fit: (n: number) => RowFit): Built {
   const rows = scopeIds(v, scope).flatMap((id) => {
     const cell = pair.cells.find((c) => c.config === id);
     if (!cell) return [];
@@ -924,5 +951,5 @@ export function pairScores(v: View, pair: SectorPair, scope: string): Built {
     const n = cell.n_tasks;
     return [{ config: id, value: cell.mean, extra: n === undefined ? undefined : [["Scored tasks", `${n} of ${pair.tasks}`]] as [string, string][] }];
   });
-  return ranked(v, rows, "reward", { upright: true });
+  return ranked(v, rows, "reward", { upright: fit });
 }

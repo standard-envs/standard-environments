@@ -1,6 +1,6 @@
-import { Fragment, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTaxonomyRegistry } from "@/data/custom-benchmarks-hooks";
-import { pairScores, sectorPie, type Built, type SectorAxis, type SectorPair, type View } from "./board-charts";
+import { pairScores, ROW_GAP, rowFit, sectorPie, type Built, type SectorAxis, type SectorPair, type View } from "./board-charts";
 import { bad, fmt, meta, say, signed } from "./board-model";
 import { chip, Swatch, Table } from "./board-ui";
 import { type ChartHub, EChart } from "./echart";
@@ -39,26 +39,9 @@ export function SectorGate({ v }: { v: View }) {
   return <p className="text-sm">{say(v.m, `Sector figures need ${g.min_tasks} tasks with a domain and ${g.min_sectors} domains of ${g.thin} or more tasks; this board has ${g.labelled} of ${g.tasks} tasks labelled, in ${g.sectors} such domains.`)}</p>;
 }
 
-/** The ring's size in pixels until its box is measured, the public page's 200 px tile. */
-const RING_UNMEASURED = 200;
-
-/** The ring of one axis, as wide as its box, with its task total in the middle and slice *lit* held highlighted; the
-    built ring is kept while the board re-renders with the same data and width. */
-function SectorRing({ v, axis, defs, lit }: { v: View; axis: SectorAxis; defs: Definitions; lit: number | null }) {
-  const frame = useRef<HTMLDivElement>(null);
-  const [width, setWidth] = useState(0);
-  useEffect(() => {
-    const el = frame.current;
-    if (!el) return;
-    /** Take the box's width, which the card's layout sets: 400 px where the card is wider, the card's width below. */
-    const measure = () => setWidth(el.clientWidth);
-    measure();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
-  const size = width || RING_UNMEASURED;
+/** The ring of one axis, *size* px square, with its task total and the axis *control* in its hole and slice *lit* held
+    highlighted; the built ring is kept while the board re-renders with the same data and size. */
+function SectorRing({ v, axis, defs, lit, size, control }: { v: View; axis: SectorAxis; defs: Definitions; lit: number | null; size: number; control: ReactNode }) {
   // Keyed on what the ring reads: a lineup, pass-line or pair change makes a new view but leaves the ring as it was.
   const built = useMemo(() => sectorPie(v, axis, size, defs), [v.m, v.T, axis, size, defs]); // eslint-disable-line react-hooks/exhaustive-deps
   // The ring gets its own hub because its slices are sectors, not run groups; hovering one highlights nothing elsewhere.
@@ -66,11 +49,13 @@ function SectorRing({ v, axis, defs, lit }: { v: View; axis: SectorAxis; defs: D
   // Review finding (#1458, an axis mixing tasks with and without a primary) does not hold: of 183,092 catalog
   // tasks every domain and capability label has one primary and no environment label has one (2026-11-04).
   const total = axis.terms.reduce((s, t) => s + t.tasks, 0) + axis.unlabelled;
-  return <div ref={frame} className="relative mx-auto w-full">
+  return <div className="relative shrink-0" style={{ width: size }}>
     <EChart built={built} hub={hub} label={`What the benchmark is made of, by ${axis.axis}`} onPick={() => undefined}
       highlight={lit} labelOf={(key) => key} configOf={() => null} />
-    <div aria-hidden className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
-      <strong className="text-3xl font-semibold tabular-nums sm:text-4xl">{total}</strong><span className="text-sm text-muted">tasks</span></div>
+    {/* The hole passes hovers through to the ring; only the switch in it takes clicks. */}
+    <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
+      <strong aria-hidden className="text-3xl font-semibold tabular-nums sm:text-4xl">{total}</strong><span aria-hidden className="text-sm text-muted">tasks</span>
+      {control ? <div className="pointer-events-auto mt-3">{control}</div> : null}</div>
   </div>;
 }
 
@@ -98,8 +83,24 @@ export function SectorMix({ v, scope, draw }: { v: View; scope: string; draw: (b
   // Review finding (the pick carries to another board) is the board's rule, not this card's: a switch to a board whose
   // read is cached keeps every card mounted, so every card's metric, axis and All / Lineup pick carries the same way.
   const pair = cross.find((p) => pairKey(p) === picked) ?? cross[0];
-  // Keyed on the view, whose lineup and colours the bars read, and the pair and scope.
-  const built = useMemo(() => (pair ? pairScores(v, pair, scope) : null), [v, pair, scope]);
+  const row = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(0);
+  // Measured before paint, so the row is laid out once at its real width.
+  useLayoutEffect(() => {
+    const el = row.current;
+    if (!el) return;
+    /** Take the row's width, which the card sets. */
+    const measure = () => setWidth(el.clientWidth);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  const ringed = axis !== undefined;
+  // Keyed on the view, whose lineup and colours the bars read, the pair and scope, and the row they are sized to.
+  const built = useMemo(() => (pair ? pairScores(v, pair, scope, (n) => rowFit(n, width, ringed)) : null), [v, pair, scope, width, ringed]);
+  const fit = built?.fit ?? rowFit(0, width, ringed);
   const labels = new Map((v.m.d.sectors?.axes ?? []).flatMap((a) => a.terms.map((t) => [`${a.axis}|${t.key}`, t.label] as const)));
   /** A term's label on *axis*: the board's, else the registry's (a pair outlives an axis under half the tasks carry), else its key. */
   const labelOf = (axis: string, term: string) => labels.get(`${axis}|${term}`) ?? names.get(`${axis}|${term}`) ?? term;
@@ -115,10 +116,11 @@ export function SectorMix({ v, scope, draw }: { v: View; scope: string; draw: (b
           defs={defs} axis="capability" term={p.capability} label={labelOf("capability", p.capability)} /><span className="ml-1 text-muted">{p.tasks}</span></button>
       {meaning(p) ? <span id={`${described}-${i}`} hidden>{meaning(p)}</span> : null}</Fragment>)}</div>
       : <p className="text-sm text-muted">No pair of a domain and a capability has five or more tasks on this board.</p>}
-    {/* 320 px is a layout size that limits no data: the ring takes about a third of a desktop row and the bars the rest. */}
-    <div data-sector-row className={`grid items-start gap-4 ${axis ? "md:grid-cols-[320px_minmax(0,1fr)]" : ""}`}>
-      {axis ? <div className="space-y-1">{control}<SectorRing v={v} axis={axis} defs={defs} lit={pairSlice(axis, pair)} /></div> : null}
-      {built ? <div className="min-w-0">{draw(built)}</div> : null}
+    {/* `rowFit` sizes the row: the bars last and as wide as they need, the ring centred in the space left of them. */}
+    <div ref={row} data-sector-row className={`flex items-center ${fit.beside ? "flex-row" : "flex-col gap-4"}`} style={fit.beside ? { columnGap: ROW_GAP } : undefined}>
+      {axis ? <div className={`flex justify-center ${fit.beside ? "min-w-0 flex-1" : "w-full"}`}>
+        <SectorRing v={v} axis={axis} defs={defs} lit={pairSlice(axis, pair)} size={fit.ring} control={control} /></div> : null}
+      {built ? <div className={built.fit ? "max-w-full shrink-0" : "min-w-0 flex-1"} style={built.fit ? { width: fit.bars } : undefined}>{draw(built)}</div> : null}
     </div>
   </div>;
 }

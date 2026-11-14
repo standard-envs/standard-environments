@@ -97,7 +97,7 @@ export function EChart({ built, hub, configOf, labelOf, onPick, highlight, label
     if (highlight !== null) instance.dispatchAction({ type: "highlight", seriesIndex: 0, dataIndex: highlight });
   }, [highlight, built, visible]);
 
-  // A chart that asks more width than its card has scrolls sideways in its own frame, so the page never does.
+  // A chart that names its width is drawn at it, not stretched, and scrolls sideways in its own frame when the card is narrower.
   return <div className={built.w ? "overflow-x-auto" : ""}>
-    <div ref={box} role="img" aria-label={label} style={{ height: built.h, minWidth: built.w }} className="w-full" /></div>;
+    <div ref={box} role="img" aria-label={label} style={{ height: built.h, width: built.w }} className={built.w ? "" : "w-full"} /></div>;
 }

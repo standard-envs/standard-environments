@@ -46,3 +46,36 @@
   status: pass
   method: "read-against-code"
   details: "Re-read the composition-card bullet against board-sectors.tsx (SectorMix row grid md:grid-cols-[320px_minmax(0,1fr)], tight chips, no sub, why or sentence), board-cards.tsx (Card.why optional, sec-mix sub ''), analyze-board.tsx (empty sub and absent why not drawn), board-charts.ts sectorSlices/sectorPie (SECTOR_HUES then SECTOR_SECOND_STEPS, no decal, no label outline) and board-theme.ts."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-analyze-ring-and-upright-bars"
+  at: "2026-11-14T20:20:39Z"
+  kind: reread
+  status: pass
+  method: "read-against-code"
+  details: "Re-read the composition-card and bars bullets against board-charts.ts ranked upright (BAR_WIDTH 48, BAR_GAP 15, w = n*63+16, UPRIGHT_HEIGHT 468, rotate 90, overflow none), echart.tsx (width: built.w, not stretched) and board-sectors.tsx (md:grid-cols-[440px_minmax(0,1fr)], no grid without a ring axis)."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-analyze-ring-and-upright-bars"
+  at: "2026-11-14T20:44:11Z"
+  kind: reread
+  status: pass
+  method: "read-against-code"
+  details: "Re-read the composition-card and bars bullets against board-charts.ts (rowFit: beside at 680 px, room less 320+40, slot 40-64 from (room-16)/n, bar round(0.75 slot), ring min(472, row-40-bars); UPRIGHT_HEIGHT 472; ranked upright(n) fit on Built.fit, rotate -90 swatch-first) and board-sectors.tsx (SectorMix measures the row with a ResizeObserver in useLayoutEffect, flex row with columnGap ROW_GAP or stacked flex-col; Axis switch in SectorRing's hole; ring size from the fit)."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-analyze-ring-and-upright-bars"
+  at: "2026-11-14T21:08:56Z"
+  kind: reread
+  status: pass
+  method: "read-against-code"
+  details: "Upright bar names now read up and end at their swatch: rotate 90, nameMarkup(v, id, true) puts the swatch after the name with the nu/bu gap on the name's far side; read against board-charts.ts ranked and nameMarkup."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/feat-analyze-ring-and-upright-bars"
+  at: "2026-11-14T21:10:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for upright, swatch, composition, made of and sector: no matches, so the name-direction change in analyze-board.md and analyze.json touches nothing they state; the notes were not re-read in full."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/feat-analyze-ring-and-upright-bars"
+  at: "2026-11-14T21:10:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for upright, swatch, composition, made of and sector: no matches, so the name-direction change in analyze-board.md and analyze.json touches nothing they state; the notes were not re-read in full."
