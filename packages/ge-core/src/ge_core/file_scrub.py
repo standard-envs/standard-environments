@@ -6,7 +6,7 @@ from __future__ import annotations
 import codecs
 import mimetypes
 import re
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from functools import partial
 from itertools import chain
 from typing import IO
@@ -128,6 +128,7 @@ def scrubbed_text_chunks(
     read_bytes: int = READ_BYTES,
     flush_chars: int = FLUSH_CHARS,
     max_buffer_chars: int = MAX_BUFFER_CHARS,
+    scrubber: Callable[[str], str] = scrub,
 ) -> Iterator[str]:
     """Keep the existing secret-safe windows bounded even for large JSON strings."""
     buffer = ""
@@ -141,10 +142,10 @@ def scrubbed_text_chunks(
                 if len(buffer) < max_buffer_chars:
                     continue
                 cut = len(buffer)
-            yield scrub(buffer[:cut])
+            yield scrubber(buffer[:cut])
             buffer = buffer[cut:]
     if buffer:
-        yield scrub(buffer)
+        yield scrubber(buffer)
 
 
 def _safe_cut(buffer: str) -> int | None:

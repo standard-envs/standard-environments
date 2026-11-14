@@ -30,8 +30,9 @@ covers:
 A review document exposes nothing the reader cannot already download from the trial
 routes, so scrub parity with those routes is the whole contract. A secret split across
 files therefore stays visible, as it does in a download. When a run's credential
-material cannot be read, the review scrubs with the shape scrubber those routes use
-instead of stranding the review.
+material cannot be read, the review scrubs with the shape scrubber instead of stranding
+the review; since 2026-11-15 the trial routes answer 503 in that case, so this fallback
+shows text they withhold.
 
 ## Reading retained evidence
 
@@ -91,9 +92,9 @@ Preparation builds the submitting job's canonical scrubber once with `run_scrubb
 combined through `Scrubber.combine` with the source agent job's for a regrade, because a
 regrade copies that agent's artifacts. The result covers text, structured values,
 retained names, reconstructed CSS and revealed configuration, and preparation refuses
-credential-bearing paths and names. Reads do no vault work. `open_output_member_download`
-serves the same files under the shape scrubber alone, so this is stricter than the
-download route and the shape-scrub fallback is still at parity with it.
+credential-bearing paths and names. Reads do no vault work. Since 2026-11-15
+`open_output_member_download` and the other trial file routes serve the same files under
+the same `run_scrubber` (`run-submission.md`), so the two match except for the fallback above.
 
 A raster whose bytes the scrubber would change refuses display, because changing them
 would corrupt the image.

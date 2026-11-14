@@ -833,7 +833,8 @@ tree, and `harbor.log`. It is never the storage root above that directory, which
 and dotfiles are not listed either. A requested path is matched by equality against the
 generated listing, so a path the walk did not produce never reaches the filesystem, and every
 open goes through the same descriptor-relative, `O_NOFOLLOW`, owner-checked reader as the
-catalog. Every byte served is scrubbed, including each archive member.
+catalog. Every byte served is scrubbed, including each archive member, by the run's saved keys'
+exact values as well as token shapes since 2026-11-15 (`run-submission.md`).
 
 A requested path is parsed straight into an entry (a job file, or a file under this trial's
 directory; no empty, dot or hidden segment), so one read does not walk the folder. Only the

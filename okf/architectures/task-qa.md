@@ -661,7 +661,8 @@ kind, digest, size and repository commit where available, and scrubs displayed t
 Later approval or workspace edits cannot change those cited bytes. Published task citations link to
 `/tasks/{id}?view=files&file=<path>`, the task page's Files section with that file previewed. Text reads are paginated, bounded to 32 MiB per artifact;
 ATIF pages contain at most 20 steps and 48,000 characters, with further reads for
-large steps. `trial_outline` reads the same authorized file and lists 100 steps a page
+large steps. Since 2026-11-15 a trial file read is masked by the run's saved keys' exact
+values, as the trial file routes are, and refused (503) when they cannot be checked. `trial_outline` reads the same authorized file and lists 100 steps a page
 with no step text: each row has the index `trial_file`'s `step_index` reads, plus the
 step's tool names, token counts, size and failed tool calls. That count comes from
 `RESULT_ERROR_FIELDS`, so it is null, not zero, unless a result in the step recorded

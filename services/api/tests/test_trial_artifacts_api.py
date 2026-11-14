@@ -3728,3 +3728,103 @@ async def test_selected_native_report_keeps_text_when_companion_is_unreadable(
     assert any(
         "rubric could not be loaded" in error for error in response.json()["errors"]
     )
+
+
+async def test_every_file_route_masks_the_runs_opaque_credential(
+    client, api_app, session, users, tmp_path
+) -> None:
+    """TM-03: a saved key with no vendor prefix, echoed into a run's files, is masked
+    by exact value on every route that serves those files, not only by shape."""
+    from ge_api.services.job_log_redaction import record_job_log_redaction_context
+
+    opaque = "Qx7vR2mT9pLw4ZbN8cYh3KdF6sJg1HaEu5Vo0XiM"
+    task = await _task(session, name="opaque", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    trial_dir = _write_run_folder(trial)
+    await record_job_log_redaction_context(
+        session, api_app.state.services.secrets, trial.job_id, [opaque]
+    )
+    await session.commit()
+    echoed = f"calling the endpoint with X-Api-Key: {opaque}\n"
+    (trial_dir / "agent" / f"{AGENT}.txt").write_text(echoed)
+    (trial_dir / "verifier" / "test-stdout.txt").write_text(echoed)
+    grade = {"verifier_id": "city", "score": 1, "status": "ok"}
+    grade["verifier_result_values"] = {"grade_rationale": echoed}
+    (trial_dir / "verifier" / "grade_details.json").write_text(
+        json.dumps({"verifier_results": [grade], "scoring_results": {"final_score": 1}})
+    )
+    _write_output_archive(trial_dir, payload=echoed.encode())
+    manifest = trial_dir / "artifacts" / "manifest.json"
+    (trial_dir / "artifacts" / "final.md").write_text(echoed)
+    _private(trial_dir / "artifacts" / "final.md")
+    rows = json.loads(manifest.read_text())
+    rows.append(
+        {**rows[0], "source": "/logs/final.md", "destination": "artifacts/final.md"}
+    )
+    manifest.write_text(json.dumps(rows))
+    member = {"archive": "artifacts/tmp/apex_final.tar.gz", "member": "app/answer.md"}
+    stdout = {"path": "widget__abc1234/verifier/test-stdout.txt"}
+    requests = [
+        (f"artifacts/agent/{AGENT}.txt", None),
+        (f"artifacts/agent/{AGENT}.txt/download", None),
+        ("artifacts/artifacts/final.md/download", None),
+        ("outputs/content", member),
+        ("outputs/download", member),
+        ("files/content", stdout),
+        ("files/download", stdout),
+        ("grading-details", None),
+    ]
+
+    for route, params in requests:
+        response = await client.get(
+            f"/trials/{trial.trial_id}/{route}", params=params, headers=as_user(RUNNER)
+        )
+        assert response.status_code == 200, (route, response.text)
+        assert opaque not in response.text, route
+        assert "calling the endpoint" in response.text, route
+    archive = await client.get(
+        f"/trials/{trial.trial_id}/files/archive", headers=as_user(RUNNER)
+    )
+    assert archive.status_code == 200, archive.text
+    with tarfile.open(fileobj=io.BytesIO(archive.content), mode="r:gz") as bundle:
+        packed = b"".join(
+            bundle.extractfile(entry).read()  # type: ignore[union-attr]
+            for entry in bundle.getmembers()
+            if entry.isfile()
+        )
+    assert opaque.encode() not in packed and b"calling the endpoint" in packed
+
+
+async def test_files_are_withheld_when_the_runs_credentials_cannot_be_masked(
+    client, api_app, session, users, tmp_path
+) -> None:
+    """TM-03: with no exact scrubber a file is refused rather than served shape-only;
+    the listing, which serves names only, still answers."""
+    from ge_api.services.job_log_redaction import record_job_log_redaction_context
+
+    task = await _task(session, name="unmaskable", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    _write_run_folder(trial)
+    await record_job_log_redaction_context(
+        session,
+        api_app.state.services.secrets,
+        trial.job_id,
+        [],
+        diagnostics_unavailable=True,
+    )
+    await session.commit()
+    stdout = {"path": "widget__abc1234/verifier/test-stdout.txt"}
+
+    for route, params in [
+        (f"artifacts/agent/{AGENT}.txt/download", None),
+        ("files/content", stdout),
+        ("files/archive", None),
+    ]:
+        response = await client.get(
+            f"/trials/{trial.trial_id}/{route}", params=params, headers=as_user(RUNNER)
+        )
+        assert response.status_code == 503, (route, response.text)
+    listing = await client.get(
+        f"/trials/{trial.trial_id}/files", headers=as_user(RUNNER)
+    )
+    assert listing.status_code == 200, listing.text

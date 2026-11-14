@@ -1,0 +1,63 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/download-exact-scrub"
+  at: "2026-11-14T17:45:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a note it depends on, trials.py, trial_artifacts.py, task_qa_tools.py or a docs_seed guide changed. Grepped each note for scrub, mask, resolve_trial_artifacts and the trial file routes and read every match: they describe other paths (worker logs and failure details, ingest, build output, lexical masks), none how trial file routes or Task QA file reads mask. The notes were not re-read in full."
+  details: "Trial file routes, grading details and Task QA file reads now mask with the run's exact credential scrubber or answer 503; resolve_trial_artifacts takes an optional secret store. Nothing these notes state changed."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/download-exact-scrub"
+  at: "2026-11-14T17:45:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a note it depends on, trials.py, trial_artifacts.py, task_qa_tools.py or a docs_seed guide changed. Grepped each note for scrub, mask, resolve_trial_artifacts and the trial file routes and read every match: they describe other paths (worker logs and failure details, ingest, build output, lexical masks), none how trial file routes or Task QA file reads mask. The notes were not re-read in full."
+  details: "Trial file routes, grading details and Task QA file reads now mask with the run's exact credential scrubber or answer 503; resolve_trial_artifacts takes an optional secret store. Nothing these notes state changed."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/download-exact-scrub"
+  at: "2026-11-14T17:45:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a note it depends on, trials.py, trial_artifacts.py, task_qa_tools.py or a docs_seed guide changed. Grepped each note for scrub, mask, resolve_trial_artifacts and the trial file routes and read every match: they describe other paths (worker logs and failure details, ingest, build output, lexical masks), none how trial file routes or Task QA file reads mask. The notes were not re-read in full."
+  details: "Trial file routes, grading details and Task QA file reads now mask with the run's exact credential scrubber or answer 503; resolve_trial_artifacts takes an optional secret store. Nothing these notes state changed."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/download-exact-scrub"
+  at: "2026-11-14T17:45:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a note it depends on, trials.py, trial_artifacts.py, task_qa_tools.py or a docs_seed guide changed. Grepped each note for scrub, mask, resolve_trial_artifacts and the trial file routes and read every match: they describe other paths (worker logs and failure details, ingest, build output, lexical masks), none how trial file routes or Task QA file reads mask. The notes were not re-read in full."
+  details: "Trial file routes, grading details and Task QA file reads now mask with the run's exact credential scrubber or answer 503; resolve_trial_artifacts takes an optional secret store. Nothing these notes state changed."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/download-exact-scrub"
+  at: "2026-11-14T17:45:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a note it depends on, trials.py, trial_artifacts.py, task_qa_tools.py or a docs_seed guide changed. Grepped each note for scrub, mask, resolve_trial_artifacts and the trial file routes and read every match: they describe other paths (worker logs and failure details, ingest, build output, lexical masks), none how trial file routes or Task QA file reads mask. The notes were not re-read in full."
+  details: "Trial file routes, grading details and Task QA file reads now mask with the run's exact credential scrubber or answer 503; resolve_trial_artifacts takes an optional secret store. Nothing these notes state changed."
+- note: "okf/architectures/live-events.md"
+  by: "claude/download-exact-scrub"
+  at: "2026-11-14T17:45:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a note it depends on, trials.py, trial_artifacts.py, task_qa_tools.py or a docs_seed guide changed. Grepped each note for scrub, mask, resolve_trial_artifacts and the trial file routes and read every match: they describe other paths (worker logs and failure details, ingest, build output, lexical masks), none how trial file routes or Task QA file reads mask. The notes were not re-read in full."
+  details: "Trial file routes, grading details and Task QA file reads now mask with the run's exact credential scrubber or answer 503; resolve_trial_artifacts takes an optional secret store. Nothing these notes state changed."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/download-exact-scrub"
+  at: "2026-11-14T17:45:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a note it depends on, trials.py, trial_artifacts.py, task_qa_tools.py or a docs_seed guide changed. Grepped each note for scrub, mask, resolve_trial_artifacts and the trial file routes and read every match: they describe other paths (worker logs and failure details, ingest, build output, lexical masks), none how trial file routes or Task QA file reads mask. The notes were not re-read in full."
+  details: "Trial file routes, grading details and Task QA file reads now mask with the run's exact credential scrubber or answer 503; resolve_trial_artifacts takes an optional secret store. Nothing these notes state changed."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/download-exact-scrub"
+  at: "2026-11-14T17:45:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a note it depends on, trials.py, trial_artifacts.py, task_qa_tools.py or a docs_seed guide changed. Grepped each note for scrub, mask, resolve_trial_artifacts and the trial file routes and read every match: they describe other paths (worker logs and failure details, ingest, build output, lexical masks), none how trial file routes or Task QA file reads mask. The notes were not re-read in full."
+  details: "Trial file routes, grading details and Task QA file reads now mask with the run's exact credential scrubber or answer 503; resolve_trial_artifacts takes an optional secret store. Nothing these notes state changed."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/download-exact-scrub"
+  at: "2026-11-14T17:45:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a note it depends on, trials.py, trial_artifacts.py, task_qa_tools.py or a docs_seed guide changed. Grepped each note for scrub, mask, resolve_trial_artifacts and the trial file routes and read every match: they describe other paths (worker logs and failure details, ingest, build output, lexical masks), none how trial file routes or Task QA file reads mask. The notes were not re-read in full."
+  details: "Trial file routes, grading details and Task QA file reads now mask with the run's exact credential scrubber or answer 503; resolve_trial_artifacts takes an optional secret store. Nothing these notes state changed."

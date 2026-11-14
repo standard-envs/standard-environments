@@ -2953,6 +2953,13 @@ material, the submitter's live secrets and token patterns: a released gateway ke
 or a missing blob is skipped rather than refused, and an OAuth run is not withheld.
 A run whose bound credential has since been revoked is withheld: revoking deletes
 the blob, so a key with no recognised shape could not be masked by value.
+Since 2026-11-15 a trial's files are served under the same exact scrubber, on every lane
+(`resolve_trial_artifacts(secrets=...)`): trace previews and downloads, outputs, grading
+details, the run folder's files and archive, and Task QA's file reads; before, they were
+masked by token patterns only, so a key with no known prefix was served as written. When
+that scrubber cannot be built (the cases above that withhold a log) those routes answer
+503 rather than serve pattern-only text. File listings and the projected transcript, which
+masks itself, resolve without it; a plugin's staged run files stay pattern-masked (PR 827).
 The rest of this section describes runs launched before then, whose copies stay
 readable until purged; the weekly `secret-gc` Schedule reclaims unreferenced ones.
 No production path writes a new context; tests still seed legacy captures through

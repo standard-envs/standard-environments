@@ -360,7 +360,6 @@ def test_combined_download_scrubs_complete_values_lazily(tmp_path, monkeypatch):
         document = json.loads(path.read_text())
         document["steps"][0]["message"] = "visible " * 500
         path.write_text(json.dumps(document))
-    resolved = ResolvedTrialArtifacts(uuid4(), tmp_path / "trial", tmp_path, "codex")
     calls = []
 
     def observe_scrub(text):
@@ -368,7 +367,9 @@ def test_combined_download_scrubs_complete_values_lazily(tmp_path, monkeypatch):
         calls.append(len(text))
         return text
 
-    monkeypatch.setattr(trial_artifacts, "scrub", observe_scrub)
+    resolved = ResolvedTrialArtifacts(
+        uuid4(), tmp_path / "trial", tmp_path, "codex", scrubber=observe_scrub
+    )
     monkeypatch.setattr(trial_artifacts, "_DOWNLOAD_READ_BYTES", 64)
     monkeypatch.setattr(trial_artifacts, "_FLUSH_CHARS", 128)
     monkeypatch.setattr(trial_artifacts, "_MAX_BUFFER_CHARS", 256)
@@ -420,7 +421,7 @@ def test_combined_json_masks_credentials_across_old_chunk_boundaries(
     monkeypatch.setattr(trial_artifacts, "_DOWNLOAD_READ_BYTES", 64)
     monkeypatch.setattr(trial_artifacts, "_FLUSH_CHARS", 128)
     monkeypatch.setattr(trial_artifacts, "_MAX_BUFFER_CHARS", 256)
-    rendered = "".join(trial_artifacts._scrubbed_json_chunks(document))
+    rendered = "".join(trial_artifacts._scrubbed_json_chunks(document, scrub))
     assert secret not in rendered
     assert "opaque credential" not in rendered
     assert json.loads(rendered) == scrub_structure(document, scrub)
@@ -573,7 +574,7 @@ def test_streamed_scrub_refuses_json_out_of_grammar(malformed, monkeypatch):
     tokens = trial_artifacts._JsonTokens([malformed])
     emitted = []
     with pytest.raises(ValueError):
-        for piece in trial_artifacts._scrubbed_json_tokens(tokens):
+        for piece in trial_artifacts._scrubbed_json_tokens(tokens, scrub):
             emitted.append(piece)
     assert "SECRET" not in "".join(emitted)
 
@@ -792,7 +793,7 @@ async def test_trajectory_close_waits_for_inflight_scrubbing(monkeypatch):
     monkeypatch.setattr(trial_artifacts, "_TRAJECTORY_DOWNLOAD_SLOTS", slots)
     entered, release, closing = threading.Event(), threading.Event(), threading.Event()
 
-    def delayed_chunks(document):
+    def delayed_chunks(document, scrubber):
         """Hold a parsed document while simulating in-flight scalar scrubbing."""
         entered.set()
         assert release.wait(timeout=2)
@@ -800,7 +801,7 @@ async def test_trajectory_close_waits_for_inflight_scrubbing(monkeypatch):
 
     monkeypatch.setattr(trial_artifacts, "_scrubbed_json_chunks", delayed_chunks)
     slots.acquire()
-    chunks = trial_artifacts._TrajectoryDownloadChunks({"message": "held"})
+    chunks = trial_artifacts._TrajectoryDownloadChunks({"message": "held"}, scrub)
 
     def close_chunks():
         """Signal that response cleanup has started in another worker."""
@@ -954,7 +955,7 @@ def test_streamed_json_reads_nesting_as_deep_as_json_loads_and_no_deeper():
         """The streamed scrub of an array nested *depth* deep."""
         text = "[" * depth + "]" * depth
         tokens = trial_artifacts._JsonTokens([text])
-        return "".join(trial_artifacts._scrubbed_json_tokens(tokens))
+        return "".join(trial_artifacts._scrubbed_json_tokens(tokens, scrub))
 
     depth = trial_artifacts.MAX_JSON_DEPTH
     assert scrubbed(depth) == "[" * depth + "]" * depth
@@ -994,7 +995,9 @@ def test_whitespace_json_does_not_allow_is_refused_as_json_loads_did(tmp_path, s
         json.loads(body)
     with pytest.raises(ValueError):
         "".join(
-            trial_artifacts._scrubbed_json_tokens(trial_artifacts._JsonTokens([body]))
+            trial_artifacts._scrubbed_json_tokens(
+                trial_artifacts._JsonTokens([body]), scrub
+            )
         )
     trial = tmp_path / "trial"
     (trial / "agent").mkdir(parents=True)
@@ -1012,7 +1015,7 @@ def test_a_wide_object_of_plain_keys_is_streamed_without_holding_its_keys():
     tokens = trial_artifacts._JsonTokens([document])
     tracemalloc.start()
     try:
-        for _ in trial_artifacts._scrubbed_json_tokens(tokens):
+        for _ in trial_artifacts._scrubbed_json_tokens(tokens, scrub):
             pass
         _, peak = tracemalloc.get_traced_memory()
     finally:
@@ -1038,7 +1041,7 @@ def test_streamed_collision_names_are_found_in_linear_work(monkeypatch):
     rendered = json.loads(
         "".join(
             trial_artifacts._scrubbed_json_tokens(
-                trial_artifacts._JsonTokens([json.dumps(document)])
+                trial_artifacts._JsonTokens([json.dumps(document)]), scrub
             )
         )
     )
@@ -1056,11 +1059,11 @@ def test_streamed_scrub_masks_colliding_credential_keys_like_the_parsed_path():
     streamed = json.loads(
         "".join(
             trial_artifacts._scrubbed_json_tokens(
-                trial_artifacts._JsonTokens([json.dumps(document)])
+                trial_artifacts._JsonTokens([json.dumps(document)]), scrub
             )
         )
     )
-    parsed = json.loads("".join(trial_artifacts._scrubbed_json_chunks(document)))
+    parsed = json.loads("".join(trial_artifacts._scrubbed_json_chunks(document, scrub)))
     for rendered in (streamed, parsed):
         keys = rendered["outer"]
         assert first not in json.dumps(rendered) and second not in json.dumps(rendered)

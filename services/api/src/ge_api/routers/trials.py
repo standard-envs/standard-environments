@@ -117,6 +117,7 @@ from ge_api.services.trial_artifacts import (
     ArtifactDownload,
     ProjectedTranscriptRead,
     ResolvedTrialArtifacts,
+    RunCredentialsUnmaskable,
     RunFolderTooLarge,
     TrialArtifactContent,
     TrialArtifactRead,
@@ -1290,6 +1291,7 @@ MAX_GRADING_READ_BYTES = 32 * 1024 * 1024
 async def get_trial_grading_details(
     principal: CurrentUser,
     session: DbSession,
+    services: CoreServices,
     storage: Storage,
     artifact_storage: ArtifactStorage,
     original_artifact_storage: OriginalArtifactStorage,
@@ -1312,6 +1314,7 @@ async def get_trial_grading_details(
         original_artifact_storage,
         trial_id,
         lane_outputs=lane_outputs,
+        secrets=services.secrets,
     )
     if resolved is None:
         raise HTTPException(status_code=404, detail="No retained trial artifacts")
@@ -1438,6 +1441,7 @@ async def list_trial_artifacts(
         original_artifact_storage,
         trial_id,
         lane_outputs=lane_outputs,
+        secrets=None,
     )
     if resolved is None:
         raise HTTPException(
@@ -1490,6 +1494,7 @@ async def get_trial_projected_transcript(
             original_artifact_storage,
             trial_id,
             lane_outputs=lane_outputs,
+            secrets=None,
         )
         if resolved is None:
             raise HTTPException(
@@ -1528,6 +1533,7 @@ async def get_trial_projected_transcript(
 async def download_trial_output(
     principal: CurrentUser,
     session: DbSession,
+    services: CoreServices,
     artifact_storage: ArtifactStorage,
     original_artifact_storage: OriginalArtifactStorage,
     lane_outputs: LaneOutputs,
@@ -1543,6 +1549,7 @@ async def download_trial_output(
         original_artifact_storage,
         trial_id,
         lane_outputs=lane_outputs,
+        secrets=services.secrets,
     )
     if resolved is None:
         raise HTTPException(
@@ -1568,6 +1575,7 @@ async def download_trial_output(
 async def get_trial_output(
     principal: CurrentUser,
     session: DbSession,
+    services: CoreServices,
     artifact_storage: ArtifactStorage,
     original_artifact_storage: OriginalArtifactStorage,
     lane_outputs: LaneOutputs,
@@ -1583,6 +1591,7 @@ async def get_trial_output(
         original_artifact_storage,
         trial_id,
         lane_outputs=lane_outputs,
+        secrets=services.secrets,
     )
     if resolved is None:
         raise HTTPException(
@@ -1607,6 +1616,7 @@ async def get_trial_output(
 async def download_trial_artifact(
     principal: CurrentUser,
     session: DbSession,
+    services: CoreServices,
     artifact_storage: ArtifactStorage,
     original_artifact_storage: OriginalArtifactStorage,
     lane_outputs: LaneOutputs,
@@ -1625,6 +1635,7 @@ async def download_trial_artifact(
         original_artifact_storage,
         trial_id,
         lane_outputs=lane_outputs,
+        secrets=services.secrets,
     )
     if resolved is None:
         raise HTTPException(
@@ -1650,6 +1661,7 @@ async def download_trial_artifact(
 async def get_trial_artifact(
     principal: CurrentUser,
     session: DbSession,
+    services: CoreServices,
     artifact_storage: ArtifactStorage,
     original_artifact_storage: OriginalArtifactStorage,
     lane_outputs: LaneOutputs,
@@ -1670,6 +1682,7 @@ async def get_trial_artifact(
         original_artifact_storage,
         trial_id,
         lane_outputs=lane_outputs,
+        secrets=services.secrets,
     )
     if resolved is None:
         raise HTTPException(
@@ -1732,6 +1745,7 @@ async def _run_folder_of(
     original_artifact_storage: OriginalArtifactStorage,
     lane_outputs: LaneOutputStorage | None,
     trial_id: UUID,
+    secrets: SecretStore | None,
 ) -> ResolvedTrialArtifacts:
     """The trial's run folder, for its submitter or an admin; 404 otherwise."""
     missing = HTTPException(
@@ -1745,6 +1759,7 @@ async def _run_folder_of(
         original_artifact_storage,
         trial_id,
         lane_outputs=lane_outputs,
+        secrets=secrets,
     )
     if resolved is None:
         raise missing
@@ -1821,6 +1836,7 @@ async def list_trial_files(
         original_artifact_storage,
         lane_outputs,
         trial_id,
+        secrets=None,
     )
     return await _read_resolved_artifact(resolved, list_run_files, directory)
 
@@ -1833,6 +1849,7 @@ async def list_trial_files(
 async def get_trial_file(
     principal: CurrentUser,
     session: DbSession,
+    services: CoreServices,
     artifact_storage: ArtifactStorage,
     original_artifact_storage: OriginalArtifactStorage,
     lane_outputs: LaneOutputs,
@@ -1847,6 +1864,7 @@ async def get_trial_file(
         original_artifact_storage,
         lane_outputs,
         trial_id,
+        secrets=services.secrets,
     )
     content = await _read_resolved_artifact(resolved, read_run_file, path)
     if content is None:
@@ -1865,6 +1883,7 @@ async def get_trial_file(
 async def download_trial_file(
     principal: CurrentUser,
     session: DbSession,
+    services: CoreServices,
     artifact_storage: ArtifactStorage,
     original_artifact_storage: OriginalArtifactStorage,
     lane_outputs: LaneOutputs,
@@ -1879,6 +1898,7 @@ async def download_trial_file(
         original_artifact_storage,
         lane_outputs,
         trial_id,
+        secrets=services.secrets,
     )
     download = await _open_resolved_download(resolved, open_run_file_download, path)
     if download is None:
@@ -1898,6 +1918,7 @@ async def download_trial_file(
 async def download_trial_run_folder(
     principal: CurrentUser,
     session: DbSession,
+    services: CoreServices,
     artifact_storage: ArtifactStorage,
     original_artifact_storage: OriginalArtifactStorage,
     lane_outputs: LaneOutputs,
@@ -1911,6 +1932,7 @@ async def download_trial_run_folder(
         original_artifact_storage,
         lane_outputs,
         trial_id,
+        secrets=services.secrets,
     )
     # Packing reads files only: release the pooled connection first.
     await session.close()
@@ -1975,8 +1997,10 @@ async def _resolve_trial_artifacts(
     trial_id: UUID,
     *,
     lane_outputs: LaneOutputStorage | None = None,
+    secrets: SecretStore | None,
 ) -> ResolvedTrialArtifacts | None:
-    """The trial's artifacts; a lane bucket outage is a 503."""
+    """The trial's artifacts, masked by the run's credentials when *secrets* is given;
+    a lane bucket outage or credentials that cannot be masked is a 503."""
     try:
         return await _resolve_trial_artifacts_or_raise(
             session,
@@ -1985,8 +2009,9 @@ async def _resolve_trial_artifacts(
             original_artifact_storage,
             trial_id,
             lane_outputs=lane_outputs,
+            secrets=secrets,
         )
-    except LaneOutputUnavailable as exc:
+    except (LaneOutputUnavailable, RunCredentialsUnmaskable) as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
         ) from exc
@@ -2000,6 +2025,7 @@ async def _resolve_trial_artifacts_or_raise(
     trial_id: UUID,
     *,
     lane_outputs: LaneOutputStorage | None = None,
+    secrets: SecretStore | None = None,
 ) -> ResolvedTrialArtifacts | None:
     """The trial's artifacts, raising `LaneOutputUnavailable` on an outage."""
     return await resolve_trial_artifacts(
@@ -2009,6 +2035,7 @@ async def _resolve_trial_artifacts_or_raise(
         storage=artifact_storage,
         original_storage=original_artifact_storage,
         lane_output_storage=lane_outputs,
+        secrets=secrets,
     )
 
 

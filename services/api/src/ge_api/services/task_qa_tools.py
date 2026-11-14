@@ -50,6 +50,7 @@ from ge_api.services.task_tree import (
 )
 from ge_api.services.trace_metrics import step_outline
 from ge_api.services.trial_artifacts import (
+    RunCredentialsUnmaskable,
     list_run_files,
     open_run_file_download,
     resolve_trial_artifacts,
@@ -484,14 +485,18 @@ class QaTools:
     async def _trial(self, args: dict[str, Any]) -> Any:
         """Authorize retained artifacts independently of their indexed score rows."""
         trial_id = await self._selected_trial(args)
-        resolved = await resolve_trial_artifacts(
-            self.db,
-            self.principal,
-            trial_id,
-            storage=self.reads.artifact_storage,
-            original_storage=self.reads.original_storage,
-            lane_output_storage=self.reads.lane_outputs,
-        )
+        try:
+            resolved = await resolve_trial_artifacts(
+                self.db,
+                self.principal,
+                trial_id,
+                storage=self.reads.artifact_storage,
+                original_storage=self.reads.original_storage,
+                lane_output_storage=self.reads.lane_outputs,
+                secrets=self.reads.services.secrets,
+            )
+        except RunCredentialsUnmaskable as exc:
+            raise HTTPException(503, str(exc)) from exc
         if resolved is None:
             raise HTTPException(404, "This trial's retained artifacts are unavailable")
         return resolved

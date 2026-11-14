@@ -594,3 +594,23 @@ async def test_implicit_trial_listing_omits_private_siblings(retained_tools, ses
         visible.trial_id,
         hidden.trial_id,
     }
+
+
+async def test_a_retained_file_is_masked_by_the_runs_exact_credentials(
+    retained_tools, session, api_app
+):
+    """TM-03: a chat reads a shipped run file through the run's exact scrubber, so a
+    saved key with no vendor shape (here the transcript's first words) is masked."""
+    from test_trial_artifacts_api import AGENT
+
+    from ge_api.services.job_log_redaction import record_job_log_redaction_context
+
+    tools, trial = retained_tools
+    await record_job_log_redaction_context(
+        session, api_app.state.services.secrets, trial.job_id, ["thinking about"]
+    )
+    await session.commit()
+    path = f"{trial.trial_name}/agent/{AGENT}.txt"
+    result = await tools.trial_file({"trial_id": str(trial.trial_id), "path": path})
+    assert "thinking about" not in result["content"]
+    assert "the task" in result["content"] and "done" in result["content"]
