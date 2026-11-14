@@ -1,0 +1,14 @@
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/alert-triage-error-resolver"
+  at: "2026-11-14T19:31:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because gcp-control-plane.md changed. Searched both notes for alert triage, alert-triage-reader, errorreporting and resolver: no match. Neither note was re-read."
+  details: "gcp-control-plane.md gained the reader's Error Reporting viewer role and the alert-triage-resolver account; nothing about capacity or usage metering changed."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/alert-triage-error-resolver"
+  at: "2026-11-14T19:31:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because gcp-control-plane.md changed. Searched both notes for alert triage, alert-triage-reader, errorreporting and resolver: no match. Neither note was re-read."
+  details: "gcp-control-plane.md gained the reader's Error Reporting viewer role and the alert-triage-resolver account; nothing about capacity or usage metering changed."
