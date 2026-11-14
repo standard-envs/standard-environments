@@ -109,12 +109,13 @@ class GithubGit:
         if kind != "push":
             return entry, self._backend(call, repo, page, level)
         before = self.refs(repo)
-        refused = self._root / "workflow-refused"  # the push hook leaves this file when it refuses
-        refused.unlink(missing_ok=True)
+        # The push hook leaves this file when it refuses; it sits in the repository's own git folder.
+        refused = self._root / f"{repo}.git" / "workflow-refused"
         answer = self._backend(call, repo, page, level, self._workflows(secret, repo), refused)
         entry["updates"] = self._moved(repo, before, self.refs(repo))
         if refused.exists():
             entry["refused"] = "workflow"
+            refused.unlink()
         return entry, answer
 
     def _secret(self, sent: str) -> str:

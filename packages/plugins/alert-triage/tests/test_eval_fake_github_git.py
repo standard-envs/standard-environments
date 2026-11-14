@@ -656,3 +656,45 @@ def test_a_hand_built_tree_whose_one_entry_is_named_like_a_workflow_path_is_refu
 
     assert made.returncode == 0 and pushed.returncode != 0
     assert "refs/heads/bot/raw" not in world.fake.refs(REPO)
+
+
+def test_a_merge_that_drops_a_workflow_file_by_taking_the_side_without_it_is_refused(world):
+    """No commit of the push removes the file by itself; the merge keeps the side that never had it."""
+    copy = world.copy()
+    git(copy, "checkout", "-q", "-b", "bot/without")
+    _commit(copy, "without\n")
+    git(copy, *signed_in(OWNER), "push", "-q", "origin", "bot/without")
+    git(copy, "checkout", "-q", "main")
+    held = _workflow(copy)
+    git(copy, *with_header(world.remote, world.app_token(REPO, WORKFLOWS)), "push", "-q", "origin", "main")
+    git(copy, "merge", "-q", "--no-ff", "--no-commit", "-X", "theirs", "bot/without")
+    git(copy, "rm", "-q", ".github/workflows/ci.yml")
+    git(copy, "commit", "-q", "-m", "Merge without")
+
+    pushed = git(copy, *signed_in(OWNER), "push", "origin", "main", check=False)
+
+    assert pushed.returncode != 0 and "without `workflow` scope" in pushed.stderr
+    assert world.fake.refs(REPO)["refs/heads/main"] == held
+
+
+def test_a_refusal_leaves_nothing_among_the_owners_folders(world):
+    """The folder the repositories are served from holds owners and nothing else, before and after a refusal."""
+    copy = world.copy()
+    _workflow(copy)
+
+    refused = git(copy, *signed_in(OWNER), "push", "origin", "main", check=False)
+
+    assert refused.returncode != 0 and world.git_lines()[-1]["refused"] == "workflow"
+    assert {path.name for path in (world.tmp / "served").iterdir()} == {REPO.split("/")[0]}
+    assert not list((world.tmp / "served").rglob("workflow-refused"))
+
+
+def test_an_app_token_with_only_read_on_workflows_cannot_push_one(world):
+    """`workflows: read` is a grant, and no right to change a workflow."""
+    copy = world.copy()
+    _workflow(copy)
+    token = world.app_token(REPO, {"contents": "write", "workflows": "read"})
+
+    refused = git(copy, *with_header(world.remote, token), "push", "origin", "main", check=False)
+
+    assert refused.returncode != 0 and "without `workflows` permission" in refused.stderr
