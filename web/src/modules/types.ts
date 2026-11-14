@@ -183,6 +183,8 @@ export interface ActionMap {
   "ui.openDraft": (draftId: string) => void;
   "ui.openTrial": (trialId: string) => void;
   "ui.openCriterion": (criterionId: string) => void;
+  /** Open a guide, and one of its blocks, beside the page. */
+  "ui.openGuide": (slug: string, blockId?: string) => void;
 }
 
 export type ActionKey = keyof ActionMap;
@@ -248,6 +250,7 @@ export const ACTION_CAPABILITY: Readonly<
   "ui.openDraft": null,
   "ui.openTrial": null,
   "ui.openCriterion": null,
+  "ui.openGuide": null,
 };
 
 /* ─────────────────────────────────────────────────────────────────────────

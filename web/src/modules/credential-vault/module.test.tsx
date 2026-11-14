@@ -12,7 +12,9 @@ import {
 } from "@/contracts";
 import * as fixtures from "@/data/fixtures";
 import { providerOptionsFromRoster } from "@/lib/credential-catalog";
+import { API_KEYS_GUIDE, CALL_MODELS_BLOCK } from "@/lib/guide-links";
 
+import { ModuleInstance } from "../host";
 import type { ActionMap, ModuleCapabilities } from "../types";
 import { today } from "./balance-field";
 import CredentialVault from "./module";
@@ -112,6 +114,7 @@ function VaultHarness({
       | "credentials.setDefault"
       | "credentials.update"
       | "credentials.checkUsage"
+      | "ui.openGuide"
     >
   >;
 }) {
@@ -152,6 +155,7 @@ function renderVault(
   const setDefault = actions["credentials.setDefault"] ?? vi.fn(async () => {});
   const update = actions["credentials.update"] ?? vi.fn(async () => {});
   const checkUsage = actions["credentials.checkUsage"] ?? vi.fn(async () => []);
+  const openGuide = actions["ui.openGuide"] ?? vi.fn();
   const result = render(
     <VaultHarness
       credentials={credentials}
@@ -164,10 +168,11 @@ function renderVault(
         "credentials.setDefault": setDefault,
         "credentials.update": update,
         "credentials.checkUsage": checkUsage,
+        "ui.openGuide": openGuide,
       }}
     />,
   );
-  return { ...result, add, revoke, setDefault, update, checkUsage };
+  return { ...result, add, revoke, setDefault, update, checkUsage, openGuide };
 }
 
 describe("what the vault shows", () => {
@@ -302,6 +307,7 @@ describe("what the vault shows", () => {
       "credentials.setDefault": vi.fn(async () => {}),
       "credentials.update": vi.fn(async () => {}),
       "credentials.checkUsage": checkUsage,
+      "ui.openGuide": vi.fn(),
     };
     const view = render(
       <CredentialVault
@@ -353,6 +359,7 @@ describe("what the vault shows", () => {
     ]);
     renderVault([credential()], { allowUsageCheck: true }, {
       "credentials.checkUsage": checkUsage,
+      "ui.openGuide": vi.fn(),
     });
     await user.click(screen.getByRole("button", { name: "Check usage" }));
     expect(screen.getByText(/5h <1% left/)).toBeInTheDocument();
@@ -409,6 +416,7 @@ describe("what the vault shows", () => {
           "credentials.setDefault": vi.fn(async () => {}),
           "credentials.update": vi.fn(async () => {}),
           "credentials.checkUsage": checkUsage,
+          "ui.openGuide": vi.fn(),
         }}
         capabilities={CAPS}
       />,
@@ -449,6 +457,53 @@ describe("what the vault shows", () => {
 
     expect(screen.getByText(/export OPENAI_BASE_URL=https:\/\/gateway\.example\/k\/oai_main\/v1/)).toBeInTheDocument();
     expect(screen.getAllByText("call models on this key with an SE key")).toHaveLength(1);
+  });
+
+  /** The button's click reaches the host callback, and its marker keeps Follow from replacing that guide. */
+  it("asks the host to open the call-models guide from a button under the gateway lines", async () => {
+    const gatewayEnv = {
+      OPENAI_API_KEY: "<your SE key>",
+      OPENAI_BASE_URL: "https://gateway.example/k/oai_main/v1",
+    };
+    const rows = [
+      credential({ label: "oai_main", gatewayEnv }),
+      credential({ id: "revoked", label: "old_key", gatewayEnv, revokedAt: "2026-11-09T00:00:00Z" }),
+    ];
+    const user = userEvent.setup();
+    const { openGuide } = renderVault(rows);
+
+    await user.click(screen.getByText("call models on this key with an SE key"));
+    const button = screen.getByRole("button", { name: "How to call models" });
+    // Marks a control that opens its guide itself, so Follow does not replace it with the row's own guide.
+    expect(button).toHaveAttribute("data-docs-opens-guide");
+    await user.click(button);
+
+    expect(openGuide).toHaveBeenCalledTimes(1);
+    expect(openGuide).toHaveBeenCalledWith(API_KEYS_GUIDE, CALL_MODELS_BLOCK);
+  });
+
+  /** Mounted through the real host, only the manifest's declared writes carry `ui.openGuide` to the button. */
+  it("reaches the host's openGuide action through the manifest's declared writes", async () => {
+    const openGuide = vi.fn();
+    const gatewayEnv = { OPENAI_BASE_URL: "https://gateway.example/k/oai_main/v1" };
+    const user = userEvent.setup();
+    render(
+      <ModuleInstance
+        instance={{ instanceId: "vault", moduleId: "credential-vault", config: {} }}
+        resources={{
+          credentials: [credential({ label: "oai_main", gatewayEnv })],
+          credentialOptions: OPTIONS,
+          credentialUsage: [],
+        }}
+        actions={{ "ui.openGuide": openGuide }}
+        capabilities={CAPS}
+      />,
+    );
+
+    await user.click(await screen.findByText("call models on this key with an SE key"));
+    await user.click(screen.getByRole("button", { name: "How to call models" }));
+
+    expect(openGuide).toHaveBeenCalledWith(API_KEYS_GUIDE, CALL_MODELS_BLOCK);
   });
 
   it("renders the hint and never anything that could be a secret", () => {
@@ -1110,6 +1165,7 @@ describe("a roster that arrives after the form is open", () => {
         "credentials.setDefault": vi.fn(async () => {}),
         "credentials.update": vi.fn(async () => {}),
         "credentials.checkUsage": vi.fn(async () => []),
+        "ui.openGuide": vi.fn(),
       },
       capabilities: CAPS,
     };
@@ -1166,6 +1222,7 @@ describe("a roster that arrives after the form is open", () => {
         "credentials.setDefault": vi.fn(async () => {}),
         "credentials.update": vi.fn(async () => {}),
         "credentials.checkUsage": vi.fn(async () => []),
+        "ui.openGuide": vi.fn(),
       },
       capabilities: CAPS,
     };

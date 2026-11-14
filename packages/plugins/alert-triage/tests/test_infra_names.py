@@ -47,3 +47,12 @@ def test_the_topic_gmail_is_told_to_publish_to_is_the_one_the_worker_subscribes_
     trigger = (REPO_ROOT / "infra/control-plane/dev/plugin_trigger.tf").read_text()
     topics = re.findall(r'\btopic\s*=\s*"([^"]+)"', trigger)
     assert sources.WATCH_TOPIC in topics
+
+
+def test_each_triage_account_is_given_roles_in_one_place_only():
+    """The plan tests pin one binding per account; a role given to it anywhere else would go unpinned."""
+    root = REPO_ROOT / "infra/control-plane/dev"
+    for account in ("alert_triage_reader", "alert_triage_resolver"):
+        member = f"google_service_account.{account}.email"
+        named = {path.name: path.read_text().count(member) for path in sorted(root.glob("*.tf"))}
+        assert {name: count for name, count in named.items() if count} == {"alert_triage.tf": 1}, account

@@ -40,7 +40,7 @@ broker checks on every call.
 
 | Operation | What it does |
 |---|---|
-| `taxonomy` | The registry's axes and terms, which filters and a benchmark's fields take. |
+| `taxonomy` | `BENCHMARK_TAXONOMY_REGISTRY`'s axes and terms, which a benchmark's fields take. A benchmark may pick every capability, and the domain `multiple` labels one spanning more domains than its 3 domain slots. Filters take the same keys, but no classified task carries `multiple`, so filtering on it finds only an unclassified task whose legacy domain is literally `multiple` (#1793). |
 | `search_benchmarks` | Current public publications, with how many members match. |
 | `search_tasks` | One page of public tasks, the total, and the total per benchmark. A row shows the generated summary when there is one and a compact `metadata` block. |
 | `grep_tasks` | The same filters and paging, narrowed by regular expressions over generated metadata. A hit carries the lines that matched. |
