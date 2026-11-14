@@ -471,6 +471,20 @@ async def test_the_outcome_backfill_hands_grader_refusals_the_store_resolver(
     assert all(f"grader_refusal: {trial_id}" in out for trial_id in trial_ids)
 
 
+def test_the_parser_accepts_the_grader_refusal_flag() -> None:
+    """Review (PR 1846): the handler tests build Namespaces by hand, so this pins the
+    flag operators type. Red with its registration removed: argparse exits 2."""
+    from ge_api import cli
+
+    args = cli.build_parser().parse_args(
+        ["attempt-outcome-backfill", "--include-grader-refusals", "--dry-run"]
+    )
+    default = cli.build_parser().parse_args(["attempt-outcome-backfill"])
+
+    assert args.include_grader_refusals is True
+    assert default.include_grader_refusals is False
+
+
 @pytest.mark.parametrize(
     ("limit", "after"), [(10, None), (None, UUID(int=1))], ids=["limit", "after"]
 )

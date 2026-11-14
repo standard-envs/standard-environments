@@ -390,6 +390,9 @@ async def backfill_grader_refusals(
                 ~Trial.harbor_payload.has_key(ATTEMPT_OUTCOME_KEY),
             )
             .execution_options(populate_existing=True)
+            # Review (PR 1846): `key_share=True` without `read` compiles to FOR NO KEY
+            # UPDATE on PostgreSQL. It conflicts with any concurrent UPDATE of the row,
+            # so an outcome write waits for this commit or is seen by this re-read.
             .with_for_update(key_share=True)
         )
         if locked is None:
