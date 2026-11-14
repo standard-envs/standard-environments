@@ -326,7 +326,8 @@ def test_the_gate_share_holds_the_measured_worker_and_temporal_tree(
     monkeypatch.setattr(bounded_suite, "INTERVAL", 0.01)
     killed: list[int] = []
     monkeypatch.setattr(bounded_suite.os, "kill", lambda pid, sig: killed.append(pid))
-    sizes = (482, 367, 214, 45, 32, 20)
+    sizes = (482, 367, 214, 45, 32, 19)
+    assert sum(sizes) == 1159
     table = f"10 1 {sizes[0] * 1024}\n" + "".join(
         f"{11 + i} 10 {mb * 1024}\n" for i, mb in enumerate(sizes[1:])
     )
