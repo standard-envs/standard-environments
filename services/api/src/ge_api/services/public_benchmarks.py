@@ -11,7 +11,7 @@ from typing import Any, NamedTuple, cast
 from uuid import UUID
 
 import sqlalchemy as sa
-from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.dialects.postgresql import array, insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import InstrumentedAttribute
 
@@ -53,6 +53,7 @@ from ge_api.schemas import (
     TaskRead,
 )
 from ge_api.services.analyze_parts import Part
+from ge_api.services.analyze_rebuild import request_rebuilds
 from ge_api.services.analyze_stats import public_sectors
 from ge_api.services.custom_benchmarks import MemberRow, list_members, load_owned
 from ge_api.services.leaderboard_model_groups import (
@@ -100,6 +101,9 @@ RUNS = "runs"
 ANALYSIS = "analysis"
 #: Starts a source digest with no stored part: the sector gate failed on that source.
 _ABSENT = "none:"
+#: The fixed-name parts a pass builds from a remembered source; every pass that commits
+#: keeps each one's digest, or for `analysis` its `none:` marker.
+SOURCED = (LEADERBOARD, ANALYSIS)
 #: The status part's digest, the literal the migration's trigger writes too; nothing
 #: compares it.
 _STATUS_DIGEST = "flag"
@@ -218,9 +222,8 @@ class _Label(NamedTuple):
 def _member_labels(reads: Sequence[TaskRead]) -> list[_Label]:
     """The terms of each family's newest member version: the labels the task list
     shows, never those of a version the stranger cannot read."""
-    # Review (labels by newest member, means from versions that ran) stands: the chart
-    # agrees with the task list, while the owner's board labels by the newest version
-    # that ran, so they differ for a doubled family whose versions carry other labels.
+    # The chart agrees with the task list; the owner's board labels by the newest
+    # version that ran, so the two differ for a doubled family whose versions differ.
     ordered = sorted(reads, key=lambda read: read.version)
     newest = {read.qualified_name: read for read in ordered}
     return [
@@ -599,9 +602,8 @@ def _analysis(
 def _analysis_source(leaderboard: str, labels: Sequence[_Label]) -> str:
     """Digest of the part's inputs: the leaderboard's source, the members' labels and
     the registry's wording of its terms."""
-    # Review (the digest covers every term's wording) stands: the registry is code, so
-    # its wording moves only with a deploy, costing one sub-second build per listing
-    # per release, after which the content check writes nothing.
+    # The registry is code, so its wording moves only with a deploy; each listing's next
+    # pass after one rebuilds this part once, and the content check then writes nothing.
     return _digest(
         [
             leaderboard,
@@ -734,8 +736,8 @@ async def refresh_listing(session: AsyncSession, listing: PublicBenchmark) -> in
     families = {(member.task.org, member.task.name) for member in members}
     # A built part waits for a run's end, which marks the board for a pass that builds
     # it once; a listing with no part yet builds from the scores so far, then holds.
-    # Review (held part lists other models than the leaderboard) does not hold as a bug:
-    # the hold is #1828's design, and `means` index the part's own `models`, never rows.
+    # A held part keeps its own `models`, which can differ from the live leaderboard's
+    # rows; `means` index those `models`, never leaderboard rows.
     held = kept not in (None, wanted, absent) and await run_going_on(
         session, families, counted_trials(STRANGER)
     )
@@ -748,6 +750,8 @@ async def refresh_listing(session: AsyncSession, listing: PublicBenchmark) -> in
         board = _leaderboard(items, benchmark.name, len(members))
         documents.append(_Document(LEADERBOARD, board.model_dump(mode="json")))
         sources[LEADERBOARD] = source
+    # The landing's Analysis section draws this part and stays hidden while it is
+    # absent, so the part can be stored before that page reads it.
     if stale[ANALYSIS]:
         analysis = None
         if items:
@@ -790,3 +794,20 @@ async def refresh_listed(
         )
         if listing is not None:
             await refresh_listing(session, listing)
+
+
+async def ask_unsourced_listings(sessions: async_sessionmaker[AsyncSession]) -> int:
+    """Ask a pass, marking no board, for each listing missing a `SOURCED` digest, so an
+    existing listing gets a new part on the first deployment that writes it; a count."""
+    # A pass that raises keeps no digest, so its listing is asked again each deployment,
+    # as a board whose build fails is; a pass that commits keeps them all (`SOURCED`).
+    async with sessions() as session, session.begin():
+        listed = list(
+            await session.scalars(
+                sa.select(PublicBenchmark.benchmark_id).where(
+                    ~PublicBenchmark.source_digests.has_all(array(SOURCED))
+                )
+            )
+        )
+        request_rebuilds(session, [("benchmark", listed_id) for listed_id in listed])
+    return len(listed)

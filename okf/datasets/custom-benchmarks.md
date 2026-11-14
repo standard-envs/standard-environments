@@ -411,7 +411,10 @@ failed one awaiting its automatic retry), the pass keeps the stored part and its
 with a trial the stranger counts (`counted_trials(STRANGER)`), as each board counts only its builder's (#1830), so an
 owner-only run, which moves no public figure, holds nothing. The run's end
 marks every board holding a family it ran, and the pass that mark asks for builds the part once. A listing's first
-build is never held: a listing with no part yet builds once from the scores so far, then holds. With no run going, the pass that rewrites the `leaderboard` part rewrites this one too. This
+build is never held: a listing with no part yet builds once from the scores so far, then holds. Existing listings
+get a new part on the first deployment that writes it, without waiting for a run: the start-up step asks one pass,
+marking no board, of each listing missing the digest of a part `SOURCED` names (`leaderboard`, `analysis`), and every
+pass that commits keeps each one's digest or `none:` marker (`ask_unsourced_listings`). With no run going, the pass that rewrites the `leaderboard` part rewrites this one too. This
 delays a result a signed-out visitor expects, on every lane alike: while any such run on a member's family is going, the
 public Benchmarks page's Analysis charts keep their figures from before it (models, means, counts and wording) while the
 Leaderboard above them moves, and a gate-failed listing stays absent until the run ends. The `status` part does not say

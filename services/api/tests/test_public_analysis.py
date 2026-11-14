@@ -24,14 +24,17 @@ from test_custom_benchmark_rounds_api import (
     _trial,
 )
 from test_public_benchmarks import _listed, _parts, _refresh, _second_run, _settle
+from test_score_projection import _sessions
 from test_watched_groups import _slot
 
 from ge_api.db.tables import (
     AnalyzeModelStats,
+    CustomBenchmarkTask,
     DraftRevision,
     DraftRevisionRun,
     PublicBenchmark,
     PublicBenchmarkPart,
+    RunGroup,
     Task,
     TaskTaxonomyAssignment,
     TaskTaxonomyClassificationRun,
@@ -41,6 +44,7 @@ from ge_api.leaderboard_model_schemas import (
     LeaderboardModelSettingsWrite,
 )
 from ge_api.services import analyze_parts, analyze_stats, public_benchmarks
+from ge_api.services.analyze_rebuild import rebuild_owner
 from ge_api.services.analyze_stats import BoardSource, _document, _group_windows
 from ge_api.services.benchmark_publishing import set_published
 from ge_api.services.custom_benchmark_run_scores import private_group_scope
@@ -50,10 +54,16 @@ from ge_api.services.leaderboard_model_groups import (
     read_model_settings,
     write_model_settings,
 )
-from ge_api.services.public_benchmarks import ANALYSIS, LEADERBOARD, refresh_listing
+from ge_api.services.public_benchmarks import (
+    ANALYSIS,
+    LEADERBOARD,
+    refresh_listed,
+    refresh_listing,
+)
 from ge_api.services.public_benchmarks import STRANGER as PUBLIC_VIEWER
 from ge_api.services.run_visibility import counted_trials
 from ge_api.testing import drain_score_queue
+from ge_core.harbor.attempt_outcome import ATTEMPT_OUTCOME_KEY
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
@@ -142,11 +152,16 @@ async def _model_groups(session, benchmark, tasks, models, newest: int):
     return context.row
 
 
-async def _labelled(session, newest: int = 1):
-    """A published, listed benchmark of labelled tasks with one round per model."""
+async def _labelled(session, newest: int = 1, unrun: dict | None = None):
+    """A published, listed benchmark of labelled tasks with one round per model; a
+    model never runs the task indices *unrun* gives it."""
     plan = [(d, j % 2) for d, size in enumerate(SIZES) for j in range(size)]
     rewards = {
-        model: tuple(reward(d, c) for d, c in plan) for model, reward in MODELS.items()
+        model: tuple(
+            None if index in (unrun or {}).get(model, ()) else reward(d, c)
+            for index, (d, c) in enumerate(plan)
+        )
+        for model, reward in MODELS.items()
     }
     benchmark, tasks, _ = await _scored(session, rewards)
     for task, (d, c) in zip(tasks, plan, strict=True):
@@ -555,6 +570,90 @@ async def test_an_owner_only_run_going_on_holds_no_part(session, users, monkeypa
     assert calls == [1]
 
 
+async def test_a_draft_revision_run_going_on_holds_no_part(session, users, monkeypatch):
+    """A draft revision's trials count for no stranger, so its run still going holds no
+    part either: a relabel rewrites the part at once."""
+    listing, benchmark, tasks = await _labelled(session)
+    await _refresh(session, listing)
+    group = await _group(session, benchmark, [tasks[0]])
+    revision = await _slot_revision(session, group, tasks[0])
+    job, _ = await _trial(
+        session, group, tasks[0], model="model-g", reward=None, digest=revision
+    )
+    job.status = RunStatus.RUNNING
+    draft = await session.scalar(
+        sa.select(DraftRevision.revision_id).where(
+            DraftRevision.harbor_digest == revision
+        )
+    )
+    # As launching a draft revision records the job.
+    session.add(DraftRevisionRun(job_id=job.job_id, revision_id=draft, digest=revision))
+    await _slot(session, group, tasks[0], job)
+    await session.flush()
+    calls = _sectors_counting(monkeypatch)
+    await session.execute(
+        sa.update(TaskTaxonomyAssignment)
+        .where(
+            TaskTaxonomyAssignment.task_id == tasks[0].task_id,
+            TaskTaxonomyAssignment.axis == "domain",
+        )
+        .values(term_key=DOMAINS[3])
+    )
+    await _refresh(session, listing)
+    assert calls == [1]
+
+
+async def test_failed_attempts_count_only_tasks_a_row_sampled_and_no_mean(
+    session, users
+):
+    """As on the app's board: a member every model only failed is in no count, and one
+    model-a failed but model-b scored counts, ungraded in model-a's mean."""
+    unrun = {"model-a": (0, 1), "model-b": (0,)}
+    listing, benchmark, tasks = await _labelled(session, unrun=unrun)
+    group = await session.scalar(
+        sa.select(RunGroup).where(
+            RunGroup.custom_benchmark_id == benchmark.benchmark_id
+        )
+    )
+    for model, indices in unrun.items():
+        for index in indices:
+            _, trial = await _trial(
+                session, group, tasks[index], model=model, reward=None, cost=0.25
+            )
+            # As ingest records a failed attempt; an exception alone makes it void.
+            trial.harbor_payload = {
+                **trial.harbor_payload,
+                ATTEMPT_OUTCOME_KEY: "failed",
+            }
+    await session.flush()
+    await _refresh(session, listing)
+    part = (await _parts(session, listing))[ANALYSIS]
+    assert [d["tasks"] for d in part["domains"]] == [11, 10, 8, 3]
+    order = [m["model"] for m in part["models"]]
+    pairs = {
+        p["capability"]: (p["tasks"], dict(zip(order, p["means"], strict=True)))
+        for p in part["pairs"]
+        if p["domain"] == DOMAINS[0]
+    }
+    reward_a, reward_b = MODELS["model-a"], MODELS["model-b"]
+    assert pairs == {
+        CAPABILITIES[0]: (
+            5,
+            {
+                "model-a": {"mean": reward_a(0, 0), "scored": 5},
+                "model-b": {"mean": reward_b(0, 0), "scored": 5},
+            },
+        ),
+        CAPABILITIES[1]: (
+            6,
+            {
+                "model-a": {"mean": reward_a(0, 1), "scored": 5},
+                "model-b": {"mean": reward_b(0, 1), "scored": 6},
+            },
+        ),
+    }
+
+
 async def test_a_score_landing_mid_run_moves_the_leaderboard_and_holds_the_part(
     session, users, monkeypatch
 ):
@@ -606,6 +705,103 @@ async def test_a_listing_never_built_builds_during_a_run(session, users):
     await _going_run(session, benchmark, tasks[0])
     await _refresh(session, listing)
     assert ANALYSIS in await _parts(session, listing)
+
+
+async def _startup(session, monkeypatch) -> set:
+    """The owners a deployment's start-up step asks a listing pass for."""
+    asked: set = set()
+    real = public_benchmarks.request_rebuilds
+
+    def record(target, owners, **kwargs):
+        """Note the ask, then make it."""
+        owners = list(owners)
+        asked.update(owners)
+        real(target, owners, **kwargs)
+
+    monkeypatch.setattr(public_benchmarks, "request_rebuilds", record)
+    await analyze_stats.backfill_board_sections(_sessions(session))
+    return asked
+
+
+async def _pass(session, listing, benchmark) -> None:
+    """The asked pass as the worker runs it: rebuild the marked boards, then refresh."""
+    await rebuild_owner(_sessions(session), "benchmark", benchmark.benchmark_id)
+    await refresh_listed(_sessions(session), benchmark.benchmark_id)
+    await session.refresh(listing)
+
+
+async def test_a_gate_failed_listing_is_asked_one_pass_across_two_startups(
+    session, users, monkeypatch
+):
+    """An unlabelled listing no pass built is asked at start-up, marking no board; its
+    pass keeps the leaderboard digest and the `none:` marker, so the next asks none."""
+    listing, benchmark, *_ = await _listed(session)
+    assert listing.source_digests == {}
+    assert await _startup(session, monkeypatch) == {
+        ("benchmark", benchmark.benchmark_id)
+    }
+    assert await analyze_stats.marked_owners(session) == set()
+    await _pass(session, listing, benchmark)
+    assert {LEADERBOARD, ANALYSIS} <= set(listing.source_digests)
+    assert listing.source_digests[ANALYSIS].startswith(public_benchmarks._ABSENT)
+    assert await _startup(session, monkeypatch) == set()
+
+
+async def test_a_listing_asked_mid_run_builds_once_then_holds(
+    session, users, monkeypatch
+):
+    """A listing asked at start-up mid-run builds its part from the scores so far, then
+    holds a relabel; a start-up asks no listing that holds its digests."""
+    listing, benchmark, tasks = await _labelled(session)
+    await _going_run(session, benchmark, tasks[0])
+    assert await _startup(session, monkeypatch) == {
+        ("benchmark", benchmark.benchmark_id)
+    }
+    await _pass(session, listing, benchmark)
+    built, kept = await _parts(session, listing), listing.source_digests[ANALYSIS]
+    assert ANALYSIS in built
+    await session.execute(
+        sa.update(TaskTaxonomyAssignment)
+        .where(
+            TaskTaxonomyAssignment.task_id == tasks[0].task_id,
+            TaskTaxonomyAssignment.axis == "domain",
+        )
+        .values(term_key=DOMAINS[3])
+    )
+    await _pass(session, listing, benchmark)
+    held = await _parts(session, listing)
+    assert (held[ANALYSIS], listing.source_digests[ANALYSIS]) == (built[ANALYSIS], kept)
+    assert await _startup(session, monkeypatch) == set()
+
+
+async def test_a_doubled_family_takes_its_newest_member_versions_labels(session, users):
+    """Two readable member versions of one family with other labels: the newer one's
+    labels drive the part, as the task list shows that version."""
+    listing, benchmark, tasks = await _labelled(session)
+    newer = Task(
+        org=tasks[0].org,
+        name=tasks[0].name,
+        version=2,
+        digest=_digest(f"task-{uuid4()}"),
+        archive_digest=_digest(f"archive-{uuid4()}"),
+        contributor_id=OWNER,
+        title=tasks[0].title,
+    )
+    session.add(newer)
+    await session.flush()
+    await _label(session, newer, DOMAINS[3], CAPABILITIES[0])
+    session.add(
+        CustomBenchmarkTask(
+            benchmark_id=benchmark.benchmark_id,
+            ordinal=len(tasks),
+            task_id=newer.task_id,
+            task_digest=newer.digest,
+        )
+    )
+    await session.flush()
+    await _refresh(session, listing)
+    part = (await _parts(session, listing))[ANALYSIS]
+    assert [d["tasks"] for d in part["domains"]] == [11, 10, 8, 4]
 
 
 async def test_a_task_with_only_a_legacy_label_counts_as_unlabelled(session, users):

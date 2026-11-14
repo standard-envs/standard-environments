@@ -789,10 +789,9 @@ async def public_sectors(
     ]
     compared, shared = _compared(cells, chosen["complete"])
     tasks = await session.scalars(sa.text(q.TASKS), {"trials": trials})
-    # Review (whole build, `_failed_attempts`) stands: it measured 0.6-0.8 s on 330
-    # tasks, 10 models (2026-11-13) once per source change; splitting `_axis` forks the
-    # math, and the failed attempts put failed-only tasks in `tasks`, which the part's
-    # domain counts and `unlabelled` read.
+    # The whole build runs once per source change, 0.6-0.8 s on 330 tasks and 10 models
+    # (measured 2026-11-13): splitting `_axis` would fork the math, and `tasks` takes
+    # failed attempts as `_document` does, so the part's counts match the app's section.
     sectors = await asyncio.to_thread(
         board_sectors,
         labels,
@@ -1734,8 +1733,8 @@ FRONTIER_FIELDS = ("complete",)
 
 
 async def backfill_board_sections(sessions: async_sessionmaker[AsyncSession]) -> int:
-    """Mark each built board, a model setup's too, missing a field `BOARD_SECTIONS`,
-    `USAGE_ROUND_FIELDS`, `STATS_FIELDS` or `FRONTIER_FIELDS` names; a count."""
+    """Mark each built board (a model setup's too) missing a `BOARD_SECTIONS`, round,
+    stats or frontier field, and ask a pass of each listing missing a `SOURCED` part."""
     # Group, dataset and model setup boards get these sections; a judge board's never.
     # Review finding (PR 1371, batch or cap these rebuilds) does not hold: on production
     # (read-only, 2026-11-01) the pass finds 15 boards of 9 owners, once, and this repo
@@ -1801,7 +1800,10 @@ async def backfill_board_sections(sessions: async_sessionmaker[AsyncSession]) ->
                 await mark_setups(session, kind, [settings for settings, _ in held])
                 request_rebuilds(session, [(kind, o) for o in {o for _, o in held}])
                 marked += len(held)
-    return marked
+    # A listing's missing part is in its own row, not a board: its pass is asked alone.
+    from ge_api.services.public_benchmarks import ask_unsourced_listings
+
+    return marked + await ask_unsourced_listings(sessions)
 
 
 async def _saved_families(
