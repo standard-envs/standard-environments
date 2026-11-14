@@ -536,3 +536,63 @@ def test_a_workflow_file_whose_name_git_would_print_in_quotes_is_refused_too(wor
 
     assert refused.returncode != 0 and "without `workflow` scope" in refused.stderr
     assert world.fake.refs(REPO) == before
+
+
+def test_a_file_elsewhere_whose_name_only_holds_the_workflow_folder_after_a_line_break_pushes(world):
+    """Git allows a line break in a name; `notes<break>.github/workflows/x.txt` is no workflow file."""
+    copy = world.copy()
+    folder = copy / "notes\n.github" / "workflows"
+    folder.mkdir(parents=True)
+    (folder / "example.txt").write_text("notes\n")
+    git(copy, "add", "-A")
+    git(copy, "commit", "-q", "-m", "Fix: notes")
+    tip = git(copy, "rev-parse", "HEAD").stdout.strip()
+
+    git(copy, *signed_in(OWNER), "push", "-q", "origin", "main")
+
+    assert world.fake.refs(REPO)["refs/heads/main"] == tip
+
+
+def test_a_first_commit_of_an_unrelated_history_that_holds_a_workflow_is_refused(world):
+    """A commit with no parent changes every file it holds, the workflow among them."""
+    copy = world.copy()
+    git(copy, "checkout", "-q", "--orphan", "bot/gcp-0.new")
+    _workflow(copy)
+
+    refused = git(copy, *signed_in(OWNER), "push", "origin", "bot/gcp-0.new", check=False)
+
+    assert refused.returncode != 0 and "without `workflow` scope" in refused.stderr
+
+
+def test_a_workflow_file_a_branch_already_holds_can_be_committed_again_but_not_changed(world):
+    """GitHub lets a sign-in commit a workflow that another branch has at that path with those bytes."""
+    copy = world.copy()
+    git(copy, "checkout", "-q", "-b", "bot/gcp-0.abc")
+    git(copy, "checkout", "-q", "main")
+    _workflow(copy)
+    git(copy, *with_header(world.remote, world.app_token(REPO, WORKFLOWS)), "push", "-q", "origin", "main")
+    git(copy, "checkout", "-q", "bot/gcp-0.abc")
+    same = _workflow(copy)
+
+    git(copy, *signed_in(OWNER), "push", "-q", "origin", "bot/gcp-0.abc")
+    assert world.fake.refs(REPO)["refs/heads/bot/gcp-0.abc"] == same
+
+    _workflow(copy, "on: pull_request_target\n")
+    changed = git(copy, *signed_in(OWNER), "push", "origin", "bot/gcp-0.abc", check=False)
+    assert changed.returncode != 0 and world.fake.refs(REPO)["refs/heads/bot/gcp-0.abc"] == same
+
+
+def test_a_replace_ref_pushed_first_does_not_hide_a_workflow_commit(world):
+    """`refs/replace/<commit>` tells git to read another commit in its place; the check reads the commit itself."""
+    copy = world.copy()
+    git(copy, "checkout", "-q", "-b", "bot/plain")
+    plain = _commit(copy, "plain\n")
+    git(copy, *signed_in(OWNER), "push", "-q", "origin", "bot/plain")
+    git(copy, "checkout", "-q", "-b", "bot/hidden", "main")
+    hidden = _workflow(copy)
+    git(copy, "replace", hidden, plain)
+    git(copy, *signed_in(OWNER), "push", "-q", "origin", "refs/replace/*:refs/replace/*")
+
+    pushed = git(copy, "--no-replace-objects", *signed_in(OWNER), "push", "origin", "bot/hidden", check=False)
+
+    assert pushed.returncode != 0 and "refs/heads/bot/hidden" not in world.fake.refs(REPO)

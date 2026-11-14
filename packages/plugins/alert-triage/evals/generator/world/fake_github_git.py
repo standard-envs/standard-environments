@@ -132,6 +132,7 @@ class GithubGit:
         the push hook says to a push that changes a workflow file, and `refused` the file it then leaves."""
         env = {
             "PATH": os.environ.get("PATH", ""),
+            "GIT_NO_REPLACE_OBJECTS": "1",
             "GIT_CONFIG_NOSYSTEM": "1",
             "GIT_CONFIG_GLOBAL": "/dev/null",
             "GIT_PROJECT_ROOT": str(self._root),
@@ -173,6 +174,11 @@ class GithubGit:
 
     def _git(self, repo: str, *args: str, check: bool = True) -> subprocess.CompletedProcess[bytes]:
         """Run one local git command on a served repository, reading no config of this machine."""
-        env = {"PATH": os.environ.get("PATH", ""), "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null"}
+        env = {
+            "PATH": os.environ.get("PATH", ""),
+            "GIT_NO_REPLACE_OBJECTS": "1",  # a pushed `refs/replace/` ref changes nothing a reader sees
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CONFIG_GLOBAL": "/dev/null",
+        }
         argv = ["git", "--git-dir", str(self._root / f"{repo}.git"), *args]
         return subprocess.run(argv, capture_output=True, env=env, check=check)

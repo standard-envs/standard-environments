@@ -1,20 +1,63 @@
-#!/bin/sh
-# The eval's stand-in for GitHub's rule that a push changing a workflow file needs the right to.
-# EVAL_WORKFLOW_REFUSAL is the refusal with %s for the file; it is empty for a pusher who may.
-[ -n "$EVAL_WORKFLOW_REFUSAL" ] || exit 0
-while read -r old new ref; do
-    case "$new" in *[!0]*) ;; *) continue ;; esac
-    if ! git rev-list "$new" --not --all >/dev/null; then
-        echo "the workflow check could not read this push" >&2
-        exit 1
-    fi
-    # Every file a commit the server lacks changed; for a merge, the files it left unlike every parent.
-    # -z gives each name as its bytes: without it git puts a name with other than plain letters in quotes.
-    path=$(git log -z --format= --name-only -c "$new" --not --all | tr '\0' '\n' | grep -m 1 '^\.github/workflows/')
-    if [ -n "$path" ]; then
-        # shellcheck disable=SC2059
-        printf "$EVAL_WORKFLOW_REFUSAL\n" "$path" >&2
-        : > "$EVAL_WORKFLOW_REFUSED"
-        exit 1
-    fi
-done
+#!/usr/bin/env python3
+"""The eval's stand-in for GitHub's rule that a push changing a workflow file needs the right to.
+EVAL_WORKFLOW_REFUSAL: the refusal, %s for the file, empty for one who may. A refusal leaves EVAL_WORKFLOW_REFUSED."""
+
+import os
+import subprocess
+import sys
+
+WORKFLOWS = b".github/workflows"
+
+
+def git(*args: bytes | str, check: bool = True) -> subprocess.CompletedProcess[bytes]:
+    """Run git on the repository being pushed to, reading every object as it is stored."""
+    env = os.environ | {"GIT_NO_REPLACE_OBJECTS": "1"}
+    return subprocess.run(["git", *args], check=check, capture_output=True, env=env)
+
+
+def changed(commit: bytes) -> list[bytes]:
+    """The workflow files `commit` changed; for a merge, those it left unlike every parent."""
+    listed = git("diff-tree", "--no-commit-id", "--name-only", "-r", "-c", "--root", "-z", commit, "--", WORKFLOWS)
+    return [path for path in listed.stdout.split(b"\0") if path]
+
+
+def held(commit: bytes, path: bytes, branches: list[bytes]) -> bool:
+    """Whether a branch the server already has holds this file with these bytes, which GitHub lets through."""
+    mine = git("rev-parse", "-q", "--verify", commit + b":" + path, check=False).stdout.strip()
+    theirs = {git("rev-parse", "-q", "--verify", tip + b":" + path, check=False).stdout.strip() for tip in branches}
+    return bool(mine) and mine in theirs
+
+
+def refused(new: bytes) -> bytes | None:
+    """The first workflow file the commits the server lacks change, unless a branch already holds it as it is."""
+    branches = git("for-each-ref", "--format=%(objectname)", "refs/heads").stdout.split()
+    for commit in git("rev-list", new, "--not", "--all").stdout.split():
+        for path in changed(commit):
+            if not held(commit, path, branches):
+                return path
+    return None
+
+
+def main() -> int:
+    """Read each ref the push moves and refuse the push when one brings a workflow change."""
+    refusal = os.environ.get("EVAL_WORKFLOW_REFUSAL", "")
+    if not refusal:
+        return 0
+    try:
+        for line in sys.stdin.buffer:
+            _, new, _ = line.split()
+            if not new.strip(b"0"):
+                continue  # all zeroes is git's word for a deleted ref: no commit comes with it
+            path = refused(new)
+            if path is not None:
+                print(refusal % path.decode(errors="replace"), file=sys.stderr)
+                open(os.environ["EVAL_WORKFLOW_REFUSED"], "w").close()
+                return 1
+    except (subprocess.CalledProcessError, ValueError):
+        print("the workflow check could not read this push", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
