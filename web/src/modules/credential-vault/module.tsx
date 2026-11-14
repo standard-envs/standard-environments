@@ -58,6 +58,7 @@ import {
   secretDescriptor,
   type ProviderOption,
 } from "@/lib/credential-catalog";
+import { API_KEYS_GUIDE, CALL_MODELS_BLOCK } from "@/lib/guide-links";
 import { cn } from "@/lib/utils";
 
 import type { ModuleProps } from "../types";
@@ -78,6 +79,7 @@ type Props = ModuleProps<
   | "credentials.setDefault"
   | "credentials.update"
   | "credentials.checkUsage"
+  | "ui.openGuide"
 >;
 
 export default function CredentialVault({
@@ -224,6 +226,8 @@ export default function CredentialVault({
               void actions["credentials.setDefault"](credential.id)
             }
             onRevoke={() => void actions["credentials.revoke"](credential.id)}
+            onOpenGuide={/** Ask the host to open the call-models section of the API keys guide. */ () =>
+              actions["ui.openGuide"](API_KEYS_GUIDE, CALL_MODELS_BLOCK)}
             onUpdate={(patch) => actions["credentials.update"](credential.id, patch)}
           />
         ))}
@@ -328,6 +332,7 @@ function CredentialRow({
   checking,
   onRevoke,
   onSetDefault,
+  onOpenGuide,
   onUpdate,
 }: {
   credential: Credential;
@@ -344,6 +349,8 @@ function CredentialRow({
   checking: boolean;
   onRevoke: () => void;
   onSetDefault: () => void;
+  /** Opens the guide section that says how to call models on this key. */
+  onOpenGuide: () => void;
   onUpdate: (patch: CredentialPatch) => Promise<void>;
 }) {
   const [editing, setEditing] = useState(false);
@@ -437,6 +444,9 @@ function CredentialRow({
                   .map(([name, value]) => `export ${name}=${value}`)
                   .join("\n")}
               </pre>
+              <Button size="sm" className="mt-1" data-docs-opens-guide="" onClick={onOpenGuide}>
+                How to call models
+              </Button>
             </details>
           ) : null}
           {!usage && checking && !revoked ? (
