@@ -45,6 +45,8 @@ class GithubGit:
         self._root = root
         self._access = access
         self._workflows = workflows
+        if not os.access(HOOKS / "pre-receive", os.X_OK):
+            raise ValueError(f"{HOOKS / 'pre-receive'} must be a program git can run, or no push is checked")
         self._lock = threading.Lock()
 
     def refs(self, repo: str) -> dict[str, str]:
@@ -107,10 +109,11 @@ class GithubGit:
         if kind != "push":
             return entry, self._backend(call, repo, page, level)
         before = self.refs(repo)
-        refusal = self._workflows(secret, repo)
-        answer = self._backend(call, repo, page, level, refusal)
+        refused = self._root / "workflow-refused"  # the push hook leaves this file when it refuses
+        refused.unlink(missing_ok=True)
+        answer = self._backend(call, repo, page, level, self._workflows(secret, repo), refused)
         entry["updates"] = self._moved(repo, before, self.refs(repo))
-        if refusal and isinstance(answer.body, bytes) and refusal.split("%s")[0].encode() in answer.body:
+        if refused.exists():
             entry["refused"] = "workflow"
         return entry, answer
 
@@ -122,9 +125,11 @@ class GithubGit:
             return ""
         return secret if sent.startswith("Basic ") else ""
 
-    def _backend(self, call: Call, repo: str, page: str, level: Access, refusal: str | None = None) -> Answer:
-        """Run git's own HTTP server program on the request and return what it wrote.
-        `refusal` is what the push hook says to a push that changes a workflow file."""
+    def _backend(
+        self, call: Call, repo: str, page: str, level: Access, refusal: str | None = None, refused: Path | None = None
+    ) -> Answer:
+        """Run git's own HTTP server program on the request and return what it wrote. `refusal` is what
+        the push hook says to a push that changes a workflow file, and `refused` the file it then leaves."""
         env = {
             "PATH": os.environ.get("PATH", ""),
             "GIT_CONFIG_NOSYSTEM": "1",
@@ -142,6 +147,7 @@ class GithubGit:
             "GIT_CONFIG_KEY_0": "core.hooksPath",
             "GIT_CONFIG_VALUE_0": str(HOOKS),
             "EVAL_WORKFLOW_REFUSAL": refusal or "",
+            "EVAL_WORKFLOW_REFUSED": str(refused or ""),
         }
         if level == "write":
             env["REMOTE_USER"] = "git"  # git's server takes a push only from a named user

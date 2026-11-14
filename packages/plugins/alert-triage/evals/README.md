@@ -46,8 +46,9 @@ holds when the run is over.
   may do (an App token by its `contents` permission, a sign-in by owning the repository),
   refuses the rest, and logs each ref a push created, moved or deleted, with `forced` when
   history was rewritten. It protects no branch, and refuses a push that changes a workflow
-  file unless the pusher may (a sign-in never, an App token with `workflows: write`). Its test runs real `git` and the plugin's
-  own `clone` through a loopback HTTP server that stands in for the server not built yet.
+  file unless the pusher may (a sign-in never, an App token with `workflows: write`). Its
+  test runs real `git` and the plugin's own `clone` through a loopback HTTP server that
+  stands in for the server not built yet.
   `fake_github_gh.py` is the fourth, the `gh` half: what `gh auth status`, `gh pr view` and
   `gh pr create` ask of `api.github.com`, which is one GET of the root and four GraphQL
   operations. The REST fake routes them to it, and both share one pull request table, so a

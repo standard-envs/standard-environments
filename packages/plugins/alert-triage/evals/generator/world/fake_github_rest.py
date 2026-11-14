@@ -130,9 +130,12 @@ class GithubRest:
         None for a sign-in whose scopes hold `workflow` and an App token minted with `workflows: write`."""
         with self._lock:
             token = self._tokens.get(secret)
-            if token is None:
+            if secret in self._users:
+                # Review (headless, 2026-11-14), not changed: one scope list for every sign-in. The plugin
+                # refuses a grant holding `workflow` (`github_sign_in.py:63`), so no sign-in here differs.
                 return None if "workflow" in SCOPES.split(", ") else OAUTH_WORKFLOW
-            return None if token["permissions"].get("workflows") == "write" else APP_WORKFLOW
+            may = token and repo in token["repositories"] and token["permissions"].get("workflows") == "write"
+            return None if may else APP_WORKFLOW
 
     def answer(self, call: Call) -> Answer:
         """Answer one request, one at a time, and log it without any token it carried or returned."""

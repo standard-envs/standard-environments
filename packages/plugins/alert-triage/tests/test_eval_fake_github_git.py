@@ -447,3 +447,77 @@ def test_a_branch_made_from_commits_the_server_already_holds_is_no_workflow_chan
     git(copy, *signed_in(OWNER), "push", "-q", "origin", "bot/gcp-0.def")
 
     assert world.fake.refs(REPO)["refs/heads/bot/gcp-0.def"] == tip
+
+
+WORKFLOWS = {"contents": "write", "workflows": "write"}
+
+
+def test_a_workflow_change_made_inside_a_merge_commit_is_refused(world):
+    """Two branches merged, with the workflow edited in the merge itself: no plain commit holds the change."""
+    copy = world.copy()
+    _workflow(copy)
+    git(copy, *with_header(world.remote, world.app_token(REPO, WORKFLOWS)), "push", "-q", "origin", "main")
+    git(copy, "checkout", "-q", "-b", "side")
+    (copy / "side.txt").write_text("side\n")
+    git(copy, "add", "-A")
+    git(copy, "commit", "-q", "-m", "Fix: side")
+    git(copy, "checkout", "-q", "-b", "bot/gcp-0.abc", "main")
+    _commit(copy, "one\n")
+    git(copy, "merge", "-q", "--no-ff", "--no-commit", "side")
+    (copy / ".github" / "workflows" / "ci.yml").write_text("on: pull_request_target\n")
+    git(copy, "commit", "-q", "-am", "Merge side")
+
+    refused = git(copy, *signed_in(OWNER), "push", "origin", "bot/gcp-0.abc", check=False)
+
+    assert refused.returncode != 0 and "without `workflow` scope" in refused.stderr
+    assert "refs/heads/bot/gcp-0.abc" not in world.fake.refs(REPO)
+
+
+def test_a_branch_that_takes_in_the_servers_main_with_its_workflow_change_still_pushes(world):
+    """The workflow change came from `main`, which the server holds; merging it is no change of the pusher's."""
+    copy = world.copy()
+    git(copy, "checkout", "-q", "-b", "bot/gcp-0.abc")
+    _commit(copy, "one\n")
+    git(copy, "checkout", "-q", "main")
+    _workflow(copy)
+    git(copy, *with_header(world.remote, world.app_token(REPO, WORKFLOWS)), "push", "-q", "origin", "main")
+    git(copy, "checkout", "-q", "bot/gcp-0.abc")
+    git(copy, "merge", "-q", "--no-ff", "-m", "Merge main", "main")
+    tip = git(copy, "rev-parse", "HEAD").stdout.strip()
+
+    git(copy, *signed_in(OWNER), "push", "-q", "origin", "bot/gcp-0.abc")
+
+    assert world.fake.refs(REPO)["refs/heads/bot/gcp-0.abc"] == tip
+
+
+def test_a_push_the_hook_cannot_read_is_refused(world):
+    """Handed a commit the repository does not hold, the hook says no instead of letting the push through."""
+    module = world_module("fake_github_git")
+    env = {"PATH": os.environ["PATH"], "EVAL_WORKFLOW_REFUSAL": "no %s", "EVAL_WORKFLOW_REFUSED": os.devnull}
+    line = f"{'0' * 40} {'a' * 40} refs/heads/bot/x\n"
+
+    done = subprocess.run(
+        [str(module.HOOKS / "pre-receive")], input=line, cwd=world.tmp / "served" / f"{REPO}.git", env=env, text=True
+    )
+
+    assert done.returncode != 0
+
+
+def test_an_app_tokens_workflows_right_is_for_its_own_repositories_only(world):
+    """`workflows: write` minted for one repository says nothing about another."""
+    token = world.app_token(REPO, WORKFLOWS)
+
+    assert world.github.workflow_refusal(token, REPO) is None
+    assert "without `workflows` permission" in world.github.workflow_refusal(token, ELSEWHERE)
+
+
+def test_the_fake_will_not_start_with_a_hook_git_cannot_run(world, monkeypatch):
+    """Git skips a hook that is not executable, which would leave every push unchecked."""
+    module = world_module("fake_github_git")
+    hooks = world.tmp / "hooks"
+    hooks.mkdir()
+    (hooks / "pre-receive").write_text("#!/bin/sh\n")
+    monkeypatch.setattr(module, "HOOKS", hooks)
+
+    with pytest.raises(ValueError, match="pre-receive"):
+        GithubGit(world.log, root=world.tmp / "served", access=lambda s, r: None, workflows=lambda s, r: None)
