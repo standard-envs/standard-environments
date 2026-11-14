@@ -35,6 +35,9 @@ from ge_core.task_taxonomy import (
 #: Per-task byte ceiling dataset admission and import enforce unless overridden.
 DEFAULT_MAX_TASK_BYTES = 8 * 1024**3
 
+#: The product name users see, spelled as `web/src/lib/site.ts`'s SITE_NAME.
+PRODUCT_NAME = "Standard Environments"
+
 
 class CredentialModelCatalog(BaseModel):
     """Selectable models proven for one exact credential pathway."""
@@ -120,7 +123,7 @@ class ApiSettings(BaseSettings):
     harness_max_bytes: int = Field(default=1024**3, gt=0)
 
     # --- service ----------------------------------------------------------
-    title: str = "general-environments API"
+    title: str = f"{PRODUCT_NAME} API"
     #: Bumped when the OpenAPI contract changes, since the frontend generates
     #: its types from it.
     version: str = "0.1.0"

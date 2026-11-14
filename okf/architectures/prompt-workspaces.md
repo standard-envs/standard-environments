@@ -499,7 +499,9 @@ skill's overlay gives the file (a plugin skill's `scripts/...` file lands under
 step and the repository's staleness test passes. Picks keep the manifest's mirrors, and
 the mirrored paths join `pr_paths`, so discarding the edit reverts them too.
 The first push makes branch `ge/prompts/<benchmark>-<commit>` off `main` and opens the
-pull request, deleting the branch again if GitHub refuses the pull. While that pull is
+pull request, deleting the branch again if GitHub refuses the pull. The pull is titled
+"Prompt edits from <benchmark>", and its body reads "Edited on Standard Environments:"
+(the product name in `ge_api.settings.PRODUCT_NAME`) followed by one line per edited path. While that pull is
 open, a later push commits onto the branch tip, so commits others pushed to other paths
 stay (a pending path takes the workspace's content, the owner's latest edit), and a path
 the last push wrote (`pr_paths`) that is no longer edited goes back to its content on

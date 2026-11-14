@@ -1,0 +1,105 @@
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "claude/1790b-product-name-strings"
+  at: "2026-11-14T00:20:46Z"
+  kind: reread
+  status: pass
+  method: "Read the Pull requests section against push_pull_request in services/prompt_workspaces.py (the message and open_pull title and body) and test_the_pull_body_names_the_product_and_each_edited_path; the rest of the note was not re-read."
+  details: "Product name strings (2026-11-13): the Pull requests section now says the pull is titled 'Prompt edits from <benchmark>' and its body reads 'Edited on Standard Environments:' from ge_api.settings.PRODUCT_NAME, then one line per edited path."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/1790b-product-name-strings"
+  at: "2026-11-14T00:20:48Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for the OpenAPI title and description, general-environments API/platform, PRODUCT_NAME, product name, settings.title, info.title and the pull body text; the only hit is dataset-taxonomy-publication's diagram label, which already reads Standard Environments API. The notes were not otherwise re-read."
+  details: "Attestation only (product name strings, 2026-11-13): settings.py adds PRODUCT_NAME and the API title default reads it; main.py's OpenAPI description and the prompt pull body name Standard Environments; openapi.json's info title and description change; nothing these notes describe changed."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/1790b-product-name-strings"
+  at: "2026-11-14T00:20:48Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for the OpenAPI title and description, general-environments API/platform, PRODUCT_NAME, product name, settings.title, info.title and the pull body text; the only hit is dataset-taxonomy-publication's diagram label, which already reads Standard Environments API. The notes were not otherwise re-read."
+  details: "Attestation only (product name strings, 2026-11-13): settings.py adds PRODUCT_NAME and the API title default reads it; main.py's OpenAPI description and the prompt pull body name Standard Environments; openapi.json's info title and description change; nothing these notes describe changed."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/1790b-product-name-strings"
+  at: "2026-11-14T00:20:48Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for the OpenAPI title and description, general-environments API/platform, PRODUCT_NAME, product name, settings.title, info.title and the pull body text; the only hit is dataset-taxonomy-publication's diagram label, which already reads Standard Environments API. The notes were not otherwise re-read."
+  details: "Attestation only (product name strings, 2026-11-13): settings.py adds PRODUCT_NAME and the API title default reads it; main.py's OpenAPI description and the prompt pull body name Standard Environments; openapi.json's info title and description change; nothing these notes describe changed."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/1790b-product-name-strings"
+  at: "2026-11-14T00:20:48Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for the OpenAPI title and description, general-environments API/platform, PRODUCT_NAME, product name, settings.title, info.title and the pull body text; the only hit is dataset-taxonomy-publication's diagram label, which already reads Standard Environments API. The notes were not otherwise re-read."
+  details: "Attestation only (product name strings, 2026-11-13): settings.py adds PRODUCT_NAME and the API title default reads it; main.py's OpenAPI description and the prompt pull body name Standard Environments; openapi.json's info title and description change; nothing these notes describe changed."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/1790b-product-name-strings"
+  at: "2026-11-14T00:20:48Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for the OpenAPI title and description, general-environments API/platform, PRODUCT_NAME, product name, settings.title, info.title and the pull body text; the only hit is dataset-taxonomy-publication's diagram label, which already reads Standard Environments API. The notes were not otherwise re-read."
+  details: "Attestation only (product name strings, 2026-11-13): settings.py adds PRODUCT_NAME and the API title default reads it; main.py's OpenAPI description and the prompt pull body name Standard Environments; openapi.json's info title and description change; nothing these notes describe changed."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/1790b-product-name-strings"
+  at: "2026-11-14T00:20:48Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for the OpenAPI title and description, general-environments API/platform, PRODUCT_NAME, product name, settings.title, info.title and the pull body text; the only hit is dataset-taxonomy-publication's diagram label, which already reads Standard Environments API. The notes were not otherwise re-read."
+  details: "Attestation only (product name strings, 2026-11-13): settings.py adds PRODUCT_NAME and the API title default reads it; main.py's OpenAPI description and the prompt pull body name Standard Environments; openapi.json's info title and description change; nothing these notes describe changed."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/1790b-product-name-strings"
+  at: "2026-11-14T00:20:48Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for the OpenAPI title and description, general-environments API/platform, PRODUCT_NAME, product name, settings.title, info.title and the pull body text; the only hit is dataset-taxonomy-publication's diagram label, which already reads Standard Environments API. The notes were not otherwise re-read."
+  details: "Attestation only (product name strings, 2026-11-13): settings.py adds PRODUCT_NAME and the API title default reads it; main.py's OpenAPI description and the prompt pull body name Standard Environments; openapi.json's info title and description change; nothing these notes describe changed."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/1790b-product-name-strings"
+  at: "2026-11-14T00:20:48Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for the OpenAPI title and description, general-environments API/platform, PRODUCT_NAME, product name, settings.title, info.title and the pull body text; the only hit is dataset-taxonomy-publication's diagram label, which already reads Standard Environments API. The notes were not otherwise re-read."
+  details: "Attestation only (product name strings, 2026-11-13): settings.py adds PRODUCT_NAME and the API title default reads it; main.py's OpenAPI description and the prompt pull body name Standard Environments; openapi.json's info title and description change; nothing these notes describe changed."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/1790b-product-name-strings"
+  at: "2026-11-14T00:20:48Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for the OpenAPI title and description, general-environments API/platform, PRODUCT_NAME, product name, settings.title, info.title and the pull body text; the only hit is dataset-taxonomy-publication's diagram label, which already reads Standard Environments API. The notes were not otherwise re-read."
+  details: "Attestation only (product name strings, 2026-11-13): settings.py adds PRODUCT_NAME and the API title default reads it; main.py's OpenAPI description and the prompt pull body name Standard Environments; openapi.json's info title and description change; nothing these notes describe changed."
+- note: "okf/architectures/live-events.md"
+  by: "claude/1790b-product-name-strings"
+  at: "2026-11-14T00:20:48Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for the OpenAPI title and description, general-environments API/platform, PRODUCT_NAME, product name, settings.title, info.title and the pull body text; the only hit is dataset-taxonomy-publication's diagram label, which already reads Standard Environments API. The notes were not otherwise re-read."
+  details: "Attestation only (product name strings, 2026-11-13): settings.py adds PRODUCT_NAME and the API title default reads it; main.py's OpenAPI description and the prompt pull body name Standard Environments; openapi.json's info title and description change; nothing these notes describe changed."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/1790b-product-name-strings"
+  at: "2026-11-14T00:20:48Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for the OpenAPI title and description, general-environments API/platform, PRODUCT_NAME, product name, settings.title, info.title and the pull body text; the only hit is dataset-taxonomy-publication's diagram label, which already reads Standard Environments API. The notes were not otherwise re-read."
+  details: "Attestation only (product name strings, 2026-11-13): settings.py adds PRODUCT_NAME and the API title default reads it; main.py's OpenAPI description and the prompt pull body name Standard Environments; openapi.json's info title and description change; nothing these notes describe changed."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/1790b-product-name-strings"
+  at: "2026-11-14T00:20:48Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for the OpenAPI title and description, general-environments API/platform, PRODUCT_NAME, product name, settings.title, info.title and the pull body text; the only hit is dataset-taxonomy-publication's diagram label, which already reads Standard Environments API. The notes were not otherwise re-read."
+  details: "Attestation only (product name strings, 2026-11-13): settings.py adds PRODUCT_NAME and the API title default reads it; main.py's OpenAPI description and the prompt pull body name Standard Environments; openapi.json's info title and description change; nothing these notes describe changed."
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "claude/1790b-product-name-strings"
+  at: "2026-11-14T00:20:48Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for the OpenAPI title and description, general-environments API/platform, PRODUCT_NAME, product name, settings.title, info.title and the pull body text; the only hit is dataset-taxonomy-publication's diagram label, which already reads Standard Environments API. The notes were not otherwise re-read."
+  details: "Attestation only (product name strings, 2026-11-13): settings.py adds PRODUCT_NAME and the API title default reads it; main.py's OpenAPI description and the prompt pull body name Standard Environments; openapi.json's info title and description change; nothing these notes describe changed."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/1790b-product-name-strings"
+  at: "2026-11-14T00:20:48Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for the OpenAPI title and description, general-environments API/platform, PRODUCT_NAME, product name, settings.title, info.title and the pull body text; the only hit is dataset-taxonomy-publication's diagram label, which already reads Standard Environments API. The notes were not otherwise re-read."
+  details: "Attestation only (product name strings, 2026-11-13): settings.py adds PRODUCT_NAME and the API title default reads it; main.py's OpenAPI description and the prompt pull body name Standard Environments; openapi.json's info title and description change; nothing these notes describe changed."
