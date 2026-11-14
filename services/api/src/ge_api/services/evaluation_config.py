@@ -202,7 +202,7 @@ UNRECORDED_REASON_TEXT: dict[str, str] = {
     UnrecordedReason.JUDGE_EXPOSED_TO_AGENT: (
         "The agent could reach the judge's credential or model."
     ),
-    UnrecordedReason.NO_MODEL_INFO: "Harbor recorded no agent or model information.",
+    UnrecordedReason.NO_MODEL_INFO: "Harbor recorded no model information.",
     UnrecordedReason.CLI_VERSION_MISSING: "The CLI or its version was not recorded.",
     UnrecordedReason.MODEL_IDENTITY_UNPROVEN: (
         "The model the run used could not be proven."

@@ -27,6 +27,7 @@ join the trial back to its task.
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -56,7 +57,6 @@ from ge_api.services.evaluation_config import (
     RETAINED_REASONING_EFFORTS_KEY,
     retained_reasoning_effort,
 )
-from ge_api.services.group_trial_outcomes import leaderboard_counted_trial_ids
 from ge_api.services.human_review_results import trial_preference
 from ge_api.services.jobs import (
     GRADING_ACTIVE_REPLACEMENT,
@@ -81,6 +81,7 @@ from ge_api.services.trial_policy import (
     agent_worked,
     authoritative_trial,
     complete_grade,
+    leaderboard_counted_trial,
     no_answer_counts,
 )
 from ge_api.services.visibility import trial_visible_to
@@ -146,6 +147,22 @@ def trial_read(trial: Trial, principal: Principal, *, scored: bool) -> TrialRead
         read.attempt_failure = read.attempt_failure.model_copy(update={"message": None})
     read.redacted = True
     return read
+
+
+async def leaderboard_counted_trial_ids(
+    session: AsyncSession, trial_ids: Sequence[UUID]
+) -> set[UUID]:
+    """Those of *trial_ids* a leaderboard counts but for their record, by
+    `leaderboard_counted_trial`."""
+    if not trial_ids:
+        return set()
+    return set(
+        await session.scalars(
+            sa.select(Trial.trial_id).where(
+                Trial.trial_id.in_(trial_ids), leaderboard_counted_trial(Trial)
+            )
+        )
+    )
 
 
 def _attach_attempt_outcome(read: TrialRead, trial: Trial) -> None:

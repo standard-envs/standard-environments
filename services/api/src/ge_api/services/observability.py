@@ -39,7 +39,6 @@ from ge_api.schemas import (
     TrialDetail,
     TrialRewardRead,
 )
-from ge_api.services.group_trial_outcomes import leaderboard_counted_trial_ids
 from ge_api.services.jobs import (
     JobSubmissionRefused,
     judge_selectors_for_jobs,
@@ -64,7 +63,7 @@ from ge_api.services.trace_metrics import (
 )
 from ge_api.services.trial_artifacts import trial_traces_visible_to
 from ge_api.services.trial_policy import agent_worked
-from ge_api.services.trial_projection import trial_read
+from ge_api.services.trial_projection import leaderboard_counted_trial_ids, trial_read
 from ge_api.services.visibility import (
     trial_plainly_visible_to,
     trial_visible_to,

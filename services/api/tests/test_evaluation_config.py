@@ -2281,6 +2281,18 @@ def test_every_reason_has_a_sentence_to_show() -> None:
     )
 
 
+def test_a_missing_model_block_says_only_the_model_information_is_missing() -> None:
+    """An agent block that names its harness but has no model block is told as
+    missing model information, not missing agent information (PR 1848 reviews)."""
+    trial = _without(payload(), "model_info")
+    reason = evaluation_config_module.evaluate_configuration(trial, **_KEY)
+
+    assert trial["agent_info"]["name"] and trial["agent_info"]["version"]
+    assert evaluation_config_module.UNRECORDED_REASON_TEXT[reason] == (
+        "Harbor recorded no model information."
+    )
+
+
 def test_a_resolved_trial_returns_its_record() -> None:
     """The core reader returns the same record the old one does."""
     source = CredentialSource.BYO_API_KEY

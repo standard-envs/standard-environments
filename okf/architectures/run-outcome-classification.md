@@ -690,7 +690,7 @@ trial. Every read names a reason only for a trial the leaderboard would count bu
 no digest, and `leaderboard_counted_trial` in `trial_policy.py`. That predicate is the leaderboard's
 own `counted_trial` (finished, no exception, a complete grade, an answer or real work) plus
 `authoritative_trial`. The trial reads apply it through `leaderboard_counted_trial_ids` in
-`group_trial_outcomes.py`; the run and group tallies apply it directly. A failed, void, unscored or
+`trial_projection.py`, beside `trial_read`; the run and group tallies apply it directly. A failed, void, unscored or
 unfinished trial, or a no-answer with no output, is off the leaderboard for that reason and names
 none, and so does a trial
 a completed regrade replaced: the regrade names its own. The run group, whose regrades run in

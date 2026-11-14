@@ -131,3 +131,10 @@
   status: pass
   method: "Re-read the 'Why a trial has no record' paragraph against every call of trial_policy.leaderboard_counted_trial (group_trial_outcomes.leaderboard_counted_trial_ids and regraded_unrecorded, run_groups._run_group_reads, runs._trial_evidence_by_job) and of leaderboard_counted_trial_ids (routers/trials.list_trials, trial_projection.load_trial_detail, observability.indexed_snapshot); the rest of the note was not re-read."
   details: "The rule sentence is split in two and says which reads use the predicate through leaderboard_counted_trial_ids and which use it directly (noslop pass, review round 3 on PR 1848)."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/1777-leaderboard-unrecorded-reason"
+  at: "2026-11-14T19:00:38Z"
+  kind: reread
+  status: pass
+  method: "Re-read the leaderboard-reason paragraph (lines 688-700) against trial_policy.leaderboard_counted_trial, trial_projection.leaderboard_counted_trial_ids and its three callers (routers/trials.py, trial_projection.py, observability.py), and run_groups/runs tallies; did not re-read the rest of the note this round."
+  details: "Round 4: leaderboard_counted_trial_ids moved from group_trial_outcomes.py to trial_projection.py beside trial_read; the note now names that module."

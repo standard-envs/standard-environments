@@ -20,16 +20,19 @@ benchmark's *results* is not a decision to publish the machine they ran on.
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import json
 import shutil
 from datetime import UTC, datetime
+from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
+import ge_api
 from ge_api.db.tables import (
     Job,
     JobCredential,
@@ -2783,3 +2786,20 @@ async def test_native_analysis_retains_private_provenance_after_source_deletion(
             f"/trials/{derived_id}{suffix}", headers=as_user("dev-admin")
         )
         assert response.status_code == 404, response.text
+
+
+@pytest.mark.parametrize(
+    "module",
+    ["routers/trials.py", "services/trial_projection.py", "services/observability.py"],
+)
+def test_a_trial_read_selects_counted_trials_without_the_run_group_module(
+    module: str,
+) -> None:
+    """Trial reads take their counted-trial query from beside `trial_read`, never from
+    the run-group outcome module (PR 1848 reviews)."""
+    tree = ast.parse((Path(ge_api.__file__).parent / module).read_text())
+    imported = {
+        node.module for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)
+    }
+
+    assert "ge_api.services.group_trial_outcomes" not in imported

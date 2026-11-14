@@ -15,7 +15,13 @@ import pytest
 import sqlalchemy as sa
 from run_groups_api_support import USER, _benchmark, _request
 from test_custom_benchmark_rounds_api import _slot_revision
-from test_group_void_rerun import _api_trial, _group_with_voids, _rerun
+from test_group_void_rerun import (
+    _RECORD_DIGEST,
+    _RECORD_DOCUMENT,
+    _api_trial,
+    _group_with_voids,
+    _rerun,
+)
 
 from ge_api.db.base import Base
 from ge_api.db.tables import (
@@ -845,3 +851,24 @@ async def test_a_trials_unrecorded_reason_asks_and_the_row_counts_it(
         (None, 1),
         ("judge_model_unnamed", 1),
     ]
+
+
+async def test_a_trials_new_record_asks_and_the_row_drops_its_count(
+    client, session, users
+) -> None:
+    """A backfill that gives a scored trial its record moves the stored group row,
+    though its reason column stays empty (PR 1848 reviews)."""
+    group_id, _job, _task, trials = await _group_with_voids(
+        client, session, key="record-ask"
+    )
+    await drain_group_asks(session)
+    before = (await _row(session, group_id)).summary["leaderboard_unrecorded"]
+    trials[0].evaluation_config = _RECORD_DOCUMENT
+    trials[0].evaluation_config_digest = _RECORD_DIGEST
+
+    assert [(row["reason"], row["count"]) for row in before] == [(None, 2)]
+    assert await _asked(session, group_id) == 1
+    await drain_group_asks(session)
+
+    counted = (await _row(session, group_id)).summary["leaderboard_unrecorded"]
+    assert [(row["reason"], row["count"]) for row in counted] == [(None, 1)]

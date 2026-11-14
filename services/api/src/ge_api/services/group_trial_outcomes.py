@@ -50,22 +50,6 @@ def _trial_outcome() -> sa.ColumnElement[str]:
     )
 
 
-async def leaderboard_counted_trial_ids(
-    session: AsyncSession, trial_ids: Sequence[UUID]
-) -> set[UUID]:
-    """Those of *trial_ids* a leaderboard counts but for their record, by
-    `leaderboard_counted_trial`."""
-    if not trial_ids:
-        return set()
-    return set(
-        await session.scalars(
-            sa.select(Trial.trial_id).where(
-                Trial.trial_id.in_(trial_ids), leaderboard_counted_trial(Trial)
-            )
-        )
-    )
-
-
 async def regraded_unrecorded(
     session: AsyncSession, trial_ids: Sequence[UUID]
 ) -> dict[UUID, str | None]:

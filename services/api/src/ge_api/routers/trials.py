@@ -80,7 +80,6 @@ from ge_api.services.credentials import (
     credential_health,
     unusable_reason,
 )
-from ge_api.services.group_trial_outcomes import leaderboard_counted_trial_ids
 from ge_api.services.human_review_results import trial_preferences, trial_review
 from ge_api.services.jobs import (
     JobSubmissionRefused,
@@ -141,6 +140,7 @@ from ge_api.services.trial_artifacts import (
 )
 from ge_api.services.trial_gradings import trial_gradings
 from ge_api.services.trial_projection import (
+    leaderboard_counted_trial_ids,
     load_trial_detail,
     trial_read,
     viewer_owns,

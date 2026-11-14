@@ -33,6 +33,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from dataclasses import field as dataclass_field
 from datetime import datetime
 from enum import StrEnum
 from typing import Any
@@ -1053,15 +1054,7 @@ async def _hydrate_run_rows(
 ) -> list[RunRow]:
     """Attach bounded trial/config/replacement projections to selected jobs."""
     job_ids = [row.job.job_id for row in fetched]
-    (
-        trials,
-        evaluation_configs,
-        unresolved_configs,
-        unrecorded_reasons,
-        observed_efforts,
-        retained_costs,
-        retained_summaries,
-    ) = await _trial_evidence_by_job(session, job_ids)
+    evidence = await _trial_evidence_by_job(session, job_ids)
     readable_trial_ids = (
         await session.scalars(
             sa.select(Trial.trial_id).where(
@@ -1087,19 +1080,21 @@ async def _hydrate_run_rows(
             can_retry_agent=row.can_retry_agent,
             solved=row.solved,
             human_preference=preferences.get(row.job.job_id),
-            trial_ids=trials.get(row.job.job_id, ()),
+            trial_ids=evidence.trials.get(row.job.job_id, ()),
             trial_rewards={
                 trial_id: rewards.get(trial_id, (None, None))[1]
-                for trial_id in trials.get(row.job.job_id, ())
+                for trial_id in evidence.trials.get(row.job.job_id, ())
                 if trial_id in rewards
             },
-            evaluation_configurations=evaluation_configs.get(row.job.job_id, ()),
-            evaluation_configuration_unresolved_count=unresolved_configs.get(
+            evaluation_configurations=evidence.evaluation_configs.get(
+                row.job.job_id, ()
+            ),
+            evaluation_configuration_unresolved_count=evidence.unresolved_configs.get(
                 row.job.job_id, 0
             ),
             evaluation_configuration_unrecorded=tuple(
                 UnrecordedReasonCountRead.listed(
-                    unrecorded_reasons.get(row.job.job_id, {})
+                    evidence.unrecorded_reasons.get(row.job.job_id, {})
                 )
             ),
             retained_metrics=(
@@ -1107,12 +1102,12 @@ async def _hydrate_run_rows(
                 if row.stats is not None
                 and isinstance(row.stats.harbor_payload, dict)
                 and isinstance(row.stats.harbor_payload.get(RETAINED_METRICS_KEY), dict)
-                else retained_summaries.get(row.job.job_id)
+                else evidence.retained_summaries.get(row.job.job_id)
             ),
-            retained_cost_usd=retained_costs.get(row.job.job_id),
+            retained_cost_usd=evidence.retained_costs.get(row.job.job_id),
             reasoning_efforts=(
-                observed_efforts[row.job.job_id]
-                if row.job.job_id in observed_efforts
+                evidence.observed_efforts[row.job.job_id]
+                if row.job.job_id in evidence.observed_efforts
                 else tuple(config_reasoning_efforts(row.job.harbor_job_config))
             ),
             replaced_by_job_id=(
@@ -1232,21 +1227,35 @@ def public_evaluation_configuration(
     )
 
 
+@dataclass(frozen=True, slots=True)
+class _TrialEvidence:
+    """A page's per-job trial projections, read by name so a later field cannot be
+    unpacked into another's place."""
+
+    trials: dict[UUID, tuple[UUID, ...]] = dataclass_field(default_factory=dict)
+    evaluation_configs: dict[UUID, tuple[EvaluationConfigurationRead, ...]] = (
+        dataclass_field(default_factory=dict)
+    )
+    unresolved_configs: dict[UUID, int] = dataclass_field(default_factory=dict)
+    unrecorded_reasons: dict[UUID, dict[str | None, int]] = dataclass_field(
+        default_factory=dict
+    )
+    observed_efforts: dict[UUID, tuple[str, ...]] = dataclass_field(
+        default_factory=dict
+    )
+    retained_costs: dict[UUID, float] = dataclass_field(default_factory=dict)
+    retained_summaries: dict[UUID, dict[str, Any]] = dataclass_field(
+        default_factory=dict
+    )
+
+
 async def _trial_evidence_by_job(
     session: AsyncSession, job_ids: Sequence[UUID]
-) -> tuple[
-    dict[UUID, tuple[UUID, ...]],
-    dict[UUID, tuple[EvaluationConfigurationRead, ...]],
-    dict[UUID, int],
-    dict[UUID, dict[str | None, int]],
-    dict[UUID, tuple[str, ...]],
-    dict[UUID, float],
-    dict[UUID, dict[str, Any]],
-]:
+) -> _TrialEvidence:
     """Batch authoritative grade/config IDs apart from all-receipt usage, counting
     scored record-less trials by reason; a page does no per-row disk or network work."""
     if not job_ids:
-        return {}, {}, {}, {}, {}, {}, {}
+        return _TrialEvidence()
     trial_rows = await session.execute(
         sa.select(
             Trial.job_id,
@@ -1338,18 +1347,21 @@ async def _trial_evidence_by_job(
         configurations.setdefault(job_id, {}).setdefault(
             public_configuration.digest, public_configuration
         )
-    return (
-        {job_id: tuple(ids) for job_id, ids in trials.items()},
-        {job_id: tuple(configs.values()) for job_id, configs in configurations.items()},
-        unresolved,
-        unrecorded,
-        {
+    return _TrialEvidence(
+        trials={job_id: tuple(ids) for job_id, ids in trials.items()},
+        evaluation_configs={
+            job_id: tuple(configs.values())
+            for job_id, configs in configurations.items()
+        },
+        unresolved_configs=unresolved,
+        unrecorded_reasons=unrecorded,
+        observed_efforts={
             job_id: tuple(efforts)
             for job_id, efforts in observed_efforts.items()
             if efforts
         },
-        await retained_trial_cost_totals(session, job_ids),
-        {
+        retained_costs=await retained_trial_cost_totals(session, job_ids),
+        retained_summaries={
             job_id: combined
             for job_id, values in summaries.items()
             if (combined := combine_trial_summaries(values, expected_counts[job_id]))

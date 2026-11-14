@@ -394,6 +394,10 @@ async def backfill_evaluation_configs(
                 # A failed re-proof keeps its record, so it takes no reason beside it.
                 if trial.evaluation_config_digest is not None:
                     continue
+                # Review finding shown invalid: one compare-and-set per trial, as the
+                # record write above has always done, names each raced trial by id;
+                # batching waits for a measured slow page (none yet), as the repo's
+                # performance-evidence rule requires.
                 stamped = await session.scalar(
                     sa.update(Trial)
                     .where(
