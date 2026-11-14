@@ -53,7 +53,10 @@ function view({ axes = true } = {}): View {
     cross: [{ domain: "s1", capability: "s1", tasks: 6, cells: [{ config: a, mean: 0.9, n_tasks: 6 }] },
       { domain: "s2", capability: "s1", tasks: 5, cells: [{ config: a, mean: 0.4, n_tasks: 5 }, { config: b, mean: 0.7, n_tasks: 5 }] }] };
   const m = buildModel({ ...base, sectors });
-  return { m, lineup: m.order, T: {} as View["T"], tau: "0.5", colorOf: () => "#3fa7d6" };
+  // Every colour `readTheme` returns, as the page passes it.
+  const T = { ink: "rgb(13,24,36)", muted: "rgb(91,107,122)", rule: "rgb(217,222,228)", panel: "rgb(252,253,254)",
+    grey: "rgba(91,107,122,0.4)", dot: "rgba(91,107,122,0.75)", font: "sans-serif", mono: "monospace" };
+  return { m, lineup: m.order, T, tau: "0.5", colorOf: () => "#3fa7d6" };
 }
 
 /** Each body row's cells as text. */

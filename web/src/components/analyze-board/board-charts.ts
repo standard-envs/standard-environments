@@ -1,7 +1,7 @@
 import type { CustomSeriesRenderItemAPI, CustomSeriesRenderItemParams } from "echarts";
 import type { BoardJudge } from "@/data/analyze-board";
 import { allEqual, bad, failedBy, fmt, fp, gapN, meta, pIs, rawP, say, setName, signed, whatWhy, type Model } from "./board-model";
-import { alpha, isDark, PALETTE, SECTOR_HUES, SECTOR_SECOND_STEPS, type Theme } from "./board-theme";
+import { alpha, inkOn, isDark, PALETTE, SECTOR_HUES, SECTOR_SECOND_STEPS, type Theme } from "./board-theme";
 
 /** A chart option; the library's own type is too narrow for custom series callbacks. */
 export type Option = Record<string, unknown>;
@@ -918,7 +918,9 @@ export function sectorPie(v: View, axis: SectorAxis, size: number, definitions?:
   if (!total) return empty(v, "No task on this axis carries a label.", size);
   /** *n* tasks as a percentage of the axis's tasks. */
   const share = (n: number) => fmt("percent", n / total);
-  const data = slices.map((s) => ({ name: s.name, value: s.tasks, definition: s.definition, itemStyle: { color: s.color } }));
+  // Each share takes whichever of the panel and text colours reads better on its slice, as the landing ring does.
+  const data = slices.map((s) => ({ name: s.name, value: s.tasks, definition: s.definition, itemStyle: { color: s.color },
+    label: { color: inkOn(s.color, [v.T.panel, v.T.ink], v.T.panel) } }));
   /** A slice's hover card: the sector, what it means, then its tasks and share. */
   const card = (p: Params) => {
     const d = p.data as (typeof data)[number];
@@ -931,7 +933,7 @@ export function sectorPie(v: View, axis: SectorAxis, size: number, definitions?:
   return { h: size, opt: { ...base(v), tooltip: tooltip(v, { formatter: card }),
     series: [{ type: "pie", radius: RING_RADIUS.map((r) => `${r}%`), center: ["50%", "50%"], startAngle: 90,
       minShowLabelAngle: (RING_LABEL_PX / middle) * (180 / Math.PI), labelLayout: { hideOverlap: true },
-      label: { show: true, position: "inside", formatter: (p: { value: number }) => share(p.value), color: v.T.panel, fontSize: 11, fontWeight: 600 },
+      label: { show: true, position: "inside", formatter: (p: { value: number }) => share(p.value), fontSize: 11, fontWeight: 600 },
       labelLine: { show: false }, itemStyle: { borderColor: v.T.panel, borderWidth: 2 }, emphasis: { scale: true, scaleSize: 6 }, data }] } };
 }
 

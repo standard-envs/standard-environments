@@ -1278,7 +1278,10 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   slices sum to the board's tasks (`board-charts.sectorSlices`), and that total sits in the
   ring's middle. `board-charts.sectorPie(v, axis, size, definitions)` draws the ring from 56%
   to 88% of its radius, starting at 90 degrees, `size` pixels square, the `ring` `rowFit`
-  gives `SectorRing`. Each slice carries its share as an inside label; ECharts'
+  gives `SectorRing`. Each slice carries its share as an inside label, printed in whichever
+  of the theme's panel and text colours has the higher WCAG contrast on that slice
+  (`board-theme.inkOn`, with `contrast` laying the translucent No label grey over the panel),
+  as the landing ring does since 2026-11-14 (white on amber and pink had read at 2.0 to 2.8:1); ECharts'
   `minShowLabelAngle`, set to the angle a 28 px label spans on the ring's middle circle,
   hides the label of a slice too narrow for it, and `labelLayout.hideOverlap` drops any that
   still collide. Hover, or a tap on touch, shows the original pie's card: the sector's name,

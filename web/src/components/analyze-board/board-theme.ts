@@ -18,14 +18,38 @@ export const SECTOR_SECOND_STEPS = {
   dark: ["#92c1fd", "#feb094", "#20f3ad", "#8a5d17", "#fc8caf", "#3cc637", "#6a49de", "#a24c4b"],
 };
 
+/** *color* (hex, short hex, rgb or rgba) as red, green and blue from 0 to 255; an rgba colour is laid over *under*. */
+function rgbOf(color: string, under = "#ffffff"): [number, number, number] {
+  // A short hex (#fff) doubles each digit to its long form.
+  const hex = color.length === 4 ? color.slice(1).split("").map((c) => c + c).join("") : color.slice(1);
+  const n = color.startsWith("#") ? parseInt(hex, 16) : NaN;
+  if (!Number.isNaN(n)) return [n >> 16, (n >> 8) & 255, n & 255];
+  const [r, g, b, a = 1] = (color.match(/[\d.]+/g) ?? ["255", "255", "255"]).map(Number);
+  const base = a < 1 ? rgbOf(under) : [0, 0, 0];
+  return [r, g, b].map((c, i) => c * a + base[i] * (1 - a)) as [number, number, number];
+}
+
 /** Whether *T* is a dark theme, from how light its panel is. */
 export function isDark(T: Theme): boolean {
-  const panel = T.panel ?? "#ffffff";
-  // A short hex (#fff) doubles each digit to its long form.
-  const hex = panel.length === 4 ? panel.slice(1).split("").map((c) => c + c).join("") : panel.slice(1);
-  const n = panel.startsWith("#") ? parseInt(hex, 16) : NaN;
-  const [r, g, b] = Number.isNaN(n) ? (panel.match(/[\d.]+/g) ?? ["255", "255", "255"]).map(Number) : [n >> 16, (n >> 8) & 255, n & 255];
+  const [r, g, b] = rgbOf(T.panel ?? "#ffffff");
   return 0.2126 * r + 0.7152 * g + 0.0722 * b < 128;
+}
+
+/** *color*'s relative luminance as WCAG works it out, an rgba colour laid over *under*. */
+function luminance(color: string, under?: string): number {
+  return rgbOf(color, under).map((c) => c / 255).map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4))
+    .reduce((sum, c, i) => sum + c * [0.2126, 0.7152, 0.0722][i], 0);
+}
+
+/** The WCAG contrast ratio of *ink* on *fill*, from 1 to 21; a translucent fill is laid over *under*. */
+export function contrast(ink: string, fill: string, under?: string): number {
+  const [hi, lo] = [luminance(ink, under), luminance(fill, under)].sort((a, b) => b - a);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+/** Whichever of *inks* has the higher contrast on *fill*, a translucent fill laid over *under*. */
+export function inkOn(fill: string, inks: readonly string[], under?: string): string {
+  return inks.reduce((best, ink) => (contrast(ink, fill, under) > contrast(best, fill, under) ? ink : best));
 }
 
 /** *hex* or rgb(...) at opacity *a*. */

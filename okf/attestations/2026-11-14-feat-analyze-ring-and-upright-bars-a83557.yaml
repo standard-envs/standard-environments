@@ -79,3 +79,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched both notes for upright, swatch, composition, made of and sector: no matches, so the name-direction change in analyze-board.md and analyze.json touches nothing they state; the notes were not re-read in full."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-analyze-ring-and-upright-bars"
+  at: "2026-11-14T21:19:05Z"
+  kind: reread
+  status: pass
+  method: "read-against-code"
+  details: "Ring share labels take whichever of the panel and text colours has the higher WCAG contrast on their slice (board-theme.inkOn/contrast, rgba grey laid over the panel); read against board-charts.sectorPie and board-theme.ts."

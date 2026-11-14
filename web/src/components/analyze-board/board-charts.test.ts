@@ -5,7 +5,7 @@ import { boardSchema } from "@/data/analyze-board";
 import { buildModel, fmt, gapN, graderName, labelFor, meta, pIs, rawP, say, whatWhy } from "./board-model";
 import { CARDS, SECTORS } from "./board-cards";
 import { curveLine, curves, frontierScatter, outliers, spread, taskDifficulty, stacked, headToHead, judgeCases, judgeDumbbell, lengthBias, linesByTask, metricRows, outcomes, rankChart, ranked, taskCorr, taskGrid, taskQuality, tick, type Option, type View, pairScores, rowFit, sectorPie, type SectorAxis } from "./board-charts";
-import { PALETTE, SECTOR_HUES, SECTOR_SECOND_STEPS } from "./board-theme";
+import { contrast, PALETTE, SECTOR_HUES, SECTOR_SECOND_STEPS } from "./board-theme";
 import stored from "./fixtures/stored-board.json";
 
 const ATTACK = `<img src=x onerror="alert(1)">`;
@@ -1285,6 +1285,33 @@ it("draws the ring at the size it is given with each slice's share on it, leavin
   const small = (sectorPie(v, tenSectors(), 240).opt.series as Ring[])[0].minShowLabelAngle;
   expect(series.minShowLabelAngle).toBeGreaterThan(0);
   expect(small).toBeCloseTo(series.minShowLabelAngle * 2, 5);
+});
+
+it("works out WCAG contrast, laying a translucent colour over the panel under it", () => {
+  expect(contrast("#000", "#fff")).toBeCloseTo(21, 5);
+  expect(contrast("#777777", "#777777")).toBeCloseTo(1, 5);
+  // Half-clear black over white is the mid grey #808080 (3.95:1 against white).
+  expect(contrast("#fff", "rgba(0,0,0,0.5)", "#fff")).toBeCloseTo(contrast("#fff", "#808080"), 1);
+});
+
+it("prints each slice's share in whichever of the panel and text colours reads better on it, in both themes", () => {
+  const v = view();
+  // The app's panel and text tokens as the canvas resolves them, light then dark.
+  const themes = [{ ...T, panel: "rgb(252,253,254)", ink: "rgb(13,24,36)", grey: "rgba(91,107,122,0.4)" },
+    { ...T, panel: "rgb(33,40,46)", ink: "rgb(237,243,247)", grey: "rgba(150,163,175,0.4)" }];
+  const sixteen = { ...tenSectors(), terms: Array.from({ length: 16 }, (_, i) => ({ key: `s${i}`, label: `s${i}`, tasks: 16 - i, thin: false, task_keys: [] })) };
+  for (const T2 of themes) {
+    const [series] = sectorPie({ ...v, T: T2 }, sixteen, 320).opt.series as Ring[];
+    for (const d of series.data) {
+      const ink = (d as { label?: { color?: string } }).label?.color ?? "";
+      const other = ink === T2.panel ? T2.ink : T2.panel;
+      expect([T2.panel, T2.ink]).toContain(ink);
+      expect(contrast(ink, d.itemStyle.color, T2.panel)).toBeGreaterThanOrEqual(contrast(other, d.itemStyle.color, T2.panel));
+    }
+  }
+  // Amber (#eda100) took white ink at about 2.2:1 before; dark text reads on it.
+  const [light] = sectorPie({ ...v, T: themes[0] }, sixteen, 320).opt.series as Ring[];
+  expect((light.data[3] as { label?: { color?: string } }).label?.color).toBe(themes[0].ink);
 });
 
 it("names the hovered slice's sector in a card with its definition, tasks and share, as the original pie did", () => {
