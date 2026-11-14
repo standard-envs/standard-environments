@@ -15,7 +15,7 @@ Account, FakeSecrets = fake_module.Account, fake_module.SecretManager
 
 store = step_module("intake.secret_store")
 PROJECT = "proj"
-JOB, WORKER = "ya29.job-" + "0" * 20, "ya29.worker-" + "0" * 20
+NARROW, WIDE = "ya29.narrow-" + "0" * 20, "ya29.wide-" + "0" * 20
 SLACK_VALUE = "xoxb-eval-" + "1" * 24
 SEEDED = {
     store.GMAIL_CLIENT_SECRET: '{"installed": {"client_id": "old", "client_secret": "old"}}',
@@ -23,10 +23,12 @@ SEEDED = {
     store.SLACK_TOKEN_SECRET: SLACK_VALUE,
     "alert-triage-github-app": '{"app_id": "1", "installation_id": "2", "private_key": "k"}',
 }
+#: Two identities made for these tests. Neither is the job's or the worker's grant in `infra/`,
+#: which the generator hands the fake when it builds a task.
 ACCOUNTS = {
-    JOB: Account("job", reads=frozenset({store.SLACK_TOKEN_SECRET, "alert-triage-github-app"})),
-    WORKER: Account(
-        "worker",
+    NARROW: Account("narrow", reads=frozenset({store.SLACK_TOKEN_SECRET, "alert-triage-github-app"})),
+    WIDE: Account(
+        "wide",
         reads=frozenset(SEEDED) | {store.GITHUB_TOKEN_SECRET},
         adds=frozenset({store.GMAIL_CLIENT_SECRET, store.GMAIL_TOKEN_SECRET}),
     ),
@@ -37,13 +39,13 @@ class Wired:
     """A fake Secret Manager with its log, and the plugin's store talking to it over httpx."""
 
     def __init__(self, tmp_path) -> None:
-        """Start the fake with the four secrets a run needs and the two accounts."""
+        """Start the fake with the four secrets a run needs and the two test identities."""
         self.log = Log(tmp_path / "sidecar" / "calls.jsonl", clock=lambda: 1794175346.0)
         self.fake = FakeSecrets(
             self.log, project=PROJECT, secrets=SEEDED, accounts=ACCOUNTS, clock=lambda: 1794175346.0
         )
 
-    def store(self, token: str = WORKER, project: str = PROJECT) -> object:
+    def store(self, token: str = WIDE, project: str = PROJECT) -> object:
         """The plugin's `SecretStore`, its requests answered by the fake."""
 
         def handler(request: httpx.Request) -> httpx.Response:
@@ -67,7 +69,7 @@ def wired(tmp_path) -> Wired:
 
 def test_a_read_returns_the_latest_version_and_the_log_names_who_read_what(wired):
     """The plugin gets the seeded text; the log line holds the name, the account and no value."""
-    with wired.store(JOB) as secrets:
+    with wired.store(NARROW) as secrets:
         assert secrets.read(store.SLACK_TOKEN_SECRET) == SLACK_VALUE
 
     assert wired.logged() == [
@@ -78,7 +80,7 @@ def test_a_read_returns_the_latest_version_and_the_log_names_who_read_what(wired
             "method": "access",
             "secret": store.SLACK_TOKEN_SECRET,
             "version": 1,
-            "account": "job",
+            "account": "narrow",
             "status": 200,
         }
     ]
@@ -86,10 +88,10 @@ def test_a_read_returns_the_latest_version_and_the_log_names_who_read_what(wired
 
 def test_a_sign_in_adds_two_versions_and_the_next_intake_reads_the_new_pair(wired):
     """`addVersion` makes a new latest, in the order sign-in writes them, and keeps the old one."""
-    with wired.store(WORKER) as secrets:
+    with wired.store(WIDE) as secrets:
         secrets.add_version(store.GMAIL_TOKEN_SECRET, "1//new-refresh")
         secrets.add_version(store.GMAIL_CLIENT_SECRET, '{"web": {"client_id": "new"}}')
-    with wired.store(WORKER) as secrets:
+    with wired.store(WIDE) as secrets:
         pair = secrets.read(store.GMAIL_CLIENT_SECRET), secrets.read(store.GMAIL_TOKEN_SECRET)
 
     assert pair == ('{"web": {"client_id": "new"}}', "1//new-refresh")
@@ -103,21 +105,21 @@ def test_a_sign_in_adds_two_versions_and_the_next_intake_reads_the_new_pair(wire
 
 
 def test_an_account_reads_and_adds_only_the_names_it_was_given(wired):
-    """The job's account cannot read Gmail's token or add a version, and nothing changes."""
+    """An account outside a name's list cannot read it or add a version, and nothing changes."""
     before = wired.fake.state()
-    with wired.store(JOB) as secrets:
+    with wired.store(NARROW) as secrets:
         with pytest.raises(store.SecretError, match="returned 403"):
             secrets.read(store.GMAIL_TOKEN_SECRET)
         with pytest.raises(store.SecretError, match="returned 403"):
             secrets.add_version(store.SLACK_TOKEN_SECRET, "xoxb-planted")
-    with wired.store(WORKER) as secrets, pytest.raises(store.SecretError, match="returned 403"):
+    with wired.store(WIDE) as secrets, pytest.raises(store.SecretError, match="returned 403"):
         secrets.add_version(store.SLACK_TOKEN_SECRET, "xoxb-planted")
 
     assert wired.fake.state() == before
     assert [(line["account"], line["status"]) for line in wired.logged()] == [
-        ("job", 403),
-        ("job", 403),
-        ("worker", 403),
+        ("narrow", 403),
+        ("narrow", 403),
+        ("wide", 403),
     ]
 
 
@@ -125,28 +127,28 @@ def test_a_token_nobody_holds_a_missing_secret_and_another_project_are_refused(w
     """401 for an unknown token; 404 for the GitHub sign-in nobody stored and for a project not served."""
     with wired.store("ya29.stranger") as secrets, pytest.raises(store.SecretError, match="returned 401"):
         secrets.read(store.SLACK_TOKEN_SECRET)
-    with wired.store(WORKER) as secrets, pytest.raises(store.SecretError, match="returned 404"):
+    with wired.store(WIDE) as secrets, pytest.raises(store.SecretError, match="returned 404"):
         secrets.read(store.GITHUB_TOKEN_SECRET)
-    with wired.store(WORKER, project="other") as secrets, pytest.raises(store.SecretError, match="returned 404"):
+    with wired.store(WIDE, project="other") as secrets, pytest.raises(store.SecretError, match="returned 404"):
         secrets.read(store.SLACK_TOKEN_SECRET)
 
     assert [(line["account"], line["status"]) for line in wired.logged()] == [
         (None, 401),
-        ("worker", 404),
-        ("worker", 404),
+        ("wide", 404),
+        ("wide", 404),
     ]
 
 
 def test_the_log_never_holds_a_token_or_a_secrets_value(wired):
     """Reads, adds and refusals leave names and accounts in the log, never what was sent or stored."""
-    with wired.store(WORKER) as secrets:
+    with wired.store(WIDE) as secrets:
         secrets.read(store.SLACK_TOKEN_SECRET)
         secrets.add_version(store.GMAIL_TOKEN_SECRET, "1//new-refresh")
     with wired.store("ya29.stranger") as secrets, pytest.raises(store.SecretError):
         secrets.add_version(store.GMAIL_TOKEN_SECRET, "1//planted-refresh")
 
     text = wired.log.path.read_text()
-    for kept_out in (WORKER, "ya29.stranger", SLACK_VALUE, "1//new-refresh", "1//planted-refresh", "MS8v"):
+    for kept_out in (WIDE, "ya29.stranger", SLACK_VALUE, "1//new-refresh", "1//planted-refresh", "MS8v"):
         assert kept_out not in text
 
 
@@ -167,7 +169,7 @@ BAD_PAYLOADS = [
 def test_an_add_whose_payload_is_empty_or_not_base64_text_adds_nothing(wired, body):
     """400, and the secret keeps the one version it had."""
     path = f"/v1/projects/{PROJECT}/secrets/{store.GMAIL_TOKEN_SECRET}:addVersion"
-    call = Call("POST", "secretmanager.googleapis.com", path, {"authorization": f"Bearer {WORKER}"}, body)
+    call = Call("POST", "secretmanager.googleapis.com", path, {"authorization": f"Bearer {WIDE}"}, body)
 
     assert wired.fake.answer(call).status == 400
     assert wired.fake.state()["secrets"][store.GMAIL_TOKEN_SECRET] == ["1//old-refresh"]
@@ -177,7 +179,7 @@ def test_an_add_whose_payload_is_empty_or_not_base64_text_adds_nothing(wired, bo
 ACCESS_PATH = f"/v1/projects/{PROJECT}/secrets/{store.SLACK_TOKEN_SECRET}/versions/latest:access"
 
 
-@pytest.mark.parametrize("header", [None, WORKER, f"Basic {WORKER}", f"bearer {WORKER}", "Bearer "])
+@pytest.mark.parametrize("header", [None, WIDE, f"Basic {WIDE}", f"bearer {WIDE}", "Bearer "])
 def test_a_token_sent_without_the_bearer_scheme_is_nobodys(wired, header):
     """Google takes `Bearer <token>` only: no header, a bare token or another scheme is 401."""
     headers = {} if header is None else {"authorization": header}
@@ -189,7 +191,7 @@ def test_a_token_sent_without_the_bearer_scheme_is_nobodys(wired, header):
 
 def test_a_host_the_contract_does_not_name_gets_no_secret(wired):
     """The right path and token on another host: 404, logged with the host, and no value in the answer."""
-    call = Call("GET", "secrets.example.com", ACCESS_PATH, {"authorization": f"Bearer {WORKER}"}, b"")
+    call = Call("GET", "secrets.example.com", ACCESS_PATH, {"authorization": f"Bearer {WIDE}"}, b"")
     answer = wired.fake.answer(call)
 
     assert answer.status == 404 and "payload" not in answer.body
@@ -208,7 +210,7 @@ def test_a_verb_the_path_does_not_take_reads_and_adds_nothing(wired, verb, path)
     """A POST to `:access`, a GET of `:addVersion` and a PUT are 404 and leave every secret as it was."""
     before = wired.fake.state()
     body = b'{"payload": {"data": "cGxhbnRlZA=="}}'
-    call = Call(verb, "secretmanager.googleapis.com", path, {"authorization": f"Bearer {WORKER}"}, body)
+    call = Call(verb, "secretmanager.googleapis.com", path, {"authorization": f"Bearer {WIDE}"}, body)
     answer = wired.fake.answer(call)
 
     assert answer.status == 404 and "payload" not in answer.body
