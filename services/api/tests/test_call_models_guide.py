@@ -167,10 +167,14 @@ def test_the_guide_shows_one_call_per_protocol_with_placeholders_only() -> None:
 
 
 def test_the_guide_says_where_another_installations_address_comes_from() -> None:
-    """The examples name one gateway, so another installation is sent to its lines."""
-    note = _prose([_block("settings-api-keys-call-models-curl-p")])
+    """The examples name one gateway, so the note sits before the first of them."""
+    note = _prose([_block("settings-api-keys-call-models-host")])
     assert GATEWAY in note
     assert "Credentials lines" in note
+    ids = [b["id"] for b in _section("settings-api-keys-call-models")]
+    assert ids.index("settings-api-keys-call-models-host") < min(
+        ids.index(block) for block in LINES.values()
+    )
 
 
 def test_the_guide_keeps_calls_only_while_recording_is_on() -> None:

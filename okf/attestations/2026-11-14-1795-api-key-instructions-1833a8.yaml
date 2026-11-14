@@ -33,3 +33,10 @@
   status: pass
   method: "Read the Call models passage of the note against the settings-api-keys-call-models-p and settings-api-keys-call-records-switch blocks in settings-api-keys.json, the new test_the_guide_keeps_calls_only_while_recording_is_on, and infra/litellm/callbacks/ge_call_records.py (recording_on and the keep path that returns before storing when recording is off). Did not re-read the rest of the note."
   details: "Adds that the guide test checks the section says calls are kept as records only while recording is on (review finding on #1872 round 4)."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/lane-1795"
+  at: "2026-11-14T20:21:54Z"
+  kind: reread
+  status: pass
+  method: "Read the Call models passage of the note against the new settings-api-keys-call-models-host block and the trimmed curl-p block in settings-api-keys.json, and test_the_guide_says_where_another_installations_address_comes_from (note exists, names the host and the Credentials lines, comes before the first export block). Did not re-read the rest of the note."
+  details: "Says one note before the first example gives the gateway address rule, and that the guide test checks the note comes before the first example (review finding on #1872 round 4)."

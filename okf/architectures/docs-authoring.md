@@ -56,12 +56,13 @@ context targets bind to the guide that explains them, and `DOCS_TARGETS` names t
 it; a missing `[ge]` profile or canary only prints a note) and how `--allow` globs clear a checked file.
 The API keys guide's Call models section (`settings-api-keys-call-models`) gives the gateway
 address, header, model and level, one `curl` per protocol and each refusal. Its examples name
-`https://gateway.standardenvs.com` and say an installation with its own gateway uses the address its
-Credentials lines show. `test_call_models_guide.py` checks each protocol's `export` lines against what
-`saved_key_route` yields and its `curl` route, each in that protocol's own block, and each refusal's
-table row (status and message) against the status the gateway source sends it with, and that the
-section keeps calls as records only while recording is on. The Credentials
-lines open the section through the `ui.openGuide` action.
+`https://gateway.standardenvs.com`, and one note before the first example says an installation with
+its own gateway uses the address its Credentials lines show. `test_call_models_guide.py` checks
+each protocol's `export` lines against what `saved_key_route` yields and its `curl` route, each in
+that protocol's own block, each refusal's table row (status and message) against the status the
+gateway source sends it with, that the host note comes before the first example, and that the
+section keeps calls as records only while recording is on. The Credentials lines open the section
+through the `ui.openGuide` action.
 The API keys page opens the guide from its top with `?docs=settings-api-keys`
 (`guideHref` in `web/src/lib/guide-links.ts`).
 A guide's image or video block may name a file checked in as `docs_seed/media/<sha256>.<ext>`.
