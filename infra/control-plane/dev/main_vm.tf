@@ -302,8 +302,8 @@ resource "google_monitoring_alert_policy" "cloud_sql_memory" {
   depends_on = [google_project_service.required]
 }
 
-# On 2026-11-14 one `ge-billing` statement held both cores at 100% for ten hours and nothing paged;
-# in the 7 days before, the 60 s mean stayed above 90% for 15+ minutes twice (37 and 21 minutes).
+# On 2026-11-14 `ge-billing` passes held both cores at 100% for 102 and then 639 minutes, and nothing
+# paged; in the 7 days before, the 60 s mean stayed above 90% for 15+ minutes twice (37 and 21 minutes).
 resource "google_monitoring_alert_policy" "cloud_sql_cpu" {
   for_each              = local.main_vm
   display_name          = "ge-dev-pg CPU above 90%"
@@ -322,6 +322,9 @@ resource "google_monitoring_alert_policy" "cloud_sql_cpu" {
       }
     }
   }
+  # Review note: like cloud_sql_memory and cloud_sql_lock_waits, it names its own runbook section
+  # (local.runbook names Alerts) and sets no auto_close: a threshold incident closes once the
+  # series reads under 90% again, and the series resumes after a restart.
   documentation {
     content   = "Postgres is using nearly all its CPU, so every query on the instance slows down. Runbook: okf/runbooks/main-vm.md, section CPU."
     mime_type = "text/markdown"

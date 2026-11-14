@@ -49,6 +49,7 @@ run "the_job_runs_one_pass_and_keeps_its_released_image" {
 run "a_failed_or_timed_out_pass_reaches_the_operator" {
   command = plan
 
+  # Review note: as every "reaches the operator" run in main_vm.tftest.hcl; the tfvars value has its own run.
   variables {
     alert_email = "ops@example.com"
   }

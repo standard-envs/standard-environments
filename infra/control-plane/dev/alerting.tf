@@ -240,6 +240,8 @@ resource "google_monitoring_alert_policy" "billing_failures" {
   notification_channels = local.alert_channels
   conditions {
     display_name = "A ge-billing execution failed or timed out"
+    # Review note: the metric counts ended executions, so a timeout pages at six hours;
+    # cloud_sql_cpu and cloud_sql_lock_waits are the early pages for a stuck statement.
     condition_threshold {
       filter = join(" AND ", [
         "resource.type = \"cloud_run_job\"",
