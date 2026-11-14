@@ -582,7 +582,12 @@ chosen, so it applies to every lane.
 judge picker already fetches; the agent's route select lists every usable one
 matching the roster's provider and kinds, and the pick's `credential_id` and
 source ride the launch request unchanged. Without a list the select shows the
-server-preferred credential alone, as before.
+server-preferred credential alone, as before. Since 2026-11-13 (#1784) the roster loads a
+choice's model list only for the preferred credential and the credentials a read names, so
+each card's `GET /agents?agent=` read names its own sign-in. When the user picks another
+credential, the selector first reads every card's row naming it. The select is disabled until
+those reads arrive, and a failed read is shown as the pick refusal. Every page using
+`usePickerRoster` behaves this way.
 
 A credential edited in place keeps its id. A launch's `credential_id` stays
 valid after its secret is replaced, and a queued job resolves the replaced secret
@@ -603,6 +608,12 @@ which runs the same `LocalHarborRunner`) now fill those names in `_credential_ch
 - The selectors a run selected (`REWARDKIT_JUDGE`, `REWARDKIT_MODEL`, the effort
   selectors) always enter the verifier channel, so a task that reads them without
   declaring them (os_1000_t4, synth-astronomy) receives them.
+- An API judge (`openrouter/...`, `openai/byok/...`) names its model inside
+  `REWARDKIT_JUDGE` and selects no `REWARDKIT_MODEL`. The verifier channel then carries
+  `REWARDKIT_MODEL` equal to the judge selector, declared or not, because published
+  graders refuse to score with it empty (2026-11-14: 14 of 36 trials of one run group).
+  Reward Kit 0.2 accepts a model equal to the judge; 0.1.8, which older grader images
+  bake, never reads it for a model judge. A CLI judge with no model still gets it blank.
 - A no-default entry whose host variable is a judge name the run did not select
   (`JUDGE_FILL_NAMES`, derived from the selector and credential registries, never
   `REWARDKIT_JUDGE`) is set to the empty string under the task's own key, through the
@@ -1151,9 +1162,21 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   (`void_trial`).** A batch job's trials carry no slot, so each rerun records the trial
   it replaces in `replaces_trial_id` (unique, one rerun per trial). `_void_rerun_pairs`
   places each unreplaced `rerunnable_trial` on a free slot of its job for the trial's own
-  target, matched from the agent entry Harbor writes into `config.agent`. A void trial
-  whose agent produced a result (`agent_output`) is not rerun: the card marks it for
-  Regrade on its trial page. The slot's execution moves
+  target, matched from the agent entry Harbor writes into `config.agent`. A trial
+  whose agent produced a result (`agent_output`) is not rerun when it is void or when its
+  grader did not score (a `verifier_not_scored` failed attempt); `regradable_trial`
+  decides this (issue 1870). It also needs the tree a regrade reads, the
+  `output_dir` and shipped `grader` phase tree of a worker-local lane or the
+  `retained_output_ref` of a remote one (`_run_tree_kept`, the SQL form of
+  `grading_evidence_refusal`'s data rule); a trial whose run kept neither is rerun,
+  since its regrade would be refused. A trial Harbor already refused
+  (`RegradeError`) stays marked: that refusal binds one version under one Harbor
+  commit (`recorded_version_refusal`). The card marks such a trial for Regrade on its
+  trial page, and it counts as void or failed, never a 0, until a regrade scores it.
+  Before 2026-11-14
+  every failed attempt was rerun, and the rerun discarded an answer that only needed
+  grading. When such an attempt demoted its one-slot job to FAILED, the job takes the
+  failed-run path below (Retry failed, Regrade) instead. The slot's execution moves
   to a one-trial job (`n_attempts` 1) and the source keeps its counted trials, because the
   lineage walk (`agent_receipts._parent_job`) steps through a predecessor only when no
   slot still runs it. `retry-state` adds `void_rerun_count` (inside `retryable_count`
@@ -3141,7 +3164,11 @@ leaves an ask, which settles a pass that finished while the route calculated. Ev
 arrives through `run_group_summary_asks`: each table in `ASK_TABLES` appends in the
 writer's commit, with no foreign or unique key, so concurrent job ends never wait on each
 other. An insert or delete asks once per group per statement (a transition table), and an
-update per row whose read columns moved. `results._ingest_rewards` replaces a trial's map as
+update per row whose read columns moved. Since migration `7c4e1a9d2f60` (2026-11-13) a `trials`
+update also asks when `evaluation_config_digest` or `evaluation_config_unrecorded` moves, because
+a row counts its scored trials with no leaderboard record by reason (`RunGroupRead.leaderboard_unrecorded`,
+shown in the expanded group under its outcome counts; see [Run outcome classification](run-outcome-classification.md)).
+`results._ingest_rewards` replaces a trial's map as
 one delete and one multi-row insert per 4,000 rows (asyncpg's executemany would send one
 statement per row), so a verifier's map costs two asks, not one per dimension. A regrade runs in a job outside the group, so a job's groups also follow
 `retry_of_trial_id`. A stockout mark asks only for groups with queued or running children:
@@ -3415,7 +3442,7 @@ Skill2Env creation now binds its phase launches to the existing worker job reser
 
 ## Owner names on run groups (2026-10-07)
 
-The run groups table's Owner column, for every lane, shows the submitter's saved name and a role label and never the account id. The API still returns `submitted_by`; the table resolves the page's distinct ids in one `GET /identity/names` request (`usePersonNames`) and renders `PersonName`. A submitter who has saved no name reads "Unnamed", and while the names are loading or the request has failed the cell shows a dash. The individual runs table, trial review and task pages pass the viewer's id to their requests and do not print one. Migration `b7d3f9a1c6e2` adds the profile columns to `users` ([profiles](../runbooks/workos-auth-foundation.md#profiles-and-names-2026-10-07)).
+The run groups table's Owner column, for every lane, shows the submitter's saved name and a role label and never the account id. The API still returns `submitted_by`; the table resolves the page's distinct ids in one `GET /identity/names` request (`usePersonNames`) and renders `PersonName`. A submitter who has saved no name reads "Unnamed", and while the names are loading or the request has failed the cell shows a dash. The individual runs table, trial review and task pages pass the viewer's id to their requests and do not print one. Where the launcher's "Subset tasks" checklist (a dataset launch) lists a task as `title — org/name vN`, an org that is an account's user id reads as that person's saved name, with the raw `org/name` on hover and no other change to the checklist; the launcher reads the page's orgs in one `usePersonNames` request, and an org reads as written until the names arrive (`TaskLabel`, `okf/architectures/ui-lab-consoles.md`). Migration `b7d3f9a1c6e2` adds the profile columns to `users` ([profiles](../runbooks/workos-auth-foundation.md#profiles-and-names-2026-10-07)).
 
 The single-task execution lane select and boot-disk field stay within their form column even when an unavailable lane has a long diagnostic. The full readiness reason remains in the form's explanatory text.
 
@@ -3438,7 +3465,11 @@ those readers can observe its cached page without adding network reads or pollin
 Expanded run-group controls preserve shared report reads while offering a new GE Analyze
 launch only to the group submitter or an authorized operator. Run-group tables in
 public/custom benchmark Runs tabs show four measured rows before scrolling, with
-sticky headers and paging controls outside the viewport. A deep-linked group appears first.
+sticky headers and paging controls outside the viewport. An opened group's panel sits in its
+own row spanning every column under the group (#1818, 2026-11-14), not in the Tasks cell, and the
+panel wraps a long unbreakable string. One wrapper with inline-size containment holds the whole
+panel, so no column changes width when a group opens or closes. The viewport counts each of its four groups together with
+that open panel, on the dataset and custom-benchmark Runs views alike. A deep-linked group appears first.
 New pages start at the top when their data arrives, preserving pinned-group control state;
 switching viewers or benchmark sources also resets the viewport, including cached pages.
 The last linked row stays mounted while its detail is pending, scoped to the same viewer,

@@ -50,6 +50,7 @@ covers:
   - "services/api/src/ge_api/services/model_catalogs.py"
   - "services/api/src/ge_api/services/agents.py"
   - "web/src/components/agent-selector.tsx"
+  - "web/src/components/credential-switch.ts"
   - "web/src/components/harness-version-picker.tsx"
   - "web/src/components/openrouter-model-combobox.tsx"
   - "packages/ge-core/src/ge_core/adapters/provider_http_catalogs.py"
@@ -391,7 +392,7 @@ build does not constitute a cloud rollout.
 This section is dated by the first 0.25 pin; each later move is dated in
 [harbor-fork-chain.md](harbor-fork-chain.md).
 
-GE pins Harbor 0.25.0 and RewardKit 0.2.4 at fork commit `3ed8058c` (fork branch
+GE pins Harbor 0.25.0 and RewardKit 0.2.4 at fork commit `5c21e3b6` (fork branch
 `patched/v0.25.0`: the 83 patches of `patched/v0.24.0` replayed onto upstream v0.25.0, plus
 `model-name-aliases` (harbor-patches#87), the oracle's count of skipped steps
 (harbor-patches#89), three gateway route patches (harbor-patches#88), check's absolute
@@ -399,8 +400,10 @@ result path (harbor-patches#90), lint's known `[ge]` table (harbor-patches#92), 
 restored reward surviving the stale-reward cleanup (harbor-patches#91) and artifact paths
 that stay under the artifacts directory (harbor-patches#93), a mounted verifier directory handed
 back to the host user before the reward is read (harbor-patches#95) and no read or write through a
-link swapped into the agent's bind mount (harbor-patches#96)). The first 0.25 pin was `9aa40e3f`,
-then `526f8804`, `64be9814`, `27daba73` and `6eec8148`. What moved in GE:
+link swapped into the agent's bind mount (harbor-patches#96), and a judge that grades a part the
+provider refused as too large in halves, a Codex home the agent can enter and a task preload Claude
+Code can start under (harbor-patches#98)). The first 0.25 pin was `9aa40e3f`, then `526f8804`,
+`64be9814`, `27daba73`, `6eec8148` and `3ed8058c`. What moved in GE:
 
 - **Where Harbor resolves credentials.** Upstream deleted `harbor.agents.model_connection`.
   GE reads `harbor.agents.agent_auth_resolution` (`PROVIDERS`, `ModelConnectionSpec`,
@@ -498,7 +501,8 @@ own installer on 0.24 and 0.25 alike.
 Recorded runs stay comparable across the pin: see "Controls the runner sets for itself" in
 [run-outcome-classification.md](run-outcome-classification.md). The run-analysis and
 benchmark-builder evals vendor the RewardKit 0.2.4 wheel built at `9aa40e3f`; `packages/rewardkit`
-is identical at `3ed8058c`, so the wheel did not move.
+was identical through `3ed8058c`, but `judges.py` differs at `5c21e3b6`, so that wheel does not
+carry the judge change in harbor-patches#98 and was not rebuilt by this move.
 
 ## Harbor 0.24 pin (2026-10-13)
 
@@ -718,7 +722,7 @@ this page are untouched.
 
 Source selection (2026-09-16 follow-on, PR 413): the Credential / route dropdown lists every source -- native credentials, the caller's own gateway keys, one entry per platform provider ("OpenRouter · platform key", "CheaperInference · platform key") and one per self-hosted server ("Unsloth Studio · <endpoint>"); LiteLLM is never named. Choosing an entry moves the target onto that source and the picker shows only that source's rows; the dropdown sits above the model list. An unavailable source is not offered; only the run's current route stays listed, disabled with its reason (Dave, 2026-09-16). Admission and routing rules are untouched.
 
-Campaigns (2026-10-31): `ownRoutesOnly` narrows this dropdown to the caller's own credentials and gateway keys, keeps a refused one listed with its reason, and links to Settings when there are none. `targetLocked` holds a join's card to the campaign's setup: the harness select and remove button go, the version and options are disabled, and the model shows as text, because a joiner's catalog may not list it.
+Campaigns (2026-10-31): `ownRoutesOnly` narrows this dropdown to the caller's own credentials and gateway keys, keeps a refused one listed with its reason, and links to Settings when there are none. `targetLocked` holds a join's card to the campaign's setup: the harness select and remove button go, the version and options are disabled, and the model shows as text, because a joiner's catalog may not list it. Since 2026-11-14 (#1784) a route switch's refusal shows where the harness select would be, since a join has none.
 
 Plugin picks (2026-11-12): Settings → Plugins passes `ownRoutesOnly` for every plugin pick, Harbor checks included (PR 1803), because no plugin runs on the platform key ([run-analysis plugin](run-analysis-plugin.md), Whose credential a run uses). A saved target on a platform route is held on the same disabled "choose your API key or sign-in…" entry, and under `ownRoutesOnly` the platform-provider entries are not counted toward showing the dropdown either.
 
@@ -726,7 +730,7 @@ Plugin picks (2026-11-12): Settings → Plugins passes `ownRoutesOnly` for every
 
 Harbor's installed agents take a `version` constructor kwarg reached through `agents[].kwargs`; it is not a documented job-config field. Of the npm-installed harnesses GE runs, `claude-code`, `codex` and `gemini-cli` install exactly the requested release, while `antigravity-cli` takes it with a per-platform digest (a GitHub release build, from Harbor `b881e89d`) and `aider` and `cursor-cli` ignore it. [Harness release catalog](harness-release-catalog.md) owns which harnesses accept a pick and the synced release table. Routing and admission on this page are unchanged.
 
-Each card reads its own full row at its picked release (`GET /agents?agent=&version=`, keyed `harness@version` by `cardRowKey`), so two cards on two releases each show the list their own read returned; a card on the default reads the newest. A stored list (`user_listed`) taken at another release than the card's says so under the card (`models listed at codex 0.159.3`, from the catalog's `listed_release`), because the main VM lists only the CLI its image bakes. While a card's list reads `listing` it re-reads when the sign-in's listing is stored (a `listings:` live event), and after 120 s it says the main VM has not listed this credential's models yet (it said sign-in until 2026-11-12; an API key is listed the same way); a stalled or failed stored list offers "refresh models", which calls `POST /settings/credentials/{id}/models/refresh`. A first-time sign-in's pick waits the same way before its card exists: the picker re-reads the row on each `listings:` live event and adds the card once a list lands, or says the main VM has not listed it after 120 s; a newer pick or leaving the page ends that wait. When a release's list lacks the card's model, the card takes that list's default. In the benchmark launcher, `agent-selector.tsx` shows `HarnessVersionPicker` on each card whose roster entry carries `harness_versions`; the prop `pickHarnessVersions` is off elsewhere, because the task and draft run path does not forward a pick. Untouched, it shows the newest release it loaded and the launch sends that release as a pin (`harnessVersionsFor`), so a catalog sync between render and launch cannot run a release the picker never showed; any version picked from the list is sent the same way; the list shows the roster window and the last sync time, and an empty window says the run installs the newest release. Such a harness may be added a second time through the existing add-harness control, which copies the card without its pick, but only while it has fewer cards than listed releases; otherwise it keeps the "already selected" refusal. Route and model changes rebuild the targets, and `carryHarnessVersions` keeps each card's pick across a rebuild that keeps the card count; an add or remove shifts the cards, so nothing is carried.
+Each card reads its own full row at its picked release (`GET /agents?agent=&version=`, keyed `harness@version` by `cardRowKey`), so two cards on two releases each show the list their own read returned; a card on the default reads the newest. Since 2026-11-13 (#1784) that read also names the native sign-in or own API key of each card on the row (`credential=`, from `rowCredentials`, part of the query key), because a full read loads only the preferred choice's list, each provider's default (else newest) own key and the ones it names ([agent roster](../schemas/agent-roster.md), Lazy Picker Reads). When the user moves a card to another sign-in or another own key's route, the selector reads the card's row naming it before it changes the card (`useCredentialSwitch` in `credential-switch.ts`, moved out of `agent-selector.tsx` on 2026-11-14). If that read offers the own key no model, the card stays as it was and the selector shows "no model available". A stored list (`user_listed`) taken at another release than the card's says so under the card (`models listed at codex 0.159.3`, from the catalog's `listed_release`), because the main VM lists only the CLI its image bakes. While a card's list reads `listing` it re-reads when the sign-in's listing is stored (a `listings:` live event), and after 120 s it says the main VM has not listed this credential's models yet (it said sign-in until 2026-11-12; an API key is listed the same way); a stalled or failed stored list offers "refresh models", which calls `POST /settings/credentials/{id}/models/refresh`. A first-time sign-in's pick waits the same way before its card exists: the picker re-reads the row on each `listings:` live event and adds the card once a list lands, or says the main VM has not listed it after 120 s; a newer pick or leaving the page ends that wait. When a release's list lacks the card's model, the card takes that list's default. In the benchmark launcher, `agent-selector.tsx` shows `HarnessVersionPicker` on each card whose roster entry carries `harness_versions`; the prop `pickHarnessVersions` is off elsewhere, because the task and draft run path does not forward a pick. Untouched, it shows the newest release it loaded and the launch sends that release as a pin (`harnessVersionsFor`), so a catalog sync between render and launch cannot run a release the picker never showed; any version picked from the list is sent the same way; the list shows the roster window and the last sync time, and an empty window says the run installs the newest release. Such a harness may be added a second time through the existing add-harness control, which copies the card without its pick, but only while it has fewer cards than listed releases; otherwise it keeps the "already selected" refusal. Route and model changes rebuild the targets, and `carryHarnessVersions` keeps each card's pick across a rebuild that keeps the card count; an add or remove shifts the cards, so nothing is carried. A sign-in or own-key switch carries the picks of the cards as they are when its reads land, so a release picked while it reads is kept.
 
 ## Compaction settings per agent (2026-10-06)
 

@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import * as authoringApi from "@/data/authoring-client";
 import * as api from "@/data/client";
 import * as forkApi from "@/data/custom-benchmarks-client";
+import * as personNamesApi from "@/data/person-names-client";
 import * as runGroupsApi from "@/data/run-groups-client";
 import { apiUrl, forkedCopy } from "@/data/test-support";
 
@@ -227,6 +228,22 @@ describe("DraftWorkbench saving a private fork", () => {
     expect(header).toHaveClass("flex-wrap", "min-h-[45px]");
     expect(header).not.toHaveClass("h-[45px]", "overflow-x-auto");
     expect(name).toHaveClass("whitespace-nowrap");
+  });
+
+  it("reads the draft's personal org as the person, with the raw org/name on hover", async () => {
+    const draft = (await workspaceResponse().json()) as { draft: { org: string } };
+    draft.draft.org = "dev-contributor";
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json(draft)));
+    vi.spyOn(personNamesApi, "fetchPersonNames").mockResolvedValue(
+      new Map([["dev-contributor", { name: "Dev Contributor", role: "contributor" }]]),
+    );
+
+    render(<DraftWorkbench draftId={DRAFT_ID} />, { wrapper: wrapper() });
+
+    const person = await screen.findByText("Dev Contributor");
+    expect(person).toHaveClass("font-sans");
+    expect(person.closest("[title]")).toHaveAttribute("title", "dev-contributor/my-private-fork");
+    expect(screen.getByText("my-private-fork")).toBeInTheDocument();
   });
 
   // Code review, PR 577: the superseded version's cached preview kept its Edit.

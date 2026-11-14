@@ -40,6 +40,32 @@ it("follows declared targets only when opted in without cancelling their action"
   expect(push).toHaveBeenCalledWith("normal-action");
 });
 
+/** A button that opens a guide itself, the way the Credentials row's "How to call models" button does. */
+function OpenGuide({ marked }: { marked: boolean }) {
+  const docs = useDocs();
+  return <button {...(marked ? { "data-docs-opens-guide": "" } : {})} onClick={/** Select the call-models passage. */ () => docs.select("settings-api-keys", "settings-api-keys-call-models")}>{marked ? "Open marked guide" : "Open unmarked guide"}</button>;
+}
+
+it("keeps the guide a control opens itself when Follow is on and the control sits in a followed target", /** The click that selects a guide is not replayed as a context follow. */ () => {
+  navigation.pathname = "/settings"; window.history.replaceState(null, "", "/settings"); localStorage.setItem("ge.docs.follow", "true");
+  render(<DocsProvider><Workspace /><div data-docs-target="settings-credentials-stored" tabIndex={-1}><OpenGuide marked /></div></DocsProvider>);
+  fireEvent.click(screen.getByText("Docs"));
+  fireEvent.focusIn(screen.getByText("Open marked guide"));
+  expect(screen.getByTestId("context-target")).not.toHaveTextContent("settings-credentials-stored");
+  fireEvent.click(screen.getByText("Open marked guide"));
+  expect(screen.getByRole("status")).toHaveTextContent("settings-api-keys");
+  expect(screen.getByTestId("passage")).toHaveTextContent("settings-api-keys-call-models");
+  expect(screen.getByTestId("context-target")).toHaveTextContent("none");
+});
+
+it("still follows an ordinary control in the same target when Follow is on", /** Only a control that opens a guide itself opts out of following. */ () => {
+  navigation.pathname = "/settings"; window.history.replaceState(null, "", "/settings"); localStorage.setItem("ge.docs.follow", "true");
+  render(<DocsProvider><Workspace /><div data-docs-target="settings-credentials-stored" tabIndex={-1}><OpenGuide marked={false} /></div></DocsProvider>);
+  fireEvent.click(screen.getByText("Docs"));
+  fireEvent.click(screen.getByText("Open unmarked guide"));
+  expect(screen.getByTestId("context-target")).toHaveTextContent("settings-credentials-stored");
+});
+
 it("addresses a passage without replacing app filters and restores it on browser history", /** Addresses a passage without replacing app filters and restores it on browser history. */ () => {
   window.history.replaceState(null, "", "/benchmarks?domain=finance");
   render(<DocsProvider><Workspace /></DocsProvider>);
@@ -399,7 +425,8 @@ it("retains a selected passage during same-path navigation with follow enabled",
 });
 
 it("preserves a legacy fragment passage when revealing a fallback route", /** Canonicalize the selected legacy fragment into docsBlock on navigation. */ () => {
-  navigation.pathname = "/registry"; window.history.replaceState(null, "", "/registry?docs=starting-runs#agent");
+  // /campaigns is a registered route that does not host run setup, so the push to /tasks is the fallback.
+  navigation.pathname = "/campaigns"; window.history.replaceState(null, "", "/campaigns?docs=starting-runs#agent");
   render(<DocsProvider><Workspace /></DocsProvider>);
   fireEvent.click(screen.getByText("Show setup"));
   expect(push).toHaveBeenCalledWith("/tasks?docs=starting-runs&docsBlock=agent");
@@ -872,6 +899,11 @@ it("gives every settings section a target gated like the section itself", /** Ho
   expect(docsTargetAccessible("settings-plugins", {})).toBe(true);
   expect(docsTargetAccessible("settings-dataset-imports", { isAdmin: true })).toBe(true);
   expect(docsTargetAccessible("settings-dataset-imports", {})).toBe(false);
+});
+
+it("ignores the registry binding an installation's leftover Registry guide still holds", /** A guide imported before #1791 keeps its registry key, and the reader offers nothing for it. */ () => {
+  for (const capabilities of [{}, { isAdmin: true, isOwner: true, canWrite: true }]) expect(docsTargetAccessible("registry", capabilities)).toBe(false);
+  expect(docsRouteTarget("/registry")).toBeUndefined();
 });
 
 it("opens a collapsed details disclosure when revealing harnesses-integration and maps /harnesses/versions to harnesses-mine", /** Expand closed details targets on reveal and treat saved private versions as My harnesses hosts. */ async () => {

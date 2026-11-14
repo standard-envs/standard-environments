@@ -1,0 +1,54 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/1830-cross-account-run-visibility"
+  at: "2026-11-13T18:31:58Z"
+  kind: reread
+  status: pass
+  method: "Re-read 'When a board is marked and when it is calculated' and the dataset 'A run is scored' bullet against score_projection.drain, analyze_stats.mark_family_boards/_benchmark_boards/_dataset_boards/_storing, leaderboard_model_refresh.mark_model_group_settings/_setup_builder, watched_groups.run_jobs/ask_after_retry_decisions and run_visibility.CountedBy; the rest of the note was not re-read."
+  details: "A job's change marks only boards whose builder may read a trial of its jobs, or that already store one; run-end marks use every job the run executed; removals and family-wide rows still mark every board (issue 1830)."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/1830-cross-account-run-visibility"
+  at: "2026-11-13T18:31:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because analyze-board.md changed. Searched the body for mark, board, drain and follow_queued_jobs: the publish step marks boards through publish_campaign_group/mark_dataset_boards (definition marks, unfiltered by this change) and drain's campaign tile pass is unchanged. Not read otherwise."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/1830-cross-account-run-visibility"
+  at: "2026-11-13T18:32:01Z"
+  kind: reread
+  status: pass
+  method: "Read 'Initial guides' (manifest, parents, targets, media, import and update) against docs_seed.json and docs_seed/analyze.json; the note describes how guides are stored and imported, not each guide's paragraphs, and adding the analyze-metrics-counted paragraph changes none of it. The rest of the note was not re-read."
+  details: "analyze.json gains one paragraph (analyze-metrics-counted) stating which runs a board counts."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/1830-cross-account-run-visibility"
+  at: "2026-11-13T18:32:02Z"
+  kind: reread
+  status: pass
+  method: "Attestation only: run_visibility.py adds CountedBy (which board builders may count a trial of a change's jobs); job_visible_to and task_versions are unchanged. Searched the body for run_visibility, visible, mark and board; the hits are other attestations and unrelated failure marks, and no passage describes board marking. Not re-read otherwise."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/1830-cross-account-run-visibility"
+  at: "2026-11-13T19:37:06Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'A run is scored' marking paragraph after the review follow-up against run_visibility.CountedBy.on/_on_families, analyze_stats.mark_family_boards, score_projection.skip_unscored/drain and watched_groups.finished_watched_owners; the rest of the note was not re-read."
+  details: "Counting is restricted to trials on the owner's held families or their returned forks; skip_unscored and the watched-group ask stay unfiltered, with the reason stated."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/1830-cross-account-run-visibility"
+  at: "2026-11-13T23:53:45Z"
+  kind: reread
+  status: pass
+  method: "Re-read the marking paragraph against analyze_stats._benchmark_boards, _dataset_boards, mark_family_boards, leaderboard_model_refresh.mark_model_group_settings and run_visibility.CountedBy.on, and the hold paragraph against run_group_reruns.run_going_on and BoardSource.counted; the rest of the note was not re-read."
+  details: "Each group and setup counts only trials on families it compares, the judge pairing follows a public group, and a hold waits only for runs with a trial the board's builder counts."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/1830-cross-account-run-visibility"
+  at: "2026-11-14T00:05:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for run_going_on, run_group_reruns, _unsettled and hold: it names services/run_group_reruns.py only for reruns (rerun_request, _rerun_key, _unsettled, _rerun_selection), none of which changed; run_going_on, the only function changed, is described in analyze-board.md. The rest of the note was not read."
+  details: "Dependency-only: run_group_reruns.run_going_on now takes the board's counted rule; this note's text does not describe it and was not changed."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/1830-cross-account-run-visibility"
+  at: "2026-11-14T03:26:26Z"
+  kind: reread
+  status: pass
+  method: "Re-read the marking paragraph of 'When a board is marked and when it is calculated' (the issue-1830 sentences through the judge-pairing clause) against analyze_parts.CountedBy, run_visibility.counted_trials, analyze_stats.mark_family_boards and score_projection.lineage_jobs; the rest of the note was not re-read."
+  details: "CountedBy moved from run_visibility to analyze_parts over run_visibility.counted_trials, and a change's jobs are now taken with their whole lineage, so a private retry marks a board storing the attempt it replaced."

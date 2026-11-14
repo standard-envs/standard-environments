@@ -1,0 +1,35 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat/landing-borderless-headings"
+  at: "2026-11-14T07:17:30Z"
+  kind: reread
+  status: pass
+  method: "Read 'The public site's listing' render.ts paragraph against render.ts boardTable (coverageNote now an srOnly span in the Tasks cell, cost cell has no note), blog.css .sortButton rules and the walk at 1440/1024/390; read the usage paragraph's 'estimated' sentence against leaderboard_usage.aggregate_usage (:233-239, cost_is_estimated |=) and public_run_labels.cost_label. The rest of the note was not re-read."
+  details: "Public listing: an unfinished row's coverage goes to screen readers only, cost_estimated changes nothing a visitor sees on any lane, and sort headings lose their border; the app's usage sentence points to that difference."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/feat/landing-borderless-headings"
+  at: "2026-11-14T07:17:32Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact map only (landing/** for main-vm's public-site Worker deploy; custom-benchmarks.md as a dependency). Searched all three for estimated, coverage note, sortButton, sort heading and 'tasks only': no match about the public leaderboard's notes or headings. Not re-read beyond that search."
+  details: "No change: this PR changes only the public leaderboard's notes and heading styling, not its deploy or the Analyze board or benchmark builder."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat/landing-borderless-headings"
+  at: "2026-11-14T07:17:32Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact map only (landing/** for main-vm's public-site Worker deploy; custom-benchmarks.md as a dependency). Searched all three for estimated, coverage note, sortButton, sort heading and 'tasks only': no match about the public leaderboard's notes or headings. Not re-read beyond that search."
+  details: "No change: this PR changes only the public leaderboard's notes and heading styling, not its deploy or the Analyze board or benchmark builder."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/feat/landing-borderless-headings"
+  at: "2026-11-14T07:17:32Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact map only (landing/** for main-vm's public-site Worker deploy; custom-benchmarks.md as a dependency). Searched all three for estimated, coverage note, sortButton, sort heading and 'tasks only': no match about the public leaderboard's notes or headings. Not re-read beyond that search."
+  details: "No change: this PR changes only the public leaderboard's notes and heading styling, not its deploy or the Analyze board or benchmark builder."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat/landing-borderless-headings"
+  at: "2026-11-14T07:24:28Z"
+  kind: reread
+  status: pass
+  method: "Read the rewritten usage sentence against leaderboard_usage.aggregate_usage (:233-239, cost_is_estimated |= estimated over counted receipts), public_benchmarks._public_row (:440) and render.ts (no estimated label or title), and the RandomBench tally (claude-code rows: 2, 3, 1 and 4 estimated of 323, 321, 133 and 323 graded runs). The rest of the note was not re-read."
+  details: "Usage paragraph: the app labels an estimate; the public leaderboard shows no estimated label or title because the flag is true when any one counted receipt was estimated."

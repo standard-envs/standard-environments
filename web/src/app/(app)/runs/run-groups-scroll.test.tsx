@@ -163,7 +163,8 @@ it("scrolls run groups, leads with a deep link, and resets on page changes", asy
     if (this.tagName === "THEAD") return { height: 30 } as DOMRect;
     if (this.tagName === "TR" && this.parentElement?.tagName === "TBODY") {
       const index = Array.from(this.parentElement.children).indexOf(this);
-      return { height: this.querySelector("details[open]") ? 500 : 40 + index * 10 } as DOMRect;
+      if (this.hasAttribute("data-group-panel")) return { height: this.classList.contains("hidden") ? 0 : 500 } as DOMRect;
+      return { height: 40 + index * 10 } as DOMRect;
     }
     return { height: 0 } as DOMRect;
   });
@@ -204,7 +205,7 @@ it("scrolls run groups, leads with a deep link, and resets on page changes", asy
   });
   expect(groupCheckboxes).toHaveLength(50);
   expect(groupCheckboxes[0]).toHaveAccessibleName(`Select run group ${linkedGroupId.slice(0, 8)}`);
-  expect(groupsViewport).toHaveStyle({ maxHeight: "710px" });
+  expect(groupsViewport).toHaveStyle({ maxHeight: "810px" });
   expect(groupsViewport.querySelector("thead")).toHaveClass("sticky", "top-0", "bg-panel");
   expect(groupsViewport).not.toContainElement(screen.getByRole("button", { name: "Next" }));
   expect(groupsViewport).toHaveProperty("tabIndex", 0);
@@ -395,3 +396,43 @@ it.each(["viewer", "source", "group"])("drops the held linked group when its %s 
   expect(screen.queryByText(GROUP_ID.slice(0, 8))).not.toBeInTheDocument();
 });
 
+
+/** The groups viewport grows by the open panel's height and shrinks back on close once the table's resize observer fires (#1818). */
+it("resizes the groups viewport by the open panel when a group opens and closes", async () => {
+  const observations: { target: Element; callback: ResizeObserverCallback }[] = [];
+
+  /** Captures resize callbacks for the measured viewport. */
+  class TestResizeObserver {
+    /** Retain the layout callback for the panel toggle. */
+    constructor(private readonly callback: ResizeObserverCallback) {}
+    /** Record the element whose resize would trigger a measurement. */
+    observe(target: Element) { observations.push({ target, callback: this.callback }); }
+    /** No native observer exists in this layout fixture. */
+    disconnect() {}
+  }
+  vi.stubGlobal("ResizeObserver", TestResizeObserver);
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    if (this.tagName === "THEAD") return { height: 30 } as DOMRect;
+    if (this.hasAttribute("data-group-panel")) return { height: this.classList.contains("hidden") ? 0 : 500 } as DOMRect;
+    return { height: this.hasAttribute("data-group-row") ? 40 : 0 } as DOMRect;
+  });
+  vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(pageOf([groupWire()]))));
+  renderTable();
+
+  const viewport = await screen.findByRole("region", { name: "Run groups" });
+  const table = viewport.querySelector("table")!;
+  /** Fire the table's latest resize callback, as the browser's observer does once a toggled panel changes its height. */
+  const remeasure = () => act(() => observations.filter(({ target }) => target === table).at(-1)!.callback([], {} as ResizeObserver));
+  expect(viewport).toHaveStyle({ maxHeight: "70px" });
+  expect(observations.some(({ target }) => target === table)).toBe(true);
+
+  const panelRow = table.querySelector("tr[data-group-panel]")!;
+  fireEvent.click(screen.getByText("63e9790c"));
+  await waitFor(() => expect(panelRow).not.toHaveClass("hidden"));
+  remeasure();
+  expect(viewport).toHaveStyle({ maxHeight: "570px" });
+  fireEvent.click(screen.getByText("63e9790c"));
+  await waitFor(() => expect(panelRow).toHaveClass("hidden"));
+  remeasure();
+  expect(viewport).toHaveStyle({ maxHeight: "70px" });
+});

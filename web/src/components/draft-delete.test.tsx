@@ -6,6 +6,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import * as authoringApi from "@/data/authoring-client";
 import type { DraftDeletionPreview, DraftListEntry } from "@/data/authoring-client";
 import { queryKeys } from "@/data/hooks";
+import type { PersonName } from "@/data/person-names-client";
 
 import { DraftCard } from "./draft-delete";
 
@@ -40,14 +41,19 @@ function preview(overrides: Partial<DraftDeletionPreview> = {}): DraftDeletionPr
 }
 
 /** Renders one draft card under a query client the delete rereads through. */
-function renderCard(canDelete = true, held = false) {
+function renderCard(
+  canDelete = true,
+  held = false,
+  people?: ReadonlyMap<string, PersonName>,
+  draft: DraftListEntry = DRAFT,
+) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const reread = vi.spyOn(client, "invalidateQueries");
   const deleted = vi.fn();
   render(
     <QueryClientProvider client={client}>
       <ul>
-        <DraftCard draft={DRAFT} canDelete={canDelete} onDeleted={deleted} held={held} />
+        <DraftCard draft={draft} canDelete={canDelete} onDeleted={deleted} held={held} people={people} />
       </ul>
     </QueryClientProvider>,
   );
@@ -59,6 +65,14 @@ async function openDelete(user: ReturnType<typeof userEvent.setup>) {
   await user.click(screen.getByRole("button", { name: "Actions for acme/triage" }));
   await user.click(screen.getByRole("menuitem", { name: "Delete draft…" }));
 }
+
+it("reads a personal org as the person, keeping the raw org/name on hover and in the menu label", () => {
+  const people = new Map([["dev-contributor", { name: "Dev Contributor", role: "contributor" as const }]]);
+  renderCard(true, false, people, { ...DRAFT, org: "dev-contributor", name: "my-first-task" });
+
+  expect(screen.getByTitle("dev-contributor/my-first-task")).toHaveTextContent("Dev Contributor/my-first-task");
+  expect(screen.getByRole("button", { name: "Actions for dev-contributor/my-first-task" })).toBeVisible();
+});
 
 it("deletes a draft from its card, naming its revisions, runs and published versions", async () => {
   vi.spyOn(authoringApi, "previewDraftDeletion").mockResolvedValueOnce(preview());

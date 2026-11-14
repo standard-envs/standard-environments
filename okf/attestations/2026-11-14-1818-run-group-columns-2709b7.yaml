@@ -1,0 +1,98 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/1818-run-group-columns"
+  at: "2026-11-14T16:29:37Z"
+  kind: reread
+  status: pass
+  method: "Read the new opened-group-panel sentence in the In-app plugin runs section against run-groups-table.tsx (GroupRow's second row, data-group-panel, one td with colSpan 9 and the overflow-wrap class; groupRowHeight and the FourRowScroll rowSelector) and run-groups-table.test.tsx and run-groups-scroll.test.tsx (red on main, green after). Not verified in a browser yet: the rendered column widths. The rest of the note was not re-read."
+  details: "Run-group panel row (2026-11-14, #1818): an opened group's panel sits in its own row spanning every column and wraps long strings; the four-row viewport counts each group with its open panel."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/1818-run-group-columns"
+  at: "2026-11-14T16:29:39Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: run-submission.md gained one sentence on where an opened run group's panel sits in the runs table. Searched the body for run-groups-table, expanded or opened group, Tasks cell and FourRowScroll; none describes that panel. Not re-read otherwise."
+  details: "No note text changes."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/1818-run-group-columns"
+  at: "2026-11-14T16:29:40Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: run-submission.md gained one sentence on where an opened run group's panel sits in the runs table. Searched the body for run-groups-table, expanded or opened group, Tasks cell and FourRowScroll; none describes that panel. Not re-read otherwise."
+  details: "No note text changes."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/1818-run-group-columns"
+  at: "2026-11-14T16:29:42Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: run-submission.md gained one sentence on where an opened run group's panel sits in the runs table. Searched the body for run-groups-table, expanded or opened group, Tasks cell and FourRowScroll; none describes that panel. Not re-read otherwise."
+  details: "No note text changes."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/1818-run-group-columns"
+  at: "2026-11-14T16:29:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: run-submission.md gained one sentence on where an opened run group's panel sits in the runs table. Searched the body for run-groups-table, expanded or opened group, Tasks cell and FourRowScroll; none describes that panel. Not re-read otherwise."
+  details: "No note text changes."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/1818-run-group-columns"
+  at: "2026-11-14T16:29:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: run-submission.md gained one sentence on where an opened run group's panel sits in the runs table. Searched the body for run-groups-table, expanded or opened group, Tasks cell and FourRowScroll; none describes that panel. Not re-read otherwise."
+  details: "No note text changes."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/1818-run-group-columns"
+  at: "2026-11-14T16:35:42Z"
+  kind: reread
+  status: pass
+  method: "Read the Runs-tabs four-item viewport paragraph against runs-table.tsx (runRowHeight now calls heightWithDetailRows with data-run-row), run-groups-table.tsx (groupRowHeight with data-group-row) and four-row-scroll.tsx, with runs-lists-scroll.test.tsx, run-groups-scroll.test.tsx and the new four-row-scroll.test.tsx case (all green). The rest of the note was not re-read."
+  details: "The run and run-group tables measure a row with its detail rows through one helper, heightWithDetailRows; run heights are unchanged."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/1818-run-group-columns"
+  at: "2026-11-14T16:36:40Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: run-outcome-classification.md gained a clause on how the runs and run-group tables measure a row with its detail rows. Searched the body for four-row, runs table, run-groups, run group, viewport and heightWithDetailRows; the one run-group match (line 86) is about Analyze board grader keys, not the table viewport. Not re-read otherwise."
+  details: "No note text changes."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/1818-run-group-columns"
+  at: "2026-11-14T17:34:02Z"
+  kind: reread
+  status: pass
+  method: "Re-read the In-app plugin runs paragraph, now with the sentence that one inline-size-containment wrapper holds the whole panel so no column changes width, against run-groups-table.tsx lines 615-617 (data-group-panel row, one td with colSpan GROUP_COLUMNS.length + 1, one div with the contain:inline-size class directly inside it) and the table test that asserts one child with that class. Also checked against a page walk on worktree servers (2026-11-14): column widths identical collapsed and open on the dataset and custom-benchmark Runs views, and a control on 2cf3a661e (containment on the grid only) moved every column. The rest of the note was not re-read."
+  details: "Panel containment (2026-11-14, #1818): one wrapper holds the whole panel so no column changes width when a group opens or closes."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/1818-run-group-columns"
+  at: "2026-11-14T17:34:03Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: run-submission.md gained a clause saying one inline-size-containment wrapper holds an opened run group's panel so no column changes width. Searched the body for run-groups-table, expanded or opened group, panel, Tasks cell, contain and FourRowScroll; none describes that panel. Not re-read beyond those searches."
+  details: "No note text changes."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/1818-run-group-columns"
+  at: "2026-11-14T17:34:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: run-submission.md gained a clause saying one inline-size-containment wrapper holds an opened run group's panel so no column changes width. Searched the body for run-groups-table, expanded or opened group, panel, Tasks cell, contain and FourRowScroll; none describes that panel. Not re-read beyond those searches."
+  details: "No note text changes."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/1818-run-group-columns"
+  at: "2026-11-14T17:34:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: run-submission.md gained a clause saying one inline-size-containment wrapper holds an opened run group's panel so no column changes width. Searched the body for run-groups-table, expanded or opened group, panel, Tasks cell, contain and FourRowScroll; none describes that panel. Not re-read beyond those searches."
+  details: "No note text changes."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/1818-run-group-columns"
+  at: "2026-11-14T17:34:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: run-submission.md gained a clause saying one inline-size-containment wrapper holds an opened run group's panel so no column changes width. Searched the body for run-groups-table, expanded or opened group, panel, Tasks cell, contain and FourRowScroll; none describes that panel. Not re-read beyond those searches."
+  details: "No note text changes."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/1818-run-group-columns"
+  at: "2026-11-14T17:34:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: run-submission.md gained a clause saying one inline-size-containment wrapper holds an opened run group's panel so no column changes width. Searched the body for run-groups-table, expanded or opened group, panel, Tasks cell, contain and FourRowScroll; none describes that panel. Not re-read beyond those searches."
+  details: "No note text changes."

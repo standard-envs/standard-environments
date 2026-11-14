@@ -27,7 +27,6 @@ export const DOCS_TARGETS = [
   { key: "runs", label: "Runs", href: "/runs", slug: "runs" },
   { key: "campaigns", label: "Campaigns", href: "/campaigns", slug: "campaigns" },
   { key: "review", label: "Human review", href: "/review", slug: "review" },
-  { key: "registry", label: "Registry", href: "/registry", slug: "registry" },
   { key: "settings", label: "Settings", href: "/settings", slug: "credentials" },
   { key: "settings-profile", label: "Settings: Profile", href: "/settings?section=profile", hostPaths: ["/settings"], slug: "credentials" },
   { key: "settings-credentials", label: "Settings: Credentials", href: "/settings?section=credentials", hostPaths: ["/settings"], slug: "settings-credentials" },
@@ -37,6 +36,8 @@ export const DOCS_TARGETS = [
   { key: "settings-credentials-runtime", label: "Settings: Harness OAuth delivery and artifact scrubbing", href: "/settings?section=credentials", hostPaths: ["/settings"], slug: "settings-credentials" },
   { key: "settings-credentials-endpoints", label: "Settings: Self-hosted servers", href: "/settings?section=credentials", hostPaths: ["/settings"], slug: "settings-credentials" },
   { key: "settings-api-keys", label: "Settings: API keys", href: "/settings?section=api-keys", hostPaths: ["/settings"], slug: "settings-api-keys" },
+  // The compact intro stays bound to the CLI block on purpose; the "How to use a key"
+  // button beside it opens the whole guide.
   { key: "settings-api-keys-cli", label: "Settings: se command-line tool", href: "/settings?section=api-keys", hostPaths: ["/settings"], slug: "settings-api-keys" },
   { key: "settings-api-keys-create", label: "Settings: Create a key", href: "/settings?section=api-keys", hostPaths: ["/settings"], slug: "settings-api-keys", audience: "write" },
   { key: "settings-api-keys-revoke", label: "Settings: Your keys", href: "/settings?section=api-keys", hostPaths: ["/settings"], slug: "settings-api-keys" },
@@ -54,6 +55,7 @@ export const DOCS_TARGETS = [
   { key: "settings-compute-usage", label: "Settings: Compute usage", href: "/settings?section=compute-usage", hostPaths: ["/settings"], slug: "settings-admin", audience: "owner" },
   { key: "settings-activity", label: "Settings: Activity", href: "/settings?section=activity", hostPaths: ["/settings"], slug: "settings-admin", audience: "owner" },
   { key: "task-qa", label: "Task QA conversation", href: "/benchmarks", hostExactPaths: ["/benchmarks"], hostPaths: ["/benchmarks/custom"], slug: "benchmarks", audience: "admin", contextNotice: "Choose a custom benchmark and open its Task QA conversation to see this control." },
+  { key: "analyze-sectors", label: "Analyze: Sectors", href: "/benchmarks", hostPaths: ["/benchmarks"], slug: "analyze", contextNotice: "Open a benchmark's Analyze tab to see its Sector section." },
   { key: "run-agent", label: "Run setup: Agent", href: "/tasks", hostPaths: ["/tasks"], excludedPaths: ["/tasks/build"], excludedPathPatterns: RUN_SETUP_EXCLUDED, slug: "run-setup", contextNotice: RUN_SETUP_NOTICE },
   { key: "run-grading", label: "Run setup: Grading", href: "/tasks", hostPaths: ["/tasks"], excludedPaths: ["/tasks/build"], excludedPathPatterns: RUN_SETUP_EXCLUDED, slug: "run-setup", contextNotice: RUN_SETUP_NOTICE },
   { key: "run-execution", label: "Run setup: Execution", href: "/tasks", hostPaths: ["/tasks"], excludedPaths: ["/tasks/build"], excludedPathPatterns: RUN_SETUP_EXCLUDED, slug: "run-setup", contextNotice: RUN_SETUP_NOTICE },

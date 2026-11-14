@@ -95,7 +95,7 @@ Harbor owns execution and grading. Standard Environments owns the browser produc
 | Bring your own sandbox | Enter a key for one of the remote sandbox providers Harbor supports and run there | Planned |
 | Publish to Harbor Hub | An option per task, for tasks the user has run; off by default | Planned |
 | Publish from the CLI | Send a task built locally to the platform or to Harbor Hub | Planned |
-| Component registry | One publishing flow for apps, reward functions, harnesses and interface modules | Preview |
+| Component registry | One publishing flow for apps, reward functions, harnesses and interface modules | Not planned; its preview page was removed on 2026-11-13 |
 | Public sharing of custom benchmarks | Custom benchmarks are private to their owner | Planned |
 | Shared-cost runs, result export, training handoff | Named on the public coming-soon page; not built | Planned |
 | Access | Invite-only; sign-in is wired and production authorization is still gated | In progress |

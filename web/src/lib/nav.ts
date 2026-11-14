@@ -54,7 +54,8 @@ export const NAV: readonly NavItem[] = [
   // benchmark -- so it is dead weight" (principal ruling, 2026-08-26). That
   // tab reads the live runs API as of ruling 6 (2026-08-27); the snapshot
   // Results view and its leaderboard are retired.
-  { href: "/registry", label: "Registry", visible: always },
+  // No "Registry" entry: the not-built component registry page was removed (#1791) with no
+  // redirect, since its content moved nowhere; /registry 404s as /catalog does since #1335.
   {
     href: "/settings",
     label: "Settings",

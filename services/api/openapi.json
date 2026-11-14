@@ -26563,6 +26563,13 @@
             "title": "Harbor Aggregates",
             "type": "array"
           },
+          "leaderboard_unrecorded": {
+            "items": {
+              "$ref": "#/components/schemas/UnrecordedReasonCountRead"
+            },
+            "title": "Leaderboard Unrecorded",
+            "type": "array"
+          },
           "max_concurrency": {
             "anyOf": [
               {
@@ -27435,6 +27442,13 @@
               }
             ],
             "title": "Estimated Usd"
+          },
+          "evaluation_configuration_unrecorded": {
+            "items": {
+              "$ref": "#/components/schemas/UnrecordedReasonCountRead"
+            },
+            "title": "Evaluation Configuration Unrecorded",
+            "type": "array"
           },
           "evaluation_configuration_unresolved_count": {
             "default": 0,
@@ -32402,6 +32416,16 @@
               }
             ]
           },
+          "leaderboard_unrecorded": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UnrecordedReasonRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "model_name": {
             "anyOf": [
               {
@@ -33326,6 +33350,16 @@
               }
             ]
           },
+          "leaderboard_unrecorded": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UnrecordedReasonRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "model_name": {
             "anyOf": [
               {
@@ -33730,6 +33764,64 @@
           "trusted_at"
         ],
         "title": "TrustRead",
+        "type": "object"
+      },
+      "UnrecordedReasonCountRead": {
+        "description": "How many trials one reason kept off the leaderboard.",
+        "properties": {
+          "count": {
+            "minimum": 1.0,
+            "title": "Count",
+            "type": "integer"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason",
+          "text",
+          "count"
+        ],
+        "title": "UnrecordedReasonCountRead",
+        "type": "object"
+      },
+      "UnrecordedReasonRead": {
+        "description": "Why a trial is not on any leaderboard: the stored label (null when none was\nkept) and the sentence a page shows for it.",
+        "properties": {
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason",
+          "text"
+        ],
+        "title": "UnrecordedReasonRead",
         "type": "object"
       },
       "UploadFileRef": {
@@ -34748,8 +34840,8 @@
     }
   },
   "info": {
-    "description": "Backend for the general-environments platform. Harbor owns execution and grading; this service owns the index, the review pipeline, the catalog, and the market.",
-    "title": "general-environments API",
+    "description": "Backend for the Standard Environments platform. Harbor owns execution and grading; this service owns the index, the review pipeline, the catalog, and the market.",
+    "title": "Standard Environments API",
     "version": "0.1.0"
   },
   "openapi": "3.1.0",
@@ -35647,6 +35739,28 @@
               "default": false,
               "title": "Plugin Picks",
               "type": "boolean"
+            }
+          },
+          {
+            "description": "Choices whose model lists a full read also loads",
+            "in": "query",
+            "name": "credential",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "format": "uuid",
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Choices whose model lists a full read also loads",
+              "title": "Credential"
             }
           }
         ],
@@ -38745,7 +38859,7 @@
     },
     "/custom-benchmarks/taxonomy": {
       "get": {
-        "description": "The registry's axes and terms in display order, for the benchmark form.",
+        "description": "The benchmark registry's axes and terms in display order, for the form.",
         "operationId": "readTaxonomy",
         "responses": {
           "200": {

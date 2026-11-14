@@ -37,6 +37,8 @@ import {
   withSamplingPending,
 } from "@/lib/harness-routing";
 import { useExecutionLanes } from "@/data/run-groups-hooks";
+import { OrgSlot, rawTitle } from "@/components/task-label";
+import { usePersonNames } from "@/data/person-names-hooks";
 import {
   sourceHref,
   sourceKey,
@@ -136,6 +138,8 @@ export interface CampaignLaunch {
   readonly intent: string;
   /** Said beside the launch button. */
   readonly notice?: ReactNode;
+  /** Drawn in the launch button's row, such as a start's Run immediately. */
+  readonly beside?: ReactNode;
   /** Sends the launch; *key* stays the same for a retry of this exact request. */
   readonly submit: (run: SubmitRunGroupInput["run"], key: string) => Promise<void>;
 }
@@ -325,6 +329,7 @@ function BenchmarkRunLauncherIntent({
   const currentSelectionKey = useRef(controlledSelectionKey);
   const page = tasks.data;
   const rows = page?.items ?? [];
+  const people = usePersonNames(rows.map((task) => task.org));
   const totalTasks = controlled
     ? (controlledTotalCount ?? 0)
     : (page?.total ?? 0);
@@ -857,14 +862,18 @@ function BenchmarkRunLauncherIntent({
             {rows.map((task) => {
               const selected = selectedIds.has(task.id);
               return (
-                <label key={task.id} className="flex items-center gap-2 text-[12px]">
+                <label
+                  key={task.id}
+                  className="flex items-center gap-2 text-[12px]"
+                  title={rawTitle(task.org, task.name, people.data)}
+                >
                   <input
                     type="checkbox"
                     checked={selected}
                     disabled={!selected && selectedIds.size >= MAX_SUBSET_TASKS}
                     onChange={() => toggleTask(task.id)}
                   />
-                  {task.title} — {task.org}/{task.name} v{task.version}
+                  {task.title} — <OrgSlot org={task.org} people={people.data} />/{task.name} v{task.version}
                 </label>
               );
             })}
@@ -1136,25 +1145,28 @@ function BenchmarkRunLauncherIntent({
         </div>
         </fieldset>
         <div data-launch-step="launch" className="justify-self-start border-t border-border-soft pt-4">
-          <Button
-            type="button"
-            onClick={() => void launch()}
-            disabled={
-              isSubmitting ||
-              Boolean(refusal) ||
-              Boolean(laneRefusal) ||
-              Boolean(maxConcurrencyRefusal) ||
-              selectedCount === 0
-            }
-          >
-            {isSubmitting
-              ? "Launching…"
-              : error
-                ? "Retry launch"
-                : loadNoticeText
-                  ? "Load and run"
-                  : (campaign?.action ?? "Launch run group")}
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              onClick={() => void launch()}
+              disabled={
+                isSubmitting ||
+                Boolean(refusal) ||
+                Boolean(laneRefusal) ||
+                Boolean(maxConcurrencyRefusal) ||
+                selectedCount === 0
+              }
+            >
+              {isSubmitting
+                ? "Launching…"
+                : error
+                  ? "Retry launch"
+                  : loadNoticeText
+                    ? "Load and run"
+                    : (campaign?.action ?? "Launch run group")}
+            </Button>
+            {campaign?.beside}
+          </div>
           {campaign?.notice ? (
             <p className="mt-2 max-w-xl font-mono text-[11px] text-muted">{campaign.notice}</p>
           ) : null}

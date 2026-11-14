@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-readonly VERSION="1.8.1"
+readonly VERSION="1.8.2"
 readonly TOOL_ROOT=".ge-data/tools/temporal/${VERSION}"
 readonly ARCHIVE="${TOOL_ROOT}/temporal.tar.gz"
 readonly BINARY="${TOOL_ROOT}/temporal"
@@ -19,11 +19,11 @@ esac
 case "$(uname -m)" in
   x86_64|amd64)
     readonly ARCH="amd64"
-    readonly EXPECTED="b94417b9a8760b30217f4b881dabce4b16a76a38b5e99e2eca3ce358b8030f06"
+    readonly EXPECTED="d8421bda989e6514b4bdb4d63a9012a8a05a806892e881a5aad8510496349a94"
     ;;
   arm64|aarch64)
     readonly ARCH="arm64"
-    readonly EXPECTED="f622eba969aa58fdbe8a7b58feba7578b3fc935305079eb071d34bac12ffa5bb"
+    readonly EXPECTED="83600a8fac6e3da54093e5da6918d399f501532b9f1172235603f9606f4ac6e4"
     ;;
   *)
     echo "unsupported Temporal CLI architecture: $(uname -m)" >&2

@@ -120,6 +120,7 @@ function AxisControl({
   const selectId = useId();
   const labels = new Map(axis.terms.map((term) => [term.key, term.label]));
   const name = AXIS_LABELS[axis.axis] ?? axis.axis;
+  // The cap is the served registry's, so an every-capability cap needs no case of its own here.
   const full = keys.length >= axis.maxSelections;
   return (
     <fieldset className="grid gap-1.5" disabled={disabled}>

@@ -664,7 +664,7 @@ async def test_a_new_kind_of_board_is_one_registry_row(session, monkeypatch):
         """This kind's one owner holds every family."""
         return {owner: set(families)} if board_owner_id in (None, owner) else {}
 
-    async def affected(session, board_owner_id, families):
+    async def affected(session, board_owner_id, families, counted=None):
         """This kind's one board."""
         return [board]
 

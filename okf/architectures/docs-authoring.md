@@ -56,6 +56,20 @@ context targets bind to the guide that explains them, and `DOCS_TARGETS` names t
 it; a missing `[ge]` profile or canary only prints a note), how `--allow` globs clear a checked file,
 and that `--repo` says after the upload whether that GitHub repository is connected (`repo-sources.md`);
 the `cli` guide's options table lists `--repo` beside `--trust` and `--allow`.
+The API keys guide's Call models section (`settings-api-keys-call-models`) gives the gateway
+address, header, model and level, one `curl` per protocol and each refusal. Its examples name
+`https://gateway.standardenvs.com`, and one note before the first example says an installation with
+its own gateway uses the address its Credentials lines show. `test_call_models_guide.py` checks
+each protocol's `export` lines against what `saved_key_route` yields and its `curl` route, each in
+that protocol's own block, that each `curl` keeps its protocol's headers (the Anthropic one sends
+`ANTHROPIC_VERSION`) and body fields, each refusal's table row (status and message) against the
+status the gateway source sends it with, that the host note and the rule that an OpenRouter model id
+starts with its vendor (said once) come before the first example, that the no-lines paragraph names
+the installation without a gateway, and that the section keeps calls as records only while recording
+is on. The Credentials lines open the section
+through the `ui.openGuide` action.
+The API keys page opens the guide from its top with `?docs=settings-api-keys`
+(`guideHref` in `web/src/lib/guide-links.ts`).
 A guide's image or video block may name a file checked in as `docs_seed/media/<sha256>.<ext>`.
 Import and update store that file in the CAS and record its `DocImage` row before validating, so
 the guide validates on any installation; media with neither a row nor a checked-in file is
@@ -68,7 +82,11 @@ the path that does. It creates missing guides, appends a new draft revision wher
 writes nothing for an unchanged guide, and moves target keys between guides in either manifest
 order, releasing a key held by a page outside the files. **Update and publish** also publishes
 those guides in the same transaction, so one invalid guide changes nothing. Earlier drafts
-stay in History. When importing onto an installation that still holds a
+stay in History. Import and both update actions retire no guide whose file was removed. An
+installation that imported such a guide keeps its page, published if it was, and no docs route
+unpublishes or deletes a page. The Registry guide's file was removed on 2026-11-13 with the
+Registry page (#1791), so an installation that imported that guide still has its page.
+When importing onto an installation that still holds a
 legacy starter guide (`tasks-and-harnesses`, `starting-runs`, `results`, `benchmarks`,
 or `task-qa`) whose targets moved to a separate starter guide (`tasks`, `harnesses`,
 `runs`, `run-setup`, `review`, `campaigns`, or `benchmarks`), import retires the split target bindings from the

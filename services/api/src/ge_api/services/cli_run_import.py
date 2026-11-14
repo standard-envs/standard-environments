@@ -67,6 +67,7 @@ from ge_core.bundle import task_reference_digest
 from ge_core.harbor.attempt_outcome import (
     classify_agent_phase,
     classify_grader_attestation,
+    classify_grader_refusal,
     classify_step_failures,
     classify_verifier_phase,
     scored_agent_error,
@@ -384,6 +385,7 @@ def _status(payload: dict, *, evidence: _TrialEvidence | None = None) -> RunStat
             failure = (
                 failure
                 or classify_verifier_phase(payload, evidence.verifier_stdout)
+                or classify_grader_refusal(evidence.reward_details)
                 or classify_grader_attestation(evidence.reason)
             )
         return (
@@ -393,7 +395,9 @@ def _status(payload: dict, *, evidence: _TrialEvidence | None = None) -> RunStat
         )
     exception = payload.get("exception_info")
     if not isinstance(exception, dict) or not exception:
-        return RunStatus.SUCCEEDED
+        # A grader's refusal fails a run with no agent error too, as live ingest does.
+        refused = evidence and classify_grader_refusal(evidence.reward_details)
+        return RunStatus.FAILED if refused else RunStatus.SUCCEEDED
     exception_type = str(exception.get("exception_type") or "")
     if "cancel" in exception_type.lower():
         return RunStatus.CANCELLED

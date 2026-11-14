@@ -609,20 +609,52 @@ def test_no_catalog_service_holds_a_source_for_a_user_listed_row() -> None:
         assert provider_id not in service._sources
 
 
-async def _codex_key_via_api(client, users) -> str:
+async def _codex_key_via_api(client, users, index: int = 0) -> str:
     """Register the contributor's OpenAI key through the API; returns its id."""
     created = await client.post(
         "/settings/credentials",
         json={
             "provider": "openai",
             "kind": "api_key",
-            "label": "picker_key",
-            "secret": "sk-proj-" + "P1ck3rK" * 7,
+            "label": "picker_key" if index == 0 else f"picker_key_{index}",
+            "secret": "sk-proj-"
+            + ("P1ck3rK" if index == 0 else f"P{index:02d}ck3r") * 7,
         },
         headers=as_user(users["contributor"]),
     )
     assert created.status_code == 201, created.text
     return created.json()["credential_id"]
+
+
+async def test_a_card_read_lists_only_the_sign_in_it_names(
+    client, session, users
+) -> None:
+    """Issue 1784: a read lists the preferred sign-in and the ones it names, never
+    every saved one, so many keys never queue one main-VM listing each."""
+    await _release(session, "codex", "0.159.3", age=1)
+    ids = [await _codex_key_via_api(client, users, index) for index in range(1, 4)]
+    headers = as_user(users["contributor"])
+
+    unnamed = await client.get("/agents", params={"agent": "codex"}, headers=headers)
+    named = await client.get(
+        "/agents", params={"agent": "codex", "credential": ids[1]}, headers=headers
+    )
+
+    assert unnamed.status_code == 200, unnamed.text
+    offered = unnamed.json()["items"][0]["credential_choices"]
+    assert {choice["credential_id"] for choice in offered} == set(ids)
+    assert all(choice["model_catalog"]["choices"] == [] for choice in offered)
+    assert all("reason" not in choice["model_catalog"] for choice in offered)
+    assert named.status_code == 200, named.text
+    catalogs = {
+        choice["credential_id"]: choice["model_catalog"]
+        for choice in named.json()["items"][0]["credential_choices"]
+    }
+    assert catalogs[ids[1]]["reason"] == "listing"
+    assert "reason" not in catalogs[ids[0]]
+    assert "reason" not in catalogs[ids[2]]
+    pending = await _requests(session, users["contributor"], "codex")
+    assert [request["credential_id"] for request in pending] == [ids[1]]
 
 
 async def test_the_per_agent_read_lists_at_the_picked_version(
@@ -736,13 +768,16 @@ async def test_claudes_unversioned_list_names_no_release(
     assert "listed_release" not in catalog
 
 
+@pytest.mark.parametrize("keys", [1, 2])
 @pytest.mark.parametrize("version", ["9.9.9", "../x"])
 async def test_the_per_agent_read_refuses_an_uncataloged_version(
-    client, session, users, version: str
+    client, session, users, version: str, keys: int
 ) -> None:
-    """The per agent read refuses an uncataloged version."""
+    """The per agent read refuses an uncataloged version, also when several keys and
+    no default leave the read deriving no list (#1784)."""
     await _release(session, "codex", "0.159.3", age=1)
-    await _codex_key_via_api(client, users)
+    for index in range(keys):
+        await _codex_key_via_api(client, users, index)
 
     response = await client.get(
         "/agents",

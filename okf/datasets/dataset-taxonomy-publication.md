@@ -157,6 +157,16 @@ substantive subject, capability follows the evaluated behavior, and environment
 follows the interface and external state. Incidental tool use, arithmetic and
 answer formatting do not replace the subject.
 
+A user's custom benchmark takes its labels from `BENCHMARK_TAXONOMY_REGISTRY`:
+`TAXONOMY_REGISTRY` plus the benchmark-only domain `multiple`, with a capability cap of all 16
+capability terms (#1793, 2026-11-13). Neither change reaches tasks. The classifier,
+facets and Analyze sectors read `TAXONOMY_REGISTRY` only, and the seeded
+`task_taxonomy_registry_terms` table holds its terms only (`okf/datasets/custom-benchmarks.md`).
+No classified task carries `multiple`, so a task filter or search on it finds nothing, apart from
+an unclassified task whose free-form legacy `Task.domain` is literally `multiple`; that matches like
+any legacy value, in the catalog search, the builder's `search_tasks`, `GET /datasets` and its facets.
+The community list of custom benchmarks filters on a benchmark's own labels and still offers Multiple.
+
 New dataset publications classify a shared, bounded task record after curation
 and before publication. The record is the exact model-visible input and its
 canonical JSON bytes define the evidence digest. The instruction text is the first sorted declared step's `steps/<name>/instruction.md` for a task that declares `[[steps]]`, else the root
@@ -586,7 +596,9 @@ env, gateway, lane); it prefers a job graded by a judge the round shows (when th
 its judge) and run on the credential route the round shows (when all its trials used one),
 since the digest leaves both out (since 2026-11-03; only among jobs of the first funding tier
 below, so it never outranks a job the caller's key can fund, and otherwise the closest match,
-newest first). It pins `harness_versions` to the round's observed CLI version, and
+newest first). It pins `harness_versions` to the round's observed CLI version (a round whose
+stored version is not a bare version is refused with a reason that quotes it and names the
+repair, not a 500, for every harness and lane, regrade-only plans included), and
 binds the caller's own usable judge credential with the source's provider and kind. A
 round can hold several agent routes, so the source is the newest job whose agent route the
 caller holds a credential for (a job credential, or the key on an own-key gateway route; since
@@ -600,7 +612,9 @@ sign-in completes an API-key round and the reverse, and the refusal names both k
 `agent_credential_id` picks one of them; another user's or another provider's is refused with
 409. The response's `agent_credentials` lists them, and the pre-filled cap follows the pick.
 The confirm shows an "agent credential" select when there are two or more and re-plans on a
-change. Convert to Campaign starts on the same plan, so it runs on the pick too.
+change. Convert to Campaign starts on the same plan, so it runs on the pick too. Since
+2026-11-13 (#1784) the confirm's roster read names the planned credential (`credential=`),
+because the roster loads only the preferred choice's model list and the ones a read names.
 A round recorded at the CLI's default (`reasoning_effort` `provider_default`, from a launch
 before every launch had to name a level) is planned with `keeps_default_effort`, so the
 replay sends no level, as the round's runs did, and its trials land in that round
@@ -849,10 +863,11 @@ Scored run counts exclude purged jobs explicitly; grade completeness alone does 
 
 The Analyze board's Sector section, its last, reads `task_taxonomy_assignments` on the registry's
 current version, for the newest task version among each task's counted trials
-(`analyze_sectors.LABELS`). It uses a task's primary term per axis, counts secondaries only in
-the "Also tagged here" column, and counts a primary below `TAXONOMY_CONFIDENCE_BAR` in the
-"Unsure labels" column (both renamed from "Also touches" and "Low-confidence labels" on
-2026-11-06). A relabel moves the figures at the board's next build. `okf/architectures/analyze-board.md`
+(`analyze_sectors.LABELS`). It uses a task's primary term per axis and reads no label
+confidence. The web dropped the "Unsure labels" and "Also tagged here" columns on
+2026-11-13, and since 2026-11-14 the build no longer stores a term's secondary count
+(`also`) or its count of primaries below `TAXONOMY_CONFIDENCE_BAR` (`low_confidence`).
+A relabel moves the figures at the board's next build. `okf/architectures/analyze-board.md`
 has the section and its rules.
 
 ## Catalog query work (2026-10-11)

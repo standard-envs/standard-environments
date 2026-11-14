@@ -655,6 +655,18 @@ function agentRosterWire(name: string) {
 }
 
 describe("fetchAgentModels", () => {
+  it("names each sign-in whose model list the read loads (#1784)", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      Response.json({ items: [agentRosterWire("codex")], total: 1, limit: 50, offset: 0 }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await client.fetchAgentModels("codex", undefined, undefined, false, ["sign-in-a", "sign-in-b"]);
+
+    const url = new URL(String(fetchMock.mock.calls[0]?.[0]), "http://local");
+    expect(url.searchParams.getAll("credential")).toEqual(["sign-in-a", "sign-in-b"]);
+  });
+
   it("reads a picked release with ?version and keeps the listing state it reports", async () => {
     const row = {
       name: "codex",

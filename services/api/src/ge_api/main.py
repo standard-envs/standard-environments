@@ -157,7 +157,12 @@ from ge_api.services.temporal_control import (
 )
 from ge_api.services.worker_wakes import QUEUE_CHANNEL, worker_wakes
 from ge_api.services.workos_users import WorkOSUsers
-from ge_api.settings import ApiSettings, get_api_settings, resolved_catalog_keys
+from ge_api.settings import (
+    PRODUCT_NAME,
+    ApiSettings,
+    get_api_settings,
+    resolved_catalog_keys,
+)
 from ge_core.adapters.factory import build_object_storage, build_services
 from ge_core.adapters.model_catalogs import build_model_catalog_service
 from ge_core.adapters.oidc_identity import workos_provider
@@ -648,12 +653,12 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
     RedactRelayPluginPath.install("uvicorn.access", "uvicorn.error", "ge_api")
     settings = api_settings or get_api_settings()
     app = TimedFastAPI(
-        title=settings.title,
+        title=f"{PRODUCT_NAME} API",
         version=settings.version,
         lifespan=lifespan,
         generate_unique_id_function=_operation_id,
         description=(
-            "Backend for the general-environments platform. Harbor owns "
+            f"Backend for the {PRODUCT_NAME} platform. Harbor owns "
             "execution and grading; this service owns the index, the review "
             "pipeline, the catalog, and the market."
         ),

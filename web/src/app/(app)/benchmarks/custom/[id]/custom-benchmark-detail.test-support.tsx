@@ -6,6 +6,7 @@ import * as customBenchmarksApi from "@/data/custom-benchmarks-client";
 import type { CustomBenchmarkMember } from "@/data/custom-benchmarks-client";
 import { customBenchmark } from "@/data/custom-benchmarks.test-support";
 import type { CorpusTask } from "@/data/dataset-client";
+import * as personNamesApi from "@/data/person-names-client";
 import * as runGroupsApi from "@/data/run-groups-client";
 import type { RunGroup, RunGroupPage } from "@/data/run-groups-client";
 
@@ -43,6 +44,10 @@ export function member(index: number): CustomBenchmarkMember {
 /** Renders the detail page on a view, returning its query client. */
 export function renderDetail(view: "tasks" | "runs" | "analyze" | "scores" | "prompts" | "qa" | "leaderboard" = "tasks") {
   installFakeEventSource();
+  // Task orgs that are people are named by one names read; no account unless the test says so.
+  if (!vi.isMockFunction(personNamesApi.fetchPersonNames)) {
+    vi.spyOn(personNamesApi, "fetchPersonNames").mockResolvedValue(new Map());
+  }
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: 0 } },
   });

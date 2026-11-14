@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
@@ -12,6 +14,11 @@ from ge_api.services import custom_benchmarks
 from ge_api.services.custom_benchmarks import append_forks
 from ge_api.testing import as_user
 from ge_core.models.review import ReviewState
+
+#: The taxonomy route's body as the web tests serve it.
+WEB_TAXONOMY = (
+    Path(__file__).parents[3] / "web/src/data/__fixtures__/benchmark-taxonomy.json"
+)
 
 OWNER = "dev-contributor"
 STRANGER = "dev-reviewer"
@@ -337,6 +344,52 @@ async def test_taxonomy_route_serves_the_registry(client, users) -> None:
     assert axes["domain"]["max_selections"] == 3
     assert axes["domain"]["requires_primary"] is True
     assert "software_computing" in {term["key"] for term in axes["domain"]["terms"]}
+
+
+async def test_the_web_tests_serve_the_taxonomy_the_route_serves(client, users) -> None:
+    """The web tests' taxonomy is the route's body, so it cannot go stale."""
+    served = (
+        await client.get("/custom-benchmarks/taxonomy", headers=as_user(OWNER))
+    ).json()
+    assert json.loads(WEB_TAXONOMY.read_text()) == served
+
+
+async def test_a_benchmark_spanning_every_domain_is_labelled_multiple(
+    client, users
+) -> None:
+    """Multiple is a benchmark domain the form offers, alone or beside real ones, and
+    a benchmark may name every capability."""
+    registry = (
+        await client.get("/custom-benchmarks/taxonomy", headers=as_user(OWNER))
+    ).json()
+    axes = {axis["axis"]: axis for axis in registry["axes"]}
+    labels = {term["key"]: term["label"] for term in axes["domain"]["terms"]}
+    assert labels.get("multiple") == "Multiple"
+    every_capability = [term["key"] for term in axes["capability"]["terms"]]
+    assert axes["capability"]["max_selections"] == len(every_capability) > 5
+
+    alone = await _create(client, {**BODY, "domain_keys": ["multiple"]})
+    assert alone["domain_keys"] == ["multiple"]
+    beside = await _create(
+        client,
+        {
+            **BODY,
+            "name": "Multiple beside two",
+            "domain_keys": ["multiple", "finance_accounting", "mathematics"],
+            "capability_keys": every_capability,
+        },
+    )
+    assert beside["domain_keys"] == ["multiple", "finance_accounting", "mathematics"]
+    assert beside["capability_keys"] == every_capability
+    after = await _create(
+        client,
+        {
+            **BODY,
+            "name": "Multiple after a real domain",
+            "domain_keys": ["finance_accounting", "multiple"],
+        },
+    )
+    assert after["domain_keys"] == ["finance_accounting", "multiple"]
 
 
 async def test_custom_benchmarks_never_enter_the_catalog(

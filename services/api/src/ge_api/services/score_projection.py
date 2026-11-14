@@ -4,8 +4,10 @@ before it commits, using the live readers' own expressions so the two agree."""
 from __future__ import annotations
 
 import logging
-from collections.abc import Sequence
-from dataclasses import dataclass, replace
+import time
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
+from dataclasses import dataclass, field, replace
 from typing import Any
 from uuid import UUID
 
@@ -65,9 +67,12 @@ from ge_api.services.trial_policy import (
 )
 from ge_core.harbor.attempt_outcome import NO_ANSWER, SCORE_REASON_KEY
 from ge_core.models.trial import RewardStatus
+from ge_core.process_logging import info_line
 from ge_core.reward_map import project_reward, sentinel_scores
 
 logger = logging.getLogger(__name__)
+#: `drain`'s timing line, which production reads in every process.
+_drain_line = info_line(f"{__name__}.drain")
 
 #: Immediate retries of a projection that hit a lock timeout, deadlock or
 #: serialization failure; any other error is a bug, recorded on the queue row.
@@ -777,6 +782,9 @@ async def skip_unscored(session: AsyncSession, queued: Sequence[Any]) -> list[An
                 session,
                 [r.queue_id for r in queued if (r.task_org, r.task_name) in skipped],
             )
+            # Review (#1830, pass these rows' jobs) does not hold: `unscored_families`
+            # takes only families whose rows are all job-less task changes and that hold
+            # no trial or job, so no account's run is behind this family-wide mark.
             if owners := await mark_family_boards(session, skipped):
                 request_rebuilds(session, owners)
     except Exception as exc:
@@ -829,9 +837,80 @@ async def _dequeue(session: AsyncSession, ids: Sequence[int]) -> None:
     )
 
 
+@contextmanager
+def _lap(laps: dict[str, float], step: str) -> Iterator[None]:
+    """Add the time spent inside to *laps[step]*, raised or not."""
+    start = time.monotonic()
+    try:
+        yield
+    finally:
+        laps[step] = laps.get(step, 0.0) + time.monotonic() - start
+
+
 async def drain(session: AsyncSession, queued: Sequence[Any]) -> int:
     """Project *queued* rows per family, mark the boards holding them, ask for their
     rebuild after commit and move campaign cells; returns the failures."""
+    tally = _Tally()
+
+    def count(*_args: object) -> None:
+        """Count one statement the drain's connection sends."""
+        tally.statements += 1
+
+    # Review (take the connection only once rows remain) does not hold: every caller
+    # (project_pending, _project_families, testing.drain_score_queue) has just run a
+    # statement on this session, so this returns the connection it holds.
+    connection = (await session.connection()).sync_connection
+    started = time.monotonic()
+    sa.event.listen(connection, "before_cursor_execute", count)
+    try:
+        return await _drain(session, queued, tally)
+    finally:
+        sa.event.remove(connection, "before_cursor_execute", count)
+        # Logged for any call given rows, raised or not, with what it counted so far.
+        if queued:
+            laps = {**tally.laps, "marks": tally.marks()}
+            _drain_line.info(
+                "score drain families=%d jobs=%d statements=%d skip_ms=%d "
+                "projection_ms=%d run_lock_ms=%d marks_ms=%d campaign_ms=%d "
+                "comparisons_ms=%d total_ms=%d",
+                tally.families,
+                len(tally.projected),
+                tally.statements,
+                *(round(laps.get(step, 0.0) * 1000) for step in DRAIN_STEPS),
+                round((time.monotonic() - started) * 1000),
+            )
+
+
+@dataclass
+class _Tally:
+    """What one `drain` call has counted, readable even after it raised."""
+
+    laps: dict[str, float] = field(default_factory=dict)
+    families: int = 0
+    projected: set[UUID] = field(default_factory=set)
+    statements: int = 0
+    #: When the family loop started and, once reached, ended.
+    looping: float | None = None
+    looped: float | None = None
+
+    def marks(self) -> float:
+        """The family loop's time less its projection and run-end reads, up to now when
+        the loop raised; derived, not lapped, so the loop keeps its indentation."""
+        if self.looping is None:
+            return 0.0
+        end = time.monotonic() if self.looped is None else self.looped
+        spent = self.laps.get("projection", 0.0) + self.laps.get("run_lock", 0.0)
+        return end - self.looping - spent
+
+
+#: The steps `drain` times, in the order its line logs them.
+DRAIN_STEPS = ("skip", "projection", "run_lock", "marks", "campaign", "comparisons")
+
+
+async def _drain(session: AsyncSession, queued: Sequence[Any], tally: _Tally) -> int:
+    """`drain`'s work, timing each step and counting its families and projected jobs
+    into *tally*; returns the failures."""
+    laps = tally.laps
     # Imported here because the board reads leaderboards, whose modules import this one.
     from ge_api.services.analyze_parts import SCORE
     from ge_api.services.analyze_rebuild import request_rebuilds
@@ -841,26 +920,31 @@ async def drain(session: AsyncSession, queued: Sequence[Any]) -> int:
     from ge_api.services.watched_groups import (
         finished_watched_owners,
         run_families,
+        run_jobs,
         runs_ended,
     )
 
     # A commit that projects here (a removal, or no drain) skips its unscored families
     # too; the drain's own sweep has already dropped them, so this query finds none.
-    queued = await skip_unscored(session, queued)
+    with _lap(laps, "skip"):
+        queued = await skip_unscored(session, queued)
+    tally.looping = time.monotonic()
     failed = 0
-    projected: set[UUID] = set()
+    projected = tally.projected
     by_family: dict[tuple[str, str], list[Any]] = {}
     for row in queued:
         by_family.setdefault((row.task_org, row.task_name), []).append(row)
+    tally.families = len(by_family)
     for (org, name), rows in sorted(by_family.items()):
         ids = [row.queue_id for row in rows]
         error: Exception | None = None
         for _attempt in range(TRANSIENT_ATTEMPTS):
             try:
                 async with session.begin_nested():
-                    digests = await project_changes(
-                        session, [(org, name, row.job_id) for row in rows]
-                    )
+                    with _lap(laps, "projection"):
+                        digests = await project_changes(
+                            session, [(org, name, row.job_id) for row in rows]
+                        )
                     # A removal or any family-wide row marks the family's boards, an
                     # insert's too: it only waits for the drain, a board still reads it.
                     marks_family = await _removes(session, rows) or any(
@@ -869,25 +953,50 @@ async def drain(session: AsyncSession, queued: Sequence[Any]) -> int:
                     jobs = {row.job_id for row in rows if row.job_id}
                     # Read even beside a family-wide row: a run's last job in the same
                     # batch still ends the run for the other families it touched.
-                    closed, going = await runs_ended(session, jobs)
+                    with _lap(laps, "run_lock"):
+                        closed, going = await runs_ended(session, jobs)
                     holds = marks_family or await _holds_a_trial(session, rows)
                     if holds and going and not marks_family:
                         # A run still going: its boards recalculate only this change,
                         # and compare again when the run ends.
                         scored = sorted(digests.get((org, name), ()))
+                        # Review (#1830, a private job's digests ride a shared mark)
+                        # does not hold: `changes` is outside Zero's publication, and
+                        # the narrowed rebuild recalculates those cells from what its
+                        # builder reads, so a reader sees nothing of that job.
                         # Review (name a returned fork's parent in the change) does
                         # not hold: a board files a fork's trial under the fork's own
                         # family (843 of 843 on the 2026-11-10 copy), and those are
                         # the cells this recalculates.
                         owners = await mark_family_boards(
-                            session, {(org, name)}, SCORE, [(org, name, scored)]
+                            session,
+                            {(org, name)},
+                            SCORE,
+                            [(org, name, scored)],
+                            jobs=jobs,
                         )
                     elif holds or closed:
-                        # A run's last job marks every board the run touched.
-                        owners = await mark_family_boards(
-                            session,
-                            {(org, name), *await run_families(session, closed)},
-                        )
+                        # A run's last job marks every board the run touched that may
+                        # count it; a removal or task change marks every board.
+                        finished = await run_jobs(session, closed)
+                        ended = await run_families(session, closed)
+                        # Review (#1830, skip the run-end call when no run closed) does
+                        # not hold: `ended` is then empty and each kind's `holdings`
+                        # returns before any read, so that call reads nothing.
+                        if marks_family:
+                            # Review (#1830, merge these two calls) kept: an owner named
+                            # twice is asked once (`request_rebuilds` keeps a set), and
+                            # Evidence rule 4 asks for a measured slow drain first.
+                            owners = [
+                                *await mark_family_boards(session, {(org, name)}),
+                                *await mark_family_boards(
+                                    session, ended, jobs=finished
+                                ),
+                            ]
+                        else:
+                            owners = await mark_family_boards(
+                                session, {(org, name), *ended}, jobs=jobs | finished
+                            )
                     else:
                         owners = []
                     watched = (
@@ -938,8 +1047,11 @@ async def drain(session: AsyncSession, queued: Sequence[Any]) -> int:
                     last_error=f"{type(error).__name__}: {error}"[:2000],
                 )
             )
-    await follow_queued_jobs(session, projected)
-    await follow_comparisons(session, projected)
+    tally.looped = time.monotonic()
+    with _lap(laps, "campaign"):
+        await follow_queued_jobs(session, projected)
+    with _lap(laps, "comparisons"):
+        await follow_comparisons(session, projected)
     return failed
 
 
@@ -1138,11 +1250,12 @@ async def project_queued(sessions: async_sessionmaker[AsyncSession]) -> int:
 
     rows = await mark_pages_missing_row_fields(sessions)
     logger.info("marked pages missing row fields pages=%d", rows)
-    # Boards stored before a section the build now writes are rebuilt with it, once.
+    # Boards stored before a section the build now writes are rebuilt with it, once, and
+    # listings stored before a part the pass now writes get that pass, once.
     from ge_api.services.analyze_stats import backfill_board_sections
 
     sections = await backfill_board_sections(sessions)
-    logger.info("backfilled board sections boards=%d", sections)
+    logger.info("backfilled board sections and listing parts asked=%d", sections)
     return done
 
 
