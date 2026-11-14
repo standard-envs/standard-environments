@@ -1,0 +1,68 @@
+{
+ "recorded": "2026-11-14, gh with GH_DEBUG=api against github.com; emails, a display name and long texts replaced, lists cut to two",
+ "method": "POST",
+ "url": "https://api.github.com/graphql",
+ "status": 200,
+ "query": "query PullRequestByNumber($owner: String!, $repo: String!, $pr_number: Int!) {\n    repository(owner: $owner, name: $repo) {\n      pullRequest(number: $pr_number) {commits(first: 100) {nodes {commit {authors(first:100) {nodes {name,email,user{id,login}}},messageHeadline,messageBody,oid,committedDate,authoredDate}}},id,number}\n    }\n  }",
+ "variables": {
+  "owner": "davidbzyk",
+  "pr_number": 1855,
+  "repo": "general-environments"
+ },
+ "answer": {
+  "data": {
+   "repository": {
+    "pullRequest": {
+     "commits": {
+      "nodes": [
+       {
+        "commit": {
+         "authors": {
+          "nodes": [
+           {
+            "name": "David Bednarczyk",
+            "email": "7+davidbzyk@users.noreply.github.com",
+            "user": {
+             "id": "U_kgDOB8yTgg",
+             "login": "davidbzyk"
+            }
+           }
+          ]
+         },
+         "messageHeadline": "Alert triage eval: the second fake, the plugin's own GitHub REST calls",
+         "messageBody": "fake_github_rest.py mints an installation token only for an ",
+         "oid": "2961f368493f98d2a1337ed90c12399b83f72147",
+         "committedDate": "2026-11-14T06:23:39Z",
+         "authoredDate": "2026-11-14T06:23:39Z"
+        }
+       },
+       {
+        "commit": {
+         "authors": {
+          "nodes": [
+           {
+            "name": "David Bednarczyk",
+            "email": "7+davidbzyk@users.noreply.github.com",
+            "user": {
+             "id": "U_kgDOB8yTgg",
+             "login": "davidbzyk"
+            }
+           }
+          ]
+         },
+         "messageHeadline": "Fake GitHub REST: one clock, tokens that expire, a 403 for a missing \u2026",
+         "messageBody": "\u2026permission\n\nFrom the headless review: dates are judged on t",
+         "oid": "d5c62cb9fd3a898196218326b17647bc224c55e2",
+         "committedDate": "2026-11-14T06:33:19Z",
+         "authoredDate": "2026-11-14T06:33:19Z"
+        }
+       }
+      ]
+     },
+     "id": "PR_kwDOT8sw5c8AAAABPGXoOQ",
+     "number": 1855
+    }
+   }
+  }
+ }
+}

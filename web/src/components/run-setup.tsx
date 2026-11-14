@@ -1059,11 +1059,6 @@ export function JudgeControls({
           </select>
         </label>
       ) : null}
-      {judgeLocked ? (
-        <span className="font-mono text-[10px] text-faint">
-          The judge and its level are the campaign&apos;s, the same for every pledge.
-        </span>
-      ) : null}
       {judgeBackend && showJudgeCredentialSelector ? (
         <label className="grid gap-1 font-mono text-[10.5px] text-faint">
           judge credential
@@ -1204,8 +1199,12 @@ export function EmptyRun({
   onCredentialListingsChange?: (
     listings: ReadonlyMap<string, CredentialModelListing>,
   ) => void;
-  /** Reads a picked harness in full (`usePickerRoster`). */
-  loadAgentModels: (name: string) => Promise<AgentRosterEntry>;
+  /** Reads a picked harness in full, naming a sign-in (`usePickerRoster`). */
+  loadAgentModels: (
+    name: string,
+    credentialId?: string,
+    version?: string,
+  ) => Promise<AgentRosterEntry>;
   /** Asks the main VM to list a card's sign-in again (`usePickerRoster`). */
   relistCard?: (pick: CardPick, credentialId: string) => Promise<void>;
   /** Enables the OpenRouter model picker's live search (ticket 169). */

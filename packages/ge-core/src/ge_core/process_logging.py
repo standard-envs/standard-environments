@@ -12,9 +12,18 @@ PROCESS_LOG_FORMAT = "%(asctime)s %(levelname)-5s [%(name)s] %(message)s"
 
 #: The handler this module installed; None when someone else configured the root.
 _installed: logging.Handler | None = None
-#: INFO even under the API's WARNING root: `dashboard.tf` in infra reads this line.
-_cpu_line = logging.getLogger("ge_core.process_cpu")
-_cpu_line.setLevel(logging.INFO)
+
+
+def info_line(name: str) -> logging.Logger:
+    """The logger of a line production reads, kept at INFO under any root level, so it
+    still reaches the log under the API's WARNING root."""
+    line = logging.getLogger(name)
+    line.setLevel(logging.INFO)
+    return line
+
+
+#: `dashboard.tf` in infra reads this line.
+_cpu_line = info_line("ge_core.process_cpu")
 
 
 def configure_process_logging(level: int | str = logging.INFO) -> None:

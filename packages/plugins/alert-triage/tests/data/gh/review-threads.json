@@ -1,0 +1,95 @@
+{
+ "recorded": "2026-11-14",
+ "method": "POST",
+ "url": "https://api.github.com/graphql",
+ "status": 200,
+ "query": "query Threads($owner: String!, $repo: String!, $pr: Int!, $endCursor: String) {\n  repository(owner: $owner, name: $repo) {\n    pullRequest(number: $pr) {\n      author { login }\n      reviewThreads(first: 100, after: $endCursor) {\n        nodes {\n          id\n          isResolved\n          isOutdated\n          path\n          line\n          originalLine\n          startLine\n          originalStartLine\n          comments(first: 100) {\n            nodes {\n              id\n              author { login }\n              body\n              createdAt\n              url\n            }\n          }\n        }\n        pageInfo { hasNextPage endCursor }\n      }\n    }\n  }\n}",
+ "variables": {
+  "owner": "davidbzyk",
+  "pr": 1864,
+  "repo": "general-environments"
+ },
+ "answer": {
+  "data": {
+   "repository": {
+    "pullRequest": {
+     "author": {
+      "login": "davidbzyk"
+     },
+     "reviewThreads": {
+      "nodes": [
+       {
+        "id": "PRRT_kwDOT8sw5c63dPr_",
+        "isResolved": true,
+        "isOutdated": true,
+        "path": "packages/plugins/alert-triage/evals/generator/world/git_hooks/pre-receive",
+        "line": null,
+        "originalLine": 12,
+        "startLine": null,
+        "originalStartLine": 8,
+        "comments": {
+         "nodes": [
+          {
+           "id": "PRRC_kwDOT8sw5c8AAAABEJZx2Q",
+           "author": {
+            "login": "gitar-bot"
+           },
+           "body": "text",
+           "createdAt": "2026-11-14T11:15:30Z",
+           "url": "https://github.com/davidbzyk/general-environments/pull/1864#discussion_r4573262297"
+          },
+          {
+           "id": "PRRC_kwDOT8sw5c8AAAABEJcPYQ",
+           "author": {
+            "login": "davidbzyk"
+           },
+           "body": "text",
+           "createdAt": "2026-11-14T11:27:56Z",
+           "url": "https://github.com/davidbzyk/general-environments/pull/1864#discussion_r4573302625"
+          }
+         ]
+        }
+       },
+       {
+        "id": "PRRT_kwDOT8sw5c63dPsr",
+        "isResolved": true,
+        "isOutdated": false,
+        "path": "packages/plugins/alert-triage/tests/test_eval_fake_github_git.py",
+        "line": 393,
+        "originalLine": 393,
+        "startLine": 387,
+        "originalStartLine": 387,
+        "comments": {
+         "nodes": [
+          {
+           "id": "PRRC_kwDOT8sw5c8AAAABEJZyHw",
+           "author": {
+            "login": "gitar-bot"
+           },
+           "body": "text",
+           "createdAt": "2026-11-14T11:15:31Z",
+           "url": "https://github.com/davidbzyk/general-environments/pull/1864#discussion_r4573262367"
+          },
+          {
+           "id": "PRRC_kwDOT8sw5c8AAAABEJcP4w",
+           "author": {
+            "login": "davidbzyk"
+           },
+           "body": "text",
+           "createdAt": "2026-11-14T11:27:58Z",
+           "url": "https://github.com/davidbzyk/general-environments/pull/1864#discussion_r4573302755"
+          }
+         ]
+        }
+       }
+      ],
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": "Y3Vyc29yOnYyOpK0MjAyNi0xMS0xNFQxMjo1Nzo0MlrOt3gKQg=="
+      }
+     }
+    }
+   }
+  }
+ }
+}

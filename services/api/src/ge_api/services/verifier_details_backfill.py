@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from uuid import UUID
@@ -15,6 +16,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.db.tables import Job, JobSubmission, Task, Trial, TrialCriterionResult
 from ge_api.services.attempt_outcome_backfill import (
     ATTESTED_AUTHORITIES,
+    _locked_submissions,
+    fail_stored_attempt,
     retained_evidence_validator,
 )
 from ge_api.services.cli_evidence_policy import protected_projection
@@ -26,7 +29,11 @@ from ge_api.services.results import (
     storable_criterion_rows,
 )
 from ge_api.services.trial_artifacts import Resolve, ResolvedTrialArtifacts
-from ge_core.harbor.attempt_outcome import ATTEMPT_OUTCOME_KEY
+from ge_core.harbor.attempt_outcome import (
+    ATTEMPT_OUTCOME_KEY,
+    AttemptFailure,
+    classify_grader_refusal,
+)
 from ge_core.harbor.evidence import holds_rewards
 from ge_core.harbor.verifier_details import (
     MAX_COMPANION_BYTES,
@@ -34,6 +41,7 @@ from ge_core.harbor.verifier_details import (
     VERIFIER_DETAIL_FORMATS,
     companion_patterns,
 )
+from ge_core.models.trial import RewardStatus
 from ge_core.ports.storage import ObjectStorage
 from ge_core.scrubber import scrub as shape_scrub
 from ge_core.task_tree import TaskPath, load_manifest_tree
@@ -140,20 +148,12 @@ _REGRADE_REASONS = frozenset(
 )
 
 
-async def _backfill_one(
-    session: AsyncSession,
-    resolve: Resolve,
-    trial: Trial,
-    *,
-    task_bundle_root: Path | None,
-    dry_run: bool,
-    task_storage: ObjectStorage | None = None,
-) -> bool:
-    """Store one trial's criteria; False when it holds nothing storable."""
-    job = await session.get(Job, trial.job_id)
+async def _readable_regrade(session: AsyncSession, trial: Trial) -> bool | None:
+    """Whether *trial*'s retained tree is a regrade's; None when its run is protected
+    or its evidence unattested, so its details are never read."""
     submission = await session.get(JobSubmission, trial.job_id)
     if submission is not None and protected_projection(submission.harbor_job_config):
-        return False  # its stored tree is the private original: never public criteria
+        return None  # its stored tree is the private original: never public criteria
     payload = trial.harbor_payload or {}
     regrade = (
         submission is not None
@@ -165,7 +165,24 @@ async def _backfill_one(
         payload.get("_ge_evidence_authority") not in ATTESTED_AUTHORITIES
         and not regrade
     ):
-        return False
+        return None
+    return regrade
+
+
+async def _attested_details(
+    session: AsyncSession,
+    resolve: Resolve,
+    trial: Trial,
+    *,
+    task_bundle_root: Path | None,
+    task_storage: ObjectStorage | None = None,
+) -> dict[str, object] | None:
+    """A trial's grader details from its retained tree while that tree still attests;
+    None for a protected run, an unattested one, or no readable tree."""
+    regrade = await _readable_regrade(session, trial)
+    if regrade is None:
+        return None
+    job = await session.get(Job, trial.job_id)
     task_tree = await _trial_task_tree(session, trial, task_storage)
     task_trees = (
         await _task_trees(session, trial.job_id, task_storage)
@@ -174,11 +191,11 @@ async def _backfill_one(
     )
     resolved = await resolve(trial.trial_id) if job is not None else None
     if job is None or resolved is None:
-        return False
+        return None
     still_attested = retained_evidence_validator(trial, job, resolved, regrade=regrade)
     try:
         if resolved.tree is None:
-            details = await asyncio.to_thread(
+            return await asyncio.to_thread(
                 _retained_details,
                 resolved,
                 task_bundle_root,
@@ -186,14 +203,32 @@ async def _backfill_one(
                 task_trees,
                 task_tree,
             )
-        elif still_attested():
-            details = await _stored_details(
+        if still_attested():
+            return await _stored_details(
                 resolved, task_bundle_root, task_trees, task_tree
             )
-        else:
-            details = None
+        return None
     finally:
         await resolved.aclose()
+
+
+async def _backfill_one(
+    session: AsyncSession,
+    resolve: Resolve,
+    trial: Trial,
+    *,
+    task_bundle_root: Path | None,
+    dry_run: bool,
+    task_storage: ObjectStorage | None = None,
+) -> bool:
+    """Store one trial's criteria; False when it holds nothing storable."""
+    details = await _attested_details(
+        session,
+        resolve,
+        trial,
+        task_bundle_root=task_bundle_root,
+        task_storage=task_storage,
+    )
     rows = await storable_criterion_rows(
         session, trial.trial_id, details, scrub=shape_scrub
     )
@@ -317,3 +352,123 @@ async def backfill_verifier_details(
         last_trial_id=stopped_at or (trial_ids[-1] if trial_ids else None),
         page_exhausted=exhausted and stopped_at is None,
     )
+
+
+@dataclass(frozen=True, slots=True)
+class GraderRefusalBackfillReport:
+    """The attempts one grader-refusal pass marks failed (a dry run only names them)
+    and the trials it could not read."""
+
+    #: Each refused trial and the failure it gets.
+    refused: dict[UUID, AttemptFailure] = field(default_factory=dict)
+    #: Grader files unread, or raised while read or written; the run went on.
+    failed_trial_ids: list[UUID] = field(default_factory=list)
+
+
+async def _unset_outcome(session: AsyncSession, trial_id: UUID) -> Trial | None:
+    """The trial re-read under a row lock while its attempt outcome is still unset."""
+    return await session.scalar(
+        sa.select(Trial)
+        .where(
+            Trial.trial_id == trial_id,
+            ~Trial.harbor_payload.has_key(ATTEMPT_OUTCOME_KEY),
+        )
+        .execution_options(populate_existing=True)
+        # Review (PR 1846): FOR NO KEY UPDATE, which any concurrent UPDATE of the row
+        # waits on, so an outcome write waits for this commit or is seen here.
+        .with_for_update(key_share=True)
+    )
+
+
+@contextlib.asynccontextmanager
+async def preview_grader_refusals(
+    session: AsyncSession, refused: Mapping[UUID, AttemptFailure]
+) -> AsyncIterator[None]:
+    """Apply *refused* in a savepoint rolled back when the block ends, so a dry run's
+    later passes see the rows as an applied run writes them (review, PR 1846)."""
+    if not refused:
+        yield
+        return
+    async with session.begin_nested() as preview:
+        # Review (PR 1846): jobs first, as ingest takes them, so ingest never holds a
+        # refused trial's job while it waits on a trial this preview holds.
+        await _locked_submissions(session, list(refused))
+        for trial_id, failure in refused.items():
+            locked = await _unset_outcome(session, trial_id)
+            if locked is not None:
+                await fail_stored_attempt(session, locked, failure)
+        await session.flush()
+        yield
+        await preview.rollback()
+
+
+async def backfill_grader_refusals(
+    session: AsyncSession,
+    resolve: Resolve,
+    *,
+    task_bundle_root: Path | None,
+    job_id: UUID | None = None,
+    dry_run: bool = False,
+    task_storage: ObjectStorage | None = None,
+) -> GraderRefusalBackfillReport:
+    """1545: fail stored attempts whose grader said its run did not score, one commit
+    per trial. An errored criterion row picks a candidate; its retained files decide."""
+    # Review (1545): ingest stores the errored rows read here and fails new refusals.
+    # A refusal with no crashed check has no such row and is never picked: production
+    # stored none (run-outcome-classification.md), and ingest fails new ones itself.
+    query = (
+        sa.select(Trial.trial_id)
+        .where(
+            ~Trial.harbor_payload.has_key(ATTEMPT_OUTCOME_KEY),
+            sa.exists().where(
+                TrialCriterionResult.trial_id == Trial.trial_id,
+                TrialCriterionResult.status == RewardStatus.ERRORED.value,
+            ),
+        )
+        .order_by(Trial.trial_id)
+    )
+    if job_id is not None:
+        query = query.where(Trial.job_id == job_id)
+    refused: dict[UUID, AttemptFailure] = {}
+    failed: list[UUID] = []
+    for trial_id in list(await session.scalars(query)):
+        try:
+            # Loaded per trial: a commit or rollback expires what came before it.
+            trial = await session.get(Trial, trial_id)
+            # Review (PR 1846): a protected or unattested trial is never read, so it is
+            # skipped; naming it would make every run exit 1 on files it cannot read.
+            readable = (
+                trial is not None
+                and await _readable_regrade(session, trial) is not None
+            )
+            details = (
+                await _attested_details(
+                    session,
+                    resolve,
+                    trial,
+                    task_bundle_root=task_bundle_root,
+                    task_storage=task_storage,
+                )
+                if trial is not None and readable
+                else None
+            )
+            failure = classify_grader_refusal(details)
+            if readable and details is None:
+                # Review (PR 1846): unread files may hide a refusal, so the trial is
+                # named and the CLI stops before a later pass promotes its job.
+                logger.warning("grader refusal files unread for trial %s", trial_id)
+                failed.append(trial_id)
+            if failure is not None:
+                # Lock and re-read before writing: an outcome set meanwhile is kept.
+                locked = await _unset_outcome(session, trial_id)
+                if locked is not None:
+                    refused[trial_id] = failure
+                    if not dry_run:
+                        await fail_stored_attempt(session, locked, failure)
+            await session.commit()
+        except Exception:
+            logger.exception("grader refusal backfill failed for trial %s", trial_id)
+            failed.append(trial_id)
+            refused.pop(trial_id, None)
+            await session.rollback()
+    return GraderRefusalBackfillReport(refused=refused, failed_trial_ids=failed)

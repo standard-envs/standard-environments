@@ -45,6 +45,7 @@ from ge_api.services.review import (
     IllegalTransition,
     PrivateWorkNotReviewed,
     ReviewForbidden,
+    claim,
     decide,
     open_submission,
     transition,
@@ -883,6 +884,31 @@ async def test_reviewing_requires_the_capability(
     plain = Principal(user_id="dev-lab", role=Role.LAB)
     with pytest.raises(ReviewForbidden):
         await decide(session, submission, plain, ReviewDecision.APPROVE)
+
+
+async def test_a_taken_submission_names_its_reviewer_never_their_account_id(
+    session, users, bundle_storage, tmp_path, pass_gate
+) -> None:
+    """The refusal a second reviewer gets names who holds it, by saved name."""
+    from ge_api.db.tables.identity import User
+
+    submission = await _submission(session, bundle_storage, tmp_path, pass_gate)
+    await claim(session, submission, REVIEWER)
+    second = Principal(
+        user_id="dev-lab",
+        role=Role.LAB,
+        capabilities=frozenset({Capability.CAN_REVIEW}),
+    )
+    with pytest.raises(ReviewForbidden) as named:
+        await claim(session, submission, second)
+    assert str(named.value) == "already assigned to Dev Reviewer"
+
+    await session.execute(
+        sa.update(User).where(User.user_id == "dev-reviewer").values(display_name=None)
+    )
+    with pytest.raises(ReviewForbidden) as unnamed:
+        await claim(session, submission, second)
+    assert str(unnamed.value) == "already assigned to Unnamed"
 
 
 async def test_approval_moves_the_submission_and_credits_the_contributor(

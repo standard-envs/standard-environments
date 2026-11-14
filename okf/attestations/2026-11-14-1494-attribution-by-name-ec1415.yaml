@@ -1,0 +1,119 @@
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/1494-attribution-by-name"
+  at: "2026-11-14T05:29:05Z"
+  kind: reread
+  status: pass
+  method: "Read the 'Profiles and names' section's first two paragraphs against person-name.tsx, person-names-hooks.ts, preference-votes.tsx, trial-human-preference.tsx, settings/plugins.tsx, docs-feedback.tsx, cli._ensure_user and review.claim; the rest of the note was not re-read."
+  details: "Profiles and names (#1494): votes, plugin conversation owners and docs deciders are named by saved name; CLI import accounts get no name; the review claim refusal names the holder by saved name or Unnamed."
+- note: "okf/architectures/repository-human-review.md"
+  by: "claude/1494-attribution-by-name"
+  at: "2026-11-14T05:29:07Z"
+  kind: reread
+  status: pass
+  method: "Read the GET /trials/{id}/human-review bullet and the reward-cell votes bullet against preference-votes.tsx and trial-human-preference.tsx; the rest of the note was not re-read."
+  details: "Votes and the trial's Human preference section name each reviewer by saved name (#1494)."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/1494-attribution-by-name"
+  at: "2026-11-14T05:29:08Z"
+  kind: reread
+  status: pass
+  method: "Read the 'Proposals and decisions' paragraph against docs-feedback.tsx line rendering decided_by_name and docs_proposals.py decide; the rest of the note was not re-read."
+  details: "The proposal card's Decided by line shows the stored name or Unnamed, never the user ID (#1494)."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/1494-attribution-by-name"
+  at: "2026-11-14T05:29:10Z"
+  kind: reread
+  status: pass
+  method: "Read the conversation-owner paragraph (kept traces exception) against settings/plugins.tsx conversationRow and RunFiles; the rest of the note was not re-read."
+  details: "Settings > Plugins names each conversation's owner by saved name (#1494)."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/1494-attribution-by-name"
+  at: "2026-11-14T05:29:11Z"
+  kind: reread
+  status: pass
+  method: "Read the Recent conversations bullet against settings/plugins.tsx; the rest of the note was not re-read."
+  details: "Recent conversations names each chat's owner by saved name (#1494)."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/1494-attribution-by-name"
+  at: "2026-11-14T05:29:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for decided, decider, proposal, review.json and settings-plugins; it names none of the changed text, so no claim moved. Not re-read otherwise."
+  details: "Named because docs-feedback.tsx and two docs_seed guides changed."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/1494-attribution-by-name"
+  at: "2026-11-14T05:29:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for conversations, owner and Settings > Plugins; no claim rests on the owner label. Not re-read otherwise."
+  details: "Named because task-qa.md changed."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/1494-attribution-by-name"
+  at: "2026-11-14T05:29:16Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for claim, assigned, already assigned and review queue; none describes the claim refusal's text. Not re-read otherwise."
+  details: "Named because services/review.py's claim refusal now names the holding reviewer by saved name or Unnamed."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/1494-attribution-by-name"
+  at: "2026-11-14T05:29:17Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for claim, assigned, already assigned and review queue; none describes the claim refusal's text. Not re-read otherwise."
+  details: "Named because services/review.py's claim refusal now names the holding reviewer by saved name or Unnamed."
+- note: "okf/architectures/task-orgs.md"
+  by: "claude/1494-attribution-by-name"
+  at: "2026-11-14T05:29:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for claim, assigned, already assigned and review queue; none describes the claim refusal's text. Not re-read otherwise."
+  details: "Named because services/review.py's claim refusal now names the holding reviewer by saved name or Unnamed."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/1494-attribution-by-name"
+  at: "2026-11-14T05:29:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for claim, assigned, already assigned and review queue; none describes the claim refusal's text. Not re-read otherwise."
+  details: "Named because services/review.py's claim refusal now names the holding reviewer by saved name or Unnamed."
+- note: "okf/architectures/benchmark-builder-evals.md"
+  by: "claude/1494-attribution-by-name"
+  at: "2026-11-14T05:30:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for Recent conversations, owner and Settings > Plugins; no claim rests on the conversation label. Not re-read otherwise."
+  details: "Named because benchmark-builder.md's Recent conversations bullet now says chats are named by owner."
+- note: "okf/architectures/catalog-search-index.md"
+  by: "claude/1494-attribution-by-name"
+  at: "2026-11-14T05:30:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for Recent conversations, owner and Settings > Plugins; no claim rests on the conversation label. Not re-read otherwise."
+  details: "Named because benchmark-builder.md's Recent conversations bullet now says chats are named by owner."
+- note: "okf/research/catalog-search-bakeoff-2026-11-09.md"
+  by: "claude/1494-attribution-by-name"
+  at: "2026-11-14T05:30:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for Recent conversations, owner and Settings > Plugins; no claim rests on the conversation label. Not re-read otherwise."
+  details: "Named because benchmark-builder.md's Recent conversations bullet now says chats are named by owner."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/1494-attribution-by-name"
+  at: "2026-11-14T05:58:51Z"
+  kind: reread
+  status: pass
+  method: "Review round (2026-11-14): read the Profiles and names paragraph against review.py claim, services/profile.py UNNAMED and person-name.tsx; read the proposal-attribution paragraph against docs-feedback.tsx and docs-discussion.tsx. The rest of each note was not re-read."
+  details: "Docs suggestion and comment authors with no stored name read Unnamed, not Contributor; the review queue refusal names the holder by saved name or Unnamed."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/1494-attribution-by-name"
+  at: "2026-11-14T05:58:51Z"
+  kind: reread
+  status: pass
+  method: "Review round (2026-11-14): read the Profiles and names paragraph against review.py claim, services/profile.py UNNAMED and person-name.tsx; read the proposal-attribution paragraph against docs-feedback.tsx and docs-discussion.tsx. The rest of each note was not re-read."
+  details: "Docs suggestion and comment authors with no stored name read Unnamed, not Contributor; the review queue refusal names the holder by saved name or Unnamed."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/1494-attribution-by-name"
+  at: "2026-11-14T16:55:51Z"
+  kind: reread
+  status: pass
+  method: "Review round (2026-11-14): read the Profiles and names paragraph's account-id sentences against person-name.tsx and services/profile.py UNNAMED, cli._ensure_user and migration 20261007_user_profile_columns.py; the rest of the note was not re-read."
+  details: "The account-id claim is limited to the screens named in the paragraph and says accounts a CLI import created earlier still read \"<id> (import)\"."

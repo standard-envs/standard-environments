@@ -271,7 +271,12 @@ from ge_api.services.trial_records import (
     trials_missing_records,
 )
 from ge_api.services.user_roles import RoleChangeRefused, set_role
-from ge_api.services.verifier_details_backfill import backfill_verifier_details
+from ge_api.services.verifier_details_backfill import (
+    GraderRefusalBackfillReport,
+    backfill_grader_refusals,
+    backfill_verifier_details,
+    preview_grader_refusals,
+)
 from ge_api.settings import ApiSettings, get_api_settings, resolved_catalog_keys
 from ge_core.adapters.dev_identity import DevHeaderIdentity
 from ge_core.adapters.factory import (
@@ -796,6 +801,14 @@ def build_parser() -> argparse.ArgumentParser:
             "Clear historical graded agent errors (a timeout or a non-zero exit) when "
             "persisted grading succeeded, score 0 a timeout whose verifier wrote no "
             "reward, and restore the grade of a split run failed on a non-zero exit."
+        ),
+    )
+    outcome_backfill.add_argument(
+        "--include-grader-refusals",
+        action="store_true",
+        help=(
+            "Fail stored attempts whose grader said, in its retained details, that "
+            "its run did not score (a crashed check), though it wrote a reward."
         ),
     )
     outcome_backfill.add_argument("--limit", type=int, default=None)
@@ -1716,15 +1729,16 @@ async def _ensure_user(session: AsyncSession, user_id: str) -> Principal:
     missing fixture row would be a poor trade.
     """
     existing = await session.scalar(sa.select(User).where(User.user_id == user_id))
+    # No name is made from the id: a page reads an account without one as "Unnamed".
     if existing is None:
-        session.add(
-            User(user_id=user_id, role=Role.ADMIN, display_name=f"{user_id} (import)")
-        )
+        session.add(User(user_id=user_id, role=Role.ADMIN))
         await session.flush()
-        role = Role.ADMIN
-    else:
-        role = existing.role
-    return Principal(user_id=user_id, role=role, display_name=user_id)
+        return Principal(user_id=user_id, role=Role.ADMIN)
+    # An old "<id> (import)" name is read as stored: nobody has used the CLI, and no
+    # production account carries one, so no backfill is needed.
+    return Principal(
+        user_id=user_id, role=existing.role, display_name=existing.display_name
+    )
 
 
 async def _run_dataset(args: argparse.Namespace) -> int:
@@ -4498,13 +4512,49 @@ async def _run_attempt_outcome_backfill(args: argparse.Namespace) -> int:
     if args.limit is not None and args.limit <= 0:
         print("error: --limit must be positive", file=sys.stderr)
         return 2
-    # Only score reasons read stored trees; the agent-failure pass is database-only.
+    if args.include_grader_refusals and (args.limit is not None or args.after):
+        print(
+            "error: --include-grader-refusals reads every candidate; scope it with "
+            "--job-id, not --limit or --after",
+            file=sys.stderr,
+        )
+        return 2
+    # Review (1545): score reasons and grader refusals read stored trees, so each is
+    # its own flag and the default agent-failure pass stays database-only.
     resolve = (
         _admin_trial_resolver("attempt-outcome-backfill")
-        if args.include_score_reasons
+        if args.include_score_reasons or args.include_grader_refusals
         else None
     )
-    async with session_scope() as session:
+    verb = "would reclassify" if args.dry_run else "reclassified"
+    refusals = GraderRefusalBackfillReport()
+    if args.include_grader_refusals:
+        # First, so the graded-timeout pass never promotes a job on a refused grade.
+        async with session_scope() as session:
+            refusals = await backfill_grader_refusals(
+                session,
+                resolve or _admin_trial_resolver("attempt-outcome-backfill"),
+                task_bundle_root=get_settings().bundle_root,
+                job_id=args.job_id,
+                dry_run=args.dry_run,
+                task_storage=build_object_storage(get_settings()),
+            )
+        print(
+            f"grader refusals: {verb}={len(refusals.refused)} "
+            f"failed={len(refusals.failed_trial_ids)}"
+        )
+        for trial_id in refusals.refused:
+            print(f"  grader_refusal: {trial_id}")
+        for trial_id in refusals.failed_trial_ids:
+            print(f"  grader_refusal_failed: {trial_id}")
+        if refusals.failed_trial_ids:
+            # An unread candidate may be a refusal whose job the timeout pass must not
+            # promote, so stop here; rerunning the command resumes the refusal pass.
+            return 1
+    async with (
+        session_scope() as session,
+        preview_grader_refusals(session, refusals.refused if args.dry_run else {}),
+    ):
         report = await backfill_attempt_outcomes(
             session,
             resolve=resolve,
@@ -4515,7 +4565,6 @@ async def _run_attempt_outcome_backfill(args: argparse.Namespace) -> int:
             include_score_reasons=args.include_score_reasons,
             include_graded_timeouts=args.include_graded_timeouts,
         )
-    verb = "would reclassify" if args.dry_run else "reclassified"
     print(
         f"attempt outcomes: considered={report.considered} {verb}="
         f"{report.reclassified} rewards_errored={report.rewards_errored} "
@@ -4578,6 +4627,8 @@ async def _run_evaluation_config_backfill(args: argparse.Namespace) -> int:
         f"{verb}={report.projected} unresolved={report.unresolved} "
         f"raced={report.raced}"
     )
+    for reason, count in sorted(report.unresolved_reasons.items()):
+        print(f"  unresolved because {reason}: {count}")
     for trial_id in report.unresolved_trial_ids[:50]:
         print(f"  unresolved: {trial_id}")
     for trial_id in report.raced_trial_ids[:50]:
