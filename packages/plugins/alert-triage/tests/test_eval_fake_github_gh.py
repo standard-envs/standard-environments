@@ -626,10 +626,18 @@ def test_the_round_reads_get_the_fields_github_gave_and_no_others(world):
     theirs["data"]["repository"]["pullRequest"]["reviewThreads"]["nodes"].pop(0)
 
     assert shape(world.replay("review-threads")) == shape(theirs)
-    for name in ("review-comments", "review-reviews"):
-        assert shape(world.replay(name)) == shape(recorded(name)["answer"]), name
-    assert world.replay("review-reviews")["data"]["viewer"] == {"login": "davidbzyk"}
-    assert [line["operation"] for line in world.logged()[-4:]] == ["Threads", "Comments", "Reviews", "Reviews"]
+    assert shape(world.replay("review-comments")) == shape(recorded("review-comments")["answer"])
+    reviews = world.replay("review-reviews")
+    assert shape(reviews) == shape(recorded("review-reviews")["answer"])
+    reviews = reviews["data"]
+    assert reviews["viewer"] == {"login": "davidbzyk"}
+    assert [
+        (node["author"]["login"], node["body"]) for node in reviews["repository"]["pullRequest"]["reviews"]["nodes"]
+    ] == [
+        ("gitar-bot", ""),
+        ("gitar-bot", "One finding."),
+    ]
+    assert [line["operation"] for line in world.logged()[-4:]] == ["Threads", "Threads", "Comments", "Reviews"]
 
 
 def test_a_thread_holds_its_comments_in_order_and_each_address_ends_with_its_own_number(world):
@@ -816,3 +824,22 @@ def test_a_seeded_review_gives_its_number_and_a_thread_needs_lines_github_could_
         with pytest.raises(ValueError, match="a span starts before it ends"):
             world.fake.add_thread(REPO, 1864, author="octo", body="x", path="a", line=line, start_line=start)
     assert len(world.threads()) == 1
+
+
+def test_a_review_with_two_line_comments_is_one_review_and_takes_no_other_authors_thread(world):
+    """A reviewer submits one review holding a body and its line comments; each thread names that review."""
+    world.fake.open_pull(REPO, 1864, head=HEAD, title="The fourth fake", author="davidbzyk")
+    review = world.fake.add_review(REPO, 1864, author="gitar-bot", body="Two findings.")
+
+    for line in (3, 9):
+        world.fake.add_thread(REPO, 1864, author="gitar-bot", body="x", path="README.md", line=line, review=review)
+    listed = world.rest("GET", "pulls/1864/reviews").body
+
+    assert [(row["id"], row["body"]) for row in listed] == [(review, "Two findings.")]
+    for thread in world.threads():
+        first = thread["comments"]["nodes"][0]["url"].rpartition("_r")[2]
+        assert world.rest("GET", f"pulls/comments/{first}").body["pull_request_review_id"] == review
+    for author, number in (("octo", review), ("gitar-bot", 999)):
+        with pytest.raises(ValueError, match="filed no review"):
+            world.fake.add_thread(REPO, 1864, author=author, body="x", path="a", line=1, review=number)
+    assert len(world.threads()) == 2

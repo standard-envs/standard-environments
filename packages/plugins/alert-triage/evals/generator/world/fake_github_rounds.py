@@ -70,17 +70,33 @@ class Rounds:
         self._pulls[(repo, number)]["reviews"].append(row)
         return review
 
-    def _comment(self, repo: str, number: int, thread: dict[str, Any], author: str, body: str) -> dict[str, Any]:
-        """Add a comment to a thread under an empty review of its own, as GitHub files a reply."""
-        review = self.add_review(repo, number, author=author, body="")
+    def _comment(
+        self, repo: str, number: int, thread: dict[str, Any], author: str, body: str, review: int | None = None
+    ) -> dict[str, Any]:
+        """Add a comment to a thread, under `review` or an empty review of its own, as GitHub files a reply."""
+        if review is None:
+            review = self.add_review(repo, number, author=author, body="")
         comment = {"id": self._next(), "review": review, "author": author, "body": body}
         thread["comments"].append(comment | {"created": stamp(self._clock()), "edited": None})
         return thread["comments"][-1]
 
     def add_thread(
-        self, repo: str, number: int, *, author: str, body: str, path: str, line: int, start_line: int | None = None
+        self,
+        repo: str,
+        number: int,
+        *,
+        author: str,
+        body: str,
+        path: str,
+        line: int,
+        start_line: int | None = None,
+        review: int | None = None,
     ) -> str:
-        """Open a thread on a line of a pull request's file, or on the lines from `start_line`; returns its id."""
+        """Open a thread on a line of a pull request's file, or on the lines from `start_line`; returns its id.
+        With `review`, a review the same author filed on this pull request, the comment is part of that one."""
+        mine = [held["id"] for held in self._pulls[(repo, number)]["reviews"] if held["author"] == author]
+        if review is not None and review not in mine:
+            raise ValueError(f"{author} filed no review {review} on {repo} pull request {number}")
         if line < 1 or (start_line is not None and not 1 <= start_line < line):
             raise ValueError(
                 f"a thread is on line 1 or later and a span starts before it ends, not {start_line}-{line}"
@@ -88,7 +104,7 @@ class Rounds:
         name = f"PRRT_eval{self._next()}"
         thread = {"id": name, "resolved": False, "path": path, "line": line, "start_line": start_line}
         self._pulls[(repo, number)]["threads"].append(thread | {"comments": []})
-        self._comment(repo, number, self._pulls[(repo, number)]["threads"][-1], author, body)
+        self._comment(repo, number, self._pulls[(repo, number)]["threads"][-1], author, body, review)
         return name
 
     def thread(self, thread: Mapping[str, Any], url: str, account: Account) -> dict[str, Any]:

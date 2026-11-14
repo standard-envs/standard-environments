@@ -104,15 +104,25 @@ class GithubRest:
             self._pulls[(repo, number)]["comments"].append(row)
 
     def add_thread(
-        self, repo: str, number: int, *, author: str, body: str, path: str, line: int, start_line: int | None = None
+        self,
+        repo: str,
+        number: int,
+        *,
+        author: str,
+        body: str,
+        path: str,
+        line: int,
+        start_line: int | None = None,
+        review: int | None = None,
     ) -> str:
         """Open a review thread on a pull request's file, as the world does when a reviewer comments on a line.
-        Returns the thread's id, the one `resolveReviewThread` takes."""
+        Returns the thread's id, the one `resolveReviewThread` takes. `review` is what `add_review` returned,
+        for a comment that is part of that review; without it the comment gets an empty review of its own."""
         with self._lock:
             if (repo, number) not in self._pulls:
                 raise ValueError(f"{repo} has no pull request {number}")
             return self._rounds.add_thread(
-                repo, number, author=author, body=body, path=path, line=line, start_line=start_line
+                repo, number, author=author, body=body, path=path, line=line, start_line=start_line, review=review
             )
 
     def add_review(self, repo: str, number: int, *, author: str, body: str, state: str = "COMMENTED") -> int:
