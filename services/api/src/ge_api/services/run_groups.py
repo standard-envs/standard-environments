@@ -116,6 +116,7 @@ from ge_api.services.trial_policy import (
     authoritative_trial,
     complete_grade,
     counted_evidence,
+    leaderboard_counted_trial,
     outcome_class,
 )
 from ge_api.services.visibility import runnable_to
@@ -2232,11 +2233,7 @@ async def _run_group_reads(
             sa.func.count(),
         )
         .join(counted, counted.trial_id == trial_outcomes.c.trial_id)
-        .where(
-            trial_outcomes.c.outcome == "scored",
-            trial_outcomes.c.unrecorded,
-            authoritative_trial(counted),
-        )
+        .where(trial_outcomes.c.unrecorded, leaderboard_counted_trial(counted))
         .group_by(trial_outcomes.c.group_id, trial_outcomes.c.unrecorded_reason)
     )
     unrecorded_by_group: dict[UUID, dict[str | None, int]] = {}

@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import PurePath
@@ -1228,13 +1228,20 @@ def configuration_columns(
     }
 
 
-def evaluation_config(
-    trial_payload: Mapping[str, Any], **kwargs: Any
-) -> tuple[dict[str, object], str] | None:
-    """`evaluate_configuration` for a caller that needs only the record: None where
-    it names a reason instead."""
-    evaluated = evaluate_configuration(trial_payload, **kwargs)
-    return None if isinstance(evaluated, UnrecordedReason) else evaluated
+def _record_only[**P](
+    evaluate: Callable[P, tuple[dict[str, object], str] | UnrecordedReason],
+) -> Callable[P, tuple[dict[str, object], str] | None]:
+    """*evaluate* for a caller that needs only the record, keeping *evaluate*'s
+    signature; it returns None where *evaluate* names a reason."""
+
+    def record(
+        *args: P.args, **kwargs: P.kwargs
+    ) -> tuple[dict[str, object], str] | None:
+        """The record *evaluate* returns, else None."""
+        evaluated = evaluate(*args, **kwargs)
+        return None if isinstance(evaluated, UnrecordedReason) else evaluated
+
+    return record
 
 
 def evaluate_configuration(
@@ -1436,6 +1443,10 @@ def evaluate_configuration(
     if digest is None:
         return UnrecordedReason.RECORD_UNREADABLE
     return document, digest
+
+
+#: `evaluate_configuration`'s record, else None, keeping its typed keywords.
+evaluation_config = _record_only(evaluate_configuration)
 
 
 def _without(value: object, path: tuple[str, ...]) -> object:

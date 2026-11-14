@@ -2283,6 +2283,7 @@ def test_every_reason_has_a_sentence_to_show() -> None:
 
 def test_a_resolved_trial_returns_its_record() -> None:
     """The core reader returns the same record the old one does."""
+    source = CredentialSource.BYO_API_KEY
     assert evaluation_config_module.evaluate_configuration(
-        payload(), **_KEY
-    ) == evaluation_config(payload(), **_KEY)
+        payload(), credential_source=source
+    ) == evaluation_config(payload(), credential_source=source)

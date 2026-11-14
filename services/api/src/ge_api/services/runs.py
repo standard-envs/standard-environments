@@ -82,7 +82,6 @@ from ge_api.services.evaluation_config import (
     public_evaluation_configuration_digest,
     public_reasoning_effort,
 )
-from ge_api.services.group_trial_outcomes import trial_outcome
 from ge_api.services.human_review_results import run_preferences
 from ge_api.services.retained_metrics import (
     combine_trial_summaries,
@@ -102,6 +101,7 @@ from ge_api.services.trial_policy import (
     agent_worked_sql,
     authoritative_trial,
     completed_graded_run,
+    leaderboard_counted_trial,
 )
 from ge_api.services.visibility import (
     public_task_trial_clause,
@@ -1298,7 +1298,7 @@ async def _trial_evidence_by_job(
                 if effort not in observed_efforts.setdefault(job_id, []):
                     observed_efforts[job_id].append(effort)
 
-    scored = (trial_outcome() == "scored").label("scored")
+    scored = leaderboard_counted_trial(Trial).label("scored")
     configuration_rows = await session.execute(
         sa.select(
             Trial.job_id,

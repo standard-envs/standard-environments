@@ -874,6 +874,7 @@ async def test_run_exposes_retained_reasoning_when_evaluation_is_unresolved(
     corpus["succeeded_trial"].evaluation_config = None
     corpus["succeeded_trial"].evaluation_config_digest = None
     corpus["succeeded_trial"].evaluation_config_unrecorded = "cli_version_missing"
+    corpus["succeeded_trial"].finished_at = NOW
     corpus["succeeded_trial"].harbor_payload = {
         "agent_info": {"name": "codex"},
         "config": {

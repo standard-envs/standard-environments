@@ -56,7 +56,7 @@ from ge_api.services.evaluation_config import (
     RETAINED_REASONING_EFFORTS_KEY,
     retained_reasoning_effort,
 )
-from ge_api.services.group_trial_outcomes import authoritative_scored_trial_ids
+from ge_api.services.group_trial_outcomes import leaderboard_counted_trial_ids
 from ge_api.services.human_review_results import trial_preference
 from ge_api.services.jobs import (
     GRADING_ACTIVE_REPLACEMENT,
@@ -195,7 +195,7 @@ async def load_trial_detail(
         .where(TrialReward.trial_id == trial_id)
         .order_by(TrialReward.dimension)
     )
-    scored = trial_id in await authoritative_scored_trial_ids(session, [trial_id])
+    scored = trial_id in await leaderboard_counted_trial_ids(session, [trial_id])
     detail = TrialDetail.model_validate(trial_read(trial, principal, scored=scored))
     detail.rewards = [TrialRewardRead.model_validate(row) for row in rewards]
     criterion_results = await session.scalars(

@@ -80,7 +80,7 @@ from ge_api.services.credentials import (
     credential_health,
     unusable_reason,
 )
-from ge_api.services.group_trial_outcomes import authoritative_scored_trial_ids
+from ge_api.services.group_trial_outcomes import leaderboard_counted_trial_ids
 from ge_api.services.human_review_results import trial_preferences, trial_review
 from ge_api.services.jobs import (
     JobSubmissionRefused,
@@ -832,7 +832,7 @@ async def list_trials(
     preferences = await trial_preferences(
         session, principal, [(row.trial_id, row.job_id) for row in rows]
     )
-    scored = await authoritative_scored_trial_ids(
+    scored = await leaderboard_counted_trial_ids(
         session, [row.trial_id for row in rows]
     )
     items: list[TrialRead] = []

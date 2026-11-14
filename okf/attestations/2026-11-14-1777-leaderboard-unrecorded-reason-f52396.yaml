@@ -117,3 +117,17 @@
   status: pass
   method: "Re-read the leaderboard-unrecorded paragraph and its backfill sentence against group_trial_outcomes.authoritative_scored_trial_ids/regraded_unrecorded, run_groups._run_group_reads, trial_projection, routers/trials.py, observability.indexed_snapshot and evaluation_config_backfill's label write; the rest of the note was not re-read."
   details: "Reasons now follow the leaderboard's authoritative_trial rule (a replaced trial names none; the group counts its regrade's reason), and the backfill's label write guards its read state and reports a changed trial as raced (Devin review on PR 1848)."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/1777-leaderboard-unrecorded-reason"
+  at: "2026-11-14T08:03:13Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'Why a trial has no record' paragraph against trial_policy.leaderboard_counted_trial/counted_trial, group_trial_outcomes.leaderboard_counted_trial_ids/regraded_unrecorded, run_groups._run_group_reads' unrecorded tally, runs._trial_evidence_by_job's scored label, and evaluation_config._record_only; the rest of the note was not re-read."
+  details: "Reasons now follow the leaderboard's counted_trial plus authoritative_trial (leaderboard_counted_trial), so an unfinished or otherwise uncounted trial names none; evaluation_config() keeps evaluate_configuration's typed keywords (review round 3 on PR 1848)."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/1777-leaderboard-unrecorded-reason"
+  at: "2026-11-14T17:01:56Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'Why a trial has no record' paragraph against every call of trial_policy.leaderboard_counted_trial (group_trial_outcomes.leaderboard_counted_trial_ids and regraded_unrecorded, run_groups._run_group_reads, runs._trial_evidence_by_job) and of leaderboard_counted_trial_ids (routers/trials.list_trials, trial_projection.load_trial_detail, observability.indexed_snapshot); the rest of the note was not re-read."
+  details: "The rule sentence is split in two and says which reads use the predicate through leaderboard_counted_trial_ids and which use it directly (noslop pass, review round 3 on PR 1848)."

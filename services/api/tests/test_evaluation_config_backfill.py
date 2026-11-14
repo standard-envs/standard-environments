@@ -1854,10 +1854,13 @@ async def test_backfill_keeps_a_reason_ingest_stored_after_its_read(
                 await ingest_session.commit()
 
         async def execute_with_race(self, statement, *args, **kwargs):
+            """Run the ingest before the backfill's first update, then *statement*."""
             await ingest_first(self, statement)
             return await original_execute(self, statement, *args, **kwargs)
 
         async def scalar_with_race(self, statement, *args, **kwargs):
+            """Run the ingest before the backfill's first scalar update, then the
+            *statement*."""
             await ingest_first(self, statement)
             return await original_scalar(self, statement, *args, **kwargs)
 

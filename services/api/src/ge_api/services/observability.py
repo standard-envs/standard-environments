@@ -39,7 +39,7 @@ from ge_api.schemas import (
     TrialDetail,
     TrialRewardRead,
 )
-from ge_api.services.group_trial_outcomes import authoritative_scored_trial_ids
+from ge_api.services.group_trial_outcomes import leaderboard_counted_trial_ids
 from ge_api.services.jobs import (
     JobSubmissionRefused,
     judge_selectors_for_jobs,
@@ -670,7 +670,7 @@ async def indexed_snapshot(
         )
     }
     rules = await reward_rows(session, {t.task_id for t in trials})
-    scored = await authoritative_scored_trial_ids(session, [t.trial_id for t in trials])
+    scored = await leaderboard_counted_trial_ids(session, [t.trial_id for t in trials])
     details = {
         str(trial.trial_id): _project_trial(
             trial,

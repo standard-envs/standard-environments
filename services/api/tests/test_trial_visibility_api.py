@@ -1381,10 +1381,12 @@ async def test_only_a_scored_trial_with_no_record_says_why_it_is_off_the_board(
     """A scored trial names the check that kept it off the leaderboard; a void one
     names none, since the leaderboard would not count it anyway (#1777)."""
     scored: Trial = corpus["benchmark_trial"]
+    scored.finished_at = datetime.now(UTC)
     scored.evaluation_config_unrecorded = "cli_version_missing"
     void = await _trial(
         session, name="void-run", task=corpus["benchmark_task"], submitted_by=RUNNER
     )
+    void.finished_at = datetime.now(UTC)
     void.exception_type = "AgentTimeoutError"
     void.evaluation_config_unrecorded = "cli_version_missing"
     await session.flush()
@@ -1417,6 +1419,7 @@ async def test_a_regraded_trial_leaves_its_reason_to_the_grade_that_replaced_it(
     """A completed regrade replaces a scored trial on the leaderboard, so only the
     counted replacement names why it has no record (#1777, Devin review)."""
     original: Trial = corpus["benchmark_trial"]
+    original.finished_at = datetime.now(UTC)
     original.evaluation_config_unrecorded = "cli_version_missing"
     task: Task = corpus["benchmark_task"]
     regrade = JobSubmission(
@@ -1435,6 +1438,7 @@ async def test_a_regraded_trial_leaves_its_reason_to_the_grade_that_replaced_it(
     await session.flush()
     replacement = await _trial(session, name="regraded", task=task, submitted_by=RUNNER)
     replacement.job_id = regrade.job_id
+    replacement.finished_at = datetime.now(UTC)
     replacement.evaluation_config_unrecorded = "judge_model_unnamed"
     await session.flush()
 

@@ -16,6 +16,7 @@ from ge_api.services.trial_policy import (
     authoritative_trial,
     complete_grade,
     failed_attempt,
+    leaderboard_counted_trial,
     missing_trial,
     outcome_class,
 )
@@ -33,7 +34,7 @@ class JobTrialOutcomes:
     slot_count: int = 1
 
 
-def trial_outcome() -> sa.ColumnElement[str]:
+def _trial_outcome() -> sa.ColumnElement[str]:
     """The outcome class of a `Trial` row, by the rule the group card shares."""
 
     def reward(status: RewardStatus) -> sa.ColumnElement[bool]:
@@ -49,19 +50,17 @@ def trial_outcome() -> sa.ColumnElement[str]:
     )
 
 
-async def authoritative_scored_trial_ids(
+async def leaderboard_counted_trial_ids(
     session: AsyncSession, trial_ids: Sequence[UUID]
 ) -> set[UUID]:
-    """Those of *trial_ids* a leaderboard counts but for their record: scored by
-    `trial_outcome`, and no completed regrade replaced (`authoritative_trial`)."""
+    """Those of *trial_ids* a leaderboard counts but for their record, by
+    `leaderboard_counted_trial`."""
     if not trial_ids:
         return set()
     return set(
         await session.scalars(
             sa.select(Trial.trial_id).where(
-                Trial.trial_id.in_(trial_ids),
-                trial_outcome() == "scored",
-                authoritative_trial(Trial),
+                Trial.trial_id.in_(trial_ids), leaderboard_counted_trial(Trial)
             )
         )
     )
@@ -83,9 +82,7 @@ async def regraded_unrecorded(
             replacement.replaces_grade,
             replacement.status == RunStatus.SUCCEEDED,
             replacement.purged_at.is_(None),
-            complete_grade(Trial),
-            authoritative_trial(Trial),
-            trial_outcome() == "scored",
+            leaderboard_counted_trial(Trial),
             Trial.evaluation_config_digest.is_(None),
         )
     )
@@ -188,7 +185,7 @@ async def read_job_trial_outcomes(
             .group_by(RunGroupAttemptExecution.job_id)
         )
     }
-    outcome = trial_outcome()
+    outcome = _trial_outcome()
     counted: dict[UUID, dict[str, int]] = {job_id: {} for job_id in jobs}
     for job_id, label, count in await session.execute(
         sa.select(Trial.job_id, outcome, sa.func.count())
