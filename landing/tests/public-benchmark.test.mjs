@@ -387,6 +387,10 @@ test("a cost shows no estimated note, whatever the part's flag says", () => {
     assert.doesNotMatch(cost.title, /estimated/);
   }
   assert.ok(costs[0].title === costs[1].title, "the flag changes nothing a visitor can read");
+  const shown = usageCells(row).cost;
+  assert.match(shown, /^\$\d/, "the fixture row has a recorded cost to show");
+  assert.equal(costs[0].textContent, shown, "a flagged row still shows its cost");
+  assert.equal(costs[1].textContent, shown);
 });
 
 test("a task with two pass@k levels shows both, and a grouped row counts rounds", () => {
