@@ -65,7 +65,7 @@ Recorded on 2026-11-14 with `GH_DEBUG=api` and gh against github.com; the reques
 - `gh pr create`: three `POST /graphql`: `RepositoryInfo`, then `PullRequestForBranch` with `states: ["OPEN"]`, then the mutation `PullRequestCreate` with `repositoryId`, `baseRefName`, `headRefName`, `title`, `body`, `draft`, `maintainerCanModify`.
 
 ## What the gh fake decides for itself
-- It knows those four operations by name and answers any other with an `errors` entry; a field it does not hold is an `errors` entry too. Nothing is guessed.
+- It knows those four operations by name, and the review round's four (`Threads`, `Comments`, `Reviews`, `ResolveReviewThread`; `github-review-rounds.md`), and answers any other with an `errors` entry; a field it does not hold is an `errors` entry too. Nothing is guessed.
 - No refusal is recorded. A repository the viewer's login does not own, or a number with no pull request, is a `NOT_FOUND` error beside null data. `PullRequestCreate` is refused (`UNPROCESSABLE`) when the head or base is not a pushed branch, when the head has no commit the base lacks, or when an open pull request already has that head and base. The messages are the fake's own.
 - Ids are the fake's (`R_eval1`, `PR_eval7`, `U_eval7`, `IC_eval3`), numbers start at 1 for a repository with none, and the scopes header is `repo`, the one scope the plugin's sign-in asks for (the recording, made with another sign-in, also held `gist`, `read:org` and `workflow`). The create mutation refuses an input field of the wrong type. A pull request the world seeds without a base is against the branch the served repository opens on.
 - A commit's author is a signed-in account only when its email is that account's `<id>+<login>@users.noreply.github.com`.

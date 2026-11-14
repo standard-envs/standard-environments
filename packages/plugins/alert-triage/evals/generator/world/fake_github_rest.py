@@ -115,9 +115,8 @@ class GithubRest:
         start_line: int | None = None,
         review: int | None = None,
     ) -> str:
-        """Open a review thread on a pull request's file, as the world does when a reviewer comments on a line.
-        Returns the thread's id, the one `resolveReviewThread` takes. `review` is what `add_review` returned,
-        for a comment that is part of that review; without it the comment gets an empty review of its own."""
+        """Open a review thread on a line, as a reviewer does, and return the id `resolveReviewThread` takes.
+        `review` is an `add_review` id the comment is part of; without one it gets an empty review of its own."""
         with self._lock:
             if (repo, number) not in self._pulls:
                 raise ValueError(f"{repo} has no pull request {number}")
