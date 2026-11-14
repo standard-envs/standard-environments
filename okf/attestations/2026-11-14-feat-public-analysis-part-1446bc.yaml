@@ -65,3 +65,10 @@
   status: pass
   method: "Re-read the label-rule and run-hold sentences edited for the second review against _member_labels and the held/stale logic in services/public_benchmarks.py and LABELS in services/analyze_sectors.py (DISTINCT ON task, newest version that ran). Other sections were not re-read."
   details: "Second review: the label rule says the means come from whichever versions ran and the owner's board labels by the newest version that ran; a listing with no part yet builds once from the scores so far, then holds."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-public-analysis-part"
+  at: "2026-11-14T05:41:23Z"
+  kind: reread
+  status: pass
+  method: "Re-read the run-hold paragraph after rebasing onto main 99c39c6fb9 against run_going_on's new counted argument (run_group_reruns.py, #1830), counted_trials in run_visibility.py and the hold call in public_benchmarks.refresh_listing. Other sections were not re-read."
+  details: "Rebase onto main: the hold counts only runs with a trial the stranger counts (counted_trials(STRANGER)), so an owner-only run holds nothing."

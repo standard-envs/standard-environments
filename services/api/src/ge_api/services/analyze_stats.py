@@ -770,6 +770,7 @@ async def public_sectors(
     source = BoardSource(
         private_group_scope(benchmark.benchmark_id, benchmark.owner_id, viewer),
         runs=True,
+        counted=counted_trials(viewer),
     )
     chosen = _selection(
         [row for row in items if row.completed_rounds],

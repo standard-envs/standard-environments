@@ -407,10 +407,12 @@ read.
 The charts hold during a run, as the app's Analyze statistics do ("Stored inputs, and a trial scored in a run still
 going" in `okf/architectures/analyze-board.md`), while the `leaderboard` part follows every pass. When the part's
 source has moved and `run_going_on` finds a run on one of the members' task families still going (a job running, or a
-failed one awaiting its automatic retry), the pass keeps the stored part and its remembered source. The run's end
+failed one awaiting its automatic retry), the pass keeps the stored part and its remembered source. It counts only runs
+with a trial the stranger counts (`counted_trials(STRANGER)`), as each board counts only its builder's (#1830), so an
+owner-only run, which moves no public figure, holds nothing. The run's end
 marks every board holding a family it ran, and the pass that mark asks for builds the part once. A listing's first
 build is never held: a listing with no part yet builds once from the scores so far, then holds. With no run going, the pass that rewrites the `leaderboard` part rewrites this one too. This
-delays a result a signed-out visitor expects, on every lane alike: while any run on a member's family is going, the
+delays a result a signed-out visitor expects, on every lane alike: while any such run on a member's family is going, the
 public Benchmarks page's Analysis charts keep their figures from before it (models, means, counts and wording) while the
 Leaderboard above them moves, and a gate-failed listing stays absent until the run ends. The `status` part does not say
 a run is going: its `updating` says scores are still being stored (the score queue holds a change or the board carries

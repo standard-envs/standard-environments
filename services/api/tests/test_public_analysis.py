@@ -528,6 +528,31 @@ async def _going_run(session, benchmark, task):
     return job
 
 
+async def test_an_owner_only_run_going_on_holds_no_part(session, users, monkeypatch):
+    """The hold counts what the stranger counts: a run it cannot see never marks the
+    owner's board at its end for the part, so it must not hold the part either."""
+    listing, benchmark, tasks = await _labelled(session)
+    await _refresh(session, listing)
+    group = await _group(session, benchmark, [tasks[0]])
+    job, trial = await _trial(session, group, tasks[0], model="model-g", reward=None)
+    job.status = RunStatus.RUNNING
+    group.owner_only, trial.owner_only = True, True
+    job.harbor_job_config = {"owner_only": True}
+    await _slot(session, group, tasks[0], job)
+    await session.flush()
+    calls = _sectors_counting(monkeypatch)
+    await session.execute(
+        sa.update(TaskTaxonomyAssignment)
+        .where(
+            TaskTaxonomyAssignment.task_id == tasks[0].task_id,
+            TaskTaxonomyAssignment.axis == "domain",
+        )
+        .values(term_key=DOMAINS[3])
+    )
+    await _refresh(session, listing)
+    assert calls == [1]
+
+
 async def test_a_score_landing_mid_run_moves_the_leaderboard_and_holds_the_part(
     session, users, monkeypatch
 ):

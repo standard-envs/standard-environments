@@ -71,6 +71,7 @@ from ge_api.services.public_run_labels import (
 from ge_api.services.public_run_labels import model_label as run_model_label
 from ge_api.services.run_group_reruns import run_going_on
 from ge_api.services.run_totals import TaskRunTotals, task_run_totals
+from ge_api.services.run_visibility import counted_trials
 from ge_api.services.runs import (
     RunRow,
     list_graded_runs_by_tasks,
@@ -735,7 +736,9 @@ async def refresh_listing(session: AsyncSession, listing: PublicBenchmark) -> in
     # it once; a listing with no part yet builds from the scores so far, then holds.
     # Review (held part lists other models than the leaderboard) does not hold as a bug:
     # the hold is #1828's design, and `means` index the part's own `models`, never rows.
-    held = kept not in (None, wanted, absent) and await run_going_on(session, families)
+    held = kept not in (None, wanted, absent) and await run_going_on(
+        session, families, counted_trials(STRANGER)
+    )
     stale = {
         LEADERBOARD: sources.get(LEADERBOARD) != source,
         ANALYSIS: kept not in (wanted, absent) and not held,
