@@ -135,3 +135,10 @@
   status: pass
   method: "read the public Analysis paragraph against landing/src/lib/public-benchmark/analysis.ts"
   details: "Read the ring sentence against render(): each chip's focus handler opens its domain's card via showTip only when the chip matches :focus-visible, and blur closes it; the paragraph now names the keyboard path. Rest of the paragraph unchanged in this edit."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-landing-analysis-vertical-bars"
+  at: "2026-11-14T22:06:36Z"
+  kind: reread
+  status: pass
+  method: "read the public Analysis paragraph against landing/src/lib/public-benchmark/analysis.ts"
+  details: "Read the ring sentence against the chip focus handler in render(): on a :focus-visible focus it scrolls pieFrame into view with block nearest when the ring's rect leaves the viewport, then dispatches showTip; the note now says so. Rest of the paragraph unchanged in this edit."

@@ -969,6 +969,58 @@ test("two rows that share a model, harness and reasoning, as two providers of on
   assert.notEqual(same[0].itemStyle.color, same[1].itemStyle.color);
 });
 
+test("two rows that differ only in reasoning keep their own fills when the part reorders them", async () => {
+  const content = fixture("public-analysis-part.json");
+  const last = content.models.length;
+  content.models[0] = { ...content.models[0], reasoning: "high" };
+  content.models.push({ ...content.models[0], reasoning: "low" });
+  for (const pair of content.pairs) pair.means.push(pair.means[0] && { ...pair.means[0], mean: pair.means[0].mean / 2 });
+  /** Each of the two rows' bar fill, by reasoning, in *part* drawn on a fresh page. */
+  const fills = async part => {
+    const { view, charts } = page();
+    view.setParts([...parts(), analysisPart(part)], true);
+    await settle();
+    return Object.fromEntries(chartOf(charts, "bar").last.series[0].data
+      .filter(point => point.model === content.models[0].model && point.harness === content.models[0].harness)
+      .map(point => [point.reasoning, point.itemStyle.color]));
+  };
+  const before = await fills(content);
+  assert.deepEqual(Object.keys(before).sort(), ["high", "low"]);
+  assert.notEqual(before.high, before.low);
+  const swapped = structuredClone(content);
+  [swapped.models[0], swapped.models[last]] = [swapped.models[last], swapped.models[0]];
+  for (const pair of swapped.pairs) [pair.means[0], pair.means[last]] = [pair.means[last], pair.means[0]];
+  assert.deepEqual(await fills(swapped), before);
+});
+
+test("a chip reached by keyboard brings an off-screen ring into view before its card opens, and a pointer's focus scrolls nothing", async () => {
+  const { root, view, charts, window } = page();
+  view.setParts([...parts(), analysisPart()], true);
+  await settle();
+  window.innerHeight = 800;
+  const ring = section(root).querySelector(".pieFrame");
+  const pie = chartOf(charts, "pie");
+  const order = [];
+  ring.scrollIntoView = options => order.push(["scroll", options]);
+  const record = pie.dispatchAction.bind(pie);
+  pie.dispatchAction = action => { order.push([action.type]); record(action); };
+  const [, keyed, pointed] = section(root).querySelectorAll(".pairChip");
+  keyed.matches = selector => selector === ":focus-visible";
+  pointed.matches = () => false;
+  ring.getBoundingClientRect = () => ({ top: 904, bottom: 1364 });
+  keyed.dispatchEvent(new window.Event("focus"));
+  assert.deepEqual(order, [["scroll", { block: "nearest" }], ["showTip"]]);
+  order.length = 0;
+  keyed.dispatchEvent(new window.Event("blur"));
+  ring.getBoundingClientRect = () => ({ top: 100, bottom: 560 });
+  keyed.dispatchEvent(new window.Event("focus"));
+  assert.deepEqual(order, [["hideTip"], ["showTip"]], "a ring already on screen is not scrolled to");
+  order.length = 0;
+  ring.getBoundingClientRect = () => ({ top: 904, bottom: 1364 });
+  pointed.dispatchEvent(new window.Event("focus"));
+  assert.deepEqual(order, []);
+});
+
 test("drawn through the real chart module, a ring with too many slices drops the shares that would overlap", async () => {
   const { use } = await import("echarts/core");
   const { SVGRenderer } = await import("echarts/renderers");

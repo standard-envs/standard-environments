@@ -384,7 +384,11 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader) {
       // The ring's card opens only under a pointer, so a chip reached by keyboard opens its domain's card instead.
       const slice = analysis.domains.findIndex(domain => domain.key === each.domain);
       chip.addEventListener("focus", () => {
-        if (chip.matches(":focus-visible")) charts?.pie.dispatchAction({ type: "showTip", seriesIndex: 0, dataIndex: slice });
+        if (!charts || !chip.matches(":focus-visible")) return;
+        // A card on a ring off the screen cannot be read, so the ring comes into view first.
+        const ring = pieFrame.getBoundingClientRect();
+        if (ring.top < 0 || ring.bottom > doc.defaultView!.innerHeight) pieFrame.scrollIntoView({ block: "nearest" });
+        charts.pie.dispatchAction({ type: "showTip", seriesIndex: 0, dataIndex: slice });
       });
       chip.addEventListener("blur", () => charts?.pie.dispatchAction({ type: "hideTip" }));
       return chip;
@@ -400,16 +404,13 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader) {
     scoreTable.className = failed ? "scoreTable" : "srOnly";
     scoreTable.replaceChildren(...(pair && scored ? [scoreRows(doc, analysis, pair)] : []));
     // The row is laid out before the charts start, so ECharts never starts on a zero-height box.
-    place(analysis, pair);
-    paint(analysis);
+    paint(analysis, pair, place(analysis, pair));
   }
 
-  /** Draw the ring at its box's size and the picked pair's bars, once the charts have loaded. */
-  function paint(analysis: PublicAnalysis): void {
+  /** Draw the ring at *layout*'s size and *pair*'s bars, once the charts have loaded. */
+  function paint(analysis: PublicAnalysis, pair: AnalysisPair | undefined, layout: ReturnType<typeof place>): void {
     if (!charts) return;
     const t = tokens(section);
-    const pair = pairOf(ordered(analysis));
-    const layout = place(analysis, pair);
     charts.pie.resize();
     charts.pie.setOption(pieOption(analysis, t, pair?.domain ?? null, layout.ring, !stillMotion(doc)));
     if (pair && scores(analysis, pair).length) drawBar(analysis, pair, t, layout);
@@ -449,7 +450,9 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader) {
 
   /** Lay the row out again at its new width and fit both charts to it. */
   function fit(): void {
-    if (data) paint(data);
+    if (!data) return;
+    const pair = pairOf(ordered(data));
+    paint(data, pair, place(data, pair));
   }
 
   /** Load the chart module and draw the charts into the section, once. */
