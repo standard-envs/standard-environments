@@ -301,3 +301,25 @@ it("lets an owner pick every capability the benchmark registry serves", async ()
   );
   expect(picker).toBeDisabled();
 });
+
+it("lets an owner label a benchmark Multiple beside a real domain", async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client.setQueryData(customBenchmarkKeys.taxonomy(), BENCHMARK_TAXONOMY);
+  /** Provides this test's query client to the tree under test. */
+  const Wrapper = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  );
+  const onChange = vi.fn();
+  render(<Editor onChange={onChange} />, { wrapper: Wrapper });
+  const user = userEvent.setup();
+  const picker = screen.getByRole("combobox", { name: "Add domain" });
+
+  await user.selectOptions(picker, "software_computing");
+  await user.selectOptions(picker, "multiple");
+
+  expect(onChange).toHaveBeenLastCalledWith(
+    expect.objectContaining({ domainKeys: ["software_computing", "multiple"] }),
+  );
+  const chosen = screen.getByRole("list", { name: "Domain selections" });
+  expect(within(chosen).getByText("Multiple")).toBeInTheDocument();
+});
