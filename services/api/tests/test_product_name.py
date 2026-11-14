@@ -37,8 +37,8 @@ def test_no_setting_renames_the_title_apart_from_the_description(
 
 def test_the_api_spells_the_product_as_the_web_does() -> None:
     """The API's PRODUCT_NAME matches the web's SITE_NAME."""
-    # Review note: tests run only from a full checkout (the pre-push hook; Actions runs
-    # none), so web/ exists, and a reshaped SITE_NAME line fails the unpack loudly.
+    # Review note: tests run only from a full checkout (the pre-push hook or CI's manual
+    # dispatch), so web/ exists, and a reshaped SITE_NAME line fails the unpack loudly.
     site = (REPO_ROOT / "web/src/lib/site.ts").read_text()
     [web_name] = re.findall(r'export const SITE_NAME = "([^"]+)";', site)
     assert web_name == PRODUCT_NAME

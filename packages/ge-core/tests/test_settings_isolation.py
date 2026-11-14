@@ -87,6 +87,8 @@ def test_collection_ignores_invalid_operator_dotenv(tmp_path):
         "assert WorkerSettings(_env_file='fixture.env').max_attempts == 37\n"
         "assert Settings(_env_file='fixture.env').data_dir.as_posix() "
         "== '/fixture-data'\n"
+        # Review note: the title reads PRODUCT_NAME on purpose; test_product_name.py
+        # pins the literal spelling, so a rename edits one test, not this isolation one.
         "def test_imported_app():\n"
         "    assert fastapi_app.title == f'{PRODUCT_NAME} API'\n",
         "GE_API_DATABASE_POOL_SIZE=invalid\n"
