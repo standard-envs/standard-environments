@@ -296,6 +296,21 @@ it("prefers recorded effort over an unresolved configured default", () => {
   expect(runReasoningLabel(run({ reasoningEfforts: ["high"], evaluationConfigurations: [{ digest: "sha256:" + "a".repeat(64), modelProvider: "openrouter", modelName: "vendor/model", modelQuantization: null, harness: "codex", harnessVersion: "1.0.0", reasoningEffort: "provider_default", agentOptions: {}, judge: { backend: "none", model: "", effort: "", modelQuantization: null } }] }))).toBe("high");
 });
 
+/** A run no leaderboard can record says why under its reward, and stays its own row. */
+it("says why an ungrouped run is not on the leaderboard under its reward", () => {
+  renderTable(<CompletedRunsTable ariaLabel="Completed runs" groupRounds runs={[run({
+    trialIds: ["9f1c1f70-1d3f-4a52-9a1e-1b0a0c0d0e0f"],
+    evaluationConfigurationUnresolvedCount: 1,
+    evaluationConfigurationUnrecorded: [
+      { reason: "credential_source_unknown", text: "How the run was paid for was not recorded.", count: 1 },
+    ],
+  })]} />);
+
+  expect(screen.getByText(/^Not on the leaderboard:/)).toHaveTextContent(
+    "How the run was paid for was not recorded. (1 trial)",
+  );
+});
+
 /** No Configuration column; continuation and prompt-overlay notes sit under the harness. */
 it("shows no Configuration column and keeps run notes in the Harness cell", () => {
   const recorded = { digest: "sha256:" + "a".repeat(64), modelProvider: "openrouter", modelName: "vendor/model", modelQuantization: null, harness: "codex", harnessVersion: "1.0.0", reasoningEffort: "high", agentOptions: {}, judge: { backend: "none", model: "", effort: "", modelQuantization: null } };
@@ -971,6 +986,15 @@ it("groups runs the server totals as one configuration into one row", () => {
 it("links a run's task to the one task page", () => {
   renderTable(<CompletedRunsTable ariaLabel="With task" runs={[run({ taskId: "task-1", taskName: "task-one" })]} showTask />);
   expect(screen.getByRole("link", { name: "task-one" })).toHaveAttribute("href", "/tasks/task-1");
+});
+
+it("reads a personal org in the Task column as the person, with the raw org/name on hover", async () => {
+  vi.spyOn(namesApi, "fetchPersonNames").mockImplementation(answerNames(new Map([["dev-contributor", { name: "Dev Contributor", role: "contributor" }]])));
+  renderTable(<CompletedRunsTable ariaLabel="Mine" runs={[run({ taskId: "task-1", taskName: "q3-ledger-reconcile-1-fork", org: "dev-contributor" })]} showTask />);
+
+  const link = await screen.findByRole("link", { name: "Dev Contributor/q3-ledger-reconcile-1-fork" });
+  expect(link).toHaveAttribute("title", "dev-contributor/q3-ledger-reconcile-1-fork");
+  expect(link).toHaveAttribute("href", "/tasks/task-1");
 });
 
 /** Production's editorial-skills round: dev-admin's one vote went to grok-4.7. */

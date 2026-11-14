@@ -33,6 +33,7 @@ from ge_api.db.tables import (
     Trial,
     TrialReward,
 )
+from ge_api.services.evaluation_config import UNRECORDED_REASON_TEXT, UnrecordedReason
 from ge_api.testing import as_user
 from ge_core.harbor.attempt_outcome import (
     ATTEMPT_OUTCOME_KEY,
@@ -914,3 +915,171 @@ async def test_a_group_lock_reads_a_cancel_committed_after_the_group_was_loaded(
 
     assert locked is group
     assert locked.cancel_requested_at is not None
+
+
+_RECORD_DIGEST = "sha256:" + "0" * 64
+_RECORD_DOCUMENT: dict[str, object] = {"recorded": True}
+
+
+@pytest.mark.parametrize("case", ["fixed", "lost", "void", "unfinished"])
+async def test_a_group_counts_a_regraded_trials_reason_from_its_replacement(
+    client, session, users, case
+) -> None:
+    """A completed regrade of a scored or void trial is the grade the leaderboard
+    counts, so the group names its reason unless it never finished (PR 1848 reviews)."""
+    group_id, _job, task, trials = await _group_with_voids(
+        client, session, key=f"unrecorded-regraded-{case}"
+    )
+    replacement_unrecorded = case != "fixed"
+    original, sibling = (trials[3] if case == "void" else trials[0]), trials[1]
+    sibling.evaluation_config_digest = _RECORD_DIGEST
+    sibling.evaluation_config = _RECORD_DOCUMENT
+    regrade = JobSubmission(
+        job_id=uuid4(),
+        kind="harbor_run",
+        submitted_by=USER,
+        task_id=task.task_id,
+        status=RunStatus.SUCCEEDED,
+        harbor_job_config={},
+        estimated_usd=None,
+        retry_of_trial_id=original.trial_id,
+    )
+    session.add(regrade)
+    await session.flush()
+    session.add(
+        Job(
+            job_id=regrade.job_id,
+            n_total_trials=1,
+            n_completed_trials=1,
+            harbor_payload={},
+        )
+    )
+    replacement = _api_trial(regrade.job_id, task, 8, void=False)
+    if case == "unfinished":
+        replacement.finished_at = None
+    if replacement_unrecorded:
+        # "lost": the original had a record; "void": the scored trials all have one.
+        recorded = trials[0] if case == "void" else original
+        recorded.evaluation_config_digest = _RECORD_DIGEST
+        recorded.evaluation_config = _RECORD_DOCUMENT
+        replacement.evaluation_config_unrecorded = "judge_model_unnamed"
+    else:
+        original.evaluation_config_unrecorded = "cli_version_missing"
+        replacement.evaluation_config_digest = _RECORD_DIGEST
+        replacement.evaluation_config = _RECORD_DOCUMENT
+    session.add(replacement)
+    await session.flush()
+    session.add(
+        TrialReward(
+            trial_id=replacement.trial_id,
+            dimension="reward",
+            value=0.7,
+            status=RewardStatus.SCORED,
+        )
+    )
+    await session.commit()
+
+    body = (await client.get(f"/run-groups/{group_id}", headers=as_user(USER))).json()
+
+    assert body["leaderboard_unrecorded"] == (
+        [
+            {
+                "reason": "judge_model_unnamed",
+                "text": "The judge's model was left to its CLI and never named.",
+                "count": 1,
+            }
+        ]
+        if replacement_unrecorded and case != "unfinished"
+        else []
+    )
+
+
+async def test_the_observability_snapshot_names_why_a_scored_trial_has_no_record(
+    client, session, users
+) -> None:
+    """The snapshot's trials carry the trial page's reason: a scored trial with no
+    record names it; a void trial and a recorded one name none (Actions review)."""
+    group_id, _job, _task, trials = await _group_with_voids(
+        client, session, key="unrecorded-observability"
+    )
+    trials[0].evaluation_config_unrecorded = "cli_version_missing"
+    trials[1].evaluation_config_digest = _RECORD_DIGEST
+    trials[1].evaluation_config = _RECORD_DOCUMENT
+    trials[3].evaluation_config_unrecorded = "cli_version_missing"  # void
+    await session.commit()
+
+    result = await client.get(
+        f"/observability/run_group/{group_id}", headers=as_user(USER)
+    )
+
+    assert result.status_code == 200, result.text
+    named = {
+        trial_id: read["leaderboard_unrecorded"]
+        for trial_id, read in result.json()["trials"].items()
+    }
+    assert named[str(trials[0].trial_id)] == {
+        "reason": "cli_version_missing",
+        "text": UNRECORDED_REASON_TEXT[UnrecordedReason.CLI_VERSION_MISSING],
+    }
+    assert named[str(trials[1].trial_id)] is None
+    assert named[str(trials[3].trial_id)] is None
+
+
+async def test_an_unfinished_scored_trial_names_no_reason_on_any_read(
+    client, session, users
+) -> None:
+    """A scored trial with no `finished_at` is one `counted_trial` leaves off every
+    board, so neither its page, its group, its run nor the snapshot names a reason."""
+    group_id, job, _task, trials = await _group_with_voids(
+        client, session, key="unrecorded-unfinished"
+    )
+    trials[0].evaluation_config_unrecorded = "cli_version_missing"
+    trials[1].evaluation_config_unrecorded = "judge_model_unnamed"
+    trials[1].finished_at = None
+    await session.commit()
+    named = {
+        "reason": "cli_version_missing",
+        "text": UNRECORDED_REASON_TEXT[UnrecordedReason.CLI_VERSION_MISSING],
+    }
+
+    trial = await client.get(f"/trials/{trials[1].trial_id}", headers=as_user(USER))
+    group = await client.get(f"/run-groups/{group_id}", headers=as_user(USER))
+    runs = await client.get("/runs", headers=as_user(USER))
+    snapshot = await client.get(
+        f"/observability/run_group/{group_id}", headers=as_user(USER)
+    )
+
+    assert trial.json()["leaderboard_unrecorded"] is None
+    assert group.json()["leaderboard_unrecorded"] == [{**named, "count": 1}]
+    [row] = [i for i in runs.json()["items"] if i["job_id"] == str(job.job_id)]
+    assert row["evaluation_configuration_unrecorded"] == [{**named, "count": 1}]
+    by_trial = snapshot.json()["trials"]
+    assert by_trial[str(trials[0].trial_id)]["leaderboard_unrecorded"] == named
+    assert by_trial[str(trials[1].trial_id)]["leaderboard_unrecorded"] is None
+
+
+async def test_a_group_counts_its_scored_trials_no_leaderboard_can_record(
+    client, session, users
+) -> None:
+    """The group names why each scored trial has no record; void ones don't count."""
+    group_id, _job, _task, trials = await _group_with_voids(
+        client, session, key="unrecorded"
+    )
+    trials[0].evaluation_config_unrecorded = "judge_model_unnamed"
+    trials[3].evaluation_config_unrecorded = "judge_model_unnamed"  # void
+    await session.commit()
+
+    body = (await client.get(f"/run-groups/{group_id}", headers=as_user(USER))).json()
+
+    assert body["leaderboard_unrecorded"] == [
+        {
+            "reason": None,
+            "text": "No reason was stored.",
+            "count": 1,
+        },
+        {
+            "reason": "judge_model_unnamed",
+            "text": "The judge's model was left to its CLI and never named.",
+            "count": 1,
+        },
+    ]

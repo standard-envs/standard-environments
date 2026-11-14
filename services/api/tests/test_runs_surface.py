@@ -873,6 +873,8 @@ async def test_run_exposes_retained_reasoning_when_evaluation_is_unresolved(
     }
     corpus["succeeded_trial"].evaluation_config = None
     corpus["succeeded_trial"].evaluation_config_digest = None
+    corpus["succeeded_trial"].evaluation_config_unrecorded = "cli_version_missing"
+    corpus["succeeded_trial"].finished_at = NOW
     corpus["succeeded_trial"].harbor_payload = {
         "agent_info": {"name": "codex"},
         "config": {
@@ -904,6 +906,13 @@ async def test_run_exposes_retained_reasoning_when_evaluation_is_unresolved(
     assert row["reasoning_efforts"] == ["xhigh"]
     assert row["evaluation_configurations"] == []
     assert row["evaluation_configuration_unresolved_count"] == 1
+    assert row["evaluation_configuration_unrecorded"] == [
+        {
+            "reason": "cli_version_missing",
+            "text": "The CLI or its version was not recorded.",
+            "count": 1,
+        }
+    ]
 
 
 @pytest.mark.parametrize("harness,effort", [("codex", "high"), ("claude-code", "max")])
@@ -1048,6 +1057,9 @@ async def test_run_reports_distinct_and_unresolved_authoritative_configurations(
         config["digest"] for config in row["evaluation_configurations"]
     }
     assert row["evaluation_configuration_unresolved_count"] == 2
+    # Neither names a reason: one was never scored, one holds a record that fails
+    # validation; the trial read and run group skip both by the same rule (#1777).
+    assert row["evaluation_configuration_unrecorded"] == []
 
 
 async def test_batch_lists_one_graded_run_page_per_task(

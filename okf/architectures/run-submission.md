@@ -3147,7 +3147,11 @@ leaves an ask, which settles a pass that finished while the route calculated. Ev
 arrives through `run_group_summary_asks`: each table in `ASK_TABLES` appends in the
 writer's commit, with no foreign or unique key, so concurrent job ends never wait on each
 other. An insert or delete asks once per group per statement (a transition table), and an
-update per row whose read columns moved. `results._ingest_rewards` replaces a trial's map as
+update per row whose read columns moved. Since migration `7c4e1a9d2f60` (2026-11-13) a `trials`
+update also asks when `evaluation_config_digest` or `evaluation_config_unrecorded` moves, because
+a row counts its scored trials with no leaderboard record by reason (`RunGroupRead.leaderboard_unrecorded`,
+shown in the expanded group under its outcome counts; see [Run outcome classification](run-outcome-classification.md)).
+`results._ingest_rewards` replaces a trial's map as
 one delete and one multi-row insert per 4,000 rows (asyncpg's executemany would send one
 statement per row), so a verifier's map costs two asks, not one per dimension. A regrade runs in a job outside the group, so a job's groups also follow
 `retry_of_trial_id`. A stockout mark asks only for groups with queued or running children:
@@ -3421,7 +3425,7 @@ Skill2Env creation now binds its phase launches to the existing worker job reser
 
 ## Owner names on run groups (2026-10-07)
 
-The run groups table's Owner column, for every lane, shows the submitter's saved name and a role label and never the account id. The API still returns `submitted_by`; the table resolves the page's distinct ids in one `GET /identity/names` request (`usePersonNames`) and renders `PersonName`. A submitter who has saved no name reads "Unnamed", and while the names are loading or the request has failed the cell shows a dash. The individual runs table, trial review and task pages pass the viewer's id to their requests and do not print one. Migration `b7d3f9a1c6e2` adds the profile columns to `users` ([profiles](../runbooks/workos-auth-foundation.md#profiles-and-names-2026-10-07)).
+The run groups table's Owner column, for every lane, shows the submitter's saved name and a role label and never the account id. The API still returns `submitted_by`; the table resolves the page's distinct ids in one `GET /identity/names` request (`usePersonNames`) and renders `PersonName`. A submitter who has saved no name reads "Unnamed", and while the names are loading or the request has failed the cell shows a dash. The individual runs table, trial review and task pages pass the viewer's id to their requests and do not print one. Where the launcher's "Subset tasks" checklist (a dataset launch) lists a task as `title — org/name vN`, an org that is an account's user id reads as that person's saved name, with the raw `org/name` on hover and no other change to the checklist; the launcher reads the page's orgs in one `usePersonNames` request, and an org reads as written until the names arrive (`TaskLabel`, `okf/architectures/ui-lab-consoles.md`). Migration `b7d3f9a1c6e2` adds the profile columns to `users` ([profiles](../runbooks/workos-auth-foundation.md#profiles-and-names-2026-10-07)).
 
 The single-task execution lane select and boot-disk field stay within their form column even when an unavailable lane has a long diagnostic. The full readiness reason remains in the form's explanatory text.
 

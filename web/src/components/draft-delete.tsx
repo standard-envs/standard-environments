@@ -4,6 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useState } from "react";
 
+import { TaskLabel } from "@/components/task-label";
 import { Button } from "@/components/ui/button";
 import { RowMenu } from "@/components/ui/row-menu";
 import {
@@ -14,6 +15,7 @@ import {
 } from "@/data/authoring-client";
 import { rereadAfterDelete } from "@/data/delete-reread";
 import { queryKeys } from "@/data/hooks";
+import type { PersonName } from "@/data/person-names-client";
 import { formatRelative } from "@/lib/utils";
 
 import { errorText, remainingNote, runs } from "./delete-notes";
@@ -124,11 +126,14 @@ export function DraftCard({
   canDelete,
   onDeleted,
   held = false,
+  people,
 }: {
   draft: DraftListEntry;
   canDelete: boolean;
   onDeleted?: (taskIds: readonly string[]) => void;
   held?: boolean;
+  /** Names for the draft's org, so a personal org reads as its person; absent until known. */
+  people?: ReadonlyMap<string, PersonName>;
 }) {
   const removal = useDraftDeletion(draft.draftId, onDeleted);
   return (
@@ -137,8 +142,7 @@ export function DraftCard({
         href={`/tasks/drafts/${draft.draftId}`}
         className="block rounded-xl border border-border-soft bg-panel px-3 py-2.5 pr-10 transition-all hover:-translate-y-px hover:border-accent/45 hover:bg-elev"
       >
-        <span className="font-mono text-[12px] text-faint">{draft.org}/</span>
-        <span className="font-mono text-[12.5px] font-medium">{draft.name}</span>
+        <TaskLabel org={draft.org} name={draft.name} people={people} />
         <span className="ml-2 font-mono text-[10.5px] text-faint">
           {draft.state} · {formatRelative(draft.updatedAt)}
         </span>

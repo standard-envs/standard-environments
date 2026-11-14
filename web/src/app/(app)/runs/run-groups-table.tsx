@@ -73,6 +73,7 @@ import {
 import { isActiveRunStatus, type RunStatus } from "@/data/runs-client";
 import { skillOverlayName } from "@/data/run-skill-overlay";
 import { FourRowScroll, heightWithDetailRows } from "@/components/four-row-scroll";
+import { LeaderboardUnrecordedNotice } from "@/components/leaderboard-unrecorded-notice";
 import { outcomeSummary, VoidTrialLinks } from "./trial-outcomes";
 
 /** The labelled columns after the select checkbox, which GroupRow's panel row spans with it. */
@@ -646,6 +647,7 @@ function GroupRow({
                 <Chip tone="warn">{group.attempts.voidCount} void</Chip>
                 <Chip>{group.attempts.unscoredCount} unscored</Chip>
               </div>
+              <LeaderboardUnrecordedNotice reasons={group.leaderboardUnrecorded ?? []} />
               {group.rootError == null ? null : (
                 <p
                   role="alert"

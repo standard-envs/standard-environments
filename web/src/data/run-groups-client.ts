@@ -23,6 +23,11 @@ import {
 } from "./run-skill-overlay";
 
 import { API_BASE_URL } from "@/lib/api-base";
+import {
+  unrecordedFromWire,
+  unrecordedReasonCountWireSchema,
+  type UnrecordedReason,
+} from "@/lib/leaderboard-unrecorded";
 
 export const RUN_GROUP_RETRY_REASONS = [
   "rate_limit",
@@ -193,6 +198,7 @@ export const groupWireSchema = z.object({
     no_answer_count: z.number().int().nonnegative().optional().default(0),
     total_count: z.number().int().nonnegative(),
   }),
+  leaderboard_unrecorded: z.array(unrecordedReasonCountWireSchema).default([]),
   elapsed_seconds: z.number().nonnegative().nullable(),
   retained_metrics: retainedMetricsSchema.nullable().default(null),
   cost_usd: z.number().nonnegative().nullable(),
@@ -480,6 +486,8 @@ export interface RunGroup {
     readonly noAnswerCount: number;
     readonly totalCount: number;
   };
+  /** Scored trials no leaderboard can record, by reason, most trials first. */
+  readonly leaderboardUnrecorded?: readonly UnrecordedReason[];
   readonly elapsedSeconds: number | null;
   readonly retainedMetrics?: RetainedMetrics | null;
   readonly costUsd: number | null;
@@ -775,6 +783,7 @@ export function fromWire(wire: z.infer<typeof groupWireSchema>): RunGroup {
       noAnswerCount: wire.attempts.no_answer_count,
       totalCount: wire.attempts.total_count,
     },
+    leaderboardUnrecorded: unrecordedFromWire(wire.leaderboard_unrecorded),
     elapsedSeconds: wire.elapsed_seconds,
     retainedMetrics: wire.retained_metrics,
     costUsd: wire.cost_usd,
