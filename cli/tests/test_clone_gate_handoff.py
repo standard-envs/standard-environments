@@ -89,7 +89,7 @@ if target.name == 'bounded_suite.py':
 
     def enter(budget):
         """Assert the one-lane gate cap while controlling this small probe."""
-        assert (budget.lanes, budget.memory_mb, budget.cpus) == (1, 1024, 1)
+        assert (budget.lanes, budget.memory_mb, budget.cpus) == (1, 1536, 1)
         emit(
             'resource-entry',
             budget=[budget.lanes, budget.memory_mb, budget.cpus],
