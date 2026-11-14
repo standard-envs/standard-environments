@@ -235,9 +235,11 @@ async def list_sources(
     principal: CurrentUser,
     session: DbSession,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    full_name: Annotated[str | None, Query(min_length=1)] = None,
 ) -> list[RepoSourceRead]:
-    """Only the caller's own, newest *limit* first."""
-    rows = await list_repo_sources(session, principal, limit=limit)
+    """Only the caller's own, newest *limit* first; `full_name` keeps those of that
+    `owner/name`, ignoring case, as `se push --repo` asks."""
+    rows = await list_repo_sources(session, principal, limit=limit, full_name=full_name)
     links = await benchmark_links(session, [row.source_id for row in rows])
     return [_source_read(row, links.get(row.source_id, [])) for row in rows]
 

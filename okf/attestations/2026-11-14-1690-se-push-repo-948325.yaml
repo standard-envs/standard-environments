@@ -12,3 +12,52 @@
   status: pass
   method: "Read the changed sentence against docs_seed/validate-and-push.json (new blocks validate-and-push-create-and-upload-repo-p and -repo-code) and docs_seed/cli.json (the new --repo row in cli-common-options-table); both files parse with jq. The rest of the note was not re-read."
   details: "Initial guides: validate-and-push now also says --repo reports whether the GitHub repository is connected, and the cli guide's options table lists --repo."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/1690-se-push-repo"
+  at: "2026-11-14T02:58:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for repo-sources, repo_sources, listSources and full_name; the only matches are earlier attestation entries in the frontmatter, and no body passage describes the source list or its parameters. Not re-read otherwise."
+  details: "Attestation only (issue 1690): services/api/openapi.json adds the optional full_name query parameter to GET /repo-sources (listSources) and rewords that route's description; nothing else in the spec changes."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/1690-se-push-repo"
+  at: "2026-11-14T02:58:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for repo-sources, repo_sources, listSources and full_name; the only matches are earlier attestation entries in the frontmatter, and no body passage describes the source list or its parameters. Not re-read otherwise."
+  details: "Attestation only (issue 1690): services/api/openapi.json adds the optional full_name query parameter to GET /repo-sources (listSources) and rewords that route's description; nothing else in the spec changes."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/1690-se-push-repo"
+  at: "2026-11-14T02:58:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for repo-sources, repo_sources, listSources and full_name; the only matches are earlier attestation entries in the frontmatter, and no body passage describes the source list or its parameters. Not re-read otherwise."
+  details: "Attestation only (issue 1690): services/api/openapi.json adds the optional full_name query parameter to GET /repo-sources (listSources) and rewords that route's description; nothing else in the spec changes."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/1690-se-push-repo"
+  at: "2026-11-14T02:58:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for repo-sources, repo_sources, listSources and full_name; the only matches are earlier attestation entries in the frontmatter, and no body passage describes the source list or its parameters. Not re-read otherwise."
+  details: "Attestation only (issue 1690): services/api/openapi.json adds the optional full_name query parameter to GET /repo-sources (listSources) and rewords that route's description; nothing else in the spec changes."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/1690-se-push-repo"
+  at: "2026-11-14T02:58:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for repo-sources, repo_sources, listSources and full_name; the only matches are earlier attestation entries in the frontmatter, and no body passage describes the source list or its parameters. Not re-read otherwise."
+  details: "Attestation only (issue 1690): services/api/openapi.json adds the optional full_name query parameter to GET /repo-sources (listSources) and rewords that route's description; nothing else in the spec changes."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/1690-se-push-repo"
+  at: "2026-11-14T02:58:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for repo-sources, repo_sources, listSources and full_name; the only matches are earlier attestation entries in the frontmatter, and no body passage describes the source list or its parameters. Not re-read otherwise."
+  details: "Attestation only (issue 1690): services/api/openapi.json adds the optional full_name query parameter to GET /repo-sources (listSources) and rewords that route's description; nothing else in the spec changes."
+- note: "okf/architectures/repo-sources.md"
+  by: "claude/1690-se-push-repo"
+  at: "2026-11-14T02:58:48Z"
+  kind: reread
+  status: pass
+  method: "Read both changed passages against routers/repo_sources.list_sources, services/repo_sources.list_repo_sources (owner filter, sa.func.lower on both sides, then order and limit) and _push.connected_repo; test_the_source_list_finds_one_repository_by_full_name failed before (the newest source came back) and passes after, and test_push_repo_finds_a_connected_repository_behind_newer_ones failed under limit=200. The rest of the note was not re-read."
+  details: "Sources: GET /repo-sources gains the full_name query, matched in lower case on both sides before limit applies and scoped to the caller. The se push --repo paragraph now asks by full_name instead of reading limit=200, and says why the CLI still matches the answer itself."

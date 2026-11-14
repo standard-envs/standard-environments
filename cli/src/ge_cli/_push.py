@@ -69,8 +69,6 @@ _GITHUB_REPO = re.compile(
     r"^(?:https://github\.com/|git@github\.com:)"
     r"(?P<name>[A-Za-z0-9-]+/[A-Za-z0-9._-]+?)(?:\.git)?/?$"
 )
-#: Repositories read at once: the most `GET /repo-sources` lists, as Settings asks.
-_SOURCES_LIMIT = 200
 #: The Settings page that connects a repository, so Import evals can refresh its tasks.
 REPOSITORIES_PAGE = "/settings?section=repositories"
 
@@ -652,10 +650,11 @@ def connected_repo(login: Login, client: httpx.Client, full_name: str) -> str | 
     response = client.get(
         f"{login.url}/repo-sources",
         headers=login.headers,
-        params={"limit": _SOURCES_LIMIT},
+        params={"full_name": full_name},
     )
     if response.status_code != 200:
         raise PushRefused(f"repositories refused: {_detail(response)}")
+    # Matched here too: a platform older than the filter lists its newest sources.
     wanted = full_name.casefold()
     names = (str(row["full_name"]) for row in response.json())
     return next((name for name in names if name.casefold() == wanted), None)

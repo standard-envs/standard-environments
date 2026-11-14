@@ -396,15 +396,23 @@ def test_push_uploads_each_task_and_prints_its_page(tmp_path, monkeypatch, login
 
 
 def _uploaded_or_sources(sources: list[dict] | httpx.Response):
-    """A handler finalizing every upload and answering `GET /repo-sources` with
-    *sources*, a list of rows or the response itself."""
+    """A handler finalizing every upload and answering `GET /repo-sources` from
+    *sources* (newest first) as the API does, or with the response given."""
 
     def handler(request: httpx.Request) -> httpx.Response:
         """Answer this test's platform requests."""
         if request.url.path.endswith("/repo-sources"):
             if isinstance(sources, httpx.Response):
                 return sources
-            return httpx.Response(200, json=sources)
+            # The API filters by `full_name`, ignoring case, then keeps `limit` (50).
+            wanted = request.url.params.get("full_name")
+            rows = [
+                row
+                for row in sources
+                if wanted is None or row["full_name"].casefold() == wanted.casefold()
+            ]
+            limit = int(request.url.params.get("limit", 50))
+            return httpx.Response(200, json=rows[:limit])
         task = {
             "task_id": "id-a",
             "org": "acme",
@@ -457,11 +465,27 @@ def test_push_repo_says_a_connected_repository_can_refresh_its_tasks(
         "/api/ge/uploads/s1/finalize",
         "/api/ge/repo-sources",
     ]
-    assert seen[1].url.params["limit"] == "200"
+    assert dict(seen[1].url.params) == {"full_name": "acme/evals"}
     assert seen[1].headers["Authorization"] == f"Bearer {KEY}"
     assert (
         "Acme/Evals is connected: Import evals can refresh these tasks" in result.output
     )
+
+
+def test_push_repo_finds_a_connected_repository_behind_newer_ones(
+    tmp_path, monkeypatch, login
+):
+    """The list is asked for this repository by name, so 250 newer sources, more than
+    one page holds, do not hide it."""
+    make_task(tmp_path / "a", "acme/a")
+    newer = [_source(f"acme/newer-{n}") for n in range(250)]
+    mock_platform(monkeypatch, _uploaded_or_sources([*newer, _source("acme/evals")]))
+    result = runner.invoke(
+        app,
+        ["push", "--repo", "https://github.com/acme/evals", str(tmp_path / "a")],
+    )
+    assert result.exit_code == 0, result.output
+    assert "acme/evals is connected" in result.output
 
 
 def test_push_repo_links_settings_when_the_repository_is_not_connected(

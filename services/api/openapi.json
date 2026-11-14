@@ -49547,7 +49547,7 @@
     },
     "/repo-sources": {
       "get": {
-        "description": "Only the caller's own, newest *limit* first.",
+        "description": "Only the caller's own, newest *limit* first; `full_name` keeps those of that\n`owner/name`, ignoring case, as `se push --repo` asks.",
         "operationId": "listSources",
         "parameters": [
           {
@@ -49560,6 +49560,23 @@
               "minimum": 1,
               "title": "Limit",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "full_name",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Full Name"
             }
           }
         ],

@@ -240,15 +240,24 @@ async def load_repo_source(
 
 
 async def list_repo_sources(
-    session: AsyncSession, principal: Principal, *, limit: int
+    session: AsyncSession,
+    principal: Principal,
+    *,
+    limit: int,
+    full_name: str | None = None,
 ) -> list[RepoSource]:
-    """The caller's newest *limit* sources."""
+    """The caller's newest *limit* sources, only those named *full_name* (GitHub names
+    ignore case) when it is given."""
+    query = sa.select(RepoSource).where(RepoSource.owner_id == principal.user_id)
+    if full_name is not None:
+        query = query.where(
+            sa.func.lower(RepoSource.full_name) == sa.func.lower(full_name)
+        )
     return list(
         await session.scalars(
-            sa.select(RepoSource)
-            .where(RepoSource.owner_id == principal.user_id)
-            .order_by(RepoSource.created_at.desc(), RepoSource.source_id.desc())
-            .limit(limit)
+            query.order_by(
+                RepoSource.created_at.desc(), RepoSource.source_id.desc()
+            ).limit(limit)
         )
     )
 
