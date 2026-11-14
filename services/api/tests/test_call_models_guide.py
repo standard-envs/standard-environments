@@ -16,8 +16,8 @@ from ge_core.models.saved_key_routes import (
 )
 from ge_core.ports.gateway_route import GatewayProtocol
 
-# Review note: the guide is a checked-in seed, so it names the production gateway as the
-# guide on main already did; each install's Credentials lines show its own host.
+# The seed's examples use the production gateway; each installation's Credentials lines
+# show its own address, and the guide says so (see the curl intro test below).
 GATEWAY = "https://gateway.standardenvs.com"
 NAME = "<saved key name>"
 ROOT = Path(__file__).resolve().parents[3]

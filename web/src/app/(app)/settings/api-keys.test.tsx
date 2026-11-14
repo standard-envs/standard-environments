@@ -92,6 +92,7 @@ describe("ApiKeys", () => {
     expect(screen.queryByText(/could not be set up/)).not.toBeInTheDocument();
   });
 
+  /** The intro is its one line plus a button-styled link, and that link carries the marker Follow honors. */
   it("opens with one short line and a button to the guide, not instructions", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(response([])));
     mount();

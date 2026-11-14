@@ -30,6 +30,7 @@ vi.mock("./profile", () => ({ Profile: mocks.profile }));
 
 vi.mock("@/data/hooks", () => ({ useVault: mocks.useVault }));
 vi.mock("@/modules/host", /** Expose the `ui.openGuide` action the settings host hands its modules. */ () => ({
+  /** Stands in for the real host: one button that fires the action the section passed down. */
   ModuleHost: ({ actions }: { actions: Record<string, (...args: string[]) => void> }) => (
     <button onClick={/** Ask for a guide as a vault row would. */ () => actions["ui.openGuide"]("settings-api-keys", "settings-api-keys-call-models")}>
       ask for the guide
@@ -54,6 +55,7 @@ afterEach(() => {
 });
 
 describe("SettingsSurface", () => {
+  /** The settings host answers a row's `ui.openGuide` by selecting that guide and passage in the reader. */
   it("opens the guide a Credentials row asks for beside the page", () => {
     window.history.replaceState(null, "", "/settings");
     mocks.useVault.mockImplementation(() => ({ resources: {}, actions: {}, isLoading: false, error: null }));

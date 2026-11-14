@@ -14,6 +14,7 @@ import * as fixtures from "@/data/fixtures";
 import { providerOptionsFromRoster } from "@/lib/credential-catalog";
 import { API_KEYS_GUIDE, CALL_MODELS_BLOCK } from "@/lib/guide-links";
 
+import { ModuleInstance } from "../host";
 import type { ActionMap, ModuleCapabilities } from "../types";
 import { today } from "./balance-field";
 import CredentialVault from "./module";
@@ -458,6 +459,7 @@ describe("what the vault shows", () => {
     expect(screen.getAllByText("call models on this key with an SE key")).toHaveLength(1);
   });
 
+  /** The button's click reaches the host callback, and its marker keeps Follow from replacing that guide. */
   it("asks the host to open the call-models guide from a button under the gateway lines", async () => {
     const gatewayEnv = {
       OPENAI_API_KEY: "<your SE key>",
@@ -477,6 +479,30 @@ describe("what the vault shows", () => {
     await user.click(button);
 
     expect(openGuide).toHaveBeenCalledTimes(1);
+    expect(openGuide).toHaveBeenCalledWith(API_KEYS_GUIDE, CALL_MODELS_BLOCK);
+  });
+
+  /** Mounted through the real host, only the manifest's declared writes carry `ui.openGuide` to the button. */
+  it("reaches the host's openGuide action through the manifest's declared writes", async () => {
+    const openGuide = vi.fn();
+    const gatewayEnv = { OPENAI_BASE_URL: "https://gateway.example/k/oai_main/v1" };
+    const user = userEvent.setup();
+    render(
+      <ModuleInstance
+        instance={{ instanceId: "vault", moduleId: "credential-vault", config: {} }}
+        resources={{
+          credentials: [credential({ label: "oai_main", gatewayEnv })],
+          credentialOptions: OPTIONS,
+          credentialUsage: [],
+        }}
+        actions={{ "ui.openGuide": openGuide }}
+        capabilities={CAPS}
+      />,
+    );
+
+    await user.click(await screen.findByText("call models on this key with an SE key"));
+    await user.click(screen.getByRole("button", { name: "How to call models" }));
+
     expect(openGuide).toHaveBeenCalledWith(API_KEYS_GUIDE, CALL_MODELS_BLOCK);
   });
 

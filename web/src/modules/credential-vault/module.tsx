@@ -226,7 +226,8 @@ export default function CredentialVault({
               void actions["credentials.setDefault"](credential.id)
             }
             onRevoke={() => void actions["credentials.revoke"](credential.id)}
-            onOpenGuide={() => actions["ui.openGuide"](API_KEYS_GUIDE, CALL_MODELS_BLOCK)}
+            onOpenGuide={/** Ask the host to open the call-models section of the API keys guide. */ () =>
+              actions["ui.openGuide"](API_KEYS_GUIDE, CALL_MODELS_BLOCK)}
             onUpdate={(patch) => actions["credentials.update"](credential.id, patch)}
           />
         ))}

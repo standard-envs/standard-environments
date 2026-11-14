@@ -55,7 +55,8 @@ export function CredentialsSettingsSection() {
               resources={resources}
               actions={{
                 ...actions,
-                "ui.openGuide": (slug, blockId) => docs.select(slug, blockId),
+                "ui.openGuide": /** Select the guide and passage a module asked for in the Docs reader. */ (slug, blockId) =>
+                  docs.select(slug, blockId),
               }}
               capabilities={capabilities}
               missingResourceFallback={(missing) =>
