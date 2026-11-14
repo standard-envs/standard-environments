@@ -56,6 +56,7 @@ TEMP_GUARD_DONE = "GE_PRE_PUSH_TEMP_GUARD_DONE"
 HARBOR_READERS = (
     "packages/ge-core/tests/test_harbor_pin.py",
     "packages/ge-core/tests/test_harbor_pin_artifacts.py",
+    "packages/ge-core/tests/test_harbor_pin_refusals.py",
     "packages/ge-core/tests/test_harness_host_coverage.py",
     "packages/ge-core/tests/test_harness_launch_snapshot.py",
     "packages/ge-core/tests/test_harness_registry_integrity.py",

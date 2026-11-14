@@ -208,6 +208,61 @@ verifier retains its own network policy. These changes do not change the Harbor
 pin, wheel manifests or installed-commit proof rules.
 
 
+## 2026-11-13 pin move for judge refusals, a Codex home and a task preload under Claude Code
+
+The pin moved from `3ed8058c` to `5c21e3b6`, the head of `patched/v0.25.0` after
+harbor-patches#98. Upstream's base did not move and `harbor_update.py pin` lists no breaking
+upstream entries. `packages/rewardkit` is not identical this time: `judges.py` changed, and the
+version is still 0.2.4.
+
+- #98, patch `rewardkit-anthropic-refusals`: a routed LLM judge on an Anthropic model failed two
+  ways and the reward went unscored.
+  - A batched rubric part is one strict response schema with a property per criterion, and
+    Anthropic refuses one of about 25 ("The compiled grammar is too large"; the fork measured 24
+    on Haiku 5.5). A refused part is now graded as two requests on the same files, each split again
+    while it is still refused. Scores keep the criteria's order, so a trailing guard stays last,
+    usage sums over the accepted requests, and the output gains a `first .. last` heading per
+    half. A single refused criterion still raises, and so does any other bad request.
+  - A criterion with no files and no trajectory sends only the system prompt, which LiteLLM
+    refuses for Anthropic ("requires at least one non-system message"). The request is sent again
+    with one user turn after that refusal and not before, so a provider that accepts it gets the
+    same request as before.
+- #98, patch `codex-home-fallback`: root makes Codex's home under `/installed-agent` and hands it to
+  the agent. A task that makes `/installed-agent` private to root (mimo-general's `setup.sh` runs
+  `chmod 700 /installed-agent`, and its agent is uid 500) left the agent no way in, and
+  `mkdir -p "$CODEX_HOME"` failed. After root makes the home, the agent is asked whether it can
+  enter it; when it cannot, root removes that home and makes `/tmp/codex-home` afresh, and the run
+  uses it for `CODEX_HOME`, `config.toml`, the session sync and the root cleanup. Every other task
+  keeps `/installed-agent/codex-home`, with one more read-only exec per run. ACP mode is unchanged.
+- #98, patch `claude-code-task-preload`: WildAWM freezes the agent's clock with `LD_PRELOAD` and
+  `FAKETIME` in `[environment.env]`. The dependency step and the installer now run with
+  `SETUP_EXEC_ENV` (see `setup-clear-task-preload` below, which covered agy and Grok), so curl no
+  longer refuses every certificate. Claude's own binary exits at start under libfaketime, so when
+  the task sets `LD_PRELOAD` it runs with the variable cleared, and the task's `LD_PRELOAD` and
+  `FAKETIME` reach the commands it launches through the `env` block of
+  `$CLAUDE_CONFIG_DIR/settings.json`. A value the operator set for the agent outranks the task's,
+  and a task without `LD_PRELOAD` runs the same commands with the same env.
+- `packages/ge-core/tests/test_harbor_pin_refusals.py` runs the installed Harbor on each rule:
+  `test_the_pinned_rewardkit_grades_a_part_too_large_for_one_grammar_in_halves`,
+  `test_the_pinned_rewardkit_retries_a_system_only_refusal_with_a_user_turn`,
+  `test_the_pinned_codex_uses_tmp_when_the_agent_cannot_enter_installed_agent`
+  and `test_the_pinned_claude_code_runs_clear_of_a_task_preload_and_its_tools_get_it`. Three
+  controls keep the old behavior pinned: any other bad request is not split, and a task with no
+  `LD_PRELOAD` (absent or empty) gets no settings file. The four rule tests fail on `3ed8058c`
+  and the controls pass on both.
+
+What changes for GE:
+
+- A routed Anthropic judge on a rubric part of 25 or more criteria, or on a criterion with no
+  files, scores instead of failing. GE's own graders are not rebuilt by this move: the run-analysis
+  and benchmark-builder evals vendor the RewardKit 0.2.4 wheel built at `9aa40e3f`, which does not
+  carry #98's judge change, so those graders keep the old judge until their wheel is rebuilt.
+- The launch snapshot (`harness_launches.json`) gains one read-only exec, Codex's home probe, in
+  each of its three cases (`codex | openai`, `codex | gateway`, `codex | gateway | routed`); no
+  other command, env or config in any case changed, and no Claude Code case did.
+- Not verified: no platform trial has run on this pin, so the judge fix is proven end to end only
+  by a platform regrade after the move merges. #98's own evidence is the fork's unit suite.
+
 ## 2026-11-12 pin move for the mounted-read race and the verifier hand-back
 
 The pin moved from `6eec8148` to `3ed8058c`, the head of `patched/v0.25.0` after
@@ -644,7 +699,7 @@ task's network and clock cannot affect the install.
 `setup-clear-task-preload`: setup commands inherited a task's `LD_PRELOAD`, so on WildAWM's frozen
 clock apt refused Debian's Release file and curl refused every real certificate. `SETUP_EXEC_ENV`
 clears it for `base.setup()`'s coreutils step and for agy's and Grok's install steps, and the
-agent's own run keeps it. A task's `[environment.env]` sits below per-exec env in both layouts, and
+agent's own run keeps it (Claude Code's no longer does, since 2026-11-13). A task's `[environment.env]` sits below per-exec env in both layouts, and
 a task cannot reach the scoped `AgentConfig.env`.
 
 `agy-mcp-stdio-relay`: agy waits for the optional GET stream before a URL server counts as

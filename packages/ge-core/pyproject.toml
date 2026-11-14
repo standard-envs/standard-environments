@@ -78,8 +78,8 @@ dependencies = [
     # agent's bind mounts (artifacts/logs/artifacts, verifier/), and trusts only rows it stamped
     # `provenance: 1`. The one known swap route, harbor-patches#94, is closed by #96 at 3ed8058c; see
     # harbor-fork-chain.md.
-    "harbor[dspy] @ git+https://github.com/davidbzyk/harbor-patches@3ed8058cdeda8e89ca2856e88e7c76f5db4240dd",
-    "harbor-rewardkit @ git+https://github.com/davidbzyk/harbor-patches@3ed8058cdeda8e89ca2856e88e7c76f5db4240dd#subdirectory=packages/rewardkit",
+    "harbor[dspy] @ git+https://github.com/davidbzyk/harbor-patches@5c21e3b68fe142bd9450c56242bf6c7b722ba040",
+    "harbor-rewardkit @ git+https://github.com/davidbzyk/harbor-patches@5c21e3b68fe142bd9450c56242bf6c7b722ba040#subdirectory=packages/rewardkit",
     "httpx==0.28.1",
     "jsonschema==4.26.0",
     "pydantic==2.13.4",

@@ -1,0 +1,63 @@
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/harbor-pin-5c21e3b6"
+  at: "2026-11-14T03:04:49Z"
+  kind: reread
+  status: pass
+  method: "Re-read the new 2026-11-13 section (pin 3ed8058c -> 5c21e3b6) against git diff 3ed8058c 5c21e3b6 in harbor-patches (one commit, 5c21e3b6 = harbor-patches#98): rewardkit judges.py (_acompletion, _arun_llm_halves, _GRAMMAR_TOO_LARGE, _NO_USER_MESSAGE), codex.py (_reachable_codex_home, _FALLBACK_CODEX_HOME) and claude_code.py (_task_preload_env, SETUP_EXEC_ENV on install, the settings.json write, the operator-extra_env rule), plus the commit message for the Haiku 5.5 limit of 24 and mimo-general's chmod 700. Ran packages/ge-core/tests/test_harbor_pin_refusals.py on 3ed8058c (4 failed, 3 passed) and on 5c21e3b6 (7 passed). The note's other sections were not re-read; the one clause added to the 2026-11-05 setup-clear-task-preload paragraph was checked against the same claude_code.py diff."
+  details: "New 2026-11-13 section for the pin move to 5c21e3b6 (harbor-patches#98): judge halves on a too-large grammar, the system-only user turn, the Codex /tmp/codex-home fallback, Claude Code's task preload, the new pin tests, the launch-snapshot change and what is not verified; the 2026-11-05 preload paragraph says Claude Code's own run no longer keeps the task's LD_PRELOAD."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/harbor-pin-5c21e3b6"
+  at: "2026-11-14T03:04:49Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Harbor 0.25 pin section's first two paragraphs and its closing wheel sentence against packages/ge-core/pyproject.toml and uv.lock (pin 5c21e3b6), harbor-patches git log 3ed8058c..5c21e3b6 (one commit) and git diff --stat 3ed8058c 5c21e3b6 -- packages/rewardkit (judges.py and its test differ, so the vendored RewardKit 0.2.4 wheel built at 9aa40e3f does not carry the change). The rest of the note was not re-read."
+  details: "Pin line moves to 5c21e3b6 and lists harbor-patches#98; the earlier-pins list gains 3ed8058c; the wheel sentence says packages/rewardkit differs at 5c21e3b6 and the vendored wheel was not rebuilt."
+- note: "okf/runbooks/harbor-update.md"
+  by: "claude/harbor-pin-5c21e3b6"
+  at: "2026-11-14T03:04:50Z"
+  kind: reread
+  status: pass
+  method: "Re-read 'Moving this repo's pin' (the paragraph on the Harbor readers and the table under it) against HARBOR_READERS in scripts/run_touched_tests.py (eight files now, test_harbor_pin_refusals.py added) and the seven tests in that new module. Ran the new module on 5c21e3b6 (7 passed in 1.3 s) and the seven existing readers (436 passed, one launch-snapshot failure that the rewritten fixture clears). The 2026-11-11 timings were not re-measured and the rest of the note was not re-read."
+  details: "The runbook counts eight readers and the table gains a row for test_harbor_pin_refusals.py."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/harbor-pin-5c21e3b6"
+  at: "2026-11-14T03:04:51Z"
+  kind: reread
+  status: pass
+  method: "Re-read the sentence on HARBOR_READERS (the lock change selecting the Harbor readers) against scripts/run_touched_tests.py: eight entries. The rest of the note was not re-read."
+  details: "The count of tests a uv.lock change selects goes from seven to eight."
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "claude/harbor-pin-5c21e3b6"
+  at: "2026-11-14T03:04:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because uv.lock changed. Read the lock diff against origin/main: ten lines, all the rev of harbor and harbor-rewardkit moving from fork commit 3ed8058c to 5c21e3b6; no third-party package changed version. The note was not re-read."
+  details: "Harbor fork pin move (2026-11-13) for judge refusals, a Codex home and a task preload under Claude Code: the lock moves the two fork packages only."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "claude/harbor-pin-5c21e3b6"
+  at: "2026-11-14T03:05:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because uv.lock changed. Read the lock diff against origin/main: ten lines, all the rev of harbor and harbor-rewardkit moving from fork commit 3ed8058c to 5c21e3b6; no third-party package changed version. The note was not re-read."
+  details: "Harbor fork pin move (2026-11-13) for judge refusals, a Codex home and a task preload under Claude Code: the lock moves the two fork packages only."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "claude/harbor-pin-5c21e3b6"
+  at: "2026-11-14T03:05:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because uv.lock changed. Read the lock diff against origin/main: ten lines, all the rev of harbor and harbor-rewardkit moving from fork commit 3ed8058c to 5c21e3b6; no third-party package changed version. The note was not re-read."
+  details: "Harbor fork pin move (2026-11-13) for judge refusals, a Codex home and a task preload under Claude Code: the lock moves the two fork packages only."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/harbor-pin-5c21e3b6"
+  at: "2026-11-14T03:05:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because uv.lock changed. Read the lock diff against origin/main: ten lines, all the rev of harbor and harbor-rewardkit moving from fork commit 3ed8058c to 5c21e3b6; no third-party package changed version. The note was not re-read."
+  details: "Harbor fork pin move (2026-11-13) for judge refusals, a Codex home and a task preload under Claude Code: the lock moves the two fork packages only."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "claude/harbor-pin-5c21e3b6"
+  at: "2026-11-14T03:05:03Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because uv.lock changed. Read the lock diff against origin/main: ten lines, all the rev of harbor and harbor-rewardkit moving from fork commit 3ed8058c to 5c21e3b6; no third-party package changed version. The note was not re-read."
+  details: "Harbor fork pin move (2026-11-13) for judge refusals, a Codex home and a task preload under Claude Code: the lock moves the two fork packages only."
