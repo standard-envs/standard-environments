@@ -52,6 +52,7 @@ from ge_api.services.leaderboard_model_groups import (
 )
 from ge_api.services.public_benchmarks import ANALYSIS, LEADERBOARD, refresh_listing
 from ge_api.services.public_benchmarks import STRANGER as PUBLIC_VIEWER
+from ge_api.services.run_visibility import counted_trials
 from ge_api.testing import drain_score_queue
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
@@ -280,6 +281,7 @@ async def test_the_part_is_the_apps_sector_section_over_the_strangers_pool(
     source = BoardSource(
         private_group_scope(benchmark.benchmark_id, benchmark.owner_id, PUBLIC_VIEWER),
         runs=True,
+        counted=counted_trials(PUBLIC_VIEWER),
     )
     _, _, document, _ = await _document(
         session,
