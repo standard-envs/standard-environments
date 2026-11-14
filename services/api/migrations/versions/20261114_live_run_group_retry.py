@@ -1,12 +1,12 @@
 """Live retry state: a write that can change it sends `run_group_retry:<group id>`.
 
-Revises: 3b8f6d2a9e71
+Revises: 7c4e1a9d2f60
 """
 
 from alembic import op
 
 revision = "f0d2dd002eee"
-down_revision = "3b8f6d2a9e71"
+down_revision = "7c4e1a9d2f60"
 branch_labels = None
 depends_on = None
 
