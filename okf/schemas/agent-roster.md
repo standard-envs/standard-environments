@@ -229,7 +229,8 @@ card's row naming that key first, as a sign-in switch does, and an unlisted own-
 refused as having no model. When
 that read offers the key no model, the card keeps its route and the pick shows "no model
 available". Card removal is disabled while the read runs, because the pick finds its card by
-index.
+index. If the user picks another release of that card during the read, the row is read again at
+that release, naming the key, and the pick then applies.
 When the user moves the cards to another sign-in, the selector first reads each card's row
 naming it. Every card's route select is disabled until those reads arrive, and a failed read
 shows as the pick refusal. The switch then applies to the cards as they are at that point,

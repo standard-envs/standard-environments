@@ -75,3 +75,10 @@
   status: pass
   method: "Read the Campaigns (targetLocked) sentence and the harness-version paragraph's carryHarnessVersions sentence against agent-selector.tsx (refusalAlert, applyToLatest via emitCarried) and harness-versions.ts carryHarnessVersions. The rest of the note was not re-read."
   details: "Round 3 (#1784): the Campaigns sentence says a route switch's refusal shows where the harness select would be on a join; the harness-version paragraph says a switch carries the picks of the cards as they are when its reads land."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/1784-roster-read-bound"
+  at: "2026-11-14T16:57:41Z"
+  kind: reread
+  status: pass
+  method: "Read the Lazy Picker Reads own-key pick sentences against pickByokRoute in agent-selector.tsx (the readFor loop and the cardRowKey(readFor) apply). Other sections were not re-read."
+  details: "Round 3b (#1784): an own-key route pick whose card gets another release during its read reads the row again at that release, naming the key, and then applies."

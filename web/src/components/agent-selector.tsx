@@ -1088,8 +1088,19 @@ export function AgentSelector({
     setPickRefusal(null);
     setSwitchingCredential(true);
     try {
-      const row = await onLoadAgentModels(card.harness, route.credentialId, card.harnessVersion);
+      let readFor = card;
+      let row = await onLoadAgentModels(card.harness, route.credentialId, card.harnessVersion);
       if (unmounted.current || seq !== credentialSwitchSeq.current) return;
+      // A release picked during the read changes the card's row, so it is read again at that release.
+      for (
+        let now = latest.current.targets[index];
+        now?.harness === readFor.harness && cardRowKey(now) !== cardRowKey(readFor);
+        now = latest.current.targets[index]
+      ) {
+        readFor = now;
+        row = await onLoadAgentModels(now.harness, route.credentialId, now.harnessVersion);
+        if (unmounted.current || seq !== credentialSwitchSeq.current) return;
+      }
       const listed = row.modelRoutes?.find(
         (candidate) =>
           candidate.fundingRoute === "byo_api_key" &&
@@ -1104,7 +1115,7 @@ export function AgentSelector({
       }
       applyToLatest(
         latest.current.targets.map((item, itemIndex) =>
-          itemIndex === index && cardRowKey(item) === cardRowKey(card)
+          itemIndex === index && cardRowKey(item) === cardRowKey(readFor)
             ? targetForByokRoute(row, item, listed, listing)
             : item,
         ),

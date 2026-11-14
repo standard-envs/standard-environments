@@ -179,6 +179,70 @@ describe("AgentSelector own-key route picks", () => {
     expect(await screen.findByText("roster read failed")).toHaveAttribute("role", "alert");
     expect(onChange).not.toHaveBeenCalled();
   });
+
+  it("moves a card onto an own key when its release changes during the read (#1784 review)", async () => {
+    const user = userEvent.setup();
+    const otherModel = "cheaperinference/other-model";
+    /** Goose's versioned row, with the other key carrying `other`. */
+    const versionedRow = (other: string[]): AgentRosterEntry => ({
+      ...gooseRow([
+        ownKey(CREDENTIAL_ID, "Default CI", [listedModel]),
+        ownKey(OTHER_CREDENTIAL_ID, "Personal CI", other),
+      ]),
+      harnessVersions: {
+        versions: ["1.4.0", "1.3.0"],
+        newestVersion: "1.4.0",
+        syncedAt: "2026-09-23T20:00:00Z",
+      },
+    });
+    const waiting: Array<() => void> = [];
+    const load = vi.fn(
+      () =>
+        new Promise<AgentRosterEntry>((settle) =>
+          waiting.push(() => settle(versionedRow([otherModel])))),
+    );
+    const release = () => act(async () => waiting.splice(0).forEach((answer) => answer()));
+    const onChange = vi.fn();
+    const onNewest = { ...gooseCard, harnessVersion: "1.4.0" };
+    /** The selector holding its own cards, so a release pick lands before the read answers. */
+    function Picking() {
+      const [targets, setTargets] = useState<readonly RunTargetSelection[]>([onNewest]);
+      return (
+        <AgentSelector
+          {...selectorRoster([versionedRow([])], [onNewest, { ...onNewest, harnessVersion: "1.3.0" }])}
+          onLoadAgentModels={load}
+          targets={targets}
+          onTargetsChange={(next) => {
+            onChange(next);
+            setTargets(next);
+          }}
+          loadCredentialModels={() => new Promise(() => undefined)}
+          pickHarnessVersions
+        />
+      );
+    }
+    render(<Picking />);
+
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "goose route" }),
+      `byok:${OTHER_CREDENTIAL_ID}`,
+    );
+    await user.selectOptions(screen.getByRole("combobox", { name: "goose version" }), "1.3.0");
+    await release();
+    // The card is on a new release, so the pick reads that release's row naming the key.
+    await waitFor(() => expect(load).toHaveBeenCalledWith("goose", OTHER_CREDENTIAL_ID, "1.3.0"));
+    await release();
+
+    await waitFor(() =>
+      expect(onChange).toHaveBeenLastCalledWith([
+        expect.objectContaining({
+          credentialId: OTHER_CREDENTIAL_ID,
+          providerModelId: otherModel,
+          harnessVersion: "1.3.0",
+        }),
+      ]),
+    );
+  });
 });
 
 describe("AgentSelector sign-in switches", () => {
