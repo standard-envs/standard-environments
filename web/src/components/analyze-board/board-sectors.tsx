@@ -66,8 +66,7 @@ function SectorRing({ v, axis, defs, lit }: { v: View; axis: SectorAxis; defs: D
   // Review finding (#1458, an axis mixing tasks with and without a primary) does not hold: of 183,092 catalog
   // tasks every domain and capability label has one primary and no environment label has one (2026-11-04).
   const total = axis.terms.reduce((s, t) => s + t.tasks, 0) + axis.unlabelled;
-  // 400 px is a layout size that limits no data: it keeps the chips, the ring and the top of the bars on one desktop screen.
-  return <div ref={frame} className="relative mx-auto w-full max-w-[400px]">
+  return <div ref={frame} className="relative mx-auto w-full">
     <EChart built={built} hub={hub} label={`What the benchmark is made of, by ${axis.axis}`} onPick={() => undefined}
       highlight={lit} labelOf={(key) => key} configOf={() => null} />
     <div aria-hidden className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
@@ -85,8 +84,8 @@ function pairSlice(axis: Axis, pair: SectorPair | undefined): number | null {
   return at >= 0 ? at : null;
 }
 
-/** What the benchmark is made of, top to bottom: a chip per domain and capability pair, the ring of the chosen axis with
-    the picked pair's slice lit, then each run group's mean reward on that pair as bars. *scope* is the All / Lineup switch. */
+/** What the benchmark is made of: a chip per domain and capability pair, then one row of the chosen axis's ring, with the
+    picked pair's slice lit, beside each run group's mean reward on that pair as bars. *scope* is the All / Lineup switch. */
 export function SectorMix({ v, scope, draw }: { v: View; scope: string; draw: (built: Built) => ReactNode }) {
   // Only on an axis with primaries do the slices sum to the board's tasks, so only those axes get a ring.
   const rings = (v.m.d.sectors?.axes ?? []).filter((a) => a.primaries && a.terms.length > 0);
@@ -106,24 +105,21 @@ export function SectorMix({ v, scope, draw }: { v: View; scope: string; draw: (b
   const labelOf = (axis: string, term: string) => labels.get(`${axis}|${term}`) ?? names.get(`${axis}|${term}`) ?? term;
   /** Both terms' registry definitions, the chip's description: a button's children are presentational, so their titles are not. */
   const meaning = (p: SectorPair) => [defs.get(`domain|${p.domain}`), defs.get(`capability|${p.capability}`)].filter(Boolean).join(" ");
-  return <div className="space-y-4">
+  return <div className="space-y-3">
     {/* Review finding (the chip row has no cap) does not hold: Code rule 12 allows no cap without a
         measured incident, none is recorded for pairs, and the row wraps rather than overflows. */}
-    {pair ? <div role="group" aria-label="Domain and capability" className="flex flex-wrap gap-1.5">{cross.map((p, i) => <Fragment key={pairKey(p)}>
+    {pair ? <div role="group" aria-label="Domain and capability" className="flex flex-wrap gap-1">{cross.map((p, i) => <Fragment key={pairKey(p)}>
       <button type="button" aria-pressed={p === pair} aria-label={`${labelOf("domain", p.domain)} · ${labelOf("capability", p.capability)}, ${p.tasks} tasks`}
-        aria-describedby={meaning(p) ? `${described}-${i}` : undefined} className={chip(p === pair)} onClick={() => setPicked(pairKey(p))}>
+        aria-describedby={meaning(p) ? `${described}-${i}` : undefined} className={chip(p === pair, true)} onClick={() => setPicked(pairKey(p))}>
         <SectorName defs={defs} axis="domain" term={p.domain} label={labelOf("domain", p.domain)} /> · <SectorName
           defs={defs} axis="capability" term={p.capability} label={labelOf("capability", p.capability)} /><span className="ml-1 text-muted">{p.tasks}</span></button>
       {meaning(p) ? <span id={`${described}-${i}`} hidden>{meaning(p)}</span> : null}</Fragment>)}</div>
       : <p className="text-sm text-muted">No pair of a domain and a capability has five or more tasks on this board.</p>}
-    {axis ? <div className="space-y-2">
-      {control}
-      <p className="text-sm text-muted">Each task counts once, in its primary sector, so the shares sum to the board&apos;s tasks.
-        {axis.unlabelled ? ` ${axis.unlabelled} tasks carry no label and form the grey "No label" slice.` : ""}</p>
-      <SectorRing v={v} axis={axis} defs={defs} lit={pairSlice(axis, pair)} />
-    </div> : null}
-    {/* The ring's own margin already parts it from the bars, so the gap above them is pulled in. */}
-    {built ? <div className="-mt-2">{draw(built)}</div> : null}
+    {/* 320 px is a layout size that limits no data: the ring takes about a third of a desktop row and the bars the rest. */}
+    <div data-sector-row className={`grid items-start gap-4 ${axis ? "md:grid-cols-[320px_minmax(0,1fr)]" : ""}`}>
+      {axis ? <div className="space-y-1">{control}<SectorRing v={v} axis={axis} defs={defs} lit={pairSlice(axis, pair)} /></div> : null}
+      {built ? <div className="min-w-0">{draw(built)}</div> : null}
+    </div>
   </div>;
 }
 

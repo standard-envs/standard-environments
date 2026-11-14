@@ -131,18 +131,26 @@ const bars = () => ((handed.filter((b) => !isRing(b)).at(-1) as Built).opt.serie
 /** The pair chips, in order. */
 const chips = () => within(screen.getByRole("group", { name: "Domain and capability" })).getAllByRole("button");
 
-it("draws one card top to bottom: the pair chips, the ring of the axis with its task total, then the pair's bars", () => {
+it("draws one card: tight pair chips on top, then a row of the ring (its axis switch above it) beside the pair's bars", () => {
   const { container } = render(<SectorMix v={view()} scope="all" draw={draw} />);
   const chipRow = screen.getByRole("group", { name: "Domain and capability" });
+  const axisSwitch = screen.getByRole("group", { name: "Axis" });
   const ringChart = screen.getByRole("img", { name: "What the benchmark is made of, by domain" });
   const barChart = screen.getByRole("img", { name: "Bars" });
   // DOCUMENT_POSITION_FOLLOWING (4): each part comes after the one before it.
-  expect(chipRow.compareDocumentPosition(ringChart) & 4).toBe(4);
+  expect(chipRow.compareDocumentPosition(axisSwitch) & 4).toBe(4);
+  expect(axisSwitch.compareDocumentPosition(ringChart) & 4).toBe(4);
   expect(ringChart.compareDocumentPosition(barChart) & 4).toBe(4);
   expect(ringChart.getAttribute("data-rows")).toBe("4");
-  // About 400 px across where the card is wider, the card's full width on a phone, so chips, ring and bars share a screen.
-  expect(ringChart.parentElement!.className.split(" ")).toEqual(expect.arrayContaining(["w-full", "max-w-[400px]"]));
-  expect(ringChart.parentElement!.className).not.toMatch(/sm:w-1\/2/);
+  // Chips sit closer, with less padding than the board's other chips.
+  expect(chipRow.className.split(" ")).toContain("gap-1");
+  expect(within(chipRow).getAllByRole("button").every((b) => b.className.includes("py-px"))).toBe(true);
+  // One row from `md` up: a 320 px column holding the switch and the ring, the bars in the rest; stacked on a phone.
+  const row = ringChart.closest("[data-sector-row]")!;
+  expect(row.className.split(" ")).toEqual(expect.arrayContaining(["grid", "md:grid-cols-[320px_minmax(0,1fr)]"]));
+  expect(row.contains(axisSwitch) && row.contains(barChart)).toBe(true);
+  expect(ringChart.parentElement!.className.split(" ")).toContain("w-full");
+  expect(ringChart.parentElement!.className).not.toMatch(/max-w-\[400px\]/);
   // 20 + 8 + 3 sector tasks and 2 unlabelled.
   expect(screen.getByText("33").nextSibling?.textContent).toBe("tasks");
   // Nothing in the ring's part is a click target: no table of sectors and no card naming one.
@@ -192,9 +200,13 @@ it("keeps the built ring when only the lineup, pass line or picked pair changes,
   expect(ringBuilt()).toBe(first);
 });
 
-it("says unlabelled tasks form the ring's grey No label slice", () => {
+it("carries no sentence about its figures: the No label slice's hover card gives the unlabelled count", () => {
   render(<SectorMix v={view()} scope="all" draw={draw} />);
-  expect(screen.getByText(/2 tasks carry no label and form the grey "No label" slice/)).toBeTruthy();
+  expect(screen.queryByText(/Each task counts once/)).toBeNull();
+  expect(screen.queryByText(/carry no label/)).toBeNull();
+  const tip = ringBuilt().opt.tooltip as { formatter: (p: unknown) => string };
+  const [series] = ringBuilt().opt.series as { data: { name: string }[] }[];
+  expect(tip.formatter({ data: series.data.at(-1) })).toMatch(/No label.*Tasks.*2/);
 });
 
 it("offers only the axes whose tasks have a primary, since only their shares sum to the board's tasks", () => {
@@ -209,6 +221,8 @@ it("offers only the axes whose tasks have a primary, since only their shares sum
   expect(screen.queryByRole("img", { name: /What the benchmark is made of/ })).toBeNull();
   expect(chips()).toHaveLength(2);
   expect(screen.getByRole("img", { name: "Bars" })).toBeTruthy();
+  // The bars then take the whole row, not the ring's 320 px column.
+  expect(screen.getByRole("img", { name: "Bars" }).closest("[data-sector-row]")!.className).not.toMatch(/grid-cols/);
 });
 
 it("offers a chip per domain and capability pair with its tasks, starts on the largest and draws its bars", () => {
@@ -299,6 +313,9 @@ it("registers one sector card for the composition and the pair bars, shown only 
   expect(card.title).toBe("What the benchmark is made of");
   expect(card.scope).toBe(true);
   expect(card.info).toBe("reward");
+  // Its title is the only text it carries about its figures: no sub line and no why line.
+  expect(card.sub(v, "", "0.5")).toBe("");
+  expect(card.why).toBeUndefined();
   expect(card.show!(v, null)).toBe(true);
   const closed = buildModel({ ...v.m.d, sectors: { ...v.m.d.sectors!, gate: { ...v.m.d.sectors!.gate, ok: false } } } as Board);
   expect(card.show!({ ...v, m: closed }, null)).toBe(false);

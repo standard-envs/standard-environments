@@ -1,7 +1,7 @@
 import type { CustomSeriesRenderItemAPI, CustomSeriesRenderItemParams } from "echarts";
 import type { BoardJudge } from "@/data/analyze-board";
 import { allEqual, bad, failedBy, fmt, fp, gapN, meta, pIs, rawP, say, setName, signed, whatWhy, type Model } from "./board-model";
-import { alpha, isDark, PALETTE, SECTOR_HUES, type Theme } from "./board-theme";
+import { alpha, isDark, PALETTE, SECTOR_HUES, SECTOR_SECOND_STEPS, type Theme } from "./board-theme";
 
 /** A chart option; the library's own type is too narrow for custom series callbacks. */
 export type Option = Record<string, unknown>;
@@ -867,19 +867,20 @@ const RING_LABEL_PX = 28;
 /** The ring's hole and outer edge as percentages of half its box; the labels sit midway between them. */
 const RING_RADIUS = [56, 88] as const;
 
-/** One slice of a sector ring: the sector, its primary tasks, its hue, the stripe drawn from the ninth slice on, and its registry definition. */
-export interface SectorSlice { key: string; name: string; tasks: number; color: string; stripe: string | null; definition?: string }
+/** One slice of a sector ring: the sector, its primary tasks, its solid colour, and its registry definition. */
+export interface SectorSlice { key: string; name: string; tasks: number; color: string; definition?: string }
 
 /** Every sector of one axis as a ring slice, largest first as the table lists them, then the unlabelled tasks in grey.
     Each takes its registry definition from *definitions*, keyed `axis|key`, which the ring's hover card shows. */
 export function sectorSlices(v: View, axis: SectorAxis, definitions?: ReadonlyMap<string, string>): SectorSlice[] {
-  const hues = SECTOR_HUES[isDark(v.T) ? "dark" : "light"];
-  const stripe = alpha(v.T.panel ?? "#ffffff", 0.55);
-  // Hue by place, not by sector: the hues pass only as neighbours in this order (palette checker, 2026-11-06).
+  const theme = isDark(v.T) ? "dark" : "light";
+  // Colour by place, not by sector: the hues pass only as neighbours in this order (palette checker, 2026-11-06), and the
+  // second steps cover the 16 capabilities, the taxonomy's largest ring axis; a longer axis would repeat them by place.
+  const colours = [...SECTOR_HUES[theme], ...SECTOR_SECOND_STEPS[theme]];
   return [
     ...axis.terms.map((t, i) => ({ key: t.key, name: t.label, tasks: t.tasks,
-      color: hues[i % hues.length], stripe: i >= hues.length ? stripe : null, definition: definitions?.get(`${axis.axis}|${t.key}`) })),
-    ...(axis.unlabelled ? [{ key: "", name: "No label", tasks: axis.unlabelled, color: v.T.grey, stripe: null }] : []),
+      color: colours[i % colours.length], definition: definitions?.get(`${axis.axis}|${t.key}`) })),
+    ...(axis.unlabelled ? [{ key: "", name: "No label", tasks: axis.unlabelled, color: v.T.grey }] : []),
   ];
 }
 
@@ -891,8 +892,7 @@ export function sectorPie(v: View, axis: SectorAxis, size: number, definitions?:
   if (!total) return empty(v, "No task on this axis carries a label.", size);
   /** *n* tasks as a percentage of the axis's tasks. */
   const share = (n: number) => fmt("percent", n / total);
-  const data = slices.map((s) => ({ name: s.name, value: s.tasks, definition: s.definition, itemStyle: { color: s.color,
-    ...(s.stripe ? { decal: { symbol: "rect", symbolSize: 1, dashArrayX: [1, 0], dashArrayY: [3, 5], rotation: Math.PI / 4, color: s.stripe } } : {}) } }));
+  const data = slices.map((s) => ({ name: s.name, value: s.tasks, definition: s.definition, itemStyle: { color: s.color } }));
   /** A slice's hover card: the sector, what it means, then its tasks and share. */
   const card = (p: Params) => {
     const d = p.data as (typeof data)[number];
@@ -905,9 +905,7 @@ export function sectorPie(v: View, axis: SectorAxis, size: number, definitions?:
   return { h: size, opt: { ...base(v), tooltip: tooltip(v, { formatter: card }),
     series: [{ type: "pie", radius: RING_RADIUS.map((r) => `${r}%`), center: ["50%", "50%"], startAngle: 90,
       minShowLabelAngle: (RING_LABEL_PX / middle) * (180 / Math.PI), labelLayout: { hideOverlap: true },
-      label: { show: true, position: "inside", formatter: (p: { value: number }) => share(p.value), color: v.T.panel, fontSize: 11, fontWeight: 600,
-        // Outlined in the slice's own colour, so the share stays legible over the stripes from the ninth slice on.
-        textBorderColor: "inherit", textBorderWidth: 3 },
+      label: { show: true, position: "inside", formatter: (p: { value: number }) => share(p.value), color: v.T.panel, fontSize: 11, fontWeight: 600 },
       labelLine: { show: false }, itemStyle: { borderColor: v.T.panel, borderWidth: 2 }, emphasis: { scale: true, scaleSize: 6 }, data }] } };
 }
 

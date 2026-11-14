@@ -1247,8 +1247,12 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   counted in the balanced score. For a viewer who cannot see one of a sector's tasks, a
   sector of fewer than three tasks keeps its count and loses its figures
   (`analyze_stats._trim_hidden_sectors`), since a mean over so few would reveal that task.
-- **"What the benchmark is made of" is one card: pair chips, then a ring, then the pair's
-  bars (2026-11-14; a table beside a ring, and a separate scores card, until then).** The
+- **"What the benchmark is made of" is one card: pair chips, then a row of the ring beside the
+  pair's bars (2026-11-14; a table beside a ring, and a separate scores card, until then).** Its
+  title is its only text about its figures: the card registry's `why` is optional and the frame
+  draws no empty `sub` line, so this card has neither. The chips use `chip(on, tight)`, with less
+  padding than the board's other chips. From `md` up the row is a 320 px column holding the
+  Axis switch and the ring, with the bars in the rest; on a phone the bars stack under it. The
   chips are its one control: a pick redraws the bars and lights the pair's slice in the ring,
   its domain on Domain and its capability on Capability (`board-sectors.pairSlice`, handed to
   `EChart`'s `highlight`). Nothing in the ring is a click target. The ring shows only on an
@@ -1259,15 +1263,17 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   slices sum to the board's tasks (`board-charts.sectorSlices`), and that total sits in the
   ring's middle. `board-charts.sectorPie(v, axis, size, definitions)` draws the ring from 56%
   to 88% of its radius, starting at 90 degrees, `size` pixels square: `SectorRing` measures
-  its box with a `ResizeObserver` (400 px where the card is wider, the card's width on a phone,
-  so the chips, ring and top of the bars share a 1440x900 screen) and
+  its box with a `ResizeObserver` (the 320 px column, or the card's width on a phone) and
   draws at 200 px until measured. Each slice carries its share as an inside label; ECharts'
   `minShowLabelAngle`, set to the angle a 28 px label spans on the ring's middle circle,
   hides the label of a slice too narrow for it, and `labelLayout.hideOverlap` drops any that
   still collide. Hover, or a tap on touch, shows the original pie's card: the sector's name,
-  registry definition, tasks and share. Slices run largest first and take `SECTOR_HUES` by
-  place, the charting skill's eight hues in light and dark, with a stripe from the ninth
-  slice on. The hues pass the palette checker only as neighbours in that order, so a
+  registry definition, tasks and share. Slices run largest first and each takes one solid
+  colour by place: `SECTOR_HUES`, the charting skill's eight hues in light and dark, then
+  `SECTOR_SECOND_STEPS`, a second step of each hue (the landing lane's `SECOND_STEPS`), so the taxonomy's 16
+  capabilities (its largest ring axis) all differ; a longer axis would repeat them in order.
+  The stripes from the ninth slice on, and the label outline that kept shares legible over
+  them, are gone (2026-11-14). The hues pass the palette checker only as neighbours in that order, so a
   sector's colour follows its place, not the sector, and can differ between boards. The ring
   keeps its own chart hub, so its hover highlights no run group elsewhere; `EChart` no longer
   takes `onHover`. Every sector name on the Sector tab (the pair chips, the run group grid,

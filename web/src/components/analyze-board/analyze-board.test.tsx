@@ -711,7 +711,10 @@ it("draws the pair bars inside the composition card through the board's own char
   expect(within(card).getByRole("img", { name: "What the benchmark is made of" }).getAttribute("data-rows")).toBe("1");
   fireEvent.click(within(card).getByRole("button", { name: /^S2 · S1/ }));
   expect(within(card).getByRole("img", { name: "What the benchmark is made of" }).getAttribute("data-rows")).toBe("2");
-  expect(within(card).getByText(/Mean reward per run group; only pairs of five or more tasks are drawn\./)).toBeTruthy();
+  // The card's title is its only text about its figures: the frame draws no empty sub line and no why line.
+  expect(within(card).queryByText(/Mean reward per run group/)).toBeNull();
+  expect(within(card).queryByText(/Shows which sectors/)).toBeNull();
+  expect(card.querySelectorAll("p.text-xs.text-muted:empty")).toHaveLength(0);
 });
 
 /** The Sector section the board drew, for the docs reader's anchor. */

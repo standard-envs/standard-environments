@@ -39,3 +39,10 @@
   status: pass
   method: "Re-read the composition card bullet's ring sizing sentence against board-sectors.SectorRing's box classes and measure docstring after the 400 px change. The rest of the note was not re-read."
   details: "The ring's box is w-full max-w-[400px] (was half the card from sm up)."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-analyze-ring-and-upright-bars"
+  at: "2026-11-14T19:52:54Z"
+  kind: reread
+  status: pass
+  method: "read-against-code"
+  details: "Re-read the composition-card bullet against board-sectors.tsx (SectorMix row grid md:grid-cols-[320px_minmax(0,1fr)], tight chips, no sub, why or sentence), board-cards.tsx (Card.why optional, sec-mix sub ''), analyze-board.tsx (empty sub and absent why not drawn), board-charts.ts sectorSlices/sectorPie (SECTOR_HUES then SECTOR_SECOND_STEPS, no decal, no label outline) and board-theme.ts."

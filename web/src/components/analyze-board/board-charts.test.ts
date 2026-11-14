@@ -5,7 +5,7 @@ import { boardSchema } from "@/data/analyze-board";
 import { buildModel, fmt, gapN, graderName, labelFor, meta, pIs, rawP, say, whatWhy } from "./board-model";
 import { CARDS, SECTORS } from "./board-cards";
 import { curveLine, curves, frontierScatter, outliers, spread, taskDifficulty, stacked, headToHead, judgeCases, judgeDumbbell, lengthBias, linesByTask, metricRows, outcomes, rankChart, ranked, taskCorr, taskGrid, taskQuality, tick, type Option, type View, pairScores, sectorPie, type SectorAxis } from "./board-charts";
-import { PALETTE, SECTOR_HUES } from "./board-theme";
+import { PALETTE, SECTOR_HUES, SECTOR_SECOND_STEPS } from "./board-theme";
 import stored from "./fixtures/stored-board.json";
 
 const ATTACK = `<img src=x onerror="alert(1)">`;
@@ -1254,12 +1254,18 @@ type Ring = { type: string; radius: string[]; startAngle: number; minShowLabelAn
   label: { show: boolean; position: string; formatter: (p: { value: number }) => string; textBorderColor?: string; textBorderWidth?: number };
   data: { name: string; value: number; cfg?: string; itemStyle: { color: string; decal?: unknown; borderWidth?: number } }[] };
 
-it("draws every sector of an axis as a slice of a ring in the board's order and stripes the ninth on", () => {
+it("draws every sector of an axis as a solid slice of a ring in the board's order: the eight hues, then their second steps", () => {
   const v = view();
   const [series] = sectorPie(v, tenSectors(), 320).opt.series as Ring[];
   expect(series.data.map((d) => d.name)).toEqual([...Array.from({ length: 10 }, (_, i) => `s${i}`), "No label"]);
-  expect(series.data.map((d) => d.itemStyle.color)).toEqual([...SECTOR_HUES.light, SECTOR_HUES.light[0], SECTOR_HUES.light[1], T.grey]);
-  expect(series.data.map((d) => d.itemStyle.decal !== undefined)).toEqual([...Array(8).fill(false), true, true, false]);
+  expect(series.data.map((d) => d.itemStyle.color)).toEqual([...SECTOR_HUES.light, SECTOR_SECOND_STEPS.light[0], SECTOR_SECOND_STEPS.light[1], T.grey]);
+  expect(series.data.every((d) => d.itemStyle.decal === undefined)).toBe(true);
+  // Sixteen sectors, the most the taxonomy has on a ring axis (capability), get sixteen different colours in each theme.
+  const sixteen = { ...tenSectors(), unlabelled: 0, terms: Array.from({ length: 16 }, (_, i) => ({ key: `s${i}`, label: `s${i}`, tasks: 16 - i, thin: false, task_keys: [] })) };
+  for (const T2 of [T, { ...T, panel: "#1f2329" }]) {
+    const colours = (sectorPie({ ...v, T: T2 }, sixteen, 320).opt.series as Ring[])[0].data.map((d) => d.itemStyle.color);
+    expect(new Set(colours).size).toBe(16);
+  }
   // A slice is no click target, so it carries no key and no slice is outlined as a pick.
   expect(series.data.every((d) => d.cfg === undefined && d.itemStyle.borderWidth === undefined)).toBe(true);
 });
@@ -1272,8 +1278,8 @@ it("draws the ring at the size it is given with each slice's share on it, leavin
   expect([series.type, series.radius, series.startAngle, series.label.show, series.label.position]).toEqual(["pie", ["56%", "88%"], 90, true, "inside"]);
   // 40 of the axis's 100 tasks, as the slice's own label.
   expect(series.label.formatter({ value: 40 })).toBe("40%");
-  // Outlined in its slice's own colour, so a label stays legible over the stripes from the ninth slice on.
-  expect([series.label.textBorderColor, series.label.textBorderWidth]).toEqual(["inherit", 3]);
+  // Solid slices need no outline round their labels.
+  expect([series.label.textBorderColor, series.label.textBorderWidth]).toEqual([undefined, undefined]);
   expect(series.labelLayout.hideOverlap).toBe(true);
   // The angle a label needs falls as the ring grows, since the same label spans less of a wider arc.
   const small = (sectorPie(v, tenSectors(), 240).opt.series as Ring[])[0].minShowLabelAngle;

@@ -11,6 +11,12 @@ export const SECTOR_HUES = {
   light: ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#6250d6", "#e34948"],
   dark: ["#3987e5", "#d95926", "#199e70", "#c98500", "#d55181", "#008300", "#9085e9", "#e66767"],
 };
+/** A second lightness step of each sector hue for slices nine to sixteen, the landing lane's bar steps: each sits ΔE 15 or
+    more (OKLab ×100) from its own hue by the dataviz validator, so the taxonomy's 16 capabilities all differ. */
+export const SECTOR_SECOND_STEPS = {
+  light: ["#184276", "#812c04", "#006745", "#956a25", "#b10463", "#005200", "#8d85ff", "#ac011a"],
+  dark: ["#92c1fd", "#feb094", "#20f3ad", "#8a5d17", "#fc8caf", "#3cc637", "#6a49de", "#a24c4b"],
+};
 
 /** Whether *T* is a dark theme, from how light its panel is. */
 export function isDark(T: Theme): boolean {
