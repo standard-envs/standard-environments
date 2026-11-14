@@ -19,6 +19,8 @@ function personOf(org: string, people: ReadonlyMap<string, PersonName> | undefin
   return { name: person.name ?? UNNAMED, saved: person.name !== null };
 }
 
+// Review (PR 1880): the slot names the org's owner, not the task's author, who has their own column. Only the owner,
+// a member the owner added or an admin can publish under a personal org (`_claim`, `org_refusal`, services/orgs.py).
 /** An org as a screen draws it: a person's saved name in the body font, else the org as written. */
 export function OrgSlot({
   org,
