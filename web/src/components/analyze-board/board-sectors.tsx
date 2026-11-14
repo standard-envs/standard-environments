@@ -1,6 +1,6 @@
-import { Fragment, useMemo, useState, type ReactNode } from "react";
+import { Fragment, useId, useMemo, useState, type ReactNode } from "react";
 import { useTaxonomyRegistry } from "@/data/custom-benchmarks-hooks";
-import { pairScores, sectorPie, sectorSlices, type Built, type SectorAxis, type View } from "./board-charts";
+import { pairScores, sectorPie, sectorSlices, type Built, type SectorAxis, type SectorPair, type View } from "./board-charts";
 import { bad, fmt, meta, say, signed } from "./board-model";
 import { chip, Swatch, Table } from "./board-ui";
 import { type ChartHub, EChart } from "./echart";
@@ -96,6 +96,7 @@ const pairKey = (p: { domain: string; capability: string }) => `${p.domain}|${p.
 export function SectorScores({ v, scope, draw }: { v: View; scope: string; draw: (built: Built) => ReactNode }) {
   const defs = useDefinitions();
   const names = useDefinitions("label");
+  const described = useId();
   const [picked, setPicked] = useState<string>();
   const cross = v.m.d.sectors?.cross ?? [];
   // Review finding (the pick carries to another board) is the board's rule, not this card's: a switch to a board whose
@@ -107,13 +108,17 @@ export function SectorScores({ v, scope, draw }: { v: View; scope: string; draw:
   const labels = new Map(v.m.d.sectors!.axes.flatMap((a) => a.terms.map((t) => [`${a.axis}|${t.key}`, t.label] as const)));
   /** A term's label on *axis*: the board's, else the registry's (a pair outlives an axis under half the tasks carry), else its key. */
   const labelOf = (axis: string, term: string) => labels.get(`${axis}|${term}`) ?? names.get(`${axis}|${term}`) ?? term;
+  /** Both terms' registry definitions, the chip's description: a button's children are presentational, so their titles are not. */
+  const meaning = (p: SectorPair) => [defs.get(`domain|${p.domain}`), defs.get(`capability|${p.capability}`)].filter(Boolean).join(" ");
   return <div className="space-y-2">
     {/* Review finding (the chip row has no cap) does not hold: Code rule 12 allows no cap without a
         measured incident, none is recorded for pairs, and the row wraps rather than overflows. */}
-    <div role="group" aria-label="Domain and capability" className="flex flex-wrap gap-1.5">{cross.map((p) =>
-      <button key={pairKey(p)} type="button" aria-pressed={p === pair} aria-label={`${labelOf("domain", p.domain)} · ${labelOf("capability", p.capability)}, ${p.tasks} tasks`} className={chip(p === pair)} onClick={() => setPicked(pairKey(p))}>
+    <div role="group" aria-label="Domain and capability" className="flex flex-wrap gap-1.5">{cross.map((p, i) => <Fragment key={pairKey(p)}>
+      <button type="button" aria-pressed={p === pair} aria-label={`${labelOf("domain", p.domain)} · ${labelOf("capability", p.capability)}, ${p.tasks} tasks`}
+        aria-describedby={meaning(p) ? `${described}-${i}` : undefined} className={chip(p === pair)} onClick={() => setPicked(pairKey(p))}>
         <SectorName defs={defs} axis="domain" term={p.domain} label={labelOf("domain", p.domain)} /> · <SectorName
-          defs={defs} axis="capability" term={p.capability} label={labelOf("capability", p.capability)} /><span className="ml-1 text-muted">{p.tasks}</span></button>)}</div>
+          defs={defs} axis="capability" term={p.capability} label={labelOf("capability", p.capability)} /><span className="ml-1 text-muted">{p.tasks}</span></button>
+      {meaning(p) ? <span id={`${described}-${i}`} hidden>{meaning(p)}</span> : null}</Fragment>)}</div>
     {draw(built)}
   </div>;
 }

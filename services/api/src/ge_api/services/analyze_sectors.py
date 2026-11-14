@@ -220,6 +220,10 @@ def _axis(
                 "tasks": len(members[t]),
                 "thin": t in thin,
                 "task_keys": members[t],
+                # Review finding (nothing reads these two) does not hold yet: a tab on
+                # the web before 2026-11-13 requires both in its zod schema, and its
+                # board `parse` throws without them, so they stay until the web that
+                # stopped reading them is deployed.
                 "low_confidence": sum(
                     labels[k].confidence < TAXONOMY_CONFIDENCE_BAR for k in members[t]
                 ),

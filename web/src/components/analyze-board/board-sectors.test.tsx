@@ -225,6 +225,12 @@ it("offers a chip per domain and capability pair with its tasks, starts on the l
   expect(screen.getByRole("button", { name: "Second sector · First sector, 5 tasks" })).toBe(chips()[1]);
 });
 
+it("describes each pair chip by both terms' definitions, which a title nested in a button never exposes", () => {
+  render(<SectorScores v={view()} scope="lineup" draw={() => null} />);
+  expect(screen.getByRole("button", { name: "Second sector · First sector, 5 tasks",
+    description: "What the second sector covers. What the first capability covers." })).toBeTruthy();
+});
+
 it("names a pair's terms by the registry's labels when the board offers no axis for them", () => {
   render(<SectorScores v={view({ axes: false })} scope="lineup" draw={() => null} />);
   expect(screen.getByRole("button", { name: "Second sector · First sector, 5 tasks" })).toBeTruthy();

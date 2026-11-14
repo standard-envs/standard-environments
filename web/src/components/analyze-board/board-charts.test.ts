@@ -901,13 +901,14 @@ it("draws length bias on a log axis of output tokens and names the trials with n
   expect(built.note).toContain("1 trial with no output tokens");
 });
 
-it("says beside its ranked value that a partial run group ran only some tasks", () => {
+it("says beside its ranked value that a partial run group was scored on only some tasks", () => {
+  // `tasks` is the leaderboard's covered_tasks: tasks with a scored attempt, so a task the run group only failed is not in it.
   const v = patched({ configurations: stored.configurations.map((c, i) => (i ? c : { ...c, complete: false, tasks: 3, task_count: 5 })) });
   const rows = metricRows(v, "reward", "all");
-  expect(rows.find((r) => r.config === "c0")!.note).toBe("ran 3 of 5 tasks");
+  expect(rows.find((r) => r.config === "c0")!.note).toBe("scored on 3 of 5 tasks");
   expect(rows.find((r) => r.config === "c1")!.note).toBeUndefined();
   const [bars] = ranked(v, rows, "reward").opt.series as { label: { formatter: (p: unknown) => string }; data: { cfg: string }[] }[];
-  expect(bars.label.formatter({ dataIndex: bars.data.findIndex((d) => d.cfg === "c0"), value: 0.6 })).toContain("· ran 3 of 5 tasks");
+  expect(bars.label.formatter({ dataIndex: bars.data.findIndex((d) => d.cfg === "c0"), value: 0.6 })).toContain("· scored on 3 of 5 tasks");
 });
 
 it("states the time split's denominator as the three phases, not wall time", () => {

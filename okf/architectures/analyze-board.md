@@ -1112,9 +1112,12 @@ the axis prints org/name less the start every such org shares, so Writing Output
 states, tables and the lineup bar. Every chart's (i) explains the chart where the card
 names one (`card.info`), and the measure it draws otherwise. A card that draws some lineup
 run groups but not others names the missing ones under it ("No value here for: …"), and
-so does a card that draws none of them. A Ranked row of a run group that ran only some tasks, or
-whose measure covers fewer tasks than it ran (368 stored rows of complete run groups, mostly cost and
-grader criteria, 2026-11-01), prints the tasks it was measured on beside its value ("$22.85 · 1 task"). The shared table's count column reads "Tasks
+so does a card that draws none of them. A Ranked row of a run group scored on only some tasks
+prints "scored on n of N tasks" beside its value (`board-charts.shortOf`, from `covered_tasks`,
+which counts tasks with a scored attempt, so a task it ran and only failed is outside n; worded
+"ran" until 2026-11-13). One whose measure covers fewer tasks than it was scored on (368 stored
+rows of complete run groups, mostly cost and grader criteria, 2026-11-01) prints "recorded on n
+of N tasks". The pair bars of the scores card use the same "scored on" phrase (`scoredOn`). The shared table's count column reads "Tasks
 both measured": the tasks where both run groups have a value for the measure.
 Every run group keeps one colour on every card, set by its place on the board, so joining
 or leaving the lineup never repaints it. The lineup adds weight instead: its members are
@@ -1244,8 +1247,10 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   Scored tasks line, "n of N". `n_tasks` counts reward cells, which come only from scored
   attempts, so a task the run group ran and only failed is outside it; the wording says
   scored, not ran, for that reason. A board stored before cells carried `n_tasks` draws its
-  bars with neither. Each chip's accessible
-  name is "Domain · Capability, N tasks", so the count never runs into the capability.
+  bars with neither. Each chip's accessible name is "Domain · Capability, N tasks", so the
+  count never runs into the capability, and its description is both terms' registry
+  definitions (`aria-describedby` on a hidden sibling): a button's children are
+  presentational, so the nested `SectorName` titles never reach a screen reader there.
   `BoardCard` hands every `table` card a `draw` function that renders a built chart with the
   key and notes a chart card gets, and this card draws through it. With no pair of five tasks
   the card says so in place of the chips. The Sector section carries

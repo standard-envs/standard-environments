@@ -223,11 +223,13 @@ export function ranked(v: View, input: Row[], key: string, o: { log?: boolean; u
 
 /** A stored metric's value per run group (by the registry's aggregate), with the t interval of a mean at five
     or more tasks; a value measured on fewer than every task prints how many beside it. */
-/** What a run group's figure lacks: a measure recorded on fewer tasks than it ran
-    (Grok's cost on 253 of 254, 2026-11-03), or a run group that ran only some tasks. */
+/** A count of tasks with a scored attempt, short of *of*; a task a run group ran and only failed has no score, so is not one. */
+const scoredOn = (n: number, of: number) => `scored on ${n} of ${of} tasks`;
+/** What a run group's figure lacks: a measure recorded on fewer tasks than it was scored on
+    (Grok's cost on 253 of 254, 2026-11-03), or a run group scored on only some tasks (`tasks` is `covered_tasks`). */
 const shortOf = (v: View, id: string, n: number) => {
   const { tasks, task_count } = v.m.cfg[id];
-  return n < tasks ? `recorded on ${n} of ${tasks} tasks` : tasks < task_count ? `ran ${tasks} of ${task_count} tasks` : undefined;
+  return n < tasks ? `recorded on ${n} of ${tasks} tasks` : tasks < task_count ? scoredOn(tasks, task_count) : undefined;
 };
 export const metricRows = (v: View, key: string, scope: string): Row[] => scopeIds(v, scope).flatMap((id) => {
   const r = v.m.row(key, id);
@@ -898,7 +900,7 @@ export function pairScores(v: View, pair: SectorPair, scope: string): Built {
     // counts the board's tasks, not the pair's; and like every `scopeIds` card, All names a run group with no value only
     // when it is in the lineup (`ranked`'s `missing`).
     const n = cell.n_tasks;
-    return [{ config: id, value: cell.mean, note: n !== undefined && n < pair.tasks ? `scored on ${n} of ${pair.tasks} tasks` : undefined,
+    return [{ config: id, value: cell.mean, note: n !== undefined && n < pair.tasks ? scoredOn(n, pair.tasks) : undefined,
       extra: n === undefined ? undefined : [["Scored tasks", `${n} of ${pair.tasks}`]] as [string, string][] }];
   });
   return ranked(v, rows, "reward");

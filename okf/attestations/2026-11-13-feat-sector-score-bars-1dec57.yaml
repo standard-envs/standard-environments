@@ -67,3 +67,10 @@
   status: pass
   method: "Re-read the Analyze reads task labels by sector paragraph (848-857) against SectorMix's headers, the sectors zod schema and analyze_sectors, and the analyze status paragraph (733) that #1828 changed. Diffed against origin/main: only the label-column sentence is replaced. The rest of the note was not re-read."
   details: "Merge of main (#1828): its run_in_progress line in the analyze status paragraph sits beside this PR's sector paragraph; neither changed the other."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-sector-score-bars"
+  at: "2026-11-14T03:59:52Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Ranked-row sentence of the board layout section (around line 1115) against board-charts.shortOf, scoredOn and metricRows, and the scores-card bullet against board-sectors.SectorScores (aria-label, aria-describedby, the hidden description sibling). The rest of the note was not re-read."
+  details: "Board-wide partial note reworded (2026-11-13): shortOf and the pair bars both print 'scored on n of N tasks' from one scoredOn template, since covered_tasks and n_tasks count only tasks with a scored attempt; the stale '$22.85 \u00b7 1 task' example replaced by the phrases printed today; pair chips carry both terms' registry definitions as their accessible description."
