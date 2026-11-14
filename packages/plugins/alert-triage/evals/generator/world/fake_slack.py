@@ -93,6 +93,9 @@ class Slack:
         message.pop("blocks", None)
         if fields.get("blocks"):
             message["blocks"] = fields["blocks"]
+        # Review (PR 1842), not changed: an update's nested `message` has no `ts`. Slack's recorded
+        # answer (`tests/data/slack/update.json`) carries `ts` at the top level only, and
+        # `test_an_answer_has_the_fields_slacks_recorded_answer_has[update]` holds the fake to it.
         shown = {key: value for key, value in message.items() if key != "ts"}
         edited = {"user": BOT["user"], "ts": f"{int(self._clock())}.000000"}
         answered = {"type": "message", **BOT, **shown, "edited": edited}
