@@ -1,0 +1,42 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/1797-run-immediately-prominent"
+  at: "2026-11-14T00:17:41Z"
+  kind: reread
+  status: pass
+  method: "Re-read the overview paragraph, the Filling first rule, the Joining paragraph on the launcher's campaign prop and the Convert to Campaign paragraph against CampaignStart in campaign-start.tsx, ConvertRound in round-completion.tsx, CampaignLaunch.beside and the launch row in benchmark-run-launcher.tsx and RunNowToggle in run-now-toggle.tsx. The Model, Board, Event chain and Reads sections were not re-read."
+  details: "Run immediately is a toggle button (aria-pressed, accent while pressed) in the Start campaign row on the start form (through the launcher's new beside slot) and on Convert to Campaign; until 2026-11-13 both were checkboxes away from the button. covers gains run-now-toggle.tsx."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/1797-run-immediately-prominent"
+  at: "2026-11-14T00:17:42Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Campaign contributions section and the round-completion default-effort passage that names Convert to Campaign against CampaignLaunch and the launch button row in benchmark-run-launcher.tsx. Neither describes the launch row or Run immediately. The rest of the note was not re-read."
+  details: "No text change: the launcher only gains an optional beside slot drawn in its launch row; submission, keys and gates are unchanged."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/1797-run-immediately-prominent"
+  at: "2026-11-14T00:17:44Z"
+  kind: reread
+  status: pass
+  method: "Re-read the passages naming the launcher (comparison runs from My Tasks and Prompts, recorded trial bodies, overlay evaluation) against benchmark-run-launcher.tsx. None describes the launch row. The rest of the note was not re-read."
+  details: "No text change: the launcher's new beside slot is passed only by a campaign start; comparison launches pass no campaign and are unchanged."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/1797-run-immediately-prominent"
+  at: "2026-11-14T00:17:45Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Complete this round (2026-11-03) section and the campaign hold paragraph that names Convert to Campaign against CompleteRoundAction and ConvertRound in round-completion.tsx. Neither describes the Run immediately control. The rest of the note was not re-read."
+  details: "No text change: only ConvertRound's Run immediately moved from a checkbox into its Start campaign row; campaigns.md records it."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/1797-run-immediately-prominent"
+  at: "2026-11-14T00:17:47Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Complete this round passages (the Convert to Campaign sentence, the panel button, confirm and cap paragraph and the round-completion.tsx move) against CompleteRoundAction and ConvertRound in round-completion.tsx. None describes the Run immediately control. The rest of the note was not re-read."
+  details: "No text change: the convert confirm's Run immediately moved into its Start campaign row; campaigns.md records it."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/1797-run-immediately-prominent"
+  at: "2026-11-14T00:17:48Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Initial guides section against the edited campaigns.json paragraph and the Benchmarks guide's Start a campaign section, which links to the Campaigns guide. The rest of the note was not re-read."
+  details: "No text change: the Campaigns guide's start paragraph now says to press Run immediately beside Start campaign, that it stays highlighted while on, and that Convert to Campaign has the same button."

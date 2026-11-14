@@ -116,6 +116,7 @@ from ge_api.services.task_tree import (
     ManifestReadBudget,
     read_visible_task_digests,
 )
+from ge_api.settings import PRODUCT_NAME
 from ge_core.bundle import SKILL_FILE, bundle_entries, is_instruction_path
 from ge_core.github_app import (
     GithubApp,
@@ -1883,7 +1884,7 @@ async def push_pull_request(
                         pull_branch,
                         default,
                         f"Prompt edits from {base.benchmark.name}",
-                        "Edited on general-environments:\n\n"
+                        f"Edited on {PRODUCT_NAME}:\n\n"
                         + "\n".join(f"- `{path}`" for path in pending),
                     )
                 except BaseException:

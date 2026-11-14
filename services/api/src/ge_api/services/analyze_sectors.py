@@ -14,11 +14,7 @@ import numpy as np
 from scipy import stats as scipy_stats
 
 from ge_api.services.analyze_statistics import RESAMPLES, benjamini_hochberg
-from ge_core.task_taxonomy import (
-    TAXONOMY_CONFIDENCE_BAR,
-    TAXONOMY_REGISTRY,
-    TaxonomyAxis,
-)
+from ge_core.task_taxonomy import TAXONOMY_REGISTRY, TaxonomyAxis
 
 #: Fewer tasks than this make a sector thin: shown, never ranked, marked or balanced.
 THIN = 5
@@ -45,7 +41,7 @@ WITH ran AS (
     FROM trial_outcomes o JOIN tasks t ON t.task_id = o.task_id
    WHERE o.trial_id = ANY(CAST(:trials AS uuid[]))
    ORDER BY o.task_org, o.task_name, t.version DESC)
-SELECT ran.task, a.axis, a.term_key, a.is_primary, a.confidence
+SELECT ran.task, a.axis, a.term_key, a.is_primary
   FROM ran JOIN task_taxonomy_assignments a
     ON a.task_id = ran.task_id AND a.taxonomy_version = :taxonomy_version
 """
@@ -54,12 +50,11 @@ SELECT ran.task, a.axis, a.term_key, a.is_primary, a.confidence
 class Label:
     """One task's terms on one axis: its primary, and every term it carries."""
 
-    __slots__ = ("primary", "confidence", "terms")
+    __slots__ = ("primary", "terms")
 
     def __init__(self) -> None:
         """No primary and no terms yet."""
         self.primary: str | None = None
-        self.confidence = 1.0
         self.terms: set[str] = set()
 
 
@@ -70,7 +65,7 @@ def labels_by_axis(rows: Iterable[Any]) -> dict[str, dict[str, Label]]:
         label = out[row.axis].setdefault(row.task, Label())
         label.terms.add(row.term_key)
         if row.is_primary:
-            label.primary, label.confidence = row.term_key, float(row.confidence)
+            label.primary = row.term_key
     return out
 
 
@@ -213,6 +208,8 @@ def _axis(
     return {
         "axis": str(axis),
         "primaries": primaries,
+        # A tab loaded before the web stopped reading `low_confidence` and `also`
+        # fails on its next rebuilt board until it reloads.
         "terms": [
             {
                 "key": t,
@@ -220,12 +217,6 @@ def _axis(
                 "tasks": len(members[t]),
                 "thin": t in thin,
                 "task_keys": members[t],
-                "low_confidence": sum(
-                    labels[k].confidence < TAXONOMY_CONFIDENCE_BAR for k in members[t]
-                ),
-                # Tasks that carry the term but are not counted in it, as a secondary.
-                "also": sum(t in labels[k].terms for k in tasks if k in labels)
-                - len(members[t]),
             }
             for t in terms
         ],
@@ -297,7 +288,7 @@ def board_sectors(
             "capability": c,
             "tasks": len(ts),
             "cells": [
-                {"config": k, "mean": float(np.mean(xs))}
+                {"config": k, "mean": float(np.mean(xs)), "n_tasks": len(xs)}
                 for k in configs
                 if (
                     xs := [
@@ -308,7 +299,8 @@ def board_sectors(
                 )
             ],
         }
-        for (d, c), ts in sorted(pairs.items(), key=lambda kv: -len(kv[1]))
+        # Largest first, ties by key, so equal pairs keep one order across builds.
+        for (d, c), ts in sorted(pairs.items(), key=lambda kv: (-len(kv[1]), kv[0]))
         if len(ts) >= THIN
     ]
     return {"gate": gate | {"ok": True}, "axes": axes, "cross": cross}

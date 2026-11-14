@@ -375,10 +375,63 @@ and no domain or capability. A card opens `/benchmarks/?listing=<id>`, the bench
 build, so one page serves both, and a listing's id in the query string is what names it.
 
 `public_benchmarks` holds each listing and its saved setup. `public_benchmark_parts` holds the documents the pages
-read: `card`, `leaderboard`, `status`, `tasks:<n>` and `runs:<n>`, split on `ordinal // 50`, so removing a member
+read: `card`, `leaderboard`, `status`, `analysis`, `tasks:<n>` and `runs:<n>`, split on `ordinal // 50`, so removing a member
 shifts no other part. `services/public_benchmarks.py` builds them as `STRANGER`, a contributor with no grant, through
 the reads any other signed-in account gets, and writes them through closed models in
 `public_benchmark_schemas.py`, so a new field on an app read cannot reach the page by accident.
+
+The `analysis` part (2026-11-13) holds what the landing's two charts draw. It lists each domain with its task count,
+the count of tasks with no domain, and every domain and capability pair of five or more tasks, largest first and equal
+pairs by key. Each pair gives each model's mean reward over it (four decimals) with `scored`, or null where the model
+has none, in the order of `models`. `scored` means what the leaderboard's `covered_tasks` means, over the pair: scored
+coverage, the tasks with an attempt that has a reward. A failed attempt is ungraded and not counted, so a page words the
+count as tasks scored, never tasks run or attempted (the app's "Scored tasks 4 of 6" on hover). `terms.domain` and
+`terms.capability` hold each listed key's label and definition from `TAXONOMY_REGISTRY`, the registry
+`GET /custom-benchmarks/taxonomy` reads; that route needs a session, which a signed-out visitor lacks. There is one map
+per axis because the registry keeps a key unique only within its axis. A key the code's registry lacks (a stored label
+row its wording no longer carries) is its own label with an empty definition, as `term_label` gives it, so the pass
+still writes the `leaderboard` part. `models` gives each leaderboard row's model, harness, reasoning and `unfinished`,
+built by the same `_public_row` when the part was built. It is the part's own list: a held part (below) can name other
+rows than the live `leaderboard` part, so a page reads each mean against `models` and never against leaderboard rows by
+position.
+
+The figures are the stranger's own. `analyze_stats.public_sectors` runs `board_sectors` over the trials of the
+stranger's leaderboard rows and their reward cells, and never reads the stored Analyze board, which is the owner's and
+counts owner-only and draft-revision runs a stranger cannot see. A task is grouped by the labels of its pinned member
+version, the ones the task list shows: `_member_labels` reads them from the same `task_reads` the `tasks` parts come
+from, taking the newest member version when a family has two, while the means come from whichever versions ran. The
+app's board groups by the newest version that ran instead, so the two can differ for a doubled family whose versions
+carry different labels, and while the owner has runs a stranger cannot see, or runs on a version a stranger cannot
+read.
+
+The charts hold during a run, as the app's Analyze statistics do ("Stored inputs, and a trial scored in a run still
+going" in `okf/architectures/analyze-board.md`), while the `leaderboard` part follows every pass. When the part's
+source has moved and `run_going_on` finds a run on one of the members' task families still going (a job running, or a
+failed one awaiting its automatic retry), the pass keeps the stored part and its remembered source. It counts only runs
+with a trial the stranger counts (`counted_trials(STRANGER)`), as each board counts only its builder's (#1830), so an
+owner-only run, which moves no public figure, holds nothing. The run's end
+marks every board holding a family it ran, and the pass that mark asks for builds the part once. A listing's first
+build is never held: a listing with no part yet builds once from the scores so far, then holds. Existing listings
+get a new part on the first deployment that writes it, without waiting for a run: the start-up step asks one pass,
+marking no board, of each listing missing the digest of a part `SOURCED` names (`leaderboard`, `analysis`), and every
+pass that commits keeps each one's digest or `none:` marker (`ask_unsourced_listings`). With no run going, the pass that rewrites the `leaderboard` part rewrites this one too. This
+delays a result a signed-out visitor expects, on every lane alike: while any such run on a member's family is going, the
+public Benchmarks page's Analysis charts keep their figures from before it (models, means, counts and wording) while the
+Leaderboard above them moves, and a gate-failed listing stays absent until the run ends. The `status` part does not say
+a run is going: its `updating` says scores are still being stored (the score queue holds a change or the board carries
+a mark), which can be false through most of a run.
+
+A domain carries its task count only, never a mean, and a pair under five tasks is not listed. A model's mean covers only the
+pair's tasks it scored, given as its `scored`, so it can rest on fewer than five. The stranger's pool counts a run in
+the benchmark's groups whatever its task version's visibility, as the leaderboard does, so a round run on a member's
+private newer version moves the means as it moves the leaderboard, but that version's labels are never read: the task
+stays in its member's domain and pairs. A pinned version never classified under the registry shows its legacy label
+(written by `task_taxonomy.resolve_taxonomy`) in the task list and counts in `unlabelled` in the charts, which group by
+registry keys alone; a family run in the groups that is no longer a member counts in `unlabelled` too. The app's `_trim_hidden_sectors` is not applied: the part reads no hidden version's
+label and carries no figure per term and no pair under five. The part is absent while the app's
+sector gate fails (fewer than 30 tasks with a domain, or fewer than 3 domains of 5 or more) or the domain axis is not
+offered. A pass that finds this stores `none:<digest>` in `source_digests`, so the next pass over the same source does
+no sector work. These rules hold on every lane alike.
 
 The page hides the same results on every lane. Owner-only runs and draft-revision runs are neither counted nor
 listed, as for any other account. The page never shows a saved model group's name or a Group column, and a row names
@@ -387,11 +440,39 @@ numbers. Details, trial links, votes, selection, task contents, files, the Queue
 in the app. Tokens and cost on a run are finished text, because their wording carries how much was recorded. A run
 row of several rounds shows "N rounds" under Run elapsed, as the app does.
 
+On every lane, `render.ts` lays out the leaderboard part's values differently from the app's table
+(`web/src/components/leaderboard-table.tsx`, which keeps its layout). It shows the header and five rows and scrolls the rest inside the frame;
+every row stays reachable and print shows them all. One cell holds the model with its harness, version and reasoning
+beneath, and that heading offers the three stored sorts. Tokens per round read compact at four significant digits
+(454.7M, 1.477B), with the exact count in the cell's title and in screen-reader text. A row with no complete round shows its summed tokens, time and cost
+with no coverage note, shown, spoken or in a title, on every lane, as the app's tables do; its Tasks cell (184/330) states the coverage. A part's `cost_estimated` changes nothing a visitor sees, on every lane and harness: the cost shows no "estimated" label (`leaderboard_usage.aggregate_usage` sets the flag for a whole row when any one counted receipt's cost was estimated). Sort headings carry no border, only a tint on hover and keyboard focus. The task list prints a
+task's stored title under its name only when the two differ, where the app always shows both. Each task's graded runs
+scroll sideways in a frame of their own.
+
+On every lane, the page draws the listing's `analysis` part (written by the worker, PR #1849) as an Analysis section
+between the leaderboard and the task list, through `landing/src/lib/public-benchmark/analysis.ts`. With no `analysis` part
+the section is absent, and so it is for a part whose `domains` is empty because no task has a domain label: that part has
+no slice to draw and reports nothing. The part is read as the writer stored it, like every other part, with no validator. The tables draw
+first, and a part the section cannot draw hides only the section and reports with `console.error`. A pie counts each domain's
+tasks, and its centre counts only the labelled tasks. Tasks with no domain stay out of the pie with no line printed about
+them (`unlabelled` stays in the part). The domain with the most tasks is picked on load, and a click on its button or slice picks another. A bar
+chart shows each model's mean on one listed capability of the picked domain, `means[i]` belonging to `models[i]`. A model
+with no entry has no bar, and a partial one's bar carries no note: its hover card gives "3 of 10 tasks scored", never "ran". A domain with no listed capability
+says so instead of bars, and so does a listed capability that no model has a score on. The section has no caption and its
+tiles no notes under their titles. While a run on a member's family is going, the writer keeps the part's figures from
+before it while the leaderboard above moves, and the page says nothing of that hold. A live update
+keeps the domain and capability on screen, whether the reader picked them or they were the defaults, while they exist, and
+redraws the charts in place, so a domain that grows past the shown one does not take its place. The ECharts code loads only
+when the section comes within 300px of the screen (`landing/DESIGN.md` § Charts). If that code cannot load or start, the
+section stays: the scores show as a visible table in place of the bars, the pie's empty ring is hidden, and code that never
+loaded is fetched again when the part next changes.
+
 The worker refreshes a listing at the end of a benchmark's rebuild pass (`refresh_listed`), in its own transaction,
 after the watched-group check and even when that check raised, so a launch that keeps breaking cannot hold the page
 back. A refresh failure raises for the pass's retry and keeps `refreshed_at`, so an admin sees the stale time and presses "Refresh public page"; a `ge-ingest` command that fails its refresh logs that step. A pass locks its listing row (`FOR NO KEY UPDATE`) before it reads, so the worker's pass and a command's run in turn and the later one builds on what the first committed; the weaker lock leaves the row's key check free, so the status trigger can insert a listing's first `status` part while a pass holds it. A pass rewrites only the parts whose content changed. A leaderboard rebuild is gated on a digest
 of the stored page and orders, and a `runs` part on a fingerprint of its members' places and runs and of which benchmarks running those tasks are
-published; both hashes live in `public_benchmarks.source_digests`,
+published; the `analysis` part is gated on the leaderboard's digest plus the labels of each member version and the
+registry's wording of its terms, and held while a run is going. All of these hashes live in `public_benchmarks.source_digests`,
 which Zero does not replicate. The `public_benchmark_status` triggers copy the setup's `scores_updating` and `scores_stale` flags into the
 `status` part in the transaction that changes either, and when the setup's stored page row is inserted or deleted (no row
 reads as neither), so "Updating", or the app's "Scores may be stale: their last update failed." after a failed score
@@ -1221,7 +1302,14 @@ members visible to the caller (`visible_to`), so a share reader's missing-task l
 never name a member hidden from them, such as an unapproved skill2env task.
 The model, reasoning, harness and options stay locked; the judge may change, and since
 2026-11-11 so may the agent's credential (`agent_credential_id`, on both routes, as on the
-public completion). A round recorded at the CLI's default replays with no level. An exact
+public completion). A round recorded at the CLI's default replays with no level. A replay
+pins the round's stored CLI version when it is a bare version (`_replay_version`); a round
+stored with captured warning text, or with no version, is refused with a reason that quotes
+the stored text's last line and names the repair (since 2026-11-13, issue 1569), on every row
+kind, harness and execution lane, because a replay is ingested under the bare version and
+would fill another round. The same refusal covers a regrade-only plan. One production round
+(OpenHands, measured 2026-11-13) is stored that way and stays refused until its rows are
+repaired. An exact
 Standard row keeps its CLI version. A pooled row (a model group, or a saved comparison
 that pools across runs) lists the versions its group admits for the source run's harness,
 newest release first (`harness_versions`), pre-set to the source run's (`harness_version`),
@@ -1572,8 +1660,11 @@ worker's start re-projects, once, each family whose stored usage still lists suc
 (`score_projection.queue_unstarted_receipts`).
 Each category reports complete-attempt coverage;
 cost also reports attempts with any known subtotal. The table and Details print tokens, times
-and costs with no "partial" suffix (an estimate stays labeled `estimated`); each usage cell's
-hover title keeps the coverage counts and pricing basis.
+and costs with no "partial" suffix (the app labels an estimate `estimated`); each usage cell's
+hover title keeps the coverage counts and pricing basis. The public site's leaderboard shows no
+`estimated` label or title: `cost_estimated` is true when any one counted receipt's
+cost was estimated (`aggregate_usage` ORs it), so about 1 run in 100 without its own figure
+marked every Claude Code row of RandomBench as estimated; see "The public site's listing".
 The API sums each scored attempt's measured trial completion duration, including
 parallel attempts independently, and computes average agent and trial durations
 from observed original-execution timestamps, retaining separate coverage counts.
@@ -1587,11 +1678,10 @@ totals, and evidence shows each attempt's duration and Details its average. In a
 with a complete round, an attempt outside it still shows its stored duration in evidence but adds
 to no total (`order_page` times ranked and in-progress rows alike). A row with no complete round
 (2026-11-02) instead sums each covered task's mean over its attempts, for tokens, completion time
-and cost, labelled `over N of T tasks` and shown in the lighter font an unfinished row takes; a task is the selected task `covered_tasks` counts
+and cost, shown in the lighter font an unfinished row takes with no coverage label (the row's task count states it); a task is the selected task `covered_tasks` counts
 (evidence `task_key`), so versions a group combines give one mean. This holds on every lane: Model groups shows it in the
 table cells, and Standard's `In progress · unranked` list on a line under the row
-(`leaderboardCoveredUsageLine`). Its title names how many selected tasks have no
-counted attempt (`task_count - covered_tasks`) and, with no round to divide by, says completion
+(`leaderboardCoveredUsageLine`). Its title is the usage title alone, naming no uncovered tasks, and, with no round to divide by, says completion
 time includes setup and grading instead of the per-round sentence: a run can finish with one task's attempts
 excluded, for example ungraded, so no round completes. A row with nothing counted still shows
 `—`, and `Not recorded` stays for usage an attempt did not record. Pages stored before this

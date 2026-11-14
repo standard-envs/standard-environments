@@ -118,7 +118,9 @@ settings section it opens, so a reader never gets a control for a section they c
 
 Scroll to selection is opt-in. Registered targets connect controls and guide
 passages in both directions through the tree and inline links without a separate
-per-target button row at the bottom of the article. When revealing a target on
+per-target button row at the bottom of the article. The reader ignores a page binding whose
+key is not in `DOCS_TARGETS`. One example is the `registry` binding that an installation's
+imported Registry guide keeps after the Registry page was removed (#1791). When revealing a target on
 the current route whose `href` carries a different query string (such as
 `/settings?section=...`), the provider pushes the target URL before focusing its
 control. On opening, a visible contextual control takes precedence
@@ -148,6 +150,9 @@ setup falls back to Evaluations (`/tasks`), including from the benchmark builder
 and `Build with agent` alongside `My benchmarks`, `Forks`, and `Evaluations`; Task QA falls
 back to the benchmark library, remains pending through the Community list, and
 appears on custom benchmark details. Other benchmark route families cancel it. Selecting its tab can follow that context.
+The Analyze board's Sector section carries `analyze-sectors` (the `/benchmarks` route family, bound to the
+Analyze guide's Sectors section). Where that section is not on screen, a reveal shows the target's notice, opens
+the benchmark library when the viewer is outside the benchmark routes, and stays pending until the section mounts.
 Choosing another guide through selection or browser history, or leaving the
 destination route family, cancels the pending reveal. The initial route transition
 and navigation within that family keep it pending. On narrow screens an explicit reveal closes the reader, while automatic

@@ -58,7 +58,7 @@ def test_main_caps_lanes_without_increasing_each_lanes_resources(
         assert planned == [["test_one.py"]] and args == []
         assert entered == [budget]
         assert budget.lanes == lanes
-        assert budget.memory_mb == 1024 * lanes and budget.cpus == lanes
+        assert budget.memory_mb == 1536 * lanes and budget.cpus == lanes
         return 0
 
     class _Slots:
@@ -140,12 +140,12 @@ def test_a_capped_machine_runs_inside_a_scope_without_swap(
     monkeypatch.setattr(bounded_suite.platform, "system", lambda: "Linux")
     scope = [
         *("systemd-run", "--user", "--scope", "--quiet", "--collect"),
-        *("-p", "MemoryMax=2048M", "-p", "MemorySwapMax=0", "-p", "CPUQuota=200%"),
+        *("-p", "MemoryMax=3072M", "-p", "MemorySwapMax=0", "-p", "CPUQuota=200%"),
         "--",
     ]
     assert bounded_suite.wrapper(bounded_suite.sized_budget(GATE, 26)) == scope
     gate = bounded_suite.wrapper(GATE)
-    assert "MemoryMax=1024M" in gate and "CPUQuota=100%" in gate
+    assert "MemoryMax=1536M" in gate and "CPUQuota=100%" in gate
     assert "nice" not in gate
 
 
@@ -194,9 +194,9 @@ def test_a_scope_counts_as_a_cap_only_when_its_cgroup_shows_the_limits(
 def test_a_gate_takes_a_lane_per_25_test_files_up_to_four(
     files: int, lanes: int
 ) -> None:
-    """698 files on one lane ran six hours; each lane keeps its own 1 GB and core."""
+    """698 files on one lane ran six hours; each lane keeps its own 1.5 GB and core."""
     sized = bounded_suite.sized_budget(GATE, files)
-    assert (sized.lanes, sized.memory_mb, sized.cpus) == (lanes, 1024 * lanes, lanes)
+    assert (sized.lanes, sized.memory_mb, sized.cpus) == (lanes, 1536 * lanes, lanes)
 
 
 def test_only_the_lanes_free_now_are_used_and_the_run_says_so(
@@ -248,7 +248,7 @@ def test_a_capped_scope_holds_only_the_lanes_free_when_it_starts(
         monkeypatch.setenv(name, "")
         monkeypatch.delenv(name)
     bounded_suite.enter(bounded_suite.sized_budget(GATE, 100))
-    assert {"MemoryMax=1024M", "CPUQuota=100%"} <= set(started[0])
+    assert {"MemoryMax=1536M", "CPUQuota=100%"} <= set(started[0])
     assert os.environ["GE_TEST_MAX_LANES"] == "1"
 
 
@@ -266,6 +266,7 @@ def test_an_uncapped_gate_runs_at_a_lower_priority_with_pools_held_to_a_lane(
         monkeypatch.delenv(name)
     bounded_suite.enter(GATE)
     assert {os.environ[pool] for pool in bounded_suite.POOLS} == {"1"}
+    assert os.environ[bounded_suite.SHARE] == "1536"
 
 
 @pytest.mark.parametrize(
@@ -316,6 +317,31 @@ def test_the_guard_kills_the_tree_of_a_lane_past_its_share_and_only_that_lane(
 
     bounded_suite.guard(250, lambda: [10, 20], over, stop, read_once)
     assert over == {10} and sorted(set(killed)) == [10, 11]
+
+
+def test_the_gate_share_holds_the_measured_worker_and_temporal_tree(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """test_worker_queue_idle.py's tree as measured on 2026-11-14 (1159 MB) is kept."""
+    monkeypatch.setattr(bounded_suite, "INTERVAL", 0.01)
+    killed: list[int] = []
+    monkeypatch.setattr(bounded_suite.os, "kill", lambda pid, sig: killed.append(pid))
+    sizes = (482, 367, 214, 45, 32, 19)
+    assert sum(sizes) == 1159
+    table = f"10 1 {sizes[0] * 1024}\n" + "".join(
+        f"{11 + i} 10 {mb * 1024}\n" for i, mb in enumerate(sizes[1:])
+    )
+    over: set[int] = set()
+    stop = threading.Event()
+
+    def read_once() -> str:
+        """The table, ending the guard on its first read."""
+        stop.set()
+        return table
+
+    share = bounded_suite.BUDGETS["gate"].memory_mb
+    bounded_suite.guard(share, lambda: [10], over, stop, read_once)
+    assert over == set() and killed == []
 
 
 def test_the_guard_keeps_reading_after_the_table_cannot_be_read(
