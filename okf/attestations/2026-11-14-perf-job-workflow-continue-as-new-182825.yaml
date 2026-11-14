@@ -1,0 +1,21 @@
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/perf-job-workflow-continue-as-new"
+  at: "2026-11-14T23:11:47Z"
+  kind: reread
+  status: pass
+  method: "Read the JobWorkflow loop passage (first_execution_run_id stable across continue-as-new) and the timerless-wait passage against job_workflow.py run/_wait/_continue_after_wait and test_job_workflow.py; the rest of the note was not re-read."
+  details: "JobWorkflow continues as new after each wait (patch continue-after-wait-v1/<n>), carrying last_phase; why the wait count is in the patch id."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/perf-job-workflow-continue-as-new"
+  at: "2026-11-14T23:11:52Z"
+  kind: reread
+  status: pass
+  method: "Read the Workflow sandbox (2026-10-19) section against temporal_client.py WORKFLOW_RUNNER and the new tests; added the 2026-11-14 TMPRL1101 paragraph from the measured incident data; other sections not re-read."
+  details: "Records the replay-storm cause of the 2026-11-07..14 deadlocks and the continue-as-new fix with its tests."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/perf-job-workflow-continue-as-new"
+  at: "2026-11-14T23:11:57Z"
+  kind: reread
+  status: pass
+  method: "Searched the note for JobWorkflow, continue-as-new, wake, replay and history; read the parameter table rows s and e and the Refreshing the numbers list; the rest of the note was not read."
+  details: "The s/e refresh method now sums every run of a job's continue-as-new chain; measured values unchanged and marked as pre-change."

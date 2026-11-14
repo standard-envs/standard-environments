@@ -26,6 +26,9 @@ _LONG = timedelta(days=16)
 #: Waits hold no timer: a due time is the row's `due_at`, and the dispatcher wakes it.
 #: Runs that carry this marker replay; none older is open (see `deprecate_patch`).
 TIMERLESS_WAITS = "timerless-waits-v1"
+#: A run continues as new once a wait ends, so a cold worker replays one wait, not all
+#: (2026-11-14: a queued job held 1,053 events after 36 wakes; 414 deadlocks in 7 days).
+CONTINUE_AFTER_WAIT = "continue-after-wait-v1"
 
 
 @workflow.defn(name="JobWorkflow")
@@ -33,6 +36,7 @@ class JobWorkflow:
     def __init__(self) -> None:
         self._woken = False
         self._heartbeat = timedelta(minutes=2)
+        self._waits = 0
 
     @workflow.signal
     def wake(self) -> None:
@@ -70,6 +74,14 @@ class JobWorkflow:
                 retry_policy=_STEP_RETRY,
             )
         await workflow.wait_condition(lambda: self._woken)
+        self._waits += 1
+
+    def _continue_after_wait(self) -> bool:
+        """True once a wait has ended; a new patch id per wait lets a run opened before
+        the change, whose replayed waits answered False, continue at its next wait."""
+        return self._waits > 0 and workflow.patched(
+            f"{CONTINUE_AFTER_WAIT}/{self._waits}"
+        )
 
     @workflow.run
     async def run(self, request: JobInput) -> str:
@@ -93,7 +105,10 @@ class JobWorkflow:
             return "stale"
         workflow.deprecate_patch(TIMERLESS_WAITS)
         while True:
-            if workflow.info().is_continue_as_new_suggested():
+            if (
+                workflow.info().is_continue_as_new_suggested()
+                or self._continue_after_wait()
+            ):
                 workflow.continue_as_new(
                     JobInput(
                         job_id=request.job_id,
@@ -189,4 +204,4 @@ class JobWorkflow:
         )
 
 
-__all__ = ["TIMERLESS_WAITS", "JobWorkflow"]
+__all__ = ["CONTINUE_AFTER_WAIT", "TIMERLESS_WAITS", "JobWorkflow"]
