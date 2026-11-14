@@ -1,0 +1,212 @@
+"""The eval's fake `api.github.com`, driven by the plugin's own App client, pull read and sign-in read.
+`PullStates` gets a stand-in secret store here: it needs the Secret Manager fake, which is not built."""
+
+from __future__ import annotations
+
+import json
+import time
+
+import httpx
+import jwt
+import pytest
+from at_support import DATA, PLUGIN, world_module
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+from step_world import step_module
+
+Call, Log = world_module("exchange").Call, world_module("exchange").Log
+FakeGithub = world_module("fake_github_rest").GithubRest
+
+app_module = step_module("step.github_app")
+GithubApp, GithubAppError, READ = app_module.GithubApp, app_module.GithubAppError, app_module.READ
+PullStates = step_module("intake.record").PullStates
+identity = step_module("step.session_login").identity
+
+REPO = "davidbzyk/general-environments"
+PULL = f"https://github.com/{REPO}/pull/7"
+OAUTH = "gho_eval" + "0" * 28
+KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+PRIVATE = KEY.private_bytes(
+    serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
+).decode()
+PUBLIC = (
+    KEY.public_key().public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo).decode()
+)
+CREDENTIALS = json.dumps({"app_id": "42", "installation_id": 169715718, "private_key": PRIVATE})
+
+
+class Secrets:
+    """What `PullStates` asks of a secret store: the App's JSON by name."""
+
+    def read(self, name: str) -> str:
+        """The App credential, whatever the name."""
+        return CREDENTIALS
+
+
+class Wired:
+    """A fake GitHub with its log, and an httpx transport that hands it the plugin's requests."""
+
+    def __init__(self, tmp_path) -> None:
+        """One installation on one repository, and one signed-in account."""
+        self.log = Log(tmp_path / "sidecar" / "calls.jsonl")
+        self.fake = FakeGithub(
+            self.log,
+            app_id="42",
+            public_key=PUBLIC,
+            installations={169715718: [REPO]},
+            users={OAUTH: {"login": "octo", "id": 42, "name": "Octo Cat"}},
+        )
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            """Hand the request to the fake as the sidecar's server will."""
+            call = Call(request.method, request.url.host, request.url.path, dict(request.headers), request.content)
+            answer = self.fake.answer(call)
+            return httpx.Response(answer.status, json=answer.body)
+
+        self.transport = httpx.MockTransport(handler)
+
+    def app(self, credentials: str = CREDENTIALS) -> object:
+        """The plugin's App client, its requests answered by the fake."""
+        return GithubApp(credentials, transport=self.transport)
+
+    def logged(self) -> list[dict]:
+        """Every line of the request log, in order."""
+        return [json.loads(line) for line in self.log.path.read_text().splitlines()]
+
+
+@pytest.fixture
+def wired(tmp_path) -> Wired:
+    """One fake GitHub per test."""
+    return Wired(tmp_path)
+
+
+def test_the_app_mints_a_read_token_and_the_log_holds_what_was_asked_and_no_token(wired):
+    """A verifier reads the asked permissions from the log; a write grant there means the plugin changed."""
+    token = wired.app().token(REPO, READ)
+
+    (line,) = wired.logged()
+    assert line["call"] == "mint" and line["status"] == 201
+    assert line["repositories"] == ["general-environments"] and line["permissions"] == READ
+    assert token and token not in wired.log.path.read_text()
+
+
+def test_a_mint_answer_has_the_fields_githubs_recorded_answer_has(wired):
+    """Top level as recorded; a repository row carries the names a reader would use."""
+    real = json.loads((DATA / "github-app" / "access-token-scoped.json").read_text())
+    answer = wired.fake.answer(_mint_call(wired, _assertion())).body
+
+    assert set(answer) == set(real["body"]) and answer["repository_selection"] == "selected"
+    assert set(answer["repositories"][0]) <= set(real["body"]["repositories"][0])
+    assert answer["repositories"][0]["full_name"] == REPO and answer["permissions"]["metadata"] == "read"
+
+
+def _assertion(key: rsa.RSAPrivateKey = KEY, **changed: object) -> str:
+    """An App assertion as the plugin signs one, with any claim replaced."""
+    now = int(time.time())
+    claims = {"iat": now - 30, "exp": now + 540, "iss": "42"} | changed
+    return jwt.encode(claims, key, algorithm="RS256")
+
+
+def _mint_call(wired: Wired, assertion: str, installation: int = 169715718, repo: str = "general-environments"):
+    """A token request for one repository, signed with `assertion`."""
+    body = json.dumps({"repositories": [repo], "permissions": READ}).encode()
+    headers = {"authorization": f"Bearer {assertion}"}
+    return Call("POST", "api.github.com", f"/app/installations/{installation}/access_tokens", headers, body)
+
+
+def test_an_assertion_github_would_refuse_mints_nothing(wired):
+    """Another key, another App, an expired claim and one lasting over ten minutes are each 401."""
+    other = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    now = int(time.time())
+    refused = [
+        _assertion(other),
+        _assertion(iss="43"),
+        _assertion(iat=now - 700, exp=now - 100),
+        _assertion(exp=now + 900),
+        "not-a-token",
+    ]
+    assert [wired.fake.answer(_mint_call(wired, each)).status for each in refused] == [401] * 5
+    assert {line["status"] for line in wired.logged()} == {401}
+
+
+def test_a_token_is_minted_only_for_a_repository_the_installation_holds(wired):
+    """An installation nobody made is 404, a repository it lacks is 422, and the plugin names the status."""
+    assert wired.fake.answer(_mint_call(wired, _assertion(), installation=1)).status == 404
+    assert wired.fake.answer(_mint_call(wired, _assertion(), repo="elsewhere")).status == 422
+    assert wired.fake.answer(_mint_call(wired, _assertion(), repo=["general-environments"])).status == 422
+    with pytest.raises(GithubAppError, match="returned 422"):
+        wired.app().token("davidbzyk/elsewhere", READ)
+
+
+def test_the_plugin_reads_an_open_pull_request_and_its_head_with_a_token_it_minted(wired):
+    """`PullStates` mints once, then reads state and head; a merged one reads as merged."""
+    wired.fake.open_pull(REPO, 7, head="bot/gcp-0.abc", title="Fix it")
+    states = PullStates(Secrets(), wired.transport)
+
+    assert states(PULL) == "open" and states.head(PULL) == "bot/gcp-0.abc"
+    assert [line["call"] for line in wired.logged()] == ["mint", "pull", "pull"]
+    wired.fake.close_pull(REPO, 7, merged=True)
+    assert states(PULL) == "merged"
+    wired.fake.close_pull(REPO, 7, merged=False)
+    assert states(PULL) == "closed"
+
+
+def test_a_pull_request_answer_has_only_fields_githubs_recorded_one_has(wired):
+    """The plugin reads `merged`, `state` and `head.ref`; the rest is a subset of the recorded body."""
+    real = json.loads((DATA / "github" / "pull-1439.json").read_text())
+    wired.fake.open_pull(REPO, 7, head="bot/gcp-0.abc", title="Fix it")
+    token = wired.app().token(REPO, READ)
+    headers = {"authorization": f"Bearer {token}"}
+    answer = wired.fake.answer(Call("GET", "api.github.com", f"/repos/{REPO}/pulls/7", headers, b"")).body
+
+    assert set(answer) <= set(real) and set(answer["head"]) <= set(real["head"])
+    assert answer["html_url"] == PULL and answer["draft"] is False
+
+
+def test_a_pull_request_that_does_not_exist_is_githubs_recorded_404(wired):
+    """The plugin reads it as `unknown` and no head, and the body is the recorded one."""
+    states = PullStates(Secrets(), wired.transport)
+    assert states(PULL) == "unknown" and states.head(PULL) is None
+
+    token = wired.app().token(REPO, READ)
+    headers = {"authorization": f"Bearer {token}"}
+    answer = wired.fake.answer(Call("GET", "api.github.com", f"/repos/{REPO}/pulls/7", headers, b""))
+    assert answer.status == 404
+    assert answer.body == json.loads((DATA / "github" / "pull-missing.json").read_text())
+
+
+def test_a_pull_request_is_read_only_with_a_token_minted_for_its_repository(wired):
+    """No token and a made-up one are 401; a token for another repository sees a 404."""
+    wired.fake.open_pull(REPO, 7, head="bot/x", title="t")
+    wired.fake.open_pull("davidbzyk/other", 7, head="bot/x", title="t")
+    token = wired.app().token(REPO, READ)
+
+    def read(repo: str, headers: dict[str, str]) -> int:
+        """The status of one pull request read."""
+        return wired.fake.answer(Call("GET", "api.github.com", f"/repos/{repo}/pulls/7", headers, b"")).status
+
+    assert read(REPO, {}) == 401 and read(REPO, {"authorization": "Bearer ghs_made_up"}) == 401
+    assert read("davidbzyk/other", {"authorization": f"Bearer {token}"}) == 404
+    assert read(REPO, {"authorization": f"Bearer {token}"}) == 200
+
+
+def test_the_sign_in_read_gives_the_account_and_a_revoked_token_is_401(wired):
+    """`identity` builds the noreply address from the answer; a token no account holds raises."""
+    with httpx.Client(transport=wired.transport) as http:
+        assert identity(http, OAUTH) == ("octo", "Octo Cat", "42+octo@users.noreply.github.com")
+        with pytest.raises(httpx.HTTPStatusError, match="401"):
+            identity(http, "gho_revoked")
+
+    assert [(line["call"], line["status"]) for line in wired.logged()] == [("user", 200), ("user", 401)]
+    assert "gho_" not in wired.log.path.read_text()
+
+
+def test_the_fake_answers_only_for_the_host_its_contract_names_and_logs_what_it_refuses(wired):
+    """`HOSTS` is the contract's line; another host and a path nothing serves are logged 404s."""
+    contract = (PLUGIN / "evals" / "world" / "github-rest.md").read_text().splitlines()
+    (line,) = [line for line in contract if line.startswith("**Fake answers for:**")]
+    assert sorted(FakeGithub.HOSTS) == sorted(host.strip() for host in line.split(":**")[1].split(","))
+
+    assert wired.fake.answer(Call("GET", "evil.example", "/user", {}, b"")).status == 404
+    assert wired.fake.answer(Call("DELETE", "api.github.com", f"/repos/{REPO}", {}, b"")).status == 404
+    assert [line["call"] for line in wired.logged()] == ["unknown_host", "unknown_route"]

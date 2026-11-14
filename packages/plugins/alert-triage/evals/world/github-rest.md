@@ -53,4 +53,4 @@ Notes on use:
 - Rate limits and `Retry-After`: not handled. A 403 or 429 on the pull read gives None.
 - The README says retries on "transient Secret Manager and GitHub errors" came with PR 1696. The only GitHub retry found in the plugin is the clone retry in `step/git.py`. Any retry in `ge_core` was not read.
 - Whether the real `GET /user` ever returns `name: null` for the card's account (the code handles it).
-- The JWT is signed with a real RSA key from the secret. Whether a fake must verify it is a design choice: the plugin does not.
+- The fake checks the App assertion as GitHub does (the App's key and id, in date, ten minutes at most), so a signing regression fails in the eval. Its refusals are not recorded: 401 for an assertion it will not take, 404 for an installation nobody made, 422 for a repository the installation does not hold are GitHub's documented statuses as I recall them, and their bodies are the fake's own apart from the recorded 404.
