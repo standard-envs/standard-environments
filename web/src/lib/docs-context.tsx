@@ -240,6 +240,8 @@ export function DocsProvider({ children }: { children: ReactNode }) {
     /** Follow declared targets without canceling the app's ordinary interactions. */
     function followTarget(event: MouseEvent | FocusEvent) {
       if (revealingFocus.current) return;
+      // A control that opens a guide itself keeps it; the target around it must not replace it (#1795).
+      if (event.target instanceof Element && event.target.closest("[data-docs-opens-guide]")) return;
       const element = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-docs-follow-target], [data-docs-target]:not([data-docs-workspace])") : null;
       const key = element?.dataset.docsFollowTarget ?? element?.dataset.docsTarget;
       const target = DOCS_TARGETS.find(/** Find the registered documentation target. */ (item) => item.key === key);

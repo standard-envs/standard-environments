@@ -1,8 +1,21 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { FourRowScroll } from "./four-row-scroll";
+import { FourRowScroll, heightWithDetailRows } from "./four-row-scroll";
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+/** A row counts every row after it up to the next leader, and no row of the next group. */
+it("adds the detail rows under a leader row up to the next leader", () => {
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    return { height: Number(this.dataset.height) } as DOMRect;
+  });
+  render(<table><tbody>
+    <tr data-lead data-height="10" /><tr data-height="20" /><tr data-height="30" /><tr data-lead data-height="40" />
+  </tbody></table>);
+  const [first, second] = Array.from(document.querySelectorAll<HTMLElement>("tr[data-lead]"));
+  expect(heightWithDetailRows(first, "data-lead")).toBe(60);
+  expect(heightWithDetailRows(second, "data-lead")).toBe(40);
+});
 
 /** The viewport follows measured rows rather than a screen-height approximation. */
 it("fits the header and four rows while retaining later rows for scrolling", () => {

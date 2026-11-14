@@ -1,4 +1,5 @@
 import { humanPreferenceWireSchema } from "@/lib/human-preference";
+import { unrecordedReasonWireSchema } from "@/lib/leaderboard-unrecorded";
 import { retainedMetricsSchema } from "@/lib/retained-metrics";
 /**
  * The API seam.
@@ -216,6 +217,8 @@ export const trialWireSchema = z.object({
   credential_source: credentialSourceWireSchema.optional().default("unknown"),
   /* 430: this trial's own job REWARDKIT_JUDGE/_MODEL selectors, when it ran one. */
   judge: judgeSelectorsWireSchema.nullable().optional().default(null),
+  /* 1777: why no leaderboard can record this trial; null when one can. */
+  leaderboard_unrecorded: unrecordedReasonWireSchema.nullable().optional().default(null),
   exception_type: z.string().nullable(),
   /* 166: the platform's attempt classification. `failed` means the agent
      phase never produced a gradable answer; its rewards are errored. */
@@ -1187,17 +1190,19 @@ export async function fetchAgentVerdicts(
   return { verdicts, unreadable };
 }
 
-/** One picked agent's full row: its model catalogs, credential choices and routes,
- *  with stored CLI lists read at `version` (default the newest release). */
+/** One picked agent's full row at `version` (default the newest release); a choice's
+ *  model list is read only for the preferred credential and `credentialIds`. */
 export async function fetchAgentModels(
   name: string,
   signal?: AbortSignal,
   version?: string,
   pluginPicks = false,
+  credentialIds: readonly string[] = [],
 ): Promise<AgentRosterEntry> {
   const query = new URLSearchParams({ compact_models: "true", agent: name });
   if (version) query.set("version", version);
   if (pluginPicks) query.set("plugin_picks", "true");
+  for (const id of credentialIds) query.append("credential", id);
   const { rows, sharedModels } = await fetchAgentRosterRows(query, signal);
   const [row] = rows;
   if (rows.length !== 1 || rosterRowName(row) !== name) {

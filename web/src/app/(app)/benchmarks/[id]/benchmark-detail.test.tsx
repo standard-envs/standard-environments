@@ -6,6 +6,7 @@ import type { CorpusQuery, CorpusTaskPage } from "@/data/dataset-client";
 import { formatViewerTimestamp } from "@/lib/utils";
 import * as datasetApi from "@/data/dataset-client";
 import { qualifiedTaskName } from "@/data/dataset-client";
+import * as personNamesApi from "@/data/person-names-client";
 import * as runGroupsApi from "@/data/run-groups-client";
 import type { Run } from "@/data/runs-client";
 import * as runsApi from "@/data/runs-client";
@@ -126,6 +127,8 @@ beforeEach(() => {
     runCounts: new Map<string, number>(), gradedTrialCounts: new Map<string, number>(),
     truncated: false,
   });
+  // Task orgs that are people are named by one names read; no account by default.
+  vi.spyOn(personNamesApi, "fetchPersonNames").mockResolvedValue(new Map());
   // The Runs tab reads the live runs API (ruling 6, 2026-08-27). Default to
   // an empty, deployed answer; the runs block below serves real rows.
   vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(EMPTY_RUN_PAGE);
@@ -142,6 +145,26 @@ afterEach(() => {
 
 
 describe("BenchmarkDetail", () => {
+  it("reads a personal org in the Tasks table as the person, with the raw org/name on hover", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1, "dev-contributor"), task(2)],
+      total: 2,
+      limit: 50,
+      offset: 0,
+    });
+    const names = vi.mocked(personNamesApi.fetchPersonNames).mockResolvedValue(
+      new Map([["dev-contributor", { name: "Dev Contributor", role: "contributor" }]]),
+    );
+
+    renderDetail(APEX_AGENTS_ID);
+
+    const label = await screen.findByTitle("dev-contributor/apex-1");
+    expect(label).toHaveTextContent("Dev Contributor/apex-1");
+    expect(names).toHaveBeenCalledWith(["apex-agents", "dev-contributor"], expect.any(AbortSignal));
+    expect(screen.getByText("apex-agents/")).toBeInTheDocument();
+  });
+
   it("blocks selecting a task the API reports as unrunnable, with its reason", async () => {
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({

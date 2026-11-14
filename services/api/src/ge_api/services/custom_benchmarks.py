@@ -38,7 +38,7 @@ from ge_api.services.run_visibility import (
 from ge_api.services.task_access import is_published, public_benchmark
 from ge_api.services.visibility import runnable_to, visible_to
 from ge_core.ports.identity import Principal
-from ge_core.task_taxonomy import TAXONOMY_REGISTRY, TaxonomyAxis
+from ge_core.task_taxonomy import BENCHMARK_TAXONOMY_REGISTRY, TaxonomyAxis
 
 
 class CustomBenchmarkNotFound(LookupError):
@@ -102,10 +102,15 @@ class MemberRow:
 
 
 def _axis_keys(axis: TaxonomyAxis, keys: Sequence[str]) -> tuple[str, ...]:
-    """Validate one axis against the registry: known keys, cap, required primary."""
+    """Validate one axis against the benchmark registry: known keys, its cap and a
+    required primary."""
+    # `multiple` is an ordinary key, valid alone or beside real domains in any order,
+    # so it needs no rule of its own here.
     ordered = tuple(dict.fromkeys(key.strip() for key in keys if key.strip()))
-    policy = TAXONOMY_REGISTRY.policy_for(axis)
-    unknown = [key for key in ordered if TAXONOMY_REGISTRY.term(axis, key) is None]
+    policy = BENCHMARK_TAXONOMY_REGISTRY.policy_for(axis)
+    unknown = [
+        key for key in ordered if BENCHMARK_TAXONOMY_REGISTRY.term(axis, key) is None
+    ]
     if unknown:
         raise CustomBenchmarkInvalid(f"unknown {axis.value} keys: {', '.join(unknown)}")
     if len(ordered) > policy.max_selections:
@@ -168,7 +173,7 @@ async def create_custom_benchmark(
         domain_keys=list(valid.domain_keys),
         capability_keys=list(valid.capability_keys),
         environment_keys=list(valid.environment_keys),
-        taxonomy_version=TAXONOMY_REGISTRY.version,
+        taxonomy_version=BENCHMARK_TAXONOMY_REGISTRY.version,
         tags=list(valid.tags),
     )
     # The outer savepoint makes the row and its fill atomic; a refusal takes both.
@@ -522,7 +527,7 @@ async def update_custom_benchmark(
     benchmark.domain_keys = list(valid.domain_keys)
     benchmark.capability_keys = list(valid.capability_keys)
     benchmark.environment_keys = list(valid.environment_keys)
-    benchmark.taxonomy_version = TAXONOMY_REGISTRY.version
+    benchmark.taxonomy_version = BENCHMARK_TAXONOMY_REGISTRY.version
     benchmark.tags = list(valid.tags)
     benchmark.updated_at = datetime.now(UTC)
     await _flush_named(session)

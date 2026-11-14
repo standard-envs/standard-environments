@@ -12,7 +12,6 @@ import type {
   RunTargetSelection,
   StudioLoadRequest,
   StudioLoadStatus,
-  AgentModelRoute,
   UnreadableAgent,
 } from "@/contracts";
 import {
@@ -26,15 +25,22 @@ import {
   harnessOptionLabel,
   nativeRouteLabel,
   selfHostedCatalogFresh,
-  agentOffersByokModel,
+  agentOffersNativeModel,
   agentForCredential,
   credentialChoicesCap,
+  firstSelectableNativeModel,
   byokRouteLabel,
   PLATFORM_KEY_PROVIDER,
   platformProviderLabel,
   platformRouteLabel,
   withSatisfyingCredential,
 } from "@/lib/harness-routing";
+import {
+  byokRouteRefusal,
+  credentialRouteRefusal,
+  targetForCredential,
+  useCredentialSwitch,
+} from "@/components/credential-switch";
 import { LaunchOptionControls } from "@/components/launch-option-controls";
 import {
   DIRECT_SOURCE,
@@ -61,9 +67,12 @@ import {
   carryHarnessVersions,
   catalogIsListing,
   LISTING_DEADLINE_MS,
+  listedCredential,
   listingStalledMessage,
   MAX_COMPARED_VERSIONS,
   resolvedHarnessVersion,
+  rowCredentials,
+  rowKeyOf,
   rowNamed,
   withHarnessVersion,
 } from "@/lib/harness-versions";
@@ -119,36 +128,8 @@ function firstSelectableModel(agent: AgentRosterEntry): string | undefined {
   return firstSelectableRoute(agent)?.providerModelId;
 }
 
-function firstSelectableNativeModel(
-  agent: AgentRosterEntry,
-): string | undefined {
-  const live = agent.modelCatalog.models;
-  if (live) {
-    if (agent.modelCatalog.freshness !== "fresh") return undefined;
-    return live.find((model) => model.available)?.providerModelId;
-  }
-  return agent.modelCatalog.choices[0];
-}
-
-function agentOffersNativeModel(
-  agent: AgentRosterEntry,
-  providerModelId: string | undefined,
-): boolean {
-  if (!providerModelId) return false;
-  const live = agent.modelCatalog.models;
-  if (live) {
-    return (
-      agent.modelCatalog.freshness === "fresh" &&
-      live.some(
-        (model) => model.providerModelId === providerModelId && model.available,
-      )
-    );
-  }
-  return agent.modelCatalog.choices.includes(providerModelId);
-}
-
-/** A card whose release's stored list lacks its model takes that list's default,
- *  so a version switch never keeps a model the release does not list. */
+/** A card with no model, or one its release's stored list lacks, takes that list's
+ *  default once the list is fresh. A switch made mid-listing leaves a card with no model. */
 function targetsOnListedModels(
   targets: readonly RunTargetSelection[],
   rows: ReadonlyMap<string, AgentRosterEntry>,
@@ -156,7 +137,7 @@ function targetsOnListedModels(
   let changed = false;
   const next = targets.map((target) => {
     const row = rows.get(cardRowKey(target));
-    if (!row || target.gateway || !target.providerModelId) return target;
+    if (!row || target.gateway) return target;
     const agent = agentForCredential(row, target.credentialId);
     const catalog = agent.modelCatalog;
     if (!catalog.userListed || catalog.freshness !== "fresh") return target;
@@ -219,6 +200,12 @@ function selectionUsesOrderedRoute(
       target,
     ),
   );
+}
+
+/** True while the main VM is still making `key`'s list on `row`. A row's own catalog is the default
+ *  sign-in's list; each key's list is in its credential choice (#1784). */
+function listingFor(row: AgentRosterEntry, key: string | undefined): boolean {
+  return catalogIsListing(agentForCredential(row, key));
 }
 
 /** An option's refusal from its verdict; the model checks need its full row,
@@ -524,152 +511,6 @@ function routeCredentials(
   );
 }
 
-function credentialSupportsAgent(
-  credential: Credential,
-  agent: AgentRosterEntry,
-): boolean {
-  return (
-    (credential.provider === agent.credentialProvider &&
-      agent.credentialKinds.includes(credential.kind)) ||
-    Boolean(
-      agent.credentialChoices?.some((choice) => choice.credentialId === credential.id),
-    )
-  );
-}
-
-function credentialRouteRefusal(
-  credential: Credential,
-  targets: readonly RunTargetSelection[],
-  agents: readonly AgentRosterEntry[],
-): string | undefined {
-  if (!credential.usable) {
-    return credential.unusableReason ?? "unusable";
-  }
-  const incompatible = targets.find((target) => {
-    const targetAgent = agents.find(
-      (candidate) => candidate.name === target.harness,
-    );
-    return !targetAgent || !credentialSupportsAgent(credential, targetAgent);
-  });
-  if (incompatible) return `cannot run ${incompatible.harness}`;
-  // Picking a credential turns a gateway target native; an ordered run then
-  // needs each converted target ordered-capable, as runTargetRefusal requires.
-  if (targets.length > 1) {
-    const unordered = targets.find((target) => {
-      if (target.gateway !== "litellm") return false;
-      const targetAgent = agents.find(
-        (candidate) => candidate.name === target.harness,
-      );
-      if (!targetAgent) return true;
-      return !agentUsesOrderedRoute(
-        targetAgent,
-        targetForCredential(targetAgent, target, credential),
-      );
-    });
-    if (unordered) {
-      return `ordered runs need live server models (${unordered.harness})`;
-    }
-  }
-  return undefined;
-}
-
-/** OpenRouter discovery is platform-wide; native subscription catalogs may be
- * account-scoped, so a different account must explicitly choose its model. */
-function targetForCredential(
-  agent: AgentRosterEntry,
-  target: RunTargetSelection,
-  credential: Credential,
-): RunTargetSelection {
-  const leavingGateway = agentUsesGatewayRoute(
-    agent,
-    target.providerModelId,
-    target.gateway,
-  );
-  // A model picked under another provider's choice never carries across providers.
-  const fromProvider = agentForCredential(
-    agent,
-    target.gateway ? undefined : target.credentialId,
-  ).credentialProvider;
-  agent = agentForCredential(agent, credential.id);
-  const catalogMatchesCredential =
-    credential.id === agent.satisfyingCredentialId ||
-    agent.credentialProvider === "openrouter";
-  const keepCurrentModel =
-    catalogMatchesCredential &&
-    fromProvider === agent.credentialProvider &&
-    (agentOffersNativeModel(agent, target.providerModelId) ||
-      (agent.credentialProvider === "openrouter" && !leavingGateway));
-  const providerModelId = keepCurrentModel
-    ? target.providerModelId
-    : catalogMatchesCredential
-      ? firstSelectableNativeModel(agent)
-      : undefined;
-  return carryLaunchOptions(agent, target, {
-    harness: agent.name,
-    ...(providerModelId ? { providerModelId } : {}),
-    credentialId: credential.id,
-    credentialSource: credential.credentialSource,
-    ...(keepCurrentModel && target.modelFreshness
-      ? { modelFreshness: target.modelFreshness }
-      : {}),
-  });
-}
-
-/** A BYO gateway route (CheaperInference and kin) picked as a route: the run
- *  goes through the platform gateway funded by that credential. */
-function targetForByokRoute(
-  agent: AgentRosterEntry,
-  target: RunTargetSelection,
-  route: AgentModelRoute,
-  listing?: CredentialModelListing,
-): RunTargetSelection {
-  // A fresh listing is the account's own catalog (Codex r4): the pick must be
-  // in it, and the default comes from it, not from the roster snapshot.
-  const fresh = listing?.freshness === "fresh" ? listing.items : undefined;
-  const listed = (id: string | undefined) =>
-    Boolean(id) && fresh?.some((model) => model.harborModelName === id && model.available);
-  const offered = (id: string | undefined) =>
-    fresh
-      ? listed(id)
-      : Boolean(id) && agentOffersByokModel(agent, id, route.credentialId);
-  const providerModelId = offered(target.providerModelId)
-    ? target.providerModelId
-    : fresh
-      ? fresh.find((model) => model.available)?.harborModelName
-      : route.catalog.models
-        ? route.catalog.models.find((model) => model.available)?.providerModelId
-        : route.catalog.choices[0];
-  return {
-    harness: agent.name,
-    ...(providerModelId ? { providerModelId } : {}),
-    gateway: "litellm",
-    ...(route.credentialId ? { credentialId: route.credentialId } : {}),
-    credentialSource: "byo_api_key",
-  };
-}
-
-/** A BYO gateway route with nothing selectable stays listed, disabled with the
- *  reason (SPEC §8.4a), instead of yielding a model-less target (CodeRabbit, PR 379). */
-function byokRouteRefusal(
-  route: AgentModelRoute,
-  listing?: CredentialModelListing,
-): string | undefined {
-  // The credential's own listing is the live verdict (ticket 424, Codex r2).
-  if (listing?.freshness === "unavailable") {
-    return listing.reason ?? "catalog unavailable";
-  }
-  if (route.catalog.freshness === "unavailable") {
-    return route.catalog.reason ?? "catalog unavailable";
-  }
-  const selectable =
-    listing?.freshness === "fresh"
-      ? listing.items.some((model) => model.available)
-      : route.catalog.models
-        ? route.catalog.models.some((model) => model.available)
-        : route.catalog.choices.length > 0;
-  return selectable ? undefined : "no model available";
-}
-
 //: The API caches a transient listing failure for 15 s (`_FAILURE_TTL_SECONDS`).
 const LISTING_RETRY_MS = 15_000;
 //: A price is admissible for 24 h (`PRICE_MAX_AGE` in ge-core's CheaperInference
@@ -826,8 +667,13 @@ export function AgentSelector({
   ownRoutesOnly?: boolean;
   /** A join: the card stays as its host seeded it, and only the route can change. */
   targetLocked?: boolean;
-  /** Reads a picked agent in full; a target is added from the row this resolves with. */
-  onLoadAgentModels: (name: string) => Promise<AgentRosterEntry>;
+  /** Reads a picked agent in full at `version`, with the list of the sign-in it names; a
+   *  target is added or moved from the row this resolves with. */
+  onLoadAgentModels: (
+    name: string,
+    credentialId?: string,
+    version?: string,
+  ) => Promise<AgentRosterEntry>;
   /** Asks the main VM to list a card's sign-in again (`usePickerRoster.relist`). */
   onRelist?: (pick: CardPick, credentialId: string) => Promise<void>;
 }) {
@@ -982,6 +828,18 @@ export function AgentSelector({
   useEffect(() => {
     latest.current = { rows, targets };
   }, [rows, targets]);
+  /** Emits `next`, built from the latest cards, with those cards' releases, not the ones from the
+   *  render that started the read. Sets `latest` so a pick landing before the re-render sees it. */
+  const applyToLatest = (next: readonly RunTargetSelection[]) => {
+    latest.current = { ...latest.current, targets: emitCarried(latest.current.targets, next) };
+  };
+  /** The sign-in or own key a new card joins, which is the one the run's other cards are on (#1784). */
+  const joinOf = (current: readonly RunTargetSelection[]) => {
+    const first = (maxTargets !== undefined && current.length >= maxTargets
+      ? current.slice(0, -1)
+      : current)[0];
+    return first ? listedCredential(first) : undefined;
+  };
   // A card's picked release arrives after the switch; its list decides the model.
   useEffect(() => {
     if (targetLocked) return;
@@ -993,6 +851,13 @@ export function AgentSelector({
   const pickSeq = useRef(new Map<string, number>());
   // Ends a pick's listing wait, and its live subscription, once a newer pick or unmount supersedes it.
   const pickWaits = useRef(new Map<string, AbortController>());
+  // Each listing wait's read-again trigger; a switch moving the cards to another sign-in or key
+  // fires them, so a waiting pick stops waiting on the old one's list and reads the new one.
+  const pickRereads = useRef(new Map<string, () => void>());
+  const targetsJoin = joinOf(targets);
+  useEffect(() => {
+    for (const reread of pickRereads.current.values()) reread();
+  }, [targetsJoin]);
   // Set at unmount, so a pick whose first read answers afterwards starts no listing wait.
   const unmounted = useRef(false);
   useEffect(() => {
@@ -1005,6 +870,14 @@ export function AgentSelector({
   }, []);
   // Rows picks resolved, for a sibling pick landing before `rows` catches up.
   const resolvedRows = useRef(new Map<string, AgentRosterEntry>());
+  const { switchingCredential, switchCredential, pickByokRoute } = useCredentialSwitch({
+    latest,
+    unmounted,
+    credentialListings,
+    onLoadAgentModels,
+    setPickRefusal,
+    applyToLatest,
+  });
 
   async function pickHarness(name: string) {
     setPickRefusal(null);
@@ -1013,54 +886,83 @@ export function AgentSelector({
     pickSeq.current.set(key, seq);
     pickWaits.current.get(key)?.abort();
     pickWaits.current.delete(key);
+    pickRereads.current.delete(key);
     let wait: AbortController | undefined;
+    // A new card uses the sign-in or own key the run's cards are on, so its read names it (#1784).
+    let join = joinOf(targets);
     const loaded = rowNamed(rows, name);
-    if (loaded && !catalogIsListing(loaded)) {
-      addHarness(name, loaded, targetRows, targets);
+    // Re-read on purpose (#1784 review): `join`'s list loads only once a read names it, and a
+    // harness that cannot use `join` is a disabled option ("different satisfying credential").
+    const loadedNamesJoin =
+      !join ||
+      loaded?.satisfyingCredentialId === join ||
+      (loaded !== undefined &&
+        rowCredentials(targets, rowKeyOf(loaded)).split(",").includes(join));
+    if (loaded && !listingFor(loaded, join) && loadedNamesJoin) {
+      addHarness(name, agentForCredential(loaded, join), targetRows, targets);
       // Every pick re-reads the agent's models, so a kept row never ages.
-      void onLoadAgentModels(name).catch(() => undefined);
+      void onLoadAgentModels(name, join).catch(() => undefined);
       return;
     }
     setPendingHarness(name);
     setLoadingHarnesses((loading) => [...loading.filter((n) => n !== name), name]);
     try {
-      // This runs in a click handler, not render; it records when the read began, so a change during it is caught.
-      // eslint-disable-next-line react-hooks/purity
-      const readAt = Date.now();
-      let row = await onLoadAgentModels(name);
-      if (unmounted.current) return;
-      // A first-time sign-in has no list yet: re-read when the main VM stores one,
-      // or say it has not once the wait runs out.
-      if (catalogIsListing(row)) {
-        if (seq !== pickSeq.current.get(key)) return;
-        setPickRefusal(`${name}: ${catalogUnavailableReasonLabel("listing")}`);
-        const listings = liveSubject.listings(viewerId);
-        wait = new AbortController();
-        pickWaits.current.set(key, wait);
-        row = await readUntil(live, {
-          subjects: listings ? [listings] : [],
-          read: () => onLoadAgentModels(name),
-          done: (next) => !catalogIsListing(next),
-          deadlineMs: LISTING_DEADLINE_MS,
-          timeout: () => new Error(listingStalledMessage(name)),
-          cancelled: () => seq !== pickSeq.current.get(key),
-          since: readAt,
-          signal: wait.signal,
-        });
-        if (seq !== pickSeq.current.get(key)) return;
+      let row: AgentRosterEntry | undefined;
+      // A switch that lands during the read moves the cards, so the row is read again naming their
+      // sign-in or key.
+      while (row === undefined) {
+        const named = join;
+        // This runs in a click handler, not render; it records when the read began, so a change during it is caught.
+        // eslint-disable-next-line react-hooks/purity
+        const readAt = Date.now();
+        let read = await onLoadAgentModels(name, named);
+        if (unmounted.current) return;
+        // The run's sign-in or key has no stored list yet: re-read when the main VM stores one, or say
+        // it has not once the wait runs out; a switch that landed during the read skips the wait.
+        if (listingFor(read, named) && joinOf(latest.current.targets) === named) {
+          if (seq !== pickSeq.current.get(key)) return;
+          setPickRefusal(`${name}: ${catalogUnavailableReasonLabel("listing")}`);
+          const listings = liveSubject.listings(viewerId);
+          wait = new AbortController();
+          pickWaits.current.set(key, wait);
+          read = await readUntil(live, {
+            subjects: listings ? [listings] : [],
+            read: () => onLoadAgentModels(name, named),
+            done: (next) => !listingFor(next, named),
+            deadlineMs: LISTING_DEADLINE_MS,
+            timeout: () => new Error(listingStalledMessage(name)),
+            cancelled: () =>
+              seq !== pickSeq.current.get(key) || joinOf(latest.current.targets) !== named,
+            since: readAt,
+            signal: wait.signal,
+            onReread: (run) => pickRereads.current.set(key, run),
+          });
+          if (seq !== pickSeq.current.get(key)) return;
+        }
+        join = joinOf(latest.current.targets);
+        // Every read lists the preferred sign-in, which is the row's satisfying one, so only a move
+        // to another sign-in or key costs a read, and a pick whose wait a move ended reads the new one.
+        if (
+          !listingFor(read, join) &&
+          (!join || join === named || join === read.satisfyingCredentialId)
+        ) row = read;
       }
       resolvedRows.current.set(name, row);
       if (seq !== pickSeq.current.get(key)) return;
       setPickRefusal(null);
       const view = latest.current;
       const known = new Map([...resolvedRows.current, ...view.rows]).set(name, row);
-      addHarness(name, row, [...known.values()], view.targets);
+      // The card joins on `join`, so it is judged by that key's list, not the default's.
+      addHarness(name, agentForCredential(row, join), [...known.values()], view.targets);
     } catch (error) {
       if (seq !== pickSeq.current.get(key) || wait?.signal.aborted) return;
       setPendingHarness("");
       setPickRefusal(`${name}: ${error instanceof Error ? error.message : String(error)}`);
     } finally {
-      if (wait && pickWaits.current.get(key) === wait) pickWaits.current.delete(key);
+      if (wait && pickWaits.current.get(key) === wait) {
+        pickWaits.current.delete(key);
+        pickRereads.current.delete(key);
+      }
       setLoadingHarnesses((loading) => loading.filter((n) => n !== name));
     }
   }
@@ -1141,6 +1043,14 @@ export function AgentSelector({
     setPendingHarness("");
   }
 
+  // The pick refusal shows under the harness picker, or in its place on a locked join, where only
+  // the route can change.
+  const refusalAlert = pickRefusal ? (
+    <p role="alert" className="font-mono text-[10.5px] text-warn">
+      {pickRefusal}
+    </p>
+  ) : null;
+
   return (
     <fieldset
       className="grid min-w-0 justify-items-start gap-2"
@@ -1148,7 +1058,7 @@ export function AgentSelector({
       disabled={isLoading}
     >
       <legend className="sr-only">Ordered run targets</legend>
-      {targetLocked ? null : (
+      {targetLocked ? refusalAlert : (
         <div data-launch-step="harness" className="grid gap-1">
           <label
             htmlFor="add-harness"
@@ -1202,11 +1112,7 @@ export function AgentSelector({
               loading {loadingHarnesses.join(", ")} models…
             </p>
           ) : null}
-          {pickRefusal ? (
-            <p role="alert" className="font-mono text-[10.5px] text-warn">
-              {pickRefusal}
-            </p>
-          ) : null}
+          {refusalAlert}
         </div>
       )}
       {!atCap && !targetLocked && addable.length > 0 ? (
@@ -1244,6 +1150,7 @@ export function AgentSelector({
                     type="button"
                     className="font-mono text-[10px] text-faint hover:text-err"
                     aria-label={`Remove ${target.harness} target`}
+                    disabled={switchingCredential}
                     onClick={() =>
                       onTargetsChange(targets.filter((_item, itemIndex) => itemIndex !== index))
                     }
@@ -1574,6 +1481,9 @@ export function AgentSelector({
                       id={`target-${index}-route`}
                       aria-label={`${target.harness} route`}
                       className="h-7 rounded-sm border border-[var(--field-border)] bg-elev px-2 font-mono text-xs text-muted"
+                      // A switch disables every card's route select until its reads land; card and
+                      // model edits stay enabled, and the switch applies to the cards as they are then.
+                      disabled={switchingCredential}
                       value={routeValue}
                       onChange={(event) => {
                         if (event.target.value.startsWith("byok:")) {
@@ -1581,20 +1491,7 @@ export function AgentSelector({
                             (r) => `byok:${r.credentialId}` === event.target.value,
                           );
                           if (!byok) return;
-                          onTargetsChange(
-                            targets.map((item, itemIndex) =>
-                              itemIndex === index
-                                ? targetForByokRoute(
-                                    agent,
-                                    item,
-                                    byok,
-                                    byok.credentialId
-                                      ? credentialListings.get(byok.credentialId)
-                                      : undefined,
-                                  )
-                                : item,
-                            ),
-                          );
+                          void pickByokRoute(index, byok);
                           return;
                         }
                         if (event.target.value.startsWith("self-hosted:")) {
@@ -1629,6 +1526,10 @@ export function AgentSelector({
                         ) {
                           return;
                         }
+                        if (chosen) {
+                          void switchCredential(chosen);
+                          return;
+                        }
                         onTargetsChange(
                           targets.map((item, itemIndex) => {
                             if (platformPick) {
@@ -1642,20 +1543,7 @@ export function AgentSelector({
                                 gateway: "litellm" as const,
                               };
                             }
-                            if (itemIndex !== index) {
-                              // One credential per run (runTargetRefusal):
-                              // the pick moves every target to its native route.
-                              const itemAgent = targetRows.find(
-                                (candidate) => candidate.name === item.harness,
-                              );
-                              return chosen && itemAgent
-                                ? targetForCredential(itemAgent, item, chosen)
-                                : item;
-                            }
-                            if (chosen) {
-                              // The roster row: the picked view has no other choice to switch to.
-                              return targetForCredential(rosterAgent, item, chosen);
-                            }
+                            if (itemIndex !== index) return item;
                             return targetFor(
                               agent,
                               undefined,
@@ -2114,6 +2002,8 @@ export function AgentSelector({
                   type="button"
                   className="font-mono text-[10px] text-faint hover:text-err"
                   aria-label={`Remove ${target.harness} target`}
+                  // An own-key pick finds its card by index after its read, so a removal would drop it (#1784).
+                  disabled={switchingCredential}
                   onClick={() =>
                     onTargetsChange(
                       targets.filter((_item, itemIndex) => itemIndex !== index),

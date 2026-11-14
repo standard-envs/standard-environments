@@ -660,6 +660,48 @@ async def test_live_ingest_accepts_masked_runner_owned_antigravity_oauth_path(
     assert trial.evaluation_config_digest is not None
 
 
+async def test_live_ingest_names_a_regrade_whose_source_run_cannot_be_proven(
+    session, users
+) -> None:
+    """A regrade of an imported trial, with no source agent job, stores no record and
+    names `regrade_source_unproven` at ingest (Actions review)."""
+    from test_evaluation_config_backfill import _trial
+
+    original = _trial()
+    session.add(original)
+    await session.flush()
+    job_id = uuid4()
+    session.add(
+        JobSubmission(
+            job_id=job_id,
+            submitted_by=users["contributor"],
+            harbor_job_config={"agents": [{"name": "codex"}]},
+            retry_of_trial_id=original.trial_id,
+        )
+    )
+    await session.flush()
+    session.add(Job(job_id=job_id, harbor_payload={}))
+    await session.flush()
+    trial_id = uuid4()
+    result = _trial_result(trial_id, usage=412, rewards={"reward": 1.0})
+    result["agent_info"] = original.harbor_payload["agent_info"]
+    result["config"] = original.harbor_payload["config"]
+
+    await ingest_trial_result(
+        session,
+        result,
+        job_id=job_id,
+        submitted_by=users["contributor"],
+        credential_source=CredentialSource.BYO_API_KEY,
+    )
+
+    trial = await session.get(Trial, trial_id)
+    assert trial is not None
+    assert trial.evaluation_config is None
+    assert trial.evaluation_config_digest is None
+    assert trial.evaluation_config_unrecorded == "regrade_source_unproven"
+
+
 async def test_regrade_by_an_api_key_judge_proves_its_config_under_the_agents_sign_in(
     session, users
 ) -> None:
@@ -794,7 +836,9 @@ async def test_funding_source_recomputation_preserves_self_hosted_quantization(
             "sha256:" + "0" * 64
         )
 
-    monkeypatch.setattr(results_service, "evaluation_config", capture_evaluation_config)
+    monkeypatch.setattr(
+        results_service, "evaluate_configuration", capture_evaluation_config
+    )
 
     await ingest_trial_result(
         session,
@@ -836,7 +880,9 @@ async def test_regrade_keeps_source_agent_quantization_and_uses_replacement_judg
         captured_quantizations.append(quantizations)
         return quantizations, "sha256:" + "0" * 64
 
-    monkeypatch.setattr(results_service, "evaluation_config", capture_evaluation_config)
+    monkeypatch.setattr(
+        results_service, "evaluate_configuration", capture_evaluation_config
+    )
     source = JobSubmission(
         job_id=source_job_id,
         submitted_by=users["contributor"],
@@ -1194,7 +1240,9 @@ async def test_a_zero_the_verifier_never_judged_is_scored_with_a_no_answer_reaso
     assert ATTEMPT_OUTCOME_KEY not in trial.harbor_payload
     assert trial.harbor_payload[SCORE_REASON_KEY] == NO_ANSWER
     assert await _rows(session, trial_id) == [("mean_score", 0.0, "scored", None)]
-    read = trial_read(trial, Principal(user_id="dev-admin", role=Role.ADMIN))
+    read = trial_read(
+        trial, Principal(user_id="dev-admin", role=Role.ADMIN), scored=False
+    )
     assert read.score_reason == NO_ANSWER
     assert read.no_answer_counts
 

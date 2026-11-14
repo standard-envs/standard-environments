@@ -168,8 +168,56 @@ describe("TasksPage", () => {
 
     const table = await screen.findByRole("table", { name: "Evaluations" });
     expect(await within(table).findByText("Ada Lovelace")).toBeInTheDocument();
-    expect(names).toHaveBeenCalledWith(["task-creator"], expect.any(AbortSignal));
+    expect(names).toHaveBeenCalledWith(["code-review-team", "task-creator"], expect.any(AbortSignal));
     expect(within(table).queryByRole("cell", { name: "code-review-team" })).not.toBeInTheDocument();
+  });
+
+  /** Issue 1494's case: a fork kept in the caller's own org reads as the caller, with the raw org/name on hover. */
+  it("reads a personal org in the Evaluations and Forks tables as the person", async () => {
+    vi.mocked(personNamesApi.fetchPersonNames).mockResolvedValue(new Map([
+      ["dev-contributor", { name: "Dev Contributor", role: "contributor" }],
+    ]));
+    const fork = ownTask({
+      id: "238920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+      org: "dev-contributor",
+      name: "q3-ledger-reconcile-1-fork",
+      provenance: "benchmark_reference",
+    });
+    mockTaskLists(() => ({ ...EMPTY_PAGE, total: 1, items: [{ ...fork, id: ownTask().id }] }), {
+      ...EMPTY_PAGE,
+      total: 1,
+      items: [fork],
+    });
+
+    renderPage();
+
+    for (const name of ["Evaluations", "Forks"]) {
+      const table = await screen.findByRole("table", { name });
+      const label = await within(table).findByTitle("dev-contributor/q3-ledger-reconcile-1-fork");
+      expect(label).toHaveTextContent("Dev Contributor/q3-ledger-reconcile-1-fork");
+    }
+  });
+
+  /** A first draft defaults to the caller's own org, so its card must read as the caller too. */
+  it("reads a personal org on a draft card as the person", async () => {
+    vi.mocked(personNamesApi.fetchPersonNames).mockResolvedValue(new Map([
+      ["dev-contributor", { name: "Dev Contributor", role: "contributor" }],
+    ]));
+    vi.spyOn(authoringApi, "fetchDraftList").mockResolvedValue([
+      {
+        draftId: "bc5c2804-e7c5-416f-b13f-5b6e61ef25cd",
+        org: "dev-contributor",
+        name: "my-first-task",
+        state: "draft",
+        updatedAt: "2026-10-12T12:00:00Z",
+      },
+    ]);
+    mockTaskLists(() => EMPTY_PAGE);
+
+    renderPage();
+
+    const card = await screen.findByTitle("dev-contributor/my-first-task");
+    expect(card).toHaveTextContent("Dev Contributor/my-first-task");
   });
 
   /** A missing account name never falls back to an organization or account id. */
@@ -204,8 +252,10 @@ describe("TasksPage", () => {
     const table = await screen.findByRole("table", { name: "Evaluations" });
     const author = within(within(table).getAllByRole("row")[1]).getAllByRole("cell")[4];
     expect(author).toHaveTextContent("—");
-    if (reason === "missing creator") expect(names).not.toHaveBeenCalled();
-    else await waitFor(() => expect(names).toHaveBeenCalledWith(["task-creator"], expect.any(AbortSignal)));
+    await waitFor(() => expect(names).toHaveBeenCalledWith(
+      reason === "missing creator" ? ["code-review-team"] : ["code-review-team", "task-creator"],
+      expect.any(AbortSignal),
+    ));
     expect(within(table).queryByRole("cell", { name: "code-review-team" })).not.toBeInTheDocument();
   });
 
@@ -258,7 +308,7 @@ describe("TasksPage", () => {
     expect(viewport.scrollTop).toBe(2_700);
     expect(await within(viewport).findAllByText("Ada Lovelace")).toHaveLength(60);
     expect(names).toHaveBeenCalledTimes(1);
-    expect(names).toHaveBeenCalledWith(["dev-contributor"], expect.any(AbortSignal));
+    expect(names).toHaveBeenCalledWith(["acme", "dev-contributor"], expect.any(AbortSignal));
     expect(screen.queryByRole("button", { name: /^(Previous|Next) page$/ })).not.toBeInTheDocument();
     scrollTasks(viewport);
     expect(fetch.mock.calls.filter(([query]) => !query.forked)).toHaveLength(2);
@@ -299,7 +349,7 @@ describe("TasksPage", () => {
     expect(await within(viewport).findAllByText("Ada Lovelace")).toHaveLength(120);
     expect(fetch.mock.calls.filter(([query]) => !query.forked).map(([query]) => query.offset)).toEqual([0, 50, 100]);
     expect(names).toHaveBeenCalledTimes(1);
-    expect(names).toHaveBeenCalledWith(["dev-contributor"], expect.any(AbortSignal));
+    expect(names).toHaveBeenCalledWith(["acme", "dev-contributor"], expect.any(AbortSignal));
   });
 
   /** A failed continuation leaves loaded tasks usable and waits for an explicit retry. */

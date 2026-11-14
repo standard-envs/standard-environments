@@ -187,6 +187,10 @@ class Trial(Base):
             "evaluation_config_digest ~ '^sha256:[0-9a-f]{64}$'",
             name="evaluation_config_digest",
         ),
+        sa.CheckConstraint(
+            "evaluation_config IS NULL OR evaluation_config_unrecorded IS NULL",
+            name="evaluation_config_or_unrecorded",
+        ),
         # Partial index: "which trials blew up" is a page in the workbench, and
         # the successful trials are the overwhelming majority of the table.
         sa.Index(
@@ -252,6 +256,9 @@ class Trial(Base):
         JSONB(none_as_null=True)
     )
     evaluation_config_digest: Mapped[str | None] = mapped_column(sa.Text)
+    #: `UnrecordedReason` label of the check that left `evaluation_config` null; null
+    #: on a recorded trial and on one ingested before the label was kept.
+    evaluation_config_unrecorded: Mapped[str | None] = mapped_column(sa.Text)
 
     #: "shared" | "separate" (D9). Promoted because the two-container topology
     #: is a claim we make about a task, and checking it is a query.

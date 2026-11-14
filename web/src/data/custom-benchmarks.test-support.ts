@@ -1,3 +1,4 @@
+import served from "./__fixtures__/benchmark-taxonomy.json";
 import type { CustomBenchmark, TaxonomyRegistry } from "./custom-benchmarks-client";
 
 export const TEST_TAXONOMY: TaxonomyRegistry = {
@@ -21,6 +22,22 @@ export const TEST_TAXONOMY: TaxonomyRegistry = {
     { axis: "environment", maxSelections: 3, requiresPrimary: false, terms: [] },
   ],
 };
+
+/** The taxonomy route's body as ge-core's BENCHMARK_TAXONOMY_REGISTRY serves it; a Python test keeps the file equal to the route. */
+export const BENCHMARK_TAXONOMY: TaxonomyRegistry = {
+  version: served.version,
+  axes: served.axes.map((axis) => ({
+    axis: axis.axis,
+    maxSelections: axis.max_selections,
+    requiresPrimary: axis.requires_primary,
+    terms: axis.terms,
+  })),
+};
+
+/** Every capability that registry serves, in its order. */
+export const WIDE_CAPABILITIES = BENCHMARK_TAXONOMY.axes.flatMap((axis) =>
+  axis.axis === "capability" ? axis.terms : [],
+);
 
 /** A custom benchmark as the client reads it, with any field overridden. */
 export function customBenchmark(overrides: Partial<CustomBenchmark> = {}): CustomBenchmark {
