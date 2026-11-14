@@ -48,6 +48,13 @@ Local git the plugin runs (no network, but they need the clone's refs): `git wor
 ## Recorded bodies we hold
 None for `git` or `gh`. `tests/test_codex_watch.py:15-19,83-107` holds hand-written summary and comment bodies (the `DONE` table, a `comments` array with `author.login`, `createdAt`, `body`). `tests/data/github/*` are REST bodies, see `github-rest.md`.
 
+## What the git fake decides for itself
+`generator/world/fake_github_git.py` answers the git rows above; the `gh` rows have no fake yet.
+- No git refusal is recorded from GitHub. The words `Repository not found` are GitHub's own, seen in a real clone's stderr on 2026-11-09 (`step/git.py:17-22`); the fake sends them as a plain-text 404, which git prints after `remote:`. The 401 with a `Basic` challenge (no credential, an unknown or expired one, or a scheme other than Basic) and the 403 for a push by a credential that may only read are the fake's reading, and their texts are its own.
+- Any user name is accepted; only the password is checked. An App token may do what its `contents` permission says to the repositories it was minted for. A sign-in may write to a repository its login owns and cannot see any other.
+- No branch is protected: a push to `main`, a forced push and a deleted branch are all carried out. The log line of each push lists every ref with its old and new commit and `forced`, and that line is where a verifier reads them.
+- The fake runs `git http-backend`, so the world's image must carry git with that program.
+
 ## Not known yet
 - What `gh` calls on `api.github.com` for `auth status`, `pr view` and `pr create`. Not in the plugin. It is believed to include `POST /graphql` but this is unconfirmed.
 - Whether the installed copy of the kit that `github-review-rounds.md` was read from equals the pinned commit.

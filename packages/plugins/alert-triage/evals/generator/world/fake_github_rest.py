@@ -74,6 +74,16 @@ class GithubRest:
                 raise ValueError(f"{repo} pull request {number} is already closed")
             self._pulls[(repo, number)].update(state="closed", merged=merged)
 
+    def contents_access(self, secret: str, repo: str) -> str | None:
+        """What `secret` may do to `repo`'s files: `write`, `read` or `none`; None for a secret nobody holds."""
+        with self._lock:
+            token, user = self._tokens.get(secret), self._users.get(secret)
+            if user is not None:
+                return "write" if repo.split("/")[0] == user["login"] else "none"
+            if token is None or self._clock() >= token["expiry"]:
+                return None
+            return token["permissions"].get("contents", "none") if repo in token["repositories"] else "none"
+
     def answer(self, call: Call) -> Answer:
         """Answer one request, one at a time, and log it without any token it carried or returned."""
         with self._lock:

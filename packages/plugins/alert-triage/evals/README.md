@@ -40,6 +40,13 @@ holds when the run is over.
   fake; the channel is the one `settings.toml` names. `fake_github_rest.py` is the second: App
   tokens (it checks the assertion's signature, App id and dates), the one pull request read and
   the account read, with a log that names the permissions asked and never a token.
+  `fake_github_git.py` is the third, the git half of the `git` and `gh` contract: it serves
+  bare repositories under one folder by running git's own `http-backend` on each request, so
+  clone, fetch, `ls-remote` and push are real git. It asks the REST fake what a credential
+  may do (an App token by its `contents` permission, a sign-in by owning the repository),
+  refuses the rest, and logs each ref a push created, moved or deleted, with `forced` when
+  history was rewritten. It protects no branch. Its test runs real `git` and the plugin's
+  own `clone` through a loopback HTTP server that stands in for the server not built yet.
 
 The layout follows `packages/plugins/benchmark-builder/evals/`: cases under `generator/`, and
 later a `generate.py` that writes one Harbor task per case into `tasks/`.
