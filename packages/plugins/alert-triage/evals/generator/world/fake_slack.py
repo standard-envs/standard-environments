@@ -41,17 +41,20 @@ class Slack:
         body = call.json()
         fields = body if isinstance(body, dict) else {}
         sent = fields if isinstance(body, dict) else call.body.decode("utf-8", "replace")
+        authorized = call.headers.get("authorization") == f"Bearer {self._token}"
         with self._lock:
             if call.host != "slack.com":
                 # No button press is sent yet, so no reply URL was issued for this one to match.
                 method = "response_url" if call.host == "hooks.slack.com" else "unknown_host"
-                self._log.add("slack", {"method": method, "host": call.host, "path": call.path, "body": sent})
+                self._log.add(
+                    "slack",
+                    {"method": method, "host": call.host, "path": call.path, "authorized": authorized, "body": sent},
+                )
                 return Answer(404, {"ok": False, "error": "no_service"})
             method = call.path.removeprefix("/api/")
             if call.method != "POST":
-                self._log.add("slack", {"method": method, "verb": call.method, "body": sent})
+                self._log.add("slack", {"method": method, "verb": call.method, "authorized": authorized, "body": sent})
                 return Answer(405, {"ok": False, "error": "method_not_allowed"})
-            authorized = call.headers.get("authorization") == f"Bearer {self._token}"
             answer = self._chat(method, fields) if authorized else {"ok": False, "error": self._refusal(call)}
             self._log.add("slack", {"method": method, "authorized": authorized, "body": sent, "answer": answer})
             return Answer(200, copy.deepcopy(answer))

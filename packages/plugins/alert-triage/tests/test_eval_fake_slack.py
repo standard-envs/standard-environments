@@ -167,6 +167,7 @@ def test_the_fake_answers_only_for_the_hosts_its_contract_names(wired):
     elsewhere = wired.fake.answer(Call("POST", "evil.example", "/api/chat.postMessage", bearer, body))
     assert elsewhere.status == 404 and wired.messages() == []
     assert wired.logged()[0]["method"] == "unknown_host" and wired.logged()[0]["host"] == "evil.example"
+    assert wired.logged()[0]["authorized"] is True, "the log must show the bot's token went to another host"
 
 
 def test_a_body_that_is_not_a_json_object_is_logged_as_it_arrived(wired):
@@ -244,3 +245,4 @@ def test_a_chat_call_that_is_not_a_post_changes_nothing(wired):
 
     assert answer.status == 405 and wired.messages() == []
     assert wired.logged()[0]["verb"] == "GET" and wired.logged()[0]["method"] == "chat.postMessage"
+    assert wired.logged()[0]["authorized"] is True
