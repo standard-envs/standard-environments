@@ -98,9 +98,12 @@ class Gh:
             tip, base = refs.get(f"refs/heads/{row['head']}"), refs.get(f"refs/heads/{row['base']}")
             if tip:
                 ahead = self._git.commits(repo, base, tip) if base else []
-                # A base that took an unmoved head in leaves the list as it was; a head that moved is read anew.
-                if ahead or row.get("tip") != tip:
-                    row["commits"] = ahead
+                last = row.get("tip")
+                grown = self._git.commits(repo, last, tip) if last and last != tip and not ahead else []
+                # Nothing ahead of the base: an unmoved head keeps its list, one that grew before the base
+                # took it in adds what it grew by, and one that moved back holds nothing.
+                if ahead or last != tip:
+                    row["commits"] = ahead or (row.get("commits", []) + grown if grown else [])
                 row["tip"] = tip
 
     def root(self) -> Answer:

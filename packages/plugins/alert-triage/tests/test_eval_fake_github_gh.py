@@ -173,6 +173,10 @@ def test_gh_pr_create_opens_a_pull_request_with_the_three_calls_gh_makes(world):
     )
     (found,) = world.replay("create-pull-request-for-branch")["data"]["repository"]["pullRequests"]["nodes"]
     assert (found["number"], found["state"], found["baseRefName"]) == (1, "OPEN", BASE)
+    by_number = recorded("view-head")
+    kept = world.ask(by_number["query"].replace("headRefOid", "title,body"), by_number["variables"] | {"pr_number": 1})
+    assert kept["data"]["repository"]["pullRequest"]["title"] == sent["title"]
+    assert kept["data"]["repository"]["pullRequest"]["body"] == sent["body"]
     assert OWNER not in world.log.path.read_text()
 
 
@@ -299,7 +303,7 @@ def test_gh_auth_status_gets_the_front_page_and_the_scopes(world):
     unsigned = world.fake.answer(Call("GET", "api.github.com", "/", {}, b""))
 
     assert signed.status == 200 and set(signed.body) <= set(recorded("root")["answer"])
-    assert "repo" in signed.headers["X-Oauth-Scopes"] and unsigned.status == 401
+    assert signed.headers["X-Oauth-Scopes"] == "gist, read:org, repo, workflow" and unsigned.status == 401
     assert [(line["call"], line["status"]) for line in world.logged()] == [("root", 200), ("root", 401)]
 
 
@@ -505,3 +509,18 @@ def test_a_head_forced_back_onto_its_base_lists_no_commits(world):
     commits = world.replay("view-commits", pr_number=1859)["data"]["repository"]["pullRequest"]["commits"]["nodes"]
 
     assert pull["headRefOid"] == base and commits == []
+
+
+def test_a_head_that_grew_and_was_merged_before_anyone_looked_lists_all_its_commits(world):
+    """A push and a merge with no read in between: the pull request shows the old commit and the new one."""
+    world.fake.open_pull(REPO, 1859, head=HEAD, base=BASE, title="t")
+    first = git(world.work, "rev-parse", HEAD)
+    git(world.work, "checkout", "-q", HEAD)
+    world.commit(HEAD, "Fix: one more")
+    second = git(world.work, "rev-parse", HEAD)
+    git(world.work, "push", "-q", str(world.bare), f"{HEAD}:{BASE}")
+    world.fake.close_pull(REPO, 1859, merged=True)
+
+    commits = world.replay("view-commits", pr_number=1859)["data"]["repository"]["pullRequest"]["commits"]["nodes"]
+
+    assert [node["commit"]["oid"] for node in commits] == [first, second]
