@@ -316,8 +316,7 @@ run "a_pinned_database_cpu_reaches_the_operator" {
   assert {
     condition = (
       length(google_monitoring_alert_policy.cloud_sql_cpu["ge-dev-main"].notification_channels) == 1
-      && strcontains(google_monitoring_alert_policy.cloud_sql_cpu["ge-dev-main"].conditions[0].condition_threshold[0].filter, "resource.labels.database_id = \"${var.project_id}:ge-dev-pg\"")
-      && strcontains(google_monitoring_alert_policy.cloud_sql_cpu["ge-dev-main"].conditions[0].condition_threshold[0].filter, "metric.type = \"cloudsql.googleapis.com/database/cpu/utilization\"")
+      && google_monitoring_alert_policy.cloud_sql_cpu["ge-dev-main"].conditions[0].condition_threshold[0].filter == "resource.type = \"cloudsql_database\" AND resource.labels.database_id = \"${var.project_id}:ge-dev-pg\" AND metric.type = \"cloudsql.googleapis.com/database/cpu/utilization\""
       && google_monitoring_alert_policy.cloud_sql_cpu["ge-dev-main"].conditions[0].condition_threshold[0].comparison == "COMPARISON_GT"
       && google_monitoring_alert_policy.cloud_sql_cpu["ge-dev-main"].conditions[0].condition_threshold[0].threshold_value == 0.9
       && google_monitoring_alert_policy.cloud_sql_cpu["ge-dev-main"].conditions[0].condition_threshold[0].duration == "900s"
@@ -473,6 +472,8 @@ run "no_production_alerting_without_the_main_vm" {
       && length(google_logging_metric.process_cpu) == 0
       && length(google_logging_metric.workflow_stalls) == 0
       && length(google_monitoring_dashboard.control_plane) == 0
+      && length(google_monitoring_alert_policy.cloud_sql_cpu) == 0
+      && length(google_monitoring_alert_policy.billing_failures) == 0
     )
     error_message = "Alerting exists only with the main VM."
   }

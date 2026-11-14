@@ -1,10 +1,3 @@
-- note: "okf/runbooks/main-vm.md"
-  by: "claude/feat-billing-db-alerts"
-  at: "2026-11-14T18:16:22Z"
-  kind: reread
-  status: pass
-  method: "Read step 1, the Alerts list and the Memory, CPU, Billing pass failures and Lock pile-ups sections against main_vm.tf (cloud_sql_memory, cloud_sql_cpu, cloud_sql_lock_waits) and alerting.tf (cost_line_jump, billing_failures); the incident figures come from read-only Monitoring timeSeries reads of cloudsql.googleapis.com/database/cpu/utilization (60 s mean, 2026-11-07 18:00 to 2026-11-14 18:00 UTC) and run.googleapis.com/job/completed_execution_count, and from the Cloud Run v2 executions list. main_vm.tftest.hcl a_pinned_database_cpu_reaches_the_operator and billing_job.tftest.hcl a_failed_or_timed_out_pass_reaches_the_operator failed before and pass after. The rest of the runbook was not re-read."
-  details: "Alerts (2026-11-14): step 1 names the CPU alert; the Alerts list adds 'ge-dev-pg CPU above 90%' and 'GE billing pass failed', each a short entry linking to its own section; new CPU and Billing pass failures sections say what each alert means, what to do when it fires, and the 2026-11-14 incident history."
 - note: "okf/architectures/gcp-control-plane.md"
   by: "claude/feat-billing-db-alerts"
   at: "2026-11-14T18:16:26Z"
@@ -26,3 +19,10 @@
   status: unknown
   method: "Dependency-only: Searched the ADR for alert, cpu, monitor, memory and lock: no line outside the frontmatter matches, so it says nothing about the alert policies this PR adds to main_vm.tf. The ADR's body was not re-read."
   details: "main_vm.tf gained the cloud_sql_cpu alert policy; the ADR does not describe alerting and is unchanged."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/feat-billing-db-alerts"
+  at: "2026-11-14T19:16:39Z"
+  kind: reread
+  status: pass
+  method: "Read step 1, the Alerts list and the Memory, CPU, Billing pass failures and Lock pile-ups sections against main_vm.tf (cloud_sql_memory, cloud_sql_cpu, cloud_sql_lock_waits) and alerting.tf (cost_line_jump, billing_failures). Read the timeout sentence in Billing pass failures against BillingExport.pages in packages/ge-core/src/ge_core/adapters/billing_export.py: its while True loop re-requests the query with timeoutMs=QUERY_WAIT_MS (60 s) until jobComplete, with no overall deadline. The incident figures come from read-only Monitoring timeSeries reads of cloudsql.googleapis.com/database/cpu/utilization (60 s mean, 2026-11-07 18:00 to 2026-11-14 18:00 UTC) and run.googleapis.com/job/completed_execution_count, and from the Cloud Run v2 executions list. Whether a pass has ever waited on BigQuery in production was not checked, and the runbook does not say; only the 2026-11-14 failures were read, where CPU was pinned. main_vm.tftest.hcl a_pinned_database_cpu_reaches_the_operator and billing_job.tftest.hcl a_failed_or_timed_out_pass_reaches_the_operator failed before and pass after. The rest of the runbook was not re-read."
+  details: "Alerts (2026-11-14): step 1 names the CPU alert; the Alerts list adds 'ge-dev-pg CPU above 90%' and 'GE billing pass failed', each a short entry linking to its own section; new CPU and Billing pass failures sections say what each alert means, what to do when it fires, and the 2026-11-14 incident history. Billing pass failures no longer says a timeout means a statement ran for hours: it says the pass waited six hours, that on 2026-11-14 it waited on a Postgres statement, and that with the database idle it was waiting on the BigQuery export query, which BillingExport.pages waits on with no overall deadline."
