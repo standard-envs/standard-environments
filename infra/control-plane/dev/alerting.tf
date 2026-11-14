@@ -262,7 +262,7 @@ resource "google_monitoring_alert_policy" "billing_failures" {
     auto_close = "1800s"
   }
   documentation {
-    content   = "A `ge-billing` execution ended failed: its container exited non-zero or it reached the six-hour timeout, and its execution's message in Cloud Run says which. Nothing is lost, since the next pass starts from the import's watermark, but a timeout means a statement ran for hours: check ge-dev-pg CPU. ${local.runbook}"
+    content   = "A `ge-billing` execution ended failed: its container exited non-zero or it reached the six-hour timeout, and its execution's message in Cloud Run says which. Nothing is lost, since the next pass starts from the import's watermark, but a timeout means the pass waited six hours, on a Postgres statement, the import's advisory lock or the BigQuery export query; the runbook says how to tell which. ${local.runbook}"
     mime_type = "text/markdown"
   }
   depends_on = [google_project_service.required]
