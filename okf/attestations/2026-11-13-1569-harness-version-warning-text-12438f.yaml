@@ -91,3 +91,17 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named because services/api/src/ge_api/docs_seed/benchmarks.json changed again (the Open a benchmark paragraph on leaderboard rows now also says a leading v is dropped). Searched the note for open a benchmark, leaderboard row, CLI release and benchmarks, as for the earlier edit; none of its mentions covers this paragraph, and no block id or target changed. Not re-read otherwise."
+- note: "okf/architectures/harness-release-catalog.md"
+  by: "claude/1569-harness-version-warning-text"
+  at: "2026-11-14T02:23:31Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited bare_version sentences after the printed-v rule moved to one place: _VERSION_IN_LINE keeps the v inside its match again and _PRINTED_V drops it at both return points of bare_version in harness_releases.py; test_harness_releases (124 passed) including the v0.156.1 cases and the all-rows admission test. The rest of each note was not re-read."
+  details: "A v printed before a version is dropped in the bare and the decorated path, so v1.2.3, cli v1.2.3 and a 1.2.3 pin name one release."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/1569-harness-version-warning-text"
+  at: "2026-11-14T02:23:31Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited bare_version sentences after the printed-v rule moved to one place: _VERSION_IN_LINE keeps the v inside its match again and _PRINTED_V drops it at both return points of bare_version in harness_releases.py; test_harness_releases (124 passed) including the v0.156.1 cases and the all-rows admission test. The rest of each note was not re-read."
+  details: "A v printed before a version is dropped in the bare and the decorated path, so v1.2.3, cli v1.2.3 and a 1.2.3 pin name one release."

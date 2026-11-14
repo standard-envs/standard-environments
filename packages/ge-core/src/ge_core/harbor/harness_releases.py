@@ -36,9 +36,9 @@ _UNSAFE_PROBES = ("1.2.3;id", "$(id)", "1.2.3 && id", "`id`", "1.2.3|sh")
 _NPM_STABLE = r"^\d+\.\d+\.\d+$"
 #: Harbor's word for a version it could not read (`AgentInfo.version`).
 UNKNOWN_VERSION = "unknown"
-#: A dotted version and any suffix inside one line, after any `v` the CLI printed.
+#: A dotted version, with the `v` the CLI printed and any suffix, inside one line.
 _VERSION_IN_LINE = re.compile(
-    r"(?<![\w.+-])v?(\d+(?:\.\d+)+(?:[-+][0-9A-Za-z.+-]*)?)(?![\w+-])"
+    r"(?<![\w.+-])(v?\d+(?:\.\d+)+(?:[-+][0-9A-Za-z.+-]*)?)(?![\w+-])"
 )
 #: The `v` a CLI prints before a version; no release row, pin or catalog entry has it.
 _PRINTED_V = re.compile(r"^v(?=\d)")
@@ -298,6 +298,9 @@ def bare_version(text: str) -> str:
     # Review finding shown invalid: goose's recorded version is the bare token `stable`
     # (production agents, 2026-11-13), so a version-shape check would turn it into
     # `unknown` and drop its evaluation configuration; only the shell-safe check holds.
+    # Review finding shown invalid: dropping a `v` renames no stored round; production
+    # holds no `v`-prefixed or `v2`-style version (agents, trials, 2026-11-14), and no
+    # release row admits one, so no replay that worked is now refused.
     if _SAFE_VERSION.fullmatch(text):
         return _PRINTED_V.sub("", text)
     # Only the last line, and its first version: one in a warning above it, or a runtime
@@ -308,7 +311,7 @@ def bare_version(text: str) -> str:
     # Review finding shown invalid: no new cap. MAX_VERSION_CHARS is the existing pick
     # limit; a stored version over it made completion 500 (issue 1569, 2026-11-06).
     if found and len(found[0]) <= MAX_VERSION_CHARS:
-        return found[0]
+        return _PRINTED_V.sub("", found[0])
     return UNKNOWN_VERSION
 
 
