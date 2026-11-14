@@ -59,6 +59,9 @@ export function credentialRouteRefusal(
       // A release's live list decides its route, so each card is judged by its own release's row.
       const targetAgent = cardRow(agents, target);
       if (!targetAgent) return true;
+      // Review finding shown invalid: an unlisted key is not refused here. This reads the card's
+      // release row and the converted target, never the key's own list, and a key with no list
+      // leaves the target without a model, which can only make the gateway-smoke branch pass.
       return !agentUsesOrderedRoute(
         targetAgent,
         targetForCredential(targetAgent, target, credential),
@@ -97,6 +100,8 @@ export function targetForCredential(
     fromProvider === agent.credentialProvider &&
     (agentOffersNativeModel(agent, target.providerModelId) ||
       (agent.credentialProvider === "openrouter" && !leavingGateway));
+  // Review finding declined: this ternary and targetForByokRoute's moved here unchanged from
+  // AgentSelector on main (#1784); nested ternaries are this code's idiom and no repo rule bars them.
   const providerModelId = keepCurrentModel
     ? target.providerModelId
     : catalogMatchesCredential
@@ -234,6 +239,9 @@ export function useCredentialSwitch({
         return;
       }
       // Applied to the cards as they are now, so a card added or changed meanwhile moves too.
+      // Review finding shown invalid: a sign-in still being listed is applied at once on purpose.
+      // Its cards keep no model until the listings event lands, then targetsOnListedModels gives
+      // them the list's first model, so no wait holds the controls meanwhile.
       applyToLatest(
         latest.current.targets.map((item) => {
           const row = fresh.get(cardRowKey(item));

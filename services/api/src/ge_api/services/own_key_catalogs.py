@@ -64,8 +64,8 @@ async def own_key_catalogs(
     credentials: Sequence[UserCredential],
     credential_ids: frozenset[UUID],
 ) -> list[tuple[UserCredential, ModelCatalog | None]]:
-    """Every runnable own API key with its listing. None marks a key the read offers but
-    does not list, so a read's cost does not grow with the number of saved keys."""
+    """Each runnable own API key and its listing (None: offered, not listed). Named and
+    default keys are listed; a provider's others only when those offer no model."""
     keys = [
         (credential, row)
         for credential in credentials

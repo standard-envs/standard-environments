@@ -613,9 +613,8 @@ async def list_agent_roster(
         choice_catalogs: list[AgentModelCatalogRead] = []
         native_catalogs: dict[UUID, AgentModelCatalogRead] = {}
         for credential in offered:
-            # Every key is offered; only preferred and named ones cost a read (#1784).
-            # A read naming no key gets no other key's list, because the web, the only
-            # reader of these lists, names each card's key and no CLI reads them.
+            # Every key is offered; only preferred and named keys cost a read (#1784):
+            # the web, the only reader of these lists, names each card's key.
             if not include_models or (
                 credential is not runnable_selected
                 and credential.credential_id not in credential_ids
