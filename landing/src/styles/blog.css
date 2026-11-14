@@ -112,9 +112,8 @@
 .tableWrap th { background: var(--raised); font-weight: 650; white-space: nowrap; }
 .tableWrap tr:last-child td { border-bottom: 0; }
 .tableWrap td { min-width: 6.5em; }
-/* A sort heading has no border (the owner, 2026-11-14, over UI rule 1): its arrow, pointer and the tint on hover and focus mark it pressable.
-   Review note (faint cue, every table): the owner wants no border on any sortable landing table, so the `rule` tint is the hover cue;
-   keyboard focus also keeps the lime ring, and DESIGN.md records the exception. */
+/* A sort heading has no border: its arrow, the pointer, a `rule` tint on hover and focus and the lime focus ring mark it pressable.
+   DESIGN.md records this exception to the visible button styling rule. */
 .tableWrap .sortButton { all: unset; cursor: pointer; display: inline-flex; gap: 0.35em; align-items: baseline; padding: 1px 4px; border-radius: 6px; }
 .tableWrap .sortButton:hover, .tableWrap .sortButton:focus-visible { background: var(--rule); }
 .tableWrap .sortButton::after { content: "↕"; color: var(--muted); font-size: 0.85em; }

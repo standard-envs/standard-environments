@@ -74,8 +74,8 @@ test("on a phone the Rank heading stays stuck to the top while the leaderboard s
 test("a sort heading has no border but tints on hover and keyboard focus, so it still reads as pressable", () => {
   const css = readAssets(site.out, ".css");
   const rule = css.match(/\.tableWrap \.sortButton\{[^}]*\}/)?.[0] ?? "";
-  // The owner's word, 2026-11-14, over UI rule 1's visible button border for these headings.
-  assert.doesNotMatch(rule, /[{;]border(-(top|right|bottom|left|width|style|color))?:/, "no border of any style: the owner asked for it to go");
+  // These headings are a recorded exception to UI rule 1's visible button border (DESIGN.md).
+  assert.doesNotMatch(rule, /[{;]border(-(top|right|bottom|left|width|style|color))?:/, "no border of any style on a sort heading");
   assert.doesNotMatch(rule, /[{;]background(-color)?:/, "the resting heading stays transparent, so the tint shows");
   assert.match(rule, /padding:/);
   assert.match(rule, /cursor:pointer/);

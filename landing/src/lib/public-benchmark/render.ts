@@ -283,14 +283,11 @@ function boardTable(doc: Document, board: Leaderboard, sort: string | null, onSo
       cell(doc, "pinModel modelCell", null, el(doc, "span", "modelName", row.model), el(doc, "span", "modelMeta", `${row.harness} · ${row.reasoning}`)),
       cell(doc, "num", null, meanLabel(row, board.rows)),
       cell(doc, "num", null, String(row.rounds)),
-      // Review note (visible cue for partial usage): the owner wants no note here; a sighted visitor
-      // still reads a partial row from its count (184/330), its dash for a rank and its muted text.
+      // A partial row carries no visible note: its count (184/330), a dash for a rank and its muted text mark it.
       cell(doc, "num", null, `${row.covered_tasks}/${row.task_count}`, ...(note ? [el(doc, "span", "srOnly", ` ${note}`)] : [])),
       cell(doc, "num", usage.exactTokens ? `${usage.exactTokens} tokens${summed ? `. ${summed}` : ""}` : summed, ...tokenText(doc, usage)),
       cell(doc, "num", summed, usage.duration),
-      // Review note (estimate not shown): the cost carries no "estimated" label or title because
-      // `cost_estimated` marks a whole row when any one counted receipt was estimated, as on every
-      // Claude Code row; the app's own leaderboard keeps its label.
+      // `cost_estimated` is set when any one counted receipt was estimated, so the cell shows the cost alone.
       cell(doc, "num", summed, usage.cost),
       cell(doc, "num", null, rateLabel(row.pass_at_1)));
   };
