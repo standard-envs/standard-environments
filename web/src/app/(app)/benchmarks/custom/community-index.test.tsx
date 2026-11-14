@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -93,6 +93,19 @@ it("narrows the list by domain and says when nothing matches", async () => {
     expect(community).toHaveBeenLastCalledWith({ domain: "software_computing" }, expect.anything()),
   );
   expect(await screen.findByText("No Community benchmarks match these filters.")).toBeInTheDocument();
+});
+
+it("offers Multiple in the domain filter and asks the API for it", async () => {
+  vi.spyOn(customBenchmarksApi, "fetchTaxonomyRegistry").mockResolvedValue(BENCHMARK_TAXONOMY);
+  const community = vi.spyOn(customBenchmarksApi, "fetchCommunityBenchmarks").mockResolvedValue([]);
+  const user = userEvent.setup();
+
+  renderPage();
+  const domain = await screen.findByRole("combobox", { name: "Domain" });
+  await waitFor(() => expect(within(domain).getByRole("option", { name: "Multiple" })).toBeInTheDocument());
+  await user.selectOptions(domain, "multiple");
+
+  await waitFor(() => expect(community).toHaveBeenLastCalledWith({ domain: "multiple" }, expect.anything()));
 });
 
 it("offers no Share on a published card, whose readers are already everyone", async () => {

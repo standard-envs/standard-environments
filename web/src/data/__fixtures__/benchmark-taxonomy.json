@@ -1,0 +1,216 @@
+{
+  "version": "v1",
+  "axes": [
+    {
+      "axis": "domain",
+      "max_selections": 3,
+      "requires_primary": true,
+      "terms": [
+        {
+          "key": "general_cross_domain",
+          "label": "General & Cross-domain",
+          "definition": "Broad, interdisciplinary, or everyday knowledge without one dominant field."
+        },
+        {
+          "key": "software_computing",
+          "label": "Software & Computing",
+          "definition": "Computer science, programming, software systems, and information technology."
+        },
+        {
+          "key": "mathematics",
+          "label": "Mathematics",
+          "definition": "Pure and applied mathematics, statistics, logic, and quantitative methods."
+        },
+        {
+          "key": "natural_sciences",
+          "label": "Natural Sciences",
+          "definition": "Biology, chemistry, physics, earth science, and related empirical sciences."
+        },
+        {
+          "key": "engineering",
+          "label": "Engineering",
+          "definition": "Design and analysis of physical, electrical, chemical, and built systems."
+        },
+        {
+          "key": "health_medicine",
+          "label": "Health & Medicine",
+          "definition": "Clinical care, biomedical knowledge, public health, and health services."
+        },
+        {
+          "key": "business_operations",
+          "label": "Business & Operations",
+          "definition": "Organizations, commerce, supply chains, management, and operational processes."
+        },
+        {
+          "key": "finance_accounting",
+          "label": "Finance & Accounting",
+          "definition": "Financial markets, banking, investment, accounting, and financial reporting."
+        },
+        {
+          "key": "law_public_policy",
+          "label": "Law & Public Policy",
+          "definition": "Legal systems, regulation, government policy, and public administration."
+        },
+        {
+          "key": "social_sciences",
+          "label": "Social Sciences",
+          "definition": "Human societies, behavior, institutions, economics, and social research."
+        },
+        {
+          "key": "humanities_creative_arts",
+          "label": "Humanities & Creative Arts",
+          "definition": "Language, history, philosophy, culture, literature, and creative practice."
+        },
+        {
+          "key": "cybersecurity",
+          "label": "Cybersecurity",
+          "definition": "Security, privacy, threats, vulnerabilities, and defensive practices."
+        },
+        {
+          "key": "multiple",
+          "label": "Multiple",
+          "definition": "A benchmark spanning more domains than its domain slots can show. No task carries it."
+        }
+      ]
+    },
+    {
+      "axis": "capability",
+      "max_selections": 16,
+      "requires_primary": true,
+      "terms": [
+        {
+          "key": "knowledge_question_answering",
+          "label": "Knowledge & Question Answering",
+          "definition": "Recall or apply knowledge to answer questions accurately."
+        },
+        {
+          "key": "research_information_retrieval",
+          "label": "Research & Information Retrieval",
+          "definition": "Find, select, and synthesize information from available sources."
+        },
+        {
+          "key": "analysis_reasoning",
+          "label": "Analysis & Reasoning",
+          "definition": "Infer, compare, diagnose, or solve through multi-step reasoning."
+        },
+        {
+          "key": "planning_optimization",
+          "label": "Planning & Optimization",
+          "definition": "Construct plans, schedules, routes, or resource-optimal decisions."
+        },
+        {
+          "key": "data_analysis_modeling",
+          "label": "Data Analysis & Modeling",
+          "definition": "Transform, analyze, visualize, or model structured and numeric data."
+        },
+        {
+          "key": "coding_software_maintenance",
+          "label": "Coding & Software Maintenance",
+          "definition": "Create, modify, debug, test, or review software artifacts."
+        },
+        {
+          "key": "scientific_experimentation",
+          "label": "Scientific Experimentation",
+          "definition": "Design, execute, or interpret experiments and scientific procedures."
+        },
+        {
+          "key": "perception_multimodal_understanding",
+          "label": "Perception & Multimodal Understanding",
+          "definition": "Interpret images, audio, video, diagrams, or mixed-modal evidence."
+        },
+        {
+          "key": "memory_context_management",
+          "label": "Memory & Context Management",
+          "definition": "Retain, retrieve, and organize information across extended interactions."
+        },
+        {
+          "key": "tool_api_use",
+          "label": "Tool & API Use",
+          "definition": "Select and invoke tools or programmatic interfaces correctly."
+        },
+        {
+          "key": "computer_gui_use",
+          "label": "Computer & GUI Use",
+          "definition": "Operate visual computer interfaces through user-level interactions."
+        },
+        {
+          "key": "workflow_execution",
+          "label": "Workflow Execution",
+          "definition": "Complete a multi-step operational process with stateful dependencies."
+        },
+        {
+          "key": "content_transformation",
+          "label": "Content Transformation",
+          "definition": "Translate, summarize, extract, rewrite, or reformat supplied content."
+        },
+        {
+          "key": "communication_support",
+          "label": "Communication & Support",
+          "definition": "Conduct conversations or produce audience-appropriate guidance and support."
+        },
+        {
+          "key": "games_simulation",
+          "label": "Games & Simulation",
+          "definition": "Act strategically within games, simulations, or rule-bound worlds."
+        },
+        {
+          "key": "safety_robustness",
+          "label": "Safety & Robustness",
+          "definition": "Resist harmful, deceptive, adversarial, or distribution-shifted conditions."
+        }
+      ]
+    },
+    {
+      "axis": "environment",
+      "max_selections": 3,
+      "requires_primary": false,
+      "terms": [
+        {
+          "key": "text_only",
+          "label": "Text-only",
+          "definition": "A text exchange without an external interactive system."
+        },
+        {
+          "key": "terminal_shell",
+          "label": "Terminal/Shell",
+          "definition": "A command-line shell and its accessible processes or filesystem."
+        },
+        {
+          "key": "code_repository",
+          "label": "Code Repository",
+          "definition": "A source repository whose files and history form the task state."
+        },
+        {
+          "key": "web_browser",
+          "label": "Web Browser",
+          "definition": "Web pages operated or inspected through a browser."
+        },
+        {
+          "key": "desktop_gui",
+          "label": "Desktop GUI",
+          "definition": "Native desktop applications operated through a graphical interface."
+        },
+        {
+          "key": "api_service",
+          "label": "API/Service",
+          "definition": "A remote or local service operated through a programmatic interface."
+        },
+        {
+          "key": "database",
+          "label": "Database",
+          "definition": "A database queried or modified as the primary task environment."
+        },
+        {
+          "key": "game_simulator",
+          "label": "Game/Simulator",
+          "definition": "An interactive game or simulated world with evolving state."
+        },
+        {
+          "key": "physical_robotic",
+          "label": "Physical/Robotic",
+          "definition": "A physical or robotic system observed or controlled by the agent."
+        }
+      ]
+    }
+  ]
+}

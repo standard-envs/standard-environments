@@ -281,7 +281,6 @@ it("keeps cached taxonomy controls when a registry refetch fails, with a Retry",
 });
 
 it("lets an owner pick every capability the benchmark registry serves", async () => {
-  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(BENCHMARK_TAXONOMY))));
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   client.setQueryData(customBenchmarkKeys.taxonomy(), BENCHMARK_TAXONOMY);
   /** Provides this test's query client to the tree under test. */

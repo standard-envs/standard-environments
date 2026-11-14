@@ -117,13 +117,13 @@ afterEach(() => {
 const GROUP = "11111111-0000-4000-8000-0000000000aa";
 
 
-it("heads a Multiple benchmark with its domain and every capability, joined", async () => {
+it("heads a Multiple benchmark with every domain and every capability, joined", async () => {
   serve([member(1)]);
   vi.spyOn(customBenchmarksApi, "fetchTaxonomyRegistry").mockResolvedValue(BENCHMARK_TAXONOMY);
   vi.spyOn(customBenchmarksApi, "fetchCustomBenchmark").mockResolvedValue(
     customBenchmark({
       taskCount: 1,
-      domainKeys: ["multiple"],
+      domainKeys: ["multiple", "software_computing", "finance_accounting"],
       capabilityKeys: WIDE_CAPABILITIES.map((term) => term.key),
     }),
   );
@@ -132,7 +132,8 @@ it("heads a Multiple benchmark with its domain and every capability, joined", as
 
   const capabilities = await screen.findByText(WIDE_CAPABILITIES.map((term) => term.label).join(", "));
   expect(capabilities.tagName).toBe("DD");
-  expect(screen.getByText("Multiple").tagName).toBe("DD");
+  const domains = screen.getByText("Multiple, Software & Computing, Finance & Accounting");
+  expect(domains.tagName).toBe("DD");
 });
 
 it("moves a task down and saves the full order", async () => {

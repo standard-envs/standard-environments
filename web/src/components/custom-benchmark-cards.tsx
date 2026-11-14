@@ -111,7 +111,7 @@ function BenchmarkCard({
         {benchmark.visibility === "public" && benchmark.ownerName ? (
           <span className="font-mono text-[11px] text-faint">by {benchmark.ownerName}</span>
         ) : null}
-        {/* Review note: only the primary domain but every capability is deliberate (#1793); the header lists every domain. */}
+        {/* The card names the primary domain but every capability; the detail header lists every domain. */}
         <span className="font-mono text-[11px] text-muted">
           {benchmark.taskCount} {benchmark.taskCount === 1 ? "task" : "tasks"}
           {benchmark.domainKeys[0] ? ` · ${label(benchmark.domainKeys[0])}` : ""}
