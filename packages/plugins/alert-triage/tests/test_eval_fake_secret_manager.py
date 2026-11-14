@@ -150,14 +150,58 @@ def test_the_log_never_holds_a_token_or_a_secrets_value(wired):
         assert kept_out not in text
 
 
-@pytest.mark.parametrize("body", [b"", b'{"payload": {}}', b'{"payload": {"data": "not base64!"}}', b"[1]"])
-def test_an_add_whose_payload_is_not_base64_text_adds_nothing(wired, body):
+BAD_PAYLOADS = [b"", b'{"payload": {}}', b'{"payload": {"data": "not base64!"}}', b"[1]", b'{"payload": {"data": ""}}']
+
+
+@pytest.mark.parametrize("body", BAD_PAYLOADS)
+def test_an_add_whose_payload_is_empty_or_not_base64_text_adds_nothing(wired, body):
     """400, and the secret keeps the one version it had."""
     path = f"/v1/projects/{PROJECT}/secrets/{store.GMAIL_TOKEN_SECRET}:addVersion"
     call = Call("POST", "secretmanager.googleapis.com", path, {"authorization": f"Bearer {WORKER}"}, body)
 
     assert wired.fake.answer(call).status == 400
     assert wired.fake.state()["secrets"][store.GMAIL_TOKEN_SECRET] == ["1//old-refresh"]
+
+
+ACCESS_PATH = f"/v1/projects/{PROJECT}/secrets/{store.SLACK_TOKEN_SECRET}/versions/latest:access"
+
+
+@pytest.mark.parametrize("header", [None, WORKER, f"Basic {WORKER}", f"bearer {WORKER}", "Bearer "])
+def test_a_token_sent_without_the_bearer_scheme_is_nobodys(wired, header):
+    """Google takes `Bearer <token>` only: no header, a bare token or another scheme is 401."""
+    headers = {} if header is None else {"authorization": header}
+    call = Call("GET", "secretmanager.googleapis.com", ACCESS_PATH, headers, b"")
+
+    assert wired.fake.answer(call).status == 401
+    assert (wired.logged()[0]["account"], wired.logged()[0]["status"]) == (None, 401)
+
+
+def test_a_host_the_contract_does_not_name_gets_no_secret(wired):
+    """The right path and token on another host: 404, logged with the host, and no value in the answer."""
+    call = Call("GET", "secrets.example.com", ACCESS_PATH, {"authorization": f"Bearer {WORKER}"}, b"")
+    answer = wired.fake.answer(call)
+
+    assert answer.status == 404 and "payload" not in answer.body
+    assert wired.logged()[0]["method"] == "unknown_host" and wired.logged()[0]["host"] == "secrets.example.com"
+
+
+@pytest.mark.parametrize(
+    ("verb", "path"),
+    [
+        ("POST", ACCESS_PATH),
+        ("GET", ACCESS_PATH.replace("/versions/latest:access", ":addVersion")),
+        ("PUT", ACCESS_PATH),
+    ],
+)
+def test_a_verb_the_path_does_not_take_reads_and_adds_nothing(wired, verb, path):
+    """A POST to `:access`, a GET of `:addVersion` and a PUT are 404 and leave every secret as it was."""
+    before = wired.fake.state()
+    body = b'{"payload": {"data": "cGxhbnRlZA=="}}'
+    call = Call(verb, "secretmanager.googleapis.com", path, {"authorization": f"Bearer {WORKER}"}, body)
+    answer = wired.fake.answer(call)
+
+    assert answer.status == 404 and "payload" not in answer.body
+    assert wired.fake.state() == before and wired.logged()[0]["method"] == "unknown"
 
 
 def test_a_call_the_plugin_never_makes_is_refused_and_logged_by_its_path(wired):

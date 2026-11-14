@@ -56,13 +56,19 @@ class SecretManager:
 
     def answer(self, call: Call) -> Answer:
         """Answer one request, one at a time; the log names the secret and the account, never a value."""
-        account = self._accounts.get(call.headers.get("authorization", "").removeprefix("Bearer "))
+        scheme, _, bearer = call.headers.get("authorization", "").partition(" ")
+        account = self._accounts.get(bearer) if scheme == "Bearer" else None
         read, add = ACCESS.fullmatch(call.path), ADD.fullmatch(call.path)
         found = read if call.method == "GET" else add if call.method == "POST" else None
         with self._lock:
-            if found is None:
+            if call.host not in self.HOSTS:
+                answer = _refusal(404, "NOT_FOUND", "no such host")
+                entry: dict[str, Any] = {"method": "unknown_host", "host": call.host, "path": call.path}
+            # Review (headless, 2026-11-14), not changed: a path the contract does not list is 404 before
+            # the token is looked at. The plugin makes no such call and Google's order is not recorded.
+            elif found is None:
                 answer = _refusal(404, "NOT_FOUND", "no such method")
-                entry: dict[str, Any] = {"method": "unknown", "verb": call.method, "path": call.path}
+                entry = {"method": "unknown", "verb": call.method, "path": call.path}
             else:
                 project, name = found[1], found[2]
                 answer = self._carry_out(call, account, project=project, name=name, adding=found is add)
@@ -74,7 +80,7 @@ class SecretManager:
             return answer
 
     def _carry_out(self, call: Call, account: Account | None, *, project: str, name: str, adding: bool) -> Answer:
-        """Read the latest version or add one, after the checks Google makes in this order."""
+        """Read the latest version or add one; `answer` calls this holding the lock."""
         if account is None:
             return _refusal(401, "UNAUTHENTICATED", "the request has no valid access token")
         if name not in (account.adds if adding else account.reads):
@@ -92,6 +98,8 @@ class SecretManager:
             value = base64.b64decode(sent if isinstance(sent, str) else "?", validate=True).decode()
         except (ValueError, binascii.Error):
             return _refusal(400, "INVALID_ARGUMENT", "payload.data is not base64 text")
+        if not value:
+            return _refusal(400, "INVALID_ARGUMENT", "a secret payload cannot be empty")
         versions.append(value)
         made = {"name": f"{resource}/{len(versions)}", "createTime": stamp(self._clock()), "state": "ENABLED"}
         return Answer(200, made)
