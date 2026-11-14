@@ -12,3 +12,10 @@
   status: unknown
   method: "Dependency-only: searched this note for list_runs, _membership, run list, membership, lateral and the run-outcome-classification link, and read the matches (the front-matter reference and the reward-contract sentence at line 30). No other part was read."
   details: "Named by the impact check because run-outcome-classification.md gained a sentence on how the run list reads benchmark membership; nothing in this note changes."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/perf-runs-list-lineage-scan"
+  at: "2026-11-14T20:36:36Z"
+  kind: reread
+  status: pass
+  method: "Read the Result presentation paragraph against list_runs, _membership and _graded_runs_by_tasks_statement on this branch; both callers' statements were compiled and checked for the per-task lateral probe. Old and new list_runs rows (job to dataset, one run with no task included) were compared on a 241k-task scratch database. The rest of the note was not re-read."
+  details: "Membership is one lateral index probe per distinct page task, shared by the run list and the by-task graded-runs read; the rows it returns are unchanged."

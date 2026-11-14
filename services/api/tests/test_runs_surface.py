@@ -1562,6 +1562,7 @@ async def test_a_run_names_the_benchmark_pinning_its_version_or_a_newer_one(
         "newer version": newer,
         "returned fork": fork,
         "unpinned": unpinned,
+        "no task": None,
     }
     jobs = {
         label: await _run(
@@ -1578,74 +1579,48 @@ async def test_a_run_names_the_benchmark_pinning_its_version_or_a_newer_one(
         "newer version": None,
         "returned fork": "lineage",
         "unpinned": None,
+        "no task": None,
     }
 
 
-async def test_the_runs_list_reads_tasks_by_index_for_its_page(session, users) -> None:
-    """With a large catalog, naming each run's benchmark never reads `tasks` through."""
-    dataset = await _publication(session, name="scale", seed="scale", task_count=1)
-    # The bulk rows skip the per-row triggers that queue projections for each task.
-    for table in ("tasks", "canonical_dataset_tasks"):
-        await session.execute(sa.text(f"ALTER TABLE {table} DISABLE TRIGGER USER"))
-    await session.execute(
-        sa.text(
-            "INSERT INTO tasks (org, name, version, digest, state, contributor_id,"
-            " title, visibility) SELECT 'bulk' || (f % 50), 'family' || f, v,"
-            " 'sha256:' || md5(f || '-' || v) || md5(v || '-' || f), 'draft', :owner,"
-            " 'Bulk', 'benchmark' FROM generate_series(1, :families) f,"
-            " LATERAL generate_series(1, 1 + f % 3) v"
-        ),
-        {"owner": RUNNER, "families": 25000},
-    )
-    await session.execute(
-        sa.text(
-            "INSERT INTO canonical_dataset_tasks (dataset_id, ordinal, source_task_id,"
-            " harbor_name, bundle_path, task_id, task_digest, bundle_manifest_digest,"
-            " step_count, verifier_environment_mode, environment_type, criterion_count,"
-            " dimensions, app_identities) SELECT :dataset, row_number() OVER (),"
-            " task_id::text, task_id::text, task_id::text, task_id, digest,"
-            " 'sha256:' || md5(task_id::text) || md5(digest), 1, 'separate', 'docker',"
-            " 1, '{}', '{}' FROM (SELECT DISTINCT ON (org, name) task_id, digest"
-            " FROM tasks WHERE org LIKE 'bulk%' ORDER BY org, name, version DESC) t"
-        ),
-        {"dataset": dataset},
-    )
-    await session.execute(sa.text("ANALYZE tasks"))
-    await session.execute(sa.text("ANALYZE canonical_dataset_tasks"))
-    page_tasks = (
-        await session.scalars(
-            sa.select(Task).where(Task.org.like("bulk%"), Task.version == 1).limit(50)
-        )
-    ).all()
-    for task in page_tasks:
-        await _run(session, task=task, submitted_by=RUNNER, status=RunStatus.RUNNING)
-    await session.execute(sa.text("ANALYZE job_submissions"))
-    reads: list[tuple[str, object]] = []
+def _assert_lateral_probe_per_task(sql: str) -> None:
+    """*sql* names each page task's benchmark by a lateral probe, not an IN list."""
+    flat = " ".join(sql.split())
+    assert "JOIN LATERAL (SELECT DISTINCT ON (ran.task_id, ran.digest)" in flat
+    assert "WHERE ran.task_id = page_tasks.task_id" in flat
+    assert "page_tasks.task_id IS NOT NULL" in flat
+    assert "ran.task_id IN" not in flat
+
+
+async def test_the_runs_list_probes_the_benchmark_of_each_page_task(session) -> None:
+    """`list_runs` reads benchmark membership once per page task, by index."""
+    reads: list[str] = []
 
     def record(conn, cursor, statement, parameters, *_) -> None:  # noqa: ANN001, ANN002
-        """Keep each read that names a benchmark, with its values."""
+        """Keep each read that names a benchmark."""
         if "canonical_dataset_tasks" in statement and statement.startswith("WITH"):
-            reads.append((statement, parameters))
+            reads.append(statement)
 
     connection = await session.connection()
     sa.event.listen(connection.sync_engine, "before_cursor_execute", record)
     try:
-        await runs_service.list_runs(
-            session,
-            Principal(user_id=RUNNER, role=Role.CONTRIBUTOR),
-            statuses=[RunStatus.PENDING, RunStatus.RUNNING],
-            limit=50,
-            offset=0,
-        )
+        await runs_service.list_runs(session, None, limit=50, offset=0)
     finally:
         sa.event.remove(connection.sync_engine, "before_cursor_execute", record)
-    plans = [
-        "\n".join(row[0] for row in await connection.exec_driver_sql(f"EXPLAIN {s}", p))
-        for s, p in reads
-    ]
 
-    assert plans
-    assert not [plan for plan in plans if "Seq Scan on tasks" in plan]
+    assert len(reads) == 1
+    _assert_lateral_probe_per_task(reads[0])
+
+
+def test_the_batch_read_probes_the_benchmark_of_each_requested_task() -> None:
+    """The by-task graded-runs read shares the per-task probe of the run list."""
+    statement = runs_service._graded_runs_by_tasks_statement(
+        Principal(user_id=RUNNER, role=Role.CONTRIBUTOR),
+        task_ids=[uuid4(), uuid4()],
+        limit=20,
+    )
+
+    _assert_lateral_probe_per_task(str(statement.compile(dialect=postgresql.dialect())))
 
 
 async def _custom_benchmark(

@@ -555,8 +555,8 @@ def run_read(row: RunRow, principal: Principal | None) -> RunRead:
 
 
 def _membership(task_ids: Select[tuple[UUID | None]]) -> sa.Subquery:
-    """One canonical dataset per version of the given tasks, as a joinable subquery:
-    the lowest id of the publications pinning that version or a newer one."""
+    """One canonical dataset per version of the tasks in the one-column *task_ids*, as a
+    joinable subquery: the lowest id pinning that version or a newer one."""
     pinned = sa.orm.aliased(Task)
     ran = run_family("ran")
     page = task_ids.distinct().subquery("page_tasks")
@@ -580,6 +580,7 @@ def _membership(task_ids: Select[tuple[UUID | None]]) -> sa.Subquery:
         sa.select(pins.c.task_id, pins.c.task_digest, pins.c.dataset_id)
         .select_from(page)
         .join(pins, sa.true())
+        .where(page.c.task_id.is_not(None))
         .subquery()
     )
 
