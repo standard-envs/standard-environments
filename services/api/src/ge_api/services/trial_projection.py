@@ -56,7 +56,7 @@ from ge_api.services.evaluation_config import (
     RETAINED_REASONING_EFFORTS_KEY,
     retained_reasoning_effort,
 )
-from ge_api.services.group_trial_outcomes import scored_trial_ids
+from ge_api.services.group_trial_outcomes import authoritative_scored_trial_ids
 from ge_api.services.human_review_results import trial_preference
 from ge_api.services.jobs import (
     GRADING_ACTIVE_REPLACEMENT,
@@ -119,7 +119,7 @@ def trial_read(trial: Trial, principal: Principal, *, scored: bool) -> TrialRead
     """
     read = TrialRead.model_validate(trial)
     _attach_attempt_outcome(read, trial)
-    # Only a *scored* trial names why: any other is off the board for its outcome.
+    # Only a scored trial no regrade replaced names why; others are off the board.
     if scored and trial.evaluation_config_digest is None:
         read.leaderboard_unrecorded = UnrecordedReasonRead.of(
             trial.evaluation_config_unrecorded
@@ -195,7 +195,7 @@ async def load_trial_detail(
         .where(TrialReward.trial_id == trial_id)
         .order_by(TrialReward.dimension)
     )
-    scored = trial_id in await scored_trial_ids(session, [trial_id])
+    scored = trial_id in await authoritative_scored_trial_ids(session, [trial_id])
     detail = TrialDetail.model_validate(trial_read(trial, principal, scored=scored))
     detail.rewards = [TrialRewardRead.model_validate(row) for row in rewards]
     criterion_results = await session.scalars(

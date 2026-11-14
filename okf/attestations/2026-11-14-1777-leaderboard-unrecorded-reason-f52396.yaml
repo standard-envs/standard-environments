@@ -110,3 +110,10 @@
   status: pass
   method: "Re-read the 'Why a trial has no record' paragraph against trial_projection.trial_read, group_trial_outcomes.scored_trial_ids/trial_outcome, runs._trial_evidence_by_job, run_groups summary counts, observability._project_trial and the migration's autocommit validate; re-read the ui-lab-consoles notice paragraph against leaderboard-unrecorded-notice.tsx. The rest of both notes was not re-read."
   details: "Review fixes (#1777): every read names a reason only for a scored trial with no digest (the run's unresolved count keeps its population); the check validates after the add commits; the notice is static text, no live region."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/1777-leaderboard-unrecorded-reason"
+  at: "2026-11-14T04:19:12Z"
+  kind: reread
+  status: pass
+  method: "Re-read the leaderboard-unrecorded paragraph and its backfill sentence against group_trial_outcomes.authoritative_scored_trial_ids/regraded_unrecorded, run_groups._run_group_reads, trial_projection, routers/trials.py, observability.indexed_snapshot and evaluation_config_backfill's label write; the rest of the note was not re-read."
+  details: "Reasons now follow the leaderboard's authoritative_trial rule (a replaced trial names none; the group counts its regrade's reason), and the backfill's label write guards its read state and reports a changed trial as raced (Devin review on PR 1848)."

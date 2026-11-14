@@ -389,21 +389,40 @@ async def backfill_evaluation_configs(
             projected.append(trial.trial_id)
 
     if not dry_run:
-        # Review note (#1777): `unresolved_reasons` counts this pass's verdicts, like
-        # `unresolved_trial_ids` and a dry run, not rows written; a trial an ingest
-        # recorded meanwhile, or a failed re-proof, still counts here and keeps its
-        # record, since the `evaluation_config IS NULL` guard skips it.
-        for reason, stopped in reasons.items():
-            # A re-proof that fails keeps its record, so it takes no reason beside it.
-            await session.execute(
-                sa.update(Trial)
-                .where(
-                    Trial.trial_id.in_([trial.trial_id for trial in stopped]),
-                    Trial.evaluation_config.is_(None),
-                    Trial.evaluation_config_unrecorded.is_distinct_from(reason.value),
+        for reason, stopped in list(reasons.items()):
+            for trial in stopped:
+                # A failed re-proof keeps its record, so it takes no reason beside it.
+                if trial.evaluation_config_digest is not None:
+                    continue
+                stamped = await session.scalar(
+                    sa.update(Trial)
+                    .where(
+                        Trial.trial_id == trial.trial_id,
+                        # Unchanged since read, as the record write above checks.
+                        Trial.evaluation_config.is_(None),
+                        Trial.job_id.is_not_distinct_from(trial.job_id),
+                        Trial.harbor_payload == trial.harbor_payload
+                        if trial.harbor_payload is not None
+                        else Trial.harbor_payload.is_(None),
+                        Trial.credential_source == trial.credential_source,
+                        Trial.resolved_model_name.is_not_distinct_from(
+                            trial.resolved_model_name
+                        ),
+                        Trial.evaluation_config_unrecorded.is_not_distinct_from(
+                            trial.evaluation_config_unrecorded
+                        ),
+                    )
+                    .values(evaluation_config_unrecorded=reason.value)
+                    .returning(Trial.trial_id)
                 )
-                .values(evaluation_config_unrecorded=reason.value)
-            )
+                if stamped is None:
+                    unresolved.remove(trial.trial_id)
+                    raced.append(trial.trial_id)
+            reasons[reason] = [
+                trial for trial in stopped if trial.trial_id not in raced
+            ]
+            if not reasons[reason]:
+                del reasons[reason]
         await session.flush()
     return EvaluationConfigBackfillReport(
         considered=len(trials),

@@ -916,6 +916,78 @@ async def test_a_group_lock_reads_a_cancel_committed_after_the_group_was_loaded(
     assert locked.cancel_requested_at is not None
 
 
+_RECORD_DIGEST = "sha256:" + "0" * 64
+_RECORD_DOCUMENT: dict[str, object] = {"recorded": True}
+
+
+@pytest.mark.parametrize("original_recorded", [False, True], ids=["fixed", "lost"])
+async def test_a_group_counts_a_regraded_trials_reason_from_its_replacement(
+    client, session, users, original_recorded
+) -> None:
+    """A completed regrade of a scored trial is the grade the leaderboard counts, so the
+    group names the replacement's missing record, not the original's (Devin review)."""
+    group_id, _job, task, trials = await _group_with_voids(
+        client, session, key=f"unrecorded-regraded-{original_recorded}"
+    )
+    original, sibling = trials[0], trials[1]
+    sibling.evaluation_config_digest = _RECORD_DIGEST
+    sibling.evaluation_config = _RECORD_DOCUMENT
+    regrade = JobSubmission(
+        job_id=uuid4(),
+        kind="harbor_run",
+        submitted_by=USER,
+        task_id=task.task_id,
+        status=RunStatus.SUCCEEDED,
+        harbor_job_config={},
+        estimated_usd=None,
+        retry_of_trial_id=original.trial_id,
+    )
+    session.add(regrade)
+    await session.flush()
+    session.add(
+        Job(
+            job_id=regrade.job_id,
+            n_total_trials=1,
+            n_completed_trials=1,
+            harbor_payload={},
+        )
+    )
+    replacement = _api_trial(regrade.job_id, task, 8, void=False)
+    if original_recorded:
+        original.evaluation_config_digest = _RECORD_DIGEST
+        original.evaluation_config = _RECORD_DOCUMENT
+        replacement.evaluation_config_unrecorded = "judge_model_unnamed"
+    else:
+        original.evaluation_config_unrecorded = "cli_version_missing"
+        replacement.evaluation_config_digest = _RECORD_DIGEST
+        replacement.evaluation_config = _RECORD_DOCUMENT
+    session.add(replacement)
+    await session.flush()
+    session.add(
+        TrialReward(
+            trial_id=replacement.trial_id,
+            dimension="reward",
+            value=0.7,
+            status=RewardStatus.SCORED,
+        )
+    )
+    await session.commit()
+
+    body = (await client.get(f"/run-groups/{group_id}", headers=as_user(USER))).json()
+
+    assert body["leaderboard_unrecorded"] == (
+        [
+            {
+                "reason": "judge_model_unnamed",
+                "text": "The judge's model was left to its CLI and never named.",
+                "count": 1,
+            }
+        ]
+        if original_recorded
+        else []
+    )
+
+
 async def test_a_group_counts_its_scored_trials_no_leaderboard_can_record(
     client, session, users
 ) -> None:

@@ -49,19 +49,47 @@ def trial_outcome() -> sa.ColumnElement[str]:
     )
 
 
-async def scored_trial_ids(
+async def authoritative_scored_trial_ids(
     session: AsyncSession, trial_ids: Sequence[UUID]
 ) -> set[UUID]:
-    """Those of *trial_ids* whose outcome class is `scored` by `trial_outcome`."""
+    """Those of *trial_ids* a leaderboard counts but for their record: scored by
+    `trial_outcome`, and no completed regrade replaced (`authoritative_trial`)."""
     if not trial_ids:
         return set()
     return set(
         await session.scalars(
             sa.select(Trial.trial_id).where(
-                Trial.trial_id.in_(trial_ids), trial_outcome() == "scored"
+                Trial.trial_id.in_(trial_ids),
+                trial_outcome() == "scored",
+                authoritative_trial(Trial),
             )
         )
     )
+
+
+async def regraded_unrecorded(
+    session: AsyncSession, trial_ids: Sequence[UUID]
+) -> dict[UUID, str | None]:
+    """For each of *trial_ids* a counted regrade replaced, that regrade's stored reason
+    when it is scored with no leaderboard record, keyed by the trial it replaced."""
+    if not trial_ids:
+        return {}
+    replacement = sa.orm.aliased(JobSubmission)
+    rows = await session.execute(
+        sa.select(replacement.retry_of_trial_id, Trial.evaluation_config_unrecorded)
+        .join(Trial, Trial.job_id == replacement.job_id)
+        .where(
+            replacement.retry_of_trial_id.in_(list(trial_ids)),
+            replacement.replaces_grade,
+            replacement.status == RunStatus.SUCCEEDED,
+            replacement.purged_at.is_(None),
+            complete_grade(Trial),
+            authoritative_trial(Trial),
+            trial_outcome() == "scored",
+            Trial.evaluation_config_digest.is_(None),
+        )
+    )
+    return {original: reason for original, reason in rows.all() if original}
 
 
 async def void_trials_by_job(

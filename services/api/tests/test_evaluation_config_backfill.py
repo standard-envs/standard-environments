@@ -1810,6 +1810,82 @@ async def test_backfill_stamps_and_counts_why_each_trial_stays_unrecorded(
     assert resolved.evaluation_config_unrecorded is None
 
 
+async def test_backfill_keeps_a_reason_ingest_stored_after_its_read(
+    engine, monkeypatch
+) -> None:
+    """An ingest that rewrites the trial between the backfill's read and its reason
+    write keeps its newer reason; the backfill reports the trial raced, not stamped."""
+    maker = async_sessionmaker(engine, expire_on_commit=False)
+    trial = _trial(version=None)
+    trial.submitted_by = None
+    async with maker() as setup:
+        setup.add(trial)
+        await setup.commit()
+
+    original_execute = AsyncSession.execute
+    original_scalar = AsyncSession.scalar
+    raced = False
+
+    async with maker() as backfill_session, maker() as ingest_session:
+
+        async def ingest_first(self: AsyncSession, statement: object) -> None:
+            """Commit a fresh ingest of the trial before the backfill's first write."""
+            nonlocal raced
+            if (
+                self is backfill_session
+                and isinstance(statement, sa.sql.dml.Update)
+                and not raced
+            ):
+                raced = True
+                fresh_payload = dict(trial.harbor_payload)
+                fresh_payload["agent_info"] = {
+                    **fresh_payload["agent_info"],
+                    "version": "9.9.9",
+                }
+                await original_execute(
+                    ingest_session,
+                    sa.update(Trial)
+                    .where(Trial.trial_id == trial.trial_id)
+                    .values(
+                        harbor_payload=fresh_payload,
+                        evaluation_config_unrecorded="agent_option_not_accepted",
+                    ),
+                )
+                await ingest_session.commit()
+
+        async def execute_with_race(self, statement, *args, **kwargs):
+            await ingest_first(self, statement)
+            return await original_execute(self, statement, *args, **kwargs)
+
+        async def scalar_with_race(self, statement, *args, **kwargs):
+            await ingest_first(self, statement)
+            return await original_scalar(self, statement, *args, **kwargs)
+
+        monkeypatch.setattr(AsyncSession, "execute", execute_with_race)
+        monkeypatch.setattr(AsyncSession, "scalar", scalar_with_race)
+        try:
+            report = await backfill_evaluation_configs(backfill_session)
+            await backfill_session.commit()
+        finally:
+            monkeypatch.undo()
+
+    try:
+        assert raced
+        assert report.raced_trial_ids == [trial.trial_id]
+        assert report.unresolved_reasons == {}
+        async with maker() as verify:
+            stored = await verify.get(Trial, trial.trial_id)
+            assert stored is not None
+            assert stored.evaluation_config_unrecorded == "agent_option_not_accepted"
+    finally:
+        # The engine commits, so a red run must not leave this trial for later tests.
+        async with maker() as cleanup:
+            await cleanup.execute(
+                sa.delete(Trial).where(Trial.trial_id == trial.trial_id)
+            )
+            await cleanup.commit()
+
+
 async def test_backfill_names_a_regrade_whose_source_run_is_gone(
     session, users
 ) -> None:

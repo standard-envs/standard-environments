@@ -1380,7 +1380,7 @@ async def test_only_a_scored_trial_with_no_record_says_why_it_is_off_the_board(
 ) -> None:
     """A scored trial names the check that kept it off the leaderboard; a void one
     names none, since the leaderboard would not count it anyway (#1777)."""
-    scored: Trial = corpus["benchmark_trial"]  # type: ignore[assignment]
+    scored: Trial = corpus["benchmark_trial"]
     scored.evaluation_config_unrecorded = "cli_version_missing"
     void = await _trial(
         session, name="void-run", task=corpus["benchmark_task"], submitted_by=RUNNER
@@ -1409,6 +1409,54 @@ async def test_only_a_scored_trial_with_no_record_says_why_it_is_off_the_board(
 
     assert listed == {str(scored.trial_id): why, str(void.trial_id): None}
     assert details == {scored.trial_id: why, void.trial_id: None}
+
+
+async def test_a_regraded_trial_leaves_its_reason_to_the_grade_that_replaced_it(
+    client, session, corpus
+) -> None:
+    """A completed regrade replaces a scored trial on the leaderboard, so only the
+    counted replacement names why it has no record (#1777, Devin review)."""
+    original: Trial = corpus["benchmark_trial"]
+    original.evaluation_config_unrecorded = "cli_version_missing"
+    task: Task = corpus["benchmark_task"]
+    regrade = JobSubmission(
+        job_id=uuid4(),
+        kind="harbor_run",
+        submitted_by=RUNNER,
+        task_id=task.task_id,
+        status=RunStatus.SUCCEEDED,
+        harbor_job_config={},
+        estimated_usd=None,
+        retry_of_trial_id=original.trial_id,
+    )
+    session.add(regrade)
+    await session.flush()
+    session.add(Job(job_id=regrade.job_id, n_total_trials=1, harbor_payload={}))
+    await session.flush()
+    replacement = await _trial(session, name="regraded", task=task, submitted_by=RUNNER)
+    replacement.job_id = regrade.job_id
+    replacement.evaluation_config_unrecorded = "judge_model_unnamed"
+    await session.flush()
+
+    page = (
+        await client.get(f"/trials?task_id={task.task_id}", headers=as_user(STRANGER))
+    ).json()
+    listed = {
+        item["trial_id"]: item["leaderboard_unrecorded"] for item in page["items"]
+    }
+    original_detail = (
+        await client.get(f"/trials/{original.trial_id}", headers=as_user(STRANGER))
+    ).json()
+    replacement_detail = (
+        await client.get(f"/trials/{replacement.trial_id}", headers=as_user(RUNNER))
+    ).json()
+
+    assert listed[str(original.trial_id)] is None
+    assert original_detail["leaderboard_unrecorded"] is None
+    assert replacement_detail["leaderboard_unrecorded"] == {
+        "reason": "judge_model_unnamed",
+        "text": "The judge's model was left to its CLI and never named.",
+    }
 
 
 async def test_benchmark_trial_appears_in_a_strangers_list(client, corpus) -> None:

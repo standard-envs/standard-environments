@@ -674,9 +674,12 @@ proven stores `regrade_source_unproven`; a payload the reader cannot parse, `rec
 Each label's sentence lives once, in `UNRECORDED_REASON_TEXT`, and the API sends it beside the
 label (`UnrecordedReasonRead`); a trial ingested before the column, or holding a label no longer
 in the registry, reads "No reason was stored." Ingest also logs one warning line per ingest of an unrecorded
-trial. Every read names a reason only for a trial whose outcome class is `scored` and that has no
-digest (`scored_trial_ids` and `trial_outcome` in `group_trial_outcomes.py`); a failed, void or
-unscored trial is off the leaderboard for its outcome and names none. The reads:
+trial. Every read names a reason only for a trial the leaderboard would count but for its record:
+outcome class `scored`, no digest, and `authoritative_trial`
+(`authoritative_scored_trial_ids` and `trial_outcome` in `group_trial_outcomes.py`). A failed,
+void or unscored trial is off the leaderboard for its outcome and names none, and so does a trial
+a completed regrade replaced: the regrade names its own. The run group, whose regrades run in
+jobs outside its slots, counts a replaced trial by its regrade's reason (`regraded_unrecorded`). The reads:
 `TrialRead.leaderboard_unrecorded` (trial list, detail and the observability snapshot),
 `RunRead.evaluation_configuration_unrecorded` counting the run's authoritative such trials by
 label (`evaluation_configuration_unresolved_count` still counts every authoritative trial with
@@ -687,7 +690,9 @@ the task page's runs table, the runs list status cell, the completed-runs reward
 expanded run-group panel; it hides nothing and applies to every lane, harness and route alike.
 The campaign board is left out: its tile already marks a trial with no record and links to the
 trial page. The backfill prints `unresolved because <label>: <count>` per label and, unless
-`--dry-run`, stamps each label on trials that still have no record.
+`--dry-run`, stamps each label on trials that still have no record. Each label write checks
+the job, payload, credential source, model and stored label it read, as the record write does;
+a trial an ingest changed meanwhile keeps the ingest's label and is reported raced, not counted.
 
 Controls the runner sets for itself are not identity (2026-10-14). On every run (prebuilt-image
 tasks included since 2026-10-28) `local_runner` adds the
