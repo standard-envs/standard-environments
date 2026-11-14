@@ -458,7 +458,9 @@ a chip for every pair the part lists ("Domain · Capability" and its task count,
 domain ring beside the picked pair's bars, or chips, ring, bars stacked on a phone. `analysisLayout` in
 `landing/src/lib/public-benchmark/analysis.ts` sizes that row from its width and bar count: the bars frame against the right edge
 as wide as its bars need, each slot 40 to 64px (a bar three quarters of it), the ring 300 to 460px centred left of it, and bars
-past the 40px floor scroll inside their frame. The bars column is as tall as the ring, its plot never under 240px,
+past the 40px floor scroll inside their frame. The names lean 20 degrees off upright (`NAME_LEAN`), so the bars block keeps
+sin(20°) of the longest name on its left, taken from the ring's room and never from a slot, and the names band under the
+plot is cos(20°) of it. The bars column is as tall as the ring, its plot never under 240px,
 with a shorter ring centred against it. The chips are the tile's only control.
 The ring counts each domain's tasks, each slice in its own solid colour with no stripe, prints its share on each slice with
 room for it in whichever of the theme's darkest and lightest tokens reads better there, and its centre counts only the labelled tasks. It takes no click; a hover or tap, or a chip reached by keyboard, shows the domain's name,
@@ -467,7 +469,7 @@ has an outlined slice. Tasks with no domain stay out of the ring
 with no line printed about them (`unlabelled` stays in the part). A screen reader reads the ring's figures from a hidden
 domain table and the bars' from a hidden scores table. A bar
 chart shows each model's mean on the picked pair, `means[i]` belonging to `models[i]`: one
-upright bar per model, best first from the left, its mean above it and its model, harness and reasoning reading straight up beneath,
+upright bar per model, best first from the left, its mean above it and its model, harness and reasoning leaning up beneath, ending under it,
 each row in its own colour, slotted by its model, harness and reasoning sorted so a rank or a pick never moves it
 (sixteen solid colours, then they start over, with no stripe on either chart; two rows with the same three, as one
 model through two providers, take neighbouring slots),

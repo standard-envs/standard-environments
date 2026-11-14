@@ -142,3 +142,28 @@
   status: pass
   method: "read the public Analysis paragraph against landing/src/lib/public-benchmark/analysis.ts"
   details: "Read the ring sentence against the chip focus handler in render(): on a :focus-visible focus it scrolls pieFrame into view with block nearest when the ring's rect leaves the viewport, then dispatches showTip; the note now says so. Rest of the paragraph unchanged in this edit."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-landing-analysis-vertical-bars"
+  at: "2026-11-14T22:28:43Z"
+  kind: reread
+  status: pass
+  method: "Read the public Analysis sizing and bars paragraphs against analysisLayout, longestName and barOption in landing/src/lib/public-benchmark/analysis.ts and the layout tests in landing/tests/public-analysis.test.mjs. The rest of the note was not re-read."
+  details: "Public Analysis section: the bar names lean 20 degrees off upright (NAME_LEAN); the bars block keeps the lean on its left out of the ring's room, never a slot, and the names band is cos(20\u00b0) of the longest name."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/feat-landing-analysis-vertical-bars"
+  at: "2026-11-14T22:30:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only through a dependency on changed landing files or on custom-benchmarks.md. Searched for analysisLayout, barOption, NAME_LEAN, lean, rotate, public Analysis and public-benchmark/analysis; none describes the public bars' name labels or the row's sizing. Not read in full."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-landing-analysis-vertical-bars"
+  at: "2026-11-14T22:30:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only through a dependency on changed landing files or on custom-benchmarks.md. Searched for analysisLayout, barOption, NAME_LEAN, lean, rotate, public Analysis and public-benchmark/analysis; none describes the public bars' name labels or the row's sizing. Not read in full."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/feat-landing-analysis-vertical-bars"
+  at: "2026-11-14T22:30:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only through a dependency on changed landing files or on custom-benchmarks.md. Searched for analysisLayout, barOption, NAME_LEAN, lean, rotate, public Analysis and public-benchmark/analysis; none describes the public bars' name labels or the row's sizing. Not read in full."
