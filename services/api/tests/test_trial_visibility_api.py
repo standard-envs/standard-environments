@@ -20,16 +20,19 @@ benchmark's *results* is not a decision to publish the machine they ran on.
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import json
 import shutil
 from datetime import UTC, datetime
+from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
+import ge_api
 from ge_api.db.tables import (
     Job,
     JobCredential,
@@ -1375,6 +1378,94 @@ async def test_trial_detail_serves_the_criterion_evidence_behind_its_score(
     ]
 
 
+async def test_only_a_scored_trial_with_no_record_says_why_it_is_off_the_board(
+    client, session, corpus
+) -> None:
+    """A scored trial names the check that kept it off the leaderboard; a void one
+    names none, since the leaderboard would not count it anyway (#1777)."""
+    scored: Trial = corpus["benchmark_trial"]
+    scored.finished_at = datetime.now(UTC)
+    scored.evaluation_config_unrecorded = "cli_version_missing"
+    void = await _trial(
+        session, name="void-run", task=corpus["benchmark_task"], submitted_by=RUNNER
+    )
+    void.finished_at = datetime.now(UTC)
+    void.exception_type = "AgentTimeoutError"
+    void.evaluation_config_unrecorded = "cli_version_missing"
+    await session.flush()
+    why = {
+        "reason": "cli_version_missing",
+        "text": "The CLI or its version was not recorded.",
+    }
+    task_id = corpus["benchmark_task"].task_id
+
+    page = (
+        await client.get(f"/trials?task_id={task_id}", headers=as_user(STRANGER))
+    ).json()
+    listed = {
+        item["trial_id"]: item["leaderboard_unrecorded"] for item in page["items"]
+    }
+    details = {
+        trial.trial_id: (
+            await client.get(f"/trials/{trial.trial_id}", headers=as_user(STRANGER))
+        ).json()["leaderboard_unrecorded"]
+        for trial in (scored, void)
+    }
+
+    assert listed == {str(scored.trial_id): why, str(void.trial_id): None}
+    assert details == {scored.trial_id: why, void.trial_id: None}
+
+
+async def test_a_regraded_trial_leaves_its_reason_to_the_grade_that_replaced_it(
+    client, session, corpus
+) -> None:
+    """A completed regrade replaces a scored trial on the leaderboard, so only the
+    counted replacement names why it has no record (#1777, Devin review)."""
+    original: Trial = corpus["benchmark_trial"]
+    original.finished_at = datetime.now(UTC)
+    original.evaluation_config_unrecorded = "cli_version_missing"
+    task: Task = corpus["benchmark_task"]
+    regrade = JobSubmission(
+        job_id=uuid4(),
+        kind="harbor_run",
+        submitted_by=RUNNER,
+        task_id=task.task_id,
+        status=RunStatus.SUCCEEDED,
+        harbor_job_config={},
+        estimated_usd=None,
+        retry_of_trial_id=original.trial_id,
+    )
+    session.add(regrade)
+    await session.flush()
+    session.add(Job(job_id=regrade.job_id, n_total_trials=1, harbor_payload={}))
+    await session.flush()
+    replacement = await _trial(session, name="regraded", task=task, submitted_by=RUNNER)
+    replacement.job_id = regrade.job_id
+    replacement.finished_at = datetime.now(UTC)
+    replacement.evaluation_config_unrecorded = "judge_model_unnamed"
+    await session.flush()
+
+    page = (
+        await client.get(f"/trials?task_id={task.task_id}", headers=as_user(STRANGER))
+    ).json()
+    listed = {
+        item["trial_id"]: item["leaderboard_unrecorded"] for item in page["items"]
+    }
+    original_detail = (
+        await client.get(f"/trials/{original.trial_id}", headers=as_user(STRANGER))
+    ).json()
+    replacement_detail = (
+        await client.get(f"/trials/{replacement.trial_id}", headers=as_user(RUNNER))
+    ).json()
+
+    assert listed[str(original.trial_id)] is None
+    assert original_detail["leaderboard_unrecorded"] is None
+    assert replacement_detail["leaderboard_unrecorded"] == {
+        "reason": "judge_model_unnamed",
+        "text": "The judge's model was left to its CLI and never named.",
+    }
+
+
 async def test_benchmark_trial_appears_in_a_strangers_list(client, corpus) -> None:
     """And in the count, not only in the rows.
 
@@ -2695,3 +2786,20 @@ async def test_native_analysis_retains_private_provenance_after_source_deletion(
             f"/trials/{derived_id}{suffix}", headers=as_user("dev-admin")
         )
         assert response.status_code == 404, response.text
+
+
+@pytest.mark.parametrize(
+    "module",
+    ["routers/trials.py", "services/trial_projection.py", "services/observability.py"],
+)
+def test_a_trial_read_selects_counted_trials_without_the_run_group_module(
+    module: str,
+) -> None:
+    """Trial reads take their counted-trial query from beside `trial_read`, never from
+    the run-group outcome module (PR 1848 reviews)."""
+    tree = ast.parse((Path(ge_api.__file__).parent / module).read_text())
+    imported = {
+        node.module for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)
+    }
+
+    assert "ge_api.services.group_trial_outcomes" not in imported

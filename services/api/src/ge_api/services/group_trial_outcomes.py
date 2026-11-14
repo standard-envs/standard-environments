@@ -15,6 +15,7 @@ from ge_api.services.trial_policy import (
     authoritative_trial,
     complete_grade,
     failed_attempt,
+    leaderboard_counted_trial,
     missing_trial,
     outcome_class,
     regradable_trial,
@@ -47,6 +48,29 @@ def _trial_outcome() -> sa.ColumnElement[str]:
     return outcome_class(
         Trial, errored=reward(RewardStatus.ERRORED), scored=reward(RewardStatus.SCORED)
     )
+
+
+async def regraded_unrecorded(
+    session: AsyncSession, trial_ids: Sequence[UUID]
+) -> dict[UUID, str | None]:
+    """For each of *trial_ids* a counted regrade replaced, that regrade's stored reason
+    when it is scored with no leaderboard record, keyed by the trial it replaced."""
+    if not trial_ids:
+        return {}
+    replacement = sa.orm.aliased(JobSubmission)
+    rows = await session.execute(
+        sa.select(replacement.retry_of_trial_id, Trial.evaluation_config_unrecorded)
+        .join(Trial, Trial.job_id == replacement.job_id)
+        .where(
+            replacement.retry_of_trial_id.in_(list(trial_ids)),
+            replacement.replaces_grade,
+            replacement.status == RunStatus.SUCCEEDED,
+            replacement.purged_at.is_(None),
+            leaderboard_counted_trial(Trial),
+            Trial.evaluation_config_digest.is_(None),
+        )
+    )
+    return {original: reason for original, reason in rows.all() if original}
 
 
 async def void_trials_by_job(

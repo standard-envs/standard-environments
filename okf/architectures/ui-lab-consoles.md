@@ -372,9 +372,28 @@ loaded rows and offers Retry tasks; task invalidations refresh every loaded page
 and changing identity starts a separate list and selection.
 Author resolves each version's `contributor_id` through `/identity/names` and shows
 the saved account name and role. The own-list API filters every page to the same
-contributor, so appending tasks preserves the single-account name lookup key.
+contributor, so appending tasks adds no creator id to the lookup.
 An unnamed account shows Unnamed, and a missing creator id or an unfinished or failed name lookup
 shows a dash; the task's organization never supplies the author label.
+
+A task's `org/name` reads as the person when its org is an account's user id, the org a fork
+lands in when its caller cannot publish in the parent's org (`fork_org`, `okf/architectures/task-orgs.md`). The same `/identity/names` request that names the
+Author column also names every org the page shows (Evaluations, Forks and Drafts), one call for the
+distinct ids. `OrgSlot` (`components/task-label.tsx`) then draws the saved name, Unnamed when there is
+none, in the body font and not the org's mono, so a name someone chose cannot pass for an org slug; a
+saved name holding `/` is not drawn, and the raw org shows instead. `TaskLabel` adds the raw `org/name`
+on hover and in a copy of the whole label, since `se push` takes it. An org that is no
+account reads as written, and so does every org while the names load or after a failed lookup, so a
+personal org's id can show briefly, but once a name is shown it stays while a larger set of ids loads
+(`usePersonNames` keeps the previous names and reports `isSuccess` false until the new set arrives). The
+same name rule covers every other list that shows a task as `org/name`. The task tables (My tasks,
+benchmark and custom benchmark tasks through `TaskSetTable`) and draft cards use `TaskLabel`, so they
+also swap the raw `org/name` into a copy of the whole label, where `se push` names are taken. The
+others carry the raw `org/name` on hover only, since their elements hold more than the label or only
+its org: the Runs table and its in-progress list, the graded runs Task column, the fork dialog's result
+link and failed list, the launcher's task checklist, the Task QA evidence group's task list, and the
+task and draft workbench headers. It does not change aria labels, delete confirmations, search and
+filter text, server messages, or a dataset or benchmark identifier, which stay as written.
 
 The Benchmarks index shows only the published catalog, without a private "Mine"
 section. Custom collections remain in My tasks; access permissions are unchanged.
@@ -449,6 +468,8 @@ Trial headers display the task name retained by the trial API, with a secondary 
 A finished trial with no scored reward dimension (every dimension errored because the agent failed) is a result, not an error: `fetchGrade` returns null for it and `useWorkspace` leaves `resources.grade` undefined, so the verifier panel's headline reward reads "—" and any retained Harbor dimension is listed under it, such as `recall 0.00` on trial 15514d03. `fetchTranscript` returns null only for a trial with no `started_at`; a started trial that failed still gets a transcript with status `error`, and a trial that failed before starting shows its failure, not "queued". The grade query is not a page-loading gate, so a failing grade request cannot hold the page on "loading trial…". These rules apply to every lane's trial page and to the workbench, which share `useWorkspace`.
 
 A no-answer trial (the verifier scored 0 without judging) reads "Not graded" in the verifier panel, unless the trial read's `no_answer_counts` is true because the agent produced output tokens. Then the panel reads "Scored 0 · no answer" with a 0.00 headline and says the agent worked but wrote no final answer (`answered_or_worked` and `no_answer_counts` in `services/api/src/ge_api/services/trial_policy.py`); the "no answer" chip's tooltip says the verifier scored it 0 without judging. The flag reads output tokens only, so the page never claims a board counts this trial: an additional grading or a replaced grade shows its 0 too, and `counted_trial` decides which grade counts. This applies on every lane.
+
+A scored trial no leaderboard can record shows a warn-colored text notice in the trial page header, "Not on the leaderboard: <sentence>", from the trial read's `leaderboard_unrecorded` (the server's sentence for the check that stopped the record). With a counted regrade the header follows the regrade, as the verifier panel does, so it shows the regrade's reason. The task page's Runs table shows the same notice under Outcome. It is static text, not a control or a live region, and applies on every lane; the reasons are listed in [Run outcome classification](run-outcome-classification.md).
 
 A trial whose launch declared `machine_result_role = "execution_integrity"` (the trial read's `human_preference`) reads "Execution integrity" in the verifier panel, with passed or failed as its headline instead of an overall score, and the trial page adds a Human preference section under the gradings. On every lane, the reward cell on the Runs page, a benchmark's Runs list and the task page's Runs and Graded runs tables reads "Preferred n of m" (with "· Leading" on the winner so far) or "Awaiting review" for such a run; once a decision is saved, clicking it opens a row of the run's votes under it, each reviewer's decision and the run it chose, then the winner so far. The task page's outcome pill widens to hold that label instead of its 45 px score size. A task that opted out of review (`human_review_enabled = false`), and a run no round can take, keep the role but get neither, so those cells read the grader's integrity result ("Integrity passed" or "Integrity failed") and the verifier panel says no review round shows the output. [Repository-declared human preference](repository-human-review.md) has the counting rules and the rows that keep their number.
 

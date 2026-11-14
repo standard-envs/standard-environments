@@ -369,6 +369,26 @@ describe("RunsSurface table", () => {
     expect(cancel).toHaveBeenCalled();
   });
 
+  /** The runs list status cell names why a finished run is off the leaderboard. */
+  it("says in the status cell why a finished run is not on the leaderboard", async () => {
+    vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(
+      pageOf([
+        run({
+          evaluationConfigurationUnresolvedCount: 1,
+          evaluationConfigurationUnrecorded: [
+            { reason: "judge_model_unnamed", text: "The judge's model was left to its CLI and never named.", count: 1 },
+          ],
+        }),
+      ]),
+    );
+
+    renderRuns();
+
+    expect(
+      await screen.findByText(/^Not on the leaderboard:/),
+    ).toHaveTextContent("The judge's model was left to its CLI and never named. (1 trial)");
+  });
+
   it("offers one agent retry only for a typed retryable agent failure", async () => {
     const retry = vi
       .spyOn(jobsApi, "retryAgentRun")

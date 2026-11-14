@@ -2150,3 +2150,152 @@ def test_a_gateway_routed_run_still_needs_the_channel_prefix() -> None:
         )
         is None
     )
+
+
+def _without(trial: dict, key: str) -> dict:
+    """`trial` with one `agent_info` key removed."""
+    trial["agent_info"].pop(key)
+    return trial
+
+
+def _moving_alias() -> dict:
+    """A run that asked for a moving alias, with nothing resolving it."""
+    trial = payload()
+    trial["config"]["agent"]["model_name"] = "anthropic/sonnet"
+    trial["agent_info"]["model_info"]["name"] = "sonnet"
+    return trial
+
+
+def _untracked_option() -> dict:
+    """A run carrying an agent option the record does not accept."""
+    trial = payload()
+    trial["config"]["agent"]["kwargs"]["permission_mode"] = "dangerously-public-secret"
+    return trial
+
+
+_KEY = {"credential_source": CredentialSource.BYO_API_KEY}
+
+
+@pytest.mark.parametrize(
+    ("trial", "kwargs", "reason"),
+    [
+        (payload(), {}, "credential_source_unknown"),
+        (
+            payload(),
+            {**_KEY, "judge_credential_exposed": True},
+            "judge_exposed_to_agent",
+        ),
+        (payload(), {**_KEY, "judge_model_exposed": True}, "judge_exposed_to_agent"),
+        ([], _KEY, "record_unreadable"),
+        (_without(payload(), "model_info"), _KEY, "no_model_info"),
+        (_without(payload(), "name"), _KEY, "cli_version_missing"),
+        (payload(version=None), _KEY, "cli_version_missing"),
+        (payload(version="unknown"), _KEY, "cli_version_missing"),
+        (_moving_alias(), _KEY, "model_identity_unproven"),
+        (_untracked_option(), _KEY, "agent_option_not_accepted"),
+        (
+            payload(),
+            {**_KEY, "judge_env": {"REWARDKIT_JUDGE": "secret-token"}},
+            "judge_setting_not_allowed",
+        ),
+        (
+            payload(),
+            {
+                **_KEY,
+                "judge_env": {"REWARDKIT_JUDGE": "openai/cheaperinference/gpt-5.5"},
+            },
+            "judge_setting_not_allowed",
+        ),
+        (
+            payload(),
+            {
+                **_KEY,
+                "judge_env": {
+                    "REWARDKIT_JUDGE": "claude-code",
+                    "REWARDKIT_MODEL": "sonnet",
+                },
+                "judge_credential_source": CredentialSource.BYO_OAUTH,
+            },
+            "judge_setting_not_allowed",
+        ),
+        (
+            payload(),
+            {
+                **_KEY,
+                "judge_env": {"REWARDKIT_JUDGE": "openai/sh-a08ef901-judge-model"},
+            },
+            "judge_self_hosted",
+        ),
+        (
+            payload(),
+            {
+                **_KEY,
+                "judge_env": {"REWARDKIT_JUDGE": "codex"},
+                "judge_credential_source": CredentialSource.BYO_OAUTH,
+            },
+            "judge_model_unnamed",
+        ),
+        (
+            payload(),
+            {**_KEY, "judge_credential_source": CredentialSource.UNKNOWN},
+            "judge_credential_source_unknown",
+        ),
+        (
+            payload(),
+            {**_KEY, "judge_credential_source": CredentialSource.BYO_API_KEY},
+            "judge_credential_source_unknown",
+        ),
+        (
+            payload(),
+            {
+                **_KEY,
+                "judge_env": {"REWARDKIT_JUDGE": "codex", "REWARDKIT_MODEL": "gpt-5.5"},
+            },
+            "judge_credential_source_unknown",
+        ),
+        (
+            payload(),
+            {**_KEY, "model_parameters": {"temperature": float("nan")}},
+            "record_unreadable",
+        ),
+    ],
+)
+def test_a_trial_with_no_record_names_the_check_that_stopped_it(
+    trial: object, kwargs: dict, reason: str
+) -> None:
+    """Each exit returns its fixed label; the old reader still gives None."""
+    assert evaluation_config_module.evaluate_configuration(trial, **kwargs) == reason
+    assert evaluation_config(trial, **kwargs) is None  # type: ignore[arg-type]
+
+
+def test_every_reason_has_a_sentence_to_show() -> None:
+    """The reason a page shows is the server's own sentence, one per label."""
+    reasons = evaluation_config_module.UnrecordedReason
+
+    assert {reason.value for reason in reasons} == set(
+        evaluation_config_module.UNRECORDED_REASON_TEXT
+    )
+    assert all(
+        text.endswith(".")
+        for text in evaluation_config_module.UNRECORDED_REASON_TEXT.values()
+    )
+
+
+def test_a_missing_model_block_says_only_the_model_information_is_missing() -> None:
+    """An agent block that names its harness but has no model block is told as
+    missing model information, not missing agent information (PR 1848 reviews)."""
+    trial = _without(payload(), "model_info")
+    reason = evaluation_config_module.evaluate_configuration(trial, **_KEY)
+
+    assert trial["agent_info"]["name"] and trial["agent_info"]["version"]
+    assert evaluation_config_module.UNRECORDED_REASON_TEXT[reason] == (
+        "Harbor recorded no model information."
+    )
+
+
+def test_a_resolved_trial_returns_its_record() -> None:
+    """The core reader returns the same record the old one does."""
+    source = CredentialSource.BYO_API_KEY
+    assert evaluation_config_module.evaluate_configuration(
+        payload(), credential_source=source
+    ) == evaluation_config(payload(), credential_source=source)

@@ -116,13 +116,6 @@ function IdentityTasksPage({
     return () => observer.disconnect();
   }, [fetchNextPage, hasNextPage, isFetching, isError]);
 
-  // Review: GET /tasks filters Task.contributor_id by this viewer's id, preserved by
-  // corpusTaskFromWire, so appending pages retains the same single-id names key.
-  const authors = usePersonNames(
-    capabilities.canWrite
-      ? (data?.items ?? []).flatMap((task) => task.contributorId ? [task.contributorId] : [])
-      : [],
-  );
   /* Drafts are private authoring state, never Task rows -- the task listing
      cannot surface them, so they arrive from their own endpoint. */
   const drafts = useDraftList(identity.userId);
@@ -131,6 +124,17 @@ function IdentityTasksPage({
     provenance: "benchmark_reference",
     forked: true,
   });
+  // Names for the Author column and for orgs that are people, one request for the distinct ids.
+  // GET /tasks filters Task.contributor_id to this viewer, so appending pages adds no creator id.
+  // Review: a per-id cache is unmeasured; the client chunks 100 ids per call and the hook keeps shown names.
+  // An appended page that brings a never-seen org refetches the set, so Author cells show a dash for that one
+  // request; the org names stay. It is rare (these are the viewer's own tasks) and splitting the query costs a call.
+  const people = usePersonNames([
+    ...(capabilities.canWrite
+      ? (data?.items ?? []).flatMap((task) => task.contributorId ? [task.contributorId] : [])
+      : []),
+    ...[...(data?.items ?? []), ...(forks.data?.items ?? []), ...(drafts.data ?? [])].map((task) => task.org),
+  ]);
   // One selection across loaded Evaluations and Forks pages, in the order it was made.
   const [picked, setPicked] = useState<ReadonlyMap<string, CorpusTask>>(new Map());
   const [selectionHeld, setSelectionHeld] = useState(false);
@@ -575,6 +579,7 @@ function IdentityTasksPage({
                 canDelete={capabilities.canWrite}
                 onDeleted={(taskIds) => taskIds.forEach(unpick)}
                 held={selectionHeld}
+                people={people.data}
               />
             ))}
           </ul>
@@ -622,6 +627,7 @@ function IdentityTasksPage({
               )}
               ariaLabel="Forks"
               scrollContained
+              people={people.data}
             />
           </FourRowScroll>
           {forks.data.total > forks.data.items.length ? (
@@ -688,8 +694,8 @@ function IdentityTasksPage({
                       heading: "Author",
                       cell: (row: Row) => (
                         <PersonName
-                          person={row.task.contributorId ? authors.data?.get(row.task.contributorId) : undefined}
-                          settled={authors.isSuccess && row.task.contributorId !== undefined}
+                          person={row.task.contributorId ? people.data?.get(row.task.contributorId) : undefined}
+                          settled={people.isSuccess && row.task.contributorId !== undefined}
                         />
                       ),
                     }]
@@ -703,6 +709,7 @@ function IdentityTasksPage({
               )}
               ariaLabel="Evaluations"
               scrollContained
+              people={people.data}
             />
             <div ref={taskSentinel} aria-hidden="true" className="h-px" />
             {isFetchingNextPage ? <p role="status" className="p-3 font-mono text-[11px] text-faint">Loading more tasks…</p> : null}

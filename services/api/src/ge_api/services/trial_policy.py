@@ -261,6 +261,12 @@ def counted_trial(trial: type[Trial] = Trial) -> sa.ColumnElement[bool]:
     )
 
 
+def leaderboard_counted_trial(trial: type[Trial] = Trial) -> sa.ColumnElement[bool]:
+    """A trial a leaderboard counts once it has a record: `counted_trial`, and no
+    completed regrade replaced it (`authoritative_trial`). Every reason read uses it."""
+    return sa.and_(counted_trial(trial), authoritative_trial(trial))
+
+
 def completed_graded_run(
     *, status: RunStatus | None = RunStatus.SUCCEEDED, every_trial: bool = False
 ) -> sa.ColumnElement[bool]:

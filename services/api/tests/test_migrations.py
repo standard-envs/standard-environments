@@ -5660,6 +5660,51 @@ def test_runner_preparation_checks_validate_after_releasing_exclusive_lock(
             engine.dispose()
 
 
+def test_unrecorded_reason_check_validates_after_releasing_exclusive_lock(
+    database_url: str,
+) -> None:
+    """The trials check scans for validity only once writers can resume (#1777)."""
+    name = "ck_trials_evaluation_config_or_unrecorded"
+    with temporary_migrated_database(
+        database_url, purpose="unrecorded-reason-lock"
+    ) as url:
+        config = _alembic_config(url)
+        command.downgrade(config, "3b8f6d2a9e71")
+        engine = sa.create_engine(url.replace("+asyncpg", "+psycopg"))
+        held: list[tuple[bool]] = []
+
+        def observe_validation(
+            connection, cursor, statement, parameters, context, many
+        ):
+            """Record whether the migration holds the trials exclusive lock."""
+            if f"VALIDATE CONSTRAINT {name}" not in statement:
+                return
+            cursor.execute(
+                "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE pid = pg_backend_pid() "
+                "AND relation = 'trials'::regclass "
+                "AND mode = 'AccessExclusiveLock' AND granted)"
+            )
+            held.append(cursor.fetchone())
+
+        sa.event.listen(sa.engine.Engine, "before_cursor_execute", observe_validation)
+        try:
+            command.upgrade(config, "7c4e1a9d2f60")
+            with engine.connect() as connection:
+                validated = connection.scalar(
+                    sa.text(
+                        "SELECT convalidated FROM pg_constraint WHERE conname = :n"
+                    ),
+                    {"n": name},
+                )
+        finally:
+            sa.event.remove(
+                sa.engine.Engine, "before_cursor_execute", observe_validation
+            )
+            engine.dispose()
+        assert held == [(False,)]
+        assert validated is True
+
+
 def test_runner_preparation_downgrade_drains_only_live_holds(database_url):
     """Finished held jobs can roll back; pending preparation must be drained first."""
     with temporary_migrated_database(

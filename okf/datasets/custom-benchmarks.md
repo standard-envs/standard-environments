@@ -879,7 +879,11 @@ in many. The public benchmark page has no such column, since its rows are the or
   `okf/architectures/ui-lab-consoles.md`); every row has Fork, and "Fork selected (n)" sits with the
   selection controls; a whole-benchmark selection pages its ids in 500 at a time
   from `GET /datasets/{id}/tasks`, in the publication's corpus order, forking a
-  task held at two ordinals once, and closing the dialog aborts that walk. Close
+  task held at two ordinals once, and closing the dialog aborts that walk. The dialog's
+  result link and failed-fork list, like each row of the table, show a task whose org is an
+  account's user id under the person's saved name, with the raw `org/name` on hover
+  (`TaskLabel`, ui-lab-consoles.md); the dialog reads the names for its own forks in one
+  `/identity/names` call, and the page reads them for its rows in another. Close
   stays available while forking and aborts the request in flight; forks that
   already landed show in Evaluations (`/tasks`). A chosen benchmark must still be in the live
   list, so one archived meanwhile is not resent. The dialog's heading counts the resolved tasks;
@@ -903,7 +907,8 @@ in many. The public benchmark page has no such column, since its rows are the or
   nor displayed here. They remain available under Evaluations.
 - **`/benchmarks/custom/{id}`**: fields and edit, members (rendered by the same
   `TaskSetTable`, so a member whose task read says `run_readiness.runnable` is false shows
-  the reason and cannot be ticked) with move (`↑ ↓`), a `⠿` grip in the "#" cell, and a `⋯` menu
+  the reason and cannot be ticked; a member whose org is an account's user id shows the person's
+  saved name with the raw `org/name` on hover, `TaskLabel` in ui-lab-consoles.md) with move (`↑ ↓`), a `⠿` grip in the "#" cell, and a `⋯` menu
   (`components/ui/row-menu.tsx`, its actions given as a list) holding "Move to top", "Move to bottom",
   "Remove from benchmark" and "Delete task…". The grip (2026-10-23) is a native HTML5 drag
   (`components/use-row-drag.ts`, no library): a row takes the drop above or below itself by its
