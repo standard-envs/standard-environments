@@ -16,9 +16,11 @@ from ge_api.db.tables import (
 )
 from ge_api.services.reward_policy import PREFERRED_REWARD_DIMENSION
 from ge_core.harbor.attempt_outcome import (
+    ATTEMPT_FAILURE_KEY,
     ATTEMPT_OUTCOME_KEY,
     NO_ANSWER,
     SCORE_REASON_KEY,
+    VERIFIER_NOT_SCORED,
 )
 from ge_core.harbor.step_agents import STEPS_WITH_AGENT_JSONPATH
 from ge_core.harbor.trajectory_metrics import metric_number
@@ -306,13 +308,25 @@ def missing_trial(trial: type[Trial] = Trial) -> sa.ColumnElement[bool]:
     )
 
 
-def rerunnable_trial(trial: type[Trial] = Trial) -> sa.ColumnElement[bool]:
-    """A missing trial the agent must run again: its attempt failed, or it is void and
-    the agent produced nothing; a void trial with agent output is regraded instead."""
-    return sa.or_(
+def regradable_trial(trial: type[Trial] = Trial) -> sa.ColumnElement[bool]:
+    """A missing trial the trial Regrade grades again instead of a rerun: its agent
+    output is recorded, and it is void or its grader did not score (issue 1870)."""
+    grader_not_scored = sa.and_(
         failed_attempt(trial),
-        sa.and_(missing_trial(trial), ~agent_output(trial)),
+        trial.harbor_payload[ATTEMPT_FAILURE_KEY]["code"].astext.is_not_distinct_from(
+            VERIFIER_NOT_SCORED
+        ),
     )
+    void = sa.and_(
+        trial.harbor_payload[ATTEMPT_OUTCOME_KEY].astext.is_distinct_from("failed"),
+        void_trial(trial, errored=_errored_reward(trial)),
+    )
+    return sa.and_(agent_output(trial), sa.or_(grader_not_scored, void))
+
+
+def rerunnable_trial(trial: type[Trial] = Trial) -> sa.ColumnElement[bool]:
+    """A missing trial the agent must run again: one `regradable_trial` leaves out."""
+    return sa.and_(missing_trial(trial), ~regradable_trial(trial))
 
 
 def scored_attempt(trial: type[Trial] = Trial) -> sa.ColumnElement[bool]:

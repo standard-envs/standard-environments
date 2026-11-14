@@ -1,0 +1,63 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/1870-regrade-not-rerun"
+  at: "2026-11-14T18:00:11Z"
+  kind: reread
+  status: pass
+  method: "Re-read the operator-retry section (the void_trial bullet, Retry failed and Regrade bullets) against trial_policy.regradable_trial and rerunnable_trial, run_group_retries._void_rerun_pairs and _operator_retry_candidates/_operator_regrade_candidates, group_trial_outcomes.void_trials_by_job and the worker's _demote_failed_attempts; test_grader_crash_after_the_agent_finished_is_regraded_not_rerun fails before and passes after. The rest of the note was not re-read."
+  details: "The void_trial bullet now says a failed attempt whose grader did not score (verifier_not_scored) with recorded agent output is regraded, not rerun, like a void trial with agent output (regradable_trial, issue 1870), stays counted as failed until regraded, and that a one-slot job such an attempt demoted takes the failed-run path."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/1870-regrade-not-rerun"
+  at: "2026-11-14T18:00:12Z"
+  kind: reread
+  status: pass
+  method: "Re-read the classification table and the Trial-axis paragraph of Two axes, never summed against attempt_outcome.py (VERIFIER_NOT_SCORED), results.py's failed stamp, trial_policy.counted_trial/regradable_trial/rerunnable_trial and group_trial_outcomes.void_trials_by_job/net_of_reruns. The rest of the note was not re-read."
+  details: "The failed attempt (verifier) row now says a verifier_not_scored attempt with recorded agent output is regraded, never rerun, by a run group's trial rerun (regradable_trial, issue 1870), and stays an uncounted failed attempt until that regrade scores it."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/1870-regrade-not-rerun"
+  at: "2026-11-14T18:00:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for rerunnable, regradable, void_trial, void rerun, void trial, verifier_not_scored, agent_output, Retry failed and retry-and-rerun. Only worker-loop matched (Retry failed's 2026-10-30 request latency), which this change leaves as it was; campaigns.md's newer_version_task_ids text defers what a failed task is to run-submission.md. The rest of each note was not read."
+  details: "Attestation only: run-submission.md and run-outcome-classification.md changed for issue 1870 (a verifier_not_scored attempt with agent output is regraded, not rerun); nothing these notes describe changed."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/1870-regrade-not-rerun"
+  at: "2026-11-14T18:00:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for rerunnable, regradable, void_trial, void rerun, void trial, verifier_not_scored, agent_output, Retry failed and retry-and-rerun. Only worker-loop matched (Retry failed's 2026-10-30 request latency), which this change leaves as it was; campaigns.md's newer_version_task_ids text defers what a failed task is to run-submission.md. The rest of each note was not read."
+  details: "Attestation only: run-submission.md and run-outcome-classification.md changed for issue 1870 (a verifier_not_scored attempt with agent output is regraded, not rerun); nothing these notes describe changed."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/1870-regrade-not-rerun"
+  at: "2026-11-14T18:00:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for rerunnable, regradable, void_trial, void rerun, void trial, verifier_not_scored, agent_output, Retry failed and retry-and-rerun. Only worker-loop matched (Retry failed's 2026-10-30 request latency), which this change leaves as it was; campaigns.md's newer_version_task_ids text defers what a failed task is to run-submission.md. The rest of each note was not read."
+  details: "Attestation only: run-submission.md and run-outcome-classification.md changed for issue 1870 (a verifier_not_scored attempt with agent output is regraded, not rerun); nothing these notes describe changed."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/1870-regrade-not-rerun"
+  at: "2026-11-14T18:00:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for rerunnable, regradable, void_trial, void rerun, void trial, verifier_not_scored, agent_output, Retry failed and retry-and-rerun. Only worker-loop matched (Retry failed's 2026-10-30 request latency), which this change leaves as it was; campaigns.md's newer_version_task_ids text defers what a failed task is to run-submission.md. The rest of each note was not read."
+  details: "Attestation only: run-submission.md and run-outcome-classification.md changed for issue 1870 (a verifier_not_scored attempt with agent output is regraded, not rerun); nothing these notes describe changed."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/1870-regrade-not-rerun"
+  at: "2026-11-14T18:00:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for rerunnable, regradable, void_trial, void rerun, void trial, verifier_not_scored, agent_output, Retry failed and retry-and-rerun. Only worker-loop matched (Retry failed's 2026-10-30 request latency), which this change leaves as it was; campaigns.md's newer_version_task_ids text defers what a failed task is to run-submission.md. The rest of each note was not read."
+  details: "Attestation only: run-submission.md and run-outcome-classification.md changed for issue 1870 (a verifier_not_scored attempt with agent output is regraded, not rerun); nothing these notes describe changed."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/1870-regrade-not-rerun"
+  at: "2026-11-14T18:00:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for rerunnable, regradable, void_trial, void rerun, void trial, verifier_not_scored, agent_output, Retry failed and retry-and-rerun. Only worker-loop matched (Retry failed's 2026-10-30 request latency), which this change leaves as it was; campaigns.md's newer_version_task_ids text defers what a failed task is to run-submission.md. The rest of each note was not read."
+  details: "Attestation only: run-submission.md and run-outcome-classification.md changed for issue 1870 (a verifier_not_scored attempt with agent output is regraded, not rerun); nothing these notes describe changed."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/1870-regrade-not-rerun"
+  at: "2026-11-14T18:00:25Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body for retry-and-rerun, regrade, void and rerun; none matched. The diff adds one paragraph block with a fresh id to docs_seed/retry-and-rerun.json and no target or seed mechanics; test_docs_seed.py passes. The rest of the note was not read."
+  details: "Attestation only: retry-and-rerun.json gains a paragraph on regrading, not rerunning, a trial whose agent left its result; the authoring flow this note describes is unchanged."

@@ -1157,9 +1157,14 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   (`void_trial`).** A batch job's trials carry no slot, so each rerun records the trial
   it replaces in `replaces_trial_id` (unique, one rerun per trial). `_void_rerun_pairs`
   places each unreplaced `rerunnable_trial` on a free slot of its job for the trial's own
-  target, matched from the agent entry Harbor writes into `config.agent`. A void trial
-  whose agent produced a result (`agent_output`) is not rerun: the card marks it for
-  Regrade on its trial page. The slot's execution moves
+  target, matched from the agent entry Harbor writes into `config.agent`. A trial
+  whose agent produced a result (`agent_output`) is not rerun when it is void or when its
+  grader did not score (a `verifier_not_scored` failed attempt); `regradable_trial`
+  decides this (issue 1870). The card marks such a trial for Regrade on its trial page,
+  and it counts as void or failed, never a 0, until a regrade scores it. Before 2026-11-14
+  every failed attempt was rerun, and the rerun discarded an answer that only needed
+  grading. When such an attempt demoted its one-slot job to FAILED, the job takes the
+  failed-run path below (Retry failed, Regrade) instead. The slot's execution moves
   to a one-trial job (`n_attempts` 1) and the source keeps its counted trials, because the
   lineage walk (`agent_receipts._parent_job`) steps through a predecessor only when no
   slot still runs it. `retry-state` adds `void_rerun_count` (inside `retryable_count`

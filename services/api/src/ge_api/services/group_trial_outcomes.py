@@ -12,12 +12,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.db.tables import JobSubmission, RunGroupAttemptExecution, Trial, TrialReward
 from ge_api.schemas import TrialOutcomeCountsRead, VoidTrialRead
 from ge_api.services.trial_policy import (
-    agent_output,
     authoritative_trial,
     complete_grade,
     failed_attempt,
     missing_trial,
     outcome_class,
+    regradable_trial,
 )
 from ge_core.harbor.attempt_outcome import NO_ANSWER, SCORE_REASON_KEY
 from ge_core.models.trial import RewardStatus
@@ -53,7 +53,7 @@ async def void_trials_by_job(
     session: AsyncSession, job_ids: Sequence[UUID]
 ) -> dict[UUID, list[VoidTrialRead]]:
     """The void or failed trials of each job, oldest first: rerun when a rerun names it,
-    regraded when a completed regrade superseded it, regrade when its agent finished."""
+    regraded when a completed regrade superseded it, regrade when `regradable_trial`."""
     jobs = list(dict.fromkeys(job_ids))
     if not jobs:
         return {}
@@ -67,21 +67,21 @@ async def void_trials_by_job(
             Trial.exception_type,
             failed_attempt(Trial),
             rerun,
-            agent_output(Trial),
+            regradable_trial(Trial),
             ~authoritative_trial(Trial),
         )
         .where(Trial.job_id.in_(jobs), missing_trial(Trial))
         .order_by(Trial.job_id, Trial.finished_at.asc().nulls_last(), Trial.trial_id)
     )
     voids: dict[UUID, list[VoidTrialRead]] = {job_id: [] for job_id in jobs}
-    for job_id, trial_id, exception_type, failed, was_rerun, produced, regraded in rows:
+    for job_id, trial_id, exception_type, failed, was_rerun, regrade, regraded in rows:
         voids[job_id].append(
             VoidTrialRead(
                 trial_id=trial_id,
                 exception_type=exception_type,
                 outcome="failed" if failed else "void",
                 rerun=was_rerun,
-                regrade=not failed and produced,
+                regrade=bool(regrade),
                 regraded=regraded,
             )
         )

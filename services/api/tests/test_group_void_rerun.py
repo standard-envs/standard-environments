@@ -35,9 +35,12 @@ from ge_api.db.tables import (
 )
 from ge_api.testing import as_user
 from ge_core.harbor.attempt_outcome import (
+    AGENT_NO_MODEL_CALLS,
+    ATTEMPT_FAILURE_KEY,
     ATTEMPT_OUTCOME_KEY,
     NO_ANSWER,
     SCORE_REASON_KEY,
+    VERIFIER_NOT_SCORED,
 )
 from ge_core.models.market import CredentialSource
 from ge_core.models.trial import RewardStatus
@@ -721,6 +724,65 @@ async def test_void_trial_with_agent_output_is_regraded_not_rerun(
     assert state["void_rerun_count"] == (1 if regraded else 2)
     listed = {v["trial_id"]: v["regrade"] for v in detail["children"][0]["void_trials"]}
     assert listed == {str(ran.trial_id): regraded, str(never_ran.trial_id): False}
+
+
+@pytest.mark.parametrize(
+    ("phase", "code", "agent_result", "regraded"),
+    [
+        # The grader did not score after the agent finished: its answer is regraded.
+        (
+            "verifier",
+            VERIFIER_NOT_SCORED,
+            {"n_input_tokens": 9, "n_cache_tokens": 0, "n_output_tokens": 9},
+            True,
+        ),
+        # No agent result to grade: the agent runs again, as before.
+        ("verifier", VERIFIER_NOT_SCORED, None, False),
+        # The agent's own failure reruns although Harbor recorded its (empty) result.
+        (
+            "agent",
+            AGENT_NO_MODEL_CALLS,
+            {"n_input_tokens": 0, "n_cache_tokens": 0, "n_output_tokens": 0},
+            False,
+        ),
+    ],
+    ids=["grader-crash", "grader-crash-no-output", "agent-failure"],
+)
+async def test_grader_crash_after_the_agent_finished_is_regraded_not_rerun(
+    client, session, users, phase, code, agent_result, regraded
+) -> None:
+    """A trial whose grader did not score after its agent finished is listed for
+    regrade and owes no rerun; until then it counts as failed, never a scored 0."""
+    group_id, _, _, trials = await _group_with_voids(
+        client,
+        session,
+        key=f"grader-crash-{code}-{regraded}",
+        void_at=frozenset(),
+        failed_at=frozenset({3}),
+    )
+    crashed = trials[3]
+    crashed.harbor_payload = {
+        **crashed.harbor_payload,
+        "agent_result": agent_result,
+        "step_results": None,
+        ATTEMPT_FAILURE_KEY: {
+            "phase": phase,
+            "code": code,
+            "message": "[verifier] NOT SCORED",
+            "retryable": True,
+        },
+    }
+    await session.commit()
+
+    state = await _state(client, group_id)
+    detail = (await client.get(f"/run-groups/{group_id}", headers=as_user(USER))).json()
+
+    assert state["void_rerun_count"] == (0 if regraded else 1)
+    (child,) = detail["children"]
+    listed = [(v["trial_id"], v["outcome"], v["regrade"]) for v in child["void_trials"]]
+    assert listed == [(str(crashed.trial_id), "failed", regraded)]
+    attempts = detail["attempts"]
+    assert (attempts["scored_count"], attempts["failed_count"]) == (3, 1)
 
 
 async def test_card_counts_and_listed_trials_follow_the_named_trial(
