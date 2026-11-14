@@ -288,9 +288,9 @@ function boardTable(doc: Document, board: Leaderboard, sort: string | null, onSo
       cell(doc, "num", null, `${row.covered_tasks}/${row.task_count}`, ...(note ? [el(doc, "span", "srOnly", ` ${note}`)] : [])),
       cell(doc, "num", usage.exactTokens ? `${usage.exactTokens} tokens${summed ? `. ${summed}` : ""}` : summed, ...tokenText(doc, usage)),
       cell(doc, "num", summed, usage.duration),
-      // Review note (estimate not shown): the owner removed "estimated" (2026-11-14) because the
-      // API flags a whole row when one counted receipt in ~100 was estimated, as on every Claude
-      // Code row; the flag is reported upstream, and the app's own leaderboard keeps its label.
+      // Review note (estimate not shown): the cost carries no "estimated" label or title because
+      // `cost_estimated` marks a whole row when any one counted receipt was estimated, as on every
+      // Claude Code row; the app's own leaderboard keeps its label.
       cell(doc, "num", summed, usage.cost),
       cell(doc, "num", null, rateLabel(row.pass_at_1)));
   };

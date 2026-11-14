@@ -1589,8 +1589,11 @@ worker's start re-projects, once, each family whose stored usage still lists suc
 (`score_projection.queue_unstarted_receipts`).
 Each category reports complete-attempt coverage;
 cost also reports attempts with any known subtotal. The table and Details print tokens, times
-and costs with no "partial" suffix (an estimate stays labeled `estimated`; the public site's leaderboard drops that label, see "The public site's listing"); each usage cell's
-hover title keeps the coverage counts and pricing basis.
+and costs with no "partial" suffix (the app labels an estimate `estimated`); each usage cell's
+hover title keeps the coverage counts and pricing basis. The public site's leaderboard shows no
+`estimated` label or title (2026-11-14): `cost_estimated` is true when any one counted receipt's
+cost was estimated (`aggregate_usage` ORs it), so about 1 run in 100 without its own figure
+marked every Claude Code row of RandomBench as estimated; see "The public site's listing".
 The API sums each scored attempt's measured trial completion duration, including
 parallel attempts independently, and computes average agent and trial durations
 from observed original-execution timestamps, retaining separate coverage counts.
