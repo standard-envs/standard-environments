@@ -25,3 +25,10 @@
   status: pass
   method: "Re-read the composition and scores bullets against board-sectors.tsx, board-charts.ts (ranked upright, BAR_SLOT, Built.w) and echart.tsx (highlight, the scrolling frame) after the review fixes; the rest of the note was not re-read."
   details: "Added the bars' 48 px slot and sideways scroll, EChart's highlight prop for a hovered row, and the touch rule that a row clears a slice's hover."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-analyze-ring-and-upright-bars"
+  at: "2026-11-14T19:02:25Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Sector section bullets (composition card, label columns, pair bars) and the cross paragraph against board-sectors.SectorMix, SectorRing and pairSlice, board-charts.sectorPie, sectorSlices, pairScores and BAR_SLOT, echart.EChart's props and highlight effect, and board-cards.CARDS sec-mix after the merge. The rest of the note was not re-read."
+  details: "sec-scores folds into sec-mix: chips, then a ring sized to half the card (full on a phone) with ECharts-fitted share labels and a hover card, then the bars; the table, sector card and slice pick are gone; EChart drops onHover; the upright bars no longer claim the landing's barOption or BAR_SLOT."
