@@ -339,9 +339,9 @@ function BenchmarkRunLauncherIntent({
       ? totalTasks
       : selectedIds.size;
   // A join's launch claims the tasks its count came from, so a live count falls to 0 as it runs;
-  // the count it started with stands while its selection does. Review findings shown invalid
-  // (2026-11-14): campaign-join's `approved` is the cap a retry sends, not the count shown here,
-  // and a join's form closes on success, so no zero shows after a launch.
+  // the count it started with stands while its selection does. Review finding shown invalid:
+  // campaign-join's `approved` is the cap a retry sends, not the count shown here, and its form
+  // closes on success, so no zero shows after a launch.
   const [held, setHeld] = useState<{ count: number; key: string | null } | null>(null);
   const selectedCount = held && held.key === controlledSelectionKey ? held.count : liveCount;
   const plannedTrials = selectedCount * targets.length * rounds;

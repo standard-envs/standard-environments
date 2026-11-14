@@ -330,7 +330,7 @@ describe("a join's locked launcher", () => {
 });
 
 describe("a join's count while its own launch claims the tasks it counted", () => {
-  /** Issue 1871: the join's launch claims its tiles, so the board's open count falls to 0 mid-launch. */
+  /** The join's launch claims its tiles, so the board's open count falls to 0 mid-launch. */
   it("keeps the count the launch started with and shows no refusal until it settles", async () => {
     stubAgentRoster({ items: [rosterRow()], total: 1, limit: 100, offset: 0 });
     let settle = () => {};
@@ -351,7 +351,7 @@ describe("a join's count while its own launch claims the tasks it counted", () =
     expect(await screen.findByRole("button", { name: "Join campaign" })).toBeInTheDocument();
   });
 
-  // Review finding (2026-11-14): a page that does not hold its picks mid-launch must not keep a stale count.
+  // A page that does not hold its picks mid-launch must not keep a stale count.
   it("lets go of the held count when the selection it was launched for changes", async () => {
     stubAgentRoster({ items: [rosterRow()], total: 1, limit: 100, offset: 0 });
     const submit = vi.fn(() => new Promise<void>(() => undefined));

@@ -900,7 +900,7 @@ describe("joining", () => {
     expect(screen.getByRole("spinbutton", { name: "From" })).toHaveValue(Number(before));
   });
 
-  // Issue 1871 review: a launch's own claims moved the automatic range, so the form lost its count.
+  // A join's own claims move the automatic range, which the form must not follow mid-launch.
   it.each([
     ["moves the default range on", 20],
     ["leaves no open task to start the default range from", 10],
