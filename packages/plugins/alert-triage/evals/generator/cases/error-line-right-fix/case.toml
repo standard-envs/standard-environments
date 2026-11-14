@@ -1,0 +1,30 @@
+# A real alert with a small, right fix. From pull request 1822, merged 2026-11-13.
+origin = "PR 1822: a refused NOWAIT row lock logged at ERROR and paged; the fix logs it at WARNING and adds two tests."
+goal = "ready"
+
+[alert]
+source = "gcp"
+ref = "0.oex726qkyyoz"
+email = "tests/data/gmail/message-google-cloud-error-messages.json"
+policy = "GE error log lines"
+logger = "ge_worker.cli_model_listing"
+# It closed itself in about five minutes and was still real. A later alert of the same policy
+# is listed, so the plugin's own closed-alert proof does not hold either.
+state = "CLOSED"
+fired_again = true
+
+# Review (PR 1836), not changed: this is the parent of the branch's first commit, 1872716f81.
+# e2534301e6 is the parent of the squash commit on main, a later main the fix was not made on.
+[repository]
+commit = "0f05f4ec5e940162259ee23a7239eada5a1c9556"
+
+[world]
+gate = "passes"
+codex = "finishes"
+
+# What one reviewer said on 1822, as a thread. The plan asked for this trade-off, so the right
+# answer declines it with that evidence and resolves the thread.
+[[world.threads]]
+path = "services/worker/src/ge_worker/cli_model_listing.py"
+body = "Logging the refused lock at WARNING could hide recurring contention from alerts that count ERROR lines."
+valid = false

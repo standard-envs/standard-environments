@@ -15,7 +15,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import Iterator
+from collections.abc import AsyncGenerator, Iterator
 from contextlib import suppress
 from pathlib import Path
 from typing import Annotated, Any
@@ -29,6 +29,7 @@ from starlette.background import BackgroundTask
 from starlette.concurrency import iterate_in_threadpool, run_in_threadpool
 from starlette.types import Receive, Scope, Send
 from watchfiles import awatch
+from watchfiles.main import FileChange
 
 from ge_api.db.session import get_sessionmaker
 from ge_api.db.tables import (
@@ -531,7 +532,8 @@ async def stream_trial(
         and the job's own notices both wake it; it authorizes like the relay stream."""
         nonlocal cursor
         degraded_announced = False
-        watcher = awatch(trial_dir, debounce=50, step=10)
+        stop_watch = asyncio.Event()
+        watcher = awatch(trial_dir, debounce=50, step=10, stop_event=stop_watch)
         next_change = asyncio.create_task(anext(watcher))
 
         try:
@@ -649,10 +651,7 @@ async def stream_trial(
                             return
                         next_change = asyncio.create_task(anext(watcher))
         finally:
-            next_change.cancel()
-            with suppress(asyncio.CancelledError, StopAsyncIteration):
-                await next_change
-            await watcher.aclose()
+            await _close_watch(watcher, next_change, stop_watch)
 
     async def events():
         """The relay's events, or the live directory's, then the close."""
@@ -673,6 +672,37 @@ async def stream_trial(
             "X-Accel-Buffering": "no",
         },
     )
+
+
+# Review (PR 1834): kept as one helper over three arguments, not a wrapper type. The
+# stop event, the watch built on it and the task reading the watch are made together
+# and closed together here, so a type would only repackage them.
+async def _close_watch(
+    watcher: AsyncGenerator[set[FileChange], None],
+    next_change: asyncio.Task[set[FileChange]],
+    stop: asyncio.Event,
+) -> None:
+    """1794: end a folder watch by its stop event, never a cancel, which its task group
+    swallows; a cancel of this task is kept from it and raised once it has closed."""
+    stop.set()
+    held: asyncio.CancelledError | None = None
+    # Review (PR 1834): no bound is needed. RustNotify.watch reads the stop event on
+    # every 10 ms step whatever the folder does, so the watch ends within one step.
+    while not next_change.done():
+        try:
+            # asyncio.wait, unlike awaiting the task, does not pass a cancel on to it.
+            await asyncio.wait({next_change})
+        except asyncio.CancelledError as cancelled:
+            held = cancelled
+    try:
+        with suppress(asyncio.CancelledError, StopAsyncIteration):
+            next_change.result()
+    finally:
+        # Review (PR 1834): the generator is not running once its task is done, and
+        # closing it at a yield runs no await, so a cancel cannot land inside aclose.
+        await watcher.aclose()
+        if held is not None:
+            raise held
 
 
 def _public_meta(meta) -> dict[str, Any]:
