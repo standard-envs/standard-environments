@@ -1073,9 +1073,8 @@ class LocalHarborRunner:
         verifier_env.update(
             {k: v for k, v in spec.extra_env.items() if k in JOB_ENV_SELECTOR_NAMES}
         )
-        # An API judge names its model inside REWARDKIT_JUDGE. A grader that refuses
-        # to score without REWARDKIT_MODEL gets the same value, which Reward Kit
-        # accepts as the judge's own model and its older releases never read.
+        # An API judge names its model in REWARDKIT_JUDGE; a grader that needs
+        # REWARDKIT_MODEL too gets the same value, which Reward Kit accepts or ignores.
         judge = verifier_env.get("REWARDKIT_JUDGE", "")
         routed = judge_provider_for_selector(judge)
         if (

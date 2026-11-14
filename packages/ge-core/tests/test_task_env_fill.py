@@ -23,6 +23,7 @@ from ge_core.harbor.task_env import (
 from ge_core.harbor_process import _inject_channels
 from ge_core.models.credential import CredentialKind, CredentialProvider, env_for
 from ge_core.models.task_secrets import TASK_SECRET_ENV_NAMES, TASK_SECRETS
+from ge_core.ports.gateway_route import GatewayRuntime
 from ge_core.ports.runner import JobSpec
 
 #: The tutorbench fork: every judge name is a no-default template.
@@ -146,23 +147,21 @@ def test_an_api_judge_fills_the_model_a_grader_gate_requires(
 
 
 def test_an_api_judge_fill_reaches_the_gateway_verifier_env(tmp_path: Path) -> None:
-    """The fill is not lost where a gateway route rebuilds the verifier's env."""
+    """A saved-key judge's rebuilt gateway env still carries the filled model."""
     judge = "openai/byok/anthropic/claude-haiku-5-5"
+    key = "sk-judge-0123456789abcdefghijklmnop"
     spec = _spec(
         tmp_path,
         TUTORBENCH,
         extra_env={"REWARDKIT_JUDGE": judge, "REWARDKIT_JUDGE_EFFORT": "medium"},
-        judge_credential=_API_KEY,
+        judge_gateway_runtime=GatewayRuntime(key=key, base_url="https://gw.example"),
     )
 
     _, verifier = _channels(tmp_path, spec)
 
     assert verifier.env["REWARDKIT_MODEL"] == judge
-    assert verifier.blank == {
-        "AGY_MODEL_EFFORT",
-        "AGY_AUTH_JSON",
-        "CLAUDE_CODE_OAUTH_TOKEN",
-    }
+    assert verifier.env["OPENAI_BASE_URL"].startswith("https://gw.example")
+    assert verifier.env["OPENAI_API_KEY"] == key
 
 
 def test_a_selected_model_is_never_replaced_by_the_fill(tmp_path: Path) -> None:
