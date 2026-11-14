@@ -3042,7 +3042,7 @@ async def test_dataset_attempts_takes_no_path_and_no_ingest_flags() -> None:
 
 
 async def test_an_import_account_has_no_name_built_from_its_account_id(session) -> None:
-    """A new import account reads as unnamed; an existing one keeps its saved name."""
+    """A new or unnamed import account reads as unnamed; a saved name is kept."""
     import sqlalchemy as sa
 
     from ge_api.db.tables.identity import User
@@ -3058,3 +3058,8 @@ async def test_an_import_account_has_no_name_built_from_its_account_id(session) 
     await session.flush()
     existing = await cli._ensure_user(session, "named-importer")
     assert existing.display_name == "Ada"
+
+    session.add(User(user_id="unnamed-importer", role=Role.ADMIN))
+    await session.flush()
+    unnamed = await cli._ensure_user(session, "unnamed-importer")
+    assert unnamed.display_name is None

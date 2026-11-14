@@ -4,7 +4,7 @@
   kind: reread
   status: pass
   method: "Read the 'Profiles and names' section's first two paragraphs against person-name.tsx, person-names-hooks.ts, preference-votes.tsx, trial-human-preference.tsx, settings/plugins.tsx, docs-feedback.tsx, cli._ensure_user and review.claim; the rest of the note was not re-read."
-  details: "Profiles and names (#1494): votes, plugin conversation owners and docs deciders are named by saved name; CLI import accounts get no name; the review claim refusal names the holder by contributor_label."
+  details: "Profiles and names (#1494): votes, plugin conversation owners and docs deciders are named by saved name; CLI import accounts get no name; the review claim refusal names the holder by saved name or Unnamed."
 - note: "okf/architectures/repository-human-review.md"
   by: "claude/1494-attribution-by-name"
   at: "2026-11-14T05:29:07Z"
@@ -53,28 +53,28 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched the body for claim, assigned, already assigned and review queue; none describes the claim refusal's text. Not re-read otherwise."
-  details: "Named because services/review.py's claim refusal now names the holding reviewer by contributor_label."
+  details: "Named because services/review.py's claim refusal now names the holding reviewer by saved name or Unnamed."
 - note: "okf/architectures/skill2env-authoring.md"
   by: "claude/1494-attribution-by-name"
   at: "2026-11-14T05:29:17Z"
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched the body for claim, assigned, already assigned and review queue; none describes the claim refusal's text. Not re-read otherwise."
-  details: "Named because services/review.py's claim refusal now names the holding reviewer by contributor_label."
+  details: "Named because services/review.py's claim refusal now names the holding reviewer by saved name or Unnamed."
 - note: "okf/architectures/task-orgs.md"
   by: "claude/1494-attribution-by-name"
   at: "2026-11-14T05:29:18Z"
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched the body for claim, assigned, already assigned and review queue; none describes the claim refusal's text. Not re-read otherwise."
-  details: "Named because services/review.py's claim refusal now names the holding reviewer by contributor_label."
+  details: "Named because services/review.py's claim refusal now names the holding reviewer by saved name or Unnamed."
 - note: "okf/datasets/custom-benchmarks.md"
   by: "claude/1494-attribution-by-name"
   at: "2026-11-14T05:29:20Z"
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched the body for claim, assigned, already assigned and review queue; none describes the claim refusal's text. Not re-read otherwise."
-  details: "Named because services/review.py's claim refusal now names the holding reviewer by contributor_label."
+  details: "Named because services/review.py's claim refusal now names the holding reviewer by saved name or Unnamed."
 - note: "okf/architectures/benchmark-builder-evals.md"
   by: "claude/1494-attribution-by-name"
   at: "2026-11-14T05:30:04Z"
