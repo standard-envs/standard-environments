@@ -421,6 +421,7 @@ it("resizes the groups viewport by the open panel when a group opens and closes"
 
   const viewport = await screen.findByRole("region", { name: "Run groups" });
   const table = viewport.querySelector("table")!;
+  /** Fire the table's latest resize callback, as the browser's observer does once a toggled panel changes its height. */
   const remeasure = () => act(() => observations.filter(({ target }) => target === table).at(-1)!.callback([], {} as ResizeObserver));
   expect(viewport).toHaveStyle({ maxHeight: "70px" });
   expect(observations.some(({ target }) => target === table)).toBe(true);
