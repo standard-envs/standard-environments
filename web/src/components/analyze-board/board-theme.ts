@@ -1,5 +1,5 @@
 /** Chart colours resolved from the app's theme tokens, as rgb the chart library can blend. */
-export interface Theme { ink: string; muted: string; rule: string; panel: string; grey: string; dot: string; font: string; mono: string }
+export interface Theme { ink: string; muted: string; rule: string; panel: string; bg: string; grey: string; dot: string; font: string; mono: string }
 
 /** Twenty distinct series colours, one per lineup position. */
 export const PALETTE = ["#3fa7d6", "#7cbf4e", "#e07a9b", "#8f7be0", "#ef9a5f", "#2fae94", "#d9a92e", "#2770a0", "#4f8a2c", "#b04e72",
@@ -47,6 +47,11 @@ export function contrast(ink: string, fill: string, under?: string): number {
   return (hi + 0.05) / (lo + 0.05);
 }
 
+/** The darkest of *colors* by WCAG luminance. */
+export function darkest(colors: readonly string[]): string {
+  return colors.reduce((best, c) => (luminance(c) < luminance(best) ? c : best));
+}
+
 /** Whichever of *inks* has the higher contrast on *fill*, a translucent fill laid over *under*. */
 export function inkOn(fill: string, inks: readonly string[], under?: string): string {
   return inks.reduce((best, ink) => (contrast(ink, fill, under) > contrast(best, fill, under) ? ink : best));
@@ -83,7 +88,7 @@ export function readTheme(): Theme {
   const muted = token("--muted", "#5b6b7a");
   return {
     ink: token("--text", "#1b2733"), muted, rule: token("--border-soft", "#d9dee4"), panel: token("--panel", "#ffffff"),
-    grey: alpha(muted, 0.4), dot: alpha(muted, 0.75),
+    bg: token("--bg", "#ffffff"), grey: alpha(muted, 0.4), dot: alpha(muted, 0.75),
     font: cs.getPropertyValue("--sans").trim() || "system-ui, sans-serif", mono: cs.getPropertyValue("--mono").trim() || "ui-monospace, monospace",
   };
 }

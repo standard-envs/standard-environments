@@ -1,7 +1,7 @@
 import type { CustomSeriesRenderItemAPI, CustomSeriesRenderItemParams } from "echarts";
 import type { BoardJudge } from "@/data/analyze-board";
 import { allEqual, bad, failedBy, fmt, fp, gapN, meta, pIs, rawP, say, setName, signed, whatWhy, type Model } from "./board-model";
-import { alpha, inkOn, isDark, PALETTE, SECTOR_HUES, SECTOR_SECOND_STEPS, type Theme } from "./board-theme";
+import { alpha, darkest, inkOn, isDark, PALETTE, SECTOR_HUES, SECTOR_SECOND_STEPS, type Theme } from "./board-theme";
 
 /** A chart option; the library's own type is too narrow for custom series callbacks. */
 export type Option = Record<string, unknown>;
@@ -925,9 +925,10 @@ export function sectorPie(v: View, axis: SectorAxis, size: number, definitions?:
   if (!total) return empty(v, "No task on this axis carries a label.", size);
   /** *n* tasks as a percentage of the axis's tasks. */
   const share = (n: number) => fmt("percent", n / total);
-  // Each share takes whichever of the panel and text colours reads better on its slice, as the landing ring does.
+  // Each share takes whichever of the text colour and the darker of the page and panel reads better on its slice, as
+  // the landing ring does; the dark page is darker than its panel, the light page lighter.
   const data = slices.map((s) => ({ name: s.name, value: s.tasks, definition: s.definition, itemStyle: { color: s.color },
-    label: { color: inkOn(s.color, [v.T.panel, v.T.ink], v.T.panel) } }));
+    label: { color: inkOn(s.color, [darkest([v.T.panel, v.T.bg]), v.T.ink], v.T.panel) } }));
   /** A slice's hover card: the sector, what it means, then its tasks and share. */
   const card = (p: Params) => {
     const d = p.data as (typeof data)[number];

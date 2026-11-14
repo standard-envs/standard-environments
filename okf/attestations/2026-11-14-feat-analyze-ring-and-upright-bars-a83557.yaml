@@ -105,3 +105,16 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only because docs_seed/analyze.json changed; the change adds two sentences to the Analyze guide and no authoring rule; searched docs-authoring.md for analyze.json: no rule touched. Not re-read otherwise."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-analyze-ring-and-upright-bars"
+  at: "2026-11-14T22:04:11Z"
+  kind: reread
+  status: pass
+  method: "Read the ring-label sentence against board-charts.ts sectorPie (inkOn over darkest([panel, bg]) and ink) and board-theme.ts (Theme.bg from --bg, darkest); did not re-read paragraphs outside the Sector cards."
+  details: "Ring share ink: the dark candidate is the darker of the page and panel, so the dark theme uses its page colour."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/feat-analyze-ring-and-upright-bars"
+  at: "2026-11-14T22:04:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because analyze-board.md changed; searched campaigns.md for inkOn, share ink and --bg: no mention. Not re-read otherwise."

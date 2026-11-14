@@ -9,7 +9,7 @@ import { contrast, PALETTE, SECTOR_HUES, SECTOR_SECOND_STEPS } from "./board-the
 import stored from "./fixtures/stored-board.json";
 
 const ATTACK = `<img src=x onerror="alert(1)">`;
-const T = { ink: "#000", muted: "#666", rule: "#ccc", panel: "#fff", grey: "#999", dot: "#333", font: "sans-serif", mono: "monospace" };
+const T = { ink: "#000", muted: "#666", rule: "#ccc", panel: "#fff", bg: "#fff", grey: "#999", dot: "#333", font: "sans-serif", mono: "monospace" };
 /** The `draw` a table card is handed, for the cards that draw no chart. */
 const noDraw = () => null;
 
@@ -1296,21 +1296,26 @@ it("works out WCAG contrast, laying a translucent colour over the panel under it
   expect(contrast("#fff", "rgba(0,0,0,0.5)", "#fff")).toBeCloseTo(contrast("#fff", "#808080"), 1);
 });
 
-it("prints each slice's share in whichever of the panel and text colours reads better on it, in both themes", () => {
+it("prints each slice's share in whichever of the text colour and the darker background reads better on it, in both themes", () => {
   const v = view();
-  // The app's panel and text tokens as the canvas resolves them, light then dark.
-  const themes = [{ ...T, panel: "rgb(252,253,254)", ink: "rgb(13,24,36)", grey: "rgba(91,107,122,0.4)" },
-    { ...T, panel: "rgb(33,40,46)", ink: "rgb(237,243,247)", grey: "rgba(150,163,175,0.4)" }];
+  // The app's page, panel and text tokens as the canvas resolves them, light then dark: the dark page is darker than its
+  // panel, so it is the dark theme's dark candidate; the light page is white, lighter than the panel, so the panel stays.
+  const themes = [{ ...T, bg: "rgb(255,255,255)", panel: "rgb(252,253,254)", ink: "rgb(13,24,36)", grey: "rgba(91,107,122,0.4)" },
+    { ...T, bg: "rgb(25,31,35)", panel: "rgb(33,40,46)", ink: "rgb(237,243,247)", grey: "rgba(150,163,175,0.4)" }];
+  const deep = [themes[0].panel, themes[1].bg];
   const sixteen = { ...tenSectors(), terms: Array.from({ length: 16 }, (_, i) => ({ key: `s${i}`, label: `s${i}`, tasks: 16 - i, thin: false, task_keys: [] })) };
-  for (const T2 of themes) {
+  themes.forEach((T2, t) => {
     const [series] = sectorPie({ ...v, T: T2 }, sixteen, 320).opt.series as Ring[];
     for (const d of series.data) {
       const ink = (d as { label?: { color?: string } }).label?.color ?? "";
-      const other = ink === T2.panel ? T2.ink : T2.panel;
-      expect([T2.panel, T2.ink]).toContain(ink);
+      const other = ink === deep[t] ? T2.ink : deep[t];
+      expect([deep[t], T2.ink]).toContain(ink);
       expect(contrast(ink, d.itemStyle.color, T2.panel)).toBeGreaterThanOrEqual(contrast(other, d.itemStyle.color, T2.panel));
     }
-  }
+  });
+  // The dark theme's pale blue second step (#92c1fd) takes the page colour, not the panel's.
+  const [dark] = sectorPie({ ...v, T: themes[1] }, sixteen, 320).opt.series as Ring[];
+  expect((dark.data[8] as { label?: { color?: string } }).label?.color).toBe(themes[1].bg);
   // Amber (#eda100) took white ink at about 2.2:1 before; dark text reads on it.
   const [light] = sectorPie({ ...v, T: themes[0] }, sixteen, 320).opt.series as Ring[];
   expect((light.data[3] as { label?: { color?: string } }).label?.color).toBe(themes[0].ink);
