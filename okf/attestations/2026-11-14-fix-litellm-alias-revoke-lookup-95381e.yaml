@@ -1,0 +1,28 @@
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/litellm-alias-revoke-lookup"
+  at: "2026-11-14T20:44:19Z"
+  kind: reread
+  status: pass
+  method: "Read the new paragraph against LiteLlmProxyClient.revoke_virtual_key_alias/_key_tokens, LiteLlmRouteLifecycle.prepare, release and revoke_se_key, and against LiteLLM 1.100.4 key_management_endpoints.list_keys/_build_key_filter_conditions (exact key_alias unless substring_matching, size le=100), delete_verification_tokens and _hash_token_if_needed; read-only GETs on ge-litellm-poc confirmed {keys:[64-hex], total_count, current_page, total_pages}. The SE-key paragraph's 'a stop revokes by that alias' was re-read and still holds. The rest of the note was not re-read."
+  details: "Alias revoke lookup (2026-11-14): new paragraph under the own-key key-minting text says revoke_virtual_key_alias reads GET /key/list?key_alias= (exact, every page of 100) and sends /key/delete only with the listed token hashes, so prepare on a fresh job sends no delete; it records the 378 failed deletes a day the old key_aliases delete caused and that release with no token and revoke_se_key share the call."
+- note: "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md"
+  by: "claude/litellm-alias-revoke-lookup"
+  at: "2026-11-14T20:44:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for revoke, key/delete, key alias, ge-job and ge-se; the hits (ADR-0007's 'the worker revokes', the relay's immediately revoked judge key, agent-roster's credential revocation) do not describe alias deletion. Nothing else was read."
+  details: "Dependency-only: litellm_proxy.py changed revoke_virtual_key_alias to list keys by alias before deleting them; no other method changed."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/litellm-alias-revoke-lookup"
+  at: "2026-11-14T20:44:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for revoke, key/delete, key alias, ge-job and ge-se; the hits (ADR-0007's 'the worker revokes', the relay's immediately revoked judge key, agent-roster's credential revocation) do not describe alias deletion. Nothing else was read."
+  details: "Dependency-only: litellm_proxy.py changed revoke_virtual_key_alias to list keys by alias before deleting them; no other method changed."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/litellm-alias-revoke-lookup"
+  at: "2026-11-14T20:44:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for revoke, key/delete, key alias, ge-job and ge-se; the hits (ADR-0007's 'the worker revokes', the relay's immediately revoked judge key, agent-roster's credential revocation) do not describe alias deletion. Nothing else was read."
+  details: "Dependency-only: litellm_proxy.py changed revoke_virtual_key_alias to list keys by alias before deleting them; no other method changed."

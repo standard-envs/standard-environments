@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID
@@ -436,34 +438,146 @@ async def test_revoke_refuses_a_missing_management_endpoint() -> None:
             await client.revoke_virtual_key("sk-run-secret")
 
 
-async def test_revoke_by_alias_uses_litellms_exact_management_contract() -> None:
-    captured: tuple[str, object] | None = None
+ALIAS = f"ge-job-{JOB_ID}"
+# LiteLLM's /key/list returns each key's SHA-256 token hash, never the key itself.
+OLD_KEY_HASH = hashlib.sha256(b"sk-left-by-a-dead-worker").hexdigest()
+
+
+def _key_list(*hashes: str, page: int = 1, pages: int | None = None) -> httpx.Response:
+    """A /key/list answer in the shape the pinned LiteLLM 1.100.4 gateway returns."""
+    total_pages = pages if pages is not None else (1 if hashes else 0)
+    return httpx.Response(
+        200,
+        json={
+            "keys": list(hashes),
+            "total_count": len(hashes),
+            "current_page": page,
+            "total_pages": total_pages,
+        },
+    )
+
+
+def _missing_key_response() -> httpx.Response:
+    """LiteLLM's /key/delete answer when none of the named keys exists."""
+    return httpx.Response(
+        404,
+        json={
+            "error": {
+                "message": "{'error': 'No keys found'}",
+                "type": "internal_server_error",
+                "param": "None",
+                "code": "404",
+            }
+        },
+    )
+
+
+async def _revoke_alias(
+    respond: Callable[[httpx.Request], httpx.Response],
+) -> list[tuple[str, str, object]]:
+    """Revoke ALIAS against `respond`; return each call's method, path and payload."""
+    calls: list[tuple[str, str, object]] = []
+
+    def record(request: httpx.Request) -> httpx.Response:
+        sent = (
+            dict(request.url.params)
+            if request.method == "GET"
+            else json.loads(request.read())
+        )
+        calls.append((request.method, request.url.path, sent))
+        return respond(request)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(record)) as http:
+        client = LiteLlmProxyClient(
+            base_url="https://gateway.test:4000", master_key="sk-master", http=http
+        )
+        await client.revoke_virtual_key_alias(ALIAS)
+    return calls
+
+
+async def test_revoking_an_alias_with_no_key_sends_no_delete() -> None:
+    calls = await _revoke_alias(lambda _request: _key_list())
+
+    assert calls == [
+        ("GET", "/key/list", {"key_alias": ALIAS, "size": "100", "page": "1"})
+    ]
+
+
+async def test_revoking_an_alias_deletes_exactly_the_keys_listed_under_it() -> None:
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/key/list":
+            return _key_list(OLD_KEY_HASH)
+        return httpx.Response(200, json={"deleted_keys": [OLD_KEY_HASH]})
+
+    calls = await _revoke_alias(respond)
+
+    assert calls == [
+        ("GET", "/key/list", {"key_alias": ALIAS, "size": "100", "page": "1"}),
+        ("POST", "/key/delete", {"keys": [OLD_KEY_HASH]}),
+    ]
+
+
+async def test_revoking_an_alias_reads_every_page_before_deleting() -> None:
+    second = hashlib.sha256(b"sk-second").hexdigest()
 
     def respond(request: httpx.Request) -> httpx.Response:
-        nonlocal captured
-        captured = (request.url.path, json.loads(request.read()))
-        return httpx.Response(
-            404,
-            json={
-                "error": {
-                    "message": "{'error': 'No keys found'}",
-                    "type": "internal_server_error",
-                    "param": "None",
-                    "code": "404",
-                }
-            },
-        )
+        if request.url.path == "/key/delete":
+            return httpx.Response(200, json={"deleted_keys": [OLD_KEY_HASH, second]})
+        if request.url.params["page"] == "1":
+            return _key_list(OLD_KEY_HASH, page=1, pages=2)
+        return _key_list(second, page=2, pages=2)
+
+    calls = await _revoke_alias(respond)
+
+    assert [call[2] for call in calls] == [
+        {"key_alias": ALIAS, "size": "100", "page": "1"},
+        {"key_alias": ALIAS, "size": "100", "page": "2"},
+        {"keys": [OLD_KEY_HASH, second]},
+    ]
+
+
+async def test_a_listed_key_another_revoke_deleted_first_counts_as_revoked() -> None:
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/key/list":
+            return _key_list(OLD_KEY_HASH)
+        return _missing_key_response()
+
+    calls = await _revoke_alias(respond)
+
+    assert [call[1] for call in calls] == ["/key/list", "/key/delete"]
+
+
+@pytest.mark.parametrize(
+    ("answer", "error"),
+    (
+        (httpx.Response(503, text="gateway down"), r"/key/list\?.* returned HTTP 503"),
+        (
+            httpx.Response(200, json={"total_count": 0}),
+            "/key/list returned no key list",
+        ),
+        (
+            httpx.Response(200, json={"keys": [{"token": "x"}]}),
+            "/key/list returned no key list",
+        ),
+    ),
+)
+async def test_an_alias_lookup_that_fails_raises_and_deletes_nothing(
+    answer: httpx.Response, error: str
+) -> None:
+    calls: list[str] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        calls.append(request.url.path)
+        return answer
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
         client = LiteLlmProxyClient(
             base_url="https://gateway.test:4000", master_key="sk-master", http=http
         )
-        await client.revoke_virtual_key_alias(f"ge-job-{JOB_ID}")
+        with pytest.raises(LiteLlmProxyError, match=error):
+            await client.revoke_virtual_key_alias(ALIAS)
 
-    assert captured == (
-        "/key/delete",
-        {"key_aliases": ["ge-job-11111111-1111-1111-1111-111111111111"]},
-    )
+    assert calls == ["/key/list"]
 
 
 async def test_job_scoped_mint_pins_identity_model_and_user() -> None:

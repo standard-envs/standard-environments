@@ -694,12 +694,35 @@ class LiteLlmProxyClient:
         )
 
     async def revoke_virtual_key_alias(self, alias: str) -> None:
-        await self._request(
-            "POST",
-            "/key/delete",
-            json={"key_aliases": [alias]},
-            accept_missing_key=True,
-        )
+        """Delete every key under `alias`, found by /key/list first. LiteLLM logs
+        a delete that finds no key as two ERROR tracebacks, so none is sent then."""
+        tokens = await self._key_tokens(alias)
+        if tokens:
+            await self._request(
+                "POST", "/key/delete", json={"keys": tokens}, accept_missing_key=True
+            )
+
+    async def _key_tokens(self, alias: str) -> list[str]:
+        """Token hashes of the keys whose alias is exactly `alias`, read from every
+        /key/list page. A page holds at most 100 keys, LiteLLM's own limit."""
+        tokens: list[str] = []
+        page = 1
+        while True:
+            query = f"key_alias={quote(alias, safe='')}&size=100&page={page}"
+            response = await self._request("GET", f"/key/list?{query}")
+            data = self._json_object(response, endpoint="/key/list")
+            keys = data.get("keys")
+            if not isinstance(keys, list) or not all(
+                self._nonempty_string(key) for key in keys
+            ):
+                raise LiteLlmProxyContractError(
+                    "LiteLLM /key/list returned no key list"
+                )
+            tokens.extend(keys)
+            pages = data.get("total_pages")
+            if not isinstance(pages, int) or page >= pages:
+                return tokens
+            page += 1
 
     async def _best_effort_revoke(self, identifier: str, *, alias: str) -> None:
         try:

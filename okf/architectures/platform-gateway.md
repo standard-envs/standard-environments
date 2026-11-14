@@ -324,6 +324,15 @@ the per-run spend limit that capped it was removed on 2026-11-06. The key's `mod
 the canonical model and its `aliases` map sends that name to the login's entry. Harbor
 gets only the virtual key, the gateway URL and the canonical model.
 
+Before minting, `prepare` deletes any key under the alias `ge-job-<job id>`. Such a key exists
+only when a worker minted it and died before saving its token. `revoke_virtual_key_alias` first
+calls `GET /key/list?key_alias=<alias>`, which LiteLLM 1.100.4 matches exactly, and reads every
+page of 100. It then sends `/key/delete` with only the token hashes it found, so a fresh job sends
+no delete. Until 2026-11-14 it deleted by `key_aliases` with no lookup. LiteLLM logs each delete
+that finds no key as two ERROR tracebacks, and on `ge-litellm-poc` that was 378 failed deletes a
+day, about 85% of the gateway's errors. A release with no saved token and `revoke_se_key` go
+through the same call.
+
 Measured on LiteLLM 1.97.0 with a local proxy on 2026-10-05: such a key reaches only its
 own login's entry; a request for any entry by its alias gets 403; a provider that refuses
 the login's key, or a deleted entry, ends in an error and never in another key; and an
