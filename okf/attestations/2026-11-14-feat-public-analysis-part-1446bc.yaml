@@ -72,3 +72,17 @@
   status: pass
   method: "Re-read the run-hold paragraph after rebasing onto main 99c39c6fb9 against run_going_on's new counted argument (run_group_reruns.py, #1830), counted_trials in run_visibility.py and the hold call in public_benchmarks.refresh_listing. Other sections were not re-read."
   details: "Rebase onto main: the hold counts only runs with a trial the stranger counts (counted_trials(STRANGER)), so an owner-only run holds nothing."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-public-analysis-part"
+  at: "2026-11-14T07:27:58Z"
+  kind: reread
+  status: pass
+  method: "Read the new start-up sentence against public_benchmarks.SOURCED and ask_unsourced_listings, analyze_stats.backfill_board_sections (which calls it) and refresh_listing (every committing pass keeps the leaderboard digest and the analysis digest or none: marker); test_a_gate_failed_listing_is_asked_one_pass_across_two_startups and test_a_listing_asked_mid_run_builds_once_then_holds pass and fail with the call removed. The rest of the body was not re-read."
+  details: "Existing listings get a new part on the first deployment that writes it, without waiting for a run."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-public-analysis-part"
+  at: "2026-11-14T07:27:59Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentence against analyze_stats.backfill_board_sections, which now ends by calling public_benchmarks.ask_unsourced_listings (request_rebuilds, no mark_boards). The rest of the body was not re-read."
+  details: "The start-up board-section step also asks a pass, marking no board, of each public listing missing a part's digest."
