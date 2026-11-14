@@ -1,0 +1,24 @@
+{
+ "recorded": "2026-11-14, gh with GH_DEBUG=api against github.com; emails, a display name and long texts replaced, lists cut to two",
+ "method": "POST",
+ "url": "https://api.github.com/graphql",
+ "status": 200,
+ "query": "query PullRequestByNumber($owner: String!, $repo: String!, $pr_number: Int!) {\n    repository(owner: $owner, name: $repo) {\n      pullRequest(number: $pr_number) {headRefOid,state,id,number}\n    }\n  }",
+ "variables": {
+  "owner": "davidbzyk",
+  "pr_number": 1855,
+  "repo": "general-environments"
+ },
+ "answer": {
+  "data": {
+   "repository": {
+    "pullRequest": {
+     "headRefOid": "7ba26f6d0e6632ae17cb919597e04b7f55c3c1e6",
+     "state": "OPEN",
+     "id": "PR_kwDOT8sw5c8AAAABPGXoOQ",
+     "number": 1855
+    }
+   }
+  }
+ }
+}

@@ -7,11 +7,11 @@ import re
 import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
-from datetime import UTC, datetime
 from typing import Any
 
 import jwt
-from exchange import Access, Answer, Call, Log
+from exchange import Access, Answer, Call, Log, stamp
+from fake_github_gh import Gh, Git, new_pull
 
 # Review (headless, 2026-11-14), not changed: this is no cap of ours. It is GitHub's rule for an
 # assertion ("The time must be no more than 10 minutes into the future", its JWT page), the one
@@ -41,8 +41,10 @@ class GithubRest:
         installations: Mapping[int, Sequence[str]],
         users: Mapping[str, Mapping[str, Any]],
         clock: Callable[[], float] = time.time,
+        git: Git | None = None,
     ) -> None:
-        """Hold the App's public key, each installation's repositories and each sign-in's account."""
+        """Hold the App's public key, each installation's repositories and each sign-in's account.
+        With `git`, the git server's reads, it also answers what the `gh` command asks."""
         self._log = log
         self._app_id = app_id
         self._public_key = public_key
@@ -56,14 +58,44 @@ class GithubRest:
         self._clock = clock
         self._tokens: dict[str, dict[str, Any]] = {}
         self._pulls: dict[tuple[str, int], dict[str, Any]] = {}
+        self._comments = 0
         self._lock = threading.Lock()
+        repos = sorted({repo for held in self._installations.values() for repo in held})
+        self._git = git
+        self._gh = Gh(self._pulls, self._users, repos, git, clock) if git else None
 
-    def open_pull(self, repo: str, number: int, *, head: str, title: str) -> None:
-        """Record an open pull request, as the world does when one is created."""
+    def open_pull(
+        self,
+        repo: str,
+        number: int,
+        *,
+        head: str,
+        title: str,
+        base: str | None = None,
+        body: str = "",
+        author: str = "",
+    ) -> None:
+        """Record an open pull request, as the world does when one was opened before the run.
+        With no `base` it is against the branch the served repository opens on, or `main` with none served."""
         with self._lock:
+            if base is None:
+                base = self._git.default_branch(repo) if self._git and self._git.holds(repo) else "main"
             if (repo, number) in self._pulls:
                 raise ValueError(f"{repo} already has pull request {number}")
-            self._pulls[(repo, number)] = {"state": "open", "merged": False, "head": head, "title": title}
+            self._pulls[(repo, number)] = new_pull(
+                head=head, base=base, title=title, body=body, author=author, created=self._clock()
+            )
+            if self._gh:
+                self._gh.refresh()
+
+    def add_comment(self, repo: str, number: int, *, author: str, body: str) -> None:
+        """Add a comment to a pull request's conversation, as the world does when a reviewer posts."""
+        with self._lock:
+            if (repo, number) not in self._pulls:
+                raise ValueError(f"{repo} has no pull request {number}")
+            self._comments += 1
+            row = {"id": self._comments, "author": author, "body": body, "created": stamp(self._clock())}
+            self._pulls[(repo, number)]["comments"].append(row)
 
     def close_pull(self, repo: str, number: int, *, merged: bool) -> None:
         """Close a pull request, merged or not, as the world does when its owner acts."""
@@ -72,6 +104,8 @@ class GithubRest:
                 raise ValueError(f"{repo} has no pull request {number}")
             if self._pulls[(repo, number)]["state"] == "closed":
                 raise ValueError(f"{repo} pull request {number} is already closed")
+            if self._gh:
+                self._gh.refresh()  # a closed pull request keeps what its branch held at the close
             self._pulls[(repo, number)].update(state="closed", merged=merged)
 
     # Review (headless, 2026-11-14), not changed: the git fake calls this while holding its own lock.
@@ -92,25 +126,35 @@ class GithubRest:
         with self._lock:
             entry, answer = self._route(call)
             self._log.add("github-rest", {"verb": call.method, "path": call.path, **entry, "status": answer.status})
-            return Answer(answer.status, copy.deepcopy(answer.body))
+            return Answer(answer.status, copy.deepcopy(answer.body), dict(answer.headers))
 
     def _route(self, call: Call) -> tuple[dict[str, Any], Answer]:
         """Find the call's handler; a host or a path nothing serves is a logged 404."""
         if call.host not in self.HOSTS:
             return {"call": "unknown_host", "host": call.host}, Answer(404, NOT_FOUND)
         sent = call.headers.get("authorization", "")
-        bearer = sent.removeprefix("Bearer ") if sent.startswith("Bearer ") else ""
+        scheme, _, bearer = sent.partition(" ")
+        bearer = bearer if scheme in ("Bearer", "token") else ""
         mint, pull = MINT.fullmatch(call.path), PULL.fullmatch(call.path)
         if call.method == "POST" and mint:
-            return self._mint(int(mint.group(1)), bearer, call.json())
+            return self._mint(int(mint.group(1)), bearer if scheme == "Bearer" else "", call.json())
         if call.method == "GET" and pull:
             return {"call": "pull"}, self._read_pull(pull.group(1), int(pull.group(2)), bearer)
-        if call.method == "GET" and call.path == "/user":
-            user, token = self._users.get(bearer), self._tokens.get(bearer)
-            if user is None and token is not None and self._clock() < token["expiry"]:
-                return {"call": "user"}, Answer(403, FORBIDDEN)
-            return {"call": "user"}, Answer(200, user) if user else Answer(401, BAD_CREDENTIALS)
-        return {"call": "unknown_route"}, Answer(404, NOT_FOUND)
+        asked = (call.method, call.path)
+        if asked not in (("GET", "/user"), ("GET", "/"), ("POST", "/graphql")) or (
+            asked[1] != "/user" and not self._gh
+        ):
+            return {"call": "unknown_route"}, Answer(404, NOT_FOUND)
+        kind = {"/user": "user", "/": "root", "/graphql": "graphql"}[call.path]
+        user, token = self._users.get(bearer), self._tokens.get(bearer)
+        if user is None and token is not None and self._clock() < token["expiry"]:
+            return {"call": kind}, Answer(403, FORBIDDEN)
+        if user is None:
+            return {"call": kind}, Answer(401, BAD_CREDENTIALS)
+        if kind == "user":
+            return {"call": "user"}, Answer(200, user)
+        assert self._gh is not None  # the route check above lets `/` and `/graphql` through only with it
+        return ({"call": "root"}, self._gh.root()) if kind == "root" else self._gh.graphql(user, call.json())
 
     def _signed_by_the_app(self, assertion: str) -> bool:
         """Whether GitHub would take the assertion: the App's key and id, and dates good on this fake's clock."""
@@ -156,7 +200,7 @@ class GithubRest:
         expiry = self._clock() + TOKEN_SECONDS
         self._tokens[token] = {"repositories": [held[name] for name in asked], "permissions": granted, "expiry": expiry}
         rows = [{"id": index, "name": name, "full_name": held[name]} for index, name in enumerate(asked, start=1)]
-        expires = datetime.fromtimestamp(expiry, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        expires = stamp(expiry)
         return entry, Answer(
             201,
             {
@@ -184,7 +228,7 @@ class GithubRest:
                 "number": number,
                 "state": found["state"],
                 "merged": found["merged"],
-                "draft": False,
+                "draft": found["draft"],
                 "title": found["title"],
                 "html_url": f"https://github.com/{repo}/pull/{number}",
                 "head": {"ref": found["head"]},

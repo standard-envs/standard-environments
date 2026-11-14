@@ -47,6 +47,14 @@ holds when the run is over.
   refuses the rest, and logs each ref a push created, moved or deleted, with `forced` when
   history was rewritten. It protects no branch. Its test runs real `git` and the plugin's
   own `clone` through a loopback HTTP server that stands in for the server not built yet.
+  `fake_github_gh.py` is the fourth, the `gh` half: what `gh auth status`, `gh pr view` and
+  `gh pr create` ask of `api.github.com`, which is one GET of the root and four GraphQL
+  operations. The REST fake routes them to it, and both share one pull request table, so a
+  pull request `gh` opens is the one the plugin's REST read sees. `graphql_cut.py` cuts each
+  answer to the fields its query selects. The head commit and the commits are read from the
+  git fake's repository. Its test feeds it the requests real `gh` sent to GitHub on
+  2026-11-14 (`tests/data/gh/`) and holds each answer to the recorded one's fields and
+  types; `gh` itself is not run against it.
 
 The layout follows `packages/plugins/benchmark-builder/evals/`: cases under `generator/`, and
 later a `generate.py` that writes one Harbor task per case into `tasks/`.
