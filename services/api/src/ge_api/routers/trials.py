@@ -2112,7 +2112,7 @@ async def get_trial_page(
     trial_id: UUID,
 ) -> dict[str, Any]:
     """Answer the page's on-load reads in one request through their own routes, so each
-    part keeps that route's authorization, fields and refusals under one sign-in."""
+    part keeps that route's authorization, fields and refusals, authenticated once."""
     from ge_api.routers.jobs import get_job
     from ge_api.routers.tasks import get_task_file
 

@@ -27,7 +27,7 @@ export async function fetchTrialPage(trialId: string, signal?: AbortSignal): Pro
 }
 
 /** Read the page once and hand each panel its own route's answer under that panel's key;
- *  a panel whose answer is absent or refused reads its route itself, as before. */
+ *  a panel whose answer is absent or refused reads its route itself. */
 export function trialPageQuery(client: QueryClient, trialId: string, userId: string) {
   return queryOptions({
     queryKey: ["trial-page", trialId, userId] as const,

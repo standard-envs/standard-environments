@@ -112,7 +112,7 @@ export function TrialReview({ trialId }: { trialId: string }) {
   const queryClient = useQueryClient();
   const { identity } = useIdentity();
   const apiTrial = isApiTrialId(trialId);
-  // A failed page read leaves each panel to read its own route, as every panel did before.
+  // A failed page read leaves each panel to read its own route.
   const page = useQuery({ ...trialPageQuery(queryClient, trialId, identity.userId), enabled: apiTrial });
   if (apiTrial && page.isPending) {
     return <p className="p-4 font-mono text-[11.5px] text-faint">loading trial…</p>;

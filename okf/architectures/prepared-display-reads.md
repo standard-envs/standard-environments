@@ -69,7 +69,7 @@ its first chunk pages, the run's job and the task's `task.toml`. Each part is th
 status and JSON body, so a refused part (a reviewer-only read, an absent analysis) keeps
 its own status and the panel shows its own refusal. The browser stores each 200 answer,
 and each 404 a panel reads as empty, under that panel's own query key, so live events
-and later refreshes re-read the individual routes as before; a refused part, or a
+and later refreshes re-read the individual routes; a refused part, or a
 failed page read, leaves the panel to read its route itself. Hovering a trial link
 prefetches this read in place of the detail and display reads. The parts run in order
 on one connection, so the read's time is the sum of its parts' database work.
