@@ -32,6 +32,7 @@ afterEach(() => { cleanup(); handed.length = 0; });
 function view({ axes = true } = {}): View {
   const base = stored as unknown as Board;
   const [a, b] = base.configurations.map((c) => c.key);
+  /** One stored term of *tasks* tasks, thin under five, with the fields the build writes. */
   const term = (key: string, label: string, tasks: number) => ({ key, label, tasks, thin: tasks < 5, task_keys: [] });
   const axis = (name: string) => ({
     axis: name, primaries: true, unlabelled: 2, overall_order: [a, b],

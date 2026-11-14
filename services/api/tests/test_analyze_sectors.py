@@ -156,8 +156,8 @@ def test_a_task_counted_in_a_term_is_not_also_a_secondary_of_it():
 
 
 def test_a_term_names_its_tasks_and_no_label_confidence_or_secondary_count():
-    """A term carries its key, label, task count, thin flag and task keys only; the
-    web reads no unsure-label or secondary count since 2026-11-13."""
+    """A term carries its key, label, task count, thin flag and task keys only, with
+    no unsure-label or secondary count."""
     rows, cells, tasks = _board([12, 12, 12, 3], lambda c, d, j: 0.5)
     rows.append(_row(tasks[0], "domain", DOMAINS[1], primary=False))
     out = board_sectors(rows, cells, tasks, ["cA", "cB"], ["cA", "cB"], tasks)
@@ -233,8 +233,8 @@ def test_a_thin_sector_holding_a_hidden_task_shows_no_figure():
 
 
 def test_a_board_stored_with_the_old_label_counts_is_trimmed_as_a_rebuilt_one():
-    """A board stored before 2026-11-14 carries `low_confidence` and `also` on its
-    terms; the hidden-task trim reads neither and serves them as stored."""
+    """A stored board whose terms carry `low_confidence` and `also` is trimmed as a
+    rebuilt one: the hidden-task trim reads neither and serves them as stored."""
     rows, cells, tasks = _board([12, 12, 12, 2], lambda c, d, j: 0.5)
     board = {
         "sectors": board_sectors(rows, cells, tasks, ["cA", "cB"], ["cA", "cB"], tasks)
