@@ -1,6 +1,9 @@
 """A run marks only the shared boards that may count it (issue 1830): a mark and its
 reason reach every reader, so another account's private run must mark none of them."""
 
+from decimal import Decimal
+from uuid import uuid4
+
 import pytest
 import sqlalchemy as sa
 from test_analyze_board import _boards, _scored
@@ -19,6 +22,9 @@ from ge_api.db.tables import (
     AnalyzeDatasetStats,
     JobSubmission,
     LeaderboardModelSettings,
+    RunGroup,
+    RunGroupJob,
+    RunGroupTask,
     ScoreRefreshQueue,
     Task,
     Trial,
@@ -448,3 +454,66 @@ async def test_the_owners_private_run_dirties_its_benchmark_setup(session, users
     await _private(session, job, trial)
     await drain_score_queue(session, rebuild=False)
     assert (await _current(session, settings)).dirty
+
+
+async def _private_dataset_run(session, dataset, task):
+    """Another account's owner-only run on *dataset*, its one job on *task* still
+    going, with the trial it has landed so far."""
+    digest = "sha256:" + "f" * 64
+    run = RunGroup(
+        dataset_id=dataset,
+        dataset_manifest_digest=digest,
+        submitted_by=STRANGER,
+        idempotency_key=uuid4().hex,
+        request_digest=digest,
+        task_set_digest=digest,
+        n_attempts=1,
+        selected_task_count=1,
+        target_count=1,
+        retry_max_retries=0,
+        retry_spend_ceiling_usd=Decimal(0),
+        planned_trial_count=1,
+        environment="docker",
+        owner_only=True,
+    )
+    session.add(run)
+    await session.flush()
+    session.add(
+        RunGroupTask(
+            group_id=run.group_id,
+            ordinal=0,
+            task_id=task.task_id,
+            task_digest=task.digest,
+            archive_digest=task.archive_digest,
+        )
+    )
+    job = await _run(session, task, status=RunStatus.RUNNING, submitted_by=STRANGER)
+    session.add(
+        RunGroupJob(group_id=run.group_id, task_id=task.task_id, job_id=job.job_id)
+    )
+    trial = await _score(session, job, task, seed="hidden", config_version="1.0.0")
+    await _private(session, job, trial)
+    await _slot(session, run, task, job)
+
+
+@pytest.mark.parametrize(("kind", "creator"), [("public", None), ("custom", READER)])
+async def test_a_private_run_going_holds_no_dataset_group_board(
+    session, users, kind, creator
+):
+    """A dataset group's statistics wait only for runs its builder counts: another
+    account's private run still going leaves a counted score to build whole."""
+    dataset, members, _ = await _dataset(session)
+    group = await _group(session, dataset, members, kind=kind, creator=creator)
+    await _round(session, members)
+    await drain_score_queue(session)
+    await _private_dataset_run(session, dataset, members[0])
+    await drain_score_queue(session)
+    board = (await _board(session, dataset, group)).board_id
+    # A counted score on the private run's task, as the drain marks a dataset board.
+    task = members[0]
+    scored = [(task.org, task.name, [task.digest])]
+    await analyze_parts.mark_boards(session, [board], analyze_parts.SCORE, scored)
+    await session.flush()
+    await rebuild_all_marked(worker_sessions(session))
+    # A held board keeps its score mark; one built whole clears it.
+    assert not await analyze_parts.marks_of(session, [board])
