@@ -97,10 +97,11 @@ class Gh:
             refs = self._git.refs(repo)
             tip, base = refs.get(f"refs/heads/{row['head']}"), refs.get(f"refs/heads/{row['base']}")
             if tip:
-                row["tip"] = tip
                 ahead = self._git.commits(repo, base, tip) if base else []
-                if ahead or "commits" not in row:  # a base that took the head in leaves the list as it was
+                # A base that took an unmoved head in leaves the list as it was; a head that moved is read anew.
+                if ahead or row.get("tip") != tip:
                     row["commits"] = ahead
+                row["tip"] = tip
 
     def root(self) -> Answer:
         """The API's front page, with the sign-in's scopes in the header `gh auth status` reads."""

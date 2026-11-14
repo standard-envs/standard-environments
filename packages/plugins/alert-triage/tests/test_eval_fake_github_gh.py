@@ -493,3 +493,15 @@ def test_a_commit_made_in_another_time_zone_is_dated_in_utc(world):
 
     assert node["commit"]["authoredDate"] == "2026-11-14T05:00:00Z"
     assert node["commit"]["committedDate"] == "2026-11-14T06:30:00Z"
+
+
+def test_a_head_forced_back_onto_its_base_lists_no_commits(world):
+    """Only an unmoved head keeps its list when nothing is ahead; a head that moved back holds what git holds."""
+    world.fake.open_pull(REPO, 1859, head=HEAD, base=BASE, title="t")
+    base = git(world.work, "rev-parse", BASE)
+    git(world.work, "push", "-q", "--force", str(world.bare), f"{BASE}:{HEAD}")
+
+    pull = world.replay("view-head", pr_number=1859)["data"]["repository"]["pullRequest"]
+    commits = world.replay("view-commits", pr_number=1859)["data"]["repository"]["pullRequest"]["commits"]["nodes"]
+
+    assert pull["headRefOid"] == base and commits == []
