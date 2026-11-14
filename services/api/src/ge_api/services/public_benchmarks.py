@@ -217,6 +217,9 @@ class _Label(NamedTuple):
 def _member_labels(reads: Sequence[TaskRead]) -> list[_Label]:
     """The terms of each family's newest member version: the labels the task list
     shows, never those of a version the stranger cannot read."""
+    # Review (labels by newest member, means from versions that ran) stands: the chart
+    # agrees with the task list, while the owner's board labels by the newest version
+    # that ran, so they differ for a doubled family whose versions carry other labels.
     ordered = sorted(reads, key=lambda read: read.version)
     newest = {read.qualified_name: read for read in ordered}
     return [
@@ -542,11 +545,11 @@ def _analysis(
         return None
 
     def worded(
-        axis: TaxonomyAxis, keys: Iterable[str]
+        axis: TaxonomyAxis, terms: Iterable[str]
     ) -> dict[str, PublicAnalysisTerm]:
-        """Each key as the registry words it; a key it lacks is its own label, as in
+        """Each term key as the registry words it; one it lacks is its own label, as in
         `term_label`, so a stray label row never stops the leaderboard's pass."""
-        found = {key: TAXONOMY_REGISTRY.term(axis, key) for key in keys}
+        found = {key: TAXONOMY_REGISTRY.term(axis, key) for key in terms}
         return {
             key: PublicAnalysisTerm(
                 label=term.label if term else key,
@@ -595,6 +598,9 @@ def _analysis(
 def _analysis_source(leaderboard: str, labels: Sequence[_Label]) -> str:
     """Digest of the part's inputs: the leaderboard's source, the members' labels and
     the registry's wording of its terms."""
+    # Review (the digest covers every term's wording) stands: the registry is code, so
+    # its wording moves only with a deploy, costing one sub-second build per listing
+    # per release, after which the content check writes nothing.
     return _digest(
         [
             leaderboard,
@@ -725,8 +731,8 @@ async def refresh_listing(session: AsyncSession, listing: PublicBenchmark) -> in
     absent = _ABSENT + wanted
     kept = sources.get(ANALYSIS)
     families = {(member.task.org, member.task.name) for member in members}
-    # As the owner's board holds its statistics, a built part waits for a run's end;
-    # that end marks the board, and the pass it asks for builds the part once.
+    # A built part waits for a run's end, which marks the board for a pass that builds
+    # it once; a listing with no part yet builds from the scores so far, then holds.
     # Review (held part lists other models than the leaderboard) does not hold as a bug:
     # the hold is #1828's design, and `means` index the part's own `models`, never rows.
     held = kept not in (None, wanted, absent) and await run_going_on(session, families)

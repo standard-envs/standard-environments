@@ -58,3 +58,10 @@
   status: pass
   method: "Re-read the analysis-part size sentence against the cold-pass output of the current code (TIMING part bytes: analysis 18338 on the 330-task, 10-model fixture, 2026-11-13). Other sections were not re-read."
   details: "The part's measured size moves to 18,338 bytes after terms became one map per axis."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-public-analysis-part"
+  at: "2026-11-14T04:16:31Z"
+  kind: reread
+  status: pass
+  method: "Re-read the label-rule and run-hold sentences edited for the second review against _member_labels and the held/stale logic in services/public_benchmarks.py and LABELS in services/analyze_sectors.py (DISTINCT ON task, newest version that ran). Other sections were not re-read."
+  details: "Second review: the label rule says the means come from whichever versions ran and the owner's board labels by the newest version that ran; a listing with no part yet builds once from the scores so far, then holds."

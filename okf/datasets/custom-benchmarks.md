@@ -399,16 +399,17 @@ The figures are the stranger's own. `analyze_stats.public_sectors` runs `board_s
 stranger's leaderboard rows and their reward cells, and never reads the stored Analyze board, which is the owner's and
 counts owner-only and draft-revision runs a stranger cannot see. A task is grouped by the labels of its pinned member
 version, the ones the task list shows: `_member_labels` reads them from the same `task_reads` the `tasks` parts come
-from, taking the newest member version when a family has two. The app's board groups by the newest version among its
-counted trials instead, so while the owner has runs a stranger cannot see, or runs on a version a stranger cannot
-read, the charts can differ from the app's Analyze sectors.
+from, taking the newest member version when a family has two, while the means come from whichever versions ran. The
+app's board groups by the newest version that ran instead, so the two can differ for a doubled family whose versions
+carry different labels, and while the owner has runs a stranger cannot see, or runs on a version a stranger cannot
+read.
 
 The charts hold during a run, as the app's Analyze statistics do ("Stored inputs, and a trial scored in a run still
 going" in `okf/architectures/analyze-board.md`), while the `leaderboard` part follows every pass. When the part's
 source has moved and `run_going_on` finds a run on one of the members' task families still going (a job running, or a
 failed one awaiting its automatic retry), the pass keeps the stored part and its remembered source. The run's end
 marks every board holding a family it ran, and the pass that mark asks for builds the part once. A listing's first
-build is never held. With no run going, the pass that rewrites the `leaderboard` part rewrites this one too. This
+build is never held: a listing with no part yet builds once from the scores so far, then holds. With no run going, the pass that rewrites the `leaderboard` part rewrites this one too. This
 delays a result a signed-out visitor expects, on every lane alike: while any run on a member's family is going, the
 public Benchmarks page's Analysis charts keep their figures from before it (models, means, counts and wording) while the
 Leaderboard above them moves, and a gate-failed listing stays absent until the run ends. The `status` part does not say
