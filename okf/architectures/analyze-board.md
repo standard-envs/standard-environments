@@ -138,9 +138,12 @@ the commit (see "Marks and the rebuild"). The writers:
   deleted), its job is gone or purged, or its job holds a trial (`_holds_a_trial`); a
   launch, an agent retry or a cancel before any trial landed holds none and marks nothing.
   A job's change marks only the boards that may count it (issue 1830, 2026-11-13): a
-  board whose builder may read a trial of the change's jobs (`run_visibility.CountedBy`:
-  `trial_visible_to` for an account, `public_task_trial_clause` for the community pool), or
-  one already storing such a trial in `trial_ids` or `page_trial_ids`. A custom
+  board whose builder may read a trial of the change's jobs (`analyze_parts.CountedBy`, over
+  `run_visibility.counted_trials`: `trial_visible_to` for an account,
+  `public_task_trial_clause` for the community pool), or one already storing such a trial in
+  `trial_ids` or `page_trial_ids`. The change's jobs are taken with their whole lineage
+  (`score_projection.lineage_jobs`), since the projection rewrites it: a private retry still
+  marks a board storing the attempt it replaced. A custom
   benchmark's boards and its model setups are built as its owner, a public dataset group,
   the dataset judge pairing and a public dataset setup from the community pool, and a custom
   dataset group and a personal setup as their creator (`_dataset_builder`,

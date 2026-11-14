@@ -45,3 +45,10 @@
   status: unknown
   method: "Dependency-only: Searched the note for run_going_on, run_group_reruns, _unsettled and hold: it names services/run_group_reruns.py only for reruns (rerun_request, _rerun_key, _unsettled, _rerun_selection), none of which changed; run_going_on, the only function changed, is described in analyze-board.md. The rest of the note was not read."
   details: "Dependency-only: run_group_reruns.run_going_on now takes the board's counted rule; this note's text does not describe it and was not changed."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/1830-cross-account-run-visibility"
+  at: "2026-11-14T03:26:26Z"
+  kind: reread
+  status: pass
+  method: "Re-read the marking paragraph of 'When a board is marked and when it is calculated' (the issue-1830 sentences through the judge-pairing clause) against analyze_parts.CountedBy, run_visibility.counted_trials, analyze_stats.mark_family_boards and score_projection.lineage_jobs; the rest of the note was not re-read."
+  details: "CountedBy moved from run_visibility to analyze_parts over run_visibility.counted_trials, and a change's jobs are now taken with their whole lineage, so a private retry marks a board storing the attempt it replaced."
