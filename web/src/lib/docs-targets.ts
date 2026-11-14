@@ -36,7 +36,7 @@ export const DOCS_TARGETS = [
   { key: "settings-credentials-runtime", label: "Settings: Harness OAuth delivery and artifact scrubbing", href: "/settings?section=credentials", hostPaths: ["/settings"], slug: "settings-credentials" },
   { key: "settings-credentials-endpoints", label: "Settings: Self-hosted servers", href: "/settings?section=credentials", hostPaths: ["/settings"], slug: "settings-credentials" },
   { key: "settings-api-keys", label: "Settings: API keys", href: "/settings?section=api-keys", hostPaths: ["/settings"], slug: "settings-api-keys" },
-  // Review note: the compact intro stays bound to the CLI block on purpose; the "How to use a key"
+  // The compact intro stays bound to the CLI block on purpose; the "How to use a key"
   // button beside it opens the whole guide.
   { key: "settings-api-keys-cli", label: "Settings: se command-line tool", href: "/settings?section=api-keys", hostPaths: ["/settings"], slug: "settings-api-keys" },
   { key: "settings-api-keys-create", label: "Settings: Create a key", href: "/settings?section=api-keys", hostPaths: ["/settings"], slug: "settings-api-keys", audience: "write" },

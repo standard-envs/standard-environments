@@ -59,7 +59,8 @@ address, header, model and level, one `curl` per protocol and each refusal. Its 
 `https://gateway.standardenvs.com` and say an installation with its own gateway uses the address its
 Credentials lines show. `test_call_models_guide.py` checks each protocol's `export` lines against what
 `saved_key_route` yields and its `curl` route, each in that protocol's own block, and each refusal's
-table row (status and message) against the status the gateway source sends it with. The Credentials
+table row (status and message) against the status the gateway source sends it with, and that the
+section keeps calls as records only while recording is on. The Credentials
 lines open the section through the `ui.openGuide` action.
 The API keys page opens the guide from its top with `?docs=settings-api-keys`
 (`guideHref` in `web/src/lib/guide-links.ts`).

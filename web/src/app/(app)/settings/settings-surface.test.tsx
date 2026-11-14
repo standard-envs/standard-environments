@@ -44,7 +44,7 @@ vi.mock("./people", () => ({ People: mocks.people }));
 beforeEach(() => {
   identityStore.setIdentity(identityStore.PRESETS.contributor);
   mocks.useVault.mockReset();
-  mocks.useVault.mockImplementation(() => ({ resources: {}, actions: {}, isLoading: true, error: null }));
+  mocks.useVault.mockImplementation(/** Report the vault as still loading until a test says otherwise. */ () => ({ resources: {}, actions: {}, isLoading: true, error: null }));
   mocks.imports.mockClear();
   mocks.failedRuns.mockClear();
   mocks.people.mockClear();
@@ -58,7 +58,7 @@ describe("SettingsSurface", () => {
   /** The settings host answers a row's `ui.openGuide` by selecting that guide and passage in the reader. */
   it("opens the guide a Credentials row asks for beside the page", () => {
     window.history.replaceState(null, "", "/settings");
-    mocks.useVault.mockImplementation(() => ({ resources: {}, actions: {}, isLoading: false, error: null }));
+    mocks.useVault.mockImplementation(/** Report the vault as loaded, so the Credentials section mounts its host. */ () => ({ resources: {}, actions: {}, isLoading: false, error: null }));
 
     /** Show which guide and passage the reader holds. */
     function Reader() {

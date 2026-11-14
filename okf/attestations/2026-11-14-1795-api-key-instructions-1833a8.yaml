@@ -26,3 +26,10 @@
   status: pass
   method: "Read the Initial guides passage (the API keys guide's Call models paragraph through the guideHref sentence) against settings-api-keys.json (the curl-p block and the five blocks that name the gateway host), services/api/tests/test_call_models_guide.py (LINES, CURLS, REFUSALS, _sent_with) and the gateway sources the refusal check reads. Did not re-read the editor, discussion, import or update sections of the note."
   details: "Names the gateway host the examples use and where another installation finds its own, and says the guide test now checks each protocol's lines and curl in their own blocks and each refusal's row and status (review findings on #1872)."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/lane-1795"
+  at: "2026-11-14T18:57:50Z"
+  kind: reread
+  status: pass
+  method: "Read the Call models passage of the note against the settings-api-keys-call-models-p and settings-api-keys-call-records-switch blocks in settings-api-keys.json, the new test_the_guide_keeps_calls_only_while_recording_is_on, and infra/litellm/callbacks/ge_call_records.py (recording_on and the keep path that returns before storing when recording is off). Did not re-read the rest of the note."
+  details: "Adds that the guide test checks the section says calls are kept as records only while recording is on (review finding on #1872 round 4)."

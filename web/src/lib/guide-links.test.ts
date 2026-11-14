@@ -17,7 +17,7 @@ describe("guideHref", () => {
 
 /** The slug and heading the Settings pages link to still exist in the checked-in guide. */
 describe("the call-models guide link", () => {
-  // Review note: vitest runs from web/, as run-groups-client.test.ts reads ../services/api/openapi.json,
+  // vitest runs from web/, as run-groups-client.test.ts reads ../services/api/openapi.json,
   // so this relative path holds wherever the pre-push hook starts it.
   const guide = JSON.parse(
     readFileSync("../services/api/src/ge_api/docs_seed/settings-api-keys.json", "utf8"),
@@ -26,6 +26,6 @@ describe("the call-models guide link", () => {
   /** The guide file carries the linked slug, and the linked block in it is a heading. */
   it("names a heading the checked-in guide has", () => {
     expect(guide.slug).toBe(API_KEYS_GUIDE);
-    expect(guide.blocks.find((block) => block.id === CALL_MODELS_BLOCK)?.type).toBe("heading");
+    expect(guide.blocks.find(/** Match the linked block by id. */ (block) => block.id === CALL_MODELS_BLOCK)?.type).toBe("heading");
   });
 });

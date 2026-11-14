@@ -173,6 +173,13 @@ def test_the_guide_says_where_another_installations_address_comes_from() -> None
     assert "Credentials lines" in note
 
 
+def test_the_guide_keeps_calls_only_while_recording_is_on() -> None:
+    """The retention claim names the recording switch the Call records section has."""
+    claim = _prose([_block("settings-api-keys-call-models-p")])
+    assert "while recording is on" in claim
+    assert "Stop recording" in _prose([_block("settings-api-keys-call-records-switch")])
+
+
 def test_the_guide_names_no_key_prefix() -> None:
     """A deployment sets its own key prefix, so the guide leaves the default out."""
     section = _section("settings-api-keys-call-models")
