@@ -15,7 +15,7 @@ from ge_core.scrubber import scrub
 
 #: Bump when what a served file's scrub removes changes: stored copies of served text,
 #: such as trial records, are rebuilt on it, and the display keeps its own version.
-SCRUB_VERSION = 1
+SCRUB_VERSION = 2
 MAX_OUTPUT_MEMBER_BYTES = 32 * 1024 * 1024
 #: The leading bytes a file's type is sniffed from.
 SNIFF_BYTES = 8 * 1024
@@ -138,6 +138,8 @@ def scrubbed_text_chunks(
             if len(buffer) < flush_chars:
                 continue
             cut = _safe_cut(buffer)
+            if cut is not None:
+                cut = _before_registered_secret(buffer, cut, scrubber)
             if cut is None:
                 if len(buffer) < max_buffer_chars:
                     continue
@@ -146,6 +148,17 @@ def scrubbed_text_chunks(
             buffer = buffer[cut:]
     if buffer:
         yield scrubber(buffer)
+
+
+def _before_registered_secret(
+    buffer: str, cut: int, scrubber: Callable[[str], str]
+) -> int | None:
+    """*cut* moved back before any registered secret it splits (a multi-line one can
+    span a newline); None when that leaves nothing to emit."""
+    straddle = getattr(scrubber, "straddle", None)
+    while callable(straddle) and cut and (start := straddle(buffer, cut)) is not None:
+        cut = start
+    return cut or None
 
 
 def _safe_cut(buffer: str) -> int | None:

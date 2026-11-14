@@ -102,6 +102,7 @@ async def _served(
         storage=storage,
         original_storage=storage,
         lane_output_storage=lane_outputs,
+        secrets=None,
     )
     assert resolved is not None
     download = open_run_file_download(resolved, path)
@@ -231,7 +232,9 @@ async def test_a_finished_trial_keeps_its_trajectories_logs_and_grading(
     )
     storage = api_app.state.services.storage
 
-    result = await save_trial_records(session, trial.trial_id, storage=storage)
+    result = await save_trial_records(
+        session, trial.trial_id, secrets=api_app.state.services.secrets, storage=storage
+    )
 
     record = await _current(session, trial.trial_id)
     assert record.extractor_version == RECORD_VERSION
@@ -264,7 +267,9 @@ async def test_rows_read_as_the_file_does(session, users, tmp_path, api_app, tra
     """Real ATIF comes back step for step, with the outline Task QA builds."""
     trial, _job = await _local_trial(session, tmp_path, steps={"review": trace})
     storage = api_app.state.services.storage
-    await save_trial_records(session, trial.trial_id, storage=storage)
+    await save_trial_records(
+        session, trial.trial_id, secrets=api_app.state.services.secrets, storage=storage
+    )
     record = await _current(session, trial.trial_id)
     file = (await _files(session, record))["steps/review/agent/trajectory.json"]
     document = json.loads(await _served(session, trial, storage, None, file.path))
@@ -303,7 +308,10 @@ async def test_a_single_step_trajectory_is_a_row_too(session, users, tmp_path, a
         session, tmp_path, steps={"one": one, "none": empty}
     )
     await save_trial_records(
-        session, trial.trial_id, storage=api_app.state.services.storage
+        session,
+        trial.trial_id,
+        secrets=api_app.state.services.secrets,
+        storage=api_app.state.services.storage,
     )
     files = await _files(session, await _current(session, trial.trial_id))
     assert files["steps/one/agent/trajectory.json"].step_count == 1
@@ -321,7 +329,10 @@ async def test_raw_agent_output_and_binary_files_stay_files(
     )
     await session.commit()
     await save_trial_records(
-        session, trial.trial_id, storage=api_app.state.services.storage
+        session,
+        trial.trial_id,
+        secrets=api_app.state.services.secrets,
+        storage=api_app.state.services.storage,
     )
     files = await _files(session, await _current(session, trial.trial_id))
     assert f"steps/review/agent/{AGENT}.txt" not in files
@@ -345,7 +356,10 @@ async def test_a_step_with_no_trajectory_records_its_cli_log(
     await session.commit()
 
     await save_trial_records(
-        session, trial.trial_id, storage=api_app.state.services.storage
+        session,
+        trial.trial_id,
+        secrets=api_app.state.services.secrets,
+        storage=api_app.state.services.storage,
     )
 
     files = await _files(session, await _current(session, trial.trial_id))
@@ -377,7 +391,10 @@ async def test_a_failed_runs_logs_record_at_any_depth(
     await session.commit()
 
     await save_trial_records(
-        session, trial.trial_id, storage=api_app.state.services.storage
+        session,
+        trial.trial_id,
+        secrets=api_app.state.services.secrets,
+        storage=api_app.state.services.storage,
     )
 
     files = await _files(session, await _current(session, trial.trial_id))
@@ -406,6 +423,7 @@ async def test_a_stored_trees_walk_reads_its_manifest_once(
         storage=storage,
         original_storage=storage,
         lane_output_storage=lane_outputs,
+        secrets=None,
     )
     assert resolved is not None and resolved.tree is not None
     reads: list[bool] = []
@@ -433,7 +451,11 @@ async def test_a_shipped_tree_records_like_a_local_one(
     storage = api_app.state.services.storage
 
     result = await save_trial_records(
-        session, trial.trial_id, storage=storage, lane_output_storage=lane_outputs
+        session,
+        trial.trial_id,
+        secrets=api_app.state.services.secrets,
+        storage=storage,
+        lane_output_storage=lane_outputs,
     )
 
     assert result is not None and result["state"] == "available"
@@ -449,7 +471,10 @@ async def test_a_secret_in_a_recorded_file_is_scrubbed(
     """Rows hold what a reader is served, never the file's raw bytes."""
     trial, _job = await _local_trial(session, tmp_path)
     await save_trial_records(
-        session, trial.trial_id, storage=api_app.state.services.storage
+        session,
+        trial.trial_id,
+        secrets=api_app.state.services.secrets,
+        storage=api_app.state.services.storage,
     )
     record = await _current(session, trial.trial_id)
     text = await session.scalar(
@@ -460,6 +485,37 @@ async def test_a_secret_in_a_recorded_file_is_scrubbed(
     )
     assert text is not None and "leaked" in text
     assert LEAKED not in text
+
+
+async def test_a_saved_key_with_no_known_shape_is_masked_in_the_copy(
+    session, users, tmp_path, api_app
+):
+    """TM-03: the copy is masked by the run's exact credentials, as the file is served,
+    so a key with no vendor prefix never reaches Task QA's rows."""
+    from ge_api.services.job_log_redaction import record_job_log_redaction_context
+
+    opaque = "Qx7vR2mT9pLw4ZbN8cYh3KdF6sJg1HaEu5Vo0XiM"
+    trial, _job = await _local_trial(session, tmp_path)
+    log = Path(str(trial.trial_uri).removeprefix("file://")) / "exception.txt"
+    log.write_text(f"calling the endpoint with {opaque}\n")
+    secrets = api_app.state.services.secrets
+    await record_job_log_redaction_context(session, secrets, trial.job_id, [opaque])
+    await session.commit()
+    await save_trial_records(
+        session,
+        trial.trial_id,
+        secrets=secrets,
+        storage=api_app.state.services.storage,
+    )
+    record = await _current(session, trial.trial_id)
+    text = await session.scalar(
+        sa.select(TrialRecordText.text).where(
+            TrialRecordText.record_id == record.record_id,
+            TrialRecordText.path == f"{TRIAL}/exception.txt",
+        )
+    )
+    assert text is not None and "calling the endpoint" in text
+    assert opaque not in text
 
 
 async def test_a_nul_in_a_real_run_cannot_lose_the_record(
@@ -481,7 +537,10 @@ async def test_a_nul_in_a_real_run_cannot_lose_the_record(
     (Path(job.output_dir) / TRIAL / "trial.log").write_bytes(b"before\x00after\n")
     await session.commit()
     await save_trial_records(
-        session, trial.trial_id, storage=api_app.state.services.storage
+        session,
+        trial.trial_id,
+        secrets=api_app.state.services.secrets,
+        storage=api_app.state.services.storage,
     )
     record = await _current(session, trial.trial_id)
     body = await session.scalar(
@@ -500,7 +559,10 @@ async def test_a_long_file_spans_chunks_and_reads_back_whole(
     (Path(job.output_dir) / TRIAL / "trial.log").write_text(log)
     await session.commit()
     await save_trial_records(
-        session, trial.trial_id, storage=api_app.state.services.storage
+        session,
+        trial.trial_id,
+        secrets=api_app.state.services.secrets,
+        storage=api_app.state.services.storage,
     )
     record = await _current(session, trial.trial_id)
     chunks = list(
@@ -540,7 +602,10 @@ async def _recorded_log(session, tmp_path, api_app, log: str) -> TrialRecordFile
     (Path(job.output_dir) / TRIAL / "trial.log").write_text(log)
     await session.commit()
     await save_trial_records(
-        session, trial.trial_id, storage=api_app.state.services.storage
+        session,
+        trial.trial_id,
+        secrets=api_app.state.services.secrets,
+        storage=api_app.state.services.storage,
     )
     record = await _current(session, trial.trial_id)
     return (await _files(session, record))["trial.log"]
@@ -612,12 +677,14 @@ async def test_a_retry_changes_nothing_and_a_regrade_replaces_the_rows(
     """The record follows the same revision key as the metrics saved beside it."""
     trial, _job = await _local_trial(session, tmp_path, steps={"review": CODEX_TRACE})
     storage = api_app.state.services.storage
-    await save_trial_records(session, trial.trial_id, storage=storage)
+    await save_trial_records(
+        session, trial.trial_id, secrets=api_app.state.services.secrets, storage=storage
+    )
     first_id = (await _current(session, trial.trial_id)).record_id
 
-    assert await save_trial_records(session, trial.trial_id, storage=storage) == {
-        "state": "current"
-    }
+    assert await save_trial_records(
+        session, trial.trial_id, secrets=api_app.state.services.secrets, storage=storage
+    ) == {"state": "current"}
     assert (await _current(session, trial.trial_id)).record_id == first_id
 
     current = await session.get(Trial, trial.trial_id, populate_existing=True)
@@ -626,7 +693,9 @@ async def test_a_retry_changes_nothing_and_a_regrade_replaces_the_rows(
     await session.commit()
     assert await trials_missing_records(session, stored_only=True) == [trial.trial_id]
 
-    await save_trial_records(session, trial.trial_id, storage=storage)
+    await save_trial_records(
+        session, trial.trial_id, secrets=api_app.state.services.secrets, storage=storage
+    )
 
     assert (await _current(session, trial.trial_id)).record_id != first_id
     assert await session.get(TrialRecord, first_id) is None
@@ -645,7 +714,10 @@ async def test_rows_from_an_older_revision_are_not_read(
     """A regrade waits for the reconcile with the reader on the file, never old rows."""
     trial, _job = await _local_trial(session, tmp_path, steps={"review": CODEX_TRACE})
     await save_trial_records(
-        session, trial.trial_id, storage=api_app.state.services.storage
+        session,
+        trial.trial_id,
+        secrets=api_app.state.services.secrets,
+        storage=api_app.state.services.storage,
     )
     path = f"{TRIAL}/steps/review/agent/trajectory.json"
     reader = Principal(user_id=RUNNER, role=Role.CONTRIBUTOR)
@@ -679,7 +751,12 @@ async def test_a_copy_that_stopped_part_way_is_never_read_and_is_retried(
         trial_records, "open_run_file_download", fails_on_the_second_file
     )
     with pytest.raises(OSError, match="bucket unavailable"):
-        await save_trial_records(session, trial.trial_id, storage=storage)
+        await save_trial_records(
+            session,
+            trial.trial_id,
+            secrets=api_app.state.services.secrets,
+            storage=storage,
+        )
 
     await session.rollback()
     reader = Principal(user_id=RUNNER, role=Role.CONTRIBUTOR)
@@ -688,7 +765,9 @@ async def test_a_copy_that_stopped_part_way_is_never_read_and_is_retried(
     assert await trials_missing_records(session, stored_only=True) == [trial.trial_id]
 
     monkeypatch.setattr(trial_records, "open_run_file_download", real)
-    saved = await save_trial_records(session, trial.trial_id, storage=storage)
+    saved = await save_trial_records(
+        session, trial.trial_id, secrets=api_app.state.services.secrets, storage=storage
+    )
     assert saved is not None and saved["state"] == "available"
     assert await recorded_file(session, reader, trial.trial_id, path) is not None
     rows = list(
@@ -707,7 +786,10 @@ async def test_a_malformed_trajectory_stays_a_file(session, users, tmp_path, api
     )
     trial, _job = await _local_trial(session, tmp_path, steps={"review": broken})
     saved = await save_trial_records(
-        session, trial.trial_id, storage=api_app.state.services.storage
+        session,
+        trial.trial_id,
+        secrets=api_app.state.services.secrets,
+        storage=api_app.state.services.storage,
     )
     assert saved is not None and saved["state"] == "available"
     record = await _current(session, trial.trial_id)
@@ -731,7 +813,10 @@ async def test_a_trajectory_that_will_not_parse_records_its_cli_log(
     broken.write_text('{"session_id": "s", "steps": [{"step_id": 1, "source": "agent"}')
     trial, _job = await _local_trial(session, tmp_path, steps={"review": broken})
     saved = await save_trial_records(
-        session, trial.trial_id, storage=api_app.state.services.storage
+        session,
+        trial.trial_id,
+        secrets=api_app.state.services.secrets,
+        storage=api_app.state.services.storage,
     )
     assert saved is not None and saved["state"] == "available"
     files = await _files(session, await _current(session, trial.trial_id))
@@ -749,7 +834,10 @@ async def test_a_trajectory_with_its_agent_after_its_steps_stays_a_file(
     reordered.write_text(json.dumps({"steps": document.pop("steps"), **document}))
     trial, _job = await _local_trial(session, tmp_path, steps={"review": reordered})
     saved = await save_trial_records(
-        session, trial.trial_id, storage=api_app.state.services.storage
+        session,
+        trial.trial_id,
+        secrets=api_app.state.services.secrets,
+        storage=api_app.state.services.storage,
     )
     assert saved is not None and saved["state"] == "available"
     record = await _current(session, trial.trial_id)
@@ -785,7 +873,10 @@ async def test_a_purge_mid_copy_ends_the_copy_and_keeps_no_rows(
     monkeypatch.setattr(trial_records, "write_batch", purge_before_the_second_write)
 
     saved = await save_trial_records(
-        session, trial.trial_id, storage=api_app.state.services.storage
+        session,
+        trial.trial_id,
+        secrets=api_app.state.services.secrets,
+        storage=api_app.state.services.storage,
     )
 
     assert saved is None
@@ -821,7 +912,12 @@ async def test_a_copy_a_newer_one_replaced_stops_without_a_failure(
         """Run a whole second copy between the first copy's batches."""
         if writes:
             monkeypatch.setattr(trial_records, "write_batch", real_write)
-            newer = await save_trial_records(session, trial.trial_id, storage=storage)
+            newer = await save_trial_records(
+                session,
+                trial.trial_id,
+                secrets=api_app.state.services.secrets,
+                storage=storage,
+            )
             assert newer is not None and newer["state"] == "available"
         writes.append(True)
         return await real_write(*args, **kwargs)
@@ -830,7 +926,15 @@ async def test_a_copy_a_newer_one_replaced_stops_without_a_failure(
         trial_records, "write_batch", newer_copy_before_the_second_write
     )
 
-    assert await save_trial_records(session, trial.trial_id, storage=storage) is None
+    assert (
+        await save_trial_records(
+            session,
+            trial.trial_id,
+            secrets=api_app.state.services.secrets,
+            storage=storage,
+        )
+        is None
+    )
 
     await _current(session, trial.trial_id)
     assert await _copies(session, trial.trial_id) == 1
@@ -847,15 +951,20 @@ async def test_a_copy_that_seals_second_leaves_the_first_seal_alone(
     async def another_copy_seals_first(*args):
         """Finish a whole second copy just before this one seals."""
         monkeypatch.setattr(trial_records, "_seal", real_seal)
-        won = await save_trial_records(session, trial.trial_id, storage=storage)
+        won = await save_trial_records(
+            session,
+            trial.trial_id,
+            secrets=api_app.state.services.secrets,
+            storage=storage,
+        )
         assert won is not None and won["state"] == "available"
         return await real_seal(*args)
 
     monkeypatch.setattr(trial_records, "_seal", another_copy_seals_first)
 
-    assert await save_trial_records(session, trial.trial_id, storage=storage) == {
-        "state": "pending"
-    }
+    assert await save_trial_records(
+        session, trial.trial_id, secrets=api_app.state.services.secrets, storage=storage
+    ) == {"state": "pending"}
 
     record = await _current(session, trial.trial_id)
     assert await _files(session, record)
@@ -868,7 +977,9 @@ async def test_rows_scrubbed_under_older_rules_are_not_read(
     """A new scrub rule sends readers to the file until the rows are copied again."""
     trial, _job = await _local_trial(session, tmp_path, steps={"review": CODEX_TRACE})
     storage = api_app.state.services.storage
-    await save_trial_records(session, trial.trial_id, storage=storage)
+    await save_trial_records(
+        session, trial.trial_id, secrets=api_app.state.services.secrets, storage=storage
+    )
     path = f"{TRIAL}/steps/review/agent/trajectory.json"
     reader = Principal(user_id=RUNNER, role=Role.CONTRIBUTOR)
     assert await recorded_file(session, reader, trial.trial_id, path) is not None
@@ -877,7 +988,9 @@ async def test_rows_scrubbed_under_older_rules_are_not_read(
 
     assert await recorded_file(session, reader, trial.trial_id, path) is None
     assert await trials_missing_records(session, stored_only=True) == [trial.trial_id]
-    saved = await save_trial_records(session, trial.trial_id, storage=storage)
+    saved = await save_trial_records(
+        session, trial.trial_id, secrets=api_app.state.services.secrets, storage=storage
+    )
     assert saved is not None and saved["state"] == "available"
     assert await recorded_file(session, reader, trial.trial_id, path) is not None
 
@@ -886,7 +999,10 @@ async def test_a_stranger_reads_no_rows(session, users, tmp_path, api_app):
     """Rows answer to the same rule as the files they came from."""
     trial, _job = await _local_trial(session, tmp_path, steps={"review": CODEX_TRACE})
     await save_trial_records(
-        session, trial.trial_id, storage=api_app.state.services.storage
+        session,
+        trial.trial_id,
+        secrets=api_app.state.services.secrets,
+        storage=api_app.state.services.storage,
     )
     path = f"{TRIAL}/steps/review/agent/trajectory.json"
     owner = Principal(user_id=RUNNER, role=Role.CONTRIBUTOR)
@@ -899,7 +1015,10 @@ async def test_deleting_a_trial_removes_its_records(session, users, tmp_path, ap
     """The rows hang off the trial, so its delete takes every copy."""
     trial, _job = await _local_trial(session, tmp_path, steps={"review": CODEX_TRACE})
     await save_trial_records(
-        session, trial.trial_id, storage=api_app.state.services.storage
+        session,
+        trial.trial_id,
+        secrets=api_app.state.services.secrets,
+        storage=api_app.state.services.storage,
     )
     record_id = (await _current(session, trial.trial_id)).record_id
     await session.execute(sa.delete(Trial).where(Trial.trial_id == trial.trial_id))
@@ -927,6 +1046,9 @@ async def test_the_backfill_chooses_by_task_and_skips_what_is_current(
     assert await trials_missing_records(session, stored_only=True) == []
 
     await save_trial_records(
-        session, trial.trial_id, storage=api_app.state.services.storage
+        session,
+        trial.trial_id,
+        secrets=api_app.state.services.secrets,
+        storage=api_app.state.services.storage,
     )
     assert await trials_missing_records(session, task_ids=[trial.task_id]) == []

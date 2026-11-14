@@ -1418,6 +1418,7 @@ async def get_trial_grading_details(
 async def list_trial_artifacts(
     principal: CurrentUser,
     session: DbSession,
+    services: CoreServices,
     artifact_storage: ArtifactStorage,
     original_artifact_storage: OriginalArtifactStorage,
     lane_outputs: LaneOutputs,
@@ -1441,7 +1442,7 @@ async def list_trial_artifacts(
         original_artifact_storage,
         trial_id,
         lane_outputs=lane_outputs,
-        secrets=None,
+        secrets=services.secrets,
     )
     if resolved is None:
         raise HTTPException(
@@ -1821,6 +1822,7 @@ def _attachment(
 async def list_trial_files(
     principal: CurrentUser,
     session: DbSession,
+    services: CoreServices,
     artifact_storage: ArtifactStorage,
     original_artifact_storage: OriginalArtifactStorage,
     lane_outputs: LaneOutputs,
@@ -1836,7 +1838,7 @@ async def list_trial_files(
         original_artifact_storage,
         lane_outputs,
         trial_id,
-        secrets=None,
+        secrets=services.secrets,
     )
     return await _read_resolved_artifact(resolved, list_run_files, directory)
 

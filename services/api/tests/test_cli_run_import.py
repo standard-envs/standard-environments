@@ -1826,6 +1826,7 @@ async def test_protected_import_retains_private_provenance_and_sanitizes_db(
             ADMIN,
             inventory.trials[0].analysis.source_analysis_trial_id,
             storage=kwargs["storage"],
+            secrets=None,
         )
         assert resolved is not None
         try:

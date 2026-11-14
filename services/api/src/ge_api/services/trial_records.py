@@ -10,6 +10,8 @@ import re
 from collections import Counter
 from collections.abc import Collection, Generator, Iterable, Iterator, Sequence
 from contextlib import closing
+from dataclasses import replace
+from functools import partial
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -33,7 +35,7 @@ from ge_api.services.trace_metrics import (
     stale_trial_ids,
     trajectory_harness,
 )
-from ge_api.services.transcript_projection import run_in_projection_slot
+from ge_api.services.transcript_projection import run_in_projection_slot, run_scrubber
 from ge_api.services.trial_artifacts import (
     ResolvedTrialArtifacts,
     TrialFileRead,
@@ -45,6 +47,7 @@ from ge_api.services.trial_artifacts import (
 from ge_core import file_scrub
 from ge_core.native_projection_registry import agent_log_name
 from ge_core.ports.identity import Principal
+from ge_core.ports.secrets import SecretStore
 from ge_core.ports.storage import ObjectStorage
 
 logger = logging.getLogger(__name__)
@@ -382,12 +385,14 @@ async def save_trial_records(
     session: AsyncSession,
     trial_id: UUID,
     *,
+    secrets: SecretStore,
     storage: ObjectStorage | None = None,
     original_storage: ObjectStorage | None = None,
     lane_output_storage: LaneOutputStorage | None = None,
 ) -> dict[str, Any] | None:
-    """Copy a trial's recorded files batch by batch, current once whole, with the record
-    committed first as the reconcile's retry mark; None if the trial or copy is gone."""
+    """Copy a trial's recorded files batch by batch, masked as the file routes serve
+    them, current once whole, with the record committed first as the reconcile's retry
+    mark; None if the trial or copy is gone."""
     loaded = await finished_trial(session, trial_id)
     if loaded is None:
         return None
@@ -414,6 +419,10 @@ async def save_trial_records(
     if loaded is None:
         await _drop(session, record_id)
         return None
+    scrubber = await run_scrubber(session, secrets, loaded[0].job_id)
+    if scrubber is None:
+        await _drop(session, record_id)
+        return {"state": "unavailable"}
     resolved = await locate_trial_artifacts(
         session,
         loaded[0],
@@ -424,6 +433,7 @@ async def save_trial_records(
     await session.close()
     if resolved is None:
         return {"state": "unavailable"}
+    resolved = replace(resolved, scrubber=scrubber)
     files = 0
     unreadable: set[str] = set()
 
@@ -648,6 +658,7 @@ async def trials_missing_records(
 async def refresh_stale_records(
     sessions: async_sessionmaker[AsyncSession],
     *,
+    secrets: SecretStore,
     storage: ObjectStorage | None,
     lane_output_storage: LaneOutputStorage | None,
     original_storage: ObjectStorage | None = None,
@@ -663,7 +674,7 @@ async def refresh_stale_records(
         sessions,
         label="trial records",
         find=stale,
-        saver=save_trial_records,
+        saver=partial(save_trial_records, secrets=secrets),
         storage=storage,
         lane_output_storage=lane_output_storage,
         original_storage=original_storage,

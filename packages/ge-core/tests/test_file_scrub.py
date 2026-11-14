@@ -13,6 +13,7 @@ from ge_core.file_scrub import (
     is_archive,
     is_compressed,
     scrubbed_run_file,
+    scrubbed_text_chunks,
 )
 
 SECRET = "sk-proj-" + "A1b2C3d4E5f6G7h8" * 4
@@ -126,3 +127,23 @@ def test_a_second_scrub_changes_nothing(body: bytes, name: str) -> None:
 
     assert once is not None
     assert _served(once, name) == once
+
+
+def test_a_registered_multi_line_secret_is_never_split_across_windows() -> None:
+    """TM-03: a window cut at a newline inside a registered secret would leave both
+    halves unmatched; the cut moves before the secret instead."""
+    from ge_core.scrubber import Scrubber
+
+    secret = "first-half-Qx7vR2mT\nsecond-half-9pLw4ZbN"
+    text = "a\n" * 40 + secret + "\nafter\n"
+    windows = list(
+        scrubbed_text_chunks(
+            [text],
+            read_bytes=8,
+            flush_chars=len("a\n" * 40) + 22,
+            scrubber=Scrubber([secret]),
+        )
+    )
+    served = "".join(windows)
+    assert "first-half" not in served and "second-half" not in served
+    assert served.endswith("\nafter\n") and len(windows) > 1

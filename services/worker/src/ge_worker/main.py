@@ -457,7 +457,10 @@ async def serve(settings: WorkerSettings) -> None:
                 )
                 for label, refresh in (
                     ("trace metrics refresh", refresh_stale_metrics),
-                    ("trial records refresh", refresh_stale_records),
+                    (
+                        "trial records refresh",
+                        partial(refresh_stale_records, secrets=services.secrets),
+                    ),
                 )
                 if "control" in queues
             ]

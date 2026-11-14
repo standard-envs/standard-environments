@@ -631,6 +631,7 @@ async def _read_metrics_locked(
             storage=artifact_storage,
             original_storage=original_artifact_storage,
             lane_output_storage=lane_outputs,
+            secrets=None,
         ),
     )
 

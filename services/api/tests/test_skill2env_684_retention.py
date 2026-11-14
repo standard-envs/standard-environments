@@ -80,6 +80,7 @@ async def test_purged_import_never_opens_private_projection(evidence, monkeypatc
                 Principal(user_id="owner", role=Role.CONTRIBUTOR),
                 evidence.trial_id,
                 storage=evidence.storage,
+                secrets=None,
             )
             is None
         )

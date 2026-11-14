@@ -1238,3 +1238,21 @@ def test_prepared_step_scopes_reuse_general_reader(tmp_path, scope, count):
     assert len(chunks) == count
     assert total > 0
     assert all(json.loads(chunk["content"])["source"] == "agent" for chunk in chunks)
+
+
+def test_combined_download_masks_a_registered_json_credential_whole():
+    """TM-03: a saved JSON credential held as an object in a parsed trace is masked
+    whole, as `scrub_structure` masks it, so its non-secret leaves go with it."""
+    from ge_api.services import trial_artifacts
+    from ge_core.scrubber import Scrubber
+
+    credential = {"access_token": "Qx7vR2mT9pLw4ZbN8cYh3KdF", "account_id": "acct-77"}
+    document = {"steps": [{"observation": credential}]}
+    scrubber = Scrubber([json.dumps(credential)])
+
+    parsed = json.loads(
+        "".join(trial_artifacts._scrubbed_json_chunks(document, scrubber))
+    )
+
+    assert parsed == scrub_structure(document, scrubber)
+    assert "acct-77" not in json.dumps(parsed)

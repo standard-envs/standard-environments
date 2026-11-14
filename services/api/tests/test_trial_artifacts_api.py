@@ -645,7 +645,10 @@ async def test_traversal_names_never_reach_the_filesystem(
     task = await _task(session, name="traversal", visibility=TaskVisibility.PRIVATE)
     trial = await _run(session, tmp_path, task=task)
     resolved = await resolve_trial_artifacts(
-        session, Principal(user_id=RUNNER, role=Role.CONTRIBUTOR), trial.trial_id
+        session,
+        Principal(user_id=RUNNER, role=Role.CONTRIBUTOR),
+        trial.trial_id,
+        secrets=None,
     )
     assert resolved is not None
 
@@ -3748,6 +3751,8 @@ async def test_every_file_route_masks_the_runs_opaque_credential(
     echoed = f"calling the endpoint with X-Api-Key: {opaque}\n"
     (trial_dir / "agent" / f"{AGENT}.txt").write_text(echoed)
     (trial_dir / "verifier" / "test-stdout.txt").write_text(echoed)
+    (trial_dir / "agent" / f"notes-{opaque}.txt").write_text("named\n")
+    _private(trial_dir / "agent" / f"notes-{opaque}.txt")
     grade = {"verifier_id": "city", "score": 1, "status": "ok"}
     grade["verifier_result_values"] = {"grade_rationale": echoed}
     (trial_dir / "verifier" / "grade_details.json").write_text(
@@ -3793,13 +3798,20 @@ async def test_every_file_route_masks_the_runs_opaque_credential(
             if entry.isfile()
         )
     assert opaque.encode() not in packed and b"calling the endpoint" in packed
+    with tarfile.open(fileobj=io.BytesIO(archive.content), mode="r:gz") as bundle:
+        assert not any(opaque in name for name in bundle.getnames())
+    listing = await client.get(
+        f"/trials/{trial.trial_id}/files", headers=as_user(RUNNER)
+    )
+    assert listing.status_code == 200, listing.text
+    assert opaque not in listing.text and "test-stdout.txt" in listing.text
 
 
 async def test_files_are_withheld_when_the_runs_credentials_cannot_be_masked(
     client, api_app, session, users, tmp_path
 ) -> None:
-    """TM-03: with no exact scrubber a file is refused rather than served shape-only;
-    the listing, which serves names only, still answers."""
+    """TM-03: with no exact scrubber a file, and the names a listing serves, are
+    refused rather than served shape-only."""
     from ge_api.services.job_log_redaction import record_job_log_redaction_context
 
     task = await _task(session, name="unmaskable", visibility=TaskVisibility.PRIVATE)
@@ -3819,12 +3831,10 @@ async def test_files_are_withheld_when_the_runs_credentials_cannot_be_masked(
         (f"artifacts/agent/{AGENT}.txt/download", None),
         ("files/content", stdout),
         ("files/archive", None),
+        ("files", None),
+        ("artifacts", None),
     ]:
         response = await client.get(
             f"/trials/{trial.trial_id}/{route}", params=params, headers=as_user(RUNNER)
         )
         assert response.status_code == 503, (route, response.text)
-    listing = await client.get(
-        f"/trials/{trial.trial_id}/files", headers=as_user(RUNNER)
-    )
-    assert listing.status_code == 200, listing.text

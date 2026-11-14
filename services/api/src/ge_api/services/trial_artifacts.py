@@ -574,10 +574,11 @@ async def resolve_trial_artifacts(
     storage: ObjectStorage | None = None,
     original_storage: ObjectStorage | None = None,
     lane_output_storage: LaneOutputStorage | None = None,
-    secrets: SecretStore | None = None,
+    secrets: SecretStore | None,
 ) -> ResolvedTrialArtifacts | None:
     """Authorize *trial_id* and locate its traces' tree; None for "no such trial" and
-    "not yours" alike, as `_get_visible_trial` does, so existence cannot be probed."""
+    "not yours" alike, as `_get_visible_trial` does, so existence cannot be probed.
+    With *secrets*, what it serves is masked by the run's exact credentials (TM-03)."""
     trial = await session.scalar(
         sa.select(Trial).where(
             Trial.trial_id == trial_id, trial_traces_visible_to(principal)
@@ -585,16 +586,7 @@ async def resolve_trial_artifacts(
     )
     if trial is None:
         return None
-    scrubber: Callable[[str], str] = scrub
-    if secrets is not None:
-        from ge_api.services.transcript_projection import run_scrubber
-
-        exact = await run_scrubber(session, secrets, trial.job_id)
-        if exact is None:
-            raise RunCredentialsUnmaskable(
-                "files withheld: the run's credentials cannot be masked"
-            )
-        scrubber = exact
+    job_id = trial.job_id
     resolved = await locate_trial_artifacts(
         session,
         trial,
@@ -602,7 +594,20 @@ async def resolve_trial_artifacts(
         original_storage=original_storage,
         lane_output_storage=lane_output_storage,
     )
-    return None if resolved is None else replace(resolved, scrubber=scrubber)
+    if resolved is None or secrets is None:
+        return resolved
+    from ge_api.services.transcript_projection import run_scrubber
+
+    scrubber = await run_scrubber(session, secrets, job_id)
+    if scrubber is None:
+        # Review (2026-11-15), shown invalid: withholding a run whose keys were revoked
+        # is the rule the log and transcript routes already keep; pattern-only text
+        # would serve a revoked key with no known prefix as written.
+        await resolved.aclose()
+        raise RunCredentialsUnmaskable(
+            "files withheld: the run's credentials cannot be masked"
+        )
+    return replace(resolved, scrubber=scrubber)
 
 
 async def locate_trial_artifacts(
@@ -1150,7 +1155,7 @@ def list_artifacts(resolved: ResolvedTrialArtifacts) -> list[TrialArtifactRead]:
     """The trace and output entries that exist and are safe. Blocking."""
     rows: list[TrialArtifactRead] = []
     for entry in _catalog(resolved):
-        found = _stat_entry(entry)
+        found = _stat_entry(entry) if _unmasked(resolved, entry.name) else None
         if found is None:
             continue
         size, modified_at = found
@@ -2370,7 +2375,8 @@ def list_run_files(
     """Every retained file of this trial's run folder that is safe to open; a
     stored tree is listed from its manifest, never fetched (452). Blocking."""
     if resolved.tree is not None:
-        return _stored_listing(*_manifest_run_rows(resolved), directory)
+        listing = _stored_listing(*_manifest_run_rows(resolved), directory)
+        return _without_masked_names(resolved, listing)
     children: list[str] = []
     if directory is None:
         entries, truncated = _run_folder(resolved)
@@ -2384,7 +2390,27 @@ def list_run_files(
             continue
         read[0].close()
         listed.append(read[1])
-    return TrialFileListing(files=listed, truncated=truncated, directories=children)
+    listing = TrialFileListing(files=listed, truncated=truncated, directories=children)
+    return _without_masked_names(resolved, listing)
+
+
+def _unmasked(resolved: ResolvedTrialArtifacts, name: str) -> bool:
+    """Whether *name*, served verbatim, holds none of the run's credentials."""
+    return resolved.scrubber(name) == name
+
+
+def _without_masked_names(
+    resolved: ResolvedTrialArtifacts, listing: TrialFileListing
+) -> TrialFileListing:
+    """*listing* without the files and folders whose names the run's scrubber masks."""
+    return listing.model_copy(
+        update={
+            "files": [row for row in listing.files if _unmasked(resolved, row.path)],
+            "directories": [
+                path for path in listing.directories if _unmasked(resolved, path)
+            ],
+        }
+    )
 
 
 #: 452: suffixes the manifest listing calls text without opening the file. The
@@ -2651,9 +2677,14 @@ def open_run_folder_archive(resolved: ResolvedTrialArtifacts) -> ArtifactDownloa
     omitted: list[str] = []
     members: list[_Packed] = []
     for entry, _file_stat in entries:
-        sized = _scrubbed_size(entry, MAX_RUN_ARCHIVE_BYTES - total, resolved.scrubber)
+        named = _unmasked(resolved, entry.name)
+        sized = (
+            _scrubbed_size(entry, MAX_RUN_ARCHIVE_BYTES - total, resolved.scrubber)
+            if named
+            else None
+        )
         if sized is None:
-            omitted.append(entry.name)
+            omitted.append(resolved.scrubber(entry.name))
             continue
         path, size, mtime, row = sized
         total += size
@@ -2927,8 +2958,10 @@ def _scrubbed_json_tokens(
             frame.key = value
             yield json.dumps(safe_key, ensure_ascii=False)
         else:
-            # One scalar at a time, so a composite credential matches by its registered
-            # leaves (`scrubber_for_materials`); the parsed path uses the same scrubber.
+            # Review (2026-11-15), shown invalid: a container is never held here, so a
+            # composite credential matches by the leaves `scrubber_for_materials`
+            # registers (its tokens); its other leaves (ids, expiry) stay, as they did
+            # under the shape scrub. Holding containers would undo this bounded stream.
             safe = scrub_structure(value, scrubber, containing_key=context())
             yield from json.JSONEncoder(ensure_ascii=False).iterencode(safe)
 
@@ -2944,7 +2977,12 @@ def _scrubbed_json_value(
     value: Any, scrubber: Callable[[str], str], containing_key: str | None = None
 ) -> Iterator[str]:
     """Serialize one value at a time with the shared structured-secret policy."""
-    if isinstance(value, dict):
+    composite = getattr(scrubber, "scrub_composite", None)
+    marker = composite(value) if callable(composite) else None
+    if marker is not None:
+        # A registered JSON credential matches whole first, as in `scrub_structure`.
+        yield json.dumps(marker, ensure_ascii=False)
+    elif isinstance(value, dict):
         safe_keys = scrub_structure(dict.fromkeys(value), scrubber)
         yield "{"
         for index, ((key, child), safe_key) in enumerate(

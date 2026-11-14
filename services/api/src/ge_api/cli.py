@@ -47,6 +47,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import asdict, replace
 from decimal import Decimal
+from functools import partial
 from pathlib import Path, PurePosixPath
 from typing import Literal, TypedDict, cast
 from uuid import UUID, uuid4
@@ -4158,7 +4159,10 @@ async def _run_trial_records_backfill(args: argparse.Namespace) -> int:
             session, task_ids=task_ids, limit=args.limit
         )
 
-    return await _backfill_trials(args, find, save_trial_records)
+    secrets = build_secret_store(get_settings())
+    return await _backfill_trials(
+        args, find, partial(save_trial_records, secrets=secrets)
+    )
 
 
 async def _run_pricing_backfill(args: argparse.Namespace) -> int:
@@ -4284,6 +4288,7 @@ def _admin_trial_resolver(user_id: str) -> Resolve:
                 storage=storage,
                 original_storage=original,
                 lane_output_storage=lane_outputs,
+                secrets=None,
             )
 
     return resolve

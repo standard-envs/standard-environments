@@ -262,7 +262,11 @@ async def test_the_responses_upload_with_the_recording_session_out_of_its_transa
     trial, job, lane_outputs = await _stored_trial(session, tmp_path)
     storage = api_app.state.services.storage
     saved = await save_trial_records(
-        session, trial.trial_id, storage=storage, lane_output_storage=lane_outputs
+        session,
+        trial.trial_id,
+        secrets=api_app.state.services.secrets,
+        storage=storage,
+        lane_output_storage=lane_outputs,
     )
     assert saved is not None and saved["state"] == "available"
     put_bytes = storage.put_bytes

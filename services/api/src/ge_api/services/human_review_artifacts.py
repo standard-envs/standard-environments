@@ -487,6 +487,7 @@ async def prepare_trial_review_artifacts(
             storage=storage,
             original_storage=original_storage,
             lane_output_storage=lane_output_storage,
+            secrets=None,
         )
     except LaneOutputUnavailable as exc:
         raise ReviewArtifactError(

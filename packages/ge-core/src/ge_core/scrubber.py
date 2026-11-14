@@ -685,6 +685,23 @@ class Scrubber:
             masked = pattern.sub(f"[redacted:{label}]", masked)
         return _scrub_keyed_json_strings(masked)
 
+    def straddle(self, text: str, cut: int) -> int | None:
+        """Where the earliest registered secret that *cut* would split starts, so a
+        windowed scrub can cut before it; None when no secret spans *cut*."""
+        starts = []
+        for secret in self._secrets:
+            # Bounded as `__call__` bounds its forms; a tail that starts a form counts,
+            # since a secret the buffer holds only the start of continues past it.
+            for form in _encoded_secret_forms(secret, max_length=len(text)):
+                for start in range(max(0, cut - len(form) + 1), cut):
+                    tail = text[start : start + len(form)]
+                    if tail == form or (
+                        len(tail) < len(form) and form.startswith(tail)
+                    ):
+                        starts.append(start)
+                        break
+        return min(starts, default=None)
+
     def scrub_composite(self, value: Any) -> str | None:
         """Mask a parsed object/list equal to a registered JSON credential.
 

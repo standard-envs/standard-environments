@@ -437,6 +437,7 @@ async def _recorded_trial(tools, trial, session):
     saved = await save_trial_records(
         session,
         trial.trial_id,
+        secrets=tools.reads.services.secrets,
         storage=tools.reads.artifact_storage,
         original_storage=tools.reads.original_storage,
         lane_output_storage=tools.reads.lane_outputs,
