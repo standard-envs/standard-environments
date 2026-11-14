@@ -13,6 +13,7 @@ from typing import Any
 
 __all__ = [
     "MAX_VERSION_CHARS",
+    "UNKNOWN_VERSION",
     "HARNESS_RELEASES",
     "CatalogRelease",
     "HarnessRelease",
@@ -20,6 +21,7 @@ __all__ = [
     "ReleaseSource",
     "VersionCheck",
     "admits_release_digests",
+    "bare_version",
     "check_reported_version",
     "harness_release",
     "pinned_version",
@@ -32,6 +34,14 @@ MAX_VERSION_CHARS = 64
 _SAFE_VERSION = re.compile(rf"[A-Za-z0-9._+-]{{1,{MAX_VERSION_CHARS}}}")
 _UNSAFE_PROBES = ("1.2.3;id", "$(id)", "1.2.3 && id", "`id`", "1.2.3|sh")
 _NPM_STABLE = r"^\d+\.\d+\.\d+$"
+#: Harbor's word for a version it could not read (`AgentInfo.version`).
+UNKNOWN_VERSION = "unknown"
+#: A dotted version, with the `v` the CLI printed and any suffix, inside one line.
+_VERSION_IN_LINE = re.compile(
+    r"(?<![\w.+-])(v?\d+(?:\.\d+)+(?:[-+][0-9A-Za-z.+-]*)?)(?![\w+-])"
+)
+#: The `v` a CLI prints before a version; no release row, pin or catalog entry has it.
+_PRINTED_V = re.compile(r"^v(?=\d)")
 
 
 class ReleaseSource(StrEnum):
@@ -277,6 +287,32 @@ HARNESS_RELEASES: dict[str, HarnessRelease] = {
 def harness_release(harness: str) -> HarnessRelease | None:
     """The release row for ``harness``; ``None`` when its version cannot be picked."""
     return HARNESS_RELEASES.get(harness)
+
+
+def bare_version(text: str) -> str:
+    """A CLI's captured `--version` output as its version, less a printed `v`: `text`
+    when already bare, else the one on its last line (warnings above), or `unknown`."""
+    text = text.strip()
+    if text.casefold() == UNKNOWN_VERSION:
+        return UNKNOWN_VERSION
+    # Review finding shown invalid: goose's recorded version is the bare token `stable`
+    # (production agents, 2026-11-13), so a version-shape check would turn it into
+    # `unknown` and drop its evaluation configuration; only the shell-safe check holds.
+    # Review finding shown invalid: dropping a `v` renames no stored round; production
+    # holds no `v`-prefixed or `v2`-style version (agents, trials, 2026-11-14), and no
+    # release row admits one, so no replay that worked is now refused.
+    if _SAFE_VERSION.fullmatch(text):
+        return _PRINTED_V.sub("", text)
+    # Only the last line, and its first version: one in a warning above it, or a runtime
+    # in a trailing parenthesis, would be a wrong identity, worse than `unknown`.
+    # Review finding shown not to occur: text after the version line; production's one
+    # multi-line version (OpenHands, 2026-11-14) ends on its version line.
+    found = _VERSION_IN_LINE.findall(text.splitlines()[-1]) if text else []
+    # Review finding shown invalid: no new cap. MAX_VERSION_CHARS is the existing pick
+    # limit; a stored version over it made completion 500 (issue 1569, 2026-11-06).
+    if found and len(found[0]) <= MAX_VERSION_CHARS:
+        return _PRINTED_V.sub("", found[0])
+    return UNKNOWN_VERSION
 
 
 def pinned_version(harness: str, agent_kwargs: object) -> str | None:

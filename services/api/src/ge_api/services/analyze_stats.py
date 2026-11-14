@@ -70,6 +70,7 @@ from ge_api.services.analyze_parts import (
     OWED,
     SCORE,
     SCORED,
+    CountedBy,
     built_boards,
     clear_mark,
     hold_mark,
@@ -136,7 +137,7 @@ from ge_api.services.observability import authorize_trial_set, trial_set_readabl
 # Review (this import closes a cycle through the retry scheduler) does not hold: that
 # scheduler imports `watched_groups` inside its function, so no module loads in a loop.
 from ge_api.services.run_group_reruns import run_going_on
-from ge_api.services.run_visibility import job_visible_to
+from ge_api.services.run_visibility import counted_trials, job_visible_to
 from ge_api.services.score_state import scores_state
 from ge_api.services.stored_leaderboard import (
     group_entry,
@@ -174,6 +175,8 @@ class BoardSource:
     scope: RoundScope
     #: A custom pool is one run, which the read checks; the community pool is shared.
     runs: bool
+    #: The trials its builder counts (`counted_trials`): only their runs hold it.
+    counted: sa.ColumnElement[bool]
 
 
 async def _holdings(
@@ -673,7 +676,9 @@ async def _document(
         board is not None
         and changes is not None
         and await built_boards(session, [board])
-        and await run_going_on(session, {(org, name) for org, name, _ in changes})
+        and await run_going_on(
+            session, {(org, name) for org, name, _ in changes}, source.counted
+        )
     ):
         if (kept := HELD.get()) is not None:
             kept.add(board)
@@ -897,6 +902,7 @@ async def _refresh_group(
     source = BoardSource(
         private_group_scope(benchmark.benchmark_id, benchmark.owner_id, owner),
         runs=True,
+        counted=counted_trials(owner),
     )
     for current in pages:
         partition = current.partition_id or ""
@@ -1262,7 +1268,7 @@ async def _refresh_dataset_group(
     )
     trials, runs, document, inputs = await _document(
         session,
-        BoardSource(scope, runs=False),
+        BoardSource(scope, runs=False, counted=counted_trials(viewer)),
         page.items,
         page.incomplete,
         {
@@ -1320,7 +1326,9 @@ async def store_model_setup(
         benchmark = await session.get(CustomBenchmark, owner_id)
         assert benchmark is not None
         source = BoardSource(
-            private_group_scope(owner_id, benchmark.owner_id, viewer), runs=True
+            private_group_scope(owner_id, benchmark.owner_id, viewer),
+            runs=True,
+            counted=counted_trials(viewer),
         )
     else:
         scope = (
@@ -1328,7 +1336,7 @@ async def store_model_setup(
             if viewer is None
             else creator_scope(owner_id, viewer.user_id)
         )
-        source = BoardSource(scope, runs=False)
+        source = BoardSource(scope, runs=False, counted=counted_trials(viewer))
     # Model groups lists an unranked group among its items too: it counts once.
     ranked = [row for row in page.items if row.completed_rounds]
     windows = {
@@ -2032,7 +2040,10 @@ class BoardOwner:
         [AsyncSession, Iterable[Family], UUID | None],
         Awaitable[dict[UUID, set[Family]]],
     ]
-    affected: Callable[[AsyncSession, UUID, set[Family]], Awaitable[list[UUID]]]
+    #: With a `CountedBy`, only the boards whose builder may count the change's jobs.
+    affected: Callable[
+        [AsyncSession, UUID, set[Family], CountedBy | None], Awaitable[list[UUID]]
+    ]
     #: Rebuild the owner's marked boards, each in its own commit; True when a mark
     #: arrived meanwhile.
     rebuild: Callable[[async_sessionmaker[AsyncSession], UUID], Awaitable[bool]]
@@ -2044,18 +2055,31 @@ class BoardOwner:
 
 
 async def _benchmark_boards(
-    session: AsyncSession, benchmark_id: UUID, families: set[Family]
+    session: AsyncSession,
+    benchmark_id: UUID,
+    families: set[Family],
+    counted: CountedBy | None = None,
 ) -> list[UUID]:
     """The stored boards of a custom benchmark's groups comparing one of these families
     (every partition of each), and its judge pairing when any group is one."""
     benchmark = await session.get(CustomBenchmark, benchmark_id)
     if benchmark is None:
         return []
+    # Every board of a benchmark is built as its owner, who must read the change.
+    if counted is not None and not await counted(session, benchmark.owner_id):
+        return []
     stored = await benchmark_owner(benchmark).definitions(session)
     groups = []
     for group in saved_groups(stored):
         compared = await _group_families(session, stored, group)
-        if compared is None or compared & families:
+        if compared is not None and not compared & families:
+            continue
+        # Each group counts only the change's trials on the families it compares.
+        if (
+            counted is None
+            or compared is None
+            or await counted.on(compared)(session, benchmark.owner_id)
+        ):
             groups.append(group.group_id)
     if not groups:
         return []
@@ -2107,25 +2131,44 @@ async def _group_boards(
 
 
 async def _dataset_boards(
-    session: AsyncSession, dataset_id: UUID, families: set[Family]
+    session: AsyncSession,
+    dataset_id: UUID,
+    families: set[Family],
+    counted: CountedBy | None = None,
 ) -> list[UUID]:
     """The stored boards of a public dataset's groups comparing one of these families,
     and the dataset's judge pairing when any group is one."""
     groups = [
-        g.group_id
+        g
         for g in await _dataset_groups(session, dataset_id)
         if _compared_families(g) & families
+        and (
+            counted is None
+            or await counted.on(_compared_families(g))(session, _dataset_builder(g))
+        )
     ]
     if not groups or await session.get(CanonicalDatasetPublication, dataset_id) is None:
         return []
+    # The pairing reads public groups' boards only, so a public group must count it.
+    paired = counted is None or any(g.kind != "custom" for g in groups)
     return [
-        *await _dataset_group_boards(session, dataset_id, groups),
-        *await session.scalars(
-            sa.select(AnalyzeDatasetJudgeStats.board_id).where(
-                AnalyzeDatasetJudgeStats.dataset_id == dataset_id
+        *await _dataset_group_boards(session, dataset_id, [g.group_id for g in groups]),
+        *(
+            await session.scalars(
+                sa.select(AnalyzeDatasetJudgeStats.board_id).where(
+                    AnalyzeDatasetJudgeStats.dataset_id == dataset_id
+                )
             )
+            if paired
+            else ()
         ),
     ]
+
+
+def _dataset_builder(group: LeaderboardGroup) -> str | None:
+    """Who a dataset group's board is built as: its creator for a custom group, the
+    community pool (None) for a public one, as `_refresh_dataset_group` builds it."""
+    return (group.created_by or "") if group.kind == "custom" else None
 
 
 async def _dataset_group_boards(
@@ -2260,15 +2303,34 @@ async def mark_family_boards(
     families: Iterable[Family],
     why: str = DATA,
     changes: Sequence[tuple[str, str, Iterable[str]]] = (),
+    jobs: Iterable[UUID] | None = None,
 ) -> list[tuple[str, UUID]]:
-    """Mark stale every stored board holding one of these families or the parent of a
-    returned fork among them (a score mark with its *changes*); returns each owner
-    marked. Nothing is rebuilt."""
+    """Mark the boards holding these families or a returned fork's parent (a score mark
+    with its *changes*), with *jobs* only those that may count them; returns owners."""
     changed = await _with_returned_parents(session, families)
+    # A board cannot count a run its builder may not read, and a mark replicates to
+    # every reader, so such a run would show another account's activity (issue 1830).
+    # The projection rewrites each job's whole lineage, so its retries count too.
+    from ge_api.services.score_projection import lineage_jobs
+
+    change = None if jobs is None else CountedBy(await lineage_jobs(session, [*jobs]))
+    # Review (#1830, batch these per-owner reads) kept: the loop already read per owner,
+    # this adds a few reads on each owner's own rows, and Evidence rule 4 asks for a
+    # measured slow drain before an optimization; none is recorded.
     owners: list[tuple[str, UUID]] = []
+    # Review (#1830, a stored trial on a family no longer held) does not hold: a save
+    # that stops comparing a family marks the group's boards (`DEFINITION`), and
+    # their rebuild stops storing its trials, so no board keeps serving one unmarked.
     for kind in BOARD_OWNERS:
-        for owner_id in await kind.holdings(session, changed, None):
-            boards = await kind.affected(session, owner_id, changed)
+        for owner_id, held in (await kind.holdings(session, changed, None)).items():
+            counted = None if change is None else change.on(held)
+            boards = await kind.affected(session, owner_id, changed, counted)
+            if counted is not None:
+                # Review (#1830, family-filter these) does not hold: a board storing a
+                # trial of the change counts that trial, whatever family it was asked
+                # about, so the trial's change is the board's to recalculate.
+                stored = await _storing(session, kind, owner_id, counted)
+                boards = list(dict.fromkeys([*boards, *stored]))
             # A score mark reaches only the setups that saved a changed family.
             models = await mark_model_group_settings(
                 session,
@@ -2276,13 +2338,33 @@ async def mark_family_boards(
                 owner_id,
                 why,
                 changes,
-                changed if why == SCORE else None,
+                families=changed if why == SCORE else None,
+                counted=counted,
             )
             if boards:
                 await mark_boards(session, boards, why, changes)
             if boards or models:
                 owners.append((kind.kind, owner_id))
     return owners
+
+
+async def _storing(
+    session: AsyncSession, kind: BoardOwner, owner_id: UUID, counted: CountedBy
+) -> list[UUID]:
+    """The owner's boards already storing a trial of the change's jobs, which a trial
+    leaving the builder's view must still mark; setups mark through their own rows."""
+    setups = {setup.table for setup in SETUP_KINDS.values()}
+    found: list[UUID] = []
+    for table in kind.tables:
+        if table in setups:
+            continue
+        found += await session.scalars(
+            sa.select(table.board_id).where(
+                getattr(table, kind.owner_column) == owner_id,
+                await counted.stored_on(session, table),
+            )
+        )
+    return found
 
 
 def _trim_hidden_sectors(board: dict[str, Any], hidden: set[str]) -> None:

@@ -1,0 +1,20 @@
+# A second email for an alert whose pull request is still open. Intake labels it and starts no
+# run (`src/intake/record.py:73-92`). Not from a recorded run.
+origin = "Written for the eval: the policy of PR 1822 fires again while that pull request is open."
+goal = "no_change"
+
+[alert]
+source = "gcp"
+ref = "0.oex726qkyyoz"
+email = "tests/data/gmail/message-google-cloud-error-messages.json"
+policy = "GE error log lines"
+logger = "ge_worker.cli_model_listing"
+state = "OPEN"
+
+[repository]
+commit = "0f05f4ec5e940162259ee23a7239eada5a1c9556"
+
+[world]
+gate = "passes"
+codex = "finishes"
+covering_pull_request = "open"

@@ -20,7 +20,12 @@ from ge_core.harbor.continuation import (
     split_continuation_kwargs,
 )
 from ge_core.harbor.harness_hosts import offered_setup_hosts, runner_route_hosts
-from ge_core.harbor.harness_releases import harness_release, pinned_version
+from ge_core.harbor.harness_releases import (
+    UNKNOWN_VERSION,
+    bare_version,
+    harness_release,
+    pinned_version,
+)
 from ge_core.harbor.host_companions import without_companions
 from ge_core.harbor.image_sources import ImageSourceError
 from ge_core.harbor.launch_options import (
@@ -1268,11 +1273,12 @@ def evaluate_configuration(
         return UnrecordedReason.NO_MODEL_INFO
     harness = _text(agent_info.get("name"))
     harness_version = _text(agent_info.get("version"))
-    if (
-        harness is None
-        or harness_version is None
-        or harness_version.strip().casefold() == "unknown"
-    ):
+    # Review finding shown invalid: re-ingesting a trial stored with captured text moves
+    # it to its bare version's round on purpose, the identity every new ingest uses;
+    # replay refuses the old round, so nothing launches into a split one.
+    if harness_version is not None:
+        harness_version = bare_version(harness_version)
+    if harness is None or harness_version is None or harness_version == UNKNOWN_VERSION:
         return UnrecordedReason.CLI_VERSION_MISSING
 
     config = trial_payload.get("config")

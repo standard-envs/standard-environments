@@ -46,6 +46,7 @@ covers:
   - "services/worker/src/ge_worker/analyze_rebuild.py"
   - "services/worker/tests/test_analyze_rebuild.py"
   - "services/api/tests/test_analyze_board_marks.py"
+  - "services/api/tests/test_board_marks_privacy.py"
   - "web/src/data/analyze-board.test.ts"
   - "services/api/src/ge_api/services/dataset_groups.py"
   - "services/api/src/ge_api/services/stored_leaderboard.py"
@@ -136,6 +137,34 @@ the commit (see "Marks and the rebuild"). The writers:
   only trials, so a queue row marks when it is family-wide (a task row inserted, changed or
   deleted), its job is gone or purged, or its job holds a trial (`_holds_a_trial`); a
   launch, an agent retry or a cancel before any trial landed holds none and marks nothing.
+  A job's change marks only the boards that may count it (issue 1830, 2026-11-13): a
+  board whose builder may read a trial of the change's jobs (`analyze_parts.CountedBy`, over
+  `run_visibility.counted_trials`: `trial_visible_to` for an account,
+  `public_task_trial_clause` for the community pool), or one already storing such a trial in
+  `trial_ids` or `page_trial_ids`. The change's jobs are taken with their whole lineage
+  (`score_projection.lineage_jobs`), since the projection rewrites it: a private retry still
+  marks a board storing the attempt it replaced. A custom
+  benchmark's boards and its model setups are built as its owner, a public dataset group,
+  the dataset judge pairing and a public dataset setup from the community pool, and a custom
+  dataset group and a personal setup as their creator (`_dataset_builder`,
+  `leaderboard_model_refresh._setup_builder`). A run's end marks its families' boards by
+  the same rule over every job the run executed (`watched_groups.run_jobs`), in `drain` and
+  in `ask_after_retry_decisions`. The mark and its reason reach every reader through Zero
+  and the stored page's `scores_updating`, so before this another account's owner-only or
+  private-task run showed on a public board, or on someone else's benchmark board, when it
+  was scored and when its run ended, though the rebuild counted nothing of it. A removal or
+  a family-wide row still marks every board, since it can take data away. Boards stay one
+  build per group for every reader. Each saved group, dataset group and model setup counts
+  only a trial on a family it compares, or on a returned fork of one (`CountedBy.on`), so
+  when a public run and another account's private run end in one call, a group or setup
+  comparing only the private run's task stays clean even though the public run's job is in
+  that call; the dataset judge pairing is marked only when a public group is.
+  A score mark's `changes` digests may name a job the board cannot count, which is harmless:
+  `changes` is outside Zero's publication, and the narrowed rebuild recalculates those
+  cells from what the builder reads. `skip_unscored` marks unfiltered because it only takes
+  job-less task changes on families that hold no trial or job. The watched-group ask
+  (`finished_watched_owners`) also stays unfiltered. It sets no mark and launches only
+  from trials the group's boards store, so a run those boards cannot count starts nothing.
   No stored row is compared: a corrected judge score, which no stored outcome holds, marks
   like any other, and a job with a trial but no real change costs one mark. A family-wide
   row a task's change or delete queued, or a gone or purged job, is a removal (`_removes`):
@@ -302,7 +331,9 @@ the replica has not delivered reads over REST (`okf/architectures/zero-display-s
 A dataset group's board is calculated again when:
 
 - **A run is scored.** `mark_family_boards` marks, in each dataset with a member in a
-  changed family, the groups comparing one.
+  changed family, the groups comparing one that may count the run: a public group and the
+  judge pairing only for a trial of the community pool, a custom group only for one its
+  creator may read (see "When a board is marked").
 - **A group is saved or removed.** The group routes mark that group (a delete drops its
   board and marks the judge pairing) and ask for the rebuild after the commit; a failed
   rebuild does not fail the save.
@@ -519,7 +550,8 @@ The board build adds three sections to the document, and the status read adds on
   label is "unlabelled". Per axis (domain, capability, and environment only when half the
   tasks carry one), it stores:
   - terms with task counts, thin flags, low-confidence counts, and secondary counts (tasks
-    that carry the term but are not counted in it);
+    that carry the term but are not counted in it); the web reads neither count since
+    2026-11-13 (see "The composition card has no label columns" below);
   - per configuration and term, the mean of task means for `KEYS`, with a seeded bootstrap
     interval for reward;
   - strong or weak marks against the configuration's own other tasks, Benjamini-Hochberg over
@@ -534,7 +566,11 @@ The board build adds three sections to the document, and the status read adds on
   compared configurations ran, which `compared_set` admits, moves neither.
 
   `cross` holds each
-  domain-by-capability pair of five or more tasks. Term names come from `TAXONOMY_REGISTRY`.
+  domain-by-capability pair of five or more tasks, largest first and ties by domain then
+  capability key (so equal pairs keep one order across builds, 2026-11-13), with each run
+  group's mean reward over the pair's tasks it has a reward for and their count (`n_tasks`,
+  added 2026-11-13); the web's "Scores by domain and capability" card draws it.
+  Term names come from `TAXONOMY_REGISTRY`.
   The approved plan (`.notes/plans/2026-11-03-sector-analytics-plan.md`) stored per-cell
   sector tables written as each trial scores; the board build computes the section instead, as
   it computes every other section, and those tables wait for the incremental board pass.
@@ -851,7 +887,7 @@ the board showed "Scores are being recalculated" for the whole run.
 
 A board is held only while a run that ran one of the changed tasks is unsettled: a job still
 going, or a failed one awaiting its automatic retry
-(`run_group_reruns.run_going_on`, beside `unsettled`); a score mark that outlived its run, as one gathered under
+(`run_group_reruns.run_going_on`, beside `unsettled`), and only a run with a trial the board's builder counts (`BoardSource.counted`, 2026-11-13, issue 1830): a run the board cannot count never marks it at its end, so holding for one would leave the board held after a lost run end. A run holds from its first counted trial, since before that nothing of it is on the board; a score mark that outlived its run, as one gathered under
 a stronger mark can, builds whole on its next pass, so no board stays held after its run.
 The unit is the whole run (2026-11-13, decided in review): a board is held for the whole of
 any run that scored one of its families, including a run on another benchmark or model
@@ -1107,9 +1143,12 @@ the axis prints org/name less the start every such org shares, so Writing Output
 states, tables and the lineup bar. Every chart's (i) explains the chart where the card
 names one (`card.info`), and the measure it draws otherwise. A card that draws some lineup
 run groups but not others names the missing ones under it ("No value here for: …"), and
-so does a card that draws none of them. A Ranked row of a run group that ran only some tasks, or
-whose measure covers fewer tasks than it ran (368 stored rows of complete run groups, mostly cost and
-grader criteria, 2026-11-01), prints the tasks it was measured on beside its value ("$22.85 · 1 task"). The shared table's count column reads "Tasks
+so does a card that draws none of them. A Ranked row of a run group scored on only some tasks
+prints "scored on n of N tasks" beside its value (`board-charts.shortOf`, from `covered_tasks`,
+which counts tasks with a scored attempt, so a task it ran and only failed is outside n; worded
+"ran" until 2026-11-13). One whose measure covers fewer tasks than it was scored on (368 stored
+rows of complete run groups, mostly cost and grader criteria, 2026-11-01) prints "recorded on n
+of N tasks". The pair bars of the scores card use the same "scored on" phrase (`scoredOn`). The shared table's count column reads "Tasks
 both measured": the tasks where both run groups have a value for the measure.
 Every run group keeps one colour on every card, set by its place on the board, so joining
 or leaving the lineup never repaints it. The lineup adds weight instead: its members are
@@ -1205,14 +1244,48 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   differ between boards. Slices of 4% or more carry a label, and
   every slice is named in the legend (an HTML list under the canvas, which wraps at any
   width) and on hover. A slice's hover card, and every sector name on the Sector tab (the
-  composition table, the legend, the domain·capability drill, the run group grid, the strong
-  and weak list and the order table), show the term's one-line registry definition
+  composition table, the legend, the pair chips of the scores card, the run group grid, the
+  strong and weak list and the order table), show the term's one-line registry definition
   (2026-11-06, one `SectorName` helper). The definitions come from the taxonomy endpoint the
   benchmark form uses (`GET /custom-benchmarks/taxonomy`, `useTaxonomyRegistry`); if that
-  read fails, the names show without them. The table's label columns are named
-  "Unsure labels" (primary label under `TAXONOMY_CONFIDENCE_BAR`, 0.75) and "Also tagged here"
-  (another sector's tasks carrying this term as a secondary at 0.90 or more), each with a "?"
-  card (`FieldHelp`, whose `enter` line is now optional). Every board kind with a Sector section.
+  read fails, the names show without them. Every board kind with a Sector section.
+- **The composition card has no label columns and no capability drill (2026-11-13).** The
+  table's columns are Sector, Tasks and Share, and the pie's hover card shows tasks and share.
+  Share divides a sector's tasks by every sector's tasks plus the unlabelled: the board's
+  tasks on an axis with primaries, and all sector memberships on one without. The web
+  dropped two columns, with their "?" cards. "Unsure labels" counted primary labels under
+  `TAXONOMY_CONFIDENCE_BAR` (0.75), a score the classifier reports for its own label and not
+  a measured accuracy. "Also tagged here" counted secondaries at 0.90 or more.
+  `analyze_sectors` still writes `low_confidence` and `also` on each term until a follow-up
+  change stops it. The web schema no longer names them, and zod strips unknown keys, so a
+  stored board with or without them parses. The scores card replaced the "Capability inside
+  each domain" switch and its table.
+- **"Scores by domain and capability" draws one pair's scores as bars (2026-11-13).** The card
+  follows the composition card on every board kind whose Sector section passes the gate. It
+  has one chip per `cross` pair, in `cross` order (largest first). A chip names the domain and
+  capability, gives the pair's task count and shows both registry definitions on hover
+  (`SectorName`). A term's name is the board axis's label, else the taxonomy registry's
+  (`useDefinitions("label")`), since a board can pass the gate with pairs while under half
+  its tasks carry an axis, which then is not offered. The largest pair is selected first. The pick is the card's own state, so a
+  lineup or pass-line change keeps it, and a pick a rebuild drops falls back to the first.
+  `board-charts.pairScores` builds the bars: each run group's pair mean goes through
+  `ranked(v, rows, "reward")`, so colours, labels, lineup marks and cross-card hover match
+  every other chart. The card has the board's All / Lineup switch (`scope: true`) and follows
+  the lineup until it is pressed, so `pairScores` takes the run groups from `scopeIds` as
+  the ranked cards do. A run group with no cell for the pair has no bar, and a lineup member
+  without one is named under the chart. A bar over fewer of the pair's tasks than the chip's
+  count prints "scored on n of N tasks" beside its value, and every bar's hover card has a
+  Scored tasks line, "n of N". `n_tasks` counts reward cells, which come only from scored
+  attempts, so a task the run group ran and only failed is outside it; the wording says
+  scored, not ran, for that reason. A board stored before cells carried `n_tasks` draws its
+  bars with neither. Each chip's accessible name is "Domain · Capability, N tasks", so the
+  count never runs into the capability, and its description is both terms' registry
+  definitions (`aria-describedby` on a hidden sibling): a button's children are
+  presentational, so the nested `SectorName` titles never reach a screen reader there.
+  `BoardCard` hands every `table` card a `draw` function that renders a built chart with the
+  key and notes a chart card gets, and this card draws through it. With no pair of five tasks
+  the card says so in place of the chips. The Sector section carries
+  `data-docs-target="analyze-sectors"`, the anchor for the Analyze guide's Sectors section.
 
 - **A failed attempt changes only the failure figures.** The leaderboard samples graded
   attempts, so the board adds each counted configuration's errored attempts (the failed

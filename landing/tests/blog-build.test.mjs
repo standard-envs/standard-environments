@@ -4,12 +4,29 @@ import assert from "node:assert/strict";
 import { readdirSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { describe, test } from "node:test";
-import { runInNewContext } from "node:vm";
+import { pathToFileURL } from "node:url";
 import { parseHTML } from "linkedom";
 import { buildSite, readAssets, readBuilt } from "./build-fixture.mjs";
 
 /** Counts non-overlapping matches of a pattern in text. */
 const count = (text, pattern) => (text.match(new RegExp(pattern, "g")) ?? []).length;
+
+let sortRuns = 0;
+/** Runs the article's built SortTables module, with the chunk it imports, against *globals* (document, observers), as the browser does. */
+async function runSortTables(out, globals) {
+  // It shares data-table.ts with the Benchmarks page, so the build emits it as a module rather than inlining it.
+  const src = readBuilt(out, "blog/evaluation-refinement-loops/index.html").match(/<script type="module" src="\/(_astro\/SortTables[^"]+)"/)?.[1];
+  assert.ok(src, "the article loads SortTables");
+  // Node has no frames, so a refit deferred to the next one runs at once.
+  globals = { requestAnimationFrame: (callback) => callback(0), ...globals };
+  const saved = Object.fromEntries(Object.keys(globals).map((name) => [name, globalThis[name]]));
+  Object.assign(globalThis, globals);
+  try {
+    await import(`${pathToFileURL(join(out, src)).href}?run=${sortRuns++}`);
+  } finally {
+    Object.assign(globalThis, saved);
+  }
+}
 
 /** A ResizeObserver or MutationObserver that never fires, for a script whose layout the test does not model. */
 class IdleObserver {
@@ -34,7 +51,7 @@ class FitObserver {
 function dataTableDom(values, rows) {
   const body = values.map((n) => `<tr><td>${n}</td></tr>`).join("");
   const { window, document } = parseHTML(
-    `<div class="dataTable" data-rows="${rows}"><div class="tableWrap" role="region" aria-label="Scrollable table" tabindex="0"><table><thead><tr><th>N</th></tr></thead><tbody>${body}</tbody></table></div></div>`,
+    `<div class="dataTable tableFade" data-rows="${rows}"><div class="tableWrap" role="region" aria-label="Scrollable table" tabindex="0"><table><thead><tr><th>N</th></tr></thead><tbody>${body}</tbody></table></div></div>`,
   );
   const table = document.querySelector("table");
   for (const tr of table.querySelectorAll("tr")) Object.defineProperty(tr, "cells", { get: () => [...tr.children] });
@@ -361,23 +378,19 @@ describe("the first article", () => {
 
   test("only the tables an author wraps in DataTable sort and colour their costs", () => {
     const page = readBuilt(site.out, "blog/evaluation-refinement-loops/index.html");
-    assert.equal(count(page, '<div class="dataTable" data-rows="10"><div class="tableWrap"'), 10);
-    assert.ok(page.indexOf('<div class="dataTable"') > page.indexOf(">Part 1: by hand<"), "the Metric table above Part 1 stays plain");
+    assert.equal(count(page, '<div class="dataTable tableFade" data-rows="10"><div class="tableWrap"'), 10);
+    assert.ok(page.indexOf('<div class="dataTable tableFade"') > page.indexOf(">Part 1: by hand<"), "the Metric table above Part 1 stays plain");
   });
 
   test("a data table longer than its row count scrolls inside its frame under a pinned header", () => {
     const css = readAssets(site.out, ".css");
-    assert.match(css, /\.dataTable \.tableWrap\.scrolls\s*\{[^}]*overflow-y:\s*auto/);
-    assert.match(css, /\.dataTable \.tableWrap\.scrolls thead th\s*\{[^}]*position:\s*sticky/);
+    assert.match(css, /(^|[}\s,])\.tableWrap\.scrolls\s*\{[^}]*overflow-y:\s*auto/);
+    assert.match(css, /(^|[}\s,])\.tableWrap\.scrolls thead th\s*\{[^}]*position:\s*sticky/);
   });
 
-  test("sorting a scrolled data table returns its frame to the top", () => {
-    const page = readBuilt(site.out, "blog/evaluation-refinement-loops/index.html");
-    // The build inlines SortTables' script into the page, so its body is read from the HTML, not an asset.
-    // Both script tests run it for real: if the build ever emitted it as an asset, `script` would be undefined and they would fail.
-    const script = [...page.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[1]).find((code) => code.includes("sortButton"));
+  test("sorting a scrolled data table returns its frame to the top", async () => {
     const { window, document, wrap } = dataTableDom([3, 1, 2], 2);
-    runInNewContext(script, { document, ResizeObserver: IdleObserver, MutationObserver: IdleObserver });
+    await runSortTables(site.out, { document, ResizeObserver: IdleObserver, MutationObserver: IdleObserver });
     wrap.scrollTop = 120;
     document.querySelector(".sortButton").dispatchEvent(new window.Event("click"));
     assert.deepEqual([...document.querySelectorAll("td")].map((td) => td.textContent), ["1", "2", "3"]);
@@ -387,26 +400,54 @@ describe("the first article", () => {
   test("a data table prints whole, and the fade stays above the horizontal scrollbar", () => {
     const css = readAssets(site.out, ".css");
     assert.match(css, /@media print[^{]*\{[^@]*\.tableWrap[^{}]*\{[^}]*max-height:\s*none/);
-    assert.match(css, /\.dataTable:has\(\.tableWrap\.scrolls:not\(\.atEnd\)\):after\s*\{[^}]*var\(--bar/);
+    assert.match(css, /\.tableFade:has\(>\s*\.tableWrap\.scrolls:not\(\.atEnd\)\):after\s*\{[^}]*var\(--bar/);
   });
 
-  test("the frame cap makes room for a horizontal scrollbar that the cap itself creates", () => {
-    const page = readBuilt(site.out, "blog/evaluation-refinement-loops/index.html");
-    const script = [...page.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[1]).find((code) => code.includes("sortButton"));
+  test("the frame cap makes room for a horizontal scrollbar that the cap itself creates", async () => {
     const { document, table, wrap } = dataTableDom([1, 2, 3], 2);
     // A browser lays the scrollbar out only once the cap is set: 2px of borders always, 15px of bar after the cap.
     for (const el of table.querySelectorAll("thead, tr")) Object.defineProperty(el, "offsetHeight", { value: 30 });
     Object.defineProperty(wrap, "offsetHeight", { value: 300 });
     Object.defineProperty(wrap, "clientHeight", { get: () => (wrap.style.maxHeight ? 283 : 298) });
-    runInNewContext(script, { document, ResizeObserver: FitObserver, MutationObserver: IdleObserver });
+    await runSortTables(site.out, { document, ResizeObserver: FitObserver, MutationObserver: IdleObserver });
     assert.equal(wrap.style.maxHeight, "106px", "30 header + 2 rows of 30 + 15 bar + 1");
     assert.equal(document.querySelector(".dataTable").style.getPropertyValue("--bar"), "15px");
+  });
+
+  test("a data table wider than its frame marks its right edge until it is scrolled to the end", async () => {
+    const { window, document, wrap } = dataTableDom([1, 2, 3], 10);
+    Object.defineProperty(wrap, "scrollWidth", { value: 900 });
+    Object.defineProperty(wrap, "clientWidth", { value: 600 });
+    wrap.scrollLeft = 0;
+    await runSortTables(site.out, { document, ResizeObserver: FitObserver, MutationObserver: IdleObserver });
+    assert.ok(wrap.classList.contains("scrollsX"));
+    assert.equal(wrap.classList.contains("atRight"), false);
+    wrap.scrollLeft = 300;
+    wrap.dispatchEvent(new window.Event("scroll"));
+    assert.ok(wrap.classList.contains("atRight"), "scrolled to the end, the right fade turns off");
+    const css = readAssets(site.out, ".css");
+    assert.match(css, /\.tableFade:has\(>\s*\.tableWrap\.scrollsX:not\(\.atRight\)\):before\s*\{[^}]*pointer-events:\s*none/);
+  });
+
+  test("a data table watches its frame as well as its table, so a narrower window refreshes the edge marks", async () => {
+    const { document, table, wrap } = dataTableDom([1, 2, 3], 10);
+    const watched = [];
+    /** A ResizeObserver that records what it is asked to watch. */
+    class RecordObserver {
+      /** Records the target. */
+      observe(target) {
+        watched.push(target);
+      }
+    }
+    await runSortTables(site.out, { document, ResizeObserver: RecordObserver, MutationObserver: IdleObserver });
+    assert.ok(watched.includes(table));
+    assert.ok(watched.includes(wrap), "a table at its narrowest stops resizing while its frame keeps shrinking");
   });
 
   test("the scroll fade is an overlay, so no mask clips the frame's keyboard focus ring", () => {
     const css = readAssets(site.out, ".css");
     assert.doesNotMatch(css, /\.tableWrap[^{}]*\{[^}]*mask-image/);
-    assert.match(css, /\.dataTable:has\(\.tableWrap\.scrolls:not\(\.atEnd\)\):after\s*\{[^}]*pointer-events:\s*none/);
+    assert.match(css, /\.tableFade:has\(>\s*\.tableWrap\.scrolls:not\(\.atEnd\)\):after\s*\{[^}]*pointer-events:\s*none/);
   });
 
   test("side notes render as labelled asides with their markdown", () => {

@@ -28,10 +28,13 @@ import {
   resumeRunGroup,
   recoverRunGroupResults,
   hasAnalyzableSlots,
+  latestVersionKey,
+  rerunRunGroup,
   retryRunGroupFailures,
   sourceHref,
   sourceKey,
   type BenchmarkSource,
+  type LatestVersionKey,
   type RunGroup,
   type RunGroupProgress,
   type RetryRunGroupFailuresInput,
@@ -297,6 +300,7 @@ function GroupRow({
   const [expanded, setExpanded] = useState(initiallyExpanded);
   const retryIntent = useRef<RetryRunGroupFailuresInput | null>(null);
   const regradeIntent = useRef<RetryRunGroupFailuresInput | null>(null);
+  const latestIntent = useRef<LatestVersionKey | undefined>(undefined);
   const [lineageCursors, setLineageCursors] = useState<(string | null)[]>([
     null,
   ]);
@@ -422,6 +426,23 @@ function GroupRow({
     onSuccess: async () => {
       regradeIntent.current = null;
       await refreshAfterRetry();
+    },
+  });
+  const newerVersionTaskIds = retryState.data?.newerVersionTaskIds ?? [];
+  // Use latest version: a new run of the failed tasks the benchmark holds newer versions of.
+  const latest = useMutation({
+    mutationFn: () => {
+      latestIntent.current = latestVersionKey(latestIntent.current, newerVersionTaskIds);
+      return rerunRunGroup(group.groupId, latestIntent.current.key, "newer_versions");
+    },
+    onSuccess: async () => {
+      latestIntent.current = undefined;
+      await Promise.all([
+        refreshAfterRetry(),
+        ...(source.kind === "custom"
+          ? [queryClient.invalidateQueries({ queryKey: customBenchmarkKeys.rounds(devUserId, source.id) })]
+          : []),
+      ]);
     },
   });
   const recoverableCount = retryState.data?.recoverableCount ?? 0;
@@ -829,6 +850,50 @@ function GroupRow({
             {regrade.error ? (
               <span role="alert" className="text-err">
                 {regrade.error.message}
+              </span>
+            ) : null}
+            {/* Review finding shown invalid: the server lists no newer ids for a compared
+                run (`newer_version_task_ids`), so the count is 0 there and a second gate
+                here would state the rule twice. */}
+            {/* Review finding shown invalid: a rerun whose answer was lost is its own row in
+                this table, so this button is not the only way to it once the list empties. */}
+            {mayControl && newerVersionTaskIds.length > 0 ? (
+              <div className="flex flex-wrap items-end gap-2">
+                {/* Review finding shown invalid: the guide's "Failed" rule counts a void
+                    trial as failed, so the line below keeps the guide's word. */}
+                <button
+                  type="button"
+                  disabled={latest.isPending}
+                  onClick={() => latest.mutate()}
+                  className="rounded border border-accent px-2 py-1 text-accent disabled:opacity-40"
+                >
+                  {latest.isPending ? "Starting…" : "Use latest version"}
+                </button>
+                <span className="text-muted">
+                  {newerVersionTaskIds.length === 1
+                    ? "1 failed task has a newer version in the benchmark; runs it as a new run on that version"
+                    : `${newerVersionTaskIds.length} failed tasks have a newer version in the benchmark; runs them as a new run on that version`}
+                </span>
+              </div>
+            ) : null}
+            {latest.data ? (
+              <span
+                role="status"
+                aria-label="Use latest version result"
+                className="flex flex-wrap items-center gap-2 text-ok"
+              >
+                Started a new run on the latest versions.
+                <RowLink
+                  href={`${sourceHref(source)}?view=runs&group=${latest.data.groupId}`}
+                  className="rounded border border-accent px-2 py-1 text-accent"
+                >
+                  Open the new run
+                </RowLink>
+              </span>
+            ) : null}
+            {latest.error ? (
+              <span role="alert" className="text-err">
+                {latest.error.message}
               </span>
             ) : null}
             {onSelect && group.attempts.scoredCount > 0 ? (

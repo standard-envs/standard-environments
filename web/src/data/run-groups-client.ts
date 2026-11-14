@@ -329,6 +329,7 @@ const operatorRetryStateWireSchema = z.object({
   recoverable_count: z.number().int().nonnegative().optional().default(0),
   regradable_count: z.number().int().nonnegative().optional().default(0),
   void_rerun_count: z.number().int().nonnegative().optional().default(0),
+  newer_version_task_ids: z.array(z.string()).optional().default([]),
   retryable_estimated_usd: z.string().optional().default("0"),
 });
 
@@ -636,6 +637,24 @@ export interface RunGroupOperatorRetryState {
   readonly regradableCount: number;
   /** The void or failed trials of succeeded jobs a rerun replaces; in `retryableCount`. */
   readonly voidRerunCount: number;
+  /** The newer task ids Use latest version would run, in benchmark member order. */
+  readonly newerVersionTaskIds: readonly string[];
+}
+
+/** What a rerun runs: the whole stored launch, or only failed tasks with a newer version. */
+export type RunGroupRerunScope = "all" | "newer_versions";
+
+/** A Use latest version press's idempotency key and the newer task ids it was made for. */
+export interface LatestVersionKey {
+  readonly key: string;
+  readonly taskIds: string;
+}
+
+/** The key a Use latest version press sends: the kept one while it names the same newer
+ *  tasks, so a lost response replays its run, else a fresh key for the tasks named now. */
+export function latestVersionKey(kept: LatestVersionKey | undefined, taskIds: readonly string[]): LatestVersionKey {
+  const named = [...taskIds].sort().join(" ");
+  return kept?.taskIds === named ? kept : { key: crypto.randomUUID(), taskIds: named };
 }
 
 export interface RetryRunGroupFailuresInput {
@@ -1027,6 +1046,7 @@ export async function fetchRunGroupRetryState(
     retryableEstimatedUsd: wire.retryable_estimated_usd,
     regradableCount: wire.regradable_count,
     voidRerunCount: wire.void_rerun_count,
+    newerVersionTaskIds: wire.newer_version_task_ids,
   };
 }
 
@@ -1203,13 +1223,21 @@ export async function resumeRunGroup(groupId: string): Promise<RunGroup> {
   return controlRunGroup(groupId, "resume");
 }
 
-/** A new group from this group's stored launch over its source's current tasks; the
- * same key replays the same rerun instead of starting another. */
-export async function rerunRunGroup(groupId: string, idempotencyKey: string): Promise<RunGroup> {
+/** A new group from this group's stored launch over its source's current tasks, or over
+ * only the failed ones with a newer version; the same key replays the same rerun. */
+export async function rerunRunGroup(
+  groupId: string,
+  idempotencyKey: string,
+  scope?: RunGroupRerunScope,
+): Promise<RunGroup> {
   const response = await fetch(`${API_BASE_URL}/run-groups/${groupId}/rerun`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ idempotency_key: idempotencyKey }),
+    body: JSON.stringify(
+      scope === undefined
+        ? { idempotency_key: idempotencyKey }
+        : { idempotency_key: idempotencyKey, scope },
+    ),
   });
   const payload: unknown = await response.json().catch(() => null);
   if (!response.ok) {

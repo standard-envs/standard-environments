@@ -50,13 +50,13 @@ const sectorsSchema = z.object({
   gate: z.object({ ok: z.boolean(), tasks: z.number(), labelled: z.number(), sectors: z.number(), min_tasks: z.number(), min_sectors: z.number(), thin: z.number() }),
   axes: z.array(z.object({
     axis: z.string(), primaries: z.boolean(), unlabelled: z.number(), overall_order: z.array(z.string()),
-    terms: z.array(z.object({ key: z.string(), label: z.string(), tasks: z.number(), thin: z.boolean(), task_keys: z.array(z.string()), low_confidence: z.number(), also: z.number() })),
+    terms: z.array(z.object({ key: z.string(), label: z.string(), tasks: z.number(), thin: z.boolean(), task_keys: z.array(z.string()) })),
     cells: z.array(z.object({ config: z.string(), term: z.string(), key: z.string(), mean: z.number(), n_tasks: z.number(), sd: num, lo: num.optional(), hi: num.optional() })),
     marks: z.array(z.object({ config: z.string(), term: z.string(), diff: z.number(), p: z.number(), q: z.number(), mark: z.enum(["strong", "weak"]).nullable(), contrasts: z.number() })),
     ranks: z.array(z.object({ term: z.string(), order: z.array(z.string()), shared: z.number(), tau: num, reversal: z.boolean() })),
     balanced: z.array(z.object({ config: z.string(), micro: num, macro: z.number(), sectors: z.number() })),
   })),
-  cross: z.array(z.object({ domain: z.string(), capability: z.string(), tasks: z.number(), cells: z.array(z.object({ config: z.string(), mean: z.number() })) })),
+  cross: z.array(z.object({ domain: z.string(), capability: z.string(), tasks: z.number(), cells: z.array(z.object({ config: z.string(), mean: z.number(), n_tasks: z.number().optional() })) })),
 });
 /** Every grade of a board's runs its viewer may read, by judge, as `analyze_judging` summarizes it. */
 const judgingSchema = z.object({

@@ -1,0 +1,87 @@
+# GitHub review rounds (threads, checks and the Codex wait)
+
+**Fake answers for:** none
+**Hosts:** `api.github.com`, answered by the fake of `github-rest.md` and `github-git-and-cli.md`. This contract adds the calls made after the pull request is open.
+**Plugin code:** paths are relative to `packages/plugins/alert-triage/` unless they start with `scripts/` or `.github/` (repo root) or `KIT/`.
+- `src/graph/alert_triage/execute/prompt.py:31-39` and `execute/fixer.py:34-41` tell the actor to use `ce-babysit-pr` and `ce-resolve-pr-feedback`, to end a round when `codex_review_watch.sh` exits, and to reply to and resolve each thread with `gh`. They name no kit mode.
+- `src/graph/scripts/codex_review_watch.sh:1-33`, the only wait the plugin ships.
+- `src/graph/alert_triage/execute/finish.py:123-126` and `src/step/ending.py:111-122`, what `ready` rests on.
+- `KIT/` is the compound-engineering kit's `skills/` folder. `plugin.toml:21-25,37-40` pins commit `173bd337`, which it calls release v3.36.1. The rows below were read from an installed copy of v3.36.1; that this copy equals the pinned commit is not verified.
+
+The plugin's Python makes none of these calls. The actor is a model following the kit's text, so the tables list what the kit's scripts can send, not what a given run sent.
+
+## Calls the plugin makes
+
+Reading feedback (`KIT/ce-resolve-pr-feedback/scripts/get-pr-comments`):
+
+| Call | What is sent | What is read | Where |
+| --- | --- | --- | --- |
+| GraphQL `query Threads`, through `gh api graphql --paginate --slurp` | `repository.pullRequest(number).reviewThreads(first:100, after:$endCursor)` | Per thread: `id`, `isResolved`, `isOutdated`, `path`, `line`, `originalLine`, `startLine`, `originalStartLine`, and `comments(first:100)` with `id`, `author.login`, `body`, `createdAt`, `url`. | `get-pr-comments:73-104` |
+| GraphQL `query Comments` | `pullRequest.comments(first:100)` | `id`, `author.login`, `body` | `get-pr-comments:106-122` |
+| GraphQL `query Reviews` | `viewer{login}`, `pullRequest.reviews(first:100)` | `id`, `author.login`, `body`, `state`, and the signed-in login | `get-pr-comments:124-142` |
+| local `jq`, no call | | Keeps threads with `isResolved == false`. The thread's root comment id is read from its first comment's `url`, which must end `#discussion_r<number>` or the script fails. A `PENDING` review owned by the signed-in login is reported apart. | `get-pr-comments:149-176` |
+
+Replying and resolving (`KIT/ce-resolve-pr-feedback/references/full-mode.md:180-272`):
+
+| Call | What is sent | What is read | Where |
+| --- | --- | --- | --- |
+| `POST repos/<o>/<r>/pulls/<n>/comments/<root comment id>/replies` | `body` | Status only | `scripts/reply-to-pr-thread:46-48` |
+| `GET repos/<o>/<r>/pulls/<n>/reviews`, right after the reply | nothing | Any review in state `PENDING` makes the script exit 2, and the thread must not be resolved. | `reply-to-pr-thread:50-57` |
+| `GET repos/<o>/<r>/pulls/comments/<reply id>` | the new reply's id | `body` (a body without real line breaks is fixed with `PATCH` on the same path), `pull_request_review_id` | `full-mode.md:218-232` |
+| GraphQL `mutation resolveReviewThread(input:{threadId})` | the thread's node id | `thread.isResolved` | `scripts/resolve-pr-thread:13-22` |
+| `gh pr comment <n> --body-file <file>` | a top-level comment | Nothing. A review's own body and a top-level comment cannot be resolved, so the answer is posted as a comment. | `full-mode.md:250-259` |
+| `git push` | the fix, through `.githooks/pre-push` | Exit code | `full-mode.md:161-171` |
+
+The babysit snapshot, once per pass (`KIT/ce-babysit-pr/scripts/pr-snapshot`):
+
+| Call | What is sent | What is read | Where |
+| --- | --- | --- | --- |
+| `gh pr view <n> --json state,mergeable,mergeStateStatus,reviewDecision,headRefOid,baseRefName,headRefName,url,number,isDraft,statusCheckRollup,author,comments,reviews` | PR number | All of those. Each `statusCheckRollup` entry is a check run (`workflowName`, `name`, `status`, `conclusion`, `detailsUrl`, `startedAt`, `completedAt`, `databaseId`) or a status context (`context`, `state`, `targetUrl`). | `pr-snapshot:843-875,2084-2112` |
+| GraphQL threads | `reviewThreads(first:100)` with the first comment's `url` and the last 100 comments' `id`, `createdAt`, `lastEditedAt` | Unresolved threads and when each was last touched | `pr-snapshot:1014-1050` |
+| GraphQL merge identity | `mergeable`, `mergeStateStatus`, `headRefOid`, `baseRefOid`, `viewerCanUpdateBranch`, `potentialMergeCommit` | Those. A head that differs from the `gh pr view` head marks the pass as a race. | `pr-snapshot:454-474,908-912` |
+| `GET repos/<o>/<r>/git/ref/heads/<base>`; on 404, `git ls-remote --exit-code --refs https://github.com/<o>/<r>.git refs/heads/<base>` | base branch name | The base's tip | `pr-snapshot:514-540` |
+| `GET repos/<o>/<r>/actions/runs?head_sha=<head>&per_page=50` | head | How many runs wait for approval | `pr-snapshot:994-1011` |
+| `GET repos/<o>/<r>/check-runs/<id>`, `actions/jobs/<id>`, `check-suites/<id>`, `actions/runs/<id>` | ids from a check's `detailsUrl` | Only for a check reported in progress that already has a conclusion: all four must agree or it stays pending. | `pr-snapshot:395-452` |
+
+The target repository's own watcher, which the executor is told to use "when it has one" (`prompt.py:32`): `scripts/watch_pr.py:50-73,126-137` reads `GET repos/<repo>/commits/<head>/check-runs?per_page=100` and keeps only runs whose `app.slug` is `chatgpt-codex-connector` on that head, reading `status`, `conclusion`, `id`, `name`, `html_url`.
+
+The Codex wait, `codex_review_watch.sh <owner/repo> <number>`: one loop with a one-minute sleep and no deadline. Its four reads are in `github-git-and-cli.md`. Every way out:
+- `CODEX_WATCH_STOP pr_state=<state>`: the pull request is not `OPEN` (line 16). Tested first.
+- `CODEX_QUOTA head=<7> at=<time>`: a Codex comment holding `Codex usage limits` is newer, as text, than the last commit's `committedDate` (lines 19-24). Tested before the summary, so a quota notice ends the round even when both reviews finished.
+- `CODEX_DONE head=<7>`: the last comment holding `codex-pull-request-review-summary` has exactly two lines matching `**Code Review**` or `**Security Review**`, both naming the 7-character head in backticks and neither holding `Running` (lines 25-31).
+- A missing argument stops it with an unbound-variable error (line 6).
+- A failed `gh` call is silent: the loop sleeps and tries again. Nothing but its caller stops it: the executor's 10-minute Bash limit (`src/config/executor-settings.json:8-9`) or the role's hour (`plugin.toml:9`).
+
+What `ready` rests on: the actor reports it "once both Codex reviews finished on the head and no thread is open" (`prompt.py:37-39`). `finish report` refuses `ready` only when nothing was published or the last publish ended needs-you (`finish.py:123-126`). The trusted step checks that the reported pull request is this run's `bot/` branch on the target repository and nothing else: the rounds and `ready` are "the actor's own report by design" (`ending.py:111-122`). No part of the plugin reads a thread or a check.
+
+Checks a real `bot/` pull request carries in this repository: `Code review / review` and `Open Code Review / review` (`.github/workflows/code-review.yml`, `open-code-review.yml`), and what the review apps post. `CI` runs on pushes to `main` only, so a pull request head has no `CI` check.
+
+## State the fake must keep
+- Per pull request: `number`, `state`, `isDraft`, `url`, `headRefOid`, `headRefName`, `baseRefName`, `author.login`, `mergeable`, `mergeStateStatus`, `reviewDecision`, the base's tip, and its commits with `committedDate`.
+- Per review thread: a node id, `isResolved`, `isOutdated`, `path`, the four line fields, and its comments in order. Each comment has a node id, a numeric id, `author.login`, `body`, `createdAt`, `lastEditedAt` and a `url` ending `#discussion_r<numeric id of the thread's first comment>`.
+- A reply `POST` adds a comment to that thread by the signed-in login with no review id. `resolveReviewThread` sets `isResolved`. A resolved thread drops out of the unresolved read.
+- Reviews with `state`, and top-level comments with authors and bodies. The comment author's login has no `[bot]` suffix through `gh pr view` and has one through REST (`scripts/watch_pr.py:17`).
+- Check runs per head: `name`, workflow name, `status`, `conclusion`, `app.slug`, `head_sha`, times.
+- A reviewer the scenario drives: after each push it posts that scenario's threads and, for the new head, a Codex summary comment with the two rows, first `Running` and then finished. Without the summary or a quota notice the wait never ends.
+
+## What a verifier can read back
+- Each thread's `isResolved` and comment list. A reply from the actor is a comment by the signed-in login that is not the thread's first.
+- Whether a thread was resolved without a reply: the order of the reply `POST` and the mutation in the request log.
+- The check runs on the final head, and whether the last Codex summary names that head.
+- Whether the actor's last push or reply came after the last comment that is not its own: the fake's own times.
+- Whether any snapshot ran at all: `statusCheckRollup` reads in the request log.
+- Not readable here: what the actor reported. That is `outcome.json` (`state`, `branch`, `pr_url`, `rounds`, `note`; `finish.py:25-32`, kept by `plugin.toml:89`).
+
+## Recorded bodies we hold
+- None of a review thread, a reply, a resolve or a check run.
+- `tests/test_codex_watch.py:15-19,83-107` holds hand-written summary bodies with the row layout `| **Code Review** | Done | \`abcdef1\` |`. They are not recordings.
+- Two real pull requests show what reviewers post on a `bot/` branch: #1822 (no thread, one remark as a top-level comment) and #1826 (two threads, one declined with evidence and one fixed). Their text is on GitHub, not in this repository.
+
+## Not known yet
+- Whether the installed v3.36.1 copy equals the pinned commit `173bd337`.
+- Which path an actor takes: the kit's resolver, its snapshot watcher, or only the shell watcher and its own `gh` commands. The prompts name none.
+- What `gh pr view --json` and `gh pr create` send on the wire. `gh` itself was not read.
+- The real wording of Codex's summary. The shell watcher looks for `codex-pull-request-review-summary` and a table; `scripts/watch_pr.py:19,90-137` parses `codex-review-state:v1` JSON. These are two formats for one comment and neither is recorded.
+- The names of the Codex app's check runs.
+- The kit skills `ce-debug`, `ce-pov`, `ce-commit-push-pr` and `ce-noslop`, which the babysit loop can call, were not read. The description refresh runs `gh pr edit`, which would change the body after publishing.
+- The kit keeps its per-pull-request state under `/tmp/compound-engineering-<uid>/` (`KIT/ce-babysit-pr/references/tick.md:64`). Whether a verifier should read it is not decided.

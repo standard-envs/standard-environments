@@ -387,6 +387,16 @@ numbers. Details, trial links, votes, selection, task contents, files, the Queue
 in the app. Tokens and cost on a run are finished text, because their wording carries how much was recorded. A run
 row of several rounds shows "N rounds" under Run elapsed, as the app does.
 
+On every lane, `render.ts` lays out the leaderboard part's values differently from the app's table
+(`web/src/components/leaderboard-table.tsx`, which keeps its layout). It shows the header and five rows and scrolls the rest inside the frame;
+every row stays reachable and print shows them all. One cell holds the model with its harness, version and reasoning
+beneath, and that heading offers the three stored sorts. Tokens per round read compact at four significant digits
+(454.7M, 1.477B), with the exact count in the cell's title and in screen-reader text. A row with no complete round states its coverage once, under its Tasks
+count ("Tokens, time, cost: 184 tasks only"), where the app repeats "over 184 of 330 tasks" in each of the three cells;
+those cells' titles still say they were summed over the covered tasks with no complete round. The task list prints a
+task's stored title under its name only when the two differ, where the app always shows both. Each task's graded runs
+scroll sideways in a frame of their own.
+
 The worker refreshes a listing at the end of a benchmark's rebuild pass (`refresh_listed`), in its own transaction,
 after the watched-group check and even when that check raised, so a launch that keeps breaking cannot hold the page
 back. A refresh failure raises for the pass's retry and keeps `refreshed_at`, so an admin sees the stale time and presses "Refresh public page"; a `ge-ingest` command that fails its refresh logs that step. A pass locks its listing row (`FOR NO KEY UPDATE`) before it reads, so the worker's pass and a command's run in turn and the later one builds on what the first committed; the weaker lock leaves the row's key check free, so the status trigger can insert a listing's first `status` part while a pass holds it. A pass rewrites only the parts whose content changed. A leaderboard rebuild is gated on a digest
@@ -651,6 +661,11 @@ refused once a draft has moved past the revision it ran. A comparison sibling re
 the whole comparison, linked again (run-submission.md). A group launched before the
 column existed, or whose stored launch the launch form no longer accepts, is refused
 (409). The per-task grid of rounds is not built: Run scores below is the scores read.
+Use latest version (`scope: "newer_versions"` on the same route) runs only the run's
+failed tasks whose `org/name` the benchmark now holds at a higher version, picked by the
+same newest-member rule (`newest_by_name` in `services/custom_benchmarks.py`, read with
+`member_rows_query` visibility), each newer version once per run; its rules are in
+run-submission.md's Run again section.
 
 ## Deleting a benchmark
 
@@ -1216,7 +1231,14 @@ members visible to the caller (`visible_to`), so a share reader's missing-task l
 never name a member hidden from them, such as an unapproved skill2env task.
 The model, reasoning, harness and options stay locked; the judge may change, and since
 2026-11-11 so may the agent's credential (`agent_credential_id`, on both routes, as on the
-public completion). A round recorded at the CLI's default replays with no level. An exact
+public completion). A round recorded at the CLI's default replays with no level. A replay
+pins the round's stored CLI version when it is a bare version (`_replay_version`); a round
+stored with captured warning text, or with no version, is refused with a reason that quotes
+the stored text's last line and names the repair (since 2026-11-13, issue 1569), on every row
+kind, harness and execution lane, because a replay is ingested under the bare version and
+would fill another round. The same refusal covers a regrade-only plan. One production round
+(OpenHands, measured 2026-11-13) is stored that way and stays refused until its rows are
+repaired. An exact
 Standard row keeps its CLI version. A pooled row (a model group, or a saved comparison
 that pools across runs) lists the versions its group admits for the source run's harness,
 newest release first (`harness_versions`), pre-set to the source run's (`harness_version`),

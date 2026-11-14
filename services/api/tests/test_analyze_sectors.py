@@ -223,6 +223,41 @@ def test_a_thin_sector_holding_a_hidden_task_shows_no_figure():
     assert {t["key"]: t["tasks"] for t in domain["terms"]}[DOMAINS[3]] == 2
 
 
+def test_a_pair_cell_counts_the_pair_tasks_its_run_group_has_a_reward_for():
+    """cB has no reward on two of a pair's six tasks: its cell averages the other four
+    and says so, while cA's covers all six."""
+    rows, cells, tasks = _board([12, 12, 12], lambda c, d, j: 0.1 * j)
+    cells = [
+        c
+        for c in cells
+        if not (c["config"] == "cB" and c["task"] in {"org/d0-t0", "org/d0-t2"})
+    ]
+    out = board_sectors(rows, cells, tasks, ["cA", "cB"], ["cA", "cB"], tasks)
+    [pair] = [
+        p
+        for p in out["cross"]
+        if (p["domain"], p["capability"]) == (DOMAINS[0], CAPABILITIES[0])
+    ]
+    by = {c["config"]: c for c in pair["cells"]}
+    assert pair["tasks"] == 6
+    assert (by["cA"]["n_tasks"], by["cB"]["n_tasks"]) == (6, 4)
+    assert by["cB"]["mean"] == pytest.approx(np.mean([0.4, 0.6, 0.8, 1.0]))
+
+
+def test_pairs_of_equal_size_keep_one_order_whatever_the_task_order():
+    """Six pairs of six tasks each come out largest first, ties by domain and then
+    capability key, whether the tasks are read forwards or backwards."""
+    rows, cells, tasks = _board([12, 12, 12], lambda c, d, j: 0.5)
+
+    def order(task_order):
+        """The pairs' keys in the order the section lists them."""
+        out = board_sectors(rows, cells, task_order, ["cA", "cB"], ["cA", "cB"], tasks)
+        return [(p["domain"], p["capability"]) for p in out["cross"]]
+
+    assert order(tasks) == order(tasks[::-1]) == sorted(order(tasks))
+    assert len(order(tasks)) == 6
+
+
 def test_the_sector_module_names_no_registry_term():
     """Sector names come from registry rows, never from the module's own text."""
     source = Path(analyze_sectors.__file__).read_text()

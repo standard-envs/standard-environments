@@ -142,6 +142,20 @@ async def run_families(session: AsyncSession, runs: Collection[UUID]) -> set[Fam
     return set(families.tuples())
 
 
+async def run_jobs(session: AsyncSession, runs: Collection[UUID]) -> set[UUID]:
+    """Every job these *runs* executed, whose trials decide which boards their end may
+    mark; the last job of a run often holds no trial."""
+    if not runs:
+        return set()
+    return set(
+        await session.scalars(
+            sa.select(RunGroupAttemptExecution.job_id)
+            .where(RunGroupAttemptExecution.group_id.in_(sorted(runs)))
+            .distinct()
+        )
+    )
+
+
 async def finished_watched_owners(
     session: AsyncSession,
     families: Iterable[Family],
@@ -161,9 +175,10 @@ async def finished_watched_owners(
         ended = bool(await _closed_runs(session, jobs, take_turns=True))
     if not ended:
         return []
-    # Review (PR 1381), kept: another owner's run on a shared task wakes this owner too.
-    # The same change marked this owner's boards, and a reader opening one starts the
-    # same pass, so narrowing this ask would only delay what the watch asked for.
+    # Review (PR 1381, #1830), kept: another owner's run on a shared task wakes this
+    # owner's pass too, but that pass sets no mark and launches only from trials the
+    # boards store and the watcher reads, so for a run they cannot count it changes
+    # nothing a reader sees; a counted run launches without waiting for a reader.
     return sorted(watched & await family_owners(session, families))
 
 
@@ -186,7 +201,10 @@ async def ask_after_retry_decisions(
         session, set(families.tuples()), jobs, bool(jobs) and not going
     )
     if ended := await run_families(session, closed):
-        asked = sorted({*asked, *await mark_family_boards(session, ended)})
+        marked = await mark_family_boards(
+            session, ended, jobs=await run_jobs(session, closed)
+        )
+        asked = sorted({*asked, *marked})
     if asked:
         request_rebuilds(session, asked, run_finished=True)
 

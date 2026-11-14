@@ -55,6 +55,37 @@ test("no text is set in the chart-mark grey, which is under 4.5:1 on the backgro
   assert.doesNotMatch(readBuilt(site.out, "index.html"), /<(?:g|text)\b[^>]*fill="var\(--mark-muted\)"/, "diagram text uses --mark-muted");
 });
 
+test("on a phone the Benchmarks leaderboard pins Model alone, on one line, so two data columns fit beside it", () => {
+  const phone = [...readAssets(site.out, ".css").matchAll(/@media \(width<=600px\)\{((?:[^{}]*\{[^}]*\})*)\}/g)].map((m) => m[1]).join("");
+  assert.match(phone, /\.pinRank\{[^}]*position:static/, "Rank stays pinned and takes half a phone's width");
+  assert.match(phone, /\.pinModel\{[^}]*left:0/, "Model pins at the left edge once Rank scrolls away");
+  assert.match(phone, /\.modelName\{[^}]*white-space:nowrap/, "a model name breaks mid-name, as gemini-4-/argon did");
+  assert.match(phone, /th\.num\{[^}]*white-space:normal/, "a one-line Mean score heading leaves room for one data column at 390px");
+  assert.doesNotMatch(phone, /\.modelCell\{[^}]*overflow-wrap:anywhere/);
+});
+
+test("on a phone the Rank heading stays stuck to the top while the leaderboard scrolls down", () => {
+  const phone = [...readAssets(site.out, ".css").matchAll(/@media \(width<=600px\)\{((?:[^{}]*\{[^}]*\})*)\}/g)].map((m) => m[1]).join("");
+  // Measured at 390px on 2026-11-14: after a 200px scroll the Rank heading sat at -199px, every other heading at 1px.
+  assert.doesNotMatch(phone, /[ ,]\.pinRank\{[^}]*position:static/, "a static rule on every .pinRank unsticks the heading too");
+  assert.match(phone, /th\.pinRank\{[^}]*left:auto/, "the heading drops only its sideways pin");
+});
+
+test("a sort control looks like a button: a visible border and padding around its label", () => {
+  const rule = readAssets(site.out, ".css").match(/\.tableWrap \.sortButton\{[^}]*\}/)?.[0] ?? "";
+  assert.match(rule, /border:1px solid/, "UI rule 1: a clickable heading must not read as plain heading text");
+  assert.match(rule, /padding:/);
+});
+
+test("a task's owner prefix never breaks inside itself, even at its own hyphen", () => {
+  assert.match(readAssets(site.out, ".css"), /\.taskOrg\{[^}]*white-space:nowrap/);
+});
+
+test("a table frame contains its absolutely placed text, so screen-reader counts never widen the page", () => {
+  // Measured at 390px: each exact token count escaped to the unclipped fade host and made the page 526px wide.
+  assert.match(readAssets(site.out, ".css"), /(^|\})\.tableWrap\{[^}]*position:relative/);
+});
+
 test("the diagrams' moving dots stop for readers who ask for reduced motion", () => {
   const html = readBuilt(site.out, "index.html");
   assert.match(readAssets(site.out, ".css"), /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[^{}]*?\.flow\s*\{\s*display:\s*none/, "no reduced-motion rule hides .flow");
