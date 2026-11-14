@@ -18,11 +18,9 @@ DOMAINS = [t.key for t in TAXONOMY_REGISTRY.terms_for(TaxonomyAxis.DOMAIN)]
 CAPABILITIES = [t.key for t in TAXONOMY_REGISTRY.terms_for(TaxonomyAxis.CAPABILITY)]
 
 
-def _row(task, axis, term, primary=True, confidence=0.99):
+def _row(task, axis, term, primary=True):
     """One `LABELS` row, shaped as the query returns it."""
-    return SimpleNamespace(
-        task=task, axis=axis, term_key=term, is_primary=primary, confidence=confidence
-    )
+    return SimpleNamespace(task=task, axis=axis, term_key=term, is_primary=primary)
 
 
 def _board(sizes, reward):
@@ -58,8 +56,8 @@ def test_a_board_with_too_few_labelled_tasks_shows_no_sectors_and_says_why():
 
 
 def test_each_task_counts_once_per_axis_and_unlabelled_and_thin_are_named():
-    """A task's secondary moves no figure but is counted as also touching; a 3-task
-    sector is thin; a task with no assignment is unlabelled."""
+    """A task's secondary moves no figure; a 3-task sector is thin; a task with no
+    assignment is unlabelled."""
     rows, cells, tasks = _board([12, 12, 12, 3], lambda c, d, j: 0.5)
     rows.append(_row(tasks[0], "domain", DOMAINS[1], primary=False))
     tasks.append("org/no-labels")
@@ -67,7 +65,7 @@ def test_each_task_counts_once_per_axis_and_unlabelled_and_thin_are_named():
     [domain] = [a for a in out["axes"] if a["axis"] == "domain"]
     by = {t["key"]: t for t in domain["terms"]}
     assert [by[k]["tasks"] for k in DOMAINS[:4]] == [12, 12, 12, 3]
-    assert by[DOMAINS[1]]["also"] == 1 and by[DOMAINS[3]]["thin"] is True
+    assert by[DOMAINS[3]]["thin"] is True
     assert (
         by[DOMAINS[0]]["label"]
         == TAXONOMY_REGISTRY.term(TaxonomyAxis.DOMAIN, DOMAINS[0]).label
@@ -154,7 +152,17 @@ def test_a_task_counted_in_a_term_is_not_also_a_secondary_of_it():
     [env] = [a for a in out["axes"] if a["axis"] == "environment"]
     assert env["primaries"] is False
     assert [t["tasks"] for t in env["terms"]] == [40, 40]
-    assert [t["also"] for t in env["terms"]] == [0, 0]
+
+
+def test_a_term_names_its_tasks_and_no_label_confidence_or_secondary_count():
+    """A term carries its key, label, task count, thin flag and task keys only; the
+    web reads no unsure-label or secondary count since 2026-11-13."""
+    rows, cells, tasks = _board([12, 12, 12, 3], lambda c, d, j: 0.5)
+    rows.append(_row(tasks[0], "domain", DOMAINS[1], primary=False))
+    out = board_sectors(rows, cells, tasks, ["cA", "cB"], ["cA", "cB"], tasks)
+    terms = [term for axis in out["axes"] for term in axis["terms"]]
+    assert terms
+    assert all(set(t) == {"key", "label", "tasks", "thin", "task_keys"} for t in terms)
 
 
 def test_the_overall_order_is_taken_over_the_tasks_every_compared_group_ran():

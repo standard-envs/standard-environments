@@ -1,0 +1,21 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-sector-label-counts-api"
+  at: "2026-11-14T06:27:05Z"
+  kind: reread
+  status: pass
+  method: "Re-read the composition-card bullet against analyze_sectors.board_sectors (term dict keys), LABELS, labels_by_axis and Label, and web/src/data/analyze-board.ts sectorsSchema terms. The rest of the note was not re-read."
+  details: "Composition-card bullet: analyze_sectors stops writing low_confidence and also on a term (2026-11-14) and LABELS stops selecting a label's confidence; a stored board carrying them and a rebuilt one without them both parse."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/feat-sector-label-counts-api"
+  at: "2026-11-14T06:27:07Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'Analyze reads task labels by sector' section against analyze_sectors.LABELS and the term dict in board_sectors. The rest of the note was not re-read."
+  details: "Analyze reads task labels by sector section: the build no longer stores also or low_confidence on a term (2026-11-14) and reads no label confidence."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/feat-sector-label-counts-api"
+  at: "2026-11-14T06:29:32Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched campaigns.md for sector, low_confidence, label count and composition: no matches, so nothing in it rests on the changed sentence. The note was not re-read against code."
+  details: "Named by the impact check only because it cites analyze-board.md as a source; this branch changes only analyze-board's composition-card sentence about the two sector label counts."

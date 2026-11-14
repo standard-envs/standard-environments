@@ -1256,9 +1256,9 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   dropped two columns, with their "?" cards. "Unsure labels" counted primary labels under
   `TAXONOMY_CONFIDENCE_BAR` (0.75), a score the classifier reports for its own label and not
   a measured accuracy. "Also tagged here" counted secondaries at 0.90 or more.
-  `analyze_sectors` still writes `low_confidence` and `also` on each term until a follow-up
-  change stops it. The web schema no longer names them, and zod strips unknown keys, so a
-  stored board with or without them parses. The scores card replaced the "Capability inside
+  Since 2026-11-14 `analyze_sectors` writes neither count on a term, and `LABELS` no longer
+  reads a label's confidence. The web schema names neither, and zod strips unknown keys, so
+  a board stored before then, which carries them, parses as a rebuilt one does. The scores card replaced the "Capability inside
   each domain" switch and its table.
 - **"Scores by domain and capability" draws one pair's scores as bars (2026-11-13).** The card
   follows the composition card on every board kind whose Sector section passes the gate. It
