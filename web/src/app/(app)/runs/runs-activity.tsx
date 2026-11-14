@@ -3,6 +3,7 @@
 import { RowLink } from "@/components/ui/row-link";
 
 import { FourRowScroll } from "@/components/four-row-scroll";
+import { rawTitle } from "@/components/task-label";
 import { UnavailablePanel } from "@/components/unavailable-panel";
 import { Chip } from "@/components/ui/chip";
 import { usePersonNames } from "@/data/person-names-hooks";
@@ -146,7 +147,10 @@ export function RunsActivity({
               <div>
               {group.tasks.map((task) => (
                 <div key={task.key} data-active-task className="border-b border-border-soft last:border-b-0">
-                  <div className="px-3 pt-2 font-mono text-[11.5px] text-muted">
+                  <div
+                    className="px-3 pt-2 font-mono text-[11.5px] text-muted"
+                    title={task.runs[0]!.org && task.runs[0]!.taskName ? rawTitle(task.runs[0]!.org, task.runs[0]!.taskName, people.data) : undefined}
+                  >
                     <RunTask run={task.runs[0]!} people={people.data} />
                   </div>
                   <div className="px-3 pb-2">

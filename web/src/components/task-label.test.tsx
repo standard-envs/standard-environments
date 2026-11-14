@@ -53,6 +53,19 @@ describe("OrgSlot", () => {
 
     expect(container.innerHTML).toBe("spoofer");
   });
+
+  it.each([
+    ["division slash", "acme∕evals"],
+    ["fraction slash", "acme⁄evals"],
+    ["fullwidth solidus", "acme／evals"],
+    ["big solidus", "acme⧸evals"],
+    ["box drawings diagonal", "acme╱evals"],
+  ])("keeps the raw org for a name holding a lookalike slash (%s)", (_kind, name) => {
+    const people = new Map([["spoofer", { name, role: "contributor" as const }]]);
+    const { container } = render(<OrgSlot org="spoofer" people={people} />);
+
+    expect(container.innerHTML).toBe("spoofer");
+  });
 });
 
 describe("rawTitle", () => {
@@ -109,6 +122,19 @@ describe("TaskLabel", () => {
 
     expect(setData).toHaveBeenCalledWith("text/plain", "dev-contributor/q3-ledger-reconcile-1-fork");
     expect(unprevented).toBe(false);
+  });
+
+  it("treats a selection that adds a line break around the label as the whole label", () => {
+    const element = label("dev-contributor");
+    vi.spyOn(window, "getSelection").mockReturnValue({
+      toString: () => "\nDev Contributor/q3-ledger-reconcile-1-fork\n",
+    } as Selection);
+    const setData = vi.fn();
+
+    fireEvent.copy(element, { clipboardData: { setData } });
+
+    expect(setData).toHaveBeenCalledWith("text/plain", "dev-contributor/q3-ledger-reconcile-1-fork");
+    vi.restoreAllMocks();
   });
 
   it("leaves a partial selection alone", () => {

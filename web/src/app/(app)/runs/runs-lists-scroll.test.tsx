@@ -107,7 +107,11 @@ it("reads a personal org in the Runs table and the activity list as the person",
   const link = screen.getByRole("link", { name: "Dev Contributor/q3-ledger-reconcile-1-fork" });
   expect(link).toHaveAttribute("title", "dev-contributor/q3-ledger-reconcile-1-fork");
   expect(usePersonNames).toHaveBeenCalledWith(["dev-contributor"]);
-  expect(screen.getAllByText("Dev Contributor")).toHaveLength(2);
+  const people = screen.getAllByText("Dev Contributor");
+  expect(people).toHaveLength(2);
+  for (const person of people) {
+    expect(person.closest("[title]")).toHaveAttribute("title", "dev-contributor/q3-ledger-reconcile-1-fork");
+  }
   expect(screen.getByRole("region", { name: "dev-contributor/q3-ledger-reconcile-1-fork active runs" })).toBeInTheDocument();
 });
 

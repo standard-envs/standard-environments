@@ -126,6 +126,7 @@ function IdentityTasksPage({
   });
   // Names for the Author column and for orgs that are people, one request for the distinct ids.
   // GET /tasks filters Task.contributor_id to this viewer, so appending pages adds no creator id.
+  // Review: a per-id cache is unmeasured; the client chunks 100 ids per call and the hook keeps shown names.
   const people = usePersonNames([
     ...(capabilities.canWrite
       ? (data?.items ?? []).flatMap((task) => task.contributorId ? [task.contributorId] : [])

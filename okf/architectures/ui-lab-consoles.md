@@ -384,12 +384,16 @@ none, in the body font and not the org's mono, so a name someone chose cannot pa
 saved name holding `/` is not drawn, and the raw org shows instead. `TaskLabel` adds the raw `org/name`
 on hover and in a copy of the whole label, since `se push` takes it. An org that is no
 account reads as written, and so does every org while the names load or after a failed lookup, so a
-personal org's id can show briefly. The same rule covers every other list that shows a task as
-`org/name`: benchmark and custom benchmark tasks (`TaskSetTable`), the Runs table and its in-progress
-list, the graded runs Task column, the fork dialog's result link and failed list, the launcher's task
-checklist, the Task QA evidence group's task list, and the task and draft workbench headers. It does
-not change aria labels, delete confirmations, search and filter text, server messages, or a dataset or
-benchmark identifier, which stay as written.
+personal org's id can show briefly, but once a name is shown it stays while a larger set of ids loads
+(`usePersonNames` keeps the previous names and reports `isSuccess` false until the new set arrives). The
+same name rule covers every other list that shows a task as `org/name`. The task tables (My tasks,
+benchmark and custom benchmark tasks through `TaskSetTable`) and draft cards use `TaskLabel`, so they
+also swap the raw `org/name` into a copy of the whole label, where `se push` names are taken. The
+others carry the raw `org/name` on hover only, since their elements hold more than the label or only
+its org: the Runs table and its in-progress list, the graded runs Task column, the fork dialog's result
+link and failed list, the launcher's task checklist, the Task QA evidence group's task list, and the
+task and draft workbench headers. It does not change aria labels, delete confirmations, search and
+filter text, server messages, or a dataset or benchmark identifier, which stay as written.
 
 The Benchmarks index shows only the published catalog, without a private "Mine"
 section. Custom collections remain in My tasks; access permissions are unchanged.

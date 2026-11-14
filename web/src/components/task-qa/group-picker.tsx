@@ -158,6 +158,7 @@ export function GroupPicker({
   });
   // Model groups lists its saved groups where other groups list the models their executions ran.
   const choices = parts ? parts.map((part) => ({ key: part.id, name: part.name, provider: null, label: `Evidence model group ${part.name}`, model: "" })) : models;
+  // Review: `name` is only drawn (no filter or search reads it), so a node here needs no second component.
   const tasks = [...new Map(base.map((row) => [row.task_id, {
     title: row.task_org ? rawTitle(row.task_org, row.task_name, people.data) : undefined,
     name: <>{row.task_org ? <><OrgSlot org={row.task_org} people={people.data} />/</> : ""}{row.task_name}{row.task_version == null ? "" : ` · v${row.task_version}`}</>,

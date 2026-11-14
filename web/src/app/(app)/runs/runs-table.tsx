@@ -604,12 +604,13 @@ function RunError({ label, message }: { label: string; message: string }) {
   );
 }
 
+/** A run's task as the raw `org/name`, the identity for group keys, aria labels and region names. */
 export function runTaskLabel(run: Run): string {
   if (run.taskName === null) return run.jobId.slice(0, 8);
   return run.org ? `${run.org}/${run.taskName}` : run.taskName;
 }
 
-/** A run's task as `runTaskLabel` names it, with a personal org drawn as its person. */
+/** A run's task as `runTaskLabel` names it, with a personal org drawn as its person; display only, never a key. */
 export function RunTask({ run, people }: { run: Run; people: ReadonlyMap<string, PersonName> | undefined }) {
   if (run.taskName === null || !run.org) return <>{runTaskLabel(run)}</>;
   return <><OrgSlot org={run.org} people={people} />/{run.taskName}</>;

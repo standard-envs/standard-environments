@@ -4,12 +4,18 @@ import { UNNAMED } from "@/components/person-name";
 import type { PersonName } from "@/data/person-names-client";
 
 /**
+ * The slash and its lookalikes, tested after NFKC. A name that equals an org's slug still draws as a person:
+ * the body font in `OrgSlot` sets a person apart, not filtering of bidi, zero-width or confusable characters.
+ */
+const SLASHLIKE = /[/⁄∕⧸／╱]/;
+
+/**
  * The person a personal org (an account id) is drawn as, or null to draw the org as written: no account,
- * names not known yet, or a saved name holding "/", which could pass for an org/name.
+ * names not known yet, or a saved name holding a slash, which could pass for an org/name.
  */
 function personOf(org: string, people: ReadonlyMap<string, PersonName> | undefined) {
   const person = people?.get(org);
-  if (!person || person.name?.includes("/")) return null;
+  if (!person || (person.name && SLASHLIKE.test(person.name.normalize("NFKC")))) return null;
   return { name: person.name ?? UNNAMED, saved: person.name !== null };
 }
 
@@ -37,8 +43,8 @@ export function rawTitle(
 
 /** When the whole label is selected, copy the raw org/name instead, since `se push` takes that. */
 function copyRaw(event: ClipboardEvent<HTMLElement>, raw: string) {
-  const selected = window.getSelection()?.toString();
-  if (selected && selected === event.currentTarget.textContent) {
+  const selected = window.getSelection()?.toString().trim();
+  if (selected && selected === event.currentTarget.textContent?.trim()) {
     event.clipboardData.setData("text/plain", raw);
     event.preventDefault();
   }
