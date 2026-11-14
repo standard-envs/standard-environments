@@ -46,6 +46,7 @@ covers:
   - "services/worker/src/ge_worker/analyze_rebuild.py"
   - "services/worker/tests/test_analyze_rebuild.py"
   - "services/api/tests/test_analyze_board_marks.py"
+  - "services/api/tests/test_board_marks_privacy.py"
   - "web/src/data/analyze-board.test.ts"
   - "services/api/src/ge_api/services/dataset_groups.py"
   - "services/api/src/ge_api/services/stored_leaderboard.py"
@@ -136,6 +137,34 @@ the commit (see "Marks and the rebuild"). The writers:
   only trials, so a queue row marks when it is family-wide (a task row inserted, changed or
   deleted), its job is gone or purged, or its job holds a trial (`_holds_a_trial`); a
   launch, an agent retry or a cancel before any trial landed holds none and marks nothing.
+  A job's change marks only the boards that may count it (issue 1830, 2026-11-13): a
+  board whose builder may read a trial of the change's jobs (`analyze_parts.CountedBy`, over
+  `run_visibility.counted_trials`: `trial_visible_to` for an account,
+  `public_task_trial_clause` for the community pool), or one already storing such a trial in
+  `trial_ids` or `page_trial_ids`. The change's jobs are taken with their whole lineage
+  (`score_projection.lineage_jobs`), since the projection rewrites it: a private retry still
+  marks a board storing the attempt it replaced. A custom
+  benchmark's boards and its model setups are built as its owner, a public dataset group,
+  the dataset judge pairing and a public dataset setup from the community pool, and a custom
+  dataset group and a personal setup as their creator (`_dataset_builder`,
+  `leaderboard_model_refresh._setup_builder`). A run's end marks its families' boards by
+  the same rule over every job the run executed (`watched_groups.run_jobs`), in `drain` and
+  in `ask_after_retry_decisions`. The mark and its reason reach every reader through Zero
+  and the stored page's `scores_updating`, so before this another account's owner-only or
+  private-task run showed on a public board, or on someone else's benchmark board, when it
+  was scored and when its run ended, though the rebuild counted nothing of it. A removal or
+  a family-wide row still marks every board, since it can take data away. Boards stay one
+  build per group for every reader. Each saved group, dataset group and model setup counts
+  only a trial on a family it compares, or on a returned fork of one (`CountedBy.on`), so
+  when a public run and another account's private run end in one call, a group or setup
+  comparing only the private run's task stays clean even though the public run's job is in
+  that call; the dataset judge pairing is marked only when a public group is.
+  A score mark's `changes` digests may name a job the board cannot count, which is harmless:
+  `changes` is outside Zero's publication, and the narrowed rebuild recalculates those
+  cells from what the builder reads. `skip_unscored` marks unfiltered because it only takes
+  job-less task changes on families that hold no trial or job. The watched-group ask
+  (`finished_watched_owners`) also stays unfiltered. It sets no mark and launches only
+  from trials the group's boards store, so a run those boards cannot count starts nothing.
   No stored row is compared: a corrected judge score, which no stored outcome holds, marks
   like any other, and a job with a trial but no real change costs one mark. A family-wide
   row a task's change or delete queued, or a gone or purged job, is a removal (`_removes`):
@@ -302,7 +331,9 @@ the replica has not delivered reads over REST (`okf/architectures/zero-display-s
 A dataset group's board is calculated again when:
 
 - **A run is scored.** `mark_family_boards` marks, in each dataset with a member in a
-  changed family, the groups comparing one.
+  changed family, the groups comparing one that may count the run: a public group and the
+  judge pairing only for a trial of the community pool, a custom group only for one its
+  creator may read (see "When a board is marked").
 - **A group is saved or removed.** The group routes mark that group (a delete drops its
   board and marks the judge pairing) and ask for the rebuild after the commit; a failed
   rebuild does not fail the save.
@@ -851,7 +882,7 @@ the board showed "Scores are being recalculated" for the whole run.
 
 A board is held only while a run that ran one of the changed tasks is unsettled: a job still
 going, or a failed one awaiting its automatic retry
-(`run_group_reruns.run_going_on`, beside `unsettled`); a score mark that outlived its run, as one gathered under
+(`run_group_reruns.run_going_on`, beside `unsettled`), and only a run with a trial the board's builder counts (`BoardSource.counted`, 2026-11-13, issue 1830): a run the board cannot count never marks it at its end, so holding for one would leave the board held after a lost run end. A run holds from its first counted trial, since before that nothing of it is on the board; a score mark that outlived its run, as one gathered under
 a stronger mark can, builds whole on its next pass, so no board stays held after its run.
 The unit is the whole run (2026-11-13, decided in review): a board is held for the whole of
 any run that scored one of its families, including a run on another benchmark or model
