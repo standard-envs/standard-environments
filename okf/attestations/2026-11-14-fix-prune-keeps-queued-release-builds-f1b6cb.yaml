@@ -12,3 +12,10 @@
   status: pass
   method: "Read the added sentence against later_than's git cat-file check, prune()'s caller in main (OSError/CalledProcessError caught per image, exit 1) and deploy.yml's '|| echo ::warning' on the step; test_a_checkout_that_cannot_place_the_release_prunes_nothing failed before and passes after. The rest of the runbook was not re-read."
   details: "Deploy row: a checkout that cannot place the release prunes nothing and the step warns (review finding)."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/fix/prune-keeps-queued-release-builds"
+  at: "2026-11-14T07:13:43Z"
+  kind: reread
+  status: pass
+  method: "Read the extended sentence against later_than's new git rev-parse --is-shallow-repository check (raises CalledProcessError) and main()'s dry pass, now inside the same try that catches OSError/CalledProcessError per image; test_a_shallow_checkout_prunes_nothing and test_a_dry_pass_that_cannot_place_the_release_reports_and_goes_on failed before and pass after. deploy.yml's apply checkout (fetch-depth 0) is not shallow. The rest of the runbook was not re-read."
+  details: "Deploy row: a shallow checkout also prunes nothing, and a dry pass reports an unplaceable or shallow image as not pruned and continues (PR 1858 bot findings)."

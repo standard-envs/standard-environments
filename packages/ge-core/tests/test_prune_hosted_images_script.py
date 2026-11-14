@@ -322,6 +322,63 @@ def test_a_checkout_that_cannot_place_the_release_prunes_nothing(monkeypatch) ->
     assert gone == []
 
 
+def test_a_dry_pass_that_cannot_place_the_release_reports_and_goes_on(
+    monkeypatch, capsys
+) -> None:
+    """Review (PR 1858): the dry pass built `later_than` outside the delete path's
+    guard, so an unplaceable release ended the run in a traceback at the first image."""
+    module = _load()
+    listed: list[str] = []
+    monkeypatch.setattr(
+        module, "list_versions", lambda package: listed.append(package) or []
+    )
+
+    assert module.main(["--release", "sha-" + "deadbeef" * 5]) == 1
+    assert len(listed) == len(module.IMAGES)
+    assert "not pruned" in capsys.readouterr().err
+
+
+def test_a_shallow_checkout_prunes_nothing(tmp_path) -> None:
+    """Review (PR 1858): a shallow checkout can place the release yet cut the path to it
+    from a later commit, so ancestry answers no; a full checkout still answers."""
+    import subprocess
+
+    import pytest
+
+    module = _load()
+    source, shallow = tmp_path / "source", tmp_path / "shallow"
+    source.mkdir()
+
+    def git(*args: str, cwd: Path = source) -> str:
+        """Run git with a throwaway identity and unsigned commits, returning stdout."""
+        identity = [
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "commit.gpgsign=false",
+        ]
+        done = subprocess.run(
+            ["git", *identity, *args],
+            cwd=cwd,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        return done.stdout.strip()
+
+    git("init", "-q")
+    git("commit", "-q", "--allow-empty", "-m", "one")
+    git("commit", "-q", "--allow-empty", "-m", "two")
+    git("clone", "-q", "--depth", "1", f"file://{source}", str(shallow), cwd=tmp_path)
+    tip = git("rev-parse", "HEAD")
+
+    assert module.later_than(f"sha-{tip}", cwd=source)(f"sha-{tip}") is False
+    with pytest.raises(subprocess.CalledProcessError):
+        module.later_than(f"sha-{tip}", cwd=shallow)
+
+
 def test_a_failed_delete_with_no_message_is_still_reported(monkeypatch) -> None:
     """Review: a killed gcloud leaves stderr empty, which raised IndexError."""
     import subprocess

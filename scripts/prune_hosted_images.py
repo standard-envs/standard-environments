@@ -57,9 +57,16 @@ def later_than(release: str | None, cwd: Path = REPO_ROOT) -> Callable[[str], bo
     checkout cannot place (`git merge-base` exits 128) is judged by age alone."""
     since = (release or "").removeprefix(BUILD_TAG_PREFIX)
     if since:
-        # A checkout that cannot place the release raises, so the image prunes nothing.
+        # A checkout that cannot place the release, or a shallow one whose cut history
+        # can answer no for a later commit, raises, so the image prunes nothing.
         placed = ["git", "cat-file", "-e", f"{since}^{{commit}}"]
         subprocess.run(placed, cwd=cwd, check=True, capture_output=True)
+        shallow = ["git", "rev-parse", "--is-shallow-repository"]
+        cut = subprocess.run(
+            shallow, cwd=cwd, check=True, capture_output=True, text=True
+        )
+        if cut.stdout.strip() != "false":
+            raise subprocess.CalledProcessError(1, shallow, stderr="shallow checkout")
 
     def descends(tag: str) -> bool:
         """True when *tag* names a full commit that descends from the release's."""
@@ -221,19 +228,19 @@ def main(argv: list[str] | None = None) -> int:
     refused = 0
     for name in sorted(set(args.images or IMAGES) - set(args.skip)):
         package = f"{args.registry}/{IMAGES[name].repository}"
-        if not args.delete:
-            # A dry pass does not read the kept indexes, so it may count their children.
-            versions = list_versions(package)
-            gone = superseded(
-                versions,
-                lambda _digest: (),
-                args.keep,
-                args.release,
-                later_than(args.release),
-            )
-            print(f"{name}: {len(versions)} versions, up to {len(gone)} to delete")
-            continue
         try:
+            if not args.delete:
+                # A dry pass skips reading the kept indexes, so it may count children.
+                versions = list_versions(package)
+                gone = superseded(
+                    versions,
+                    lambda _digest: (),
+                    args.keep,
+                    args.release,
+                    later_than(args.release),
+                )
+                print(f"{name}: {len(versions)} versions, up to {len(gone)} to delete")
+                continue
             tried, failures = prune(
                 package, token, args.keep, args.workers, args.release
             )
