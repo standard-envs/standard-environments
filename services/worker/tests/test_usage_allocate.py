@@ -536,14 +536,33 @@ async def test_a_pass_never_runs_a_subquery_once_per_row(
     await _attempt(sessions, "ge-0-agent", 10)
     await _bill(sessions, 100, batch_job_id="ge-0-agent", key="first")
     async with sessions() as session, session.begin():
-        # Attempts 1..count, a billed and an estimated line for each, and as many
-        # lines again that no attempt answers.
+        for sku, unit in (
+            ("N2 Instance Core running in Americas", "hour"),
+            ("N2 Instance Ram running in Americas", "gibibyte hour"),
+        ):
+            session.add(
+                ComputePrice(
+                    sku=sku,
+                    sku_id="x",
+                    region="us-east1",
+                    unit=unit,
+                    unit_price=Decimal("0.01"),
+                    effective_from=date(2026, 7, 1),
+                )
+            )
+        # Closed attempts 1..count with a line each, and as many lines again that no
+        # attempt answers.
         await session.execute(
             sa.text(
-                "INSERT INTO compute_usage_attempts SELECT (jsonb_populate_record(t,"
-                " jsonb_build_object('attempt_id', gen_random_uuid(),"
+                "WITH copies AS (INSERT INTO compute_usage_attempts"
+                " SELECT (jsonb_populate_record(t, jsonb_build_object("
+                " 'attempt_id', gen_random_uuid(),"
                 " 'attempt_key', 'ge-' || i || '-agent'))).*"
                 " FROM compute_usage_attempts t, generate_series(1, :count) i"
+                " RETURNING attempt_id)"
+                " INSERT INTO compute_usage_closes SELECT (jsonb_populate_record(c,"
+                " jsonb_build_object('attempt_id', copies.attempt_id))).*"
+                " FROM compute_usage_closes c, copies"
             ),
             {"count": count},
         )
@@ -556,17 +575,9 @@ async def test_a_pass_never_runs_a_subquery_once_per_row(
             ),
             {"count": count},
         )
-        await session.execute(
-            sa.text(
-                "INSERT INTO compute_usage_amounts (amount_id, attempt_id, kind,"
-                " account, cents, booked_month, bill_line_id)"
-                " SELECT gen_random_uuid(), a.attempt_id, k.kind::compute_amount_kind,"
-                " 'alice', 1, '2026-08', CASE WHEN k.kind = 'billed' THEN l.line_id END"
-                " FROM compute_usage_attempts a JOIN compute_bill_lines l"
-                " ON l.batch_job_id = a.attempt_key AND l.line_key <> 'first'"
-                " CROSS JOIN (VALUES ('billed'), ('estimate')) k(kind)"
-            )
-        )
+        # The pass itself writes every estimate and billed amount the plans then meet.
+        assert await write_estimates(session) == count + 1
+        assert await write_billed(session) == count + 1
         for table in (ComputeUsageAttempt, ComputeBillLine, ComputeUsageAmount):
             await session.execute(sa.text(f"ANALYZE {table.__tablename__}"))
     reads: list[tuple[str, object]] = []
@@ -581,8 +592,8 @@ async def test_a_pass_never_runs_a_subquery_once_per_row(
     try:
         async with sessions() as session, session.begin():
             await session.execute(sa.text("SET LOCAL work_mem = '64kB'"))
-            await write_estimates(session)
-            assert await write_billed(session) == 1
+            assert await write_estimates(session) == 0
+            assert await write_billed(session) == 0
             connection = await session.connection()
             for statement, parameters in list(reads):
                 plan = await connection.exec_driver_sql(
