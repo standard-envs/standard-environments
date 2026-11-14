@@ -93,7 +93,7 @@ test("with no analysis part the section is not on the page", async () => {
   assert.ok(root.querySelector("table[aria-label='Leaderboard']"));
 });
 
-test("the section sits between the leaderboard and the tasks, with no caption or tile notes", async () => {
+test("the section sits between the leaderboard and the tasks, with no caption or tile notes", /** The tiles follow the heading directly. */ async () => {
   const { root, view } = page();
   view.setParts([...parts(), analysisPart()], true);
   await settle();
@@ -221,7 +221,7 @@ test("bars run best first, one per model with an entry, named by the part's own 
   assert.deepEqual(rows(root, "Mean score by model on General & Cross-domain · Knowledge & Question Answering")[0], ["model-2codex / 1.0.0 · high", "0.60", "10 of 10"]);
 });
 
-test("a model scored on fewer tasks than the pair holds gets no caveat on its bar, only its count on hover", async () => {
+test("a model scored on fewer tasks than the pair holds gets no caveat on its bar, only its count on hover", /** Its label is the model and harness lines alone. */ async () => {
   const content = fixture("public-analysis-part.json");
   content.pairs[pairAt(content, "general_cross_domain", "knowledge_question_answering")].means[2] = { mean: 0.7, scored: 3 };
   const { view, charts } = page();
@@ -416,7 +416,7 @@ test("no copy restates the writer's five-task threshold", async () => {
   assert.doesNotMatch(section(root).textContent, /five/i);
 });
 
-test("every model's label shows, each row two lines tall even for a model scored on fewer tasks", async () => {
+test("every model's label shows, each row two lines tall even for a model scored on fewer tasks", /** The chart's height grows by one row height per bar. */ async () => {
   const content = fixture("public-analysis-part.json");
   content.pairs[pairAt(content, "general_cross_domain", "knowledge_question_answering")].means[2] = { mean: 0.64, scored: 3 };
   const { root, view, charts } = page();

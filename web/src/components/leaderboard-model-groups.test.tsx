@@ -287,7 +287,7 @@ it.each([["no included attempt on the page", null], ["a zero-round usage summary
   expect(within(table).queryAllByText("Not recorded")).toHaveLength(0);
   const cells = within(table).getAllByText("—").filter(/** Keep the three usage cells, which carry a title. */ (cell) => cell.hasAttribute("title"));
   expect(cells).toHaveLength(3);
-  expect(cells.map((cell) => cell.getAttribute("title"))).toEqual(Array(3).fill(usage ? "Input: 0/0 complete attempts; output: 0/0; cached input: 0/0. Total tokens = input + output. Cached input is included in input. Cost: 0/0 attempts with known cost; 0/0 complete. Agent execution: 0/0 attempts. Trial completion: 0/0. Completion time includes setup and grading; queue time and earlier retries are excluded." : "Usage not recorded"));
+  expect(cells.map(/** Read one usage cell's title. */ (cell) => cell.getAttribute("title"))).toEqual(Array(3).fill(usage ? "Input: 0/0 complete attempts; output: 0/0; cached input: 0/0. Total tokens = input + output. Cached input is included in input. Cost: 0/0 attempts with known cost; 0/0 complete. Agent execution: 0/0 attempts. Trial completion: 0/0. Completion time includes setup and grading; queue time and earlier retries are excluded." : "Usage not recorded"));
 });
 
 /** Usage of a row with no complete round, which sums each covered task's mean. */
@@ -301,7 +301,7 @@ it("shows a partial group's usage over the tasks it covered, with no coverage ca
   mount(/** Return one partial group whose usage covers one of two tasks. */ (url) => url.includes("/settings") ? settings() : page({ items: [partial], incomplete: [partial] }));
   const table = await screen.findByRole("table", { name: "Ranked configurations" });
   const cells = ["500", "1:50", "$0.60"].map(/** Find each usage cell by its value alone. */ (text) => within(table).getByText(text));
-  expect(cells.map((cell) => cell.getAttribute("title"))).toEqual(Array(3).fill("Input: 3/3 complete attempts; output: 3/3; cached input: 3/3. Total tokens = input + output. Cached input is included in input. Cost: 3/3 attempts with known cost; 3/3 complete. Agent execution: 0/3 attempts. Trial completion: 3/3. Completion time includes setup and grading; queue time and earlier retries are excluded."));
+  expect(cells.map(/** Read one usage cell's title. */ (cell) => cell.getAttribute("title"))).toEqual(Array(3).fill("Input: 3/3 complete attempts; output: 3/3; cached input: 3/3. Total tokens = input + output. Cached input is included in input. Cost: 3/3 attempts with known cost; 3/3 complete. Agent execution: 0/3 attempts. Trial completion: 3/3. Completion time includes setup and grading; queue time and earlier retries are excluded."));
 });
 
 it("keeps management behind one control that is closed with groups, open without, and held open by an editor", /** Show the panel only on request, unless a first-time user has no group yet. */ async () => {

@@ -167,7 +167,7 @@ test("the five-row frame survives a sort, a second update and a resize", t => {
   assert.equal(frame.style.maxHeight, "241px", "40 header + 5 rows of 40 + 1");
 });
 
-test("an unfinished row carries no coverage caveat, shown, spoken or in a title; its Tasks cell holds the count", () => {
+test("an unfinished row carries no coverage caveat, shown, spoken or in a title; its Tasks cell holds the count", /** The row's usage cells hold their figures and the exact-token title only. */ () => {
   const stored = parts();
   const board = part(stored, "leaderboard").content;
   const [row] = board.rows;
@@ -178,9 +178,9 @@ test("an unfinished row carries no coverage caveat, shown, spoken or in a title;
   const tasks = partial.querySelectorAll("td")[4];
   assert.equal(tasks.textContent, `1/${row.task_count}`);
   const usage = [...partial.querySelectorAll("td")].slice(5, 8);
-  assert.deepEqual(usage.map((cell) => cell.title), ["2,400 tokens", "", ""]);
+  assert.deepEqual(usage.map(/** Read one usage cell's title. */ (cell) => cell.title), ["2,400 tokens", "", ""]);
   // The tokens cell holds the compact count and, for a screen reader, the exact one.
-  assert.deepEqual(usage.map((cell) => cell.textContent), ["2.4K2,400", "2:00", "$0.50"]);
+  assert.deepEqual(usage.map(/** Read one usage cell's text. */ (cell) => cell.textContent), ["2.4K2,400", "2:00", "$0.50"]);
 });
 
 test("the merged model cell still offers the model, harness and reasoning sorts", () => {
@@ -279,7 +279,7 @@ test("two rows that read the same at four places with different ranks show twelv
   assert.equal(meanLabel({ rank: 1, mean_score: 0.75 }, [{ rank: 1, mean_score: 0.75 }, { rank: 1, mean_score: 0.75 }]), "0.7500");
 });
 
-test("a row with no complete round shows its summed figures, and dashes with nothing recorded", () => {
+test("a row with no complete round shows its summed figures, and dashes with nothing recorded", /** usageCells labels a summed row's figures with no coverage note. */ () => {
   const row = { rounds: 0, covered_tasks: 184, task_count: 330, tokens_per_round: 1200, completion_seconds_per_round: null, cost_per_round: 0.005, cost_estimated: true };
   assert.deepEqual(usageCells(row), { tokens: "1.2K", exactTokens: "1,200", duration: "Not recorded", cost: "$0.0050" });
   assert.deepEqual(usageCells({ ...row, tokens_per_round: null, cost_per_round: null }), { tokens: "—", exactTokens: null, duration: "—", cost: "—" });

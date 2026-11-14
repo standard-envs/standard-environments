@@ -642,7 +642,7 @@ const usage = (b: number) => ({
 /** A card's table rendered to the page, for the view *v*. */
 const table = (id: string, v: View) => render(createElement(Fragment, null, CARDS.find((c) => c.id === id)!.table!(v, { scope: "all", metric: "cost_usd", tau: "0.5" }, null, noDraw)));
 
-it("ranks each run group's one-round cost from the stored usage, with the tasks it summed on hover only", () => {
+it("ranks each run group's one-round cost from the stored usage, with the tasks it summed on hover only", /** Bar labels print the totals alone. */ () => {
   const v = patched({ usage: usage(1) });
   const built = CARDS.find((c) => c.id === "c-round")!.build!(v, { scope: "all", metric: "cost_usd", tau: "0.5" }, null);
   const points = (built.opt.series as { data: { value: number[]; cfg: string }[] }[]).at(-1)!.data;
@@ -901,13 +901,13 @@ it("draws length bias on a log axis of output tokens and names the trials with n
   expect(built.note).toContain("1 trial with no output tokens");
 });
 
-it("prints a partial run group's ranked value with no coverage caveat beside it", () => {
+it("prints a partial run group's ranked value with no coverage caveat beside it", /** The bar label is the formatted value alone. */ () => {
   // `tasks` is the leaderboard's covered_tasks: tasks with a scored attempt, so a task the run group only failed is not in it.
   const v = patched({ configurations: stored.configurations.map((c, i) => (i ? c : { ...c, complete: false, tasks: 3, task_count: 5 })) });
   const rows = metricRows(v, "reward", "all");
-  expect(rows.find((r) => r.config === "c0")!.note).toBeUndefined();
+  expect(rows.find(/** Pick the partial run group's row. */ (r) => r.config === "c0")!.note).toBeUndefined();
   const [bars] = ranked(v, rows, "reward").opt.series as { label: { formatter: (p: unknown) => string }; data: { cfg: string }[] }[];
-  expect(bars.label.formatter({ dataIndex: bars.data.findIndex((d) => d.cfg === "c0"), value: 0.6 })).toBe("0.60");
+  expect(bars.label.formatter({ dataIndex: bars.data.findIndex(/** Pick the partial run group's bar. */ (d) => d.cfg === "c0"), value: 0.6 })).toBe("0.60");
 });
 
 it("states the time split's denominator as the three phases, not wall time", () => {
@@ -1275,7 +1275,7 @@ function pairBars(v: View) {
     [d.cfg, { label: series.label.formatter({ dataIndex, value: d.value }), tip: tooltip.formatter({ dataIndex, data: d }) }]));
 }
 
-it("labels a pair's bar with its value alone, and gives every bar its scored-task count on hover", () => {
+it("labels a pair's bar with its value alone, and gives every bar its scored-task count on hover", /** A bar over fewer tasks prints its value with no note. */ () => {
   const [a, b] = stored.configurations.map((c) => c.key);
   const bars = pairBars(withPair([{ config: a, mean: 0.5, n_tasks: 6 }, { config: b, mean: 0.9, n_tasks: 1 }]));
   // A task the run group only failed has no reward, so the count is of scored tasks, not of tasks it ran.
