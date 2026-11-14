@@ -147,8 +147,8 @@ class GitWorld:
 
         self.target = replace(load_target(GRAPH / "targets/general-environments.toml"), remote=self.remote)
 
-    def app_token(self, repo: str = REPO) -> str:
-        """A read token the plugin's own App client mints from the REST fake."""
+    def app_token(self, repo: str = REPO, permissions: dict[str, str] = READ) -> str:
+        """A token the plugin's own App client mints from the REST fake, a read token unless told."""
 
         def handler(request: httpx.Request) -> httpx.Response:
             """Hand the mint to the REST fake."""
@@ -156,7 +156,7 @@ class GitWorld:
             answer = self.github.answer(call)
             return httpx.Response(answer.status, json=answer.body)
 
-        return GithubApp(CREDENTIALS, transport=httpx.MockTransport(handler)).token(repo, READ)
+        return GithubApp(CREDENTIALS, transport=httpx.MockTransport(handler)).token(repo, permissions)
 
     def copy(self, name: str = "copy") -> Path:
         """A clone the signed-in owner made."""
@@ -352,3 +352,19 @@ def test_a_level_the_server_does_not_know_reads_nothing(world):
     path = f"/{REPO}.git/info/refs"
 
     assert fake.answer(Call("GET", "github.com", path, basic, b"", "service=git-upload-pack")).status == 404
+
+
+def test_an_app_token_with_contents_write_pushes_to_its_own_repository_only(world):
+    """A write grant is honoured for the repository it was minted for and is no key to another."""
+    copy = world.copy()
+    tip = _commit(copy, "by the app\n")
+    write = {"contents": "write"}
+
+    other = git(
+        copy, *with_header(world.remote, world.app_token(ELSEWHERE, write)), "push", "origin", "main", check=False
+    )
+    assert other.returncode != 0 and "Repository not found" in other.stderr
+    git(copy, *with_header(world.remote, world.app_token(REPO, write)), "push", "-q", "origin", "main")
+
+    assert world.fake.refs(REPO)["refs/heads/main"] == tip
+    assert len([line for line in world.git_lines() if line["call"] == "push"]) == 1

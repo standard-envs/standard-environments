@@ -56,7 +56,12 @@ class GithubGit:
             return {"call": "unknown_route"}, Answer(404, b"Not Found\n", TEXT)
         repo, page = route.groups()
         service = call.query.removeprefix("service=") if page == "info/refs" else page
-        kind = "refs" if page == "info/refs" else "push" if service == "git-receive-pack" else "fetch"
+        if page == "info/refs":
+            kind = "refs"
+        elif page == "git-receive-pack":
+            kind = "push"
+        else:
+            kind = "fetch"
         entry: dict[str, Any] = {"call": kind, "repo": repo, "service": service}
         level = self._level(call.headers.get("authorization", ""), repo)
         if level is None:
