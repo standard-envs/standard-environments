@@ -150,3 +150,9 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only because docs_seed/analyze.json changed; the change adds one clause to the Analyze guide's Scored tasks sentence (where the bar hover card opens) and adds no authoring rule; searched docs-authoring.md for analyze.json, hover and tooltip: no rule touched. Not re-read otherwise."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/feat-analyze-ring-and-upright-bars"
+  at: "2026-11-14T23:28:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because services/runs.py changed; the change renames runs.py's private page-projection dataclass _TrialEvidence to _PageTrialProjections on four lines; searched the note for _TrialEvidence, _PageTrialProjections and _trial_evidence_by_job: none appear. Not re-read otherwise."
