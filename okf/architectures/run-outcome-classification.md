@@ -985,13 +985,16 @@ re-reads each trial under a row lock before writing and keeps an outcome another
 writer set meanwhile. Each trial commits on its own, dry run included, so no lock
 is held across the next trial's tree read. An error on a later trial leaves earlier
 repairs committed. A trial whose read or write raised is named
-(`grader_refusal_failed`), and the command exits 1 before the other passes, since
-that trial may still be a refusal. Rerunning the command resumes the pass. Task trees come from the bundle root or object storage, as
+(`grader_refusal_failed`) and is not counted as reclassified. The command then exits
+1 before the other passes, since that trial may still be a refusal. Rerunning the
+command resumes the pass. Task trees come from the bundle root or object storage, as
 for the criteria backfill. It runs before the other passes, so
 `--include-graded-timeouts` never promotes a job on a refused grade, and it names
 every trial it fails. A dry run runs the other passes with the refusals applied
 in a savepoint it then rolls back (`preview_grader_refusals`), so it prints what
-the applied run does. It reads every candidate, so `--limit` and `--after`
+the applied run does. The savepoint locks the refused trials' jobs before the
+trials, in the order live ingest takes them, so a dry run cannot deadlock with ingest
+of the same job. It reads every candidate, so `--limit` and `--after`
 beside it are refused; scope it with `--job-id`. A run-status-only refusal with no
 crashed check is never a candidate (none were stored on 2026-11-13). It writes only
 on a run without `--dry-run`, and has not been run on production.

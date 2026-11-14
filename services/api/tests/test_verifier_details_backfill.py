@@ -1007,6 +1007,62 @@ async def test_a_writer_after_the_locked_reread_waits_for_the_refusal(
     assert payload[ATTEMPT_FAILURE_KEY]["code"] == "verifier_not_scored"
 
 
+async def test_a_refusal_whose_write_fails_is_counted_only_as_failed(
+    session, users, tmp_path, attested, monkeypatch
+) -> None:
+    """Review (PR 1846): a refusal rolled back by an error is not reported as made.
+    Red before: the trial was in both `refused` and `failed_trial_ids`."""
+    trial = await _stored_trial(session)
+    await _stored_crash_row(session, trial)
+    resolve = _resolver(tmp_path, trial)
+    _crash_retained_grade(tmp_path, trial)
+
+    async def broken(*args, **kwargs):
+        """The write fails after the locked re-read."""
+        raise RuntimeError("connection lost")
+
+    monkeypatch.setattr(backfill_module, "fail_stored_attempt", broken)
+
+    report = await backfill_module.backfill_grader_refusals(
+        session, resolve, task_bundle_root=None, job_id=trial.job_id
+    )
+
+    assert report.refused == {}
+    assert report.failed_trial_ids == [trial.trial_id]
+
+
+async def test_the_preview_locks_a_refused_trials_job_before_the_trial(
+    isolated_engine, tmp_path
+) -> None:
+    """Review (PR 1846): ingest locks a job, then its trial, so the preview takes them
+    in that order. Red before: the job was free while the preview held the trial."""
+    from sqlalchemy.exc import DBAPIError
+
+    from ge_core.harbor.attempt_outcome import AttemptFailure
+
+    factory, [trial], _ = await _committed_refusals(isolated_engine, tmp_path, 1)
+    failure = AttemptFailure("verifier", "verifier_not_scored", "crashed", True)
+    probes: list[str] = []
+
+    async with (
+        factory() as session,
+        backfill_module.preview_grader_refusals(session, {trial.trial_id: failure}),
+        factory() as ingest,
+    ):
+        try:
+            await ingest.execute(
+                sa.select(JobSubmission.job_id)
+                .where(JobSubmission.job_id == trial.job_id)
+                .with_for_update(key_share=True, nowait=True)
+            )
+        except DBAPIError:
+            probes.append("held")
+        else:
+            probes.append("free")
+
+    assert probes == ["held"]
+
+
 async def test_a_dry_run_prints_what_the_applied_run_then_does(
     session, users, tmp_path, attested, monkeypatch, capsys
 ) -> None:

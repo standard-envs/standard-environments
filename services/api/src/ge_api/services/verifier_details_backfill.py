@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.db.tables import Job, JobSubmission, Task, Trial, TrialCriterionResult
 from ge_api.services.attempt_outcome_backfill import (
     ATTESTED_AUTHORITIES,
+    _locked_submissions,
     fail_stored_attempt,
     retained_evidence_validator,
 )
@@ -381,6 +382,9 @@ async def preview_grader_refusals(
         yield
         return
     async with session.begin_nested() as preview:
+        # Review (PR 1846): jobs first, as ingest takes them, so ingest never holds a
+        # refused trial's job while it waits on a trial this preview holds.
+        await _locked_submissions(session, list(refused))
         for trial_id, failure in refused.items():
             locked = await _unset_outcome(session, trial_id)
             if locked is not None:
@@ -447,5 +451,6 @@ async def backfill_grader_refusals(
         except Exception:
             logger.exception("grader refusal backfill failed for trial %s", trial_id)
             failed.append(trial_id)
+            refused.pop(trial_id, None)
             await session.rollback()
     return GraderRefusalBackfillReport(refused=refused, failed_trial_ids=failed)
