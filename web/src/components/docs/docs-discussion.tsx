@@ -4,6 +4,7 @@ import { useRef, useState } from "react";
 import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, MessageSquare } from "lucide-react";
 
+import { UNNAMED } from "@/components/person-name";
 import { Button } from "@/components/ui/button";
 import type { DocsPage } from "@/data/docs-client";
 import { useIdentity } from "@/lib/identity";
@@ -58,7 +59,7 @@ export function DocsCommentCard({ comment, page, onLocate, children }: {
   });
   return <article className="space-y-2 rounded border border-border-soft p-3 text-sm">
     <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
-      <span className="font-medium text-text">{comment.author_name || "Contributor"}</span>
+      <span className="font-medium text-text">{comment.author_name || UNNAMED}</span>
       <time dateTime={comment.created_at}>{new Date(comment.created_at).toLocaleString()}</time>
       {comment.resolved && <span>Resolved</span>}
       {comment.parent_id && !page && <span>Reply</span>}

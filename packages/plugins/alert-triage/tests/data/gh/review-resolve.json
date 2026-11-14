@@ -1,0 +1,22 @@
+{
+ "recorded": "2026-11-14",
+ "method": "POST",
+ "url": "https://api.github.com/graphql",
+ "status": 200,
+ "query": "mutation ResolveReviewThread($threadId: ID!) {\n  resolveReviewThread(input: {threadId: $threadId}) {\n    thread {\n      id\n      isResolved\n      path\n      line\n    }\n  }\n}",
+ "variables": {
+  "threadId": "PRRT_kwDOT8sw5c63eApC"
+ },
+ "answer": {
+  "data": {
+   "resolveReviewThread": {
+    "thread": {
+     "id": "PRRT_kwDOT8sw5c63eApC",
+     "isResolved": true,
+     "path": "packages/plugins/alert-triage/evals/generator/world/git_hooks/pre-receive",
+     "line": 24
+    }
+   }
+  }
+ }
+}

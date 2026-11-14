@@ -1,0 +1,6 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/perf-job-end-timing"
+  at: "2026-11-14T20:05:28Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md changed (the drain's new score drain timing line). Searched campaigns.md for drain and follow_queued_jobs: line 90's sentence on where drain moves tiles and recounts still holds, since this change adds timing and no reordering. Not otherwise re-read."

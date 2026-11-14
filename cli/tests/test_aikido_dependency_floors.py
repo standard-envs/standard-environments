@@ -520,3 +520,38 @@ def test_a_setup_uv_step_reads_only_its_own_version() -> None:
 def test_the_setup_uv_reader_sees_every_form(text: str, versions: list[str]) -> None:
     """Quoted and unquoted versions are read; another step's `version:` is not."""
     assert _setup_uv_versions(text) == versions
+
+
+def test_local_temporal_is_the_cli_the_vm_pins() -> None:
+    """`mise run temporal` needs the `temporal` CLI, at the version the VM installs."""
+    tools = tomllib.loads((ROOT / "mise.toml").read_text())["tools"]
+    release = tomllib.loads((ROOT / "infra/temporal/release.toml").read_text())
+    assert tools.get("aqua:temporalio/cli") == release["temporal_cli"]["version"]
+    locked = tomllib.loads((ROOT / "mise.lock").read_text())["tools"]
+    assert [entry["version"] for entry in locked["aqua:temporalio/cli"]] == [
+        release["temporal_cli"]["version"]
+    ]
+    linux = locked["aqua:temporalio/cli"][0]["platforms.linux-x64"]
+    assert linux["checksum"] == "sha256:" + release["temporal_cli"]["sha256"]
+    assert linux["url"] == release["temporal_cli"]["url"]
+    mac = locked["aqua:temporalio/cli"][0]["platforms.macos-arm64"]
+    assert mac["url"] == release["temporal_cli"]["url"].replace(
+        "linux_amd64", "darwin_arm64"
+    )
+    assert re.fullmatch(r"sha256:[0-9a-f]{64}", mac["checksum"])
+    assert mac["checksum"] != linux["checksum"]
+    assert "temporal" not in locked
+
+
+def test_hosted_image_temporal_is_the_cli_the_vm_pins() -> None:
+    """The control-plane image bakes in `temporal-dev.sh`'s CLI, so it is the VM's."""
+    script = (ROOT / "scripts/temporal-dev.sh").read_text()
+    release = tomllib.loads((ROOT / "infra/temporal/release.toml").read_text())
+    assert (
+        re.search(r'^readonly VERSION="([^"]+)"$', script, re.M)[1]
+        == (release["temporal_cli"]["version"])
+    )
+    amd64 = re.search(
+        r'amd64\)\n\s+readonly ARCH="amd64"\n\s+readonly EXPECTED="(\w+)"', script
+    )
+    assert amd64 and amd64[1] == release["temporal_cli"]["sha256"]

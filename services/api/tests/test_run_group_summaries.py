@@ -8,13 +8,20 @@ import logging
 import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
 from run_groups_api_support import USER, _benchmark, _request
 from test_custom_benchmark_rounds_api import _slot_revision
-from test_group_void_rerun import _api_trial, _group_with_voids, _rerun
+from test_group_void_rerun import (
+    _RECORD_DIGEST,
+    _RECORD_DOCUMENT,
+    _api_trial,
+    _group_with_voids,
+    _rerun,
+)
 
 from ge_api.db.base import Base
 from ge_api.db.tables import (
@@ -42,6 +49,12 @@ from ge_core.ports.runner import RunStatus
 
 PRINCIPAL = Principal(user_id=USER, role=Role.CONTRIBUTOR)
 MIGRATION = Path("services/api/migrations/versions/20261106_run_group_summaries.py")
+#: Later revisions that replaced a table's asked columns, in order (`ASK_COLUMNS`).
+ASK_COLUMN_CHANGES = (
+    Path(
+        "services/api/migrations/versions/20261113_trial_evaluation_config_unrecorded.py"
+    ),
+)
 
 #: Tables whose rows the launch or submit transaction writes once with the group or job
 #: that names them, so that row's own ask already covers them.
@@ -66,13 +79,24 @@ KEYS = {
 }
 
 
-def _ask_tables() -> tuple[tuple[str, str, tuple[str, ...]], ...]:
-    """The migration's ask registry, as installed."""
-    spec = importlib.util.spec_from_file_location("group_summaries", MIGRATION)
+def _migration(path: Path) -> Any:
+    """One migration file, loaded as a module."""
+    spec = importlib.util.spec_from_file_location(path.stem, path)
     assert spec and spec.loader
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    return module.ASK_TABLES
+    return module
+
+
+def _ask_tables() -> tuple[tuple[str, str, tuple[str, ...]], ...]:
+    """The migration's ask registry, as installed, with later column changes applied."""
+    changed: dict[str, tuple[str, ...]] = {}
+    for path in ASK_COLUMN_CHANGES:
+        changed.update(_migration(path).ASK_COLUMNS)
+    return tuple(
+        (table, groups, changed.get(table, columns))
+        for table, groups, columns in _migration(MIGRATION).ASK_TABLES
+    )
 
 
 async def _asked(session, group_id: UUID) -> int:
@@ -807,3 +831,44 @@ async def test_asks_have_no_foreign_key_or_unique_key_to_wait_on(session) -> Non
         )
     )
     assert [row[0] for row in constraints] == ["p"]
+
+
+async def test_a_trials_unrecorded_reason_asks_and_the_row_counts_it(
+    client, session, users
+) -> None:
+    """A backfill that stamps a scored trial's reason moves the stored group row."""
+    group_id, _job, _task, trials = await _group_with_voids(
+        client, session, key="unrecorded-ask"
+    )
+    await drain_group_asks(session)
+    trials[0].evaluation_config_unrecorded = "judge_model_unnamed"
+
+    assert await _asked(session, group_id) == 1
+    await drain_group_asks(session)
+
+    counted = (await _row(session, group_id)).summary["leaderboard_unrecorded"]
+    assert [(row["reason"], row["count"]) for row in counted] == [
+        (None, 1),
+        ("judge_model_unnamed", 1),
+    ]
+
+
+async def test_a_trials_new_record_asks_and_the_row_drops_its_count(
+    client, session, users
+) -> None:
+    """A backfill that gives a scored trial its record moves the stored group row,
+    though its reason column stays empty (PR 1848 reviews)."""
+    group_id, _job, _task, trials = await _group_with_voids(
+        client, session, key="record-ask"
+    )
+    await drain_group_asks(session)
+    before = (await _row(session, group_id)).summary["leaderboard_unrecorded"]
+    trials[0].evaluation_config = _RECORD_DOCUMENT
+    trials[0].evaluation_config_digest = _RECORD_DIGEST
+
+    assert [(row["reason"], row["count"]) for row in before] == [(None, 2)]
+    assert await _asked(session, group_id) == 1
+    await drain_group_asks(session)
+
+    counted = (await _row(session, group_id)).summary["leaderboard_unrecorded"]
+    assert [(row["reason"], row["count"]) for row in counted] == [(None, 1)]

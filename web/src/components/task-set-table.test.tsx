@@ -101,6 +101,23 @@ describe("TaskSetTable", () => {
     expect(within(otherRow).getAllByRole("cell")[1]).toHaveTextContent("—");
   });
 
+  it("reads a personal org as the person, keeps the raw org/name on hover, and leaves other orgs as written", () => {
+    const personal = { ...task(1), org: "dev-contributor" };
+    render(
+      <TaskSetTable
+        rows={[{ task: personal }, { task: task(2) }]}
+        people={new Map([["dev-contributor", { name: "Dev Contributor", role: "contributor" }]])}
+        columns={[]}
+        actions={({ task: row }) => <TaskRowActions task={row} canFork onFork={vi.fn()} />}
+      />,
+    );
+    const [, personalRow, otherRow] = screen.getAllByRole("row");
+    expect(within(personalRow).getAllByRole("link")[0]).toHaveTextContent(/^Dev Contributor\/task-1v1/);
+    expect(within(personalRow).getByTitle("dev-contributor/task-1")).toBeInTheDocument();
+    expect(within(otherRow).getAllByRole("link")[0]).toHaveTextContent(/^acme\/task-2v1/);
+    expect(screen.getByRole("button", { name: "Fork dev-contributor/task-1" })).toBeVisible();
+  });
+
   it("links each task to its task page and draws the expansion under its row", () => {
     renderTable([task(1), task(2)]);
     expect(screen.getByRole("link", { name: /task-1/ })).toHaveAttribute(

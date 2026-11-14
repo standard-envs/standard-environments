@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from typing import Annotated
+from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, Request, status
 
@@ -72,6 +73,10 @@ async def list_agents(
     defer_models: Annotated[bool, Query()] = False,
     version: Annotated[str | None, Query(max_length=100)] = None,
     plugin_picks: Annotated[bool, Query()] = False,
+    credential: Annotated[
+        list[UUID] | None,
+        Query(description="Choices whose model lists a full read also loads"),
+    ] = None,
 ) -> AgentRosterPage:
     """`defer_models` lists verdicts with no model lists; `agent` resolves one agent in
     full at `version`; `plugin_picks` judges each harness as a plugin run does."""
@@ -146,6 +151,7 @@ async def list_agents(
             include_models=not defer_models,
             harness_version=version,
             plugin_picks=plugin_picks,
+            credential_ids=frozenset(credential or ()),
         )
     except ListingVersionRefused as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from exc
