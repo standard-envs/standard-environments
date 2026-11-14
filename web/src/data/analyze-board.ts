@@ -138,6 +138,8 @@ export const judgeSchema = z.object({
 const statusSchema = z.object({
   board_id: z.string(), judge_board_id: z.string().nullable(), computed_at: z.string(),
   scores_updating: z.boolean(), scores_stale: z.boolean(), regrades: z.object({ regraded: z.number(), graded: z.number() }),
+  // The board is held for a run still going; a viewer Zero does not serve reads it here.
+  run_in_progress: z.boolean().optional(),
   judging: judgingSchema.nullable().optional(),
   // Whether Zero serves this viewer the board and its pairing; otherwise the page reads REST at once.
   replicated: z.boolean(),
@@ -200,6 +202,11 @@ export type BoardPart = { part: string; digest: string; content: unknown };
 export const BOARD_MARK = '["stale"]';
 /** Whether a board's replicated parts include its stale mark. */
 export const isMarked = (parts: readonly Pick<BoardPart, "part">[]): boolean => parts.some((p) => p.part === BOARD_MARK);
+// Review (unchecked cast of the replicated value) does not hold: `?.why` reads undefined from any
+// value that is no object with that key, so a malformed mark reads as not held, the status read's answer.
+/** Whether the mark is a score mark: a run is still going, and the board's statistics wait for its end. */
+export const isHeldForRun = (parts: readonly Pick<BoardPart, "part" | "content">[]): boolean =>
+  parts.some((p) => p.part === BOARD_MARK && (p.content as { why?: string } | null)?.why === "score");
 /** The parts that make up a board's document, the mark left out. */
 export const documentParts = <T extends Pick<BoardPart, "part">>(parts: readonly T[]): T[] => parts.filter((p) => p.part !== BOARD_MARK);
 /** Whether the parts hold a built document: a group just saved holds only its mark until its first rebuild. */

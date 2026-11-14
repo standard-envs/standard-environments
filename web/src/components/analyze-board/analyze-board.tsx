@@ -2,7 +2,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { analyzeBoardKey, boardFromParts, boardSourceKey, documentParts, fetchAnalyzeBoard, fetchAnalyzeBoardStatus, isBuilt, isMarked, type BoardConfiguration, type BoardJudge, type BoardSource } from "@/data/analyze-board";
+import { analyzeBoardKey, boardFromParts, boardSourceKey, documentParts, fetchAnalyzeBoard, fetchAnalyzeBoardStatus, isBuilt, isHeldForRun, isMarked, type BoardConfiguration, type BoardJudge, type BoardSource } from "@/data/analyze-board";
 import { CustomBenchmarkRequestError } from "@/data/custom-benchmarks-client";
 import { DatasetRequestError } from "@/data/dataset-client";
 import { CARDS, SECTORS, type Card } from "./board-cards";
@@ -188,10 +188,8 @@ export function useAnalyzeBoardStatus(source: BoardSource, userId: string, revis
 /** Whether a board read was refused as not found: no board stored yet, or not this viewer's to read. */
 export const boardNotFound = (error: unknown) => failedStatus(error) === 404;
 
-/** The Analyze board for a custom leaderboard group, a public dataset or a saved model setup: every statistic was calculated
-    and stored when its scores changed, so the page only sorts and draws. The lineup is the page's
-    selection; `actions` draws controls (Export) for the lineup's stored run groups. `scores` are the shown
-    page's flags, which a queued or failed refresh changes without a new calculation. */
+/** The Analyze board for a custom leaderboard group, a public dataset or a saved model setup: its statistics are stored when scores change,
+    or once at a run's end, so the page only sorts and draws its lineup, the `actions` controls and the shown page's `scores` flags. */
 export function AnalyzeBoard({ source, revision, scores, userId, selected, select, limit, rowIdOf = boardRowId, actions, attention }: {
   source: BoardSource; revision?: number; scores?: { scores_updating?: boolean; scores_stale?: boolean }; userId: string;
   selected: readonly string[]; select: (ids: string[]) => void; limit: number;
@@ -215,6 +213,9 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
   // so a job end that only bumps it refetches nothing, and its clearing does.
   const boardId = ids?.board_id;
   const marked = Array.isArray(parts) && isMarked(parts);
+  // Delivered parts are the live answer, mark or none: the run's end swaps the mark without a status
+  // refetch, and the build clears it while the refetch it starts still holds the old status.
+  const heldForRun = Array.isArray(parts) ? isHeldForRun(parts) : status.data?.run_in_progress === true;
   const digest = Array.isArray(parts)
     ? `${marked}:${documentParts(parts).map((p) => `${p.part}=${p.digest}`).sort().join("|")}` : undefined;
   const seen = useRef<{ boardId: string; digest: string }>(undefined);
@@ -336,7 +337,8 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
       <span><b className="font-mono text-text">{m.ids.length}</b> {say(m, "run groups")}, <b className="font-mono text-text">{m.complete.length}</b> complete</span>
       <span>Calculated {new Date(read.data.computed_at).toLocaleString()}</span>
     </div>
-    {read.data.scores_updating || marked ? <p role="status" className="text-sm text-warn">Scores are being recalculated; {replica && ids?.replicated ? "this board refreshes when the new statistics are stored." : "reload to see the new statistics."}</p> : null}
+    {heldForRun && <p role="status" className="text-sm text-warn">A run is in progress. The leaderboard updates as scores arrive; these statistics are calculated once, when the run finishes{replica && ids?.replicated ? "." : "; reload when it finishes to see them."}</p>}
+    {!heldForRun && (read.data.scores_updating || marked) && <p role="status" className="text-sm text-warn">Scores are being recalculated; {replica && ids?.replicated ? "this board refreshes when the new statistics are stored." : "reload to see the new statistics."}</p>}
     {read.isRefetchError ? <p role="status" className="text-sm text-warn">Could not refresh ({read.error?.message}); showing the statistics last read.</p> : null}
     {read.data.scores_stale ? <p role="status" className="text-sm text-warn">Some scores are out of date and queued for recalculation.</p> : null}
     {attention?.(m, read.data.computed_at)}
