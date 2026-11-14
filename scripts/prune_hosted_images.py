@@ -55,7 +55,7 @@ def later_than(release: str | None, cwd: Path = REPO_ROOT) -> Callable[[str], bo
     since = (release or "").removeprefix(BUILD_TAG_PREFIX)
 
     def descends(tag: str) -> bool:
-        """True when git places *tag*'s commit after the release's on its history."""
+        """True when *tag*'s commit descends from the release's in git history."""
         commit = tag.removeprefix(BUILD_TAG_PREFIX)
         if not since or not tag.startswith(BUILD_TAG_PREFIX) or commit == since:
             return False

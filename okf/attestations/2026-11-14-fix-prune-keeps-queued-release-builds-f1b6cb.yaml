@@ -1,0 +1,7 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/fix/prune-keeps-queued-release-builds"
+  at: "2026-11-14T06:40:09Z"
+  kind: reread
+  status: pass
+  method: "Read the Deploy row against scripts/prune_hosted_images.py (later_than, superseded, prune, main) and deploy.yml's Delete superseded builds step (unchanged: --delete --release sha-COMMIT, non-fatal) and apply checkout (fetch-depth 0); the replay tests of the 05:33:56 and 05:46:27 prunes failed before and pass after; a dry pass against the live registry ran without deletes. The rest of the runbook was not re-read."
+  details: "Deploy row: the prune also keeps the release's build and every build whose commit descends from it, with the 2026-11-14 incident and the age-only fallback for a tag git cannot place."
