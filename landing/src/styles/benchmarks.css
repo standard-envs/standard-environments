@@ -6,18 +6,67 @@
 .benchmarkStatus { margin: 0; color: var(--blue); font-size: 14px; font-weight: 600; }
 .benchmarkResults[hidden], .benchmarkStatus[hidden], .pageButton[hidden] { display: none; }
 .benchmarkResults .tableWrap { margin-top: 12px; }
-.runsTable td, .benchmarkResults table[aria-label="Leaderboard"] td:nth-child(-n+3) { white-space: nowrap; }
-.benchmarkResults td:has(.taskTitle) { min-width: 22em; }
+.runsTable td { white-space: nowrap; }
 .benchmarkResults .unfinished td { color: var(--muted); font-weight: 400; }
+.srOnly { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* Leaderboard: numbers right-aligned; Rank and Model stay pinned while a narrow screen scrolls the rest. */
+.boardTable { --rank-w: 5.25em; }
+.tableWrap .boardTable th, .tableWrap .boardTable td { min-width: 0; padding: 9px 12px; }
+.tableWrap .boardTable th { vertical-align: bottom; line-height: 1.3; }
+.boardTable .num { text-align: right; white-space: nowrap; }
+.tableWrap .boardTable .sortButton { display: inline-grid; grid-template-columns: 1fr auto; column-gap: .35em; align-items: baseline; text-align: inherit; }
+.tableWrap .boardTable th.num .sortButton { justify-items: end; }
+.headUnit { grid-column: 1 / -1; grid-row: 2; color: var(--muted); font-size: 11.5px; font-weight: 500; }
+.headSorts { display: flex; gap: 12px; margin-top: 3px; color: var(--muted); font-size: 12px; font-weight: 500; }
+.modelCell { white-space: nowrap; }
+.modelName { display: block; font-weight: 600; }
+.modelMeta, .cellNote, .coverageNote { display: block; color: var(--muted); }
+.modelMeta { margin-top: 1px; font-size: 12.5px; }
+.cellNote, .coverageNote { margin-top: 2px; font-size: 11.5px; line-height: 1.3; }
+/* Review note: a wrap width that sets the note in two lines under its count, not a rule 12 cap. */
+.coverageNote { max-width: 9em; margin-left: auto; white-space: normal; }
+.tableWrap .boardTable .pinRank { position: sticky; left: 0; z-index: 1; box-sizing: border-box; width: var(--rank-w); min-width: var(--rank-w); background: var(--bg); }
+.tableWrap .boardTable .pinModel { position: sticky; left: var(--rank-w); z-index: 1; background: var(--bg); }
+.tableWrap .boardTable th.pinRank, .tableWrap .boardTable th.pinModel { z-index: 2; background: var(--raised); }
+.tableWrap.scrollsX .boardTable .pinModel { box-shadow: inset -1px 0 var(--rule); }
+.tableWrap.scrollsX.scrolls .boardTable th.pinModel { box-shadow: inset -1px 0 var(--rule), inset 0 -1px var(--rule); }
+/* On a phone the pinned pair would fill the frame: Model alone stays pinned, its name on one line, and Rank scrolls sideways
+   with the data; its heading keeps the sticky top every heading has. */
+@media (max-width: 600px) {
+  /* Tighter cells and sort buttons keep Mean score and Rounds whole beside Model at 390px. */
+  .tableWrap .boardTable th, .tableWrap .boardTable td { padding: 8px 5px; }
+  .tableWrap .boardTable .sortButton { padding: 1px 3px; }
+  .tableWrap .boardTable td.pinRank { position: static; width: auto; min-width: 0; }
+  .tableWrap .boardTable th.pinRank { left: auto; width: auto; min-width: 0; }
+  .tableWrap .boardTable .pinModel { left: 0; }
+  .modelCell { white-space: normal; }
+  .modelName { white-space: nowrap; }
+  .tableWrap .boardTable th.num { white-space: normal; }
+  .headSorts { flex-wrap: wrap; column-gap: 10px; }
+}
+
+/* Tasks: the position and trial count hug their numbers, so the task itself takes the width. */
+.tableWrap .taskTable th, .tableWrap .taskTable td { min-width: 0; }
+.taskTable > * > tr > :first-child:not(.runsCell), .taskTable > * > tr > :last-child:not(.runsCell) { width: 1%; text-align: right; }
+.taskTable td:first-child:not(.runsCell), .taskTable td:last-child:not(.runsCell) { white-space: nowrap; }
+.tableWrap .taskTable th:last-child { white-space: normal; }
+.taskTable td.taskCell { min-width: 16em; }
+.taskTable > tbody > tr > td:nth-child(n+3):nth-child(-n+5) { min-width: 7em; }
+/* A task's graded runs scroll sideways in their own frame; zero width keeps them from widening the task table. */
+.runsFade { --fade-to: var(--raised); }
+.runsFade > .tableWrap { width: 0; min-width: 100%; margin-top: 0; background: var(--raised); }
 .taskToolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 12px; }
 .taskPager { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px; margin-left: auto; color: var(--muted); font-size: 13px; }
 .taskPager select { padding: 5px 8px; border: 1px solid var(--rule); border-radius: 6px; background: var(--raised); color: var(--fg); font: inherit; }
 .pageButton { padding: 5px 10px; border: 1px solid var(--rule); border-radius: 6px; background: var(--raised); color: var(--fg); font: inherit; font-size: 13px; cursor: pointer; }
 .pageButton:hover:not(:disabled) { border-color: var(--frame); }
-.pageButton:disabled { color: var(--mark-muted); cursor: default; }
+/* Disabled reads as unfilled, in `muted` text: `mark-muted` is under 4.5:1 for text. */
+.pageButton:disabled { background: transparent; color: var(--muted); cursor: default; }
 .pageButton:focus-visible, .taskPager select:focus-visible { outline: 2px solid var(--lime); outline-offset: 2px; }
-.taskOrg { color: var(--muted); font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 12px; }
-.taskName { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 12.5px; font-weight: 600; }
+/* The owner never breaks inside itself; the <wbr> after its slash is where a long task name leaves it. */
+.taskOrg { white-space: nowrap; color: var(--muted); font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 12px; }
+.taskName { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 12.5px; font-weight: 600; overflow-wrap: anywhere; }
 .taskVersion { margin-left: 8px; color: var(--muted); font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 11px; }
 .taskTitle { margin-top: 2px; color: var(--muted); font-size: 12.5px; }
 .tableWrap td.runsCell { padding: 8px 14px 14px; background: var(--code-bg); color: var(--muted); }
