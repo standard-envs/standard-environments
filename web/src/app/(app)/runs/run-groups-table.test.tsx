@@ -2591,7 +2591,7 @@ it("offers the one-group shortcut beside the row's other actions, on anyone's gr
   fireEvent.click(await screen.findByText(FOREIGN_GROUP.slice(0, 8)));
   const buttons = await screen.findAllByRole("button", { name: "Add a judge" });
   expect(buttons).toHaveLength(2);
-  expect(buttons[0].closest("tr")).toHaveTextContent(GROUP_ID.slice(0, 8));
+  expect(buttons[0].closest("tr")!.previousElementSibling).toHaveTextContent(GROUP_ID.slice(0, 8));
   expect(buttons[0].parentElement).toHaveTextContent("Grades the group's completed trials again with the judge you pick");
   fireEvent.click(buttons[0]);
   expect(screen.getByRole("button", { name: "Preview for 1 group" })).toBeInTheDocument();
@@ -2703,4 +2703,33 @@ it("offers one rerun of the void trials and posts the existing retry request", a
 
   await waitFor(() => expect(bodies).toHaveLength(1));
   expect(bodies[0]?.reason_codes).toContain("void_trial");
+});
+
+/** An open group's panel sits in its own row spanning every column, not in the group's row (#1818). */
+it.each([
+  ["dataset", undefined],
+  ["custom benchmark", customBenchmarkSource(DATASET_ID)],
+])("puts an open %s group's panel in its own row spanning every column", async (_kind, source) => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(pageResponse(groupWire({ root_error: "x".repeat(400) }))));
+  renderTable(undefined, undefined, source);
+
+  const summary = await screen.findByText(GROUP_ID.slice(0, 8));
+  const groupRow = summary.closest("tr")!;
+  const columns = screen.getAllByRole("columnheader").length;
+  expect(groupRow.nextElementSibling).toHaveClass("hidden");
+  fireEvent.click(summary);
+
+  const panelRow = (await screen.findByRole("alert", { name: "Run group failure" })).closest("tr")!;
+  expect(panelRow).not.toBe(groupRow);
+  expect(groupRow.nextElementSibling).toBe(panelRow);
+  expect(panelRow).not.toHaveClass("hidden");
+  expect(groupRow.cells).toHaveLength(columns);
+  expect(panelRow.cells).toHaveLength(1);
+  expect(panelRow.cells[0]).toHaveAttribute("colspan", String(columns));
+  expect(panelRow.cells[0]).toHaveClass("[overflow-wrap:anywhere]");
+  expect(within(groupRow).queryByText("open durable group")).toBeNull();
+  expect(within(panelRow).getByText("open durable group")).toBeInTheDocument();
+
+  fireEvent.click(summary);
+  await waitFor(() => expect(panelRow).toHaveClass("hidden"));
 });

@@ -19,7 +19,7 @@ import { ADD_JUDGE_HELP, AddJudgePanel } from "./add-judge-panel";
 import { STAGE_TONE, stageTone } from "./stage-tone";
 import { useRunAgain } from "./use-run-again";
 import { CREDENTIAL_SOURCE_LABEL } from "@/lib/credential-catalog";
-import { formatSeconds, formatViewerTime } from "@/lib/utils";
+import { cn, formatSeconds, formatViewerTime } from "@/lib/utils";
 import {
   OPERATOR_RUN_GROUP_RETRY_REASONS,
   cancelRunGroup,
@@ -188,7 +188,7 @@ export function RunGroupsTable({
         ) : null
       ) : (
         <>
-          <FourRowScroll label="Run groups" viewportRef={viewportRef}>
+          <FourRowScroll label="Run groups" viewportRef={viewportRef} rowSelector="tr[data-group-row]" rowHeight={groupRowHeight}>
           <table className="w-full border-collapse text-[12.5px]">
           <thead className="sticky top-0 z-10 bg-panel">
             <tr className="border-b border-border-soft text-left">
@@ -267,6 +267,12 @@ export function RunGroupsTable({
       )}
     </section>
   );
+}
+
+/** A group row's height with the open panel row under it, so the viewport counts four whole groups. */
+function groupRowHeight(row: HTMLElement): number {
+  const panel = row.nextElementSibling;
+  return row.getBoundingClientRect().height + (panel instanceof HTMLElement && panel.hasAttribute("data-group-panel") ? panel.getBoundingClientRect().height : 0);
 }
 
 /** One group's row; `selected` ticks its checkbox and `onSelect` reports a tick to the table's selection. */
@@ -459,7 +465,8 @@ function GroupRow({
   });
   const summary = groupSummary(group);
   return (
-    <tr className="border-b border-border-soft align-top">
+    <>
+    <tr data-group-row className={cn("border-b border-border-soft align-top", expanded ? "border-b-0" : null)}>
       <td className="px-3.5 py-2.5">
         {onSelect ? (
           <input
@@ -508,6 +515,109 @@ function GroupRow({
           onToggle={(event) => setExpanded(event.currentTarget.open)}
         >
           <summary className="cursor-pointer">{group.groupId.slice(0, 8)}</summary>
+        </details>
+      </td>
+      <td className="px-3.5 py-2.5 font-mono text-[11.5px]">
+        {group.targets.length === 0 ? (
+          <span>—</span>
+        ) : (
+          <div className="grid gap-1.5">
+            {group.comparisonId ? (
+              // Siblings of one version comparison carry the same short tag.
+              <span
+                className="text-[10.5px] text-faint"
+                title={`Launched with the other groups tagged comparison ${group.comparisonId.slice(0, 8)} to compare them`}
+              >
+                comparison {group.comparisonId.slice(0, 8)}
+              </span>
+            ) : null}
+            {group.comparisonId ? <ComparisonVerdicts groupIds={[group.groupId]} comparisonId={group.comparisonId} only={group.groupId} /> : null}
+            {group.skillOverlay ? (
+              <span
+                className="text-[10.5px] text-faint"
+                title={`Uploaded skills replaced ${group.skillOverlay.folders.join(", ")} in each task image`}
+              >
+                prompts: {skillOverlayName(group.skillOverlay)}
+              </span>
+            ) : group.comparisonId ? (
+              <span className="text-[10.5px] text-faint">prompts: image&apos;s skills</span>
+            ) : null}
+            {group.targets.map((target) => (
+              <span key={`${targetHarnessLabel(target)}:${target.modelName ?? ""}`}>
+                <span>{targetHarnessLabel(target)}</span>
+                <span className="block text-[10.5px] text-faint">
+                  {displayModelName(target.modelName) ?? "runtime default"}
+                </span>
+                {targetMetaLine(target) ? (
+                  <span className="block text-[10.5px] text-faint">
+                    {targetMetaLine(target)}
+                  </span>
+                ) : null}
+              </span>
+            ))}
+          </div>
+        )}
+      </td>
+      <td className="px-3.5 py-2.5 font-mono text-[11.5px]">
+        <span>
+          {group.nAttempts} rounds · pass@{group.nAttempts} enabled
+        </span>
+        <span className="block text-[10.5px] text-faint">
+          {group.plannedTrialCount} planned trials
+        </span>
+      </td>
+      <td className="px-3.5 py-2.5">
+        <div className="flex flex-wrap gap-1">
+          <Chip>{group.progress.queuedCount} queued</Chip>
+          {group.progress.placingCount > 0 ? (
+            <Chip tone={STAGE_TONE.placing}>{group.progress.placingCount} placing</Chip>
+          ) : null}
+          {group.progress.acquiringCapacityCount > 0 ? (
+            <Chip tone={STAGE_TONE.acquiring_capacity}>
+              {group.progress.acquiringCapacityCount} acquiring capacity
+            </Chip>
+          ) : null}
+          {group.progress.bootingCount > 0 ? (
+            <Chip tone={STAGE_TONE.booting}>{group.progress.bootingCount} booting</Chip>
+          ) : null}
+          <Chip tone={STAGE_TONE.running}>{activeAgentCount(group)} running</Chip>
+          {group.progress.gradingCount > 0 ? (
+            <Chip tone={STAGE_TONE.grading}>{group.progress.gradingCount} grading</Chip>
+          ) : null}
+          <Chip tone="ok">{group.progress.succeededCount} succeeded</Chip>
+          {group.progress.failedCount > 0 ? (
+            <Chip tone="err">{group.progress.failedCount} failed</Chip>
+          ) : null}
+          {group.progress.cancelledCount > 0 ? (
+            <Chip tone="warn">{group.progress.cancelledCount} cancelled</Chip>
+          ) : null}
+        </div>
+        {phaseProgressLine(group.progress) ? (
+          <span className="mt-1 block font-mono text-[10.5px] text-faint">
+            {phaseProgressLine(group.progress)}
+          </span>
+        ) : null}
+        {group.maxConcurrency ? (
+          <span className="block pt-1 text-[10.5px] text-faint">
+            {`${group.progress.runningCount} of ${group.selectedTaskCount} tasks running · ` +
+              `at most ${group.maxConcurrency} trials at once`}
+          </span>
+        ) : null}
+      </td>
+      <td className="px-3.5 py-2.5 text-[11.5px] text-muted">
+        <PersonName person={owner} settled={ownersSettled} />
+      </td>
+      <td className="px-3.5 py-2.5 font-mono text-[11.5px] text-muted">
+        {group.environment}
+      </td>
+      <td className="px-3.5 py-2.5 font-mono text-[11px] text-faint">
+        <time dateTime={group.createdAt} suppressHydrationWarning>
+          {new Date(group.createdAt).toLocaleString()}
+        </time>
+      </td>
+    </tr>
+    <tr data-group-panel className={cn("border-b border-border-soft align-top", expanded ? null : "hidden")}>
+        <td colSpan={9} className="px-3.5 pb-2.5 font-mono text-[11.5px] text-faint [overflow-wrap:anywhere]">
           <div className="mt-1">
             <RowLink
               href={`${sourceHref(source)}?view=runs&group=${group.groupId}`}
@@ -1101,107 +1211,9 @@ function GroupRow({
               </>
             )}
           </div>
-        </details>
-      </td>
-      <td className="px-3.5 py-2.5 font-mono text-[11.5px]">
-        {group.targets.length === 0 ? (
-          <span>—</span>
-        ) : (
-          <div className="grid gap-1.5">
-            {group.comparisonId ? (
-              // Siblings of one version comparison carry the same short tag.
-              <span
-                className="text-[10.5px] text-faint"
-                title={`Launched with the other groups tagged comparison ${group.comparisonId.slice(0, 8)} to compare them`}
-              >
-                comparison {group.comparisonId.slice(0, 8)}
-              </span>
-            ) : null}
-            {group.comparisonId ? <ComparisonVerdicts groupIds={[group.groupId]} comparisonId={group.comparisonId} only={group.groupId} /> : null}
-            {group.skillOverlay ? (
-              <span
-                className="text-[10.5px] text-faint"
-                title={`Uploaded skills replaced ${group.skillOverlay.folders.join(", ")} in each task image`}
-              >
-                prompts: {skillOverlayName(group.skillOverlay)}
-              </span>
-            ) : group.comparisonId ? (
-              <span className="text-[10.5px] text-faint">prompts: image&apos;s skills</span>
-            ) : null}
-            {group.targets.map((target) => (
-              <span key={`${targetHarnessLabel(target)}:${target.modelName ?? ""}`}>
-                <span>{targetHarnessLabel(target)}</span>
-                <span className="block text-[10.5px] text-faint">
-                  {displayModelName(target.modelName) ?? "runtime default"}
-                </span>
-                {targetMetaLine(target) ? (
-                  <span className="block text-[10.5px] text-faint">
-                    {targetMetaLine(target)}
-                  </span>
-                ) : null}
-              </span>
-            ))}
-          </div>
-        )}
-      </td>
-      <td className="px-3.5 py-2.5 font-mono text-[11.5px]">
-        <span>
-          {group.nAttempts} rounds · pass@{group.nAttempts} enabled
-        </span>
-        <span className="block text-[10.5px] text-faint">
-          {group.plannedTrialCount} planned trials
-        </span>
-      </td>
-      <td className="px-3.5 py-2.5">
-        <div className="flex flex-wrap gap-1">
-          <Chip>{group.progress.queuedCount} queued</Chip>
-          {group.progress.placingCount > 0 ? (
-            <Chip tone={STAGE_TONE.placing}>{group.progress.placingCount} placing</Chip>
-          ) : null}
-          {group.progress.acquiringCapacityCount > 0 ? (
-            <Chip tone={STAGE_TONE.acquiring_capacity}>
-              {group.progress.acquiringCapacityCount} acquiring capacity
-            </Chip>
-          ) : null}
-          {group.progress.bootingCount > 0 ? (
-            <Chip tone={STAGE_TONE.booting}>{group.progress.bootingCount} booting</Chip>
-          ) : null}
-          <Chip tone={STAGE_TONE.running}>{activeAgentCount(group)} running</Chip>
-          {group.progress.gradingCount > 0 ? (
-            <Chip tone={STAGE_TONE.grading}>{group.progress.gradingCount} grading</Chip>
-          ) : null}
-          <Chip tone="ok">{group.progress.succeededCount} succeeded</Chip>
-          {group.progress.failedCount > 0 ? (
-            <Chip tone="err">{group.progress.failedCount} failed</Chip>
-          ) : null}
-          {group.progress.cancelledCount > 0 ? (
-            <Chip tone="warn">{group.progress.cancelledCount} cancelled</Chip>
-          ) : null}
-        </div>
-        {phaseProgressLine(group.progress) ? (
-          <span className="mt-1 block font-mono text-[10.5px] text-faint">
-            {phaseProgressLine(group.progress)}
-          </span>
-        ) : null}
-        {group.maxConcurrency ? (
-          <span className="block pt-1 text-[10.5px] text-faint">
-            {`${group.progress.runningCount} of ${group.selectedTaskCount} tasks running · ` +
-              `at most ${group.maxConcurrency} trials at once`}
-          </span>
-        ) : null}
-      </td>
-      <td className="px-3.5 py-2.5 text-[11.5px] text-muted">
-        <PersonName person={owner} settled={ownersSettled} />
-      </td>
-      <td className="px-3.5 py-2.5 font-mono text-[11.5px] text-muted">
-        {group.environment}
-      </td>
-      <td className="px-3.5 py-2.5 font-mono text-[11px] text-faint">
-        <time dateTime={group.createdAt} suppressHydrationWarning>
-          {new Date(group.createdAt).toLocaleString()}
-        </time>
-      </td>
+        </td>
     </tr>
+    </>
   );
 }
 

@@ -163,7 +163,8 @@ it("scrolls run groups, leads with a deep link, and resets on page changes", asy
     if (this.tagName === "THEAD") return { height: 30 } as DOMRect;
     if (this.tagName === "TR" && this.parentElement?.tagName === "TBODY") {
       const index = Array.from(this.parentElement.children).indexOf(this);
-      return { height: this.querySelector("details[open]") ? 500 : 40 + index * 10 } as DOMRect;
+      if (this.hasAttribute("data-group-panel")) return { height: this.classList.contains("hidden") ? 0 : 500 } as DOMRect;
+      return { height: 40 + index * 10 } as DOMRect;
     }
     return { height: 0 } as DOMRect;
   });
@@ -204,7 +205,7 @@ it("scrolls run groups, leads with a deep link, and resets on page changes", asy
   });
   expect(groupCheckboxes).toHaveLength(50);
   expect(groupCheckboxes[0]).toHaveAccessibleName(`Select run group ${linkedGroupId.slice(0, 8)}`);
-  expect(groupsViewport).toHaveStyle({ maxHeight: "710px" });
+  expect(groupsViewport).toHaveStyle({ maxHeight: "810px" });
   expect(groupsViewport.querySelector("thead")).toHaveClass("sticky", "top-0", "bg-panel");
   expect(groupsViewport).not.toContainElement(screen.getByRole("button", { name: "Next" }));
   expect(groupsViewport).toHaveProperty("tabIndex", 0);
