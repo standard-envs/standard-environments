@@ -283,6 +283,33 @@ it("re-reads once when a first marked row's page also changes before the read in
   expect(invalidate).toHaveBeenCalledTimes(1);
 });
 
+/** A change delivered while a re-read is being asked for may postdate it, so it gets its own; so does a later one. */
+it("re-reads for a change delivered while a re-read is being asked for, and for each change after it", () => {
+  const replica = pageReplica((args) => pageRow(args, { scoresUpdating: true }));
+  synced.zero = replica;
+  const client = new QueryClient();
+  // A later answer than the row's 1000, so the row's first arrival needs no re-read and the first call is a change's.
+  client.setQueryData(["rest", "page"], { items: [], computed_at: new Date(2000).toISOString() });
+  const real = client.invalidateQueries.bind(client);
+  let delivered = false;
+  // Not mocked: the real invalidation runs after the first call delivers its change.
+  const invalidate = vi.spyOn(client, "invalidateQueries").mockImplementation((...args) => {
+    if (!delivered) { delivered = true; replica.publish((row) => pageRow(row, { scoresUpdating: true, total: 98 })); }
+    return real(...args);
+  });
+  /** Wire the follower as the leaderboard panels do. */
+  function Follower() {
+    useRestFollowsStoredRow(["rest", "page"], useZeroLeaderboardPage({ benchmarkId: PAGE_BENCHMARK, sort: ["mean_score:desc", "rank:asc"] }));
+    return null;
+  }
+  render(<QueryClientProvider client={client}><Follower /></QueryClientProvider>);
+  expect(invalidate).not.toHaveBeenCalled();
+  act(() => replica.publish((args) => pageRow(args, { scoresUpdating: true, total: 99 })));
+  expect(invalidate).toHaveBeenCalledTimes(2);
+  act(() => replica.publish((args) => pageRow(args, { scoresUpdating: true, total: 97 })));
+  expect(invalidate).toHaveBeenCalledTimes(3);
+});
+
 /** A key switched away and back starts afresh, so its next change still re-reads. */
 it("re-reads a page whose query key switched away and back", () => {
   const replica = pageReplica((args) => pageRow(args, { scoresUpdating: true }));

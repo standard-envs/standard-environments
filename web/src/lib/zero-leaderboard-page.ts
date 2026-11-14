@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, createElement, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, createElement, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { z } from "zod";
 import { hashKey, useQueryClient, type QueryKey, type UseQueryResult } from "@tanstack/react-query";
 
@@ -219,19 +219,25 @@ export function useRestFollowsStoredRow(queryKey: QueryKey, live: { page?: unkno
   // A board held for a run keeps its stamp while its page takes each score, so the page itself is watched.
   const row = live.row;
   const paged = useMemo(() => following && row ? hashKey([row.page]) : undefined, [following, row]);
-  // `owed` marks a change that re-reads; `firstAt` a first row, checked against REST's answer. The effect clears both.
-  const [seen, setSeen] = useState({ key, at, paged, flagged, stale, owed: false, firstAt: 0, marked: false });
+  // Every change counts in `asks`, never reset; `owedAsk` and `firstAsk` are the counts of this key's latest
+  // change that re-reads and latest first row, and `asked` the count already asked for.
+  const [seen, setSeen] = useState({ key, at, paged, flagged, stale, asks: 0, owedAsk: 0, firstAsk: 0, firstAt: 0, marked: false });
+  /** The state after a change that always re-reads, when `due`. */
+  const owe = (due: boolean) => due ? { asks: seen.asks + 1, owedAsk: seen.asks + 1 } : {};
   if (seen.key !== key || seen.at !== at) {
     const same = seen.key === key, arrived = same && seen.at === undefined && at !== undefined;
-    setSeen({ key, at, paged, flagged, stale, owed: same && (seen.owed || (at !== undefined && !arrived)), firstAt: arrived ? at : 0, marked: arrived && flagged });
+    setSeen({ ...seen, key, at, paged, flagged, stale, owedAsk: same ? seen.owedAsk : 0, ...owe(same && at !== undefined && !arrived),
+      ...arrived ? { asks: seen.asks + 1, firstAsk: seen.asks + 1, firstAt: at, marked: flagged } : { firstAsk: 0, firstAt: 0, marked: false } });
   }
   // A pass that changed no number keeps the stamp, so its flags are what retire a page's "updating" line
   // and update its stale warning; an "updating" mark alone reads nothing.
-  else if (seen.flagged !== flagged || seen.stale !== stale) setSeen({ ...seen, flagged, stale, owed: seen.owed || (seen.flagged && !flagged) || seen.stale !== stale });
-  else if (seen.paged !== paged) setSeen({ ...seen, paged, owed: seen.owed || (seen.paged !== undefined && paged !== undefined) });
-  const owed = seen.key === key && seen.owed, firstAt = seen.key === key ? seen.firstAt : 0, marked = seen.key === key && seen.marked;
-  useEffect(/** Re-read the REST page once for all the reasons gathered since the last re-read. */ () => {
-    if (!owed && !firstAt) return undefined;
+  else if (seen.flagged !== flagged || seen.stale !== stale) setSeen({ ...seen, flagged, stale, ...owe((seen.flagged && !flagged) || seen.stale !== stale) });
+  else if (seen.paged !== paged) setSeen({ ...seen, paged, ...owe(seen.paged !== undefined && paged !== undefined) });
+  const asked = useRef(0);
+  const { asks, owedAsk, firstAsk, firstAt, marked } = seen;
+  useEffect(/** Re-read the REST page once for all the changes not yet asked for. */ () => {
+    const owed = owedAsk > asked.current, checking = firstAsk > asked.current;
+    if (!owed && !checking) return undefined;
     const queryKey = JSON.parse(key) as QueryKey;
     // A first read in flight with no data would answer an invalidation itself, though its answer may predate the change;
     // a re-read with data is cancelled and restarted. A first-row check needs the settled answer's stamp.
@@ -240,11 +246,11 @@ export function useRestFollowsStoredRow(queryKey: QueryKey, live: { page?: unkno
       const state = client.getQueryState(queryKey);
       return state?.fetchStatus === "fetching" && (!owed || state.data === undefined);
     };
-    /** Re-read once if a change is owed or the first row is newer than REST's answer, then clear both. */
+    /** Record what is asked for, then re-read if a change is owed or the first row is newer than REST's answer. */
     const settle = (): void => {
+      asked.current = asks;
       const state = client.getQueryState(queryKey);
-      if (owed || (state?.dataUpdatedAt && !computedSince(state.data, firstAt, marked))) void client.invalidateQueries({ queryKey, exact: true });
-      setSeen((current) => current.key === key ? { ...current, owed: false, firstAt: 0 } : current);
+      if (owed || (checking && state?.dataUpdatedAt && !computedSince(state.data, firstAt, marked))) void client.invalidateQueries({ queryKey, exact: true });
     };
     if (!waits()) { settle(); return undefined; }
     const stop = client.getQueryCache().subscribe(/** Settle once, when the read in flight ends. */ (event) => {
@@ -254,7 +260,7 @@ export function useRestFollowsStoredRow(queryKey: QueryKey, live: { page?: unkno
       settle();
     });
     return stop;
-  }, [owed, firstAt, marked, key, client]);
+  }, [asks, owedAsk, firstAsk, firstAt, marked, key, client]);
 }
 
 /** Whether a REST page was computed no earlier than the stored row Zero shows (both server stamps); a marked

@@ -84,7 +84,9 @@ the change. Once the query has data, a change re-reads at once, even during a re
 TanStack cancels and restarts. A first row waits for any read in flight, since its check needs
 that answer's `computed_at`. However many reasons gather during one wait, its end is followed by
 one re-read; before, the stored-row and flag paths each kept a listener, so a first row and a
-page change arriving during the first read re-read twice.
+page change arriving during the first read re-read twice. Each change adds to a count that never
+resets, and the follower records the count it covered at the moment it asks, so a change that
+arrives while a re-read is being asked for gets its own re-read rather than being lost.
 The follower stops listening to the query cache before that re-read, because the
 invalidation notifies the cache while it runs and a listener still installed re-read twice.
 On the row's first arrival it re-reads only
