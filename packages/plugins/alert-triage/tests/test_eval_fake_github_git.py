@@ -521,3 +521,18 @@ def test_the_fake_will_not_start_with_a_hook_git_cannot_run(world, monkeypatch):
 
     with pytest.raises(ValueError, match="pre-receive"):
         GithubGit(world.log, root=world.tmp / "served", access=lambda s, r: None, workflows=lambda s, r: None)
+
+
+def test_a_workflow_file_whose_name_git_would_print_in_quotes_is_refused_too(world):
+    """Git quotes a name holding a non-ASCII letter when it lists it; the check reads the name itself."""
+    copy = world.copy()
+    (copy / ".github" / "workflows").mkdir(parents=True)
+    (copy / ".github" / "workflows" / "café.yml").write_text("on: push\n")
+    git(copy, "add", "-A")
+    git(copy, "commit", "-q", "-m", "Fix: the workflow")
+    before = world.fake.refs(REPO)
+
+    refused = git(copy, *signed_in(OWNER), "push", "origin", "main", check=False)
+
+    assert refused.returncode != 0 and "without `workflow` scope" in refused.stderr
+    assert world.fake.refs(REPO) == before
