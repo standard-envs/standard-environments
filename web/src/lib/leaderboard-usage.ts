@@ -40,24 +40,10 @@ export function leaderboardDurationLabel(seconds: number | null | undefined): st
   return seconds == null ? "Not recorded" : formatDuration(seconds * 1000);
 }
 
-/** Label the per-round tokens, completion time and cost cells; with no complete round they sum each covered task's mean, labelled with that coverage, or show dashes when nothing was summed. */
-export function leaderboardRoundUsageCells(
-  row: { completed_rounds: number; covered_tasks: number; task_count: number },
-  usage?: LeaderboardUsage | null,
-) {
-  const missing = row.task_count - row.covered_tasks, tasks = `${row.task_count} ${row.task_count === 1 ? "task" : "tasks"}`;
-  if (!row.completed_rounds && usage?.per_round) {
-    /** *label* with the coverage it was summed over, unless nothing was recorded. */
-    const over = (value: number | null | undefined, label: string) => (value == null ? label : `${label} · over ${row.covered_tasks} of ${tasks}`);
-    const round = usage.per_round;
-    return {
-      title: `No complete round: tokens, completion time and cost sum the means of the ${row.covered_tasks} covered ${row.covered_tasks === 1 ? "task" : "tasks"}; ${missing} of ${tasks} ${missing === 1 ? "has" : "have"} no counted attempt. ${leaderboardUsageTitle(usage)}`,
-      tokens: over(round.total_tokens, leaderboardTokenLabel(round.total_tokens)),
-      duration: over(round.completion_seconds, leaderboardDurationLabel(round.completion_seconds)),
-      cost: over(round.cost_usd, leaderboardCostLabel(usage)),
-    };
-  }
-  if (!row.completed_rounds) return { title: `No complete round: ${missing} of ${tasks} ${missing === 1 ? "has" : "have"} no counted attempt. Tokens, completion time and cost are means per complete round.`, tokens: "—", duration: "—", cost: "—" };
+/** Label the per-round tokens, completion time and cost cells; with no complete round they sum each covered task's mean, or show dashes when nothing was summed. */
+export function leaderboardRoundUsageCells(row: { completed_rounds: number }, usage?: LeaderboardUsage | null) {
+  if (!row.completed_rounds && !usage?.per_round) return { title: leaderboardUsageTitle(usage), tokens: "—", duration: "—", cost: "—" };
+  // A summed row carries no coverage caveat: its Tasks count states the coverage.
   return {
     title: leaderboardUsageTitle(usage),
     tokens: usage ? leaderboardTokenLabel(usage.per_round?.total_tokens) : "Not recorded",
@@ -67,10 +53,10 @@ export function leaderboardRoundUsageCells(
 }
 
 /** One line of usage for a row with no complete round, over the tasks it covered; null when nothing was summed. */
-export function leaderboardCoveredUsageLine(row: { completed_rounds: number; covered_tasks: number; task_count: number }, usage?: LeaderboardUsage | null): string | null {
+export function leaderboardCoveredUsageLine(row: { completed_rounds: number }, usage?: LeaderboardUsage | null): string | null {
   const round = usage?.per_round;
   if (row.completed_rounds || !usage || !round) return null;
-  return `tokens ${leaderboardTokenLabel(round.total_tokens)} · completion ${leaderboardDurationLabel(round.completion_seconds)} · cost ${leaderboardCostLabel(usage)}, over ${row.covered_tasks} of ${row.task_count} ${row.task_count === 1 ? "task" : "tasks"}`;
+  return `tokens ${leaderboardTokenLabel(round.total_tokens)} · completion ${leaderboardDurationLabel(round.completion_seconds)} · cost ${leaderboardCostLabel(usage)}`;
 }
 
 /** Explain denominators, cache inclusion, retry accounting and pricing provenance. */

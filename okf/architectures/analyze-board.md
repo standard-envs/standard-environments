@@ -1105,8 +1105,8 @@ The sectors run Cost and tokens, Time and speed, Outcome and quality, Consistenc
 reruns, Head to head and significance, Behaviour, Grader agreement, Tasks, then Sector
 (the taxonomy section, last since 2026-11-04). Cost and
 tokens opens with cards read from `usage`. Per round ranks each run group's one-round
-total on a log axis, and a total summed over fewer tasks than the benchmark holds prints
-its count beside it ("$50.50 · 2 of 255 tasks"). A round's total sums each task's mean over
+total on a log axis; a total summed over fewer tasks than the benchmark holds prints no
+count beside it, and its hover card gives "Tasks summed 2 of 255". A round's total sums each task's mean over
 its counted attempts; until 2026-11-02 it added retried spend too, which made RandomBench's
 Model group 1 read $171.60 over 254 tasks against $0.608 a trial. Retries per round ranks,
 on a linear axis, what the attempts a retry replaced spent for one round (`retried`), its
@@ -1160,11 +1160,9 @@ states, tables and the lineup bar. Every chart's (i) explains the chart where th
 names one (`card.info`), and the measure it draws otherwise. A card that draws some lineup
 run groups but not others names the missing ones under it ("No value here for: …"), and
 so does a card that draws none of them. A Ranked row of a run group scored on only some tasks
-prints "scored on n of N tasks" beside its value (`board-charts.shortOf`, from `covered_tasks`,
-which counts tasks with a scored attempt, so a task it ran and only failed is outside n; worded
-"ran" until 2026-11-13). One whose measure covers fewer tasks than it was scored on (368 stored
-rows of complete run groups, mostly cost and grader criteria, 2026-11-01) prints "recorded on n
-of N tasks". The pair bars of the scores card use the same "scored on" phrase (`scoredOn`). The shared table's count column reads "Tasks
+prints no coverage note beside its value; its hover card's subtitle carries "(n/N tasks)". One whose
+measure covers fewer tasks than it was scored on (368 stored rows of complete run groups, mostly cost and
+grader criteria, 2026-11-01) prints "recorded on n of N tasks" (`board-charts.shortOf`, from `covered_tasks`). The shared table's count column reads "Tasks
 both measured": the tasks where both run groups have a value for the measure.
 Every run group keeps one colour on every card, set by its place on the board, so joining
 or leaving the lineup never repaints it. The lineup adds weight instead: its members are
@@ -1289,12 +1287,11 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   every other chart. The card has the board's All / Lineup switch (`scope: true`) and follows
   the lineup until it is pressed, so `pairScores` takes the run groups from `scopeIds` as
   the ranked cards do. A run group with no cell for the pair has no bar, and a lineup member
-  without one is named under the chart. A bar over fewer of the pair's tasks than the chip's
-  count prints "scored on n of N tasks" beside its value, and every bar's hover card has a
-  Scored tasks line, "n of N". `n_tasks` counts reward cells, which come only from scored
+  without one is named under the chart. A bar prints its value alone, even over fewer of the
+  pair's tasks than the chip's count, and every bar's hover card has a Scored tasks line, "n of N". `n_tasks` counts reward cells, which come only from scored
   attempts, so a task the run group ran and only failed is outside it; the wording says
   scored, not ran, for that reason. A board stored before cells carried `n_tasks` draws its
-  bars with neither. Each chip's accessible name is "Domain · Capability, N tasks", so the
+  bars with no Scored tasks line. Each chip's accessible name is "Domain · Capability, N tasks", so the
   count never runs into the capability, and its description is both terms' registry
   definitions (`aria-describedby` on a hidden sibling): a button's children are
   presentational, so the nested `SectorName` titles never reach a screen reader there.

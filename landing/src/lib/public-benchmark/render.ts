@@ -107,11 +107,6 @@ export function usageCells(row: LeaderboardRow): { tokens: string; exactTokens: 
   };
 }
 
-/** What a row with no complete round tells a screen reader in its Tasks cell: its usage covers only the tasks it reached. */
-export function coverageNote(row: LeaderboardRow): string | null {
-  return summedUsage(row) ? `Tokens, time, cost: ${taskCount(row.covered_tasks)} only` : null;
-}
-
 /** A benchmark's size in words. */
 function taskCount(count: number): string {
   return `${count} ${count === 1 ? "task" : "tasks"}`;
@@ -245,19 +240,17 @@ function boardTable(doc: Document, board: Leaderboard, sort: string | null, onSo
   const boardRow = (index: number) => {
     const row = board.rows[index];
     const usage = usageCells(row);
-    const note = coverageNote(row);
-    const summed = note ? `Summed over ${row.covered_tasks} of ${taskCount(row.task_count)}, with no complete round` : null;
     return el(doc, "tr", row.unfinished ? "unfinished" : "",
       cell(doc, "num pinRank", null, String(row.rank ?? DASH)),
       cell(doc, "pinModel modelCell", null, el(doc, "span", "modelName", row.model), el(doc, "span", "modelMeta", `${row.harness} · ${row.reasoning}`)),
       cell(doc, "num", null, meanLabel(row, board.rows)),
       cell(doc, "num", null, String(row.rounds)),
-      // A partial row carries no visible note: its count (184/330), a dash for a rank and its muted text mark it.
-      cell(doc, "num", null, `${row.covered_tasks}/${row.task_count}`, ...(note ? [el(doc, "span", "srOnly", ` ${note}`)] : [])),
-      cell(doc, "num", usage.exactTokens ? `${usage.exactTokens} tokens${summed ? `. ${summed}` : ""}` : summed, ...tokenText(doc, usage)),
-      cell(doc, "num", summed, usage.duration),
+      // A summed row carries no coverage caveat: this count states the coverage.
+      cell(doc, "num", null, `${row.covered_tasks}/${row.task_count}`),
+      cell(doc, "num", usage.exactTokens ? `${usage.exactTokens} tokens` : null, ...tokenText(doc, usage)),
+      cell(doc, "num", null, usage.duration),
       // `cost_estimated` is set when any one counted receipt was estimated, so the cell shows the cost alone.
-      cell(doc, "num", summed, usage.cost),
+      cell(doc, "num", null, usage.cost),
       cell(doc, "num", null, rateLabel(row.pass_at_1)));
   };
   const table = el(doc, "table", "boardTable", el(doc, "thead", "", heading), el(doc, "tbody", "", ...order.map(boardRow)));

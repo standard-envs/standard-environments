@@ -385,7 +385,7 @@ the count of tasks with no domain, and every domain and capability pair of five 
 pairs by key. Each pair gives each model's mean reward over it (four decimals) with `scored`, or null where the model
 has none, in the order of `models`. `scored` means what the leaderboard's `covered_tasks` means, over the pair: scored
 coverage, the tasks with an attempt that has a reward. A failed attempt is ungraded and not counted, so a page words the
-count as tasks scored, never tasks run or attempted (the app's "scored on 4 of 6 tasks"). `terms.domain` and
+count as tasks scored, never tasks run or attempted (the app's "Scored tasks 4 of 6" on hover). `terms.domain` and
 `terms.capability` hold each listed key's label and definition from `TAXONOMY_REGISTRY`, the registry
 `GET /custom-benchmarks/taxonomy` reads; that route needs a session, which a signed-out visitor lacks. There is one map
 per axis because the registry keeps a key unique only within its axis. A key the code's registry lacks (a stored label
@@ -444,9 +444,8 @@ On every lane, `render.ts` lays out the leaderboard part's values differently fr
 (`web/src/components/leaderboard-table.tsx`, which keeps its layout). It shows the header and five rows and scrolls the rest inside the frame;
 every row stays reachable and print shows them all. One cell holds the model with its harness, version and reasoning
 beneath, and that heading offers the three stored sorts. Tokens per round read compact at four significant digits
-(454.7M, 1.477B), with the exact count in the cell's title and in screen-reader text. A row with no complete round states its coverage only to a screen reader, in its Tasks
-cell ("Tokens, time, cost: 184 tasks only"), with no visible note, where the app repeats "over 184 of 330 tasks" in each of the three cells;
-those cells' titles still say they were summed over the covered tasks with no complete round. A part's `cost_estimated` changes nothing a visitor sees, on every lane and harness: the cost shows no "estimated" label (`leaderboard_usage.aggregate_usage` sets the flag for a whole row when any one counted receipt's cost was estimated). Sort headings carry no border, only a tint on hover and keyboard focus. The task list prints a
+(454.7M, 1.477B), with the exact count in the cell's title and in screen-reader text. A row with no complete round shows its summed tokens, time and cost
+with no coverage note, shown, spoken or in a title, on every lane, as the app's tables do; its Tasks cell (184/330) states the coverage. A part's `cost_estimated` changes nothing a visitor sees, on every lane and harness: the cost shows no "estimated" label (`leaderboard_usage.aggregate_usage` sets the flag for a whole row when any one counted receipt's cost was estimated). Sort headings carry no border, only a tint on hover and keyboard focus. The task list prints a
 task's stored title under its name only when the two differ, where the app always shows both. Each task's graded runs
 scroll sideways in a frame of their own.
 
@@ -455,12 +454,13 @@ between the leaderboard and the task list, through `landing/src/lib/public-bench
 the section is absent, and so it is for a part whose `domains` is empty because no task has a domain label: that part has
 no slice to draw and reports nothing. The part is read as the writer stored it, like every other part, with no validator. The tables draw
 first, and a part the section cannot draw hides only the section and reports with `console.error`. A pie counts each domain's
-tasks, and its centre counts only the labelled tasks. A line under it says how many tasks have no domain and that the pie
-leaves them out. The domain with the most tasks is picked on load, and a click on its button or slice picks another. A bar
+tasks, and its centre counts only the labelled tasks. Tasks with no domain stay out of the pie with no line printed about
+them (`unlabelled` stays in the part). The domain with the most tasks is picked on load, and a click on its button or slice picks another. A bar
 chart shows each model's mean on one listed capability of the picked domain, `means[i]` belonging to `models[i]`. A model
-with no entry has no bar, and a partial one reads "scored on 3 of 10 tasks", never "ran". A domain with no listed capability
-says so instead of bars, and so does a listed capability that no model has a score on. The section's sub-line, "Charts update when a run finishes.", states the hold: while a run on a
-member's family is going, the writer keeps the part's figures from before it while the leaderboard above moves. A live update
+with no entry has no bar, and a partial one's bar carries no note: its hover card gives "3 of 10 tasks scored", never "ran". A domain with no listed capability
+says so instead of bars, and so does a listed capability that no model has a score on. The section has no caption and its
+tiles no notes under their titles. While a run on a member's family is going, the writer keeps the part's figures from
+before it while the leaderboard above moves, and the page says nothing of that hold. A live update
 keeps the domain and capability on screen, whether the reader picked them or they were the defaults, while they exist, and
 redraws the charts in place, so a domain that grows past the shown one does not take its place. The ECharts code loads only
 when the section comes within 300px of the screen (`landing/DESIGN.md` § Charts). If that code cannot load or start, the
@@ -1678,11 +1678,10 @@ totals, and evidence shows each attempt's duration and Details its average. In a
 with a complete round, an attempt outside it still shows its stored duration in evidence but adds
 to no total (`order_page` times ranked and in-progress rows alike). A row with no complete round
 (2026-11-02) instead sums each covered task's mean over its attempts, for tokens, completion time
-and cost, labelled `over N of T tasks` and shown in the lighter font an unfinished row takes; a task is the selected task `covered_tasks` counts
+and cost, shown in the lighter font an unfinished row takes with no coverage label (the row's task count states it); a task is the selected task `covered_tasks` counts
 (evidence `task_key`), so versions a group combines give one mean. This holds on every lane: Model groups shows it in the
 table cells, and Standard's `In progress · unranked` list on a line under the row
-(`leaderboardCoveredUsageLine`). Its title names how many selected tasks have no
-counted attempt (`task_count - covered_tasks`) and, with no round to divide by, says completion
+(`leaderboardCoveredUsageLine`). Its title is the usage title alone, naming no uncovered tasks, and, with no round to divide by, says completion
 time includes setup and grading instead of the per-round sentence: a run can finish with one task's attempts
 excluded, for example ungraded, so no round completes. A row with nothing counted still shows
 `—`, and `Not recorded` stays for usage an attempt did not record. Pages stored before this
