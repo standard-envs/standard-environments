@@ -29,7 +29,7 @@ from ge_api.db.tables import (
     TrialOutcome,
     User,
 )
-from ge_api.services import analyze_stats, custom_benchmark_leaderboard
+from ge_api.services import analyze_parts, analyze_stats, custom_benchmark_leaderboard
 from ge_api.services.analyze_parts import marks_of
 from ge_api.services.analyze_rebuild import rebuild_all_marked
 from ge_api.services.analyze_stats import mark_untimed_pages
@@ -647,6 +647,34 @@ async def test_stored_groups_summary_equals_live_read_groups(
         summary_only=True,
     )
     assert hidden.json() == expected.model_dump(mode="json")
+
+
+async def test_a_held_boards_groups_summary_asks_for_no_rebuild(
+    client, session, users, monkeypatch
+):
+    """A summary whose boards a pass has held for a run is served and asks for nothing;
+    the next score makes its read ask again."""
+    asked = []
+    monkeypatch.setattr(
+        "ge_api.services.stored_leaderboard.start_rebuilds", asked.append
+    )
+    benchmark, _group_id, _runs = await _saved(client, session)
+    boards = [row.board_id for row in await _rows(session, benchmark)]
+    scored = [("org", "a", ["d1"])]
+    mark = analyze_parts.mark_boards
+    await mark(session, boards, analyze_parts.SCORE, scored)
+    for board, (digest, _) in (await marks_of(session, boards)).items():
+        await analyze_parts.hold_mark(session, board, digest)
+    await session.flush()
+    session.info["score_projector"] = False
+    url = f"/custom-benchmarks/{benchmark.benchmark_id}/leaderboard/groups/summary"
+    response = await client.get(url, headers=as_user(OWNER))
+    assert response.status_code == 200, response.text
+    assert asked == []
+    await mark(session, boards, analyze_parts.SCORE, scored)
+    await session.flush()
+    await client.get(url, headers=as_user(OWNER))
+    assert asked == [[("benchmark", benchmark.benchmark_id)]]
 
 
 async def test_backfill_marks_boards_stored_before_orders_and_the_rebuild_fills_them(

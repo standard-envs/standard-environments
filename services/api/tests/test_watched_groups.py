@@ -800,6 +800,25 @@ async def test_a_board_the_pass_left_marked_holds_its_launch_and_fails_the_pass(
     assert len(await _analyses(session)) == 1
 
 
+async def test_a_board_held_for_a_run_waits_and_does_not_fail_the_pass(
+    client, session, users, api_app
+):
+    """A score mark is a board held for a run its stored runs may not name yet: the
+    check launches nothing and raises nothing, since that run's end asks again."""
+    await _set_up_plugin(client)
+    benchmark, tasks, _, group = await _watched_run(client, session)
+    board = await session.scalar(
+        sa.select(AnalyzeGroupStats.board_id)
+        .where(AnalyzeGroupStats.group_id == UUID(group))
+        .limit(1)
+    )
+    await mark_boards(session, [board], "score", [(tasks[0].org, tasks[0].name, [])])
+
+    await _launch(api_app, session, "benchmark", benchmark.benchmark_id)
+    assert await _analyses(session) == []
+    assert (await _row(session, group)).launched_digest is None
+
+
 async def test_two_first_watches_at_once_keep_the_first(
     client, session, users, monkeypatch
 ):

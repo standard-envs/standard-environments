@@ -32,7 +32,7 @@ covers:
   - "services/api/tests/test_analyze_judging.py"
   - "services/api/tests/test_analyze_sectors.py"
   - "services/api/migrations/versions/20261112_drop_board_config_sampled.py"
-  - "services/api/tests/test_analyze_light_build.py"
+  - "services/api/tests/test_analyze_hold_during_run.py"
   - "services/api/src/ge_api/services/board_inputs.py"
   - "services/api/migrations/versions/20261103_trial_failure_class.py"
   - "services/api/migrations/versions/20261103_analyze_board_cells.py"
@@ -802,14 +802,13 @@ parts (`_store_board` -> `analyze_cells.store_inputs`), for Standard, dataset an
 boards alike, and a built board that has none is marked once at start-up (one whose
 document names no configuration stores none and is skipped: 4 on production, 2026-11-04),
 like a board
-missing a section. The page still reads the document; a light build (below) reads these
-rows to recalculate what a scored trial touched. A
+missing a section. The page still reads the document. A
 write touches only rows whose values moved (2026-11-04): a trial row updates when its task,
 run group, job or attempt flag changed, a cell when its `n, mean, sd, lo, hi` did, and only
 cells a recalculation left out are deleted, so a rebuild of an unchanged board writes none.
 `write_cells` reads the configuration's stored `(task, key)` pairs, leaves out the ones it
 just calculated, and deletes the rest by key through the primary key, sending no delete
-when none is gone (2026-11-12). The delete used to take the kept list and join it. A
+when none is gone (2026-11-12). Since 2026-11-13 it always covers the whole configuration: the task scope and the changed-task list served only the removed mid-run build. The delete used to take the kept list and join it. A
 prepared statement's generic plan does not know the list's length, and which join it picks
 turns on small differences in the table's statistics. Production picked a hash join: 4,075
 runs at a mean 17 ms over six hours (Query Insights, 2026-11-12). A copy of the same data
@@ -836,39 +835,73 @@ mark, whose value gathers what each job changed as (task org, task name, digests
 digests are the new projection's and those of the outcomes it replaced, so a trial re-keyed
 to another digest (`completed_rounds._rekey_recent_trials`) names its old configuration
 too. The pass hands each board its changes (`analyze_parts.SCORED`), and `_document` then
-builds it light (`_light_document`), for Standard, dataset and model boards alike.
+holds the board, for Standard, dataset and model boards alike.
 
-A light build computes the leaderboard page and the selection as a whole build does, since
-the stored page every leaderboard read serves is rewritten by the same pass. It stores the
-inputs first (`store_inputs(whole=False, tasks, only)`): every configuration's trials, and
-the cells of the changed families for the configurations holding a changed digest, plus
-any task whose counted trials moved (a completed round brings a whole round of tasks in).
-It then reads the stored cells (`SCOPED_CELLS`, with the board's measure rule applied) and
-writes:
+**A board under a score mark keeps its statistics until the run ends (2026-11-13).** The
+pass still computes the leaderboard page and the selection and stores the page, so every
+leaderboard read stays current as scores arrive; `_document` returns no document for a built
+board and `_store_board` leaves its parts, trial ids and `computed_at` alone. The run's last
+job sets a data mark (above), and that pass builds the statistics once. The Analyze page
+says so while the mark is a score mark: "A run is in progress. The leaderboard updates as
+scores arrive; these statistics are calculated once, when the run finishes." This holds on
+every execution lane, since it reads only stored trials and the run's job states. A board
+not yet built still builds whole. The reason: on a 166-job run a score landed during every
+pass, the mark never cleared, its list of changes grew (38, 39, 40 across three reads) and
+the board showed "Scores are being recalculated" for the whole run.
 
-- for the touched configurations: their `configs`, `repeats` and `outcomes` rows, their
-  `cells` and `tool_names` parts and their usage rounds; for the touched tasks: their
-  `task_field` parts and task entries;
-- for the board, from three measures of every configuration: `frontier`, the usage pair
-  sums, `metrics` and `configurations`;
-- nothing for `pairs`, `metric_field`, `sectors` and `stats`: the sections that compare
-  run groups keep their stored values until the run ends.
+A board is held only while a run that ran one of the changed tasks is unsettled: a job still
+going, or a failed one awaiting its automatic retry
+(`run_group_reruns.run_going_on`, beside `unsettled`); a score mark that outlived its run, as one gathered under
+a stronger mark can, builds whole on its next pass, so no board stays held after its run.
+The unit is the whole run (2026-11-13, decided in review): a board is held for the whole of
+any run that scored one of its families, including a run on another benchmark or model
+setup that shares that family, and also while that run's remaining jobs are only on tasks
+the board does not hold. It is built at that run's end, which marks every board holding a
+family the run ran. This applies to every lane, and no time limit is set on a hold.
+That question is one statement: the runs that ran those tasks are matched in the same read
+that looks for their unsettled jobs, so a task's past runs are never listed first.
+When two runs overlap on a task, the end of either builds the board with the other's scores
+so far and removes the notice, and the other's next score holds the board again. A board
+many owners run on is therefore never held from one run into the next. This applies to every
+lane, because the hold reads job status only.
+The held board's score mark is not cleared by the pass that held it (`analyze_parts.HELD`),
+so the notice stays up between scores; a model setup is still stamped built. That pass
+writes `held` on the mark (`analyze_parts.hold_mark`, only if the digest is the one it saw),
+and a reader's asks leave such a mark out (`OWED`): the Zero permission pass, which runs
+every 5 seconds per open page, the stored-page reads and the status read ask no pass for
+a held board, where before each ask rebuilt its page again. The next score takes `held`
+off (`mark_boards`), so its pass is owed and asked for as any other. The hold also cuts
+the mark's `changes` to one entry per task family with no digests (2026-11-13): a hold
+reads only the families, and a held mark lives as long as its run, so kept whole the
+list grew with every score and was rewritten at each one. A pass that runs for
+the owner still reads a held board, so a score mark that outlived its run is built whole
+by the owner's next pass, no longer by a reader's ask. The run's
+end replaces it with a data mark, which the whole build clears, and a run whose last job
+fails or is cancelled ends the same way. What a held board does not show until then: a
+run group whose first trial lands mid-run is on the leaderboard page at once and in the
+statistics at the run's end, and the row's `trial_ids` and `run_group_ids` wait with the
+document they describe, so the "Worth analyzing" count does too. The row's page columns
+(`page_trial_ids`, `named_run_group_ids`, `task_ids`, `page_id`) do move with each held
+pass, so during a run the page covers trials the document does not: a leaderboard read
+is checked against the page's set, a board read against the document's. The status read
+says `run_in_progress` for a held board, so a viewer Zero does not serve gets the same
+notice, which also tells that viewer to reload when the run finishes: nothing reads their
+status again then, as the page sets no timer. Where the replica has delivered the board's
+parts, the page takes the notice from them and not from the status read (2026-11-13):
+the run's end swaps the score mark for a data mark without refetching the status, and the
+build clears the mark while the refetch it starts still holds the old `run_in_progress`,
+which would otherwise keep the notice up through the build, or after it if that refetch
+fails. The field says only that a run on
+some board task is unsettled; it names no run, owner or task. The status read
+asks for no rebuild once a pass has held the board (a score mark no pass
+has held yet is asked for, which recovers a lost start); a watched group's launch waits on a score mark where
+any other mark fails it.
 
-`store_light` writes the main part and only the split parts the build recalculated; no
-other stored part is read or deleted. A light build gives way to a whole one when the
-board is not built or stores other configurations than the selection names (short keys
-are cut from the whole set, so a new run group's first trial builds whole); when the
-measures the board keeps would change, since the rule that drops a grader's measure is
-board-wide and one trial can take a measure onto two tasks for every group (`BOARD_KEYS`,
-`MIXED_KEYS`); and when the compared set or its count of shared tasks moved (compared as a
-set, since ranks shift as a run fills in). On the 2026-11-10 production copy a light pass
-took a median 1.6 s on boards whose whole pass took 9 to 11 s (18 run groups and 46,603
-cells; a model setup of 7 groups and 46,953 cells) and 1.3 s on a one-group board (whole:
-3 to 4.5 s); what is left is the page and the selection. It stored the whole build's
-document to nine places in 18 of 18 samples, each of which first spoiled everything a
-light build recalculates for one run group on one task. Two whole builds of the same
-trials already differ in the last bit of a standard deviation, which Postgres sums in row
-order (`light_parity.py`, 2026-11-12).
+From 2026-11-12 to 2026-11-13 a score mark took a light build instead (`_light_document`,
+`store_light`, `store_inputs(whole=False)`), which recalculated the touched run group's
+rows from stored cells and left the comparing sections for the run's end. On the
+2026-11-10 production copy it took a median 1.6 s against 9 to 11 s for a whole pass, most
+of it the page and the selection, which a held pass still computes. It is removed.
 
 A run's last job marks `data` on every board holding a family of that run
 (`watched_groups.runs_ended`, `run_families`), so the comparing sections are built once
@@ -896,7 +929,7 @@ until the deploy still reads, until its next mark or clear moves it). A mark is 
 set over a `data` or `definition` one leaves its reason and its digest as they are and adds
 its changes to the column. The whole build that mark asks for can then still clear it,
 and when it does, `clear_mark` leaves the gathered changes as a `score` mark with a new
-digest, so the next pass recalculates only those. Before this (2026-11-12), a job scored
+digest, so the next pass holds the board as for any score in a run still going. Before this (2026-11-12), a job scored
 while a whole build ran moved the digest, the build could not clear the mark, and it stayed
 `data`: in a four-minute production trace two of three busy boards never left whole builds.
 A `data` or `definition` mark set during a build still moves the digest and asks for another
@@ -925,7 +958,7 @@ nothing. A REST read (`/analyze`, `/analyze/status`, the stored leaderboard page
 groups summary) that sees a mark, once the viewer's read rule has passed, and the Zero
 permission pass (`/sync/authorize`) for each marked board it allows, start one too
 (`start_marked`, `request_rebuilds`) and answer at once with what is stored; those two are the
-retry for a lost start. The start is `AnalyzeBoardRebuildWorkflow` on the control queue, id
+retry for a lost start, and skip a board a pass has already held for a run (below). The start is `AnalyzeBoardRebuildWorkflow` on the control queue, id
 `analyze-rebuild-{kind}-{owner}` with `USE_EXISTING` and an `ask` signal, so any number of asks
 share one run. The first ask runs at once. After each pass the run stays open for `REBUILD_GAP`
 (30 s), so the asks of a run's job ends share the next pass, and a mark or an ask that arrived
