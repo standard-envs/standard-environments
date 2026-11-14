@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import base64
 import json
+import threading
+import time
 
 import httpx
 import pytest
-from at_support import world_module
+from at_support import PLUGIN, world_module
 from step_world import step_module
 
 Call, Log = world_module("exchange").Call, world_module("exchange").Log
@@ -215,6 +218,40 @@ def test_a_verb_the_path_does_not_take_reads_and_adds_nothing(wired, verb, path)
 
     assert answer.status == 404 and "payload" not in answer.body
     assert wired.fake.state() == before and wired.logged()[0]["method"] == "unknown"
+
+
+def test_adds_arriving_together_each_get_a_version_of_their_own(tmp_path):
+    """The server answers in threads, so the fake takes one request at a time."""
+    log = Log(tmp_path / "calls.jsonl")
+    slow = lambda: time.sleep(0.01) or 1794175346.0  # noqa: E731
+    fake = FakeSecrets(log, project=PROJECT, secrets=SEEDED, accounts=ACCOUNTS, clock=slow)
+    path = f"/v1/projects/{PROJECT}/secrets/{store.GMAIL_TOKEN_SECRET}:addVersion"
+    answers: list[tuple[str, str]] = []
+
+    def add(value: str) -> None:
+        """Add one version and keep the version name the fake answered with."""
+        body = json.dumps({"payload": {"data": base64.b64encode(value.encode()).decode()}}).encode()
+        call = Call("POST", "secretmanager.googleapis.com", path, {"authorization": f"Bearer {WIDE}"}, body)
+        answers.append((value, fake.answer(call).body["name"]))
+
+    threads = [threading.Thread(target=add, args=(f"1//refresh-{n}",)) for n in range(8)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    stored = fake.state()["secrets"][store.GMAIL_TOKEN_SECRET]
+    assert sorted(stored[1:]) == sorted(value for value, _ in answers) and len(stored) == 9
+    assert all(stored[int(name.rsplit("/", 1)[1]) - 1] == value for value, name in answers)
+    assert [json.loads(line)["version"] for line in log.path.read_text().splitlines()] == list(range(2, 10))
+
+
+def test_the_fake_answers_only_for_the_host_its_contract_names():
+    """`HOSTS` is the contract's `Fake answers for:` line."""
+    contract = (PLUGIN / "evals" / "world" / "secret-manager.md").read_text().splitlines()
+    (line,) = [line for line in contract if line.startswith("**Fake answers for:**")]
+
+    assert line.removeprefix("**Fake answers for:**").split() == list(FakeSecrets.HOSTS)
 
 
 def test_a_call_the_plugin_never_makes_is_refused_and_logged_by_its_path(wired):

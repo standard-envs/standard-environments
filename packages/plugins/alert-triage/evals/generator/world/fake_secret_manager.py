@@ -58,8 +58,8 @@ class SecretManager:
         """Answer one request, one at a time; the log names the secret and the account, never a value."""
         scheme, _, bearer = call.headers.get("authorization", "").partition(" ")
         account = self._accounts.get(bearer) if scheme == "Bearer" else None
-        read, add = ACCESS.fullmatch(call.path), ADD.fullmatch(call.path)
-        found = read if call.method == "GET" else add if call.method == "POST" else None
+        adding = call.method == "POST"
+        found = (ADD if adding else ACCESS).fullmatch(call.path) if call.method in ("GET", "POST") else None
         with self._lock:
             if call.host not in self.HOSTS:
                 answer = _refusal(404, "NOT_FOUND", "no such host")
@@ -71,8 +71,8 @@ class SecretManager:
                 entry = {"method": "unknown", "verb": call.method, "path": call.path}
             else:
                 project, name = found[1], found[2]
-                answer = self._carry_out(call, account, project=project, name=name, adding=found is add)
-                entry = {"method": "addVersion" if found is add else "access", "secret": name}
+                answer = self._carry_out(call, account, project=project, name=name, adding=adding)
+                entry = {"method": "addVersion" if adding else "access", "secret": name}
                 if answer.status == 200:
                     entry["version"] = len(self._versions[name])
             who = account.name if account else None
