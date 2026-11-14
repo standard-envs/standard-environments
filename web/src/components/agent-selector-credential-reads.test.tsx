@@ -189,6 +189,7 @@ describe("AgentSelector own-key route picks", () => {
   it("moves a card onto an own key when its release changes during the read (#1784 review)", async () => {
     const user = userEvent.setup();
     const otherModel = "cheaperinference/other-model";
+    const olderModel = "cheaperinference/older-model";
     /** Goose's versioned row, with the other key carrying `other`. */
     const versionedRow = (other: string[]): AgentRosterEntry => ({
       ...gooseRow([
@@ -202,10 +203,11 @@ describe("AgentSelector own-key route picks", () => {
       },
     });
     const waiting: Array<() => void> = [];
+    // Each release lists a different model on the other key, so the card shows which read it took.
     const load = vi.fn(
-      () =>
+      (_name: string, _credentialId?: string, version?: string) =>
         new Promise<AgentRosterEntry>((settle) =>
-          waiting.push(() => settle(versionedRow([otherModel])))),
+          waiting.push(() => settle(versionedRow([version === "1.3.0" ? olderModel : otherModel])))),
     );
     const release = () => act(async () => waiting.splice(0).forEach((answer) => answer()));
     const onChange = vi.fn();
@@ -243,7 +245,7 @@ describe("AgentSelector own-key route picks", () => {
       expect(onChange).toHaveBeenLastCalledWith([
         expect.objectContaining({
           credentialId: OTHER_CREDENTIAL_ID,
-          providerModelId: otherModel,
+          providerModelId: olderModel,
           harnessVersion: "1.3.0",
         }),
       ]),
