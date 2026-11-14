@@ -48,6 +48,9 @@ class Slack:
                 self._log.add("slack", {"method": method, "host": call.host, "path": call.path, "body": sent})
                 return Answer(404, {"ok": False, "error": "no_service"})
             method = call.path.removeprefix("/api/")
+            if call.method != "POST":
+                self._log.add("slack", {"method": method, "verb": call.method, "body": sent})
+                return Answer(405, {"ok": False, "error": "method_not_allowed"})
             authorized = call.headers.get("authorization") == f"Bearer {self._token}"
             answer = self._chat(method, fields) if authorized else {"ok": False, "error": self._refusal(call)}
             self._log.add("slack", {"method": method, "authorized": authorized, "body": sent, "answer": answer})
@@ -62,7 +65,7 @@ class Slack:
         if method not in {"chat.postMessage", "chat.update"}:
             return {"ok": False, "error": "unknown_method"}
         channel = fields.get("channel")
-        if channel not in self._channels:
+        if not isinstance(channel, str) or channel not in self._channels:
             return {"ok": False, "error": "channel_not_found"}
         if not fields.get("text") and not fields.get("blocks"):
             return {"ok": False, "error": "no_text"}

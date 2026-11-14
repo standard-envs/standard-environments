@@ -41,13 +41,13 @@ class Log:
     """The world's request log: one JSON line per call, numbered as they arrive, never rewritten."""
 
     def __init__(self, path: Path, clock: Callable[[], float] = time.time) -> None:
-        """Start an empty log at `path`."""
+        """Open the log at `path`; lines already there are kept and the numbering goes on after them."""
         self.path = path
         self._clock = clock
         self._lock = threading.Lock()
-        self._seq = 0
         path.parent.mkdir(parents=True, exist_ok=True)
         path.touch()
+        self._seq = len(path.read_text(encoding="utf-8").splitlines())
 
     def add(self, app: str, entry: Mapping[str, Any]) -> None:
         """Append one call; a verifier reads these lines after the run."""

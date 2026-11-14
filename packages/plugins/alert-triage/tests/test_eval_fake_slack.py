@@ -200,3 +200,47 @@ def test_what_a_reader_does_to_the_state_or_an_answer_does_not_reach_the_store(w
     ].clear()
 
     assert wired.messages()[0]["text"] == "y" and wired.messages()[0]["blocks"] == [{"a": 1}]
+
+
+def test_a_log_opened_again_goes_on_from_where_it_stopped(tmp_path):
+    """A sidecar that restarts keeps the lines it had and numbers the next one after them."""
+    first = Log(tmp_path / "calls.jsonl")
+    first.add("slack", {"method": "one"})
+    first.add("slack", {"method": "two"})
+    Log(tmp_path / "calls.jsonl").add("slack", {"method": "three"})
+
+    lines = [json.loads(line) for line in (tmp_path / "calls.jsonl").read_text().splitlines()]
+    assert [(line["seq"], line["method"]) for line in lines] == [(1, "one"), (2, "two"), (3, "three")]
+
+
+@pytest.mark.parametrize("channel", [[], {}, 7, None])
+def test_a_channel_that_is_not_a_name_is_refused_and_still_logged(wired, channel):
+    """A list or an object cannot be looked up; Slack's answer for it is `channel_not_found`."""
+    body = json.dumps({"channel": channel, "text": "x"}).encode()
+    bearer = {"authorization": f"Bearer {TOKEN}"}
+    answer = wired.fake.answer(Call("POST", "slack.com", "/api/chat.postMessage", bearer, body))
+
+    assert answer.body == {"ok": False, "error": "channel_not_found"}
+    assert wired.logged()[0]["answer"]["error"] == "channel_not_found" and wired.messages() == []
+
+
+def test_a_call_with_no_token_is_refused_and_changes_nothing(wired):
+    """No Authorization header is `not_authed`, for a post and for an update of a real message."""
+    ts = wired.client().post("kept")
+    for method, fields in (("chat.postMessage", {"text": "x"}), ("chat.update", {"ts": ts, "text": "x"})):
+        body = json.dumps({"channel": CHANNEL, **fields}).encode()
+        answer = wired.fake.answer(Call("POST", "slack.com", f"/api/{method}", {}, body))
+        assert answer.body == {"ok": False, "error": "not_authed"}
+
+    assert [message["text"] for message in wired.messages()] == ["kept"]
+    assert [line["authorized"] for line in wired.logged()] == [True, False, False]
+
+
+def test_a_chat_call_that_is_not_a_post_changes_nothing(wired):
+    """The contract's calls are POSTs, so another verb is logged and refused before it is carried out."""
+    body = json.dumps({"channel": CHANNEL, "text": "x"}).encode()
+    bearer = {"authorization": f"Bearer {TOKEN}"}
+    answer = wired.fake.answer(Call("GET", "slack.com", "/api/chat.postMessage", bearer, body))
+
+    assert answer.status == 405 and wired.messages() == []
+    assert wired.logged()[0]["verb"] == "GET" and wired.logged()[0]["method"] == "chat.postMessage"

@@ -33,8 +33,8 @@ holds when the run is over.
 
 - `generator/world/` holds the fakes, one module per contract, each built from its contract and
   tested by driving the plugin's own code against it. `exchange.py` is what they share: a
-  request as a fake sees it, its answer, and the one request log, which is only added to and
-  never holds a token. `fake_slack.py` is the first: the two chat calls, the channel's messages
+  request as a fake sees it, its answer, and the one request log, which is only added to (a
+  log opened again goes on after the lines it has) and never holds a token. `fake_slack.py` is the first: the two chat calls, the channel's messages
   and Slack's refusals, one request at a time. It sends no button press yet, so a reply URL is
   logged and refused. Its test replaces the step's token read, which needs the Secret Manager
   fake; the channel is the one `settings.toml` names.
