@@ -57,7 +57,9 @@ it; a missing `[ge]` profile or canary only prints a note) and how `--allow` glo
 The API keys guide's Call models section (`settings-api-keys-call-models`) gives the gateway
 address, header, model and level, one `curl` per protocol and each refusal. `test_call_models_guide.py`
 checks its `export` lines against what `saved_key_route` yields and each quoted refusal against text
-the gateway source sends. The Settings pages open the section by `?docs=settings-api-keys&docsBlock=settings-api-keys-call-models` (`web/src/lib/guide-links.ts`).
+the gateway source sends. The Credentials lines open the section through the `ui.openGuide` action.
+The API keys page opens the guide from its top with `?docs=settings-api-keys`
+(`guideHref` in `web/src/lib/guide-links.ts`).
 A guide's image or video block may name a file checked in as `docs_seed/media/<sha256>.<ext>`.
 Import and update store that file in the CAS and record its `DocImage` row before validating, so
 the guide validates on any installation; media with neither a row nor a checked-in file is

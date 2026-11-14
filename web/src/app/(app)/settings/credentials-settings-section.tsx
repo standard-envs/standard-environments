@@ -2,11 +2,13 @@
 
 import { useVault } from "@/data/hooks";
 import { settingsLayout } from "@/data/layouts";
+import { useDocs } from "@/lib/docs-context";
 import { useIdentity } from "@/lib/identity";
 import { ModuleHost } from "@/modules/host";
 
 export function CredentialsSettingsSection() {
   const { identity, capabilities } = useIdentity();
+  const docs = useDocs();
   const {
     resources,
     actions,
@@ -51,7 +53,10 @@ export function CredentialsSettingsSection() {
               layout={settingsLayout}
               slot="main"
               resources={resources}
-              actions={actions}
+              actions={{
+                ...actions,
+                "ui.openGuide": (slug, blockId) => docs.select(slug, blockId),
+              }}
               capabilities={capabilities}
               missingResourceFallback={(missing) =>
                 missing.includes("endpoints") && endpointsError ? (

@@ -29,13 +29,21 @@ const mocks = vi.hoisted(() => ({
 vi.mock("./profile", () => ({ Profile: mocks.profile }));
 
 vi.mock("@/data/hooks", () => ({ useVault: mocks.useVault }));
+vi.mock("@/modules/host", /** Expose the `ui.openGuide` action the settings host hands its modules. */ () => ({
+  ModuleHost: ({ actions }: { actions: Record<string, (...args: string[]) => void> }) => (
+    <button onClick={/** Ask for a guide as a vault row would. */ () => actions["ui.openGuide"]("settings-api-keys", "settings-api-keys-call-models")}>
+      ask for the guide
+    </button>
+  ),
+}));
 vi.mock("./dataset-imports", () => ({ DatasetImports: mocks.imports }));
 vi.mock("./failed-runs", () => ({ FailedRuns: mocks.failedRuns }));
 vi.mock("./people", () => ({ People: mocks.people }));
 
 beforeEach(() => {
   identityStore.setIdentity(identityStore.PRESETS.contributor);
-  mocks.useVault.mockClear();
+  mocks.useVault.mockReset();
+  mocks.useVault.mockImplementation(() => ({ resources: {}, actions: {}, isLoading: true, error: null }));
   mocks.imports.mockClear();
   mocks.failedRuns.mockClear();
   mocks.people.mockClear();
@@ -46,6 +54,29 @@ afterEach(() => {
 });
 
 describe("SettingsSurface", () => {
+  it("opens the guide a Credentials row asks for beside the page", () => {
+    window.history.replaceState(null, "", "/settings");
+    mocks.useVault.mockImplementation(() => ({ resources: {}, actions: {}, isLoading: false, error: null }));
+
+    /** Show which guide and passage the reader holds. */
+    function Reader() {
+      const docs = useDocs();
+      return <output data-testid="reader">{docs.open ? `${docs.selectedSlug}#${docs.blockId}` : "closed"}</output>;
+    }
+
+    render(
+      <DocsProvider>
+        <Reader />
+        <SettingsSurface section="credentials" />
+      </DocsProvider>,
+    );
+    expect(screen.getByTestId("reader")).toHaveTextContent("closed");
+
+    fireEvent.click(screen.getByRole("button", { name: "ask for the guide" }));
+
+    expect(screen.getByTestId("reader")).toHaveTextContent("settings-api-keys#settings-api-keys-call-models");
+  });
+
   it("links Profile for a contributor and mounts it", () => {
     render(<SettingsSurface section="profile" />);
 
@@ -67,7 +98,7 @@ describe("SettingsSurface", () => {
   });
 
   it("keeps credentials as the default and hides imports from non-admins", () => {
-    render(<SettingsSurface section="credentials" />);
+    render(<SettingsSurface section="credentials" />, { wrapper: DocsProvider });
 
     expect(screen.getByRole("link", { name: "Credentials" })).toHaveAttribute(
       "href",
@@ -82,7 +113,7 @@ describe("SettingsSurface", () => {
   });
 
   it("shows a durable dataset-import link only to admins", () => {
-    const mounted = render(<SettingsSurface section="credentials" />);
+    const mounted = render(<SettingsSurface section="credentials" />, { wrapper: DocsProvider });
 
     act(() => identityStore.setIdentity(identityStore.PRESETS.admin));
     mounted.rerender(<SettingsSurface section="credentials" />);
@@ -112,7 +143,7 @@ describe("SettingsSurface", () => {
   });
 
   it("links failed runs only for admins, from the sections registry", () => {
-    const mounted = render(<SettingsSurface section="credentials" />);
+    const mounted = render(<SettingsSurface section="credentials" />, { wrapper: DocsProvider });
     expect(screen.queryByRole("link", { name: "Failed runs" })).toBeNull();
 
     act(() => identityStore.setIdentity(identityStore.PRESETS.admin));
@@ -144,7 +175,7 @@ describe("SettingsSurface", () => {
 
   it("links People for the owner alone; a dev keeps the admin sections", () => {
     act(() => identityStore.setIdentity(identityStore.PRESETS.dev));
-    const mounted = render(<SettingsSurface section="credentials" />);
+    const mounted = render(<SettingsSurface section="credentials" />, { wrapper: DocsProvider });
     expect(screen.queryByRole("link", { name: "People" })).toBeNull();
     expect(screen.getByRole("link", { name: "Failed runs" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Dataset imports" })).toBeInTheDocument();

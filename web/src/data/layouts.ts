@@ -12,7 +12,6 @@
  * different per-instance config. That is the whole point of SPEC §6.3.4.
  */
 
-import { callModelsGuideHref } from "@/lib/guide-links";
 import type { LayoutConfig } from "@/modules/types";
 
 /** The contributor workbench (SPEC §6.4 screen 1). Task sections left, run right. */
@@ -216,7 +215,6 @@ export const settingsLayout: LayoutConfig = {
             allowRevoke: true,
             allowEdit: true,
             allowUsageCheck: true,
-            callModelsGuideHref: callModelsGuideHref("/settings"),
           },
         },
         {

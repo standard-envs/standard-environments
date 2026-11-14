@@ -36,6 +36,8 @@ export const DOCS_TARGETS = [
   { key: "settings-credentials-runtime", label: "Settings: Harness OAuth delivery and artifact scrubbing", href: "/settings?section=credentials", hostPaths: ["/settings"], slug: "settings-credentials" },
   { key: "settings-credentials-endpoints", label: "Settings: Self-hosted servers", href: "/settings?section=credentials", hostPaths: ["/settings"], slug: "settings-credentials" },
   { key: "settings-api-keys", label: "Settings: API keys", href: "/settings?section=api-keys", hostPaths: ["/settings"], slug: "settings-api-keys" },
+  // Review note: this intro already covered the command line and calling models before #1795, bound
+  // to the same CLI block; the "How to use a key" button beside it opens the whole guide.
   { key: "settings-api-keys-cli", label: "Settings: se command-line tool", href: "/settings?section=api-keys", hostPaths: ["/settings"], slug: "settings-api-keys" },
   { key: "settings-api-keys-create", label: "Settings: Create a key", href: "/settings?section=api-keys", hostPaths: ["/settings"], slug: "settings-api-keys", audience: "write" },
   { key: "settings-api-keys-revoke", label: "Settings: Your keys", href: "/settings?section=api-keys", hostPaths: ["/settings"], slug: "settings-api-keys" },

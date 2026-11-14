@@ -23,8 +23,6 @@ export const credentialVaultConfigSchema = z.object({
   allowEdit: z.boolean().default(false),
   /** Off unless a layout asks. The settings page is the one that does. */
   allowUsageCheck: z.boolean().default(false),
-  /** Where the gateway lines' "How to call models" button goes; unset shows no button. */
-  callModelsGuideHref: z.string().optional(),
   /**
    * Narrows what the add form offers, so a deployment that has verified only
    * some providers' terms can offer only those without a code change (SPEC
@@ -55,6 +53,7 @@ export const credentialVaultManifest = defineModule({
     "credentials.setDefault",
     "credentials.update",
     "credentials.checkUsage",
+    "ui.openGuide",
   ],
   load: () => import("./module"),
 });

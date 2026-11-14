@@ -16,6 +16,8 @@ from ge_core.models.saved_key_routes import (
 )
 from ge_core.ports.gateway_route import GatewayProtocol
 
+# Review note: the guide is a checked-in seed, so it names the production gateway as the
+# guide on main already did; each install's Credentials lines show its own host.
 GATEWAY = "https://gateway.standardenvs.com"
 NAME = "<saved key name>"
 ROOT = Path(__file__).resolve().parents[3]
@@ -132,6 +134,12 @@ def test_the_guide_shows_one_call_per_protocol_with_placeholders_only() -> None:
     everything = code + _prose(section)
     assert not re.search(rf"{SE_KEY_PREFIX}[0-9a-f]{{6,}}", everything)
     assert not re.search(r"sk-(ant|proj|or)-", everything)
+
+
+def test_the_guide_names_no_key_prefix() -> None:
+    """A deployment sets its own key prefix, so the guide leaves the default out."""
+    section = _section("settings-api-keys-call-models")
+    assert SE_KEY_PREFIX not in _prose(section) + _code(section)
 
 
 def test_the_guide_defines_an_se_key_and_names_every_reasoning_level() -> None:

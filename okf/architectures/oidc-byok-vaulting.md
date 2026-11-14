@@ -182,10 +182,11 @@ check the format before sending.
 
 **Gateway lines and their guide button (2026-11-14, #1795).** A live row whose provider has a gateway
 route shows its `export` lines under "call models on this key with an SE key", and under them a
-button, "How to call models", that opens the API keys guide at its Call models section. The button's
-address is the `callModelsGuideHref` the layout gives the module (`web/src/lib/guide-links.ts`); a
-layout that sets none shows no button. The how-to itself (address, header, model and level, one
-`curl` per protocol, each refusal) lives in that guide, not on the page.
+button, "How to call models", that opens the API keys guide at its Call models section. The module asks
+its host through the `ui.openGuide` action (`web/src/modules/types.ts`) and the settings host opens the
+reader with `docs.select`, so the page is not reloaded and an open add form keeps its state. The how-to
+itself (address, header, model and level, one `curl` per protocol, each refusal) lives in that guide,
+not on the page.
 
 Because an edit can swap the blob mid-run, the worker's live-preview and
 terminal scrubbers also include the job's captured redaction values (the

@@ -10,8 +10,3 @@ export function guideHref(href: string, slug: string, blockId?: string): string 
   if (blockId) params.set("docsBlock", blockId);
   return `${path}?${params}`;
 }
-
-/** The link from the settings page at `href` to the guide's call-models section. */
-export function callModelsGuideHref(href: string): string {
-  return guideHref(href, API_KEYS_GUIDE, CALL_MODELS_BLOCK);
-}
