@@ -3,9 +3,8 @@
 One pass per row of `build_hosted_image.IMAGES`, by exact package name: the registry's
 own cleanup policy matches by prefix, so `web` would take every `webbench-*` task image.
 
-Everything older than the kept builds goes, whatever its tag: the owner keeps two builds
-per image (2026-11-10). A release names its own build with `--release`, and keeps the
-builds of commits that descend from it, which queued releases may pull (2026-11-14).
+Everything older than the kept builds goes, whatever its tag: two builds per image
+(2026-11-10), plus the `--release` build and its later commits' builds (2026-11-14).
 
     uv run python scripts/prune_hosted_images.py            # prints what would go
     uv run python scripts/prune_hosted_images.py --delete --release sha-<commit>

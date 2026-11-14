@@ -338,6 +338,41 @@ def test_a_dry_pass_that_cannot_place_the_release_reports_and_goes_on(
     assert "not pruned" in capsys.readouterr().err
 
 
+def test_an_unexpected_git_status_aborts_the_pass_with_nothing_deleted(
+    monkeypatch,
+) -> None:
+    """Review (PR 1858): a `merge-base` status other than 0, 1 or 128 must not read as
+    "not later", or the age cutoff would delete a queued release's build."""
+    import subprocess
+
+    import pytest
+
+    module = _load()
+    gone: list[str] = []
+    versions = [
+        *_pushed(_NIGHT["9f94"], "05:00:50"),
+        *_pushed(_NIGHT["00e5"], "05:09:00"),
+        *_pushed(_NIGHT["52d4"], "05:14:57"),
+        *_pushed(_NIGHT["7106"], "05:19:28"),
+    ]
+    run = subprocess.run
+
+    def broken(command: list[str], **kwargs):
+        """Answer `merge-base` with exit 2; every other git call runs for real."""
+        if command[1] == "merge-base":
+            return subprocess.CompletedProcess(command, 2, b"", b"fatal: broken")
+        return run(command, **kwargs)
+
+    monkeypatch.setattr(module, "list_versions", lambda package: versions)
+    monkeypatch.setattr(module, "index_children", lambda package, token: _children)
+    monkeypatch.setattr(module, "delete", lambda package, d: gone.append(d))
+    monkeypatch.setattr(module.subprocess, "run", broken)
+
+    with pytest.raises(subprocess.CalledProcessError):
+        module.prune("r/ge/zero", "token", 2, 2, f"sha-{_NIGHT['9f94']}")
+    assert gone == []
+
+
 def test_a_shallow_checkout_prunes_nothing(tmp_path) -> None:
     """Review (PR 1858): a shallow checkout can place the release yet cut the path to it
     from a later commit, so ancestry answers no; a full checkout still answers."""
