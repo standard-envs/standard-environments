@@ -282,7 +282,8 @@ describe("a join's locked launcher", () => {
     expect(judge).toBeDisabled();
     expect(screen.getByRole("combobox", { name: /judge model/ })).toBeDisabled();
     expect(screen.getByRole("combobox", { name: /judge effort/ })).toBeDisabled();
-    expect(screen.getByText(/The judge and its level are the campaign's/)).toBeInTheDocument();
+    // No sentence under the disabled controls explains the lock.
+    expect(screen.queryByText(/The judge and its level are the campaign's/)).not.toBeInTheDocument();
     const join = screen.getByRole("button", { name: "Join campaign" });
     await waitFor(() => expect(join).toBeEnabled());
     await user.click(join);

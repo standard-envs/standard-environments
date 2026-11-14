@@ -1059,11 +1059,6 @@ export function JudgeControls({
           </select>
         </label>
       ) : null}
-      {judgeLocked ? (
-        <span className="font-mono text-[10px] text-faint">
-          The judge and its level are the campaign&apos;s, the same for every pledge.
-        </span>
-      ) : null}
       {judgeBackend && showJudgeCredentialSelector ? (
         <label className="grid gap-1 font-mono text-[10.5px] text-faint">
           judge credential
