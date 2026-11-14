@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 import re
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from enum import StrEnum
 
@@ -354,6 +354,35 @@ TAXONOMY_REGISTRY = TaxonomyRegistry(
     terms=_DOMAIN_TERMS + _CAPABILITY_TERMS + _ENVIRONMENT_TERMS,
 )
 
+#: Labels only a user's benchmark takes: the classifier never offers them, so no task
+#: carries one and the seeded registry table does not hold them.
+_BENCHMARK_TERMS = TAXONOMY_REGISTRY.terms + (
+    TaxonomyTerm(
+        key="multiple",
+        label="Multiple",
+        definition="A benchmark spanning more domains than its domain slots can "
+        "show. No task carries it.",
+        axis=TaxonomyAxis.DOMAIN,
+        sort_order=len(_DOMAIN_TERMS),
+    ),
+)
+
+#: What a user's benchmark labels choose from: the task registry plus its benchmark-only
+#: terms, with a capability cap that admits every capability (#1793).
+BENCHMARK_TAXONOMY_REGISTRY = TaxonomyRegistry(
+    version=TAXONOMY_REGISTRY.version,
+    policies=tuple(
+        replace(
+            policy,
+            max_selections=sum(term.axis is policy.axis for term in _BENCHMARK_TERMS),
+        )
+        if policy.axis is TaxonomyAxis.CAPABILITY
+        else policy
+        for policy in TAXONOMY_REGISTRY.policies
+    ),
+    terms=_BENCHMARK_TERMS,
+)
+
 
 @dataclass(frozen=True, slots=True)
 class TaxonomyEvidence:
@@ -653,6 +682,7 @@ __all__ = [
     "best_guess_classification",
     "AxisDecision",
     "AxisPolicy",
+    "BENCHMARK_TAXONOMY_REGISTRY",
     "ClassificationError",
     "ClassificationResolution",
     "ClassifierResponse",
