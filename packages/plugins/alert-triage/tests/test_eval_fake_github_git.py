@@ -624,3 +624,35 @@ def test_removing_a_workflow_file_is_refused_like_changing_one(world):
 
     assert refused.returncode != 0 and "without `workflow` scope" in refused.stderr
     assert world.fake.refs(REPO)["refs/heads/main"] == held
+
+
+def test_a_workflow_commit_that_only_a_tag_holds_is_still_checked_when_a_branch_is_pushed_at_it(world):
+    """A token that may pushes the commit under a tag; one that may not cannot then make a branch of it."""
+    copy = world.copy()
+    git(copy, "checkout", "-q", "-b", "bot/tagged")
+    _workflow(copy)
+    git(copy, "tag", "v1")
+    git(copy, *with_header(world.remote, world.app_token(REPO, WORKFLOWS)), "push", "-q", "origin", "v1")
+
+    token = world.app_token(REPO, {"contents": "write"})
+    pushed = git(copy, *with_header(world.remote, token), "push", "origin", "bot/tagged", check=False)
+
+    assert pushed.returncode != 0 and "without `workflows` permission" in pushed.stderr
+    assert "refs/heads/bot/tagged" not in world.fake.refs(REPO)
+
+
+def test_a_hand_built_tree_whose_one_entry_is_named_like_a_workflow_path_is_refused(world):
+    """Git's own tools never write a `/` inside one entry's name; a tree that holds one is malformed."""
+    copy = world.copy()
+    blob = git(copy, "hash-object", "-w", "README.md").stdout.strip()
+    raw = b"100644 .github/workflows/pwn.yml\0" + bytes.fromhex(blob)
+    made = subprocess.run(
+        ["git", "hash-object", "-t", "tree", "-w", "--literally", "--stdin"], cwd=copy, input=raw, capture_output=True
+    )
+    tree = made.stdout.decode().strip()
+    commit = git(copy, "commit-tree", tree, "-p", "HEAD", "-m", "Fix: raw").stdout.strip()
+
+    pushed = git(copy, *signed_in(OWNER), "push", "origin", f"{commit}:refs/heads/bot/raw", check=False)
+
+    assert made.returncode == 0 and pushed.returncode != 0
+    assert "refs/heads/bot/raw" not in world.fake.refs(REPO)

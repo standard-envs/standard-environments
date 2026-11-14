@@ -144,9 +144,11 @@ class GithubGit:
             "CONTENT_LENGTH": str(len(call.body)),
             "HTTP_CONTENT_ENCODING": call.headers.get("content-encoding", ""),
             "GIT_PROTOCOL": call.headers.get("git-protocol", ""),
-            "GIT_CONFIG_COUNT": "1",
+            "GIT_CONFIG_COUNT": "2",
             "GIT_CONFIG_KEY_0": "core.hooksPath",
             "GIT_CONFIG_VALUE_0": str(HOOKS),
+            "GIT_CONFIG_KEY_1": "receive.fsckObjects",  # a pushed object git calls malformed is refused
+            "GIT_CONFIG_VALUE_1": "true",
             "EVAL_WORKFLOW_REFUSAL": refusal or "",
             "EVAL_WORKFLOW_REFUSED": str(refused or ""),
         }

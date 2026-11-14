@@ -30,9 +30,10 @@ def held(commit: bytes, path: bytes, branches: list[bytes]) -> bool:
 
 
 def refused(new: bytes) -> bytes | None:
-    """The first workflow file the commits the server lacks change, unless a branch already holds it as it is."""
+    """The first workflow file changed by a commit no branch holds, unless a branch already holds it as it is."""
     branches = git("for-each-ref", "--format=%(objectname)", "refs/heads").stdout.split()
-    for commit in git("rev-list", new, "--not", "--all").stdout.split():
+    # Only a branch's commits are known ground: one that only a tag holds is read like a new one.
+    for commit in git("rev-list", new, "--not", "--branches").stdout.split():
         for path in changed(commit):
             if not held(commit, path, branches):
                 return path
