@@ -254,6 +254,10 @@ export function useRestFollowsStoredRow(queryKey: QueryKey, live: { page?: unkno
     const settle = (answered: boolean): void => {
       asked.current = asks;
       const state = client.getQueryState(queryKey);
+      // Review (pass the row's marked state, so an equal stamp holds an unmarked row's change) does not hold: the flag
+      // trigger (`refresh_stored_page_flags`, migration 20261102) clears scores_updating and scores_stale without moving
+      // computed_at, and a held board's page is stored under its stamp (`_store_board`), so a row unmarked now may have
+      // changed under one stamp, and an answer with that stamp can predate the change.
       const holds = answered && at !== undefined && computedSince(state?.data, at, true);
       if ((owed && !holds) || (checking && state?.dataUpdatedAt && !computedSince(state.data, firstAt, marked))) void client.invalidateQueries({ queryKey, exact: true });
     };
