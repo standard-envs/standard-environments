@@ -249,21 +249,23 @@ export function useRestFollowsStoredRow(queryKey: QueryKey, live: { page?: unkno
       const state = client.getQueryState(queryKey);
       return state?.fetchStatus === "fetching" && (!owed || state.data === undefined);
     };
-    /** Record what is asked for, then re-read if a change is owed or the first row is newer than REST's answer. */
-    const settle = (): void => {
+    /** Record what is asked for, then re-read if a change is owed or the first row is newer than REST's answer; a settled
+     *  read stamped after the row's current stamp came from a later build, which already holds the owed change. */
+    const settle = (answered: boolean): void => {
       asked.current = asks;
       const state = client.getQueryState(queryKey);
-      if (owed || (checking && state?.dataUpdatedAt && !computedSince(state.data, firstAt, marked))) void client.invalidateQueries({ queryKey, exact: true });
+      const holds = answered && at !== undefined && computedSince(state?.data, at, true);
+      if ((owed && !holds) || (checking && state?.dataUpdatedAt && !computedSince(state.data, firstAt, marked))) void client.invalidateQueries({ queryKey, exact: true });
     };
-    if (!waits()) { settle(); return undefined; }
+    if (!waits()) { settle(false); return undefined; }
     const stop = client.getQueryCache().subscribe(/** Settle once, when the read in flight ends. */ (event) => {
       if (event.query.queryHash !== key || waits()) return;
       // Invalidating notifies this listener again while it runs, so it stops first.
       stop();
-      settle();
+      settle(true);
     });
     return stop;
-  }, [asks, owedAsk, firstAsk, firstAt, marked, key, client]);
+  }, [asks, owedAsk, firstAsk, firstAt, marked, at, key, client]);
 }
 
 /** Whether a REST page was computed no earlier than the stored row Zero shows (both server stamps); a marked

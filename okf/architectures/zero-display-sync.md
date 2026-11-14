@@ -83,7 +83,11 @@ invalidation of a query with no data with the read already in flight, whose answ
 the change. Once the query has data, a change re-reads at once, even during a re-read, which
 TanStack cancels and restarts. A first row waits for any read in flight, since its check needs
 that answer's `computed_at`. However many reasons gather during one wait, its end is followed by
-one re-read; before, the stored-row and flag paths each kept a listener, so a first row and a
+one re-read, or by none when the settled answer's `computed_at` is later than the row's current
+one (2026-11-14): REST's `computed_at` is the stored row's own stamp, so that answer came from a
+later build, which already holds the change. An equal, older or missing stamp still re-reads,
+and the comparison is with the row's current stamp, which may have moved since its first
+arrival. Before, the stored-row and flag paths each kept a listener, so a first row and a
 page change arriving during the first read re-read twice. Each change adds to a count that never
 resets, and the follower records the count it covered at the moment it asks, so a change that
 arrives while a re-read is being asked for gets its own re-read rather than being lost.

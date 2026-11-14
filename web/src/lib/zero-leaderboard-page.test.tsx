@@ -139,9 +139,36 @@ it("re-reads after a first read still in flight settles, when the stored page ch
   render(<QueryClientProvider client={client}><Follower /></QueryClientProvider>);
   act(() => replica.publish((args) => pageRow(args, { scoresUpdating: true, total: 99 })));
   expect(invalidate).not.toHaveBeenCalled();
-  // Stamped after the row, so the first-row check reads nothing and the page change alone re-reads.
-  await act(async () => { answer({ items: [], computed_at: "2099-01-01T00:00:00Z" }); await first; });
+  // The row's own stamp: a later one would come from a build that already holds the change.
+  await act(async () => { answer({ items: [], computed_at: new Date(1000).toISOString() }); await first; });
   await vi.waitFor(() => expect(invalidate).toHaveBeenCalledTimes(1));
+});
+
+/** REST's `computed_at` is the stored row's own stamp, so only an answer stamped after the row's current stamp holds its change. */
+it.each([
+  ["leaves a page change alone when the answer is stamped after the row", { total: 99 }, 2000, 1],
+  ["re-reads a page change when the answer carries the row's own stamp", { total: 99 }, 1000, 2],
+  ["re-reads a page change when the answer carries no stamp", { total: 99 }, undefined, 2],
+  ["re-reads a moved stamp when the answer falls between the first row's stamp and the new one", { calculation: 3 }, 2000, 2],
+] as const)("for a marked row that changes while REST is still reading, %s", async (_name, change, restComputedAt, requests) => {
+  const replica = pageReplica((args) => pageRow(args, { scoresUpdating: true }));
+  synced.zero = replica;
+  const client = new QueryClient();
+  const rest = new HeldRead();
+  /** A panel reading REST, with the follower wired as the panels do. */
+  function Panel() {
+    useQuery<object>({ queryKey: ["rest", "page"], queryFn: rest.read });
+    useRestFollowsStoredRow(["rest", "page"], useZeroLeaderboardPage({ benchmarkId: PAGE_BENCHMARK, sort: ["mean_score:desc", "rank:asc"] }));
+    return null;
+  }
+  render(<QueryClientProvider client={client}><Panel /></QueryClientProvider>);
+  expect(rest.requests).toBe(1);
+  act(() => replica.publish((args) => pageRow(args, { scoresUpdating: true, ...change })));
+  expect(rest.requests).toBe(1);
+  const stamp = restComputedAt === undefined ? {} : { computed_at: new Date(restComputedAt).toISOString() };
+  await act(async () => { rest.answer({ items: [], ...stamp }); });
+  await act(async () => { await Promise.resolve(); });
+  expect(rest.requests).toBe(requests);
 });
 
 /** Invalidating notifies the query cache while it runs, so a listener still installed would re-read again. */
@@ -160,7 +187,7 @@ it("re-reads once, not once per cache notice, after a first read still in flight
   }
   render(<QueryClientProvider client={client}><Follower /></QueryClientProvider>);
   act(() => replica.publish((args) => pageRow(args, { scoresUpdating: true, total: 99 })));
-  await act(async () => { answer({ items: [], computed_at: "2099-01-01T00:00:00Z" }); await first; });
+  await act(async () => { answer({ items: [], computed_at: new Date(1000).toISOString() }); await first; });
   await vi.waitFor(() => expect(invalidate).toHaveBeenCalled());
   expect(invalidate).toHaveBeenCalledTimes(1);
 });
