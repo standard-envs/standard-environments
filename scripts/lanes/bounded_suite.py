@@ -46,9 +46,9 @@ class Budget:
     cpus: int
 
 
-#: A five-file chunk peaked at 0.9 GB, so a lane gets 1 GB and one core. Ten slots
-#: in the pool let that many lanes share the machine.
-BUDGETS = {"gate": Budget("gate", lanes=1, memory_mb=1024, cpus=1)}
+#: 2026-11-14 (Code rule 12 incident): test_worker_queue_idle.py's tree peaked at
+#: 1159 MB alone (pytest, worker, Temporal), so a lane gets 1.5 GB and one core.
+BUDGETS = {"gate": Budget("gate", lanes=1, memory_mb=1536, cpus=1)}
 #: A process's memory grows with every test it runs, so none runs more than this.
 CHUNK_FILES = 5
 #: One lane per this many test files: 698 files on one lane were 6 hours (PR 1641).
