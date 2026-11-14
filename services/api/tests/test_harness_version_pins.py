@@ -264,7 +264,7 @@ async def test_a_replay_pins_a_stored_bare_version(session: AsyncSession) -> Non
     ("stored", "harness", "shown"),
     [
         (OPENHANDS_OUTPUT, "openhands", "OpenHands version: 0.62.0"),
-        (CODEX_WARNING, "codex", CODEX_WARNING[:60]),
+        (CODEX_WARNING, "codex", CODEX_WARNING),
         ("Unknown", "codex", "Unknown"),
     ],
 )

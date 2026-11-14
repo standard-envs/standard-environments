@@ -299,6 +299,10 @@ def test_a_runner_refuses_a_digests_value_the_row_never_recorded(value: str) -> 
         ("version 0.1.0", "0.1.0"),
         ("claude 2.1.280 (Claude Code)", "2.1.280"),
         ("codex-cli 0.46.0 (Python 3.12)", "0.46.0"),
+        # A `v` the CLI printed stays, bare or decorated, so both give one identity.
+        ("v0.156.1", "v0.156.1"),
+        ("codex v0.156.1", "v0.156.1"),
+        ("WARNING: update\nv0.156.1", "v0.156.1"),
         ("Unknown", "unknown"),
         # A bare token that is no number is still the version Harbor recorded (goose).
         ("stable", "stable"),

@@ -44,3 +44,30 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named by the impact check only because run-outcome-classification.md and custom-benchmarks.md changed. Searched none of them for harness version or bare_version; not read."
+- note: "okf/architectures/harness-release-catalog.md"
+  by: "claude/1569-harness-version-warning-text"
+  at: "2026-11-14T00:23:48Z"
+  kind: reread
+  status: pass
+  method: "Read the edited bare_version sentences against bare_version and _VERSION_IN_LINE in harness_releases.py (the v is inside the captured group; a match longer than MAX_VERSION_CHARS returns unknown); test_harness_releases bare_version cases including v0.156.1, red before, green after. The rest of each note was not re-read."
+  details: "A version cut from a decorated last line keeps the v the CLI printed, as a bare value does, so both give one release; a version longer than MAX_VERSION_CHARS is unknown."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/1569-harness-version-warning-text"
+  at: "2026-11-14T00:23:48Z"
+  kind: reread
+  status: pass
+  method: "Read the edited bare_version sentences against bare_version and _VERSION_IN_LINE in harness_releases.py (the v is inside the captured group; a match longer than MAX_VERSION_CHARS returns unknown); test_harness_releases bare_version cases including v0.156.1, red before, green after. The rest of each note was not re-read."
+  details: "A version cut from a decorated last line keeps the v the CLI printed, as a bare value does, so both give one release; a version longer than MAX_VERSION_CHARS is unknown."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/1569-harness-version-warning-text"
+  at: "2026-11-14T00:23:50Z"
+  kind: reread
+  status: pass
+  method: "Re-read the replay sentence (quotes the stored text's last line) against _replay_version in round_completion.py after removing the 60-character slice; the test_harness_version_pins refusal case now expects the whole line, red before, green after. The rest of the note was not re-read."
+  details: "The refusal quotes the stored text's whole last line."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/1569-harness-version-warning-text"
+  at: "2026-11-14T00:23:51Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/docs_seed/benchmarks.json changed (the Open a benchmark paragraph on leaderboard rows gained two sentences on the CLI release and the completion refusal). Searched the note for open a benchmark, leaderboard row, CLI release and benchmarks: its three mentions of benchmarks are the Start a campaign section's media and the two legacy-guide lists for split target bindings, none of which this paragraph touches; no block id or target changed. Not re-read otherwise."

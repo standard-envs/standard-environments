@@ -1370,7 +1370,7 @@ def _replay_version(configuration: DatasetLeaderboardProgressConfigurationRead) 
     stored = configuration.harness_version
     version = bare_version(stored)
     if version != stored or version == UNKNOWN_VERSION:
-        shown = (stored.splitlines() or [""])[-1][:60]
+        shown = (stored.splitlines() or [""])[-1]
         raise RoundCompletionRefused(
             f"this round's recorded {configuration.harness} version ({shown!r}) is"
             " not a bare version number, so its run cannot be replayed until it is"

@@ -36,9 +36,9 @@ _UNSAFE_PROBES = ("1.2.3;id", "$(id)", "1.2.3 && id", "`id`", "1.2.3|sh")
 _NPM_STABLE = r"^\d+\.\d+\.\d+$"
 #: Harbor's word for a version it could not read (`AgentInfo.version`).
 UNKNOWN_VERSION = "unknown"
-#: A dotted version, with an optional pre-release or build suffix, inside one line.
+#: A dotted version, with the `v` the CLI printed and any suffix, inside one line.
 _VERSION_IN_LINE = re.compile(
-    r"(?<![\w.+-])v?(\d+(?:\.\d+)+(?:[-+][0-9A-Za-z.+-]*)?)(?![\w+-])"
+    r"(?<![\w.+-])(v?\d+(?:\.\d+)+(?:[-+][0-9A-Za-z.+-]*)?)(?![\w+-])"
 )
 
 
@@ -301,6 +301,8 @@ def bare_version(text: str) -> str:
     # Only the last line, and its first version: one in a warning above it, or a runtime
     # in a trailing parenthesis, would be a wrong identity, worse than `unknown`.
     found = _VERSION_IN_LINE.findall(text.splitlines()[-1]) if text else []
+    # Review finding shown invalid: no new cap. MAX_VERSION_CHARS is the existing pick
+    # limit; a stored version over it made completion 500 (issue 1569, 2026-11-06).
     if found and len(found[0]) <= MAX_VERSION_CHARS:
         return found[0]
     return UNKNOWN_VERSION
