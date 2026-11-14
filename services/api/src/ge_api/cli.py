@@ -1721,6 +1721,8 @@ async def _ensure_user(session: AsyncSession, user_id: str) -> Principal:
         session.add(User(user_id=user_id, role=Role.ADMIN))
         await session.flush()
         return Principal(user_id=user_id, role=Role.ADMIN)
+    # An old "<id> (import)" name is read as stored: nobody has used the CLI, and no
+    # production account carries one, so no backfill is needed.
     return Principal(
         user_id=user_id, role=existing.role, display_name=existing.display_name
     )
