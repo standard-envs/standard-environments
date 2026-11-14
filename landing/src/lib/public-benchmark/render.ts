@@ -105,7 +105,7 @@ export function usageCells(row: LeaderboardRow): { tokens: string; exactTokens: 
   };
 }
 
-/** What a row with no complete round says once, in its Tasks cell: its usage covers only the tasks it reached. */
+/** What a row with no complete round tells a screen reader in its Tasks cell: its usage covers only the tasks it reached. */
 export function coverageNote(row: LeaderboardRow): string | null {
   return summedUsage(row) ? `Tokens, time, cost: ${taskCount(row.covered_tasks)} only` : null;
 }
@@ -283,10 +283,10 @@ function boardTable(doc: Document, board: Leaderboard, sort: string | null, onSo
       cell(doc, "pinModel modelCell", null, el(doc, "span", "modelName", row.model), el(doc, "span", "modelMeta", `${row.harness} · ${row.reasoning}`)),
       cell(doc, "num", null, meanLabel(row, board.rows)),
       cell(doc, "num", null, String(row.rounds)),
-      cell(doc, "num", null, `${row.covered_tasks}/${row.task_count}`, ...(note ? [el(doc, "span", "coverageNote", note)] : [])),
+      cell(doc, "num", null, `${row.covered_tasks}/${row.task_count}`, ...(note ? [el(doc, "span", "srOnly", note)] : [])),
       cell(doc, "num", usage.exactTokens ? `${usage.exactTokens} tokens${summed ? `. ${summed}` : ""}` : summed, ...tokenText(doc, usage)),
       cell(doc, "num", summed, usage.duration),
-      cell(doc, "num", summed, usage.cost, ...(row.cost_estimated && row.cost_per_round !== null ? [el(doc, "span", "cellNote", "estimated")] : [])),
+      cell(doc, "num", summed, usage.cost),
       cell(doc, "num", null, rateLabel(row.pass_at_1)));
   };
   const table = el(doc, "table", "boardTable", el(doc, "thead", "", heading), el(doc, "tbody", "", ...order.map(boardRow)));

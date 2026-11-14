@@ -112,9 +112,9 @@
 .tableWrap th { background: var(--raised); font-weight: 650; white-space: nowrap; }
 .tableWrap tr:last-child td { border-bottom: 0; }
 .tableWrap td { min-width: 6.5em; }
-/* A sort control is drawn as a button, the pager buttons' border and radius, so a clickable heading never reads as plain text. */
-.tableWrap .sortButton { all: unset; cursor: pointer; display: inline-flex; gap: 0.35em; align-items: baseline; padding: 1px 4px; border: 1px solid var(--rule); border-radius: 6px; background: var(--bg); }
-.tableWrap .sortButton:hover { border-color: var(--frame); }
+/* A sort heading has no border (the owner, 2026-11-14, over UI rule 1): its arrow, pointer and the tint on hover and focus mark it pressable. */
+.tableWrap .sortButton { all: unset; cursor: pointer; display: inline-flex; gap: 0.35em; align-items: baseline; padding: 1px 4px; border-radius: 6px; }
+.tableWrap .sortButton:hover, .tableWrap .sortButton:focus-visible { background: var(--rule); }
 .tableWrap .sortButton::after { content: "↕"; color: var(--muted); font-size: 0.85em; }
 /* A button that names its own direction (several sorts in one heading) draws its own arrow. */
 .tableWrap th[aria-sort="ascending"] .sortButton:not([data-sort])::after, .tableWrap .sortButton[data-sort="ascending"]::after { content: "↑"; color: var(--fg); }

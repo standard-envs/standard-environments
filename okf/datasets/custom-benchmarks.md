@@ -391,9 +391,9 @@ On every lane, `render.ts` lays out the leaderboard part's values differently fr
 (`web/src/components/leaderboard-table.tsx`, which keeps its layout). It shows the header and five rows and scrolls the rest inside the frame;
 every row stays reachable and print shows them all. One cell holds the model with its harness, version and reasoning
 beneath, and that heading offers the three stored sorts. Tokens per round read compact at four significant digits
-(454.7M, 1.477B), with the exact count in the cell's title and in screen-reader text. A row with no complete round states its coverage once, under its Tasks
-count ("Tokens, time, cost: 184 tasks only"), where the app repeats "over 184 of 330 tasks" in each of the three cells;
-those cells' titles still say they were summed over the covered tasks with no complete round. The task list prints a
+(454.7M, 1.477B), with the exact count in the cell's title and in screen-reader text. A row with no complete round states its coverage only to a screen reader, in its Tasks
+cell ("Tokens, time, cost: 184 tasks only"), with no visible note (the owner, 2026-11-14), where the app repeats "over 184 of 330 tasks" in each of the three cells;
+those cells' titles still say they were summed over the covered tasks with no complete round. A part's `cost_estimated` changes nothing a visitor sees, on every lane and harness: the cost shows no "estimated" label (the owner, 2026-11-14; `leaderboard_usage.aggregate_usage` sets the flag for a whole row when any one counted receipt's cost was estimated). Sort headings carry no border, only a tint on hover and keyboard focus. The task list prints a
 task's stored title under its name only when the two differ, where the app always shows both. Each task's graded runs
 scroll sideways in a frame of their own.
 
@@ -1589,7 +1589,7 @@ worker's start re-projects, once, each family whose stored usage still lists suc
 (`score_projection.queue_unstarted_receipts`).
 Each category reports complete-attempt coverage;
 cost also reports attempts with any known subtotal. The table and Details print tokens, times
-and costs with no "partial" suffix (an estimate stays labeled `estimated`); each usage cell's
+and costs with no "partial" suffix (an estimate stays labeled `estimated`; the public site's leaderboard drops that label, see "The public site's listing"); each usage cell's
 hover title keeps the coverage counts and pricing basis.
 The API sums each scored attempt's measured trial completion duration, including
 parallel attempts independently, and computes average agent and trial durations
