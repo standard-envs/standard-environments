@@ -317,3 +317,11 @@ def test_mints_arriving_together_each_get_a_token_that_works_for_its_own_reposit
     for repo, token in minted.items():
         headers = {"authorization": f"Bearer {token}"}
         assert fake.answer(Call("GET", "api.github.com", f"/repos/{repo}/pulls/1", headers, b"")).status == 200
+
+
+def test_an_assertion_issued_in_the_future_is_refused(wired):
+    """`iat` ahead of the fake's clock mints nothing, though the rest of the assertion is good."""
+    ahead = int(wired.now) + 60
+
+    assert wired.fake.answer(_mint_call(wired, _assertion(iat=ahead, exp=ahead + 300))).status == 401
+    assert [line["status"] for line in wired.logged()] == [401]
