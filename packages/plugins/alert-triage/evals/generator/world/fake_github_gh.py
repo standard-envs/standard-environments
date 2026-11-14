@@ -9,8 +9,9 @@ from typing import Any, Protocol
 from exchange import Answer
 from graphql_cut import NoSuchField, cut, read
 
-#: The scopes of the sign-in the calls were recorded with (2026-11-14); `gh auth status` prints them.
 #: What the plugin's sign-in asks for and no more (`intake/github_sign_in.py` refuses a `workflow` grant).
+# Review (bot, 2026-11-14), not changed: not read from the plugin. A fake imports none of the code it
+# is there to test, and its sidecar holds none; the gh test fails when this and the plugin's `SCOPE` differ.
 SCOPES = "repo"
 #: The create mutation's input: each field `gh` sends and the type GitHub's schema gives it.
 CREATE_INPUT: dict[str, Any] = {
