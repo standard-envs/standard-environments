@@ -104,6 +104,12 @@ function lastListQuery(): runsApi.RunQuery {
   return calls[calls.length - 1]?.[0] as runsApi.RunQuery;
 }
 
+/** The last query object the in-progress strip sent. */
+function lastActiveQuery(): runsApi.RunQuery {
+  const calls = vi.mocked(runsApi.fetchActiveRuns).mock.calls;
+  return calls[calls.length - 1]?.[0] as runsApi.RunQuery;
+}
+
 beforeEach(() => {
   identityStore.setIdentity(identityStore.PRESETS.contributor);
   vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(EMPTY);
@@ -715,14 +721,19 @@ describe("RunsSurface table", () => {
     await waitFor(() => expect(lastListQuery().status).toBe("failed"));
   });
 
-  it("narrows to the caller's own runs on request, without hiding the rest by default", async () => {
+  // Issue 1830 (2026-11-14): the page opens on the viewer's own runs, others' one click away.
+  it("opens the list and the in-progress strip on the caller's own runs, and widens both on request", async () => {
     renderRuns();
 
-    expect(lastListQuery().submittedBy).toBeUndefined();
-
-    await userEvent.click(await screen.findByLabelText("Only mine"));
-
+    const mine = await screen.findByLabelText("Only mine");
+    expect(mine).toBeChecked();
     await waitFor(() => expect(lastListQuery().submittedBy).toBe(VIEWER));
+    expect(lastActiveQuery().submittedBy).toBe(VIEWER);
+
+    await userEvent.click(mine);
+
+    await waitFor(() => expect(lastListQuery().submittedBy).toBeUndefined());
+    await waitFor(() => expect(lastActiveQuery().submittedBy).toBeUndefined());
   });
 
   it("sorts on the server and flips the order on a second click", async () => {

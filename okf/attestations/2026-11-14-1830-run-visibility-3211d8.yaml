@@ -33,3 +33,80 @@
   status: unknown
   method: "Dependency-only: Searched the note for test_run_groups_api.py and cohort: it lists the file as a source only, and no passage describes cohorts. The note was not otherwise re-read."
   details: "Dependency only: test_run_groups_api.py, a listed source, gained a cohort access test and two table imports."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/1830-run-visibility"
+  at: "2026-11-14T23:44:11Z"
+  kind: reread
+  status: pass
+  method: "Read the new paragraph against RunsLists (runs-lists.tsx), RunsTable's mineOnly props (runs-table.tsx), RunsSurface and BenchmarkRuns, useRuns/useActiveRuns in runs-hooks.ts (the query key holds submittedBy; Zero only overlays statuses), and the routers/runs.py submitted_by params; runs-surface.test.tsx and benchmark-runs.test.tsx failed before and pass after. The rest of the note was not re-read beyond the cohort paragraph already attested."
+  details: "Only mine (2026-11-14, issue 1830): Result presentation gained a paragraph saying the global Runs page and every benchmark Runs tab open with Only mine checked, sending submitted_by on both the in-progress strip and the runs table until cleared; runs-lists.tsx joins the sources."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/1830-run-visibility"
+  at: "2026-11-14T23:44:12Z"
+  kind: reread
+  status: pass
+  method: "Read the Custom benchmark runs section against benchmark-runs.tsx and runs-lists.tsx; the rest of the note was not re-read."
+  details: "Custom benchmark runs gained one sentence: a benchmark's Runs tab adds submitted_by for the viewer until Only mine is cleared, pointing to run-outcome-classification.md for the rule."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/1830-run-visibility"
+  at: "2026-11-14T23:44:14Z"
+  kind: reread
+  status: pass
+  method: "Read the Runs tab bullet against benchmark-runs.tsx and runs-lists.tsx; the rest of the note was not re-read."
+  details: "The Runs tab bullet gained a sentence: the strip and individual runs open on the reader's own runs until Only mine is cleared, linking the rule in run-outcome-classification.md."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/1830-run-visibility"
+  at: "2026-11-14T23:44:15Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for only mine, submitted_by, Runs tab, individual runs, GET /runs, /runs/active and cohort: no passage describes the Runs lists' default filter (task-qa.md's 'individual runs' is Task QA's run picker). The note was not otherwise re-read."
+  details: "Dependency only: run-submission.md gained one sentence on a benchmark Runs tab's Only mine default."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/1830-run-visibility"
+  at: "2026-11-14T23:44:17Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for only mine, submitted_by, Runs tab, individual runs, GET /runs, /runs/active and cohort: no passage describes the Runs lists' default filter (task-qa.md's 'individual runs' is Task QA's run picker). The note was not otherwise re-read."
+  details: "Dependency only: run-submission.md gained one sentence on a benchmark Runs tab's Only mine default."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/1830-run-visibility"
+  at: "2026-11-14T23:44:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for only mine, submitted_by, Runs tab, individual runs, GET /runs, /runs/active and cohort: no passage describes the Runs lists' default filter (task-qa.md's 'individual runs' is Task QA's run picker). The note was not otherwise re-read."
+  details: "Dependency only: run-submission.md gained one sentence on a benchmark Runs tab's Only mine default."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/1830-run-visibility"
+  at: "2026-11-14T23:44:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for only mine, submitted_by, Runs tab, individual runs, GET /runs, /runs/active and cohort: no passage describes the Runs lists' default filter (task-qa.md's 'individual runs' is Task QA's run picker). The note was not otherwise re-read."
+  details: "Dependency only: run-submission.md gained one sentence on a benchmark Runs tab's Only mine default."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/1830-run-visibility"
+  at: "2026-11-14T23:44:22Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for only mine, submitted_by, Runs tab, individual runs, GET /runs, /runs/active and cohort: no passage describes the Runs lists' default filter (task-qa.md's 'individual runs' is Task QA's run picker). The note was not otherwise re-read."
+  details: "Dependency only: run-submission.md gained one sentence on a benchmark Runs tab's Only mine default."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/1830-run-visibility"
+  at: "2026-11-14T23:44:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for only mine, submitted_by, Runs tab, individual runs, GET /runs and cohort: none appear, and its references to custom-benchmarks.md concern boards, listings and the builder. The note was not otherwise re-read."
+  details: "Dependency only: custom-benchmarks.md gained one sentence on the Runs tab's Only mine default."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/1830-run-visibility"
+  at: "2026-11-14T23:44:25Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for only mine, submitted_by, Runs tab, individual runs, GET /runs and cohort: none appear, and its references to custom-benchmarks.md concern boards, listings and the builder. The note was not otherwise re-read."
+  details: "Dependency only: custom-benchmarks.md gained one sentence on the Runs tab's Only mine default."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/1830-run-visibility"
+  at: "2026-11-14T23:44:27Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for source_refs, docs_seed and runs.json: it states how guides are authored and seeded, not any guide's text. The note was not otherwise re-read."
+  details: "Dependency only: docs_seed/runs.json gained an Only mine paragraph; custom-benchmarks.json's Share it sentence and Runs tab row were reworded."

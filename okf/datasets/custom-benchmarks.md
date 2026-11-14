@@ -976,7 +976,10 @@ in many. The public benchmark page has no such column, since its rows are the or
   metadata does not split groups, and upload labels remain on individual rounds.
   Without IntersectionObserver, a measured short list fills until it can scroll or reaches the end. The Runs tab lists the groups, the in-flight strip
   and every individual run of the members, group children included (unlike a dataset's tab,
-  which lists runs outside groups), through `GET /runs?custom_benchmark=`. A member's
+  which lists runs outside groups), through `GET /runs?custom_benchmark=`. The strip and
+  the individual runs open on the reader's own runs until they clear Only mine
+  ([run outcome classification](../architectures/run-outcome-classification.md#result-presentation),
+  2026-11-14). A member's
   Runs cell and its expansion count and list the runs of every version of its task, each
   row naming its version (2026-10-12); the Runs tab still lists only the member versions' runs,
   so a member repointed to a newer version takes its older runs out of that tab. An empty benchmark says to fork into it, unless the reader cannot edit it

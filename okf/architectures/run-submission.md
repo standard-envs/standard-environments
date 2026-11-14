@@ -2298,7 +2298,7 @@ An admin, or the starter while it fills or while nobody else has joined, may end
 
 ## Custom benchmark runs
 
-`GET /runs` and `GET /runs/active` take `custom_benchmark`, narrowing to the runs of that benchmark's member tasks. It narrows and never widens: the caller's `job_visible_to` rule still applies, so another user's run of a member private task stays hidden. The benchmark owner, an operator or a named benchmark recipient may use it; other accounts get 404, visitors 401, and naming `dataset` as well is 422. A benchmark grant includes its ordinary execution jobs and retries, but never owner-only evidence or authority to cancel or retry another user's jobs.
+A benchmark's Runs tab (`BenchmarkRuns`) adds `submitted_by` for the viewer until they clear Only mine ([result presentation](run-outcome-classification.md#result-presentation), 2026-11-14). `GET /runs` and `GET /runs/active` take `custom_benchmark`, narrowing to the runs of that benchmark's member tasks. It narrows and never widens: the caller's `job_visible_to` rule still applies, so another user's run of a member private task stays hidden. The benchmark owner, an operator or a named benchmark recipient may use it; other accounts get 404, visitors 401, and naming `dataset` as well is 422. A benchmark grant includes its ordinary execution jobs and retries, but never owner-only evidence or authority to cancel or retry another user's jobs.
 
 Shared `GET /jobs/{id}` reads use the same operational-field boundary as run reads: environment selectors, rejected-selector names and process references remain owner/operator-only, while model arguments are fingerprinted. Published status, trial IDs, costs, diagnostics, sampling and quantization remain available to recipients.
 

@@ -175,6 +175,7 @@ covers:
   - "web/src/app/(app)/benchmarks/benchmarks-index.tsx"
   - "web/src/data/trial-stream.ts"
   - "web/src/app/(app)/runs/runs-activity.tsx"
+  - "web/src/app/(app)/runs/runs-lists.tsx"
   - "web/src/app/(app)/runs/runs-surface.tsx"
   - "web/src/app/(app)/runs/runs-table.tsx"
   - "web/src/app/(app)/runs/stage-tone.ts"
@@ -200,6 +201,13 @@ The browser reads the associated task's bounded `task.toml` file for a simple `[
 The runs table labels another user's linked trial as shared. An unlinked activity row says no trial is available from that row; ownership alone no longer produces a claim that a trajectory is unreadable. Trial and task authorization, owner-only execution logs, and private-task visibility remain enforced by the existing APIs.
 
 Runs-page headers omit internal SPEC badges, and run-group concurrency copy omits the subscription-setting parenthetical.
+
+The global Runs page and every benchmark Runs tab, dataset and custom, open with Only
+mine checked, on every lane (`RunsLists`, issue 1830, 2026-11-14). The in-progress strip
+and the individual runs table then both send `submitted_by` with the viewer's id, so each
+shows only the viewer's own runs. Clearing the box widens both to every run
+`job_visible_to` admits. A benchmark's run groups table is not filtered by it, and
+`GET /runs` and `GET /runs/active` without `submitted_by` still return every visible run.
 
 Global Runs and public/custom benchmark Runs tabs share four-item scroll viewports for
 individual runs and in-progress benchmark, task and run lists. Each archive run includes

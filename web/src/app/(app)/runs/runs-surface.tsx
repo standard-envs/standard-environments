@@ -4,8 +4,7 @@ import { Chip } from "@/components/ui/chip";
 import { WorkspaceHeader } from "@/components/workspace-header";
 import { useIdentity } from "@/lib/identity";
 
-import { RunsActivity } from "./runs-activity";
-import { RunsTable } from "./runs-table";
+import { RunsLists } from "./runs-lists";
 
 /**
  * Runs — every run this identity can see, and the way back into any of them.
@@ -52,8 +51,7 @@ export function RunsSurface({ initialSearch = "" }: { initialSearch?: string }) 
       />
 
       <div className="mx-auto max-w-[1440px]">
-        <RunsActivity devUserId={identity.userId} />
-        <RunsTable
+        <RunsLists
           devUserId={identity.userId}
           title="all runs"
           initialSearch={initialSearch}
