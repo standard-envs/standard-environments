@@ -83,7 +83,8 @@ test("the credential copy says where a saved key and sign-in go, and what a revo
   assert.match(html, /A run on an API key usually goes through our gateway and gets a short-lived key for that job; a harness that can only use its provider's own key is given yours\./);
   assert.doesNotMatch(html, /and never yours/, "the copy says no run ever receives the saved key");
   assert.match(html, /A saved sign-in goes to the runs and plugin runners you start with it, and to its own provider when we refresh it, list its models or check its usage\./);
-  assert.match(html, /Revoking a credential deletes our saved copy at once; background sweeps then remove the gateway's copy once no run still uses it, and older copies kept to mask past run logs\./);
+  assert.match(html, /Revoking a credential deletes our saved copy at once, and background sweeps then remove the gateway's copy and older copies kept to mask past run logs\./);
+  assert.doesNotMatch(html, /once no run still uses it/, "revoke cleanup waits for no run; only a replaced key does");
   assert.doesNotMatch(html, /sign-in is sent only to/, "the copy says a sign-in reaches nothing beyond runs and refresh");
   assert.doesNotMatch(html, /only to a plugin runner/, "the copy says ordinary runs never receive a sign-in");
   assert.doesNotMatch(html, /within minutes/, "the copy promises a purge time the batched sweep cannot");
