@@ -37,6 +37,8 @@ import {
   withSamplingPending,
 } from "@/lib/harness-routing";
 import { useExecutionLanes } from "@/data/run-groups-hooks";
+import { orgLabel, rawTitle } from "@/components/task-label";
+import { usePersonNames } from "@/data/person-names-hooks";
 import {
   sourceHref,
   sourceKey,
@@ -327,6 +329,7 @@ function BenchmarkRunLauncherIntent({
   const currentSelectionKey = useRef(controlledSelectionKey);
   const page = tasks.data;
   const rows = page?.items ?? [];
+  const people = usePersonNames(rows.map((task) => task.org));
   const totalTasks = controlled
     ? (controlledTotalCount ?? 0)
     : (page?.total ?? 0);
@@ -859,14 +862,18 @@ function BenchmarkRunLauncherIntent({
             {rows.map((task) => {
               const selected = selectedIds.has(task.id);
               return (
-                <label key={task.id} className="flex items-center gap-2 text-[12px]">
+                <label
+                  key={task.id}
+                  className="flex items-center gap-2 text-[12px]"
+                  title={rawTitle(task.org, task.name, people.data)}
+                >
                   <input
                     type="checkbox"
                     checked={selected}
                     disabled={!selected && selectedIds.size >= MAX_SUBSET_TASKS}
                     onChange={() => toggleTask(task.id)}
                   />
-                  {task.title} — {task.org}/{task.name} v{task.version}
+                  {task.title} — {orgLabel(task.org, people.data)}/{task.name} v{task.version}
                 </label>
               );
             })}

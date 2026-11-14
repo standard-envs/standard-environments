@@ -3,6 +3,7 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 
 import * as reviewsApi from "@/data/human-reviews-client";
+import { usePersonNames } from "@/data/person-names-hooks";
 import type { Run, RunPage } from "@/data/runs-client";
 import * as hooks from "@/data/runs-hooks";
 
@@ -12,6 +13,7 @@ import { VoidTrialLinks } from "./trial-outcomes";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 vi.mock("@/components/run-delete", () => ({ RunDeleteMenu: () => null }));
+vi.mock("@/data/person-names-hooks", () => ({ usePersonNames: vi.fn(() => ({ data: undefined })) }));
 vi.mock("@/data/runs-hooks", () => ({
   useRuns: vi.fn(), useActiveRuns: vi.fn(),
   useCancelRun: () => ({ cancel: vi.fn(), pendingIds: new Set(), errors: new Map() }),
@@ -38,7 +40,15 @@ function page(items: readonly Run[], offset = 0): RunPage {
   return { items, total: items.length, limit: 50, offset };
 }
 
+/** The names read answered with one account, `dev-contributor`, for the next render. */
+function nameDevContributor() {
+  vi.mocked(usePersonNames).mockReturnValue({
+    data: new Map([["dev-contributor", { name: "Dev Contributor", role: "contributor" }]]),
+  } as unknown as ReturnType<typeof usePersonNames>);
+}
+
 beforeEach(() => {
+  vi.mocked(usePersonNames).mockReturnValue({ data: undefined } as ReturnType<typeof usePersonNames>);
   vi.mocked(hooks.useRuns).mockReturnValue({ data: page([]), error: null } as ReturnType<typeof hooks.useRuns>);
   vi.mocked(hooks.useActiveRuns).mockReturnValue({ data: page([]), error: null } as ReturnType<typeof hooks.useActiveRuns>);
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
@@ -83,6 +93,22 @@ it.each([undefined, { dataset: "example/bench-1" }])("shows four complete archiv
   fireEvent.change(screen.getByLabelText("Status"), { target: { value: "failed" } });
   expect(hooks.useRuns).toHaveBeenLastCalledWith("viewer", expect.objectContaining({ offset: 0, status: "failed", ...scope }));
   expect(viewport.scrollTop).toBe(0);
+});
+
+/** A run of the caller's own fork names the task by its org, an account id, until the names are read. */
+it("reads a personal org in the Runs table and the activity list as the person", () => {
+  const mine = run(1, { org: "dev-contributor", taskName: "q3-ledger-reconcile-1-fork", status: "running" });
+  vi.mocked(hooks.useRuns).mockReturnValue({ data: page([mine]), error: null } as ReturnType<typeof hooks.useRuns>);
+  vi.mocked(hooks.useActiveRuns).mockReturnValue({ data: page([mine]), error: null } as ReturnType<typeof hooks.useActiveRuns>);
+  nameDevContributor();
+
+  render(<><RunsTable devUserId="viewer" /><RunsActivity devUserId="viewer" /></>);
+
+  const link = screen.getByRole("link", { name: "Dev Contributor/q3-ledger-reconcile-1-fork" });
+  expect(link).toHaveAttribute("title", "dev-contributor/q3-ledger-reconcile-1-fork");
+  expect(usePersonNames).toHaveBeenCalledWith(["dev-contributor"]);
+  expect(screen.getAllByText("Dev Contributor/q3-ledger-reconcile-1-fork")).toHaveLength(2);
+  expect(screen.getByRole("region", { name: "dev-contributor/q3-ledger-reconcile-1-fork active runs" })).toBeInTheDocument();
 });
 
 /** A run's counts span its outputs, so they link to no single trial's narrower read. */

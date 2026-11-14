@@ -9,6 +9,7 @@ import { ForkToEditButton } from "@/components/fork-to-edit";
 import { HarborChecks } from "@/components/harbor-checks";
 import { EmptyRun, useRunSetupController } from "@/components/run-setup";
 import { StateChip } from "@/components/state-chip";
+import { orgLabel, rawTitle } from "@/components/task-label";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import type { AuthorRunStatus } from "@/contracts";
@@ -24,6 +25,7 @@ import {
   writeDraftInstruction,
 } from "@/data/authoring-client";
 import { draftMutationKeys, queryKeys } from "@/data/hooks";
+import { usePersonNames } from "@/data/person-names-hooks";
 import { useExecutionLanes } from "@/data/run-groups-hooks";
 import { useIdentity } from "@/lib/identity";
 import { ModuleHost } from "@/modules/host";
@@ -74,6 +76,7 @@ export function DraftWorkbench({
       loadDraftAuthoringWorkspace(draftId, signal),
     retry: false,
   });
+  const people = usePersonNames(workspace.data ? [workspace.data.org] : []);
   // An edit landing mid-save would be a revision the saved version never held.
   const saving = useIsMutating({ mutationKey: draftMutationKeys.saveVersion(draftId) }) > 0;
   const catalog = useQuery({
@@ -154,7 +157,7 @@ export function DraftWorkbench({
   return (
     <div className="grid h-full grid-cols-1 grid-rows-[auto_1fr_auto] min-h-0 min-w-0 overflow-clip">
       <header className="workspace-header flex min-h-[45px] shrink-0 flex-wrap items-center gap-x-2.5 gap-y-1.5 px-3.5 py-1.5">
-        <span className="whitespace-nowrap text-[13px] text-muted">{draft.org}</span>
+        <span className="whitespace-nowrap text-[13px] text-muted" title={rawTitle(draft.org, draft.name, people.data)}>{orgLabel(draft.org, people.data)}</span>
         <span className="text-faint">/</span>
         <b className="whitespace-nowrap font-mono text-[12.5px] font-medium">{draft.name}</b>
         <StateChip state={draft.state} />

@@ -9,6 +9,7 @@ import {
   CustomBenchmarkFieldsEditor,
   benchmarkFieldsReady,
 } from "@/components/custom-benchmark-form";
+import { orgLabel, rawTitle } from "@/components/task-label";
 import { Button } from "@/components/ui/button";
 import {
   ForkChunkError,
@@ -24,6 +25,8 @@ import {
   useTaxonomyRegistry,
 } from "@/data/custom-benchmarks-hooks";
 import type { CorpusTask } from "@/data/dataset-client";
+import type { PersonName } from "@/data/person-names-client";
+import { usePersonNames } from "@/data/person-names-hooks";
 import { trapTab, useRestoreFocus } from "@/lib/modal-focus";
 
 export type ForkCandidate = Pick<
@@ -174,6 +177,7 @@ export function ForkDialog({
     status.kind === "failed"
       ? candidates.filter((task) => status.error.message.includes(task.id))
       : [];
+  const people = usePersonNames([...(progress?.forks ?? []), ...failedTasks].map((task) => task.org));
 
   return (
     <div
@@ -311,7 +315,7 @@ export function ForkDialog({
                 <p role="alert" className="font-mono text-[11.5px] text-danger">
                   {failedTasks.length > 0
                     ? `Could not fork ${failedTasks
-                        .map((task) => `${task.org}/${task.name}`)
+                        .map((task) => `${orgLabel(task.org, people.data)}/${task.name}`)
                         .join(", ")}: `
                     : ""}
                   {status.error.message}
@@ -326,7 +330,7 @@ export function ForkDialog({
               </>
             ) : null}
             {status.kind === "done" || status.kind === "failed" ? (
-              <ResultLink progress={progress} />
+              <ResultLink progress={progress} people={people.data} />
             ) : null}
           </div>
         ) : null}
@@ -336,7 +340,13 @@ export function ForkDialog({
 }
 
 /** Links to the benchmark, the one fork, or Evaluations, by what was made. */
-function ResultLink({ progress }: { progress: ForkProgress }) {
+function ResultLink({
+  progress,
+  people,
+}: {
+  progress: ForkProgress;
+  people: ReadonlyMap<string, PersonName> | undefined;
+}) {
   const className = "font-mono text-[11.5px] underline";
   if (progress.benchmark) {
     return (
@@ -348,8 +358,8 @@ function ResultLink({ progress }: { progress: ForkProgress }) {
   const [only] = progress.forks;
   if (progress.forks.length === 1 && only) {
     return (
-      <Link href={`/tasks/${only.id}`} className={className}>
-        Open {only.org}/{only.name}
+      <Link href={`/tasks/${only.id}`} className={className} title={rawTitle(only.org, only.name, people)}>
+        Open {orgLabel(only.org, people)}/{only.name}
       </Link>
     );
   }

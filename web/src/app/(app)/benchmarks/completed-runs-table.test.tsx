@@ -6,6 +6,7 @@ import type { ReactElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import * as reviewsApi from "@/data/human-reviews-client";
+import * as personNamesApi from "@/data/person-names-client";
 import type { ConfigurationTotal, Run } from "@/data/runs-client";
 import * as runsApi from "@/data/runs-client";
 import * as skill2env from "@/data/skill2env-client";
@@ -969,6 +970,17 @@ it("groups runs the server totals as one configuration into one row", () => {
 it("links a run's task to the one task page", () => {
   renderTable(<CompletedRunsTable ariaLabel="With task" runs={[run({ taskId: "task-1", taskName: "task-one" })]} showTask />);
   expect(screen.getByRole("link", { name: "task-one" })).toHaveAttribute("href", "/tasks/task-1");
+});
+
+it("reads a personal org in the Task column as the person, with the raw org/name on hover", async () => {
+  vi.spyOn(personNamesApi, "fetchPersonNames").mockResolvedValue(
+    new Map([["dev-contributor", { name: "Dev Contributor", role: "contributor" }]]),
+  );
+  renderTable(<CompletedRunsTable ariaLabel="Mine" runs={[run({ taskId: "task-1", taskName: "q3-ledger-reconcile-1-fork", org: "dev-contributor" })]} showTask />);
+
+  const link = await screen.findByRole("link", { name: "Dev Contributor/q3-ledger-reconcile-1-fork" });
+  expect(link).toHaveAttribute("title", "dev-contributor/q3-ledger-reconcile-1-fork");
+  expect(link).toHaveAttribute("href", "/tasks/task-1");
 });
 
 /** Production's editorial-skills round: dev-admin's one vote went to grok-4.7. */

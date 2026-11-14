@@ -16,6 +16,7 @@ import junieDeferredRow from "@/data/__fixtures__/junie-deferred-row.json";
 import { stubAgentRoster } from "@/data/roster.test-support";
 import { datasetSource, type RunGroup } from "@/data/run-groups-client";
 import * as runGroupsApi from "@/data/run-groups-client";
+import * as personNamesApi from "@/data/person-names-client";
 import * as skillOverlaysApi from "@/data/skill-overlays-client";
 
 import { BenchmarkRunLauncher, MAX_SUBSET_TASKS } from "./benchmark-run-launcher";
@@ -279,6 +280,7 @@ beforeEach(() => {
   // The vault's endpoint list, for the studio load/unload controls.
   vi.spyOn(api, "fetchEndpoints").mockResolvedValue([]);
   vi.spyOn(skillOverlaysApi, "fetchSkillOverlays").mockResolvedValue([]);
+  vi.spyOn(personNamesApi, "fetchPersonNames").mockResolvedValue(new Map());
 });
 
 afterEach(() => {
@@ -4408,6 +4410,26 @@ describe("BenchmarkRunLauncher", () => {
       mode: "subset",
       taskIds: [task(501).id],
     });
+  });
+
+  it("reads a personal org in the subset checklist as the person, keeping the raw org/name on hover", async () => {
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [{ ...task(1), org: "dev-contributor", name: "q3-ledger-reconcile-1-fork" }],
+      total: 1,
+      limit: 500,
+      offset: 0,
+    });
+    vi.spyOn(personNamesApi, "fetchPersonNames").mockResolvedValue(
+      new Map([["dev-contributor", { name: "Dev Contributor", role: "contributor" }]]),
+    );
+    stubAgentRoster({ items: [rosterEntry()], total: 1, limit: 100, offset: 0 });
+    const user = userEvent.setup();
+    await renderLauncher();
+
+    await user.click(await screen.findByRole("radio", { name: "Subset tasks" }));
+
+    const box = await screen.findByRole("checkbox", { name: /Task 1.*Dev Contributor\/q3-ledger-reconcile-1-fork/ });
+    expect(box.closest("label")).toHaveAttribute("title", "dev-contributor/q3-ledger-reconcile-1-fork");
   });
 
   it("uses the server page window when browsing tasks", async () => {

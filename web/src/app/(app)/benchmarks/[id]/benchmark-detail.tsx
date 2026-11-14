@@ -32,6 +32,7 @@ import {
   useCorpusTasks,
   useDataset,
 } from "@/data/hooks";
+import { usePersonNames } from "@/data/person-names-hooks";
 import { datasetSource } from "@/data/run-groups-client";
 import { useIdentity } from "@/lib/identity";
 import { CATALOG_BENCHMARK_VIEWS } from "@/lib/benchmark-views";
@@ -178,6 +179,7 @@ function BenchmarkDetailForDataset({
   });
 
   const page = tasks.data;
+  const people = usePersonNames((page?.items ?? []).map((task) => task.org));
   // Blocked ids across every page visited; the latest read of a page replaces what it said before.
   const [blockedSeen, setBlockedSeen] = useState<ReadonlySet<string>>(new Set());
   const [blockedFrom, setBlockedFrom] = useState<{
@@ -593,6 +595,7 @@ function BenchmarkDetailForDataset({
           <fieldset disabled={launching} className="contents">
             <TaskSetTable
               rows={rows}
+              people={people.data}
               selection={{
                 isSelected: (id) => wholeBenchmarkSelected || selectedTaskIds.has(id),
                 isDisabled: (id) =>

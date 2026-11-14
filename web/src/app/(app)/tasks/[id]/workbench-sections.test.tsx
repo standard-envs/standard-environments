@@ -7,6 +7,7 @@ import * as authoringApi from "@/data/authoring-client";
 import * as api from "@/data/client";
 import * as benchmarks from "@/data/custom-benchmarks-client";
 import * as datasetApi from "@/data/dataset-client";
+import * as personNamesApi from "@/data/person-names-client";
 import { stubAgentRoster } from "@/data/roster.test-support";
 import * as lanesApi from "@/data/run-groups-client";
 import * as skillsApi from "@/data/skill2env-client";
@@ -165,6 +166,17 @@ it("wraps the header onto more rows instead of scrolling it sideways", async () 
   expect(header).toHaveClass("flex-wrap", "min-h-[45px]");
   expect(header).not.toHaveClass("h-[45px]", "overflow-x-auto");
   expect(name).toHaveClass("whitespace-nowrap");
+});
+
+it("reads a personal org in the header as the person, with the raw org/name on hover", async () => {
+  vi.spyOn(personNamesApi, "fetchPersonNames").mockResolvedValue(
+    new Map([["dev-contributor", { name: "Dev Contributor", role: "contributor" }]]),
+  );
+  renderTaskPage({ ...TASK, org: "dev-contributor" });
+
+  const org = await screen.findByText("Dev Contributor");
+  expect(org).toHaveAttribute("title", "dev-contributor/apex-0001");
+  expect(screen.getByText("apex-0001")).toBeInTheDocument();
 });
 
 it("shows the task's domain, category and tags", async () => {

@@ -121,11 +121,13 @@ function server({
   failForkCall,
   takenName,
   failBenchmarkLists = 0,
+  people = [] as { user_id: string; name: string | null; role: string }[],
 }: {
   benchmarks?: unknown[];
   failForkCall?: number;
   takenName?: string;
   failBenchmarkLists?: number;
+  people?: { user_id: string; name: string | null; role: string }[];
 } = {}) {
   let forkCalls = 0;
   let members = 0;
@@ -157,6 +159,10 @@ function server({
         benchmark:
           body.benchmark_id || body.new_benchmark ? benchmarkWire(members) : null,
       });
+    }
+    if (url.startsWith(apiUrl("/identity/names?"))) {
+      const asked = new URL(url, "http://localhost").searchParams.getAll("user_id");
+      return json(200, people.filter((person) => asked.includes(person.user_id)));
     }
     return json(404, { detail: `unexpected ${url}` });
   });
@@ -204,6 +210,18 @@ it("forks one task with no benchmark and links to the fork", async () => {
     "href",
     `/tasks/${taskId(7)}`,
   );
+});
+
+it("reads the fork's personal org as the person in the result link, with the raw org/name on hover", async () => {
+  server({ people: [{ user_id: "dev-contributor", name: "Dev Contributor", role: "contributor" }] });
+  const user = userEvent.setup();
+  renderDialog([candidate(7)]);
+
+  await user.click(await screen.findByRole("button", { name: "Fork 1 task" }));
+
+  const link = await screen.findByRole("link", { name: "Open Dev Contributor/task-7-fork" });
+  expect(link).toHaveAttribute("href", `/tasks/${taskId(7)}`);
+  expect(link).toHaveAttribute("title", "dev-contributor/task-7-fork");
 });
 
 // Code review, PR 576: a stalled fork request held Close and Escape until fetch
