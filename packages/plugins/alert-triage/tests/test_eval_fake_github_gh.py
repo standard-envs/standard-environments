@@ -627,6 +627,9 @@ def test_the_round_reads_get_the_fields_github_gave_and_no_others(world):
     theirs["data"]["repository"]["pullRequest"]["reviewThreads"]["nodes"].pop(0)
 
     assert shape(world.replay("review-threads")) == shape(theirs)
+    # Review (bot, 2026-11-14), not changed: two comments, not three. The fake applies no `first:` and
+    # cuts no list anywhere (`graphql_cut.py`, `skip_arguments`), so no count of rows is a boundary; two
+    # show the order and that none is dropped.
     comments = world.replay("review-comments")
     assert shape(comments) == shape(recorded("review-comments")["answer"])
     assert [
