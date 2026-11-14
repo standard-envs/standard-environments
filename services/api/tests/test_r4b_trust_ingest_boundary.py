@@ -38,10 +38,8 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
 
-#: Every production source root. `_TrialEvidence` is private to
-#: `ge_api.services.results` today and nothing outside it references the name,
-#: but a second door is a second door wherever it is opened, so all four roots
-#: are scanned rather than only the package that currently owns the type.
+#: Every production source root: a second ingest door is one wherever it is opened,
+#: so all are scanned, not only `ge_api.services.results`, which owns the type.
 PRODUCTION_ROOTS = (
     "packages/ge-core/src",
     "packages/ge-criteria/src",
@@ -96,11 +94,28 @@ def _calls(tree: ast.Module, name: str) -> list[ast.Call]:
     ]
 
 
+def _builds_its_own_evidence(relative: str, tree: ast.Module) -> bool:
+    """A non-owner module defining its own `_TrialEvidence` and importing none from
+    `results`: its bare calls build that local class, not the ingest type."""
+    defines = any(
+        isinstance(node, ast.ClassDef) and node.name == "_TrialEvidence"
+        for node in tree.body
+    )
+    imports = any(
+        isinstance(node, ast.ImportFrom)
+        and (node.module or "").split(".")[-1] == "results"
+        and any(alias.name == "_TrialEvidence" for alias in node.names)
+        for node in ast.walk(tree)
+    )
+    return relative != EVIDENCE_SOURCE[0] and defines and not imports
+
+
 def test_r4b_only_the_classifier_reader_builds_evidence_with_an_authority() -> None:
     """No production site outside `_read_trial_results` may set an authority."""
     sites = [
         (relative, _enclosing_function(tree, call))
         for relative, tree in _production_modules()
+        if not _builds_its_own_evidence(relative, tree)
         for call in _calls(tree, "_TrialEvidence")
         if call.args or call.keywords
     ]
@@ -188,3 +203,26 @@ def test_r4b_guard_would_notice_a_second_door() -> None:
         for keyword in call.keywords
         if keyword.arg == "_evidence"
     ] == ["backfill"]
+
+
+def test_r4b_a_same_named_local_class_is_not_a_door() -> None:
+    """A module's own `_TrialEvidence` is skipped; the owner, an aliased subclass of the
+    ingest type and a bare second site are still read."""
+    local = ast.parse(
+        "class _TrialEvidence:\n    trials: dict\n"
+        "def page():\n    return _TrialEvidence(trials={})\n"
+    )
+    subclass = ast.parse(
+        "from ge_api.services.results import _TrialEvidence as _Base\n"
+        "class _TrialEvidence(_Base):\n    pass\n"
+        "def backfill():\n    return _TrialEvidence(authority='host_attested')\n"
+    )
+    second_source = ast.parse(
+        "def backfill():\n"
+        "    return _TrialEvidence(authority='host_attested', reason=None)\n"
+    )
+
+    assert _builds_its_own_evidence("ge_api/services/runs.py", local)
+    assert not _builds_its_own_evidence(EVIDENCE_SOURCE[0], local)
+    assert not _builds_its_own_evidence("ge_api/services/pages.py", subclass)
+    assert not _builds_its_own_evidence("ge_api/services/pages.py", second_source)
