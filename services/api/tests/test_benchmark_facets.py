@@ -494,6 +494,17 @@ async def test_a_truncate_marks_every_stored_publication(session, users) -> None
     assert await _stored(session) == set()
 
 
+async def test_site_counts_keeps_only_the_taxonomy_stamp_for_facets(session) -> None:
+    """The facet build stamps its taxonomy version and nothing it never reads."""
+    columns = await session.scalars(
+        sa.text(
+            "SELECT column_name FROM information_schema.columns"
+            " WHERE table_name = 'site_counts' AND column_name LIKE 'facets%'"
+        )
+    )
+    assert set(columns) == {"facets_taxonomy_version"}
+
+
 def test_the_facet_modules_keep_docstrings_to_two_lines() -> None:
     """Code rule 2 holds every docstring the stored facets added to two lines."""
     for module in (dataset_facets, benchmark_facet_tables):

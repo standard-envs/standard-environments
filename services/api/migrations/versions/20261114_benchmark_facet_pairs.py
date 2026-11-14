@@ -193,9 +193,6 @@ def upgrade() -> None:
         ),
         sa.Column("dataset_id", sa.Uuid, nullable=False),
     )
-    op.add_column(
-        "site_counts", sa.Column("facets_built_at", sa.DateTime(timezone=True))
-    )
     op.add_column("site_counts", sa.Column("facets_taxonomy_version", sa.Text))
     op.execute(_MARK)
     op.execute(_TRIGGERS)
@@ -208,6 +205,5 @@ def downgrade() -> None:
     for function in _FUNCTIONS:
         op.execute(f"DROP FUNCTION {function}")
     op.drop_column("site_counts", "facets_taxonomy_version")
-    op.drop_column("site_counts", "facets_built_at")
     op.drop_table("benchmark_facet_stale")
     op.drop_table("benchmark_facet_pairs")

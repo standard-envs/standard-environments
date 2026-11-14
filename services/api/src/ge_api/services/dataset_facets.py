@@ -143,10 +143,7 @@ async def rebuild_benchmark_facets(session: AsyncSession) -> None:
         sa.insert(Pair).from_select(_STORED, facet_pairs(_members(benchmark)))
     )
     await session.execute(
-        sa.update(SiteCounts).values(
-            facets_built_at=sa.func.now(),
-            facets_taxonomy_version=TAXONOMY_REGISTRY.version,
-        )
+        sa.update(SiteCounts).values(facets_taxonomy_version=TAXONOMY_REGISTRY.version)
     )
 
 

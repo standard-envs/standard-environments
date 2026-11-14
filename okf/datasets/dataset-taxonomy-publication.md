@@ -456,7 +456,7 @@ transaction and send `site_counts` when they added one. A task in no publication
 nothing; a TRUNCATE of either table marks every publication with stored pairs. After its recount, each pass takes an advisory lock, deletes the committed marks
 and rebuilds only those publications' pairs in the same transaction. The first pass after
 migration `20261114_benchmark_facet_pairs` builds every publication and then sets
-`site_counts.facets_built_at` and `facets_taxonomy_version`; a pass that finds another
+`site_counts.facets_taxonomy_version`; a pass that finds another
 taxonomy version rebuilds all again. As with the counts (PR 1415), a lost notification
 leaves its marks in place until the next catalog change or API start.
 

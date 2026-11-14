@@ -27,7 +27,5 @@ class SiteCounts(Base):
     updated_at: Mapped[datetime] = mapped_column(
         Timestamp, nullable=False, server_default=sa.func.now()
     )
-    #: When every publication's facet pairs were last built; NULL until the first build.
-    facets_built_at: Mapped[datetime | None] = mapped_column(Timestamp)
     #: The taxonomy version those pairs follow; facet reads use them only on a match.
     facets_taxonomy_version: Mapped[str | None] = mapped_column(sa.Text)
