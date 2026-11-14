@@ -167,7 +167,9 @@ def _run_lineage() -> sa.CTE:
             parent.retry_of_job_id,
             parent.source_agent_job_id,
             parent.retry_of_trial_id,
-            sa.or_(walk.c.changed, ~step),
+            # IS NOT TRUE: a step to a task-less parent with no source trial is unknown,
+            # and `shared_job` follows it only for a reader of the task, so it is live.
+            sa.or_(walk.c.changed, step.is_not(True)),
         )
         .select_from(walk)
         .outerjoin(source_trial, source_trial.trial_id == walk.c.retry_of_trial_id)

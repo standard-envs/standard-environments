@@ -245,6 +245,8 @@ async def _corpus(session):
     await run("generated", generated)
     await run("approved generated", approved)
     await run("returned fork", fork)
+    # No source trial names the version, so whether the step keeps the task is unknown.
+    await run("retry of legacy parent", successor, retry_of=jobs["legacy parent"])
     await run("grantee's own", old, submitted_by=STRANGER)
     (
         await run("grantee's own private", old, submitted_by=STRANGER)
@@ -323,10 +325,11 @@ SEEN = {
     ),
     ("benchmark grantee", "view"): (
         {"launched", "replacement", "grantee's own", "grantee's own private"},
-        {"unapproved group run", "private in shared run", "changed version"},
+        {"unapproved group run", "private in shared run", "changed version"}
+        | {"retry of legacy parent"},
     ),
     ("benchmark grantee", "successor readable"): (
-        {"changed version", "under changed version"},
+        {"changed version", "under changed version", "retry of legacy parent"},
         {"unapproved group run"},
     ),
     ("benchmark owner", "view"): (
@@ -363,4 +366,9 @@ async def test_only_jobs_whose_lineage_leaves_their_task_are_checked_live(
     """A share across a task change depends on the reader: only those skip keys."""
     jobs, _, _ = await _corpus(session)
     live = await _visible(session, jobs, JobSubmission.job_id.in_(run_live_checks()))
-    assert live == {"changed version", "under changed version", "legacy other task"}
+    assert live == {
+        "changed version",
+        "under changed version",
+        "legacy other task",
+        "retry of legacy parent",
+    }
