@@ -139,8 +139,9 @@ class GithubRest:
             return {"call": kind}, Answer(403, FORBIDDEN)
         if user is None:
             return {"call": kind}, Answer(401, BAD_CREDENTIALS)
-        if kind == "user" or self._gh is None:
+        if kind == "user":
             return {"call": "user"}, Answer(200, user)
+        assert self._gh is not None  # the route check above lets `/` and `/graphql` through only with it
         return ({"call": "root"}, self._gh.root()) if kind == "root" else self._gh.graphql(user, call.json())
 
     def _signed_by_the_app(self, assertion: str) -> bool:

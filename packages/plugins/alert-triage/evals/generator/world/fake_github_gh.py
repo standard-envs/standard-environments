@@ -10,7 +10,18 @@ from exchange import Answer
 from graphql_cut import NoSuchField, cut, read
 
 #: The scopes of the sign-in the calls were recorded with (2026-11-14); `gh auth status` prints them.
-SCOPES = "gist, read:org, repo, workflow"
+#: What the plugin's sign-in asks for and no more (`intake/github_sign_in.py` refuses a `workflow` grant).
+SCOPES = "repo"
+#: The create mutation's input: each field `gh` sends and the type GitHub's schema gives it.
+CREATE_INPUT: dict[str, Any] = {
+    "repositoryId": str,
+    "baseRefName": str,
+    "headRefName": str,
+    "title": str,
+    "body": str | None,
+    "draft": bool | None,
+    "maintainerCanModify": bool | None,
+}
 ROOT = {
     "current_user_url": "https://api.github.com/user",
     "repository_url": "https://api.github.com/repos/{owner}/{repo}",
@@ -287,11 +298,14 @@ class Gh:
         """Open a pull request from a pushed branch that is ahead of its base and has none open."""
         given = asked.get("input")
         sent: dict[str, Any] = given if isinstance(given, dict) else {}
+        for field, kind in CREATE_INPUT.items():
+            if not isinstance(sent.get(field), kind):
+                raise Refused("BAD_VARIABLE", f"Variable $input was given an invalid value for {field}")
         nothing = {"createPullRequest": None}
         ids = {f"R_eval{index}": repo for index, repo in enumerate(self._repos, start=1)}
-        owner, _, name = ids.get(str(sent.get("repositoryId")), "/").partition("/")
+        owner, _, name = ids.get(sent["repositoryId"], "/").partition("/")
         repo = self._repo(viewer, owner, name, nothing)
-        head, base = str(sent.get("headRefName")), str(sent.get("baseRefName"))
+        head, base, draft = sent["headRefName"], sent["baseRefName"], bool(sent.get("draft"))
         refs = self._git.refs(repo)
         if f"refs/heads/{head}" not in refs or f"refs/heads/{base}" not in refs or head == base:
             raise Refused("UNPROCESSABLE", "Head and base must be two branches of the repository", nothing)
@@ -306,12 +320,12 @@ class Gh:
         self._pulls[(repo, number)] = new_pull(
             head=head,
             base=base,
-            title=str(sent.get("title", "")),
-            body=str(sent.get("body", "")),
+            title=sent["title"],
+            body=sent.get("body") or "",
             author=viewer["login"],
             created=self._clock(),
-            draft=bool(sent.get("draft")),
+            draft=draft,
         )
         self.refresh()
-        said = {"repo": repo, "number": number, "head": head, "base": base, "draft": bool(sent.get("draft"))}
+        said = {"repo": repo, "number": number, "head": head, "base": base, "draft": draft}
         return {"createPullRequest": {"pullRequest": self._pull(viewer, repo, number)}}, said

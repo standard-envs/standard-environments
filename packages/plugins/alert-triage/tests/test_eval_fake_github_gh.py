@@ -14,6 +14,7 @@ import pytest
 from at_support import DATA, world_module
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
+from step_world import step_module
 
 Call, Log = world_module("exchange").Call, world_module("exchange").Log
 GithubRest = world_module("fake_github_rest").GithubRest
@@ -303,7 +304,8 @@ def test_gh_auth_status_gets_the_front_page_and_the_scopes(world):
     unsigned = world.fake.answer(Call("GET", "api.github.com", "/", {}, b""))
 
     assert signed.status == 200 and set(signed.body) <= set(recorded("root")["answer"])
-    assert signed.headers["X-Oauth-Scopes"] == "gist, read:org, repo, workflow" and unsigned.status == 401
+    assert signed.headers["X-Oauth-Scopes"] == step_module("intake.github_sign_in").SCOPE == "repo"
+    assert unsigned.status == 401
     assert [(line["call"], line["status"]) for line in world.logged()] == [("root", 200), ("root", 401)]
 
 
@@ -524,3 +526,17 @@ def test_a_head_that_grew_and_was_merged_before_anyone_looked_lists_all_its_comm
     commits = world.replay("view-commits", pr_number=1859)["data"]["repository"]["pullRequest"]["commits"]["nodes"]
 
     assert [node["commit"]["oid"] for node in commits] == [first, second]
+
+
+@pytest.mark.parametrize(
+    "wrong", [{"draft": "false"}, {"title": 7}, {"body": ["text"]}, {"headRefName": 3}, {"maintainerCanModify": 1}]
+)
+def test_a_create_input_of_the_wrong_type_is_refused_and_opens_nothing(world, wrong):
+    """GitHub checks the mutation's input against its schema before it runs; a text `false` is no boolean."""
+    repository = world.replay("repository-info")["data"]["repository"]
+    sent = recorded("create-pull-request")["variables"]["input"] | {"repositoryId": repository["id"]} | wrong
+
+    refused = world.replay("create-pull-request", input=sent)
+
+    assert refused["errors"] and world.logged()[-1]["refused"] == "BAD_VARIABLE"
+    assert world.replay("create-pull-request-for-branch")["data"]["repository"]["pullRequests"]["nodes"] == []
