@@ -1,0 +1,56 @@
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/trial-page-prepared-read"
+  at: "2026-11-14T23:31:52Z"
+  kind: reread
+  status: pass
+  method: "Read the new paragraphs against routers/trials.get_trial_page, _page_part and _first_step_pages, web/src/data/trial-page.ts (seedTrialPage, trialPageQuery), trial-review.tsx and read-intent-prefetch.tsx; test_trial_page_api.py and trial-page.test.ts fail on b7aec598a1 and pass. The rest of both notes was not re-read."
+  details: "Trial page read (2026-11-14): prepared-display-reads says the trial page reads its on-load data in one GET /trials/{id}/page, which parts it carries, how refusals and 404s reach each panel, the chunk pages it carries and that its parts run in order on one connection; ui-lab-consoles says the trial page fills the shared detail and panel queries from that read."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/trial-page-prepared-read"
+  at: "2026-11-14T23:31:52Z"
+  kind: reread
+  status: pass
+  method: "Read the new paragraphs against routers/trials.get_trial_page, _page_part and _first_step_pages, web/src/data/trial-page.ts (seedTrialPage, trialPageQuery), trial-review.tsx and read-intent-prefetch.tsx; test_trial_page_api.py and trial-page.test.ts fail on b7aec598a1 and pass. The rest of both notes was not re-read."
+  details: "Trial page read (2026-11-14): prepared-display-reads says the trial page reads its on-load data in one GET /trials/{id}/page, which parts it carries, how refusals and 404s reach each panel, the chunk pages it carries and that its parts run in order on one connection; ui-lab-consoles says the trial page fills the shared detail and panel queries from that read."
+- note: "okf/architectures/live-events.md"
+  by: "claude/trial-page-prepared-read"
+  at: "2026-11-14T23:31:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for the trial routes, fetchApiTrial, fetchJob, parsedJobResponse and fetchTrialHumanReview; read live-events' trial stream and subject table passages. The notes were not otherwise re-read."
+  details: "Attestation only (trial page read, 2026-11-14): routers/trials.py adds GET /trials/{id}/page, which calls existing handlers and adds no live subject; client.ts splits jobFromWire and trialDetailFromWire out of their fetchers and human-reviews-client.ts splits trialHumanReviewFromWire out of fetchTrialHumanReview, with unchanged results."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/trial-page-prepared-read"
+  at: "2026-11-14T23:31:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for the trial routes, fetchApiTrial, fetchJob, parsedJobResponse and fetchTrialHumanReview; read live-events' trial stream and subject table passages. The notes were not otherwise re-read."
+  details: "Attestation only (trial page read, 2026-11-14): routers/trials.py adds GET /trials/{id}/page, which calls existing handlers and adds no live subject; client.ts splits jobFromWire and trialDetailFromWire out of their fetchers and human-reviews-client.ts splits trialHumanReviewFromWire out of fetchTrialHumanReview, with unchanged results."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/trial-page-prepared-read"
+  at: "2026-11-14T23:31:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for the trial routes, fetchApiTrial, fetchJob, parsedJobResponse and fetchTrialHumanReview; read live-events' trial stream and subject table passages. The notes were not otherwise re-read."
+  details: "Attestation only (trial page read, 2026-11-14): routers/trials.py adds GET /trials/{id}/page, which calls existing handlers and adds no live subject; client.ts splits jobFromWire and trialDetailFromWire out of their fetchers and human-reviews-client.ts splits trialHumanReviewFromWire out of fetchTrialHumanReview, with unchanged results."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/trial-page-prepared-read"
+  at: "2026-11-14T23:31:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for the trial routes, fetchApiTrial, fetchJob, parsedJobResponse and fetchTrialHumanReview; read live-events' trial stream and subject table passages. The notes were not otherwise re-read."
+  details: "Attestation only (trial page read, 2026-11-14): routers/trials.py adds GET /trials/{id}/page, which calls existing handlers and adds no live subject; client.ts splits jobFromWire and trialDetailFromWire out of their fetchers and human-reviews-client.ts splits trialHumanReviewFromWire out of fetchTrialHumanReview, with unchanged results."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/trial-page-prepared-read"
+  at: "2026-11-14T23:31:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for the trial routes, fetchApiTrial, fetchJob, parsedJobResponse and fetchTrialHumanReview; read live-events' trial stream and subject table passages. The notes were not otherwise re-read."
+  details: "Attestation only (trial page read, 2026-11-14): routers/trials.py adds GET /trials/{id}/page, which calls existing handlers and adds no live subject; client.ts splits jobFromWire and trialDetailFromWire out of their fetchers and human-reviews-client.ts splits trialHumanReviewFromWire out of fetchTrialHumanReview, with unchanged results."
+- note: "okf/architectures/repository-human-review.md"
+  by: "claude/trial-page-prepared-read"
+  at: "2026-11-14T23:31:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for the trial routes, fetchApiTrial, fetchJob, parsedJobResponse and fetchTrialHumanReview; read live-events' trial stream and subject table passages. The notes were not otherwise re-read."
+  details: "Attestation only (trial page read, 2026-11-14): routers/trials.py adds GET /trials/{id}/page, which calls existing handlers and adds no live subject; client.ts splits jobFromWire and trialDetailFromWire out of their fetchers and human-reviews-client.ts splits trialHumanReviewFromWire out of fetchTrialHumanReview, with unchanged results."
