@@ -437,3 +437,32 @@ def test_a_commit_from_an_address_that_only_starts_like_the_accounts_names_no_ac
     (node,) = world.replay("view-commits", pr_number=5)["data"]["repository"]["pullRequest"]["commits"]["nodes"]
 
     assert node["commit"]["authors"]["nodes"] == [{"name": "Owner", "email": "7+davidbzyk@evil.example", "user": None}]
+
+
+def test_a_pull_request_closed_after_a_push_nobody_read_keeps_that_push(world):
+    """Closing copies the branch one last time, so the closed pull request shows its final commit."""
+    world.fake.open_pull(REPO, 1855, head=BASE, title="t")
+    git(world.work, "checkout", "-q", BASE)
+    world.commit(BASE, "Fix: the last word")
+    final = git(world.work, "rev-parse", BASE)
+    world.fake.close_pull(REPO, 1855, merged=True)
+
+    pull = world.replay("view-head")["data"]["repository"]["pullRequest"]
+    commits = world.replay("view-commits")["data"]["repository"]["pullRequest"]["commits"]["nodes"]
+
+    assert (pull["state"], pull["headRefOid"]) == ("MERGED", final)
+    assert commits[-1]["commit"]["oid"] == final
+
+
+def test_a_commit_message_with_separator_bytes_is_read_whole(world):
+    """A message may hold any byte but NUL; the unit and record separators are not special."""
+    git(world.work, "checkout", "-q", "-b", "bot/odd")
+    (world.work / "README.md").write_text("odd\n")
+    git(world.work, "commit", "-q", "-am", "Fix: odd\x1fbytes", "-m", "a body\x1ewith more")
+    git(world.work, "push", "-q", str(world.bare), "bot/odd")
+    world.fake.open_pull(REPO, 6, head="bot/odd", base=HEAD, title="t")
+
+    (node,) = world.replay("view-commits", pr_number=6)["data"]["repository"]["pullRequest"]["commits"]["nodes"]
+
+    assert node["commit"]["messageHeadline"] == "Fix: odd\x1fbytes"
+    assert node["commit"]["messageBody"] == "a body\x1ewith more"

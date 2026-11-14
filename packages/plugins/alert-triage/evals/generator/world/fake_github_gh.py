@@ -35,7 +35,7 @@ class Git(Protocol):
         ...
 
     def commits(self, repo: str, base: str, head: str) -> list[dict[str, str]]:
-        """The commits on `head` that `base` does not have, oldest first."""
+        """The commits commit `head` has that commit `base` does not, oldest first."""
         ...
 
 
@@ -91,11 +91,15 @@ class Gh:
         for (repo, _), row in self._pulls.items():
             if row["state"] != "open" or not self._git.holds(repo):
                 continue
+            # Review (PR 1862), not changed: this does not take the git fake's lock, which is held while
+            # that fake asks this one about a credential. One read of the refs gives both commits by
+            # their ids, and a commit never changes, so the head and its commits always agree.
             refs = self._git.refs(repo)
-            if f"refs/heads/{row['head']}" in refs:
-                row["tip"] = refs[f"refs/heads/{row['head']}"]
-                if f"refs/heads/{row['base']}" in refs:
-                    row["commits"] = self._git.commits(repo, row["base"], row["head"])
+            tip, base = refs.get(f"refs/heads/{row['head']}"), refs.get(f"refs/heads/{row['base']}")
+            if tip:
+                row["tip"] = tip
+                if base:
+                    row["commits"] = self._git.commits(repo, base, tip)
 
     def root(self) -> Answer:
         """The API's front page, with the sign-in's scopes in the header `gh auth status` reads."""
@@ -285,7 +289,7 @@ class Gh:
             for (o, _), r in self._pulls.items()
         ):
             raise Refused("UNPROCESSABLE", f"A pull request already exists for {viewer['login']}:{head}.", nothing)
-        if not self._git.commits(repo, base, head):
+        if not self._git.commits(repo, refs[f"refs/heads/{base}"], refs[f"refs/heads/{head}"]):
             raise Refused("UNPROCESSABLE", f"No commits between {base} and {head}", nothing)
         number = max((number for owner, number in self._pulls if owner == repo), default=0) + 1
         self._pulls[(repo, number)] = new_pull(

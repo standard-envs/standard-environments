@@ -92,6 +92,8 @@ class GithubRest:
                 raise ValueError(f"{repo} has no pull request {number}")
             if self._pulls[(repo, number)]["state"] == "closed":
                 raise ValueError(f"{repo} pull request {number} is already closed")
+            if self._gh:
+                self._gh.refresh()  # a closed pull request keeps what its branch held at the close
             self._pulls[(repo, number)].update(state="closed", merged=merged)
 
     # Review (headless, 2026-11-14), not changed: the git fake calls this while holding its own lock.

@@ -50,15 +50,14 @@ class GithubGit:
         return self._git(repo, "symbolic-ref", "--short", "HEAD").stdout.decode().strip()
 
     def commits(self, repo: str, base: str, head: str) -> list[dict[str, str]]:
-        """The commits on branch `head` that branch `base` does not have, oldest first, dates in UTC."""
+        """The commits commit `head` has that commit `base` does not, oldest first, dates in UTC."""
         names = ("oid", "name", "email", "authored", "committed", "headline", "body")
-        style = "--format=%H%x1f%an%x1f%ae%x1f%aI%x1f%cI%x1f%s%x1f%b%x1e"
-        span = f"refs/heads/{base}..refs/heads/{head}"
-        listed = self._git(repo, "log", "--reverse", style, span, check=False).stdout.decode()
-        rows = [
-            dict(zip(names, row.strip("\n").split("\x1f"), strict=True)) for row in listed.split("\x1e") if row.strip()
-        ]
+        style = "--format=%H%x00%an%x00%ae%x00%aI%x00%cI%x00%s%x00%b"
+        listed = self._git(repo, "log", "-z", "--reverse", style, f"{base}..{head}", "--").stdout.decode()
+        cells = listed.split("\x00")[:-1] if listed else []  # NUL is the one byte a message cannot hold
+        rows = [dict(zip(names, cells[at : at + len(names)], strict=True)) for at in range(0, len(cells), len(names))]
         for row in rows:
+            row["body"] = row["body"].strip("\n")
             for date in ("authored", "committed"):
                 row[date] = stamp(datetime.fromisoformat(row[date]).timestamp())
         return rows
