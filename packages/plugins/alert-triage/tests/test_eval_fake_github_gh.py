@@ -620,13 +620,22 @@ def test_the_round_reads_get_the_fields_github_gave_and_no_others(world):
     """The kit's three reads of pull request 1864, each shaped as GitHub answered them."""
     world.round()
     world.fake.add_comment(REPO, 1864, author="chatgpt-codex-connector", body="codex-pull-request-review-summary")
+    world.fake.add_comment(REPO, 1864, author="davidbzyk", body="thanks")
     world.fake.add_review(REPO, 1864, author="gitar-bot", body="One finding.")
     theirs = recorded("review-threads")["answer"]
     # GitHub's first recorded thread is outdated and holds no line; the second has all four, as a seeded one does.
     theirs["data"]["repository"]["pullRequest"]["reviewThreads"]["nodes"].pop(0)
 
     assert shape(world.replay("review-threads")) == shape(theirs)
-    assert shape(world.replay("review-comments")) == shape(recorded("review-comments")["answer"])
+    comments = world.replay("review-comments")
+    assert shape(comments) == shape(recorded("review-comments")["answer"])
+    assert [
+        (node["author"]["login"], node["body"])
+        for node in comments["data"]["repository"]["pullRequest"]["comments"]["nodes"]
+    ] == [
+        ("chatgpt-codex-connector", "codex-pull-request-review-summary"),
+        ("davidbzyk", "thanks"),
+    ]
     reviews = world.replay("review-reviews")
     assert shape(reviews) == shape(recorded("review-reviews")["answer"])
     reviews = reviews["data"]
