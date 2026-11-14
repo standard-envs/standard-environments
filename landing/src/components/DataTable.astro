@@ -3,4 +3,4 @@
 interface Props { rows?: number; }
 const { rows = 10 } = Astro.props;
 ---
-<div class="dataTable" data-rows={rows}><slot /></div>
+<div class="dataTable tableFade" data-rows={rows}><slot /></div>

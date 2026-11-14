@@ -405,10 +405,12 @@ async def test_run_activity_is_asked_in_one_statement(session, users):
     """The pass asks whether a run on these tasks is going at every score, so it must
     not first list every run that ever ran them and then ask about that list."""
     from ge_api.services.run_group_reruns import run_going_on
+    from ge_api.services.run_visibility import counted_trials
 
     _, tasks, _, _ = await _going_run(session)
     family = {(tasks[0].org, tasks[0].name)}
+    pool = counted_trials(None)
     with statement_log(session) as statements:
-        assert await run_going_on(session, family)
+        assert await run_going_on(session, family, pool)
     assert len(statements) == 1
-    assert not await run_going_on(session, {("no-org", "no-task")})
+    assert not await run_going_on(session, {("no-org", "no-task")}, pool)

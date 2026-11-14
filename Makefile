@@ -81,7 +81,7 @@ test: test-py test-web
 lint: lint-py type-py lint-web
 
 # Suites run through scripts/lanes/bounded_suite.py: one lane of five-file pytest
-# within 1 GB and one core, on a pool of ten slots, never `-n auto`.
+# within 1.5 GB and one core, on a pool of ten slots, never `-n auto`.
 #
 # A run holds its slot until it finishes. Other worktrees use the other slots.
 test-py:

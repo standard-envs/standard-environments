@@ -586,7 +586,9 @@ env, gateway, lane); it prefers a job graded by a judge the round shows (when th
 its judge) and run on the credential route the round shows (when all its trials used one),
 since the digest leaves both out (since 2026-11-03; only among jobs of the first funding tier
 below, so it never outranks a job the caller's key can fund, and otherwise the closest match,
-newest first). It pins `harness_versions` to the round's observed CLI version, and
+newest first). It pins `harness_versions` to the round's observed CLI version (a round whose
+stored version is not a bare version is refused with a reason that quotes it and names the
+repair, not a 500, for every harness and lane, regrade-only plans included), and
 binds the caller's own usable judge credential with the source's provider and kind. A
 round can hold several agent routes, so the source is the newest job whose agent route the
 caller holds a credential for (a job credential, or the key on an own-key gateway route; since
@@ -849,10 +851,11 @@ Scored run counts exclude purged jobs explicitly; grade completeness alone does 
 
 The Analyze board's Sector section, its last, reads `task_taxonomy_assignments` on the registry's
 current version, for the newest task version among each task's counted trials
-(`analyze_sectors.LABELS`). It uses a task's primary term per axis, counts secondaries only in
-the "Also tagged here" column, and counts a primary below `TAXONOMY_CONFIDENCE_BAR` in the
-"Unsure labels" column (both renamed from "Also touches" and "Low-confidence labels" on
-2026-11-06). A relabel moves the figures at the board's next build. `okf/architectures/analyze-board.md`
+(`analyze_sectors.LABELS`). It uses a task's primary term per axis and reads no label
+confidence. The web dropped the "Unsure labels" and "Also tagged here" columns on
+2026-11-13, and since 2026-11-14 the build no longer stores a term's secondary count
+(`also`) or its count of primaries below `TAXONOMY_CONFIDENCE_BAR` (`low_confidence`).
+A relabel moves the figures at the board's next build. `okf/architectures/analyze-board.md`
 has the section and its rules.
 
 ## Catalog query work (2026-10-11)
