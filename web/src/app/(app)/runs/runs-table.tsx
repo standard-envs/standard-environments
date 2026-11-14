@@ -6,7 +6,7 @@ import { RowLink } from "@/components/ui/row-link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
-import { FourRowScroll } from "@/components/four-row-scroll";
+import { FourRowScroll, heightWithDetailRows } from "@/components/four-row-scroll";
 import { UnavailablePanel } from "@/components/unavailable-panel";
 import { Button } from "@/components/ui/button";
 import { Chip, type ChipProps } from "@/components/ui/chip";
@@ -332,11 +332,7 @@ export function RunsTable({
 
 /** Include each diagnostic row with the logical run it follows. */
 function runRowHeight(row: HTMLElement): number {
-  let height = row.getBoundingClientRect().height;
-  for (let next = row.nextElementSibling; next instanceof HTMLElement && !next.hasAttribute("data-run-row"); next = next.nextElementSibling) {
-    height += next.getBoundingClientRect().height;
-  }
-  return height;
+  return heightWithDetailRows(row, "data-run-row");
 }
 
 function SortHeader({
