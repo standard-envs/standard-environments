@@ -325,7 +325,7 @@ def test_a_checkout_that_cannot_place_the_release_prunes_nothing(monkeypatch) ->
 def test_a_dry_pass_that_cannot_place_the_release_reports_and_goes_on(
     monkeypatch, capsys
 ) -> None:
-    """Review (PR 1858): the dry pass built `later_than` outside the delete path's
+    """Review: the dry pass built `later_than` outside the delete path's
     guard, so an unplaceable release ended the run in a traceback at the first image."""
     module = _load()
     listed: list[str] = []
@@ -341,7 +341,7 @@ def test_a_dry_pass_that_cannot_place_the_release_reports_and_goes_on(
 def test_an_unexpected_git_status_aborts_the_pass_with_nothing_deleted(
     monkeypatch,
 ) -> None:
-    """Review (PR 1858): a `merge-base` status other than 0, 1 or 128 must not read as
+    """Review: a `merge-base` status other than 0, 1 or 128 must not read as
     "not later", or the age cutoff would delete a queued release's build."""
     import subprocess
 
@@ -374,7 +374,7 @@ def test_an_unexpected_git_status_aborts_the_pass_with_nothing_deleted(
 
 
 def test_a_shallow_checkout_prunes_nothing(tmp_path) -> None:
-    """Review (PR 1858): a shallow checkout can place the release yet cut the path to it
+    """Review: a shallow checkout can place the release yet cut the path to it
     from a later commit, so ancestry answers no; a full checkout still answers."""
     import subprocess
 

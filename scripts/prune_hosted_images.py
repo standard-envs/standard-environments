@@ -75,7 +75,7 @@ def later_than(release: str | None, cwd: Path = REPO_ROOT) -> Callable[[str], bo
         if not _COMMIT.fullmatch(commit):
             return False
         # Review note (one fork per tag): a pass reads about five tags per image and a
-        # fork takes milliseconds, so the Deploy step gains under a second (2026-11-14).
+        # fork takes milliseconds, so the Deploy step gains under a second.
         ancestry = ["git", "merge-base", "--is-ancestor", since, commit]
         done = subprocess.run(ancestry, cwd=cwd, capture_output=True)
         if done.returncode not in (0, 1, 128):
