@@ -19,8 +19,10 @@ from ge_api.db.tables import (
 )
 from ge_api.services.evaluation_config import (
     JUDGE_ENV_NAMES,
+    UnrecordedReason,
+    configuration_columns,
     configuration_credential_source,
-    evaluation_config,
+    evaluate_configuration,
     judge_credential_exposed_to_agent,
     judge_model_exposed_to_agent,
     predates_gcp_role_isolation,
@@ -49,6 +51,8 @@ class EvaluationConfigBackfillReport:
     projected_trial_ids: list[UUID] = field(default_factory=list)
     unresolved_trial_ids: list[UUID] = field(default_factory=list)
     raced_trial_ids: list[UUID] = field(default_factory=list)
+    #: How many unresolved trials each `UnrecordedReason` label stopped.
+    unresolved_reasons: dict[str, int] = field(default_factory=dict)
     last_trial_id: UUID | None = None
     page_exhausted: bool = True
 
@@ -244,6 +248,13 @@ async def backfill_evaluation_configs(
     projected: list[UUID] = []
     unresolved: list[UUID] = []
     raced: list[UUID] = []
+    reasons: dict[UnrecordedReason, list[Trial]] = {}
+
+    def leave_unresolved(trial: Trial, reason: UnrecordedReason) -> None:
+        """Count *trial* as unresolved under the check that stopped it."""
+        unresolved.append(trial.trial_id)
+        reasons.setdefault(reason, []).append(trial)
+
     for trial in trials:
         payload = trial.harbor_payload or {}
         source_agent_job_id: UUID | None = None
@@ -261,7 +272,7 @@ async def backfill_evaluation_configs(
                     source_agent_job_id is None
                     or source_agent_job_id not in source_quantizations_by_job
                 ):
-                    unresolved.append(trial.trial_id)
+                    leave_unresolved(trial, UnrecordedReason.REGRADE_SOURCE_UNPROVEN)
                     continue
                 model_quantization = source_quantizations_by_job[source_agent_job_id]
         agent_credential_job_id = trial.job_id
@@ -282,7 +293,7 @@ async def backfill_evaluation_configs(
             execution = (
                 execution_by_job.get(trial.job_id) if trial.job_id is not None else None
             )
-            document = evaluation_config(
+            document = evaluate_configuration(
                 payload,
                 judge_env=(
                     env_by_job.get(trial.job_id, {}) if trial.job_id is not None else {}
@@ -349,14 +360,13 @@ async def backfill_evaluation_configs(
                 agent_uses_gateway_route=agent_job_id in route_facts,
             )
         except (TypeError, ValueError, OverflowError):
-            document = None
-        if document is None:
-            unresolved.append(trial.trial_id)
+            document = UnrecordedReason.RECORD_UNREADABLE
+        if isinstance(document, UnrecordedReason):
+            leave_unresolved(trial, document)
             continue
         if dry_run:
             projected.append(trial.trial_id)
             continue
-        config, digest = document
         read_digest = trial.evaluation_config_digest
         updated = await session.scalar(
             sa.update(Trial)
@@ -370,7 +380,7 @@ async def backfill_evaluation_configs(
                 Trial.credential_source == trial.credential_source,
                 Trial.resolved_model_name == trial.resolved_model_name,
             )
-            .values(evaluation_config=config, evaluation_config_digest=digest)
+            .values(**configuration_columns(document))
             .returning(Trial.trial_id)
         )
         if updated is None:
@@ -379,6 +389,44 @@ async def backfill_evaluation_configs(
             projected.append(trial.trial_id)
 
     if not dry_run:
+        for reason, stopped in list(reasons.items()):
+            for trial in stopped:
+                # A failed re-proof keeps its record, so it takes no reason beside it.
+                if trial.evaluation_config_digest is not None:
+                    continue
+                # Review finding shown invalid: one compare-and-set per trial, as the
+                # record write above has always done, names each raced trial by id;
+                # batching waits for a measured slow page (none yet), as the repo's
+                # performance-evidence rule requires.
+                stamped = await session.scalar(
+                    sa.update(Trial)
+                    .where(
+                        Trial.trial_id == trial.trial_id,
+                        # Unchanged since read, as the record write above checks.
+                        Trial.evaluation_config.is_(None),
+                        Trial.job_id.is_not_distinct_from(trial.job_id),
+                        Trial.harbor_payload == trial.harbor_payload
+                        if trial.harbor_payload is not None
+                        else Trial.harbor_payload.is_(None),
+                        Trial.credential_source == trial.credential_source,
+                        Trial.resolved_model_name.is_not_distinct_from(
+                            trial.resolved_model_name
+                        ),
+                        Trial.evaluation_config_unrecorded.is_not_distinct_from(
+                            trial.evaluation_config_unrecorded
+                        ),
+                    )
+                    .values(evaluation_config_unrecorded=reason.value)
+                    .returning(Trial.trial_id)
+                )
+                if stamped is None:
+                    unresolved.remove(trial.trial_id)
+                    raced.append(trial.trial_id)
+            reasons[reason] = [
+                trial for trial in stopped if trial.trial_id not in raced
+            ]
+            if not reasons[reason]:
+                del reasons[reason]
         await session.flush()
     return EvaluationConfigBackfillReport(
         considered=len(trials),
@@ -388,6 +436,9 @@ async def backfill_evaluation_configs(
         projected_trial_ids=projected,
         unresolved_trial_ids=unresolved,
         raced_trial_ids=raced,
+        unresolved_reasons={
+            reason.value: len(stopped) for reason, stopped in reasons.items()
+        },
         last_trial_id=trials[-1].trial_id if trials else None,
         page_exhausted=limit is None or len(trials) < limit,
     )

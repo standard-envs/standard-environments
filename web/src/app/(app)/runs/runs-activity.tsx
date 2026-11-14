@@ -3,13 +3,15 @@
 import { RowLink } from "@/components/ui/row-link";
 
 import { FourRowScroll } from "@/components/four-row-scroll";
+import { rawTitle } from "@/components/task-label";
 import { UnavailablePanel } from "@/components/unavailable-panel";
 import { Chip } from "@/components/ui/chip";
+import { usePersonNames } from "@/data/person-names-hooks";
 import { useActiveRuns } from "@/data/runs-hooks";
 import type { Run, RunQuery } from "@/data/runs-client";
 
 import { runHref, runLogsHref } from "./run-link";
-import { runTaskLabel } from "./runs-table";
+import { RunTask, runTaskLabel } from "./runs-table";
 import { displayRunModels } from "@/data/runs-client";
 import { formatViewerTimestamp } from "@/lib/utils";
 
@@ -90,6 +92,7 @@ export function RunsActivity({
 }) {
   const active = useActiveRuns(devUserId, scope);
   const page = active.data;
+  const people = usePersonNames((page?.items ?? []).flatMap((run) => (run.org ? [run.org] : [])));
   const groups = groupRunsByBenchmark(page?.items ?? []);
 
   return (
@@ -144,8 +147,11 @@ export function RunsActivity({
               <div>
               {group.tasks.map((task) => (
                 <div key={task.key} data-active-task className="border-b border-border-soft last:border-b-0">
-                  <div className="px-3 pt-2 font-mono text-[11.5px] text-muted">
-                    {task.label}
+                  <div
+                    className="px-3 pt-2 font-mono text-[11.5px] text-muted"
+                    title={task.runs[0]!.org && task.runs[0]!.taskName ? rawTitle(task.runs[0]!.org, task.runs[0]!.taskName, people.data) : undefined}
+                  >
+                    <RunTask run={task.runs[0]!} people={people.data} />
                   </div>
                   <div className="px-3 pb-2">
                   <FourRowScroll label={`${task.label} active runs`} rowSelector=":scope > ul > li">

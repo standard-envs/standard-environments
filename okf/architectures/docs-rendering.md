@@ -118,7 +118,9 @@ settings section it opens, so a reader never gets a control for a section they c
 
 Scroll to selection is opt-in. Registered targets connect controls and guide
 passages in both directions through the tree and inline links without a separate
-per-target button row at the bottom of the article. When revealing a target on
+per-target button row at the bottom of the article. The reader ignores a page binding whose
+key is not in `DOCS_TARGETS`. One example is the `registry` binding that an installation's
+imported Registry guide keeps after the Registry page was removed (#1791). When revealing a target on
 the current route whose `href` carries a different query string (such as
 `/settings?section=...`), the provider pushes the target URL before focusing its
 control. On opening, a visible contextual control takes precedence
@@ -141,7 +143,10 @@ Followed controls are retained until the reader resolves a published binding; an
 unbound control leaves the selected guide alone. A renamed guide can resolve
 its target after the page loads, and Task QA reveals are offered only to admins.
 Incidental clicks on the workspace
-wrapper do not select a target. A reveal may open a safe list route and wait
+wrapper do not select a target. A control that opens a guide itself carries `data-docs-opens-guide`,
+and following skips its clicks and focus, so the guide it selects is not replaced by the target around it;
+the Credentials row's "How to call models" button and the API keys "How to use a key" button carry it.
+A reveal may open a safe list route and wait
 for its visible control; hidden controls remain pending until they become visible. Run
 setup falls back to Evaluations (`/tasks`), including from the benchmark builder, and the
 `Evaluations` header exposes contextual targets for `+ New task`, `Create custom benchmark`,

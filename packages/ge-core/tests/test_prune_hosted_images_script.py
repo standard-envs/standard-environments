@@ -166,6 +166,266 @@ def test_a_rolled_back_release_keeps_its_older_build() -> None:
     assert "sha256:b-index" in gone
 
 
+#: The 2026-11-14 merges, oldest first; each descends from the one before it on `main`.
+_NIGHT = {
+    "9f94": "9f94d45df66a7421a838ada14b433d1bb77ad4f0",
+    "00e5": "00e5f16a8402d75c1c25ea8f0544541cdc09b304",
+    "52d4": "52d468b42560ae35975a4b144853d202e76402a2",
+    "7106": "71061008d11598db6b5327f800efe21245b4cff5",
+    "99c3": "99c39c6fb96aea91dac0a339e4ca977a80e73092",
+}
+
+
+def _pushed(commit: str, at: str) -> list[dict]:
+    """A Zero build of *commit* pushed at *at* (UTC), as the registry lists it."""
+    row = {"createTime": f"2026-11-14T{at}.000000Z", "package": "r/ge/zero"}
+    return [
+        {**row, "version": f"sha256:{commit[:12]}-image", "tags": []},
+        {**row, "version": f"sha256:{commit[:12]}-attestation", "tags": []},
+        {**row, "version": f"sha256:{commit[:12]}-index", "tags": [f"sha-{commit}"]},
+    ]
+
+
+def _replay(monkeypatch, versions: list[dict], release: str) -> set[str]:
+    """Run Deploy's prune over *versions*; returns the `sha-` tags it leaves listed."""
+    import subprocess
+
+    for commit in _NIGHT.values():
+        found = subprocess.run(["git", "cat-file", "-e", commit], cwd=SCRIPTS.parent)
+        assert found.returncode == 0, f"needs main's history ({commit}): fetch it"
+    module = _load()
+    gone: list[str] = []
+    monkeypatch.setattr(module, "list_versions", lambda package: versions)
+    monkeypatch.setattr(
+        module,
+        "index_children",
+        lambda package, token: (
+            lambda d: [
+                d.replace("-index", "-image"),
+                d.replace("-index", "-attestation"),
+            ]
+        ),
+    )
+    monkeypatch.setattr(module, "delete", lambda package, d: gone.append(d))
+    module.prune("r/ge/zero", "token", 2, 2, f"sha-{release}")
+    return {t for v in versions if v["version"] not in gone for t in v["tags"]}
+
+
+def test_the_prune_before_a_queued_release_keeps_the_builds_it_still_needs(
+    monkeypatch,
+) -> None:
+    """Deploy 43559482005 (2026-11-14 05:33:56) released 9f94d45 and deleted 00e5f16a's
+    and 52d468's pushes, so their Deploys rebuilt them and the next prune kept those."""
+    versions = [
+        # The 02:33 release's build; its push time is a stand-in older than all five.
+        *_pushed("50150cdeba18c68c1a917263ef2043a6302eb538", "02:20:00"),
+        *_pushed(_NIGHT["9f94"], "05:00:50"),
+        *_pushed(_NIGHT["00e5"], "05:09:00"),
+        *_pushed(_NIGHT["52d4"], "05:14:57"),
+        *_pushed(_NIGHT["7106"], "05:19:28"),
+        *_pushed(_NIGHT["99c3"], "05:24:14"),
+    ]
+
+    kept = _replay(monkeypatch, versions, _NIGHT["9f94"])
+
+    assert kept == {f"sha-{c}" for c in _NIGHT.values()}
+
+
+def test_a_rebuilt_older_commit_never_costs_a_later_commit_its_build(
+    monkeypatch,
+) -> None:
+    """Deploy 43560156873 (05:46:27) released 00e5f16a and deleted sha-71061008, whose
+    Deploy wrote zero.json at 05:50:26; the Zero VM's pull answered `not found`."""
+    versions = [
+        *_pushed(_NIGHT["9f94"], "05:00:50"),
+        *_pushed(_NIGHT["7106"], "05:19:28"),
+        *_pushed(_NIGHT["99c3"], "05:24:14"),
+        *_pushed(_NIGHT["00e5"], "05:36:19"),
+        *_pushed(_NIGHT["52d4"], "05:38:30"),
+    ]
+
+    kept = _replay(monkeypatch, versions, _NIGHT["00e5"])
+
+    assert kept == {f"sha-{_NIGHT[c]}" for c in ("00e5", "52d4", "7106", "99c3")}
+
+
+def test_the_tip_release_in_a_quiet_queue_prunes_as_before(monkeypatch) -> None:
+    """Nothing descends from the tip, so its prune keeps it and the two newest builds
+    and deletes everything older: storage does not grow."""
+    versions = [
+        *_pushed(_NIGHT["00e5"], "05:36:19"),
+        *_pushed(_NIGHT["52d4"], "05:38:30"),
+        *_pushed(_NIGHT["99c3"], "05:50:06"),
+    ]
+
+    kept = _replay(monkeypatch, versions, _NIGHT["99c3"])
+
+    assert kept == {f"sha-{_NIGHT['52d4']}", f"sha-{_NIGHT['99c3']}"}
+
+
+def test_a_tag_whose_commit_git_cannot_place_falls_back_to_the_newest_builds(
+    monkeypatch,
+) -> None:
+    """`git merge-base` exits 128 for a commit this checkout lacks; that build is judged
+    by age alone, and the pass still runs."""
+    unknown = "deadbeef" * 5
+    versions = [
+        *_pushed(unknown, "05:01:00"),
+        *_pushed(_NIGHT["9f94"], "05:00:50"),
+        *_pushed(_NIGHT["7106"], "05:19:28"),
+        *_pushed(_NIGHT["99c3"], "05:24:14"),
+    ]
+
+    kept = _replay(monkeypatch, versions, _NIGHT["9f94"])
+
+    assert kept == {f"sha-{_NIGHT[c]}" for c in ("9f94", "7106", "99c3")}
+
+
+def test_only_a_full_commit_in_a_tag_is_asked_of_git(monkeypatch) -> None:
+    """Review: `sha-main` reached git's argv, named the branch and kept an old build."""
+    branch = [
+        {**v, "tags": ["sha-main"] if v["tags"] else []}
+        for v in _pushed("ab" * 20, "05:01:00")
+    ]
+    versions = [
+        *branch,
+        *_pushed(_NIGHT["9f94"], "05:00:50"),
+        *_pushed(_NIGHT["7106"], "05:19:28"),
+        *_pushed(_NIGHT["99c3"], "05:24:14"),
+    ]
+    import subprocess
+
+    asked: list[list[str]] = []
+    run = subprocess.run
+
+    def recorded(command: list[str], **kwargs):
+        """Record each git argv, then run it, so the test sees what reached git."""
+        asked.append(list(command))
+        return run(command, **kwargs)
+
+    # A checkout with no local `main` answers 128 for it; only the argv shows a leak.
+    monkeypatch.setattr(subprocess, "run", recorded)
+    kept = _replay(monkeypatch, versions, _NIGHT["9f94"])
+
+    assert "sha-main" not in kept
+    assert not [argv for argv in asked if "main" in argv]
+
+
+def test_a_checkout_that_cannot_place_the_release_prunes_nothing(monkeypatch) -> None:
+    """Review: a shallow or broken checkout answered every ancestry question no, so the
+    prune fell back to age and deleted the builds it protects; the image is skipped."""
+    import subprocess
+
+    import pytest
+
+    module = _load()
+    gone: list[str] = []
+    versions = [
+        *_pushed(_NIGHT["7106"], "05:19:28"),
+        *_pushed(_NIGHT["99c3"], "05:24:14"),
+    ]
+    versions += _pushed(_NIGHT["9f94"], "05:00:50")
+    monkeypatch.setattr(module, "list_versions", lambda package: versions)
+    monkeypatch.setattr(module, "index_children", lambda package, token: _children)
+    monkeypatch.setattr(module, "delete", lambda package, d: gone.append(d))
+
+    with pytest.raises(subprocess.CalledProcessError):
+        module.prune("r/ge/zero", "token", 2, 2, "sha-" + "deadbeef" * 5)
+    assert gone == []
+
+
+def test_a_dry_pass_that_cannot_place_the_release_reports_and_goes_on(
+    monkeypatch, capsys
+) -> None:
+    """Review: the dry pass built `later_than` outside the delete path's
+    guard, so an unplaceable release ended the run in a traceback at the first image."""
+    module = _load()
+    listed: list[str] = []
+    monkeypatch.setattr(
+        module, "list_versions", lambda package: listed.append(package) or []
+    )
+
+    assert module.main(["--release", "sha-" + "deadbeef" * 5]) == 1
+    assert len(listed) == len(module.IMAGES)
+    assert "not pruned" in capsys.readouterr().err
+
+
+def test_an_unexpected_git_status_aborts_the_pass_with_nothing_deleted(
+    monkeypatch,
+) -> None:
+    """Review: a `merge-base` status other than 0, 1 or 128 must not read as
+    "not later", or the age cutoff would delete a queued release's build."""
+    import subprocess
+
+    import pytest
+
+    module = _load()
+    gone: list[str] = []
+    versions = [
+        *_pushed(_NIGHT["9f94"], "05:00:50"),
+        *_pushed(_NIGHT["00e5"], "05:09:00"),
+        *_pushed(_NIGHT["52d4"], "05:14:57"),
+        *_pushed(_NIGHT["7106"], "05:19:28"),
+    ]
+    run = subprocess.run
+
+    def broken(command: list[str], **kwargs):
+        """Answer `merge-base` with exit 2; every other git call runs for real."""
+        if command[1] == "merge-base":
+            return subprocess.CompletedProcess(command, 2, b"", b"fatal: broken")
+        return run(command, **kwargs)
+
+    monkeypatch.setattr(module, "list_versions", lambda package: versions)
+    monkeypatch.setattr(module, "index_children", lambda package, token: _children)
+    monkeypatch.setattr(module, "delete", lambda package, d: gone.append(d))
+    monkeypatch.setattr(module.subprocess, "run", broken)
+
+    with pytest.raises(subprocess.CalledProcessError):
+        module.prune("r/ge/zero", "token", 2, 2, f"sha-{_NIGHT['9f94']}")
+    assert gone == []
+
+
+def test_a_shallow_checkout_prunes_nothing(tmp_path) -> None:
+    """Review: a shallow checkout can place the release yet cut the path to it
+    from a later commit, so ancestry answers no; a full checkout still answers."""
+    import subprocess
+
+    import pytest
+
+    module = _load()
+    source, shallow = tmp_path / "source", tmp_path / "shallow"
+    source.mkdir()
+
+    def git(*args: str, cwd: Path = source) -> str:
+        """Run git with a throwaway identity and unsigned commits, returning stdout."""
+        identity = [
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "commit.gpgsign=false",
+        ]
+        done = subprocess.run(
+            ["git", *identity, *args],
+            cwd=cwd,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        return done.stdout.strip()
+
+    git("init", "-q")
+    git("commit", "-q", "--allow-empty", "-m", "one")
+    git("commit", "-q", "--allow-empty", "-m", "two")
+    git("clone", "-q", "--depth", "1", f"file://{source}", str(shallow), cwd=tmp_path)
+    tip = git("rev-parse", "HEAD")
+
+    assert module.later_than(f"sha-{tip}", cwd=source)(f"sha-{tip}") is False
+    with pytest.raises(subprocess.CalledProcessError):
+        module.later_than(f"sha-{tip}", cwd=shallow)
+
+
 def test_a_failed_delete_with_no_message_is_still_reported(monkeypatch) -> None:
     """Review: a killed gcloud leaves stderr empty, which raised IndexError."""
     import subprocess

@@ -53,6 +53,7 @@ import {
   cardRowKey,
   LISTING_DEADLINE_MS,
   listingStalledMessage,
+  rowCredentials,
   stalledIfOverdue,
   withListingWait,
   withoutListingWait,
@@ -147,12 +148,18 @@ export const queryKeys = {
   // `pluginPicks` is the plugin picker's roster, a suffix so the bare key invalidates both.
   agents: (devUserId: string, pluginPicks = false) =>
     pluginPicks ? (["agents", devUserId, "plugin-picks"] as const) : (["agents", devUserId] as const),
-  // Under `agents`, so invalidating the roster refetches every picked agent too;
-  // `version` is the card's picked release, "" for the default (newest) read.
-  agentModels: (devUserId: string, name: string, version = "", pluginPicks = false) =>
+  // Under `agents`, so a roster invalidation refetches every picked agent; `version` is the
+  // card's release ("" for newest), `credentials` the sign-ins it names (`rowCredentials`).
+  agentModels: (
+    devUserId: string,
+    name: string,
+    version = "",
+    pluginPicks = false,
+    credentials = "",
+  ) =>
     pluginPicks
-      ? (["agents", devUserId, "models", name, version, "plugin-picks"] as const)
-      : (["agents", devUserId, "models", name, version] as const),
+      ? (["agents", devUserId, "models", name, version, credentials, "plugin-picks"] as const)
+      : (["agents", devUserId, "models", name, version, credentials] as const),
   job: (jobId: string, devUserId = "") => ["job", jobId, devUserId] as const,
   launchTask: (taskId: string, devUserId: string) =>
     ["launch-task", taskId, devUserId] as const,
@@ -814,13 +821,37 @@ async function readCardRow(
   queryClient: QueryClient,
   devUserId: string,
   pick: CardPick,
+  credentials: string,
   signal: AbortSignal,
   pluginPicks = false,
 ): Promise<AgentRosterEntry> {
-  const queryKey = queryKeys.agentModels(devUserId, pick.harness, pick.harnessVersion, pluginPicks);
+  const queryKey = queryKeys.agentModels(
+    devUserId, pick.harness, pick.harnessVersion, pluginPicks, credentials);
+  const startedAt = Date.now();
   try {
-    const row = await api.fetchAgentModels(pick.harness, signal, pick.harnessVersion, pluginPicks);
-    return withListingWait(row, queryClient.getQueryData(queryKey), Date.now());
+    const row = await api.fetchAgentModels(
+      pick.harness,
+      signal,
+      pick.harnessVersion,
+      pluginPicks,
+      credentials ? credentials.split(",") : [],
+    );
+    const stamped = withListingWait(row, queryClient.getQueryData(queryKey), Date.now());
+    // A read naming no sign-in also fills the preferred sign-in's key, unless a row landed there
+    // during this read, so a card taking that sign-in reads nothing again (#1784).
+    const preferred = credentials ? undefined : stamped.satisfyingCredentialId;
+    const preferredKey = preferred && queryKeys.agentModels(
+      devUserId, pick.harness, pick.harnessVersion, pluginPicks, preferred);
+    // Review finding shown invalid: a row written in the millisecond this read began is as recent
+    // as the read's start, so keeping it shows a current list; the preferred key comes from this
+    // response, so its state cannot be captured before the await.
+    if (
+      preferredKey &&
+      (queryClient.getQueryState(preferredKey)?.dataUpdatedAt ?? 0) < startedAt
+    ) {
+      queryClient.setQueryData(preferredKey, stamped);
+    }
+    return stamped;
   } catch (error) {
     const stalled = stalledIfOverdue(queryClient.getQueryData(queryKey), Date.now());
     if (stalled) queryClient.setQueryData(queryKey, stalled);
@@ -857,11 +888,13 @@ export function usePickerRoster(devUserId: string, picks: readonly CardPick[], p
       const pick = picks.find((candidate) => cardRowKey(candidate) === key) ?? {
         harness: key,
       };
-      const queryKey = queryKeys.agentModels(devUserId, pick.harness, pick.harnessVersion, pluginPicks);
+      const credentials = rowCredentials(picks, key);
+      const queryKey = queryKeys.agentModels(
+        devUserId, pick.harness, pick.harnessVersion, pluginPicks, credentials);
       return {
         queryKey,
         queryFn: ({ signal }: { signal: AbortSignal }) =>
-          readCardRow(queryClient, devUserId, pick, signal, pluginPicks),
+          readCardRow(queryClient, devUserId, pick, credentials, signal, pluginPicks),
         staleTime: 0,
         // The pick has just read this row; observing it must not read it again.
         refetchOnMount: false,
@@ -880,7 +913,8 @@ export function usePickerRoster(devUserId: string, picks: readonly CardPick[], p
     const timer = setTimeout(() => {
       for (const key of keys) {
         const pick = picks.find((candidate) => cardRowKey(candidate) === key) ?? { harness: key };
-        const rowKey = queryKeys.agentModels(devUserId, pick.harness, pick.harnessVersion, pluginPicks);
+        const rowKey = queryKeys.agentModels(
+          devUserId, pick.harness, pick.harnessVersion, pluginPicks, rowCredentials(picks, key));
         const stalled = stalledIfOverdue(queryClient.getQueryData(rowKey), Date.now());
         if (stalled) queryClient.setQueryData(rowKey, stalled);
       }
@@ -888,17 +922,25 @@ export function usePickerRoster(devUserId: string, picks: readonly CardPick[], p
     return () => clearTimeout(timer);
   }, [firstDeadline, keys, picks, devUserId, queryClient, pluginPicks]);
   const loadAgentModels = useCallback(
-    // Always a fresh read (staleTime 0); an in-flight one is shared. The
-    // selector adds the target from the row this resolves with.
-    (name: string) =>
-      queryClient.fetchQuery({
-        queryKey: queryKeys.agentModels(devUserId, name, "", pluginPicks),
+    // Always a fresh read (staleTime 0); an in-flight one is shared. The selector adds
+    // or moves a target from the row this resolves with, read naming its sign-in.
+    (name: string, credentialId = "", version?: string) => {
+      return queryClient.fetchQuery({
+        queryKey: queryKeys.agentModels(devUserId, name, version, pluginPicks, credentialId),
         queryFn: ({ signal }) =>
-          readCardRow(queryClient, devUserId, { harness: name }, signal, pluginPicks),
+          readCardRow(
+            queryClient, devUserId, { harness: name, harnessVersion: version }, credentialId,
+            signal, pluginPicks),
         staleTime: 0,
-      }),
+      });
+    },
     [devUserId, queryClient, pluginPicks],
   );
+  // The picks a relist names its read by; a ref keeps `relist` stable across renders.
+  const latestPicks = useRef(picks);
+  useEffect(() => {
+    latestPicks.current = picks;
+  }, [picks]);
   // Ends each relist's wait, and its live subscription, when the picker unmounts.
   const relistWaits = useRef(new Set<AbortController>());
   useEffect(() => {
@@ -911,7 +953,9 @@ export function usePickerRoster(devUserId: string, picks: readonly CardPick[], p
     // The card waits afresh from the re-read, so it listens again instead of
     // staying stalled on the wait that ran out.
     async (pick: CardPick, credentialId: string) => {
-      const queryKey = queryKeys.agentModels(devUserId, pick.harness, pick.harnessVersion, pluginPicks);
+      const queryKey = queryKeys.agentModels(
+        devUserId, pick.harness, pick.harnessVersion, pluginPicks,
+        rowCredentials(latestPicks.current, cardRowKey(pick)));
       /** This sign-in's stored list: a row offering several carries each on its choice. */
       const catalog = () => {
         const row = queryClient.getQueryData<AgentRosterEntry>(queryKey);

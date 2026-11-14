@@ -1,9 +1,11 @@
 "use client";
 
+import { PersonName } from "@/components/person-name";
 import { RowLink } from "@/components/ui/row-link";
 import { useQuery } from "@tanstack/react-query";
 
 import { fetchTrialHumanReview, humanReviewKeys, type VotedRun } from "@/data/human-reviews-client";
+import { usePersonNames } from "@/data/person-names-hooks";
 import { decisionLabel } from "@/lib/human-preference";
 import { useIdentity } from "@/lib/identity";
 import { displayModelName } from "@/lib/self-hosted";
@@ -41,6 +43,7 @@ export function ReviewedRuns({ runs }: { runs: readonly VotedRun[] }) {
  *  reviewer's current decision with the runs it chose, then the winner so far. */
 export function PreferenceVotesRow({ trialId, colSpan }: { trialId: string; colSpan: number }) {
   const votes = usePreferenceVotes(trialId, true);
+  const reviewers = usePersonNames(votes.data?.decisions.map(/** The reviewer behind one decision. */ (decision) => decision.reviewer_id) ?? []);
   return (
     <tr className="border-b border-border-soft bg-elev" data-preference-votes={trialId}>
       <td colSpan={colSpan} className="border-l-2 border-border py-2 pl-6 pr-3 text-xs">
@@ -53,7 +56,7 @@ export function PreferenceVotesRow({ trialId, colSpan }: { trialId: string; colS
             </tr></thead>
             <tbody>
               {votes.data.decisions.map((decision) => <tr key={`${decision.round_number}/${decision.reviewer_id}`}>
-                <td className="py-1 font-mono">{decision.reviewer_id}</td>
+                <td className="py-1"><PersonName person={reviewers.data?.get(decision.reviewer_id)} settled={reviewers.isSuccess} /></td>
                 <td>Round {decision.round_number}</td>
                 <td className={decision.chosen ? "text-ok" : undefined}>{decisionLabel(decision)}</td>
                 <td><ReviewedRuns runs={decision.chosen_runs} /></td>

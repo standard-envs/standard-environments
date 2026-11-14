@@ -12,6 +12,15 @@ export function listedHeight(row: HTMLElement, index: number): number {
   return row.getBoundingClientRect().height + rowGapBefore(row, index);
 }
 
+/** A row's height plus every row after it up to the next one carrying the *leader* attribute. */
+export function heightWithDetailRows(row: HTMLElement, leader: string): number {
+  let height = row.getBoundingClientRect().height;
+  for (let next = row.nextElementSibling; next instanceof HTMLElement && !next.hasAttribute(leader); next = next.nextElementSibling) {
+    height += next.getBoundingClientRect().height;
+  }
+  return height;
+}
+
 /** Bound a table or list viewport to its header and first *rows* rows (four unless named),
  * including wrapped content. */
 export function FourRowScroll({ children, label, viewportRef, onScroll, rowSelector, rowHeight, rows: shown = 4 }: {

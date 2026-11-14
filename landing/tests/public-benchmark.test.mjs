@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { parseHTML } from "linkedom";
 import { startPublicBenchmark } from "../src/lib/public-benchmark/client.ts";
 import {
-  connectionKind, coverageNote, formatDuration, formatTimestamp, meanLabel, mountCards, mountPage, nextSort, runChunks, usageCells,
+  connectionKind, formatDuration, formatTimestamp, meanLabel, mountCards, mountPage, nextSort, runChunks, usageCells,
 } from "../src/lib/public-benchmark/render.ts";
 
 /** Every frame a page asked to be told about on resize, with the callback a browser would run. */
@@ -167,20 +167,20 @@ test("the five-row frame survives a sort, a second update and a resize", t => {
   assert.equal(frame.style.maxHeight, "241px", "40 header + 5 rows of 40 + 1");
 });
 
-test("an unfinished row states its partial coverage once, in its Tasks cell", () => {
+test("an unfinished row carries no coverage caveat, shown, spoken or in a title; its Tasks cell holds the count", /** The row's usage cells hold their figures and the exact-token title only. */ () => {
   const stored = parts();
   const board = part(stored, "leaderboard").content;
   const [row] = board.rows;
   board.rows = [row, { ...row, rank: null, rounds: 0, covered_tasks: 1, unfinished: true, mean_score: 0.5 }];
   const { root, view } = page();
   view.setParts(stored, true);
-  const [done, partial] = [...table(root, "Leaderboard").querySelectorAll("tbody tr")];
-  assert.equal(done.querySelectorAll(".coverageNote").length, 0);
-  const notes = partial.querySelectorAll(".coverageNote");
-  assert.equal(notes.length, 1);
-  assert.equal(notes[0].closest("td"), partial.querySelectorAll("td")[4], "the note sits in the Tasks cell");
-  assert.equal(notes[0].textContent, "Tokens, time, cost: 1 task only");
-  assert.doesNotMatch(partial.textContent, / over \d+ of /);
+  const [, partial] = [...table(root, "Leaderboard").querySelectorAll("tbody tr")];
+  const tasks = partial.querySelectorAll("td")[4];
+  assert.equal(tasks.textContent, `1/${row.task_count}`);
+  const usage = [...partial.querySelectorAll("td")].slice(5, 8);
+  assert.deepEqual(usage.map(/** Read one usage cell's title. */ (cell) => cell.title), ["2,400 tokens", "", ""]);
+  // The tokens cell holds the compact count and, for a screen reader, the exact one.
+  assert.deepEqual(usage.map(/** Read one usage cell's text. */ (cell) => cell.textContent), ["2.4K2,400", "2:00", "$0.50"]);
 });
 
 test("the merged model cell still offers the model, harness and reasoning sorts", () => {
@@ -279,13 +279,10 @@ test("two rows that read the same at four places with different ranks show twelv
   assert.equal(meanLabel({ rank: 1, mean_score: 0.75 }, [{ rank: 1, mean_score: 0.75 }, { rank: 1, mean_score: 0.75 }]), "0.7500");
 });
 
-test("a row with no complete round names what it summed once, and shows dashes with nothing recorded", () => {
+test("a row with no complete round shows its summed figures, and dashes with nothing recorded", /** usageCells labels a summed row's figures with no coverage note. */ () => {
   const row = { rounds: 0, covered_tasks: 184, task_count: 330, tokens_per_round: 1200, completion_seconds_per_round: null, cost_per_round: 0.005, cost_estimated: true };
   assert.deepEqual(usageCells(row), { tokens: "1.2K", exactTokens: "1,200", duration: "Not recorded", cost: "$0.0050" });
-  assert.equal(coverageNote(row), "Tokens, time, cost: 184 tasks only");
   assert.deepEqual(usageCells({ ...row, tokens_per_round: null, cost_per_round: null }), { tokens: "—", exactTokens: null, duration: "—", cost: "—" });
-  assert.equal(coverageNote({ ...row, tokens_per_round: null, cost_per_round: null }), null);
-  assert.equal(coverageNote({ ...row, rounds: 1 }), null);
 });
 
 test("durations and dates read as the app's", () => {
@@ -367,15 +364,25 @@ test("a focused runs frame keeps keyboard focus when a live update redraws it", 
   assert.ok(root.ownerDocument.activeElement === region(), "arrow keys would stop scrolling until the reader tabs back in");
 });
 
-test("an estimated cost says so under the value, and a recorded one does not", () => {
+test("a cost shows no estimated note, whatever the part's flag says", () => {
   const stored = parts();
   const [row] = part(stored, "leaderboard").content.rows;
   part(stored, "leaderboard").content.rows = [{ ...row, cost_estimated: true }, { ...row, model: "model-b", cost_estimated: false }];
   const { root, view } = page();
   view.setParts(stored, true);
   const costs = [...table(root, "Leaderboard").querySelectorAll("tbody tr")].map(tr => tr.querySelectorAll("td")[7]);
-  assert.equal(costs[0].querySelector(".cellNote")?.textContent, "estimated");
-  assert.equal(costs[1].querySelector(".cellNote"), null, "a recorded cost would read as an estimate");
+  // One run in a hundred without its own cost figure flags a whole Claude Code row, so the flag shows nothing.
+  for (const cost of costs) {
+    // Any note, spoken or shown, would add an element; the value is plain text.
+    assert.equal(cost.children.length, 0, "nothing but the value in the cost cell");
+    assert.doesNotMatch(cost.textContent, /estimated/);
+    assert.doesNotMatch(cost.title, /estimated/);
+  }
+  assert.ok(costs[0].title === costs[1].title, "the flag changes nothing a visitor can read");
+  const shown = usageCells(row).cost;
+  assert.match(shown, /^\$\d/, "the fixture row has a recorded cost to show");
+  assert.equal(costs[0].textContent, shown, "a flagged row still shows its cost");
+  assert.equal(costs[1].textContent, shown);
 });
 
 test("a task with two pass@k levels shows both, and a grouped row counts rounds", () => {

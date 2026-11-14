@@ -469,7 +469,13 @@ describe("RowRoundProgress", /** The panel a private or model-group page shows. 
     await user.click(screen.getByRole("button", { name: "Convert to Campaign" }));
     const confirm = await screen.findByRole("group", { name: "Convert round to campaign" });
     expect(within(confirm).getByRole("spinbutton", { name: "Tasks to pledge" })).toHaveValue(1);
-    await user.click(within(confirm).getByRole("checkbox", { name: "Run immediately" }));
+    // Issue 1797: Run immediately is a button in Start campaign's row, not a checkbox above it.
+    const runNow = within(confirm).getByRole("button", { name: "Run immediately", pressed: false });
+    expect(runNow.parentElement).toBe(within(confirm).getByRole("button", { name: "Start campaign" }).parentElement);
+    expect(within(confirm).queryByRole("checkbox", { name: "Run immediately" })).not.toBeInTheDocument();
+    expect(confirm).not.toHaveTextContent(/are public to|your own API key or sign-in|Pledged tasks wait|Starts a campaign on this round's setup/);
+    await user.click(runNow);
+    expect(runNow).toHaveAttribute("aria-pressed", "true");
     await user.click(within(confirm).getByRole("button", { name: "Start campaign" }));
 
     await waitFor(() => expect(push).toHaveBeenCalledWith("/campaigns/camp-1"));
@@ -483,6 +489,29 @@ describe("RowRoundProgress", /** The panel a private or model-group page shows. 
       run: { wire: run },
       runImmediately: true,
     });
+  });
+
+  it("converts a round that waits for every pledge when Run immediately is pressed twice", /** A converter can undo an accidental press before starting. */ async () => {
+    const user = userEvent.setup();
+    const run = { agents: ["codex"], credential_id: "cred-1", harness_versions: { codex: "0.155.0" } };
+    vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue({
+      kind: "ready", missingTaskCount: 1, regrades: [],
+      requests: [{ idempotency_key: "complete-round:private", selection: { mode: "subset", task_ids: [TASK] }, run }],
+      missingTasks: [{ taskId: TASK, name: "task-1", taskVersion: 1 }],
+    });
+    const launch = vi.spyOn(campaignsApi, "launchCampaignRange").mockResolvedValue({ campaignId: "camp-1", claimed: 1 });
+    mount(incompleteRowRounds([row()], (_row, roundNumber) => standard(roundNumber)), true);
+
+    await user.click(screen.getByRole("button", { name: "Convert to Campaign" }));
+    const confirm = await screen.findByRole("group", { name: "Convert round to campaign" });
+    const runNow = within(confirm).getByRole("button", { name: "Run immediately", pressed: false });
+    await user.click(runNow);
+    await user.click(runNow);
+    expect(runNow).toHaveAttribute("aria-pressed", "false");
+    await user.click(within(confirm).getByRole("button", { name: "Start campaign" }));
+
+    await waitFor(() => expect(launch).toHaveBeenCalled());
+    expect(launch.mock.calls[0]?.[0]).not.toHaveProperty("runImmediately");
   });
 
   it("holds the start while the picked credential's models are being listed", /** 2026-11-11: a new key's first press was refused; the read at pick time asks for the list. */ async () => {
@@ -501,8 +530,8 @@ describe("RowRoundProgress", /** The panel a private or model-group page shows. 
     await user.click(screen.getByRole("button", { name: "Convert to Campaign" }));
     const confirm = await screen.findByRole("group", { name: "Convert round to campaign" });
     expect(await within(confirm).findByText(/models for this credential are being listed/)).toHaveAttribute("role", "status");
-    // The last argument is the plugin-picks flag: a round reads the trial roster.
-    expect(models).toHaveBeenCalledWith(CONFIGURATION.harness, expect.anything(), "0.155.0", false);
+    // A round reads the trial roster (no plugin picks) and names its sign-in's list (#1784).
+    expect(models).toHaveBeenCalledWith(CONFIGURATION.harness, expect.anything(), "0.155.0", false, ["cred-1"]);
     expect(within(confirm).getByRole("button", { name: "Start campaign" })).toBeDisabled();
 
     // The stored listing's live event re-reads the row; here the cache is re-read by hand.

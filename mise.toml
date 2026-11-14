@@ -11,7 +11,9 @@
 locked = true
 
 [tools]
-temporal = "1.31.2"
+# The CLI behind `mise run temporal` (it embeds Server 1.31.2), as infra/temporal/release.toml pins;
+# cli/tests/test_aikido_dependency_floors.py holds the two equal.
+"aqua:temporalio/cli" = "1.8.2"
 # Every infra/ stack requires exactly this version; a Homebrew upgrade must not move it.
 terraform = "1.16.4"
 "aqua:GoogleCloudPlatform/cloud-sql-proxy" = "2.25.0"

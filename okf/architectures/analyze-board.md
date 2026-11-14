@@ -133,7 +133,17 @@ the commit (see "Marks and the rebuild"). The writers:
   failure leaves the scores and marks written and the sweep repairs the tile; a job in no
   campaign pays one read. `follow_comparisons` runs next and writes a settled comparison's
   [measured verdicts](../strategy/ge-analyze-implementation.md), on the same terms: a
-  failed one is repaired by the sweep, and a job in no comparison pays one read. A board reads
+  failed one is repaired by the sweep, and a job in no comparison pays one read. Each `drain`
+  call given rows logs one `score drain` line, even when it raises and even when the
+  unscored skip removes every row (then `families=0`): its families, its projected jobs, the
+  statements its connection sent (counted by a listener on that connection for the call
+  only), and the milliseconds of the unscored skip, the projection, the run-end reads
+  (`run_lock_ms`, every `runs_ended` call with its lock wait), the rest of the family loop
+  (`marks_ms`), `follow_queued_jobs` (`campaign_ms`), the comparisons and the whole drain. A
+  failed or retried attempt counts in its step, so the steps sum to `total_ms` to within
+  rounding and the microseconds of the listener's setup. The line's logger is opened at INFO
+  by `ge_core.process_logging.info_line`, as the `process_cpu` line is, so it reaches the log
+  in the API, whose root level is WARNING, as well as in the worker. A board reads
   only trials, so a queue row marks when it is family-wide (a task row inserted, changed or
   deleted), its job is gone or purged, or its job holds a trial (`_holds_a_trial`); a
   launch, an agent retry or a cancel before any trial landed holds none and marks nothing.
@@ -428,7 +438,9 @@ worker's start-up pass (`project_queued`) marks every stored board whose `board`
 a section `BOARD_SECTIONS` names, holds a usage round without a field
 `USAGE_ROUND_FIELDS` names, or holds statistics without a field `STATS_FIELDS` names
 (`task_corr_marks`, which every statistics pass writes since the 2026-11-03 significance
-change), and asks its owner's rebuild, in one commit (`backfill_board_sections`). On
+change), and asks its owner's rebuild, in one commit (`backfill_board_sections`). The same
+step asks a pass, marking no board, of each public listing missing a part's digest
+(`ask_unsourced_listings`; `okf/datasets/custom-benchmarks.md`). On
 production (read-only, 2026-11-03) the statistics check matches 17 boards in 50 to 89 ms. It reads group and dataset boards (`analyze_group_stats`,
 `analyze_dataset_stats`) and every model setup's board (`SETUP_KINDS`), marking the setup
 as `mark_setups` does; a judge board's document never carries `usage`. Until then the
@@ -574,6 +586,20 @@ The board build adds three sections to the document, and the status read adds on
   The approved plan (`.notes/plans/2026-11-03-sector-analytics-plan.md`) stored per-cell
   sector tables written as each trial scores; the board build computes the section instead, as
   it computes every other section, and those tables wait for the incremental board pass.
+
+  The public site's `analysis` part (2026-11-13) shows this section's domain counts and `cross`
+  pairs, but not from the stored board, which is the owner's and counts owner-only and
+  draft-revision runs a stranger cannot see. `analyze_stats.public_sectors` takes the rows of
+  the stranger's own model-group page and selects their trials as `_document` does
+  (`_selection`, then `_failed_attempts`). It reads the reward cells alone (`REWARD_CELLS`, the
+  `CELLS` reward rows without the other measures' joins) and the task list, and runs
+  `board_sectors` unchanged over label rows the listing takes from its member versions, in
+  place of `LABELS`. When every counted trial ran a member's own version its section equals
+  `_document`'s over that pool, less the cells of the measures it did not read
+  (`test_the_part_is_the_apps_sector_section_over_the_strangers_pool`). `_group_windows` gives
+  both builds the task versions each saved group admits. The refresh holds the part by the
+  same `run_going_on` rule that holds this board, so a run does no public sector work until
+  it ends ("The public site's listing" in `okf/datasets/custom-benchmarks.md`).
 - **`stats.length_bias`** now ranks only trials a judge graded (`analyze_queries.JUDGED`: a
   trial with a scored criterion of a judge kind). Each point carries its configuration.
 - **`stats.judging`**, added per viewer by the status read (`analyze_judging.board_judging`),
@@ -1089,8 +1115,8 @@ The sectors run Cost and tokens, Time and speed, Outcome and quality, Consistenc
 reruns, Head to head and significance, Behaviour, Grader agreement, Tasks, then Sector
 (the taxonomy section, last since 2026-11-04). Cost and
 tokens opens with cards read from `usage`. Per round ranks each run group's one-round
-total on a log axis, and a total summed over fewer tasks than the benchmark holds prints
-its count beside it ("$50.50 · 2 of 255 tasks"). A round's total sums each task's mean over
+total on a log axis; a total summed over fewer tasks than the benchmark holds prints no
+count beside it, and its hover card gives "Tasks summed 2 of 255". A round's total sums each task's mean over
 its counted attempts; until 2026-11-02 it added retried spend too, which made RandomBench's
 Model group 1 read $171.60 over 254 tasks against $0.608 a trial. Retries per round ranks,
 on a linear axis, what the attempts a retry replaced spent for one round (`retried`), its
@@ -1144,11 +1170,9 @@ states, tables and the lineup bar. Every chart's (i) explains the chart where th
 names one (`card.info`), and the measure it draws otherwise. A card that draws some lineup
 run groups but not others names the missing ones under it ("No value here for: …"), and
 so does a card that draws none of them. A Ranked row of a run group scored on only some tasks
-prints "scored on n of N tasks" beside its value (`board-charts.shortOf`, from `covered_tasks`,
-which counts tasks with a scored attempt, so a task it ran and only failed is outside n; worded
-"ran" until 2026-11-13). One whose measure covers fewer tasks than it was scored on (368 stored
-rows of complete run groups, mostly cost and grader criteria, 2026-11-01) prints "recorded on n
-of N tasks". The pair bars of the scores card use the same "scored on" phrase (`scoredOn`). The shared table's count column reads "Tasks
+prints no coverage note beside its value; its hover card's subtitle carries "(n/N tasks)". One whose
+measure covers fewer tasks than it was scored on (368 stored rows of complete run groups, mostly cost and
+grader criteria, 2026-11-01) prints "recorded on n of N tasks" (`board-charts.shortOf`, from `covered_tasks`). The shared table's count column reads "Tasks
 both measured": the tasks where both run groups have a value for the measure.
 Every run group keeps one colour on every card, set by its place on the board, so joining
 or leaving the lineup never repaints it. The lineup adds weight instead: its members are
@@ -1256,10 +1280,10 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   dropped two columns, with their "?" cards. "Unsure labels" counted primary labels under
   `TAXONOMY_CONFIDENCE_BAR` (0.75), a score the classifier reports for its own label and not
   a measured accuracy. "Also tagged here" counted secondaries at 0.90 or more.
-  `analyze_sectors` still writes `low_confidence` and `also` on each term until a follow-up
-  change stops it. The web schema no longer names them, and zod strips unknown keys, so a
-  stored board with or without them parses. The scores card replaced the "Capability inside
-  each domain" switch and its table.
+  Since 2026-11-14 `analyze_sectors` writes neither count on a term, and `LABELS` no longer
+  reads a label's confidence. The web schema names neither, and zod strips unknown keys, so
+  a board stored before then, which carries them, parses as a rebuilt one does.
+  The scores card replaced the "Capability inside each domain" switch and its table.
 - **"Scores by domain and capability" draws one pair's scores as bars (2026-11-13).** The card
   follows the composition card on every board kind whose Sector section passes the gate. It
   has one chip per `cross` pair, in `cross` order (largest first). A chip names the domain and
@@ -1273,12 +1297,11 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   every other chart. The card has the board's All / Lineup switch (`scope: true`) and follows
   the lineup until it is pressed, so `pairScores` takes the run groups from `scopeIds` as
   the ranked cards do. A run group with no cell for the pair has no bar, and a lineup member
-  without one is named under the chart. A bar over fewer of the pair's tasks than the chip's
-  count prints "scored on n of N tasks" beside its value, and every bar's hover card has a
-  Scored tasks line, "n of N". `n_tasks` counts reward cells, which come only from scored
+  without one is named under the chart. A bar prints its value alone, even over fewer of the
+  pair's tasks than the chip's count, and every bar's hover card has a Scored tasks line, "n of N". `n_tasks` counts reward cells, which come only from scored
   attempts, so a task the run group ran and only failed is outside it; the wording says
   scored, not ran, for that reason. A board stored before cells carried `n_tasks` draws its
-  bars with neither. Each chip's accessible name is "Domain · Capability, N tasks", so the
+  bars with no Scored tasks line. Each chip's accessible name is "Domain · Capability, N tasks", so the
   count never runs into the capability, and its description is both terms' registry
   definitions (`aria-describedby` on a hidden sibling): a button's children are
   presentational, so the nested `SectorName` titles never reach a screen reader there.

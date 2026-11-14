@@ -1,0 +1,35 @@
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/1494-task-authors"
+  at: "2026-11-14T18:53:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched this note for org/name, usePersonNames, TaskLabel, personal org, account id, TaskSetTable, runTaskLabel, GroupPicker, ForkDialog and identity/names and found none; the rest of the note was not read."
+  details: "Attestation only (personal-org labels, 2026-11-14): web pages that show a task as org/name now read an org that is an account's user id as that person's saved name, with the raw org/name on hover; nothing here changes."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/1494-task-authors"
+  at: "2026-11-14T18:53:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched this note for org/name, usePersonNames, TaskLabel, personal org, account id, TaskSetTable, runTaskLabel, GroupPicker, ForkDialog and identity/names and found none; the rest of the note was not read."
+  details: "Attestation only (personal-org labels, 2026-11-14): web pages that show a task as org/name now read an org that is an account's user id as that person's saved name, with the raw org/name on hover; nothing here changes."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/1494-task-authors"
+  at: "2026-11-14T18:53:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched this note for org/name, usePersonNames, TaskLabel, personal org, account id, TaskSetTable, runTaskLabel, GroupPicker, ForkDialog and identity/names and found none; the rest of the note was not read."
+  details: "Attestation only (personal-org labels, 2026-11-14): web pages that show a task as org/name now read an org that is an account's user id as that person's saved name, with the raw org/name on hover; nothing here changes."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/1494-task-authors"
+  at: "2026-11-14T18:53:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched this note for org/name, usePersonNames, TaskLabel, personal org, account id, TaskSetTable, GroupPicker and identity/names. Its org/name hits (the matrix key near line 478, the axis label near 1155, the alias near 1334 and the task-name rule near 1363) describe the Analyze board's own labels, which this diff does not touch; the rest of the note was not read."
+  details: "Attestation only (personal-org labels, 2026-11-14): the Task QA evidence group picker and My tasks task lists read a personal org as the person's saved name; the Analyze board's own task labels are not changed."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/1494-task-authors"
+  at: "2026-11-14T18:53:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched this note for source_refs, docs_seed and seed; read its seed-file list (lines 17-21 and the checked-in guides paragraph near line 50). The rest of the note was not read. test_docs_seed.py passes (27 tests) on ge_test_1494."
+  details: "Attestation only (personal-org labels, 2026-11-14): docs_seed/tasks.json gains one sentence in the Forks paragraph and a source_ref; the seeding rules are unchanged."

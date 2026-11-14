@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 
+import { RunNowToggle } from "@/components/campaign-board/run-now-toggle";
 import { JudgeControls, useJudgeSetup } from "@/components/run-setup";
 import { effortLabel } from "@/lib/effort-label";
 import { Button } from "@/components/ui/button";
@@ -28,14 +29,7 @@ import { queryKeys, usePickerRoster } from "@/data/hooks";
 import { customBenchmarkSource, datasetSource, submitRunGroupBody } from "@/data/run-groups-client";
 import { judgeConfigurationRefusal, judgeSelectionEnvironment } from "@/data/run-setup";
 import { retryTrialGrading } from "@/data/trial-stream";
-import {
-  CONVERT_NOTE,
-  CONVERT_OWN_ROUTE,
-  OWN_ROUTE_NOTE,
-  PLEDGE_NOTE,
-  PUBLIC_NAME_NOTE,
-  RUN_NOW_NOTE,
-} from "@/lib/campaign-copy";
+import { CONVERT_OWN_ROUTE } from "@/lib/campaign-copy";
 import { KIND_LABEL } from "@/lib/credential-catalog";
 import { cardRowKey, listingStalledMessage } from "@/lib/harness-versions";
 import { useIdentity } from "@/lib/identity";
@@ -163,7 +157,10 @@ function CredentialListingHold({
   /** Told `id` once the launch need not wait, and null while it must or once this closes. */
   onCleared: (id: string | null) => void;
 }) {
-  const picks = useMemo(() => [{ harness, harnessVersion }], [harness, harnessVersion]);
+  const picks = useMemo(
+    () => [{ harness, harnessVersion, credentialId }],
+    [harness, harnessVersion, credentialId],
+  );
   const { rows, rowErrors } = usePickerRoster(devUserId, picks);
   const queryClient = useQueryClient();
   // A row cached before this confirm opened may predate the credential or its listing,
@@ -171,7 +168,7 @@ function CredentialListingHold({
   const [fresh, setFresh] = useState(false);
   useEffect(() => {
     let open = true;
-    const queryKey = queryKeys.agentModels(devUserId, harness, harnessVersion);
+    const queryKey = queryKeys.agentModels(devUserId, harness, harnessVersion, false, credentialId);
     void queryClient
       .refetchQueries({ queryKey, exact: true }, { cancelRefetch: false })
       .finally(() => {
@@ -180,7 +177,7 @@ function CredentialListingHold({
     return () => {
       open = false;
     };
-  }, [queryClient, devUserId, harness, harnessVersion]);
+  }, [queryClient, devUserId, harness, harnessVersion, credentialId]);
   const key = cardRowKey({ harness, harnessVersion });
   const row = rows.get(key);
   const choices = row?.credentialChoices ?? [];
@@ -408,7 +405,7 @@ function CompleteRoundAction({
         <p>
           {state.changed ? "The round changed since you opened this. " : ""}
           {converting
-            ? `${CONVERT_NOTE} The campaign locks the round's model`
+            ? "The campaign locks the round's model"
             : `Launches the ${tasks} this round is missing with its model locked`}
           {` (${shown.harness} ${shown.harnessVersion}, ${effortLabel(shown)})`}
           {converting ? "." : plan !== null && planOnPlatform(plan) ? " on platform funding." : " on your own credential."}
@@ -761,15 +758,6 @@ function ConvertRound({
             />
             at a time
           </label>
-          <label className="flex items-center gap-2">
-            <input
-              type="checkbox"
-              checked={runNow}
-              onChange={/** Fire the campaign at start instead of when it fills. */ (event) => setRunNow(event.target.checked)}
-            />
-            Run immediately
-          </label>
-          <p className="text-faint">{`${runNow ? RUN_NOW_NOTE : PLEDGE_NOTE} ${OWN_ROUTE_NOTE} ${PUBLIC_NAME_NOTE}`}</p>
         </>
       ) : null}
       <div className="flex flex-wrap items-center gap-2">
@@ -783,6 +771,9 @@ function ConvertRound({
         >
           {starting ? "Starting…" : "Start campaign"}
         </Button>
+        {/* Review finding shown invalid: a hidden toggle keeps its press, as the old checkbox in
+            the same condition did, and Start campaign is disabled whenever it is hidden. */}
+        {plan && !refusal ? <RunNowToggle size="sm" pressed={runNow} disabled={starting} onChange={setRunNow} /> : null}
         <Button size="sm" disabled={starting} onClick={onCancel}>Cancel</Button>
       </div>
       {plan && !refusal && countRefusal ? <p role="alert" className="text-err">{countRefusal}</p> : null}

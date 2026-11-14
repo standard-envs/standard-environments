@@ -3,8 +3,8 @@
 One pass per row of `build_hosted_image.IMAGES`, by exact package name: the registry's
 own cleanup policy matches by prefix, so `web` would take every `webbench-*` task image.
 
-Everything older than the kept builds goes, whatever its tag: the owner keeps two builds
-per image and nothing else (2026-11-10). A release names its own build with `--release`.
+Everything older than the kept builds goes, whatever its tag: two builds per image
+(2026-11-10), plus the `--release` build and its later commits' builds (2026-11-14).
 
     uv run python scripts/prune_hosted_images.py            # prints what would go
     uv run python scripts/prune_hosted_images.py --delete --release sha-<commit>
@@ -14,19 +14,24 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import subprocess
 import sys
 import urllib.request
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from typing import Any
 
 from build_hosted_image import DEFAULT_REGISTRY, IMAGES
 
+REPO_ROOT = Path(__file__).resolve().parents[1]
 #: The builds kept per image: the latest and the one before it (principal, 2026-11-10).
 KEEP_BUILDS = 2
 #: A release build's tag, `sha-<commit>` (`build-images.yml`).
 BUILD_TAG_PREFIX = "sha-"
+#: The full commit a release tag names; anything else never reaches git's argv.
+_COMMIT = re.compile(r"[0-9a-f]{40}")
 #: Asked for together: a kept build may be an index or one plain image.
 _MANIFEST_TYPES = (
     "application/vnd.oci.image.index.v1+json",
@@ -46,19 +51,63 @@ def builds(versions: Iterable[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
     return sorted(tagged, key=lambda v: v["createTime"], reverse=True)
 
 
+def later_than(release: str | None, cwd: Path = REPO_ROOT) -> Callable[[str], bool]:
+    """Whether a `sha-` tag's commit descends from *release*'s; a tag whose commit this
+    checkout cannot place (`git merge-base` exits 128) is judged by age alone."""
+    since = (release or "").removeprefix(BUILD_TAG_PREFIX)
+    if since:
+        # A checkout that cannot place the release, or a shallow one whose cut history
+        # can answer no for a later commit, raises, so the image prunes nothing.
+        placed = ["git", "cat-file", "-e", f"{since}^{{commit}}"]
+        subprocess.run(placed, cwd=cwd, check=True, capture_output=True)
+        shallow = ["git", "rev-parse", "--is-shallow-repository"]
+        cut = subprocess.run(
+            shallow, cwd=cwd, check=True, capture_output=True, text=True
+        )
+        if cut.stdout.strip() != "false":
+            raise subprocess.CalledProcessError(1, shallow, stderr="shallow checkout")
+
+    def descends(tag: str) -> bool:
+        """True when *tag* names a full commit that descends from the release's."""
+        commit = tag.removeprefix(BUILD_TAG_PREFIX)
+        if not since or not tag.startswith(BUILD_TAG_PREFIX) or commit == since:
+            return False
+        if not _COMMIT.fullmatch(commit):
+            return False
+        # Review note (one fork per tag): a pass reads about five tags per image and a
+        # fork takes milliseconds, so the Deploy step gains under a second.
+        ancestry = ["git", "merge-base", "--is-ancestor", since, commit]
+        done = subprocess.run(ancestry, cwd=cwd, capture_output=True)
+        if done.returncode not in (0, 1, 128):
+            raise subprocess.CalledProcessError(
+                done.returncode, ancestry, stderr=done.stderr
+            )
+        return done.returncode == 0
+
+    return descends
+
+
 def superseded(
     versions: Sequence[Mapping[str, Any]],
     children: Callable[[str], Iterable[str]],
     keep: int = KEEP_BUILDS,
     release: str | None = None,
+    later: Callable[[str], bool] = lambda _tag: False,
 ) -> list[str]:
-    """The digests to delete, parents first: every version older than the oldest of the
-    *keep* newest builds, less the build tagged *release* and what kept indexes name."""
+    """The digests to delete, parents first: every version older than the *keep* newest
+    builds, less the *release* build, *later* commits' builds and their children."""
     newest = builds(versions)[:keep]
     if len(newest) < keep:
         return []
     # A rollback releases an older build; the VM pins it by digest, so it stays.
-    kept = [*newest, *(v for v in versions if release in v.get("tags", ()))]
+    # A queued later commit reuses its push even when an older one's rebuild is newer.
+    # Review note: a rollback keeps every later build, its way forward, until the next
+    # forward release prunes them; *release* matches by tag, so holds when git cannot.
+    kept = [
+        *newest,
+        *(v for v in versions if release in v.get("tags", ())),
+        *(v for v in versions if any(later(t) for t in v.get("tags", ()))),
+    ]
     held = {v["version"] for v in kept}
     for build in kept:
         held.update(children(build["version"]))
@@ -139,7 +188,9 @@ def prune(
     """Delete *package*'s superseded versions; returns how many were tried and the
     registry's refusals."""
     versions = list_versions(package)
-    gone = superseded(versions, index_children(package, token), keep, release)
+    gone = superseded(
+        versions, index_children(package, token), keep, release, later_than(release)
+    )
     tagged = {v["version"] for v in versions if v.get("tags")}
     said: dict[str, str | None] = {}
     with ThreadPoolExecutor(workers) as pool:
@@ -176,13 +227,19 @@ def main(argv: list[str] | None = None) -> int:
     refused = 0
     for name in sorted(set(args.images or IMAGES) - set(args.skip)):
         package = f"{args.registry}/{IMAGES[name].repository}"
-        if not args.delete:
-            # A dry pass does not read the kept indexes, so it may count their children.
-            versions = list_versions(package)
-            gone = superseded(versions, lambda _digest: (), args.keep, args.release)
-            print(f"{name}: {len(versions)} versions, up to {len(gone)} to delete")
-            continue
         try:
+            if not args.delete:
+                # A dry pass skips reading the kept indexes, so it may count children.
+                versions = list_versions(package)
+                gone = superseded(
+                    versions,
+                    lambda _digest: (),
+                    args.keep,
+                    args.release,
+                    later_than(args.release),
+                )
+                print(f"{name}: {len(versions)} versions, up to {len(gone)} to delete")
+                continue
             tried, failures = prune(
                 package, token, args.keep, args.workers, args.release
             )

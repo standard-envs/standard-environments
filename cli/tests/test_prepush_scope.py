@@ -1498,7 +1498,7 @@ def test_unmapped_source_refuses_without_starting_any_checks(
 def test_selected_python_tests_run_through_the_bounded_runner(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The selection runs on the gate's one lane within 1 GB, never `-n auto`, with
+    """The selection runs on the gate's one lane within 1.5 GB, never `-n auto`, with
     the hook's own runner and slot so an older pushed tree gets the same bounds."""
     commands: list[list[str]] = []
     monkeypatch.setattr(gate, "run", commands.append)
@@ -1800,6 +1800,13 @@ def test_landing_code_is_owned_by_its_node_package() -> None:
 def test_the_app_brand_mark_also_runs_the_landing_package() -> None:
     """Changing web's brand mark runs landing, whose favicon is built from it."""
     assert gate.node_packages(["web/src/components/brand-mark.tsx"]) == ["landing/"]
+
+
+def test_the_app_sector_hues_also_run_the_landing_package() -> None:
+    """Changing web's sector hues runs landing, whose test checks the pie's copy."""
+    assert gate.node_packages(["web/src/components/analyze-board/board-theme.ts"]) == [
+        "landing/"
+    ]
 
 
 def test_execute_gate_runs_the_landing_check_and_tests(
