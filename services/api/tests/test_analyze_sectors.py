@@ -64,6 +64,8 @@ def test_each_task_counts_once_per_axis_and_unlabelled_and_thin_are_named():
     out = board_sectors(rows, cells, tasks, ["cA", "cB"], ["cA", "cB"], tasks)
     [domain] = [a for a in out["axes"] if a["axis"] == "domain"]
     by = {t["key"]: t for t in domain["terms"]}
+    # Review finding (the secondary row is vestigial) does not hold: had it counted,
+    # DOMAINS[1] would hold 13 tasks, so these counts prove it moved nothing.
     assert [by[k]["tasks"] for k in DOMAINS[:4]] == [12, 12, 12, 3]
     assert by[DOMAINS[3]]["thin"] is True
     assert (
@@ -229,6 +231,23 @@ def test_a_thin_sector_holding_a_hidden_task_shows_no_figure():
     assert not [c for c in domain["cells"] if c["term"] == DOMAINS[3]]
     assert [c for c in domain["cells"] if c["term"] == DOMAINS[0]]
     assert {t["key"]: t["tasks"] for t in domain["terms"]}[DOMAINS[3]] == 2
+
+
+def test_a_board_stored_with_the_old_label_counts_is_trimmed_as_a_rebuilt_one():
+    """A board stored before 2026-11-14 carries `low_confidence` and `also` on its
+    terms; the hidden-task trim reads neither and serves them as stored."""
+    rows, cells, tasks = _board([12, 12, 12, 2], lambda c, d, j: 0.5)
+    board = {
+        "sectors": board_sectors(rows, cells, tasks, ["cA", "cB"], ["cA", "cB"], tasks)
+    }
+    for axis in board["sectors"]["axes"]:
+        for term in axis["terms"]:
+            term.update(low_confidence=0, also=0)
+    _trim_hidden_sectors(board, {"org/d3-t0"})
+    [domain] = [a for a in board["sectors"]["axes"] if a["axis"] == "domain"]
+    assert not [c for c in domain["cells"] if c["term"] == DOMAINS[3]]
+    assert [c for c in domain["cells"] if c["term"] == DOMAINS[0]]
+    assert all({"low_confidence", "also"} <= set(t) for t in domain["terms"])
 
 
 def test_a_pair_cell_counts_the_pair_tasks_its_run_group_has_a_reward_for():

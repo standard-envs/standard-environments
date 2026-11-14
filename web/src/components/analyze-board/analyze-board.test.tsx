@@ -690,7 +690,7 @@ it("hydrates a cached board with a browser-only collapsed preference without a r
 
 it("draws the scores card after the composition card through the board's own chart, a pair chip switching its bars, and anchors the Sector section for the docs", async () => {
   const [a, b] = stored.configurations.map((c) => c.key);
-  /** A domain sector as the build stores it, still carrying the label counts the API writes. */
+  /** A domain sector as the build stores it. */
   const term = (key: string, tasks: number) => ({ key, label: key.toUpperCase(), tasks, thin: false, task_keys: [] });
   const axis = (name: string) => ({ axis: name, primaries: true, unlabelled: 0, overall_order: [a, b], terms: [term("s1", 20), term("s2", 10), term("s3", 6)], cells: [], marks: [], ranks: [], balanced: [] });
   const sectors = { gate: { ok: true, tasks: 36, labelled: 36, sectors: 3, min_tasks: 30, min_sectors: 3, thin: 5 }, axes: [axis("domain"), axis("capability")],

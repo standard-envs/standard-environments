@@ -19,3 +19,17 @@
   status: unknown
   method: "Dependency-only: Searched campaigns.md for sector, low_confidence, label count and composition: no matches, so nothing in it rests on the changed sentence. The note was not re-read against code."
   details: "Named by the impact check only because it cites analyze-board.md as a source; this branch changes only analyze-board's composition-card sentence about the two sector label counts."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-sector-label-counts-api"
+  at: "2026-11-14T06:41:46Z"
+  kind: reread
+  status: pass
+  method: "Re-read the composition-card bullet against analyze_sectors.board_sectors term keys and web sectorsSchema after the re-wrap. The rest of the note was not re-read."
+  details: "Composition-card bullet re-wrapped after review: the stored-board sentence and the pre-existing scores-card sentence each start their own line; text unchanged."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/feat-sector-label-counts-api"
+  at: "2026-11-14T06:41:47Z"
+  kind: reread
+  status: pass
+  method: "Re-read the section against analyze_sectors.LABELS and the term dict after the re-wrap. The rest of the note was not re-read."
+  details: "Analyze reads task labels by sector section re-wrapped after review; text unchanged."

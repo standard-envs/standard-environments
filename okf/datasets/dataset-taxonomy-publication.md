@@ -854,7 +854,8 @@ current version, for the newest task version among each task's counted trials
 (`analyze_sectors.LABELS`). It uses a task's primary term per axis and reads no label
 confidence. The web dropped the "Unsure labels" and "Also tagged here" columns on
 2026-11-13, and since 2026-11-14 the build no longer stores a term's secondary count
-(`also`) or its count of primaries below `TAXONOMY_CONFIDENCE_BAR` (`low_confidence`). A relabel moves the figures at the board's next build. `okf/architectures/analyze-board.md`
+(`also`) or its count of primaries below `TAXONOMY_CONFIDENCE_BAR` (`low_confidence`).
+A relabel moves the figures at the board's next build. `okf/architectures/analyze-board.md`
 has the section and its rules.
 
 ## Catalog query work (2026-10-11)
