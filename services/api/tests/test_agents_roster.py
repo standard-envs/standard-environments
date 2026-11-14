@@ -611,6 +611,155 @@ async def test_a_deepseek_key_adds_its_own_byok_route_to_gateway_agents(
     ]
 
 
+# Review finding declined: kept among the own-key route tests around it, which share
+# `_register` and the registry setup; splitting this module is a change of its own.
+@pytest.mark.parametrize("case", ["designated", "newest", "newest_lists_none"])
+async def test_the_roster_lists_only_the_preferred_and_named_own_keys(
+    client: httpx.AsyncClient,
+    api_app,
+    monkeypatch: pytest.MonkeyPatch,
+    users: dict[str, str],
+    case: str,
+) -> None:
+    """Issue 1784: every own key is a route, but a read lists the default (else the
+    newest) and named keys, and a provider's others only when those list no model."""
+    from ge_api.deps import get_harness_registry, get_model_catalogs
+    from ge_core.adapters.model_catalogs import ModelCatalogService
+    from ge_core.adapters.provider_http_catalogs import OpenAICompatibleModelsCatalog
+    from ge_core.models.model_providers import MODEL_PROVIDERS
+
+    observed = datetime.now(UTC)
+    monkeypatch.setattr(harness_registry, "_utcnow", lambda: observed)
+
+    async def retained_registry() -> HarnessRegistryView:
+        """A fresh registry where goose is gateway-proven."""
+        return HarnessRegistryView.from_snapshot(
+            {
+                "freshness": "fresh",
+                "generated_at": observed.isoformat(),
+                "harnesses": [
+                    {
+                        "name": "goose",
+                        "classification": "shared-routing",
+                        "routing_mechanism": "resolved_model_connection",
+                        "accepted_providers": ["openai"],
+                        "model_name_separator": "/",
+                        "credential_channel": "model_connection",
+                        "source_sha256": "a" * 64,
+                        "gateway_protocol": "openai_compatible",
+                        "gateway_smoke_proven": True,
+                        "gateway_smoke_model": "openrouter/openai/gpt-5-mini",
+                    }
+                ],
+            }
+        )
+
+    class _PlatformCatalog:
+        """A gateway with no operator-funded models."""
+
+        async def platform_models(self, provider):
+            """No platform models."""
+            return ()
+
+    class _Recorded(ModelCatalogService):
+        """The real service, noting each key an own-key listing is asked for."""
+
+        listed: list[str] = []
+
+        async def own_key_catalog(self, provider_id, *, credential, freshness):
+            """Note the key, then list it as the real service does; in the last case
+            the first key read lists no model."""
+            self.listed.append(str(credential.credential_id))
+            listing = await super().own_key_catalog(
+                provider_id, credential=credential, freshness=freshness
+            )
+            if case == "newest_lists_none" and len(self.listed) == 1:
+                return dataclasses.replace(listing, models=())
+            return listing
+
+    async def accept(*args, **kwargs):
+        """Accept any key without a live check."""
+        return None
+
+    monkeypatch.setattr("ge_api.routers.settings.validate_credential_material", accept)
+    api_app.state.services = dataclasses.replace(
+        api_app.state.services,
+        settings=api_app.state.services.settings.model_copy(
+            update={"cheaperinference_byok_enabled": True}
+        ),
+    )
+    ids = [
+        await _register(
+            client,
+            users,
+            provider="deepseek",
+            kind="api_key",
+            label=f"deepseek_{index}",
+            secret="sk-deepseek-" + f"Rd{index}Lst9" * 4,
+        )
+        for index in range(6)
+    ]
+    if case == "designated":
+        default = await client.put(
+            f"/settings/credentials/{ids[0]}/default",
+            headers=as_user(users["contributor"]),
+        )
+        assert default.status_code == 200, default.text
+    body = (
+        Path(__file__).resolve().parents[3]
+        / "packages/ge-core/tests/fixtures/deepseek-models-2026-09-22.json"
+    ).read_bytes()
+    source = OpenAICompatibleModelsCatalog(
+        MODEL_PROVIDERS["deepseek"],
+        api_app.state.services.secrets,
+        transport=httpx.AsyncClient(
+            transport=httpx.MockTransport(lambda r: httpx.Response(200, content=body))
+        ),
+    )
+    service = _Recorded({"deepseek": source}, MODEL_PROVIDERS)
+    api_app.dependency_overrides[get_harness_registry] = retained_registry
+    api_app.dependency_overrides[get_model_catalogs] = lambda: service
+    api_app.state.services = dataclasses.replace(
+        api_app.state.services,
+        gateway_route_lifecycle=object(),
+        litellm_proxy=_PlatformCatalog(),
+    )
+    try:
+        response = await client.get(
+            "/agents",
+            params={"credential": ids[4]} if case == "designated" else {},
+            headers=as_user(users["contributor"]),
+        )
+    finally:
+        api_app.dependency_overrides.pop(get_harness_registry)
+        api_app.dependency_overrides.pop(get_model_catalogs)
+
+    assert response.status_code == 200, response.text
+    goose = next(row for row in response.json()["items"] if row["name"] == "goose")
+    assert goose["state"] == "available"
+    routes = {
+        r["credential_id"]: r["catalog"]["choices"]
+        for r in goose["model_routes"]
+        if r["funding_route"] == "byo_api_key"
+    }
+    listed = ["deepseek/deepseek-flash", "deepseek/deepseek-v4-pro"]
+    if case == "designated":
+        assert set(routes) == set(ids)
+        assert sorted(service.listed) == sorted([ids[0], ids[4]])
+        assert [routes[key] for key in ids] == [listed, [], [], [], listed, []]
+    elif case == "newest":
+        assert set(routes) == set(ids)
+        # With no default, the first route is listed, since a first pick takes it.
+        first = next(iter(routes))
+        assert service.listed == [first]
+        assert [routes[key] for key in routes] == [listed, [], [], [], [], []]
+    else:
+        # The newest key lists no model, so its route drops and every other is listed.
+        assert sorted(service.listed) == sorted(ids)
+        assert set(routes) == set(ids) - {service.listed[0]}
+        assert all(choices == listed for choices in routes.values())
+
+
 async def test_an_anthropic_key_adds_an_own_key_route_except_where_it_is_native(
     client: httpx.AsyncClient,
     api_app,
@@ -1024,7 +1173,12 @@ async def test_agents_keep_platform_and_cheaperinference_byok_routes_distinct(
         litellm_proxy=_PlatformCatalog(),
     )
     try:
-        response = await client.get("/agents", headers=as_user(users["contributor"]))
+        # Neither key is the default, so the read names both lists (#1784).
+        response = await client.get(
+            "/agents",
+            params={"credential": [first_credential_id, second_credential_id]},
+            headers=as_user(users["contributor"]),
+        )
         api_app.state.services = dataclasses.replace(
             api_app.state.services,
             settings=api_app.state.services.settings.model_copy(
@@ -2384,6 +2538,8 @@ def test_agents_openapi_contract_is_a_page() -> None:
         "version",
         # Settings › Plugins: each harness judged as a plugin run is, not a trial.
         "plugin_picks",
+        # Issue 1784: the choices whose model lists a read loads beside the preferred.
+        "credential",
     }
 
 
@@ -4018,6 +4174,53 @@ async def test_every_runnable_credential_is_offered(
     assert "credential_choice_overflow" not in codex
 
 
+async def test_the_roster_reads_only_the_preferred_and_named_lists(
+    client: httpx.AsyncClient, users: dict[str, str], monkeypatch
+) -> None:
+    """Issue 1784: every key is still offered, but a read derives the model list of
+    the preferred credential and the ones it names, whatever the key count."""
+    from ge_api.services import agents as agents_service
+
+    real = agents_service._native_catalog_for
+    derived: set[str] = set()
+
+    async def recorded(selected, **kwargs):
+        """Note the credential whose list is derived, then derive it."""
+        derived.add(str(selected.credential_id))
+        return await real(selected, **kwargs)
+
+    monkeypatch.setattr(agents_service, "_native_catalog_for", recorded)
+    ids = [
+        await _register(
+            client,
+            users,
+            provider="openai",
+            kind="api_key",
+            label=f"key_{index}",
+            secret="sk-proj-" + f"Rd{index}Lst9" * 7,
+        )
+        for index in range(6)
+    ]
+    designated = await client.put(
+        f"/settings/credentials/{ids[0]}/default",
+        headers=as_user(users["contributor"]),
+    )
+    assert designated.status_code == 200, designated.text
+
+    response = await client.get(
+        "/agents",
+        params={"credential": ids[4]},
+        headers=as_user(users["contributor"]),
+    )
+
+    assert response.status_code == 200, response.text
+    codex = next(e for e in response.json()["items"] if e["name"] == "codex")
+    assert {c["credential_id"] for c in codex["credential_choices"]} == set(ids)
+    assert derived == {ids[0], ids[4]}
+    unread = [c for c in codex["credential_choices"] if c["credential_id"] in ids[1:4]]
+    assert [c["model_catalog"]["choices"] for c in unread] == [[], [], []]
+
+
 async def test_several_openrouter_keys_without_a_default_offer_a_choice(
     monkeypatch,
 ) -> None:
@@ -4126,6 +4329,8 @@ async def test_several_openrouter_keys_without_a_default_offer_a_choice(
         user_id="contributor",
         catalogs=build_model_catalog_service(FakeGateway()),
         model_catalogs=(),
+        # With no default, a choice's list is read once the page names it (#1784).
+        credential_ids=frozenset(k.credential_id for k in keys),
     )
 
     row = next(item for item in rows if item.name == "aider")
@@ -4292,7 +4497,12 @@ async def test_an_oauth_choice_keeps_its_cli_catalog_when_a_sibling_key_is_rejec
         reported_version=None,
     )
 
-    live = await client.get("/agents", headers=as_user(users["contributor"]))
+    # Neither is the default, so the page names both to read their lists (#1784).
+    live = await client.get(
+        "/agents",
+        params={"credential": [key_id, oauth_id]},
+        headers=as_user(users["contributor"]),
+    )
 
     assert live.status_code == 200, live.text
     codex_item = next(i for i in live.json()["items"] if i["name"] == "codex")
@@ -4481,7 +4691,12 @@ async def test_a_codex_subscription_choice_lists_its_cli_models_not_the_api_keys
         slugs=["gpt-5.4-mini", "gpt-5.5"],
     )
 
-    response = await client.get("/agents", headers=as_user(users["contributor"]))
+    # Neither is the default, so the page names both to read their lists (#1784).
+    response = await client.get(
+        "/agents",
+        params={"credential": [subscription, key]},
+        headers=as_user(users["contributor"]),
+    )
 
     assert response.status_code == 200, response.text
     codex = next(e for e in response.json()["items"] if e["name"] == "codex")

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any
@@ -36,13 +35,14 @@ from ge_api.services.credentials import (
 from ge_api.services.harness_releases import last_synced_at, newest_releases
 from ge_api.services.model_catalogs import (
     borrowed_catalog,
-    credential_ref,
     credential_scope,
+    listing_key,
     rejected_elsewhere,
     selected_account_catalog,
     surface_catalogs,
     user_listed_catalog,
 )
+from ge_api.services.own_key_catalogs import lists_models, own_key_catalogs
 from ge_api.services.plugin_runs import own_key_gateway_pair, plugin_gateway_channel
 from ge_api.settings import CredentialModelCatalog
 from ge_core.adapters.model_catalogs import ModelCatalogService
@@ -76,7 +76,6 @@ from ge_core.models.model_providers import (
     CatalogSource,
     ModelSurface,
     gateway_only_credential_providers,
-    litellm_byok_provider,
 )
 from ge_core.models.model_shapes import gateway_selection_id
 from ge_core.ports.gateway_route import GatewayProtocol
@@ -84,7 +83,6 @@ from ge_core.ports.model_gateway import (
     CatalogFreshness,
     CatalogModel,
     CatalogUnavailableReason,
-    FreshnessRequirement,
     ModelCatalog,
 )
 
@@ -326,7 +324,7 @@ def _accepts_model_effort(catalogs: ModelCatalogService, harness: str) -> bool:
 
 
 def _deferred_catalog(definition: NativeAgentDefinition) -> AgentModelCatalogRead:
-    """A deferred row's empty list; the per-agent read fills it."""
+    """An empty list this read did not load; a read that asks for it fills it."""
     return AgentModelCatalogRead(state=definition.model_catalog_state, choices=[])
 
 
@@ -348,9 +346,8 @@ def _offered_credentials(
     runnable: Sequence[UserCredential], preferred: UserCredential | None
 ) -> list[UserCredential]:
     """Every runnable credential: preferred, then most recently used, then newest."""
-    # Review 1780 (raised twice): no cap here. The owner removed the cap of eight on
-    # 2026-11-12; production holds 15 credentials at most for one provider, and
-    # bounding the per-credential work without limiting a pick is issue #1784.
+    # Review 1780 (raised twice): no cap here; the owner removed the cap of eight on
+    # 2026-11-12. A read derives only the lists asked for (#1784), not every key's.
     floor = datetime.min.replace(tzinfo=UTC)
     return sorted(
         runnable,
@@ -439,16 +436,21 @@ def _compaction_facts(harness: str) -> dict[str, Any]:
 
 
 def _own_key_route(
-    credential: UserCredential, catalog: ModelCatalog
+    credential: UserCredential, catalog: ModelCatalog | None
 ) -> AgentModelRouteRead:
-    """The gateway route one of the caller's API keys funds, with that key's models."""
+    """The gateway route one of the caller's API keys funds, with that key's models,
+    or none when this read did not list them (#1784)."""
     return AgentModelRouteRead(
         funding_route="byo_api_key",
         provider=credential.provider,
         credential_id=credential.credential_id,
         credential_label=credential.label,
         gateway="litellm",
-        catalog=_own_key_choices(
+        catalog=AgentModelCatalogRead(
+            state=ModelCatalogState.GATEWAY_PROVEN, choices=[]
+        )
+        if catalog is None
+        else _own_key_choices(
             _live_catalog(
                 catalog,
                 list(catalog.models),
@@ -494,9 +496,13 @@ async def list_agent_roster(
     include_models: bool = True,
     harness_version: str | None = None,
     plugin_picks: bool = False,
+    # A keyword like the rest (#1784 review): every argument is keyword-only with
+    # a default and callers pass names, so a sixteenth risks no misordered call;
+    # an options object would change every caller's shape and no behaviour.
+    credential_ids: frozenset[UUID] = frozenset(),
 ) -> list[AgentRosterRead]:
-    """`only` is one agent at `harness_version`; `include_models=False` is verdicts on
-    the OpenRouter list alone; `plugin_picks` adds what a plugin run admits."""
+    """`only` is one agent at `harness_version`; `plugin_picks` adds what a plugin run
+    admits; a model list is read for the preferred choice and `credential_ids` alone."""
     harness_registry = harness_registry or HarnessRegistryView.unavailable(
         "retained harness registry not supplied"
     )
@@ -555,35 +561,12 @@ async def list_agent_roster(
     # The platform's own public OpenRouter catalog (193): served regardless of
     # whether this caller holds a BYO credential, unlike `openrouter_catalog`.
     platform_openrouter_catalog: ModelCatalog | None = served.get(_OPENROUTER)
-    byok_catalogs: list[tuple[UserCredential, ModelCatalog]] = []
-    if cheaperinference_byok_enabled and include_models:
-        byok_credentials = [
-            (credential, row)
-            for credential in credentials
-            if (row := litellm_byok_provider(credential.provider)) is not None
-            and row.id in catalogs.providers
-            and credential.kind is CredentialKind.API_KEY
-            and credential_health(credential) in RUNNABLE_HEALTH
-        ]
-        credential_catalogs = await asyncio.gather(
-            *(
-                catalogs.own_key_catalog(
-                    row.id,
-                    credential=credential_ref(credential),
-                    freshness=FreshnessRequirement.DISPLAY_ALLOW_STALE,
-                )
-                for credential, row in byok_credentials
-            )
-        )
-        for (credential, _row), cheaper_catalog in zip(
-            byok_credentials, credential_catalogs, strict=True
-        ):
-            await session.refresh(credential)
-            if (
-                credential_health(credential) in RUNNABLE_HEALTH
-                and cheaper_catalog.credential_id == credential.credential_id
-            ):
-                byok_catalogs.append((credential, cheaper_catalog))
+    # None marks a key this read offers without listing its models.
+    byok_catalogs: list[tuple[UserCredential, ModelCatalog | None]] = (
+        await own_key_catalogs(session, catalogs, credentials, credential_ids)
+        if cheaperinference_byok_enabled and include_models
+        else []
+    )
 
     rows: list[AgentRosterRead] = []
     registry_rows = harness_registry.by_name()
@@ -614,13 +597,31 @@ async def list_agent_roster(
         # The public OpenRouter list every key enumerates (193); a choice's
         # catalog is that list filtered through the pinned Harbor route.
         public_openrouter = openrouter_catalog or platform_openrouter_catalog
+        listed_row = catalogs.provider_for_harness(definition.name)
+        if (
+            include_models
+            and harness_version is not None
+            and listed_row is not None
+            and listed_row.catalog_source is CatalogSource.USER_LISTED
+            and any(key.provider is listed_row.credential_provider for key in offered)
+        ):
+            # An uncataloged release is refused even when no list is derived (#1784).
+            await listing_key(session, listed_row, harness_version)
 
         # Sequential on purpose: each call may refresh() a row on the shared
         # AsyncSession, which forbids concurrent operations (Devin, PR 379 r3).
         choice_catalogs: list[AgentModelCatalogRead] = []
         native_catalogs: dict[UUID, AgentModelCatalogRead] = {}
         for credential in offered:
-            if not include_models:
+            # Every key is offered; only preferred and named keys cost a read (#1784):
+            # the web, the only reader of these lists, names each card's key.
+            if not include_models or (
+                credential is not runnable_selected
+                and credential.credential_id not in credential_ids
+            ):
+                # Review finding shown invalid: as on main, a choice is offered from its
+                # pre-await check, and a revocation during the read only blanks its list
+                # (selected_account_catalog); a deferred choice has no list to blank.
                 choice_catalogs.append(_deferred_catalog(definition))
                 continue
             if (
@@ -750,7 +751,7 @@ async def list_agent_roster(
             else []
         )
         for cheaper_credential, cheaper in byok_catalogs:
-            if cheaper.freshness is not CatalogFreshness.FRESH or not cheaper.models:
+            if cheaper is not None and not lists_models(cheaper):
                 continue
             if cheaper_credential.provider is native_key_provider(definition):
                 continue  # this harness takes that provider's key natively
@@ -898,8 +899,8 @@ async def list_agent_roster(
             state = AgentAvailability.AVAILABLE
             reason = None
 
-        # The verdict list loads no model list, so it goes by the keys; the picked row
-        # needs one key that lists its models, or there is nothing to pick.
+        # The verdict list and a key this read left unlisted count by the key alone;
+        # a listed key counts only when it lists models (#1784).
         key_routed = any(route.funding_route == "byo_api_key" for route in model_routes)
         if plugin_keys and state is AgentAvailability.UNAVAILABLE:
             if key_routed or not include_models:

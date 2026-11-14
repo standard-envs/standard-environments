@@ -16,6 +16,7 @@ sources:
   - "packages/ge-core/src/ge_core/adapters/direct_openrouter_gateway.py"
   - "services/api/src/ge_api/routers/agents.py"
   - "services/api/src/ge_api/services/agents.py"
+  - "services/api/src/ge_api/services/own_key_catalogs.py"
   - "packages/ge-core/src/ge_core/adapters/litellm_proxy.py"
   - "packages/ge-core/src/ge_core/models/platform_gateway_providers.py"
 verified:
@@ -119,6 +120,15 @@ Every runnable API key of a provider with an own-key row (CheaperInference, Deep
 since 460, and Anthropic, OpenAI and OpenRouter since 2026-10-22) adds one `byo_api_key`
 route to each gateway-proven harness, its `provider` the key's own and its `choices` the
 key's live catalog, e.g. `deepseek/deepseek-flash` or `anthropic/claude-haiku-5-5`.
+Since 2026-11-13 (#1784) a full read lists only the keys a `credential=<id>` names and
+each provider's default key. A provider with no default key has its newest key listed
+instead, because a fresh pick takes the first route, so a first pick still gets a model.
+When none of a provider's listed keys offers a model, the read lists that provider's other
+keys too, in one more round. Every other key's route is still offered, with empty `choices`
+and no `freshness`, and costs no listing. Those keys are rechecked in one query once the
+listings return, so a key revoked during the read is dropped, as a listed one is. `own_key_catalogs` in
+`services/api/src/ge_api/services/own_key_catalogs.py` makes this choice and lists the keys, and
+`list_agent_roster` builds the routes from what it returns.
 These routes are absent while the server kill switch is off. A harness that takes the
 key's provider natively gets no such route for that provider: claude-code shows no
 Anthropic own-key route, codex and qwen-coder no OpenAI one, the archipelago family no
@@ -156,7 +166,8 @@ and the Harbor checks pick. Without the flag the roster is unchanged. With it, a
 pinned CLI reads its API key from a gateway channel (`plugin_runs.plugin_gateway_channel`) is
 `available` when the caller holds a runnable API key the gateway can call
 (`plugin_runs.own_key_gateway_pair`, the rule `_gateway_pair` admits a save and a launch by), and
-the full row adds one `byo_api_key` route per such key whose catalog is fresh. Both need
+the full row adds one `byo_api_key` route per such key whose catalog is fresh or that the
+read did not list (#1784). Both need
 `cheaperinference_byok_enabled` and a gateway, as a plugin launch does. A key the harness takes
 natively is left to its credential path. With the flag those are the row's only own-key routes:
 a trial's gateway proof adds none, so a harness a plugin runs on a sign-in only (`grok-build`,
@@ -166,7 +177,8 @@ plugin pick with no credential of the caller's own is never saved (`routeRefusal
 `check_pick_credential` on the API). A harness with a gateway channel, no native credential path and no such key stays
 `unavailable` with the reason "<name> runs plugins on an API key the gateway can call; add one
 in Settings › Credentials." The deferred read loads no catalog, so it gives that verdict from the
-credentials alone. The full row needs one such key whose catalog is fresh: with none, it stays
+credentials alone. The full row needs one such key whose catalog is fresh or that the read did
+not list, which it also judges by the key: with none, it stays
 `unavailable` with the reason "None of your API keys lists its models right now, so <name> has
 nothing to pick; check them in Settings › Credentials." A key its provider refuses can still read
 usable (three of the owner's did on 2026-11-12), and the picker shows that reason when the row is
@@ -194,14 +206,52 @@ It reads the roster twice, both through `GET /agents` and one assembly
   in the full roster. It skips other agents' CLI catalogs (provider rows whose
   `harness` names another agent). An unknown name is a 404. With `version=`, a
   stored CLI list reads at the picked release instead of the newest; a `version`
-  without `agent`, or a release the harness release catalog never held, is a 422.
+  without `agent`, or a release the harness release catalog never held, is a 422,
+  also when several sign-ins and no default leave the read deriving no list (#1784).
   Other agents ignore it.
+- Since 2026-11-13 (#1784) a full read derives a choice's model list only for the
+  preferred choice and each credential a repeatable `credential=<id>` names. Every other
+  choice is still offered, with an empty catalog and no `reason`, and costs no provider
+  fetch and queues no main-VM listing, so a read's work no longer grows with the number of
+  saved keys. Own-key routes follow the same rule (see "Contract Overview" above).
 
 The web client (`usePickerRoster` in `web/src/data/hooks.ts`) renders the
 deferred list and fetches `agent=<name>` on every pick, with no client-side
 reuse. The selector adds the target only once that row arrives, so a default
 model always comes from a full row. The selector enables deferred options that
 depend on model data and runs those checks when the option is picked.
+Each card row's read names the native sign-in or own API key of each card on it
+(`rowCredentials` in `web/src/lib/harness-versions.ts`, part of the query key), so a card on a
+non-default key reads that key's list. A new card's read names the sign-in or own key the run's
+cards are already on. If a switch moves the cards to another sign-in or key while that read
+runs, the new card's row is read again naming the one the cards moved to, unless the row's
+preferred sign-in is that one, since every read lists it. A row's own catalog is always the
+preferred sign-in's list, and a named key's list is only in its `credential_choices` entry, so
+the pick checks and adds the new card by the run's key's entry. It waits only while that entry is
+`listing`, stops waiting when a switch moves the cards, and reads the one they moved to.
+Picking an own key's route reads the
+card's row naming that key first, as a sign-in switch does, and an unlisted own-key route is not
+refused as having no model. When
+that read offers the key no model, the card keeps its route and the pick shows "no model
+available". Card removal is disabled while the read runs, because the pick finds its card by
+index. If the user picks another release of that card during the read, the row is read again at
+that release, naming the key, and the pick then applies.
+When the user moves the cards to another sign-in (`useCredentialSwitch` in
+`web/src/components/credential-switch.ts`), the selector first reads each card's row
+naming it. Every card's route select is disabled until those reads arrive, and a failed read
+shows as the pick refusal. The switch then applies to the cards as they are at that point,
+keeping a card's model only when the new sign-in lists it; a card added meanwhile is read too,
+and a release picked meanwhile is kept. On a campaign join (`targetLocked`), which shows no
+harness picker, a switch's or own-key pick's refusal shows in the picker's place.
+If a card added meanwhile cannot use the new sign-in, no card moves and the refusal names its
+harness ("cannot run <harness>"). In a run of several cards, a gateway card the switch would make
+native is refused ("ordered runs need live server models (<harness>)") when the row read at that
+card's own release gives it no ordered route; a sibling release's row never answers for it.
+A card the switch leaves with no model, because that
+sign-in's stored list was still being made, takes the list's first model once it lands.
+A read naming no sign-in also fills the preferred sign-in's key, unless a row landed there
+while it ran, so a card that takes the preferred sign-in keeps a current row and reads nothing
+again.
 
 **Stored CLI lists (2026-10-02).** For `codex`, `claude-code` and `agy`,
 `model_catalog` and each choice's catalog are the picked sign-in's list as the main
@@ -253,7 +303,8 @@ default, the roster no longer hides the native path. Each item carries:
   (`_offered_credentials`) — `credential_id`, `provider`,
   `kind`, `source`, `label`, `preferred`, and the
   `model_catalog` that credential path derives (the provider's live row outranks
-  the credential-path settings list). Lists repeated across items compact through
+  the credential-path settings list) when the read loads it: the preferred choice and
+  each `credential=` the read names (see Lazy Picker Reads). Lists repeated across items compact through
   `shared_models` like every other catalog. A choice's `provider` can differ
   from the item's `credential_provider`: grok-build's primary route is the
   caller's OpenRouter key, and an xAI sign-in arrives only as a choice. The
@@ -268,10 +319,12 @@ default, the roster no longer hides the native path. Each item carries:
   (`MAX_CREDENTIAL_CHOICES`, added in PR 379 with no measured reason) and counted the
   rest in `credential_choice_overflow`; a ninth key could not be picked or have its
   model list read. The cap, the field and the launcher's count are removed (PR 1780).
-  The launcher still lists only credentials the roster offers as selectable.
+  The launcher still lists only credentials the roster offers as selectable. With no cap,
+  a read that derived every choice's list did one fetch or listing per key; since
+  2026-11-13 (#1784) it derives only the lists it is asked for, with no limit on the count.
 - OpenRouter agents follow the same rule: several usable keys and no default
-  leave the agent `available` with `credential_choice_required`, each choice
-  carrying the public OpenRouter catalog filtered through the pinned Harbor
+  leave the agent `available` with `credential_choice_required`, each choice the
+  read names carrying the public OpenRouter catalog filtered through the pinned Harbor
   route, instead of the former "revoke extras" refusal.
 
 - Every launch surface honours the pick: the run launcher's route picker, the
