@@ -33,6 +33,8 @@ export type ChartLoader = () => Promise<ChartModule>;
 export const loadECharts: ChartLoader = () => import("./analysis-charts.ts");
 
 const CAPTION = "Charts update when a run finishes.";
+// A copy, as the favicon copies the brand mark: `landing/` builds and deploys alone with no shared package, and a change
+// to `board-theme.ts` runs landing's tests (`NODE_PACKAGE_INPUTS`), where the hue test fails on any drift.
 /** The app's sector hues (`SECTOR_HUES` in `web/src/components/analyze-board/board-theme.ts`), checked as neighbours in this
  *  order; a slice past the eighth repeats a hue under a stripe, as the app's pie does. */
 const SECTOR_HUES = {
@@ -164,10 +166,17 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader) {
     hovered = index === null || !data ? null : data.domains[index].key;
     if (data) fillCard(data);
   };
-  /** Highlight the slice of domain *index*, or clear it, and show that domain in the card while it is highlighted. */
-  const slice = (index: number, on: boolean) => {
-    charts?.pie.dispatchAction({ type: on ? "highlight" : "downplay", seriesIndex: 0, dataIndex: index });
-    hover(on ? index : null);
+  // The pointer and keyboard focus are tracked apart, so leaving a button that still has focus keeps it lit.
+  let pointed: number | null = null;
+  let focused: number | null = null;
+  let lit: number | null = null;
+  /** Light the pointed domain, else the focused one: its slice highlighted and its card shown; with neither, the pick. */
+  const light = () => {
+    const next = pointed ?? focused;
+    if (lit !== null && lit !== next) charts?.pie.dispatchAction({ type: "downplay", seriesIndex: 0, dataIndex: lit });
+    if (next !== null) charts?.pie.dispatchAction({ type: "highlight", seriesIndex: 0, dataIndex: next });
+    lit = next;
+    hover(next);
   };
 
   /** The domain table, the visible key to the pie's colours and its text for a screen reader; a domain's button picks it. */
@@ -180,9 +189,10 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader) {
       control.append(swatch, term.label);
       control.setAttribute("aria-pressed", String(domain.key === pick));
       control.dataset.focus = `domain:${domain.key}`;
-      for (const [on, events] of [[true, ["focus", "mouseenter"]], [false, ["blur", "mouseleave"]]] as const) {
-        for (const name of events) control.addEventListener(name, () => slice(index, on));
-      }
+      control.addEventListener("focus", () => { focused = index; light(); });
+      control.addEventListener("blur", () => { if (focused === index) focused = null; light(); });
+      control.addEventListener("mouseenter", () => { pointed = index; light(); });
+      control.addEventListener("mouseleave", () => { if (pointed === index) pointed = null; light(); });
       const head = el(doc, "th", "", control, el(doc, "span", "srOnly", term.definition));
       head.setAttribute("scope", "row");
       return el(doc, "tr", "", head, el(doc, "td", "num", String(domain.tasks)), el(doc, "td", "num", percent(sum ? domain.tasks / sum : 0)));
@@ -231,6 +241,7 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader) {
   /** The bars: one per model with an entry on *pair*, best first, each named with its harness and any tasks it was not scored on. */
   function barOption(analysis: PublicAnalysis, pair: AnalysisPair, t: Tokens) {
     const rows = scores(analysis, pair);
+    /** Whether *row*'s model was scored on fewer tasks than the pair holds. */
     const short = (row: (typeof rows)[number]) => row.scored < pair.tasks;
     // 120-210px, the 16px bar and the card width are layout sizes that limit no data, so no incident date sits by them;
     // a cut label keeps its full name in the hover card and the score table.
@@ -241,7 +252,8 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader) {
       grid: { left: 0, right: 44, top: 4, bottom: 4, containLabel: true },
       xAxis: {
         // A 0 to 1 score gets a tick every 0.25, or every 0.5 where the plot is narrower than 480px.
-        type: "value", min: 0, max: bounded ? 1 : undefined, interval: bounded ? (barBox.clientWidth < 480 ? 0.5 : 0.25) : undefined,
+        // Any other score leaves both ends to the chart, whose axis still holds 0, so a negative bar stays on the plot.
+        type: "value", min: bounded ? 0 : undefined, max: bounded ? 1 : undefined, interval: bounded ? (barBox.clientWidth < 480 ? 0.5 : 0.25) : undefined,
         axisLabel: { color: t.muted, fontFamily: t.font, fontSize: 11 }, splitLine: { lineStyle: { color: t.grid } },
       },
       yAxis: {

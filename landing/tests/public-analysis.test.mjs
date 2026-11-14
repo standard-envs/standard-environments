@@ -591,3 +591,39 @@ test("switching the page to dark redraws the pie in the app's dark sector hues",
   const pie = chartOf(charts, "pie").last.series[0].data.slice(0, 8).map(slice => slice.itemStyle.color);
   assert.deepEqual(pie, appHues("dark"));
 });
+
+test("a negative mean keeps its bar on the plot: the axis floor is left to the chart once a score falls outside 0 to 1", async () => {
+  const content = fixture("public-analysis-part.json");
+  content.pairs[pairAt(content, "general_cross_domain", "knowledge_question_answering")].means[2] = { mean: -0.4, scored: 10 };
+  const { view, charts } = page();
+  view.setParts([...parts(), analysisPart(content)], true);
+  await settle();
+  const bar = chartOf(charts, "bar").last;
+  assert.ok(bar.series[0].data.some(point => point.value === -0.4));
+  assert.equal(bar.xAxis.min, undefined);
+});
+
+test("a 0 to 1 score keeps its axis from 0 to 1", async () => {
+  const { view, charts } = page();
+  view.setParts([...parts(), analysisPart()], true);
+  await settle();
+  const bar = chartOf(charts, "bar").last;
+  assert.deepEqual([bar.xAxis.min, bar.xAxis.max], [0, 1]);
+});
+
+test("a domain button that keeps keyboard focus keeps its card and slice after the pointer leaves it", async () => {
+  const { root, view, charts } = page();
+  view.setParts([...parts(), analysisPart()], true);
+  await settle();
+  const pie = chartOf(charts, "pie");
+  const control = section(root).querySelectorAll(".domainButton")[2];
+  const { Event } = root.ownerDocument.defaultView;
+  control.dispatchEvent(new Event("focus"));
+  control.dispatchEvent(new Event("mouseenter"));
+  control.dispatchEvent(new Event("mouseleave"));
+  assert.equal(domainCard(root)[0], "Mathematics");
+  assert.deepEqual(pie.actions.at(-1), { type: "highlight", seriesIndex: 0, dataIndex: 2 });
+  control.dispatchEvent(new Event("blur"));
+  assert.equal(domainCard(root)[0], "General & Cross-domain");
+  assert.deepEqual(pie.actions.at(-1), { type: "downplay", seriesIndex: 0, dataIndex: 2 });
+});
