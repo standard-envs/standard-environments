@@ -37,7 +37,9 @@ holds when the run is over.
   log opened again goes on after the lines it has) and never holds a token. `fake_slack.py` is the first: the two chat calls, the channel's messages
   and Slack's refusals, one request at a time. It sends no button press yet, so a reply URL is
   logged and refused. Its test replaces the step's token read, which needs the Secret Manager
-  fake; the channel is the one `settings.toml` names.
+  fake; the channel is the one `settings.toml` names. `fake_github_rest.py` is the second: App
+  tokens (it checks the assertion's signature, App id and dates), the one pull request read and
+  the account read, with a log that names the permissions asked and never a token.
 
 The layout follows `packages/plugins/benchmark-builder/evals/`: cases under `generator/`, and
 later a `generate.py` that writes one Harbor task per case into `tasks/`.
