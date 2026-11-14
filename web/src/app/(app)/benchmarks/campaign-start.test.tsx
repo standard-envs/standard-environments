@@ -158,7 +158,14 @@ describe("CampaignStart", () => {
     renderStart();
 
     expect(screen.getByText("Your display name, transcripts and scores are public to signed-in users.")).toBeInTheDocument();
-    expect(screen.queryByText(/Pledged tasks wait|Each pledge runs on your own|Compute is metered/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Pledged tasks wait|own API key or sign-in|Compute is metered/)).not.toBeInTheDocument();
+  });
+
+  it("opens on the benchmark picker with no intro paragraph", /** Dave, 2026-11-14: no explanatory paragraphs in the UI. */ () => {
+    renderStart();
+
+    expect(screen.queryByText(/A campaign splits one Library or Community benchmark/)).not.toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Benchmark" })).toBeInTheDocument();
   });
 
   it("lands a duplicate on the open campaign, carrying what differs", async () => {

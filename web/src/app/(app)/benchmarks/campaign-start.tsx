@@ -126,11 +126,6 @@ export function CampaignStart({
         <h2 className="section-label">Start A Campaign</h2>
         <Button type="button" variant="ghost" size="sm" disabled={launching} onClick={onClose}>Close</Button>
       </div>
-      <p className="mb-3 max-w-2xl text-[13px] leading-relaxed text-muted">
-        A campaign splits one Library or Community benchmark across everyone who joins. Each person runs a
-        range of tasks on their own API key or sign-in, and the finished campaign goes on the benchmark&apos;s
-        leaderboard.
-      </p>
       <fieldset disabled={launching} className="contents">
         <div className="mb-3">
           <BenchmarkSectionSwitch
