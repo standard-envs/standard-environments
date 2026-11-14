@@ -22,6 +22,7 @@ export function CampaignJoin({
   devUserId,
   inFlight,
   onInFlightChange,
+  onLaunchRange,
 }: {
   campaign: Campaign;
   tiles: readonly CampaignTask[];
@@ -31,6 +32,8 @@ export function CampaignJoin({
   /** A launch is running: the board holds it, because its grid can move the range too. */
   inFlight: boolean;
   onInFlightChange: (inFlight: boolean) => void;
+  /** A launch starts on this range: its own claims move the automatic one, so the board holds it. */
+  onLaunchRange: (range: CampaignRange) => void;
 }) {
   const queryClient = useQueryClient();
   const [launching, setLaunching] = useState(false);
@@ -172,6 +175,7 @@ export function CampaignJoin({
               action: filling ? "Pledge tasks" : "Join campaign",
               intent: `join:${campaignId}:${range.first}-${range.last}`,
               submit: async (run, key) => {
+                onLaunchRange(range);
                 if (approved.current.key !== key) approved.current = { key, tasks: open };
                 try {
                   const result = await launchCampaignRange({

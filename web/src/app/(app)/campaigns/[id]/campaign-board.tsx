@@ -2,7 +2,7 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { CampaignSetupFields, CampaignStatusChip } from "@/components/campaign-board/campaign-setup";
 import { CampaignLiveFeed } from "@/components/campaign-board/live-feed";
@@ -168,6 +168,11 @@ export function CampaignBoard({
   const [picked, setPicked] = useState<CampaignRange | null>(null);
   const [joining, setJoining] = useState(false);
   const [started, setStarted] = useState<CampaignRange | null>(null);
+  /** Track a running launch, and let go of the range it started on when it settles. */
+  const changeInFlight = useCallback((running: boolean) => {
+    setJoining(running);
+    if (!running) setStarted(null);
+  }, []);
 
   // A board with no tiles has nothing true to say, so a failed read replaces it whole.
   const failure = stored.error ?? (tilesLoaded ? null : storedTiles.error);
@@ -189,10 +194,8 @@ export function CampaignBoard({
   const { status, taskTotal, viewerCanEnd, viewerRef } = campaign;
   const filling = status === "filling";
   const isLive = filling || status === "open";
-  const nextRange = nextOpenRange(tiles, taskTotal, FIRST_RANGE) ?? { first: 1, last: 1 };
   // A join's own claims move the automatic range, so a running join keeps the one it started on.
-  if (joining !== (started !== null)) setStarted(joining ? (picked ?? nextRange) : null);
-  const range = picked ?? started ?? nextRange;
+  const range = picked ?? started ?? nextOpenRange(tiles, taskTotal, FIRST_RANGE) ?? { first: 1, last: 1 };
   const running = tiles.filter((tile) => tile.state === "running").length;
   const pledged = tiles.filter((tile) => tile.state !== "open").length;
   // Ending a campaign lets its started tasks finish, so its score can still move.
@@ -281,7 +284,8 @@ export function CampaignBoard({
                 onRange={setPicked}
                 devUserId={identity.userId}
                 inFlight={joining}
-                onInFlightChange={setJoining}
+                onInFlightChange={changeInFlight}
+                onLaunchRange={setStarted}
               />
             </div>
           ) : null}

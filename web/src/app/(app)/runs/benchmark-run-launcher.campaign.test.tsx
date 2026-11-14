@@ -387,6 +387,8 @@ describe("a join's count while its own launch claims the tasks it counted", () =
     expect(screen.getByText("5 of 10 tasks selected")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Retry launch" })).toBeEnabled();
     expect(screen.queryByText("Select at least one task.")).not.toBeInTheDocument();
+    // Review finding shown invalid: this rerender keeps the range key and moves the live count off
+    // the held 5, so a held count that is never released fails here.
     view.rerender(campaignLauncher(client, SETUP, submit, 3));
     expect(screen.getByText("3 of 10 tasks selected")).toBeInTheDocument();
   });

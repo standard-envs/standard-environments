@@ -1,9 +1,9 @@
 - note: "okf/architectures/campaigns.md"
   by: "claude/1871-campaign-run-select-error"
-  at: "2026-11-14T23:25:09Z"
+  at: "2026-11-14T23:44:27Z"
   kind: reread
   status: pass
-  method: "Read the whole note, then re-read its Claims rule and the Joining paragraph against campaign-join.tsx (open = openInRange(tiles, range), selectedTaskCount={open}, resultKey from range), campaign-range.ts (openInRange counts tiles that are not held; nextOpenRange returns null with none left), campaign-board.tsx (range = picked ?? started ?? nextRange, started set while joining) and benchmark-run-launcher.tsx (held, selectedCount). benchmark-run-launcher.campaign.test.tsx covers the held count and the real zero; campaign-board.test.tsx covers the held range. Nothing else was checked against the code."
+  method: "Read the whole note, then re-read its Claims rule and the Joining paragraph against campaign-join.tsx (open = openInRange(tiles, range), selectedTaskCount={open}, resultKey from range, onLaunchRange(range) first in submit), campaign-range.ts (openInRange counts tiles that are not held; nextOpenRange returns null with none left), campaign-board.tsx (range = picked ?? started ?? next open range; started set by onLaunchRange, cleared by changeInFlight(false)) and benchmark-run-launcher.tsx (held, selectedCount). benchmark-run-launcher.campaign.test.tsx covers the held count and the real zero; campaign-board.test.tsx covers the held range. Nothing else was checked against the code."
   details: "Two sentences added to the Joining paragraph: a join's launch claims the tiles its count comes from, so the form keeps the count the launch started with until it settles, and the board keeps the range a running join started on, because those claims move the automatic range (issue 1871)."
 - note: "okf/architectures/run-submission.md"
   by: "claude/1871-campaign-run-select-error"
