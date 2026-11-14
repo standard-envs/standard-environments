@@ -166,8 +166,11 @@ const held = (n: number | null | undefined) => (bad(n) ? n : Math.min(1, Math.ma
 
 /** An upright bar chart's height: a layout size that limits no data, leaving room under the plot for slanted names. */
 const UPRIGHT_HEIGHT = 400;
-/** The px each upright bar's slot needs so its value and slanted name clear the next, the public page's `BAR_SLOT`; a
-    layout size that limits no data, so a card narrower than the slots scrolls the bars sideways. */
+/** The px each upright bar's slot needs so its value and slanted name clear the next; a layout size that limits no data,
+    so a card narrower than the slots scrolls the bars sideways. */
+// Review finding (a canvas 48 px per run group grows past canvas limits at about a thousand) does not hold: no board has
+// come near it, Code rule 12 allows no cap or window without a measured incident, and the ranked charts grow per run group
+// the same way (46 px a row).
 const BAR_SLOT = 48;
 
 /** One value per run group: bars on a linear scale, dots on a log scale or with intervals. *upright* stands the bars
@@ -859,14 +862,16 @@ export function lengthBias(v: View): Built {
 
 /** One taxonomy axis of a board's sector section. */
 export type SectorAxis = NonNullable<View["m"]["d"]["sectors"]>["axes"][number];
-/** The ring's height in pixels, the public page's 200 px tile; the card under it names a sector, so its slices carry no labels. */
-const RING_SIZE = 200;
+/** About the width in pixels of a share label such as "26%" at the ring's 11 px type; a slice's arc shorter than it hides its label. */
+const RING_LABEL_PX = 28;
+/** The ring's hole and outer edge as percentages of half its box; the labels sit midway between them. */
+const RING_RADIUS = [56, 88] as const;
 
 /** One slice of a sector ring: the sector, its primary tasks, its hue, the stripe drawn from the ninth slice on, and its registry definition. */
 export interface SectorSlice { key: string; name: string; tasks: number; color: string; stripe: string | null; definition?: string }
 
 /** Every sector of one axis as a ring slice, largest first as the table lists them, then the unlabelled tasks in grey.
-    Each takes its registry definition from *definitions*, keyed `axis|key`; the ring, the table's swatches and the card read these. */
+    Each takes its registry definition from *definitions*, keyed `axis|key`, which the ring's hover card shows. */
 export function sectorSlices(v: View, axis: SectorAxis, definitions?: ReadonlyMap<string, string>): SectorSlice[] {
   const hues = SECTOR_HUES[isDark(v.T) ? "dark" : "light"];
   const stripe = alpha(v.T.panel ?? "#ffffff", 0.55);
@@ -878,20 +883,30 @@ export function sectorSlices(v: View, axis: SectorAxis, definitions?: ReadonlyMa
   ];
 }
 
-/** A ring of what one axis is made of, as the public page draws it: each sector a slice sized by its primary tasks,
-    coloured by `sectorSlices` and carrying its key as `cfg`, the *pick* outlined; the card under it names a slice. */
-export function sectorPie(v: View, axis: SectorAxis, pick?: string): Built {
-  const slices = sectorSlices(v, axis);
-  if (!slices.some((s) => s.tasks)) return empty(v, "No task on this axis carries a label.", RING_SIZE);
-  // The pick is the slice's own outline, since ECharts' select mode would toggle it off on a second click.
-  // Review finding (the No label slice names nothing on hover) does not hold: it is no sector, so the card has nothing
-  // to define and nothing to pick; the slice still grows on hover, and the line above the table gives its count.
-  const data = slices.map((s) => ({ name: s.name, value: s.tasks, cfg: s.key, itemStyle: { color: s.color,
-    ...(s.stripe ? { decal: { symbol: "rect", symbolSize: 1, dashArrayX: [1, 0], dashArrayY: [3, 5], rotation: Math.PI / 4, color: s.stripe } } : {}),
-    ...(s.key && s.key === pick ? { borderColor: v.T.ink, borderWidth: 3 } : {}) } }));
-  return { h: RING_SIZE, opt: { ...base(v), tooltip: { show: false },
-    series: [{ type: "pie", radius: ["56%", "88%"], center: ["50%", "50%"], startAngle: 90, label: { show: false }, labelLine: { show: false },
-      itemStyle: { borderColor: v.T.panel, borderWidth: 2 }, emphasis: { scale: true, scaleSize: 5 }, data }] } };
+/** A ring of what one axis is made of, *size* pixels square: each sector a slice sized by its primary tasks, coloured by
+    `sectorSlices` with its share on it, and a hover card naming the sector with its definition, tasks and share. */
+export function sectorPie(v: View, axis: SectorAxis, size: number, definitions?: ReadonlyMap<string, string>): Built {
+  const slices = sectorSlices(v, axis, definitions);
+  const total = slices.reduce((sum, s) => sum + s.tasks, 0);
+  if (!total) return empty(v, "No task on this axis carries a label.", size);
+  /** *n* tasks as a percentage of the axis's tasks. */
+  const share = (n: number) => fmt("percent", n / total);
+  const data = slices.map((s) => ({ name: s.name, value: s.tasks, definition: s.definition, itemStyle: { color: s.color,
+    ...(s.stripe ? { decal: { symbol: "rect", symbolSize: 1, dashArrayX: [1, 0], dashArrayY: [3, 5], rotation: Math.PI / 4, color: s.stripe } } : {}) } }));
+  /** A slice's hover card: the sector, what it means, then its tasks and share. */
+  const card = (p: Params) => {
+    const d = p.data as (typeof data)[number];
+    const meaning = d.definition ? `<div style="color:${v.T.muted};margin:-2px 0 6px">${esc(d.definition)}</div>` : "";
+    return `<div style="font-weight:600;margin-bottom:6px">${esc(d.name)}</div>${meaning}` + ([["Tasks", String(d.value)], ["Share", share(d.value)]] as const).map(([k, x]) =>
+      `<div style="display:flex;justify-content:space-between;gap:18px"><span style="color:${v.T.muted}">${esc(k)}</span><span style="font-family:${v.T.mono}">${esc(x)}</span></div>`).join("");
+  };
+  // The angle a label's width spans on the ring's middle circle; ECharts hides the label of any slice narrower than it.
+  const middle = (size / 2) * (RING_RADIUS[0] + RING_RADIUS[1]) / 200;
+  return { h: size, opt: { ...base(v), tooltip: tooltip(v, { formatter: card }),
+    series: [{ type: "pie", radius: RING_RADIUS.map((r) => `${r}%`), center: ["50%", "50%"], startAngle: 90,
+      minShowLabelAngle: (RING_LABEL_PX / middle) * (180 / Math.PI), labelLayout: { hideOverlap: true },
+      label: { show: true, position: "inside", formatter: (p: { value: number }) => share(p.value), color: v.T.panel, fontSize: 11, fontWeight: 600 },
+      labelLine: { show: false }, itemStyle: { borderColor: v.T.panel, borderWidth: 2 }, emphasis: { scale: true, scaleSize: 6 }, data }] } };
 }
 
 /** One domain and capability pair of five or more tasks, with each run group's mean reward over its tasks. */

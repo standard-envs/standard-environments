@@ -8,7 +8,7 @@ import {
 import { bad, DIRECTION, failedBy, fewN, fmt, fp, gapN, meta, pIs, rawP, say, setName, signed, whatWhy, type Model } from "./board-model";
 import { DuplicatePairs, JudgesCompared, TaskTable, ToolTable, WeakTasks } from "./board-tables";
 import { TD, TH } from "./board-ui";
-import { SectorBalanced, SectorGate, SectorGrid, SectorMarks, SectorMix, SectorRanks, SectorScores } from "./board-sectors";
+import { SectorBalanced, SectorGate, SectorGrid, SectorMarks, SectorMix, SectorRanks } from "./board-sectors";
 
 /** A card's own settings: rows shown, chosen metric, and the board's pass line. */
 export interface CardState { scope: string; metric: string; tau: string }
@@ -298,13 +298,10 @@ export const CARDS: Card[] = [
 
   { sector: "sectors", id: "sec-gate", wide: true, title: "Sectors", show: (v) => !v.m.d.sectors?.gate.ok, sub: () => "Why this board shows no sector figures.",
     why: ["Note.", "A sector figure on a few tasks is noise, so the section needs enough labelled tasks."], table: (v) => <SectorGate v={v} /> },
-  { sector: "sectors", id: "sec-mix", wide: true, title: "What the benchmark is made of", show: (v) => !!v.m.d.sectors?.gate.ok,
-    sub: () => "Tasks per sector on the chosen axis, from each task's primary taxonomy label.",
-    why: ["Table with shares, beside a ring.","Shows which sectors carry enough tasks to say anything."], table: (v) => <SectorMix v={v} /> },
-  { sector: "sectors", id: "sec-scores", wide: true, title: "Scores by domain and capability", info: "reward", scope: true, show: (v) => !!v.m.d.sectors?.gate.ok,
-    sub: () => "Mean reward per run group; only pairs of five or more tasks are drawn.",
-    why: ["Bars for one pair at a time.", "Shows where a run group scores high or low across domains and capabilities, which its mean over every task cannot show."],
-    table: (v, c, _judge, draw) => <SectorScores v={v} scope={c.scope} draw={draw} /> },
+  { sector: "sectors", id: "sec-mix", wide: true, title: "What the benchmark is made of", info: "reward", scope: true, show: (v) => !!v.m.d.sectors?.gate.ok,
+    sub: () => "Tasks per sector on the chosen axis, from each task's primary taxonomy label. Mean reward per run group; only pairs of five or more tasks are drawn.",
+    why: ["Ring. Bars for one pair at a time.", "Shows which sectors carry enough tasks to say anything. Shows where a run group scores high or low across domains and capabilities, which its mean over every task cannot show."],
+    table: (v, c, _judge, draw) => <SectorMix v={v} scope={c.scope} draw={draw} /> },
   { sector: "sectors", id: "sec-grid", wide: true, title: "Each run group in each sector", show: (v) => !!v.m.d.sectors?.gate.ok,
     // The measures the build stored sector cells for (`analyze_sectors.KEYS`), in its order.
     list: (v) => [...new Set(v.m.d.sectors?.axes.flatMap((a) => a.cells.map((c) => c.key)) ?? [])],

@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { type ChartHub, EChart } from "./echart";
 
@@ -27,16 +27,6 @@ it("highlights the hovered configuration on the other charts, not the task it wa
   expect(charts[1].dispatchAction).not.toHaveBeenCalledWith({ type: "highlight", name: "org/task-a" });
 });
 
-it("tells its owner which key the pointer is over, and when it leaves, ignoring a point that names none", () => {
-  const onHover = vi.fn();
-  render(<EChart built={{ h: 100, opt: {} }} hub={new Set()} onPick={() => undefined} onHover={onHover} label="ring"
-    configOf={(_name, _series, cfg) => cfg || null} labelOf={(key) => key} />);
-  charts[0].on.mouseover({ componentType: "series", data: { cfg: "s2" } });
-  charts[0].on.mouseover({ componentType: "series", data: { cfg: "" } });
-  charts[0].on.mouseout({});
-  expect(onHover.mock.calls).toEqual([["s2"], [null]]);
-});
-
 it("highlights the point its owner names once the chart starts, and again after each redraw, and lets it go", () => {
   const props = { hub: new Set() as ChartHub, onPick: () => undefined, label: "ring", configOf: () => null, labelOf: (key: string) => key };
   const { rerender } = render(<EChart {...props} built={{ h: 100, opt: {} }} highlight={2} />);
@@ -47,6 +37,26 @@ it("highlights the point its owner names once the chart starts, and again after 
   expect(charts[0].dispatchAction).toHaveBeenLastCalledWith({ type: "highlight", seriesIndex: 0, dataIndex: 2 });
   rerender(<EChart {...props} built={{ h: 100, opt: { series: [] } }} highlight={null} />);
   expect(charts[0].dispatchAction).toHaveBeenLastCalledWith({ type: "downplay", seriesIndex: 0 });
+});
+
+it("holds a highlight named before a lazy chart starts and lights it once the chart nears the viewport", () => {
+  let intersect: (entries: { isIntersecting: boolean }[]) => void = () => undefined;
+  vi.stubGlobal("IntersectionObserver", class {
+    /** Keep the callback so the test decides when the chart comes into view. */
+    constructor(fn: typeof intersect) { intersect = fn; }
+    /** Watch nothing; the test calls the callback itself. */
+    observe() {}
+    /** Stop watching. */
+    disconnect() {}
+  });
+  try {
+    render(<EChart built={{ h: 100, opt: {} }} hub={new Set()} onPick={() => undefined} label="ring" configOf={() => null} labelOf={(key) => key} highlight={2} />);
+    expect(charts).toHaveLength(0);
+    act(() => intersect([{ isIntersecting: true }]));
+    expect(charts[0].dispatchAction).toHaveBeenLastCalledWith({ type: "highlight", seriesIndex: 0, dataIndex: 2 });
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 it("gives a chart wider than its card its least width, in a frame that scrolls it sideways", () => {

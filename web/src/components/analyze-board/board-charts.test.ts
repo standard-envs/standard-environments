@@ -1250,29 +1250,45 @@ function tenSectors(): SectorAxis {
     terms: [40, 20, 12, 9, 6, 4, 3, 2, 2, 1].map((n, i) => term(`s${i}`, n)) };
 }
 /** The ring's one series as `sectorPie` builds it. */
-type Ring = { type: string; radius: string[]; startAngle: number; label: { show: boolean };
-  data: { name: string; value: number; cfg: string; itemStyle: { color: string; decal?: unknown; borderWidth?: number; borderColor?: string } }[] };
+type Ring = { type: string; radius: string[]; startAngle: number; minShowLabelAngle: number; labelLayout: { hideOverlap: boolean };
+  label: { show: boolean; position: string; formatter: (p: { value: number }) => string };
+  data: { name: string; value: number; cfg?: string; itemStyle: { color: string; decal?: unknown; borderWidth?: number } }[] };
 
-it("draws every sector of an axis as a slice of a ring in the board's order, stripes the ninth on and keys each slice by its sector", () => {
+it("draws every sector of an axis as a slice of a ring in the board's order and stripes the ninth on", () => {
   const v = view();
-  const [series] = sectorPie(v, tenSectors()).opt.series as Ring[];
+  const [series] = sectorPie(v, tenSectors(), 320).opt.series as Ring[];
   expect(series.data.map((d) => d.name)).toEqual([...Array.from({ length: 10 }, (_, i) => `s${i}`), "No label"]);
   expect(series.data.map((d) => d.itemStyle.color)).toEqual([...SECTOR_HUES.light, SECTOR_HUES.light[0], SECTOR_HUES.light[1], T.grey]);
   expect(series.data.map((d) => d.itemStyle.decal !== undefined)).toEqual([...Array(8).fill(false), true, true, false]);
-  // The sector key travels on each slice, so a hover or click on it names the sector; the unlabelled slice names none.
-  expect(series.data.map((d) => d.cfg)).toEqual([...Array.from({ length: 10 }, (_, i) => `s${i}`), ""]);
+  // A slice is no click target, so it carries no key and no slice is outlined as a pick.
+  expect(series.data.every((d) => d.cfg === undefined && d.itemStyle.borderWidth === undefined)).toBe(true);
 });
 
-it("draws the ring as the public page does: a hole, no slice labels or hover card, and the picked sector outlined", () => {
+it("draws the ring at the size it is given with each slice's share on it, leaving a label off a slice too narrow to hold it", () => {
   const v = view();
-  const built = sectorPie(v, tenSectors(), "s2");
+  const built = sectorPie(v, tenSectors(), 480);
   const [series] = built.opt.series as Ring[];
-  expect([series.type, series.radius, series.startAngle, series.label.show]).toEqual(["pie", ["56%", "88%"], 90, false]);
-  expect((built.opt.tooltip as { show: boolean }).show).toBe(false);
-  expect(series.data.map((d) => d.itemStyle.borderWidth ?? 0)).toEqual([0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0]);
-  expect(series.data[2].itemStyle.borderColor).toBe(T.ink);
-  // With no pick, no slice is outlined.
-  expect((sectorPie(v, tenSectors()).opt.series as Ring[])[0].data.every((d) => d.itemStyle.borderWidth === undefined)).toBe(true);
+  expect(built.h).toBe(480);
+  expect([series.type, series.radius, series.startAngle, series.label.show, series.label.position]).toEqual(["pie", ["56%", "88%"], 90, true, "inside"]);
+  // 40 of the axis's 100 tasks, as the slice's own label.
+  expect(series.label.formatter({ value: 40 })).toBe("40%");
+  expect(series.labelLayout.hideOverlap).toBe(true);
+  // The angle a label needs falls as the ring grows, since the same label spans less of a wider arc.
+  const small = (sectorPie(v, tenSectors(), 240).opt.series as Ring[])[0].minShowLabelAngle;
+  expect(series.minShowLabelAngle).toBeGreaterThan(0);
+  expect(small).toBeCloseTo(series.minShowLabelAngle * 2, 5);
+});
+
+it("names the hovered slice's sector in a card with its definition, tasks and share, as the original pie did", () => {
+  const v = view();
+  const built = sectorPie(v, tenSectors(), 320, new Map([["domain|s1", "What s1 covers."]]));
+  const tip = built.opt.tooltip as { formatter: (p: unknown) => string };
+  const [series] = built.opt.series as Ring[];
+  const card = tip.formatter({ data: series.data[1] });
+  expect(card).toContain("s1");
+  expect(card).toContain("What s1 covers.");
+  expect(card).toMatch(/Tasks.*20/);
+  expect(card).toMatch(/Share.*20%/);
 });
 
 /** The stored board with one domain and capability pair of six tasks holding *cells*, parsed as the page parses it. */
