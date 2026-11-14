@@ -84,10 +84,11 @@
    pair's bars, stacked as chips, ring, bars at or below 760px. */
 .analysisSection[hidden] { display: none; }
 .analysisTile { min-width: 0; margin-top: 12px; padding: 18px 20px 20px; border: 1px solid var(--rule); border-radius: 10px; background: var(--raised); }
-/* The ring and the bars grow together into the row; 440px is a layout size that limits no data, and a row too narrow for
-   the bars' slots scrolls them inside their frame. */
-.analysisRow { display: grid; grid-template-columns: minmax(220px, 440px) minmax(0, max-content); gap: 28px; align-items: start; margin-top: 16px; }
-.pieFrame { position: relative; width: 100%; aspect-ratio: 1; }
+/* `analysisLayout` sets the columns: the bars frame against the right edge as wide as its bars need, the ring centred in
+   the space left of it and lined up with the plot under the means' 26px; stacked, the ring sits above the bars. */
+.analysisRow { display: grid; grid-template-columns: minmax(0, 1fr); column-gap: 40px; row-gap: 20px; align-items: start; margin-top: 20px; }
+.pieFrame { position: relative; max-width: 100%; aspect-ratio: 1; justify-self: center; margin-top: 26px; }
+.analysisRow.stacked .pieFrame { margin-top: 0; }
 .pieChart { position: absolute; inset: 0; }
 .pieTotal { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; pointer-events: none; }
 .pieTotal strong { font-size: 34px; font-weight: 650; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
@@ -102,15 +103,15 @@
 /* The domains' table, shown in place of the ring when the charts cannot load or start. */
 .domainTableWrap { margin-top: 10px; }
 .pairChip:hover { border-color: var(--frame); }
-.pairChip[aria-pressed="true"] { border-color: var(--lime); background: color-mix(in srgb, var(--lime) 12%, var(--raised)); font-weight: 600; }
+.pairChip[aria-pressed="true"] { border-color: var(--lime); box-shadow: inset 0 0 0 1px var(--lime); background: color-mix(in srgb, var(--lime) 14%, var(--raised)); font-weight: 600; }
 .pairChips { display: flex; flex-wrap: wrap; gap: 6px; }
-.pairChip { padding: 4px 11px; border: 1px solid var(--rule); border-radius: 999px; background: var(--bg);
-  color: var(--fg); font: inherit; font-size: 12.5px; line-height: 1.35; font-variant-numeric: tabular-nums; cursor: pointer; }
+.pairChip { padding: 5px 12px; border: 1px solid var(--rule); border-radius: 999px; background: var(--bg);
+  color: var(--fg); font: inherit; font-size: 12.5px; line-height: 1.35; text-align: left; font-variant-numeric: tabular-nums; cursor: pointer; }
 .pairCount { color: var(--muted); }
 .pairChip:focus-visible { outline: 2px solid var(--lime); outline-offset: 2px; }
-.noPairs { margin: 0; padding: 8px 12px; border-left: 3px solid var(--frame); background: var(--bg); color: var(--muted); font-size: 13px; }
+.noPairs { margin: 0; padding: 8px 12px; border: 1px solid var(--rule); border-radius: 8px; background: var(--bg); color: var(--muted); font-size: 13px; }
 /* Upright bars, a slot each and as tall as the ring; the frame scrolls them sideways when the row is narrower. */
-.barFrame { overflow-x: auto; overscroll-behavior-x: contain; }
+.barFrame { overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin; scrollbar-color: var(--frame) transparent; }
 .barFrame:focus-visible { outline: 2px solid var(--lime); outline-offset: 2px; }
 .barChart[hidden], .barFrame[hidden], .pieFrame[hidden] { display: none; }
 /* The scores' table, shown in place of the bars when the charts cannot load or start. */
@@ -120,8 +121,4 @@
 .analysisSection .tipTitle { font-weight: 650; }
 .analysisSection .tipText { margin: 2px 0 6px; color: var(--muted); font-size: 12.5px; line-height: 1.4; }
 .analysisSection .tipFigures { font-variant-numeric: tabular-nums; font-weight: 600; }
-@media (max-width: 760px) {
-  .analysisRow { grid-template-columns: minmax(0, 1fr); }
-  .pieFrame { max-width: 440px; justify-self: center; }
-}
 @media (max-width: 600px) { .analysisTile { padding: 14px 12px 16px; } }

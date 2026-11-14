@@ -54,12 +54,19 @@ const SECOND_STEPS = {
 const STEP_ORDER = [0, 1, 3, 4, 2, 5, 6, 7];
 /** The sector hues under 3:1 against the tile, by place; a bar in one is outlined in its second step, which holds 3:1. */
 const FAINT_HUES = { light: [2, 3, 4], dark: [] as number[] };
-/** A bar's width in px; a layout size that limits no data, so bars wider than their frame scroll inside it. */
-const BAR_WIDTH = 48;
-/** A bar's slot in px: the bar and the 15px gap beside it. */
-const BAR_SLOT = BAR_WIDTH + 15;
+// The row's sizes are layout sizes that limit no data: bars past the frame scroll inside it, and the ring holds every slice.
+/** The narrowest and widest bar slot in px, the bar and the gap beside it. */
+const SLOT = { min: 40, max: 64 } as const;
+/** The share of a slot its bar takes. */
+const BAR_SHARE = 0.75;
+/** The smallest and largest ring beside the bars, in px; the largest keeps the tile from towering over the page. */
+const RING = { min: 300, max: 460 } as const;
+/** The px between the ring's space and the bars frame. */
+const ROW_GAP = 40;
 /** The px the bars' grid keeps at each side. */
 const BAR_SIDE = 8;
+/** The row's width in px until it is measured. */
+const ROW_UNMEASURED = 1254;
 /** The px above the plot, which the means printed over the bars use. */
 const BAR_TOP = 26;
 /** About how many px one character of a name line (12px) and of its harness line (10.5px) runs, read upright. */
@@ -70,8 +77,26 @@ const META_CHAR = 6.2;
 const RING_RADIUS = [56, 88] as const;
 /** The px a slice's printed share needs along the ring; ECharts prints no share on a slice narrower than that. */
 const RING_LABEL_PX = 28;
-/** The ring's size in px until its box is measured. */
-const RING_UNMEASURED = 240;
+/** The relative luminance above which a slice takes the darker ink for its share; below it, the lighter. */
+const DARK_INK_ABOVE = 0.2;
+
+/** How the row sits at *width* px with *rows* bars, or with none and a *notice* in their place: the bars frame against the
+ *  right edge as wide as its bars need (a notice takes all its room) and the ring left of it, else one column. */
+export function analysisLayout(width: number, rows: number, notice = false) {
+  const narrow = width < 2 * RING.min + ROW_GAP;
+  const room = narrow ? width : width - RING.min - ROW_GAP;
+  const slot = Math.min(SLOT.max, Math.max(SLOT.min, rows ? Math.floor((room - 2 * BAR_SIDE) / rows) : SLOT.max));
+  const barsWidth = rows * slot + 2 * BAR_SIDE;
+  const frameWidth = rows ? Math.min(barsWidth, room) : notice ? room : 0;
+  const stacked = narrow || !frameWidth;
+  const ring = stacked ? Math.min(width, RING.max) : Math.min(RING.max, Math.max(RING.min, width - ROW_GAP - frameWidth));
+  return { stacked, ring, slot, bar: Math.round(slot * BAR_SHARE), barsWidth, frameWidth, scrolls: barsWidth > frameWidth };
+}
+type Layout = ReturnType<typeof analysisLayout>;
+
+/** A hex colour's relative luminance, as WCAG works it out. */
+const luminance = (hex: string) => [1, 3, 5].map(at => parseInt(hex.slice(at, at + 2), 16) / 255)
+  .map(c => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)).reduce((sum, c, i) => sum + c * [0.2126, 0.7152, 0.0722][i], 0);
 
 /** A pair's key in the chips and the pick. */
 const pairKey = (pair: { domain: string; capability: string }) => `${pair.domain}|${pair.capability}`;
@@ -99,7 +124,7 @@ function tokens(section: HTMLElement) {
   const theme = section.ownerDocument.documentElement.dataset.theme === "dark" ? "dark" : "light";
   return {
     fg: token("--fg"), muted: token("--muted"), rule: token("--rule"), raised: token("--raised"), grid: token("--grid"),
-    font: token("font-family"),
+    font: token("font-family"), dark: theme === "dark",
     hues: SECTOR_HUES[theme], steps: SECOND_STEPS[theme], faint: FAINT_HUES[theme],
   };
 }
@@ -167,7 +192,7 @@ function scoreRows(doc: Document, analysis: PublicAnalysis, pair: AnalysisPair):
 }
 
 /** One slice of the ring: a domain, its tasks and its colour. */
-interface Slice { name: string; value: number; key: string; itemStyle: object; }
+interface Slice { name: string; value: number; key: string; itemStyle: object; label: { color: string }; }
 
 /** The ring, *size* px square: one slice per domain sized by its tasks, the picked pair's domain *pick* outlined, each
  *  slice with room printing its share, and a hover or tap card naming the domain with its definition, tasks and share. */
@@ -178,7 +203,11 @@ function pieOption(analysis: PublicAnalysis, t: Tokens, pick: string | null, siz
   const data = analysis.domains.map((domain, index): Slice => {
     // The pick is drawn as the slice's own outline, so it stays while another slice is hovered.
     const outline = domain.key === pick ? { borderColor: t.fg, borderWidth: 3 } : {};
-    return { name: labelOf(analysis, "domain", domain.key), value: domain.tasks, key: domain.key, itemStyle: { color: solid(index, t), ...outline } };
+    const color = solid(index, t);
+    // The share takes whichever of the two inks reads better on its slice: the darker on a bright slice.
+    const [darker, lighter] = t.dark ? [t.raised, t.fg] : [t.fg, t.raised];
+    const ink = luminance(color) > DARK_INK_ABOVE ? darker : lighter;
+    return { name: labelOf(analysis, "domain", domain.key), value: domain.tasks, key: domain.key, itemStyle: { color, ...outline }, label: { color: ink } };
   });
   // The angle a share's width spans on the ring's middle circle, as the app's ring works it out.
   const middle = (size / 2) * (RING_RADIUS[0] + RING_RADIUS[1]) / 200;
@@ -194,7 +223,7 @@ function pieOption(analysis: PublicAnalysis, t: Tokens, pick: string | null, siz
     series: [{
       type: "pie", id: "domains", radius: RING_RADIUS.map(radius => `${radius}%`), center: ["50%", "50%"], startAngle: 90, cursor: "default",
       minShowLabelAngle: (RING_LABEL_PX / middle) * (180 / Math.PI), labelLayout: { hideOverlap: true },
-      label: { show: true, position: "inside", color: t.raised, fontFamily: t.font, fontSize: 11, fontWeight: 600, formatter: (point: { data: Slice }) => share(point.data.value) },
+      label: { show: true, position: "inside", fontFamily: t.font, fontSize: 11, fontWeight: 600, formatter: (point: { data: Slice }) => share(point.data.value) },
       labelLine: { show: false }, itemStyle: { borderColor: t.raised, borderWidth: 2 }, emphasis: { scale: true, scaleSize: 5 }, data,
     }],
   };
@@ -206,13 +235,14 @@ const namesHeight = (rows: { model: string; harness: string; reasoning: string }
 
 /** The bars, upright and best first from the left: one per model with an entry on *pair* in its row's own fill, its
  *  mean above it (below a negative one) and its model, harness and reasoning reading straight up beneath. */
-function barOption(analysis: PublicAnalysis, pair: AnalysisPair, t: Tokens, animate: boolean) {
+function barOption(analysis: PublicAnalysis, pair: AnalysisPair, t: Tokens, bar: number, animate: boolean) {
   const rows = scores(analysis, pair);
   const slots = rowSlots(analysis);
   const bounded = rows.every(row => row.mean >= 0 && row.mean <= 1);
   return {
     animation: animate,
-    grid: { left: BAR_SIDE, right: BAR_SIDE, top: BAR_TOP, bottom: 0, containLabel: true },
+    // The names get their own measured strip, so the plot is exactly the ring's height and the two end together.
+    grid: { left: BAR_SIDE, right: BAR_SIDE, top: BAR_TOP, bottom: namesHeight(rows), containLabel: false },
     xAxis: {
       type: "category", data: rows.map((_, index) => String(index)), axisTick: { show: false }, axisLine: { onZero: false, lineStyle: { color: t.rule } },
       axisLabel: {
@@ -238,7 +268,7 @@ function barOption(analysis: PublicAnalysis, pair: AnalysisPair, t: Tokens, anim
         `Mean score ${point.data.value.toFixed(2)} · ${point.data.scored} of ${tasksText(pair.tasks)} scored`),
     },
     series: [{
-      type: "bar", id: "means", barWidth: BAR_WIDTH,
+      type: "bar", id: "means", barWidth: bar,
       label: { show: true, position: "top", distance: 4, color: t.fg, fontFamily: t.font, fontSize: 12, fontWeight: 600, formatter: (point: { value: number }) => point.value.toFixed(2) },
       data: rows.map((row): Bar => ({
         value: row.mean, model: row.model, harness: row.harness, reasoning: row.reasoning, scored: row.scored,
@@ -276,18 +306,19 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader) {
   // Each table sits in a block that carries `srOnly`: a table ignores the 1px clip and would widen a phone's page.
   const scoreTable = el(doc, "div", "srOnly");
   const domainTable = el(doc, "div", "srOnly");
-  const section = el(doc, "section", "analysisSection",
-    el(doc, "h2", "", "Analysis"),
-    el(doc, "div", "analysisTile", chips,
-      el(doc, "div", "analysisRow", pieFrame, el(doc, "div", "barColumn", noPairs, barFrame, scoreTable)), domainTable));
-  section.hidden = true;
 
   /** The part's pairs, biggest first, ties in the writer's order. */
   const ordered = (analysis: PublicAnalysis) => [...analysis.pairs].sort((a, b) => b.tasks - a.tasks);
   /** The picked pair among *listed*: the reader's, else the biggest. */
   const pairOf = (listed: AnalysisPair[]) => listed.find(pair => pairKey(pair) === picked) ?? listed[0];
-  /** The ring's size: its box's width, which the row sets. */
-  const ringSize = () => pieFrame.clientWidth || RING_UNMEASURED;
+  const row = el(doc, "div", "analysisRow", pieFrame, el(doc, "div", "barColumn", noPairs, barFrame, scoreTable));
+  /** The row's layout for the bars of *pair*, or for the notice shown in their place, at the row's measured width. */
+  const layoutOf = (analysis: PublicAnalysis, pair: AnalysisPair | undefined) =>
+    analysisLayout(row.clientWidth || ROW_UNMEASURED, pair ? scores(analysis, pair).length : 0, noPairs.childElementCount > 0);
+  const section = el(doc, "section", "analysisSection",
+    el(doc, "h2", "", "Analysis"),
+    el(doc, "div", "analysisTile", chips, row, domainTable));
+  section.hidden = true;
 
   /** The domains as a table: the ring's text for a screen reader, and shown in its place when the charts fail. */
   function domainRows(analysis: PublicAnalysis, sum: number): HTMLTableElement {
@@ -337,8 +368,8 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader) {
     domainTable.className = failed ? "domainTableWrap" : "srOnly";
     scoreTable.className = failed ? "scoreTable" : "srOnly";
     scoreTable.replaceChildren(...(pair && scored ? [scoreRows(doc, analysis, pair)] : []));
-    // The box is sized before the charts start, so ECharts never starts on a zero-height box.
-    if (pair && scored) sizeBar(analysis, pair);
+    // The row is laid out before the charts start, so ECharts never starts on a zero-height box.
+    place(analysis, pair);
     paint(analysis);
   }
 
@@ -347,28 +378,31 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader) {
     if (!charts) return;
     const t = tokens(section);
     const pair = pairOf(ordered(analysis));
+    const layout = place(analysis, pair);
     charts.pie.resize();
-    charts.pie.setOption(pieOption(analysis, t, pair?.domain ?? null, ringSize(), !stillMotion(doc)));
-    if (pair && scores(analysis, pair).length) drawBar(analysis, pair, t);
+    charts.pie.setOption(pieOption(analysis, t, pair?.domain ?? null, layout.ring, !stillMotion(doc)));
+    if (pair && scores(analysis, pair).length) drawBar(analysis, pair, t, layout);
   }
 
-  /** Size the bar box to a slot per bar of *pair* and its plot to the ring's height, returning its width. */
-  function sizeBar(analysis: PublicAnalysis, pair: AnalysisPair): number {
-    const rows = scores(analysis, pair);
-    const needed = rows.length * BAR_SLOT + 2 * BAR_SIDE;
-    barBox.style.width = `${needed}px`;
-    barBox.style.height = `${ringSize() + BAR_TOP + namesHeight(rows)}px`;
-    return needed;
+  /** Lay the row out for *pair*'s bars: the bars frame's column, the ring's size, and the bar box a slot per bar wide and
+   *  the ring's height tall above the names. */
+  function place(analysis: PublicAnalysis, pair: AnalysisPair | undefined): Layout {
+    const layout = layoutOf(analysis, pair);
+    row.style.gridTemplateColumns = layout.stacked ? "minmax(0, 1fr)" : `minmax(0, 1fr) ${layout.frameWidth}px`;
+    row.classList.toggle("stacked", layout.stacked);
+    pieFrame.style.width = `${layout.ring}px`;
+    if (pair) {
+      barBox.style.width = `${layout.barsWidth}px`;
+      barBox.style.height = `${layout.ring + BAR_TOP + namesHeight(scores(analysis, pair))}px`;
+    }
+    return layout;
   }
 
-  /** Size the bar chart and draw *pair*'s bars in it. */
-  function drawBar(analysis: PublicAnalysis, pair: AnalysisPair, t: Tokens): void {
-    const needed = sizeBar(analysis, pair);
+  /** Draw *pair*'s bars in the bar chart at *layout*'s bar width. */
+  function drawBar(analysis: PublicAnalysis, pair: AnalysisPair, t: Tokens, layout: Layout): void {
     // A frame that scrolls takes keyboard focus so its arrows scroll it, and a focus stop needs a name. The chart inside
     // stays hidden from screen readers because the scores table, named the same, already reads them every score.
-    // A hidden frame reads 0 wide here, but watchFrame observes it, so its first layout as visible fires a resize and fit()
-    // draws again at the real width.
-    if (needed > barFrame.clientWidth) {
+    if (layout.scrolls) {
       barFrame.tabIndex = 0;
       barFrame.setAttribute("role", "group");
       barFrame.setAttribute("aria-label", `Mean score by model on ${pairName(analysis, pair)}`);
@@ -376,10 +410,10 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader) {
       for (const name of ["tabindex", "role", "aria-label"]) barFrame.removeAttribute(name);
     }
     charts!.bar.resize();
-    charts!.bar.setOption(barOption(analysis, pair, t, !stillMotion(doc)), true);
+    charts!.bar.setOption(barOption(analysis, pair, t, layout.bar, !stillMotion(doc)), true);
   }
 
-  /** Fit both charts to their boxes: the ring's shares and the bars' height follow the ring's size. */
+  /** Lay the row out again at its new width and fit both charts to it. */
   function fit(): void {
     if (data) paint(data);
   }
@@ -397,7 +431,8 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader) {
       throw error;
     }
     charts = { pie, bar };
-    watchFrame(fit, pieFrame, barFrame);
+    // A hidden row reads 0 wide, but watchFrame observes it, so its first layout as visible fires a resize and fit() lays it out.
+    watchFrame(fit, row);
     failed = false;
     render();
   }

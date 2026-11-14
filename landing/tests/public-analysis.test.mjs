@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { parseHTML } from "linkedom";
+import { analysisLayout } from "../src/lib/public-benchmark/analysis.ts";
 import { mountPage } from "../src/lib/public-benchmark/render.ts";
 
 globalThis.ResizeObserver = class {
@@ -480,7 +481,75 @@ test("the pair on screen stays through an update that makes another pair biggest
   assert.deepEqual(outlinedDomains(charts), ["engineering"]);
 });
 
-test("the bars are as wide as a 48px bar and a 15px gap each need, and a frame narrower than that scrolls them inside it", async () => {
+/** The Analysis row's width at a 390, 1024 and 1440px wide page, as Chrome lays the page out. */
+const ROW = { 390: 316, 1024: 880, 1440: 1254 };
+
+test("the row's sizing: every slot is 40 to 64px, a bar three quarters of it, and the bars frame, the gap and the ring's space fill the row", () => {
+  for (const [page, width] of Object.entries(ROW)) {
+    let last = null;
+    for (const rows of [1, 5, 11, 13, 20, 30]) {
+      const at = `${page}px, ${rows} rows`;
+      const layout = analysisLayout(width, rows);
+      assert.ok(layout.slot >= 40 && layout.slot <= 64, `${at}: slot ${layout.slot}`);
+      assert.equal(layout.bar, Math.round(layout.slot * 0.75), at);
+      assert.equal(layout.barsWidth, rows * layout.slot + 16, at);
+      assert.equal(layout.frameWidth, Math.min(layout.barsWidth, layout.stacked ? width : width - 340), at);
+      assert.ok(layout.barsWidth <= layout.frameWidth || layout.slot === 40, `${at}: only bars at the 40px floor scroll`);
+      if (layout.stacked) assert.equal(layout.ring, Math.min(width, 460), at);
+      else {
+        assert.ok(layout.ring >= 300 && layout.ring <= 460, `${at}: ring ${layout.ring}`);
+        assert.ok(layout.ring <= width - 40 - layout.frameWidth, `${at}: the ring fits the space left of the bars`);
+      }
+      if (last) {
+        assert.ok(layout.slot <= last.slot, `${at}: more rows never widen a slot`);
+        assert.ok(layout.ring <= last.ring, `${at}: more rows never grow the ring`);
+      }
+      last = layout;
+    }
+  }
+});
+
+test("the row's sizing at the page's widths: 20 rows fit a 1440px page with no scroll, a phone stacks and scrolls 11 rows", () => {
+  /** The parts of a layout a reader sees. */
+  const seen = (width, rows) => { const { stacked, ring, slot, bar, barsWidth, frameWidth } = analysisLayout(width, rows); return { stacked, ring, slot, bar, barsWidth, frameWidth }; };
+  assert.deepEqual(seen(ROW[1440], 20), { stacked: false, ring: 318, slot: 44, bar: 33, barsWidth: 896, frameWidth: 896 });
+  assert.deepEqual(seen(ROW[1440], 11), { stacked: false, ring: 460, slot: 64, bar: 48, barsWidth: 720, frameWidth: 720 });
+  assert.deepEqual(seen(ROW[1440], 13), { stacked: false, ring: 366, slot: 64, bar: 48, barsWidth: 848, frameWidth: 848 });
+  assert.deepEqual(seen(ROW[1440], 30), { stacked: false, ring: 300, slot: 40, bar: 30, barsWidth: 1216, frameWidth: 914 });
+  assert.deepEqual(seen(ROW[1440], 1), { stacked: false, ring: 460, slot: 64, bar: 48, barsWidth: 80, frameWidth: 80 });
+  assert.deepEqual(seen(ROW[1024], 13), { stacked: false, ring: 304, slot: 40, bar: 30, barsWidth: 536, frameWidth: 536 });
+  assert.deepEqual(seen(ROW[1024], 20), { stacked: false, ring: 300, slot: 40, bar: 30, barsWidth: 816, frameWidth: 540 });
+  assert.deepEqual(seen(ROW[390], 5), { stacked: true, ring: 316, slot: 60, bar: 45, barsWidth: 316, frameWidth: 316 });
+  assert.deepEqual(seen(ROW[390], 11), { stacked: true, ring: 316, slot: 40, bar: 30, barsWidth: 456, frameWidth: 316 });
+});
+
+test("the row's sizing with no bars: a notice takes the room the bars would have had, and with no notice the ring stands alone", () => {
+  /** The parts of a layout the empty states change. */
+  const seen = (width, notice) => { const { stacked, ring, frameWidth } = analysisLayout(width, 0, notice); return { stacked, ring, frameWidth }; };
+  assert.deepEqual(seen(ROW[1440], true), { stacked: false, ring: 300, frameWidth: 914 });
+  assert.deepEqual(seen(ROW[1440], false), { stacked: true, ring: 460, frameWidth: 0 });
+  assert.deepEqual(seen(ROW[390], true), { stacked: true, ring: 316, frameWidth: 316 });
+});
+
+test("the tile gives an unscored pair's notice the bars' room and a part with no pair a lone ring", async () => {
+  const unscored = fixture("public-analysis-part.json");
+  unscored.pairs[0].means = unscored.pairs[0].means.map(() => null);
+  const none = fixture("public-analysis-part.json");
+  none.pairs = [];
+  for (const [content, columns, ring] of [[unscored, "minmax(0, 1fr) 914px", "300px"], [none, "minmax(0, 1fr)", "460px"]]) {
+    const { root, view } = page();
+    const row = () => section(root).querySelector(".analysisRow");
+    view.setParts([...parts(), analysisPart(content)], true);
+    await settle();
+    Object.defineProperty(row(), "clientWidth", { value: ROW[1440], configurable: true });
+    view.setParts([...parts(), analysisPart(structuredClone(content))], true);
+    await settle();
+    assert.equal(row().style.gridTemplateColumns, columns);
+    assert.equal(section(root).querySelector(".pieFrame").style.width, ring);
+  }
+});
+
+test("the tile lays its row out from the row's width: bars frame against the right edge, the ring centred left of it, the plot as tall as the ring", async () => {
   const observers = [];
   const kept = globalThis.ResizeObserver;
   globalThis.ResizeObserver = class {
@@ -493,18 +562,27 @@ test("the bars are as wide as a 48px bar and a 15px gap each need, and a frame n
     const { root, view, charts } = page();
     view.setParts([...parts(), analysisPart()], true);
     await settle();
+    const row = section(root).querySelector(".analysisRow");
+    const ring = section(root).querySelector(".pieFrame");
     const frame = section(root).querySelector(".barFrame");
     const box = section(root).querySelector(".barChart");
-    const series = chartOf(charts, "bar").last.series[0];
-    assert.equal(series.barWidth, 48);
-    const needed = `${series.data.length * 63 + 16}px`;
-    Object.defineProperty(frame, "clientWidth", { value: 2000, configurable: true });
+    const rows = chartOf(charts, "bar").last.series[0].data.length;
+    Object.defineProperty(row, "clientWidth", { value: ROW[1440], configurable: true });
     for (const callback of observers) callback([]);
-    assert.equal(box.style.width, needed, "never stretched to the frame");
+    const wide = analysisLayout(ROW[1440], rows);
+    assert.equal(row.style.gridTemplateColumns, `minmax(0, 1fr) ${wide.frameWidth}px`);
+    assert.equal(ring.style.width, `${wide.ring}px`);
+    assert.equal(box.style.width, `${wide.barsWidth}px`);
+    assert.equal(parseFloat(box.style.height) - parseFloat(ring.style.width) > 26, true, "the plot is the ring's height under the means' room");
+    assert.equal(chartOf(charts, "bar").last.series[0].barWidth, wide.bar);
     for (const name of ["tabindex", "role", "aria-label"]) assert.equal(frame.hasAttribute(name), false, name);
-    Object.defineProperty(frame, "clientWidth", { value: 300, configurable: true });
+    Object.defineProperty(row, "clientWidth", { value: ROW[390], configurable: true });
+    Object.defineProperty(frame, "clientWidth", { value: ROW[390], configurable: true });
     for (const callback of observers) callback([]);
-    assert.equal(box.style.width, needed);
+    const phone = analysisLayout(ROW[390], rows);
+    assert.equal(row.style.gridTemplateColumns, "minmax(0, 1fr)");
+    assert.equal(ring.style.width, `${phone.ring}px`);
+    assert.equal(box.style.width, `${phone.barsWidth}px`);
     assert.deepEqual(["tabindex", "role"].map(name => frame.getAttribute(name)), ["0", "group"]);
     assert.match(frame.getAttribute("aria-label"), /^Mean score by model on /);
   } finally {
@@ -512,38 +590,41 @@ test("the bars are as wide as a 48px bar and a 15px gap each need, and a frame n
   }
 });
 
-test("the bar box has its width and height before the chart starts on it, so ECharts never starts on a zero-height box", async () => {
-  const { view, charts } = page();
+test("the bars' plot is exactly the ring's height, starting where the ring starts, with the names below it", async () => {
+  const { root, view, charts } = page();
   view.setParts([...parts(), analysisPart()], true);
   await settle();
-  const [width, height] = chartOf(charts, "bar").sizeAtInit;
-  assert.match(width, /^\d+px$/);
-  assert.match(height, /^\d+px$/);
+  const ring = parseFloat(section(root).querySelector(".pieFrame").style.width);
+  const box = parseFloat(section(root).querySelector(".barChart").style.height);
+  const { grid } = chartOf(charts, "bar").last;
+  assert.equal(grid.containLabel, false);
+  assert.equal(box - grid.top - grid.bottom, ring);
 });
 
-test("the bars' plot grows with the ring, so ring and bars fill the row together", async () => {
-  const observers = [];
-  const kept = globalThis.ResizeObserver;
-  globalThis.ResizeObserver = class {
-    /** Keep the callback the test fires. */
-    constructor(callback) { observers.push(callback); }
-    /** Watch nothing; the test fires the callback itself. */
-    observe() {}
-  };
-  try {
-    const { root, view } = page();
-    view.setParts([...parts(), analysisPart()], true);
+/** A token's hex in *mode*, read from `tokens.css`, for a value the test page gives as `var(--name)`. */
+const hexOf = (value, mode) => {
+  const name = value.match(/^var\((--[\w-]+)\)$/)?.[1];
+  if (!name) return value;
+  const found = [...readFileSync(new URL("../src/styles/tokens.css", import.meta.url), "utf8").matchAll(new RegExp(`${name}:\\s*(#[0-9a-f]{6})`, "gi"))];
+  return found[mode === "dark" ? 1 : 0][1];
+};
+
+test("each slice prints its share in whichever ink, the page's text or the tile colour, reads best on that slice, in both themes", async () => {
+  const { document, view, charts } = page();
+  view.setParts([...parts(), analysisPart()], true);
+  await settle();
+  for (const mode of ["light", "dark"]) {
+    document.documentElement.dataset.theme = mode;
     await settle();
-    const ring = section(root).querySelector(".pieFrame");
-    const box = section(root).querySelector(".barChart");
-    Object.defineProperty(ring, "clientWidth", { value: 300, configurable: true });
-    for (const callback of observers) callback([]);
-    const small = parseFloat(box.style.height);
-    Object.defineProperty(ring, "clientWidth", { value: 420, configurable: true });
-    for (const callback of observers) callback([]);
-    assert.equal(parseFloat(box.style.height) - small, 120);
-  } finally {
-    globalThis.ResizeObserver = kept;
+    for (const slice of chartOf(charts, "pie").last.series[0].data) {
+      const fill = slice.itemStyle.color;
+      const inks = ["var(--fg)", "var(--raised)"];
+      assert.ok(inks.includes(slice.label.color), `${mode} ${slice.key}: ${slice.label.color}`);
+      const best = Math.max(...inks.map(ink => contrast(hexOf(ink, mode), fill)));
+      const got = contrast(hexOf(slice.label.color, mode), fill);
+      assert.equal(got, best, `${mode} ${slice.key} on ${fill}: ${got.toFixed(2)} of ${best.toFixed(2)}`);
+      assert.ok(got >= 4.4, `${mode} ${slice.key} on ${fill}: ${got.toFixed(2)}:1`);
+    }
   }
 });
 

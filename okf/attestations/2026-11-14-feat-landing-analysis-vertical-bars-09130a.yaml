@@ -72,3 +72,31 @@
   status: unknown
   method: "Dependency-only: Named by the impact check only through a dependency on changed landing files or on custom-benchmarks.md. Searched each for analysis.ts, public-benchmark, Tasks by domain, domain table, public Analysis and pie; only analyze-board's app pie bullet matched, which describes the app's card, not the public tile. Not read in full."
   details: "Merged public Analysis tile"
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-landing-analysis-vertical-bars"
+  at: "2026-11-14T20:53:53Z"
+  kind: reread
+  status: pass
+  method: "read against code"
+  details: "Read the public Analysis paragraph against analysisLayout, the per-slice share ink and the empty states in landing/src/lib/public-benchmark/analysis.ts, in the commit that adds analysisLayout."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/feat-landing-analysis-vertical-bars"
+  at: "2026-11-14T20:53:54Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: dependency check"
+  details: "Named only because landing files changed. Searched it for landing, Analysis and ECharts: no text describes the tile's layout. Not read in full."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-landing-analysis-vertical-bars"
+  at: "2026-11-14T20:53:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: dependency check"
+  details: "Named only through custom-benchmarks.md. Searched it for the public Benchmarks page, analysisLayout and the landing ring: it covers the app's board, not the landing tile. Not read in full."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/feat-landing-analysis-vertical-bars"
+  at: "2026-11-14T20:53:57Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: dependency check"
+  details: "Named only through custom-benchmarks.md. Searched it for the public Benchmarks page, analysisLayout and the landing ring: it covers the app's board, not the landing tile. Not read in full."
