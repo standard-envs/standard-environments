@@ -221,14 +221,14 @@ export function ranked(v: View, input: Row[], key: string, o: { log?: boolean; u
     series } };
 }
 
-/** A stored metric's value per run group (by the registry's aggregate), with the t interval of a mean at five
-    or more tasks; a value measured on fewer than every task prints how many beside it. */
 /** What a run group's figure lacks: a measure recorded on fewer tasks than it was scored on
     (Grok's cost on 253 of 254, 2026-11-03; `tasks` is `covered_tasks`). */
 const shortOf = (v: View, id: string, n: number) => {
   const { tasks } = v.m.cfg[id];
   return n < tasks ? `recorded on ${n} of ${tasks} tasks` : undefined;
 };
+/** A stored metric's value per run group (by the registry's aggregate), with the t interval of a mean at five
+    or more tasks; a value measured on fewer than every task prints how many beside it. */
 export const metricRows = (v: View, key: string, scope: string): Row[] => scopeIds(v, scope).flatMap((id) => {
   const r = v.m.row(key, id);
   return r ? [{ config: id, value: r.value, low: r.n >= 5 ? r.ci_low : null, high: r.n >= 5 ? r.ci_high : null,
