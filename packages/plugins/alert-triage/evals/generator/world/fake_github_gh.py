@@ -98,6 +98,9 @@ class Gh:
         self._rounds = rounds
         #: Takes back what the running operation changed, for an answer that could not be given.
         self._undo: Callable[[], None] | None = None
+        # Review (bot, 2026-11-14), not changed: an operation is known by its name alone, not by `query` or
+        # `mutation` or by what it selects. A document with a recorded name is taken to be the recorded
+        # one; any other name is refused, a hand-written resolve included (`github-git-and-cli.md`).
         self._operations = {
             "RepositoryInfo": self._repository_info,
             "PullRequestForBranch": self._for_branch,

@@ -853,6 +853,7 @@ def test_a_review_with_two_line_comments_is_one_review_and_takes_no_other_author
     listed = world.rest("GET", "pulls/1864/reviews").body
 
     assert [(row["id"], row["body"]) for row in listed] == [(review, "Two findings.")]
+    assert [(thread["path"], thread["line"]) for thread in world.threads()] == [("README.md", 3), ("README.md", 9)]
     for thread in world.threads():
         first = thread["comments"]["nodes"][0]["url"].rpartition("_r")[2]
         assert world.rest("GET", f"pulls/comments/{first}").body["pull_request_review_id"] == review
