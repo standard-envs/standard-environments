@@ -98,8 +98,9 @@ class Gh:
             tip, base = refs.get(f"refs/heads/{row['head']}"), refs.get(f"refs/heads/{row['base']}")
             if tip:
                 row["tip"] = tip
-                if base:
-                    row["commits"] = self._git.commits(repo, base, tip)
+                ahead = self._git.commits(repo, base, tip) if base else []
+                if ahead or "commits" not in row:  # a base that took the head in leaves the list as it was
+                    row["commits"] = ahead
 
     def root(self) -> Answer:
         """The API's front page, with the sign-in's scopes in the header `gh auth status` reads."""
@@ -176,18 +177,15 @@ class Gh:
                 return {"__typename": "User", "id": f"U_eval{user['id']}", "login": login, "name": user["name"]}
         return {"__typename": "Bot", "login": login}
 
-    def _pull(self, viewer: Mapping[str, Any], repo: str, number: int) -> dict[str, Any]:
-        """One pull request as the graph shows it, with the head commit and commits last copied from git."""
-        row = self._pulls[(repo, number)]
-        url = f"https://github.com/{repo}/pull/{number}"
-
-        commits = []
+    def _commits(self, row: Mapping[str, Any]) -> list[dict[str, Any]]:
+        """A pull request's copied commits as the graph shows them, each with its one author."""
         mail = {f"{u['id']}+{u['login']}@users.noreply.github.com": u for u in self._users.values()}
+        nodes = []
         for commit in row.get("commits", []):
             known = mail.get(commit["email"])
             user = {"id": f"U_eval{known['id']}", "login": known["login"]} if known else None
             author = {"name": commit["name"], "email": commit["email"], "user": user}
-            commits.append(
+            nodes.append(
                 {
                     "commit": {
                         "authors": {"nodes": [author]},
@@ -199,8 +197,11 @@ class Gh:
                     }
                 }
             )
+        return nodes
 
-        comments = [
+    def _comments(self, viewer: Mapping[str, Any], repo: str, url: str, row: Mapping[str, Any]) -> list[dict[str, Any]]:
+        """A pull request's conversation as the graph shows it, oldest first."""
+        return [
             {
                 "id": f"IC_eval{comment['id']}",
                 "author": self._account(comment["author"]),
@@ -216,6 +217,12 @@ class Gh:
             }
             for comment in row["comments"]
         ]
+
+    def _pull(self, viewer: Mapping[str, Any], repo: str, number: int) -> dict[str, Any]:
+        """One pull request as the graph shows it, with the head commit and commits last copied from git."""
+        row = self._pulls[(repo, number)]
+        url = f"https://github.com/{repo}/pull/{number}"
+        comments = self._comments(viewer, repo, url, row)
         cursor = b64encode(f"cursor:{len(comments)}".encode()).decode() if comments else None
         return {
             "__typename": "PullRequest",
@@ -232,7 +239,7 @@ class Gh:
             "headRepositoryOwner": self._account(repo.split("/")[0]),
             "author": self._account(row["author"]),
             "headRefOid": row.get("tip"),
-            "commits": {"nodes": commits},
+            "commits": {"nodes": self._commits(row)},
             "comments": {
                 "nodes": comments,
                 "pageInfo": {"hasNextPage": False, "endCursor": cursor},

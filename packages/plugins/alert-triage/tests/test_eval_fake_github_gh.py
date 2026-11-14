@@ -45,8 +45,8 @@ def shape(value: object) -> object:
     return type(value).__name__
 
 
-def git(cwd: Path, *args: str) -> str:
-    """Run git with no config of this machine and none of a calling hook's variables."""
+def git(cwd: Path, *args: str, **dates: str) -> str:
+    """Run git with no config of this machine and none of a calling hook's variables; `dates` set a commit's."""
     env = {
         "PATH": os.environ["PATH"],
         "HOME": str(cwd),
@@ -56,7 +56,7 @@ def git(cwd: Path, *args: str) -> str:
         "GIT_AUTHOR_EMAIL": WRITER["email"],
         "GIT_COMMITTER_NAME": WRITER["name"],
         "GIT_COMMITTER_EMAIL": WRITER["email"],
-    }
+    } | dates
     done = subprocess.run(["git", *args], cwd=cwd, env=env, capture_output=True, text=True)
     assert done.returncode == 0, done.stderr
     return done.stdout.strip()
@@ -213,7 +213,7 @@ def test_the_head_follows_a_push_and_outlives_its_branch(world):
     assert first != second == git(world.work, "rev-parse", BASE)
     assert world.replay("view-head")["data"]["repository"]["pullRequest"]["headRefOid"] == second
     commits = world.replay("view-commits")["data"]["repository"]["pullRequest"]["commits"]["nodes"]
-    assert commits == [] or commits[-1]["commit"]["oid"] == second
+    assert [node["commit"]["oid"] for node in commits] == [first, second]
 
 
 def test_the_commits_come_oldest_first_with_the_signed_in_author_and_utc_dates(world):
@@ -466,3 +466,30 @@ def test_a_commit_message_with_separator_bytes_is_read_whole(world):
 
     assert node["commit"]["messageHeadline"] == "Fix: odd\x1fbytes"
     assert node["commit"]["messageBody"] == "a body\x1ewith more"
+
+
+def test_a_merged_pull_request_keeps_the_commits_its_base_took_in(world):
+    """Once the base holds the head there is nothing between them; the pull request still lists what it brought."""
+    world.fake.open_pull(REPO, 1859, head=HEAD, base=BASE, title="t")
+    tip = git(world.work, "rev-parse", HEAD)
+    git(world.work, "push", "-q", str(world.bare), f"{HEAD}:{BASE}")
+    world.fake.close_pull(REPO, 1859, merged=True)
+
+    commits = world.replay("view-commits", pr_number=1859)["data"]["repository"]["pullRequest"]["commits"]["nodes"]
+
+    assert [node["commit"]["oid"] for node in commits] == [tip]
+
+
+def test_a_commit_made_in_another_time_zone_is_dated_in_utc(world):
+    """The watcher compares dates as text, so a date five hours east must be turned, not relabelled."""
+    git(world.work, "checkout", "-q", "-b", "bot/east")
+    (world.work / "README.md").write_text("east\n")
+    east = {"GIT_AUTHOR_DATE": "2026-11-14T10:00:00+05:00", "GIT_COMMITTER_DATE": "2026-11-14T11:30:00+05:00"}
+    git(world.work, "commit", "-q", "-am", "Fix: from the east", **east)
+    git(world.work, "push", "-q", str(world.bare), "bot/east")
+    world.fake.open_pull(REPO, 7, head="bot/east", base=HEAD, title="t")
+
+    (node,) = world.replay("view-commits", pr_number=7)["data"]["repository"]["pullRequest"]["commits"]["nodes"]
+
+    assert node["commit"]["authoredDate"] == "2026-11-14T05:00:00Z"
+    assert node["commit"]["committedDate"] == "2026-11-14T06:30:00Z"
