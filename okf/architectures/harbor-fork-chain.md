@@ -699,8 +699,9 @@ task's network and clock cannot affect the install.
 `setup-clear-task-preload`: setup commands inherited a task's `LD_PRELOAD`, so on WildAWM's frozen
 clock apt refused Debian's Release file and curl refused every real certificate. `SETUP_EXEC_ENV`
 clears it for `base.setup()`'s coreutils step and for agy's and Grok's install steps, and the
-agent's own run keeps it (Claude Code's no longer does, since 2026-11-13). A task's `[environment.env]` sits below per-exec env in both layouts, and
-a task cannot reach the scoped `AgentConfig.env`.
+agent's own run keeps it (Claude Code's no longer does, since 2026-11-13). A task's
+`[environment.env]` sits below per-exec env in both layouts, and a task cannot reach the scoped
+`AgentConfig.env`.
 
 `agy-mcp-stdio-relay`: agy waits for the optional GET stream before a URL server counts as
 connected, and fastapi-mcp's buffering handler sends nothing on it, so trials hung on `MCP: 9

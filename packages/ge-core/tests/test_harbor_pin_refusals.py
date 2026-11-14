@@ -4,6 +4,8 @@ one of its rules fails at the pin move."""
 from __future__ import annotations
 
 import json
+import os
+import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -15,6 +17,8 @@ _GRAMMAR_REFUSAL = (
     "The compiled grammar is too large, which would cause performance issues."
 )
 _SYSTEM_ONLY_REFUSAL = "Anthropic requires at least one non-system message."
+# Anthropic's strict-schema limit on Haiku 5.5, as measured in harbor-patches#98
+# (2026-11-13); the stub provider refuses a schema past it.
 _MAX_SCHEMA_PROPERTIES = 24
 
 
@@ -140,8 +144,14 @@ async def test_the_pinned_codex_uses_tmp_when_the_agent_cannot_enter_installed_a
     await agent.run("do something", environment, AsyncMock())
 
     calls = environment.exec.call_args_list
-    root = [call.kwargs["command"] for call in calls if call.kwargs["user"] == "root"]
-    assert root[1].endswith(
+    root = [
+        call.kwargs["command"] for call in calls if call.kwargs.get("user") == "root"
+    ]
+    fresh = [
+        command for command in root if "rm -rf /installed-agent/codex-home" in command
+    ]
+    assert len(fresh) == 1
+    assert fresh[0].endswith(
         "rm -rf /installed-agent/codex-home /tmp/codex-home"
         " && mkdir -m 700 /tmp/codex-home && chown -h 500:500 /tmp/codex-home"
     )
@@ -181,10 +191,18 @@ async def test_the_pinned_claude_code_runs_clear_of_a_task_preload_and_its_tools
     LD_PRELOAD cleared and the task's values go to its tools through settings.json."""
     launch = await _claude_launch(tmp_path, _FROZEN)
 
-    command = launch.kwargs["command"]
     assert launch.kwargs["env"]["LD_PRELOAD"] == ""
-    assert "settings.json" in command
-    assert json.dumps({"env": _FROZEN}) in command.replace("'", "")
+    command = launch.kwargs["command"]
+    target = '> "$CLAUDE_CONFIG_DIR/settings.json";'
+    assert target in command
+    # Run the write in a real shell and read back what Claude's tools would get.
+    subprocess.run(
+        ["bash", "-c", command[: command.index(target) + len(target)]],
+        env={"CLAUDE_CONFIG_DIR": str(tmp_path), "PATH": os.environ["PATH"]},
+        check=True,
+        timeout=5,
+    )
+    assert json.loads((tmp_path / "settings.json").read_text()) == {"env": _FROZEN}
 
 
 @pytest.mark.parametrize("task_env", [{}, {"LD_PRELOAD": ""}])
