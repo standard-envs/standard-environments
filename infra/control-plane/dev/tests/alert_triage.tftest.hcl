@@ -44,6 +44,9 @@ override_resource {
   }
 }
 
+# Review (bot, 2026-11-14), not changed: `test` is not the plan's project, so a binding whose role is
+# built from the project id or names another project already fails here (shown with a mutant, 45 of 46).
+# Only a binding that spells out this mock value would pass, and that holds for any mock value.
 override_resource {
   target          = google_project_iam_custom_role.alert_triage_resolver
   override_during = plan
