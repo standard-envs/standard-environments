@@ -39,6 +39,14 @@ it("highlights the point its owner names once the chart starts, and again after 
   expect(charts[0].dispatchAction).toHaveBeenLastCalledWith({ type: "downplay", seriesIndex: 0 });
 });
 
+it("shows the hover card of the point its owner names, as a pointer would, and hides it once the owner names none", () => {
+  const props = { hub: new Set<never>(), onPick: () => undefined, label: "ring", configOf: () => null, labelOf: (key: string) => key };
+  const { rerender } = render(<EChart {...props} built={{ h: 100, opt: {} }} tip={3} />);
+  expect(charts[0].dispatchAction).toHaveBeenLastCalledWith({ type: "showTip", seriesIndex: 0, dataIndex: 3 });
+  rerender(<EChart {...props} built={{ h: 100, opt: {} }} tip={null} />);
+  expect(charts[0].dispatchAction).toHaveBeenLastCalledWith({ type: "hideTip" });
+});
+
 it("holds a highlight named before a lazy chart starts and lights it once the chart nears the viewport", () => {
   let intersect: (entries: { isIntersecting: boolean }[]) => void = () => undefined;
   vi.stubGlobal("IntersectionObserver", class {

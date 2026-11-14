@@ -86,7 +86,7 @@ function BoardCard({ card, v: board, judge, hub, toggle, tau, setTau, alone = fa
   const flat = card.flat?.(v) ?? [];
   const metric = chosen && list.includes(chosen) ? chosen : list[0] ?? card.info ?? "";
   const state = { scope, metric, tau };
-  const sub = card.sub(v, metric, tau);
+  const sub = card.sub?.(v, metric, tau);
   /** The note naming measures left out for holding one value wherever they were measured. */
   const flatNote = flat.length ? <Listed summary={`${flat.length} measure${flat.length === 1 ? "" : "s"} not offered: the same value wherever measured`}
     items={flat.map((k) => `${whatWhy(v.m, k).label} (${fmt(meta(v.m, k).unit, v.m.peak(k))})`)} /> : null;

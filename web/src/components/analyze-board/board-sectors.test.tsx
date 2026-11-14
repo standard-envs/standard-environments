@@ -9,7 +9,7 @@ import type { Board } from "@/data/analyze-board";
 
 /** The props a chart stand-in is handed; a test calls its callbacks as a hover or click on the canvas would. */
 interface ChartProps { label: string; built: { opt?: { series?: { data?: unknown[] }[] } }; onPick: (key: string) => void;
-  highlight?: number | null; configOf: (name: string | undefined, seriesId: string | undefined, cfg: string | undefined) => string | null }
+  highlight?: number | null; tip?: number | null; configOf: (name: string | undefined, seriesId: string | undefined, cfg: string | undefined) => string | null }
 // Every chart option the stand-in was handed, in render order, so a test can tell a rebuild from a reuse.
 const handed = vi.hoisted(() => [] as unknown[]);
 const echartProps = vi.hoisted(() => [] as ChartProps[]);
@@ -186,6 +186,64 @@ it("stacks the ring over the bars on a phone, each sized by the same rule agains
   expect(screen.getByRole("img", { name: "Bars" }).parentElement!.style.width).toBe(`${fit.bars}px`);
 });
 
+it("lays the row out again when its width changes: beside at a desktop width, stacked once the row narrows to a phone's", () => {
+  let width = 1376, observed: () => void = () => undefined;
+  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (this: HTMLElement) { return this.hasAttribute("data-sector-row") ? width : 0; });
+  vi.stubGlobal("ResizeObserver", class {
+    /** Keep the callback so the test decides when the row resizes. */
+    constructor(fn: () => void) { observed = fn; }
+    /** Watch nothing; the test calls the callback itself. */
+    observe() {}
+    /** Stop watching. */
+    disconnect() {}
+  });
+  try {
+    render(<SectorMix v={view()} scope="all" draw={draw} />);
+    const ringBox = () => screen.getByRole("img", { name: "What the benchmark is made of, by domain" }).parentElement!;
+    const row = () => ringBox().closest<HTMLElement>("[data-sector-row]")!;
+    expect(row().className.split(" ")).toContain("flex-row");
+    expect(ringBox().style.width).toBe(`${rowFit(1, 1376).ring}px`);
+    width = 324;
+    act(() => observed());
+    expect(row().className.split(" ")).toContain("flex-col");
+    expect(ringBox().style.width).toBe("324px");
+    expect(screen.getByRole("img", { name: "Bars" }).parentElement!.style.width).toBe(`${rowFit(1, 324).bars}px`);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("keeps the ring's column at least as wide as the ring beside a pair with no bars, so the ring never covers the notice", () => {
+  rowWidth(800);
+  const v = view();
+  // An empty chart carries its reason and no series, as `ranked` returns it.
+  render(<SectorMix v={{ ...v, lineup: [] }} scope="lineup" draw={(built) => <p>{built.empty}</p>} />);
+  const fit = rowFit(0, 800);
+  expect(fit.beside).toBe(true);
+  const ringBox = screen.getByRole("group", { name: "Sectors by domain" });
+  expect([ringBox.style.width, ringBox.parentElement!.style.minWidth]).toEqual([`${fit.ring}px`, `${fit.ring}px`]);
+});
+
+it("lets a keyboard read every slice: the ring takes focus, describes each sector, and the arrow keys walk its hover card", () => {
+  render(<SectorMix v={view()} scope="all" draw={draw} />);
+  const group = screen.getByRole("group", { name: "Sectors by domain" });
+  expect(group.tabIndex).toBe(0);
+  // Every slice, the No label one too, with its tasks, share and definition, for a screen reader.
+  const said = document.getElementById(group.getAttribute("aria-describedby")!)!;
+  expect(said.hidden).toBe(true);
+  expect([...said.querySelectorAll("li")].map((li) => li.textContent)).toEqual([
+    "First sector: 20 tasks, 61%. What the first sector covers.", "Second sector: 8 tasks, 24%. What the second sector covers.",
+    "Third sector: 3 tasks, 9.1%.", "No label: 2 tasks, 6.1%."]);
+  // The arrow keys step the hover card through the slices, round from either end; leaving the ring hides it.
+  expect(ring().tip).toBeNull();
+  fireEvent.keyDown(group, { key: "ArrowRight" });
+  expect(ring().tip).toBe(0);
+  fireEvent.keyDown(group, { key: "ArrowLeft" });
+  expect(ring().tip).toBe(3);
+  fireEvent.blur(group);
+  expect(ring().tip).toBeNull();
+});
+
 it("hands the ring the picked pair's slice to highlight: its domain on the Domain axis, its capability on the Capability axis", () => {
   render(<SectorMix v={view()} scope="all" draw={draw} />);
   // The first pair (s1, s1) is picked; its domain is the first slice.
@@ -343,8 +401,7 @@ it("registers one sector card for the composition and the pair bars, shown only 
   expect(card.scope).toBe(true);
   expect(card.info).toBe("reward");
   // Its title is the only text it carries about its figures: no sub line and no why line.
-  expect(card.sub(v, "", "0.5")).toBe("");
-  expect(card.why).toBeUndefined();
+  expect([card.sub, card.why]).toEqual([undefined, undefined]);
   expect(card.show!(v, null)).toBe(true);
   const closed = buildModel({ ...v.m.d, sectors: { ...v.m.d.sectors!, gate: { ...v.m.d.sectors!.gate, ok: false } } } as Board);
   expect(card.show!({ ...v, m: closed }, null)).toBe(false);

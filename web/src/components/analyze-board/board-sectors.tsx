@@ -1,6 +1,6 @@
-import { Fragment, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useTaxonomyRegistry } from "@/data/custom-benchmarks-hooks";
-import { pairScores, ROW_GAP, rowFit, sectorPie, type Built, type SectorAxis, type SectorPair, type View } from "./board-charts";
+import { pairScores, ROW_GAP, rowFit, sectorPie, sectorSlices, type Built, type SectorAxis, type SectorPair, type View } from "./board-charts";
 import { bad, fmt, meta, say, signed } from "./board-model";
 import { chip, Swatch, Table } from "./board-ui";
 import { type ChartHub, EChart } from "./echart";
@@ -46,12 +46,27 @@ function SectorRing({ v, axis, defs, lit, size, control }: { v: View; axis: Sect
   const built = useMemo(() => sectorPie(v, axis, size, defs), [v.m, v.T, axis, size, defs]); // eslint-disable-line react-hooks/exhaustive-deps
   // The ring gets its own hub because its slices are sectors, not run groups; hovering one highlights nothing elsewhere.
   const hub = useMemo<ChartHub>(() => new Set(), []);
+  const said = useId();
+  // The slice whose hover card the arrow keys show, or null; a keyboard reads each slice as a pointer would.
+  const [tip, setTip] = useState<number | null>(null);
   // Review finding (#1458, an axis mixing tasks with and without a primary) does not hold: of 183,092 catalog
   // tasks every domain and capability label has one primary and no environment label has one (2026-11-04).
   const total = axis.terms.reduce((s, t) => s + t.tasks, 0) + axis.unlabelled;
-  return <div className="relative shrink-0" style={{ width: size }}>
+  const slices = sectorSlices(v, axis, defs);
+  /** Step the hover card one slice on with ArrowRight or back with ArrowLeft, round from either end; only the ring's own keys. */
+  const step = (e: KeyboardEvent<HTMLDivElement>) => {
+    const by = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+    if (!by || e.target !== e.currentTarget || !slices.length) return;
+    e.preventDefault();
+    setTip((t) => ((t ?? (by > 0 ? -1 : 0)) + by + slices.length) % slices.length);
+  };
+  return <div role="group" aria-label={`Sectors by ${axis.axis}`} aria-describedby={said} tabIndex={0} onKeyDown={step}
+    onBlur={(e) => { if (e.target === e.currentTarget) setTip(null); }}
+    className="relative shrink-0 rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent" style={{ width: size }}>
     <EChart built={built} hub={hub} label={`What the benchmark is made of, by ${axis.axis}`} onPick={() => undefined}
-      highlight={lit} labelOf={(key) => key} configOf={() => null} />
+      highlight={lit} tip={tip} labelOf={(key) => key} configOf={() => null} />
+    {/* Every slice in words, the ring's description for a screen reader; hidden, so it widens nothing. */}
+    <ul id={said} hidden>{slices.map((s) => <li key={s.key || "none"}>{`${s.name}: ${s.tasks} tasks, ${fmt("percent", s.tasks / total)}.${s.definition ? ` ${s.definition}` : ""}`}</li>)}</ul>
     {/* The hole passes hovers through to the ring; only the switch in it takes clicks. */}
     <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
       <strong aria-hidden className="text-3xl font-semibold tabular-nums sm:text-4xl">{total}</strong><span aria-hidden className="text-sm text-muted">tasks</span>
@@ -118,7 +133,8 @@ export function SectorMix({ v, scope, draw }: { v: View; scope: string; draw: (b
       : <p className="text-sm text-muted">No pair of a domain and a capability has five or more tasks on this board.</p>}
     {/* `rowFit` sizes the row: the bars last and as wide as they need, the ring centred in the space left of them. */}
     <div ref={row} data-sector-row className={`flex items-center ${fit.beside ? "flex-row" : "flex-col gap-4"}`} style={fit.beside ? { columnGap: ROW_GAP } : undefined}>
-      {axis ? <div className={`flex justify-center ${fit.beside ? "min-w-0 flex-1" : "w-full"}`}>
+      {/* Beside a chart with no bars, which shares the row evenly, the ring's column still holds the whole ring. */}
+      {axis ? <div className={`flex justify-center ${fit.beside ? "min-w-0 flex-1" : "w-full"}`} style={fit.beside ? { minWidth: fit.ring } : undefined}>
         <SectorRing v={v} axis={axis} defs={defs} lit={pairSlice(axis, pair)} size={fit.ring} control={control} /></div> : null}
       {built ? <div className={built.fit ? "max-w-full shrink-0" : "min-w-0 flex-1"} style={built.fit ? { width: fit.bars } : undefined}>{draw(built)}</div> : null}
     </div>

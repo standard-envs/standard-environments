@@ -218,10 +218,10 @@ it("captions the frontier without a shared-task caveat, since it ranks the means
   const running = stored.configurations.map((c) => (c.key === "c1" ? { ...c, complete: false } : c));
   const v = patched({ configurations: [...running, { ...stored.configurations[1], id: "sha256:third", key: "c2", model: "model-c" }],
     compared: { configs: ["c0", "c1", "c2"], tasks: 2 } });
-  for (const id of ["c-frontier", "t-frontier"]) expect(CARDS.find((c) => c.id === id)!.sub(v, "", "0.5")).not.toContain("judged on");
+  for (const id of ["c-frontier", "t-frontier"]) expect(CARDS.find((c) => c.id === id)!.sub!(v, "", "0.5")).not.toContain("judged on");
   // A hollow point may sit cheaper and higher than the step, so the caption names complete groups only.
-  expect(CARDS.find((c) => c.id === "c-frontier")!.sub(v, "", "0.5")).toContain("where no cheaper complete run group scores higher");
-  expect(CARDS.find((c) => c.id === "t-frontier")!.sub(v, "", "0.5")).toContain("where no faster complete run group scores higher");
+  expect(CARDS.find((c) => c.id === "c-frontier")!.sub!(v, "", "0.5")).toContain("where no cheaper complete run group scores higher");
+  expect(CARDS.find((c) => c.id === "t-frontier")!.sub!(v, "", "0.5")).toContain("where no faster complete run group scores higher");
 });
 
 it("leaves the coverage curve's thresholds their fractional ticks", () => {
@@ -273,14 +273,14 @@ it("draws the weakest discriminating task at the top", () => {
 
 it("says a reliability measure needs reruns only when a single-attempt run group lacks it", () => {
   const card = CARDS.find((c) => c.id === "r-measures")!;
-  expect(card.sub(patched({}), "cvar20", "0.5")).not.toMatch(/no value/);
-  expect(card.sub(patched({}), "stable_share", "0.5")).toMatch(/no value/);
+  expect(card.sub!(patched({}), "cvar20", "0.5")).not.toMatch(/no value/);
+  expect(card.sub!(patched({}), "stable_share", "0.5")).toMatch(/no value/);
 });
 
 it("says a reliability measure with no better direction is ordered by size alone", () => {
   const card = CARDS.find((c) => c.id === "r-measures")!;
-  expect(card.sub(patched({}), "retry_gain", "0.5")).toMatch(/order is by size alone/);
-  expect(card.sub(patched({}), "consistency", "0.5")).not.toMatch(/order is by size alone/);
+  expect(card.sub!(patched({}), "retry_gain", "0.5")).toMatch(/order is by size alone/);
+  expect(card.sub!(patched({}), "consistency", "0.5")).not.toMatch(/order is by size alone/);
 });
 
 it("names its run group on every point of a curve, the dashed pass^k line included", () => {
@@ -319,8 +319,8 @@ it("says a ranking of a measure with no better direction orders by size alone", 
   const v = patched({});
   for (const id of ["q-rank", "c-rank", "b-rank"]) {
     const card = CARDS.find((c) => c.id === id)!;
-    expect(card.sub(v, "turns", "0.5")).toContain("Neither direction is better");
-    expect(card.sub(v, "reward", "0.5")).not.toContain("Neither direction is better");
+    expect(card.sub!(v, "turns", "0.5")).toContain("Neither direction is better");
+    expect(card.sub!(v, "reward", "0.5")).not.toContain("Neither direction is better");
   }
 });
 
@@ -407,8 +407,8 @@ it("puts each line's median by its name, and a measured count only where it fall
 
 it("names the field's range and order on a by-task card only where the board stores them", () => {
   const card = CARDS.find((c) => c.id === "q-task")!;
-  expect(card.sub(patched({}), "reward", "0.5")).toMatch(/field/);
-  expect(card.sub(patched({ task_field: [] }), "reward", "0.5")).not.toMatch(/field/);
+  expect(card.sub!(patched({}), "reward", "0.5")).toMatch(/field/);
+  expect(card.sub!(patched({ task_field: [] }), "reward", "0.5")).not.toMatch(/field/);
 });
 
 it("describes the agent failure rate as the per-task average the board stores", () => {
@@ -417,8 +417,8 @@ it("describes the agent failure rate as the per-task average the board stores", 
 
 it("orders the task heatmap by field mean only where the board stores one, and says so", () => {
   const card = CARDS.find((c) => c.id === "k-grid")!;
-  expect(card.sub(patched({}), "reward", "0.5")).toMatch(/highest field mean/);
-  expect(card.sub(patched({ task_field: [] }), "reward", "0.5")).toMatch(/highest mean across the run groups that ran them/);
+  expect(card.sub!(patched({}), "reward", "0.5")).toMatch(/highest field mean/);
+  expect(card.sub!(patched({ task_field: [] }), "reward", "0.5")).toMatch(/highest mean across the run groups that ran them/);
 });
 
 it("reads a judge criterion above 1 as a count from any run group's cells, complete or not", () => {
@@ -868,7 +868,7 @@ it("prints a fraction under 0.001 with one significant digit, not rounded up to 
 
 it("counts the run groups that record a failure signal over every run group, complete or not", () => {
   const v = patched({ configurations: stored.configurations.map((c) => ({ ...c, complete: false })) });
-  expect(CARDS.find((c) => c.id === "r-fail")!.sub(v, "agent_failure", "0.5")).toContain("Recorded for 2 of 2 run groups");
+  expect(CARDS.find((c) => c.id === "r-fail")!.sub!(v, "agent_failure", "0.5")).toContain("Recorded for 2 of 2 run groups");
 });
 
 it("offers only the reliability measures some run group has a value for, and says who reran only some tasks", () => {
@@ -877,7 +877,7 @@ it("offers only the reliability measures some run group has a value for, and say
   const card = CARDS.find((c) => c.id === "r-measures")!;
   expect(card.list!(v, null)).toContain("run_sd");
   expect(card.list!(v, null)).not.toContain("retry_gain");
-  expect(card.sub(v, "retry_gain", "0.5")).toContain("did not rerun every task");
+  expect(card.sub!(v, "retry_gain", "0.5")).toContain("did not rerun every task");
 });
 
 it("says pass@k needs every task rerun when none of the lineup did", () => {
@@ -911,7 +911,7 @@ it("prints a partial run group's ranked value with no coverage caveat beside it"
 });
 
 it("states the time split's denominator as the three phases, not wall time", () => {
-  const sub = CARDS.find((c) => c.id === "t-split")!.sub(patched({}), "", "0.5");
+  const sub = CARDS.find((c) => c.id === "t-split")!.sub!(patched({}), "", "0.5");
   expect(sub).toMatch(/out of the three together/);
   expect(sub).not.toMatch(/share of the trial's wall time/i);
 });
@@ -990,9 +990,9 @@ it("names the compared set in the significance captions, and takes the complete 
   const d = threeGroups({ tasks: 2, configs: 3, holm_family: 3, friedman_chi2: 1, friedman_df: 2, friedman_p: 0.6, kendall_w: 0.25, anova_f: 1, anova_df: [2, 2], anova_p: 0.5 }, 0).m.d;
   const v = patched({ ...d, configurations: d.configurations.map((c) => ({ ...c, complete: false })), compared: { configs: ["c0", "c1", "c2"], tasks: 2 } });
   expect(v.m.compared).toEqual(["c0", "c1", "c2"]);
-  expect(CARDS.find((c) => c.id === "s-omnibus")!.sub(v, "", "0.5")).toMatch(/^Over 3 run groups on 2 shared tasks, those covering the most tasks, as fewer than three ran every task; the lineup does not change it\./);
+  expect(CARDS.find((c) => c.id === "s-omnibus")!.sub!(v, "", "0.5")).toMatch(/^Over 3 run groups on 2 shared tasks, those covering the most tasks, as fewer than three ran every task; the lineup does not change it\./);
   // Discrimination reads the compared set, and is drawn against each task's field mean on it.
-  expect(CARDS.find((c) => c.id === "k-diff")!.sub(v, "", "0.5")).toMatch(/^Over 3 run groups on 2 shared tasks[\s\S]*discrimination across the compared run groups against its field mean reward/);
+  expect(CARDS.find((c) => c.id === "k-diff")!.sub!(v, "", "0.5")).toMatch(/^Over 3 run groups on 2 shared tasks[\s\S]*discrimination across the compared run groups against its field mean reward/);
   expect(patched({}).m.compared).toEqual(patched({}).m.complete);
 });
 
@@ -1004,7 +1004,7 @@ it("names a rank in its hover as taken on the shared tasks", () => {
 
 it("names the heatmap's tasks outside the compared set whatever the lineup holds, as it draws every run group", () => {
   const v = partlyFielded(), [, , t2] = modelTasks();
-  const sub = (x: View) => CARDS.find((c) => c.id === "k-grid")!.sub(x, "", "0.5");
+  const sub = (x: View) => CARDS.find((c) => c.id === "k-grid")!.sub!(x, "", "0.5");
   expect(sub({ ...v, lineup: [] })).toMatch(/then the tasks outside the compared set/);
   // c0 has no value on the unfielded task, which the heatmap still draws for the other run groups.
   const lacks = patched({ ...v.m.d, cells: v.m.d.cells.filter((c) => !(c.config === "c0" && c.key === "reward" && c.task === t2)) });
@@ -1014,7 +1014,7 @@ it("names the heatmap's tasks outside the compared set whatever the lineup holds
 it("says By task orders the tasks with no field median by the lineup, only where the lineup drew one", () => {
   // RandomBench (2026-11-02): read_edit_ratio has a lineup value but no field row on 6 shared tasks; grader criteria have no value off their tasks.
   /** The cost sector's By task subtitle for *v*, read on reward. */
-  const rest = (v: View) => CARDS.find((c) => c.id === "c-task")!.sub(v, "reward", "0.5");
+  const rest = (v: View) => CARDS.find((c) => c.id === "c-task")!.sub!(v, "reward", "0.5");
   const v = partlyFielded(), [, , t2] = modelTasks();
   expect(rest(v)).toMatch(/then the tasks with no field median by the lineup's own median/);
   expect(rest(patched({ ...v.m.d, cells: v.m.d.cells.filter((c) => !(c.key === "reward" && c.task === t2)) }))).not.toMatch(/then the tasks/);
@@ -1033,7 +1033,7 @@ it("names a model board's compared set as its groups with attempts in the help, 
 it("names a model board's compared set in the significance captions, with no Standard fallback", () => {
   const d = threeGroups({ tasks: 2, configs: 3, holm_family: 3, friedman_chi2: 1, friedman_df: 2, friedman_p: 0.6, kendall_w: 0.25, anova_f: 1, anova_df: [2, 2], anova_p: 0.5 }, 0).m.d;
   const v = patched({ ...d, group: { ...d.group, kind: "model" }, configurations: d.configurations.map((c) => ({ ...c, complete: false, compared: true })), compared: { configs: ["c0", "c1", "c2"], tasks: 2 } });
-  expect(CARDS.find((c) => c.id === "s-omnibus")!.sub(v, "", "0.5")).toMatch(/^Over 3 model groups with attempts on 2 shared tasks; the lineup does not change it\. Run before/);
+  expect(CARDS.find((c) => c.id === "s-omnibus")!.sub!(v, "", "0.5")).toMatch(/^Over 3 model groups with attempts on 2 shared tasks; the lineup does not change it\. Run before/);
 });
 
 /** The stored board as a model board: each row a saved model group, as #1382's builder writes it. */
@@ -1089,12 +1089,12 @@ it("says a tied rank is tied, and that its chance of first counts the ties", () 
 
 it("says a high task correlation may be chance when few run groups stand behind it", () => {
   const card = CARDS.find((c) => c.id === "k-corr")!;
-  expect(card.sub(patched({}), "", "0.5")).toMatch(/may duplicate each other; with few run groups, unrelated pairs reach that by chance/);
+  expect(card.sub!(patched({}), "", "0.5")).toMatch(/may duplicate each other; with few run groups, unrelated pairs reach that by chance/);
   expect(whatWhy(patched({}).m, "task_corr").what).not.toMatch(/behave like duplicates/);
 });
 
 it("says one round sums the counted attempts and leaves retried ones to their own card", () => {
-  for (const id of ["c-round", "c-shared"]) expect(CARDS.find((c) => c.id === id)!.sub(patched({}), "cost_usd", "0.5")).toMatch(/counted attempts/);
+  for (const id of ["c-round", "c-shared"]) expect(CARDS.find((c) => c.id === id)!.sub!(patched({}), "cost_usd", "0.5")).toMatch(/counted attempts/);
   expect(whatWhy(patched({}).m, "round_total").what).toMatch(/Retried attempts are left out/);
   expect(whatWhy(patched({}).m, "retried_total").what).toMatch(/on top of Per round/);
 });
@@ -1227,7 +1227,7 @@ it("divides the attempt-level agent failure rate by counted attempts only, as th
 
 it("counts every attempt in Trial outcomes and gives Failure signals the attempt-level rate beside the task average", () => {
   const v = patched({ outcomes: [...stored.outcomes, { config: "c0", outcome_class: "failed", fclass: "agent_error", no_answer: false, trials: 1, tasks: 1 }] });
-  expect(CARDS.find((c) => c.id === "r-outcomes")!.sub(v, "", "0.5")).toContain("including those a retry replaced");
+  expect(CARDS.find((c) => c.id === "r-outcomes")!.sub!(v, "", "0.5")).toContain("including those a retry replaced");
   expect(tooltipHtml(CARDS.find((c) => c.id === "r-fail")!.build!(v, { scope: "all", metric: "agent_failure", tau: "0.5" }, null).opt)).toContain("Attempt-level rate");
 });
 
@@ -1254,6 +1254,8 @@ type Ring = { type: string; radius: string[]; startAngle: number; minShowLabelAn
   label: { show: boolean; position: string; formatter: (p: { value: number }) => string; textBorderColor?: string; textBorderWidth?: number };
   data: { name: string; value: number; cfg?: string; itemStyle: { color: string; decal?: unknown; borderWidth?: number } }[] };
 
+// Review finding (move the ring and upright cases out of this oversized file) does not hold: they build on this file's
+// `view`, `patched` and `T` fixtures, which a split would copy, and no repository rule caps a test file's length.
 it("draws every sector of an axis as a solid slice of a ring in the board's order: the eight hues, then their second steps", () => {
   const v = view();
   const [series] = sectorPie(v, tenSectors(), 320).opt.series as Ring[];
@@ -1369,6 +1371,18 @@ it("draws a pair's bars upright as the public page does: best first from the lef
   expect(bars.data.map((d) => [d.cfg, d.itemStyle.color, d.itemStyle.borderRadius])).toEqual([[b, PALETTE[5], [3, 3, 0, 0]], [a, PALETTE[3], [3, 3, 0, 0]]]);
   // Two 64 px slots, plus the plot's 8 px sides: the chart is as wide as its bars need, and as tall as the row.
   expect([built.w, built.h, built.fit]).toEqual([2 * 64 + 16, 472, rowFit(2, 1440)]);
+});
+
+it("grows the upright chart for a name too long for the row, so the plot keeps its least height under the means", () => {
+  const [a, b] = stored.configurations.map((c) => c.key);
+  const v = withPair([{ config: a, mean: 0.5, n_tasks: 6 }, { config: b, mean: 0.9, n_tasks: 6 }]);
+  /** The pair's upright chart with run group *a* named *name*. */
+  const named = (name: string) => pairScores({ ...v, m: { ...v.m, label: { ...v.m.label, [a]: name } } }, v.m.d.sectors!.cross[0], "all", (n) => rowFit(n, 1440));
+  // A 31 character name fits the 472 px row.
+  expect(named("Opus 5.5 high · antigravity-cli").h).toBe(472);
+  // An 80 character name (harness, provider, version and saved name) takes 7 px a character plus its swatch and margins;
+  // the chart grows so 200 px of plot stay above it, under the 26 px the means use.
+  expect(named("x".repeat(80)).h).toBe(26 + 200 + 10 + 9 + 6 + 80 * 7);
 });
 
 it("sizes the card's row by run group count and width: the bars as wide as they need against the right edge, the ring the rest", () => {

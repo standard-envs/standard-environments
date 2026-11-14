@@ -17,10 +17,10 @@ export type ChartHub = Set<echarts.ECharts>;
 interface EventParams { componentType?: string; value?: unknown; data?: unknown; seriesId?: string }
 
 /** One lazily mounted chart, redrawn when *built* changes: a click on a run group calls *onPick*, a hover highlights it by
-    *labelOf*, and *highlight* names a point of the first series to hold highlighted, or null for none. */
-export function EChart({ built, hub, configOf, labelOf, onPick, highlight, label }: {
+    *labelOf*; *highlight* and *tip* name a point of the first series to hold lit or show the hover card of, null for none. */
+export function EChart({ built, hub, configOf, labelOf, onPick, highlight, tip, label }: {
   built: Built; hub: ChartHub; configOf: (name: string | undefined, seriesId: string | undefined, cfg: string | undefined) => string | null;
-  labelOf: (key: string) => string; onPick: (key: string) => void; highlight?: number | null; label: string;
+  labelOf: (key: string) => string; onPick: (key: string) => void; highlight?: number | null; tip?: number | null; label: string;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const chart = useRef<echarts.ECharts | null>(null);
@@ -96,6 +96,13 @@ export function EChart({ built, hub, configOf, labelOf, onPick, highlight, label
     instance.dispatchAction({ type: "downplay", seriesIndex: 0 });
     if (highlight !== null) instance.dispatchAction({ type: "highlight", seriesIndex: 0, dataIndex: highlight });
   }, [highlight, built, visible]);
+
+  // The hover card a keyboard steps through, shown as a pointer would show it, after the option is set.
+  useEffect(() => {
+    const instance = chart.current;
+    if (!instance || tip === undefined) return;
+    instance.dispatchAction(tip === null ? { type: "hideTip" } : { type: "showTip", seriesIndex: 0, dataIndex: tip });
+  }, [tip, built, visible]);
 
   // A chart that names its width is drawn at it, not stretched, and scrolls sideways in its own frame when the card is narrower.
   return <div className={built.w ? "overflow-x-auto" : ""}>

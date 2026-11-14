@@ -14,14 +14,14 @@ import { SectorBalanced, SectorGate, SectorGrid, SectorMarks, SectorMix, SectorR
 export interface CardState { scope: string; metric: string; tau: string }
 /** One chart or table on the board, and the sector it belongs to. */
 export interface Card {
-  /** *why* is the line under the card; a card whose title is its only text about its figures leaves it out. */
+  /** *why* and *sub* are the lines under and over the card; a card whose title is its only text about its figures leaves both out. */
   sector: string; id: string; title: string; why?: [string, string]; wide?: boolean; scope?: boolean; taus?: boolean; info?: string;
   /** A card that draws only the lineup; its All draws every run group as the lineup. */
   widens?: boolean;
   list?: (v: View, judge: BoardJudge | null) => string[];
   /** Measures the list leaves out because each holds one value everywhere; the card names them. */
   flat?: (v: View) => string[];
-  sub: (v: View, metric: string, tau: string) => string;
+  sub?: (v: View, metric: string, tau: string) => string;
   show?: (v: View, judge: BoardJudge | null) => boolean;
   build?: (v: View, c: CardState, judge: BoardJudge | null) => Built;
   /** A card of its own markup. *draw* puts a built chart in it, with the key and notes a chart card gets. */
@@ -300,7 +300,7 @@ export const CARDS: Card[] = [
   { sector: "sectors", id: "sec-gate", wide: true, title: "Sectors", show: (v) => !v.m.d.sectors?.gate.ok, sub: () => "Why this board shows no sector figures.",
     why: ["Note.", "A sector figure on a few tasks is noise, so the section needs enough labelled tasks."], table: (v) => <SectorGate v={v} /> },
   { sector: "sectors", id: "sec-mix", wide: true, title: "What the benchmark is made of", info: "reward", scope: true, show: (v) => !!v.m.d.sectors?.gate.ok,
-    sub: () => "", table: (v, c, _judge, draw) => <SectorMix v={v} scope={c.scope} draw={draw} /> },
+    table: (v, c, _judge, draw) => <SectorMix v={v} scope={c.scope} draw={draw} /> },
   { sector: "sectors", id: "sec-grid", wide: true, title: "Each run group in each sector", show: (v) => !!v.m.d.sectors?.gate.ok,
     // The measures the build stored sector cells for (`analyze_sectors.KEYS`), in its order.
     list: (v) => [...new Set(v.m.d.sectors?.axes.flatMap((a) => a.cells.map((c) => c.key)) ?? [])],

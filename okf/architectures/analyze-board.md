@@ -1285,7 +1285,10 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   `minShowLabelAngle`, set to the angle a 28 px label spans on the ring's middle circle,
   hides the label of a slice too narrow for it, and `labelLayout.hideOverlap` drops any that
   still collide. Hover, or a tap on touch, shows the original pie's card: the sector's name,
-  registry definition, tasks and share. Slices run largest first and each takes one solid
+  registry definition, tasks and share. The ring is also a focusable group ("Sectors by
+  <axis>"): ArrowRight and ArrowLeft step that card through the slices with `EChart`'s `tip`
+  (ECharts `showTip`, `hideTip` on blur), and a hidden list it is described by names every
+  slice with its tasks, share and definition, the No label slice included. Slices run largest first and each takes one solid
   colour by place: `SECTOR_HUES`, the charting skill's eight hues in light and dark, then
   `SECTOR_SECOND_STEPS`, a second step of each hue (the landing lane's `SECOND_STEPS`), so the taxonomy's 16
   capabilities (its largest ring axis) all differ; a longer axis would repeat them in order.
@@ -1328,7 +1331,8 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   at its swatch (`nameMarkup(v, id, true)` puts the swatch after the name, with the `nu` and
   `bu` styles' gap on the name's far side), so the swatches make one row under the axis, a 0 to 1 axis with
   dotted lines every 0.25 and no tick labels, in a 472 px chart whose name band is what the
-  longest name needs. The bar and slot are `rowFit`'s, so `Built.w` is its `chart`, the run
+  longest name needs; a name long enough to leave the plot under 200 px makes the chart taller
+  instead (`PLOT_MIN`, about 7 px a character plus 25 for the margin, swatch and gap). The bar and slot are `rowFit`'s, so `Built.w` is its `chart`, the run
   groups times the slot plus 16; `EChart` draws a chart that names its
   width at exactly that width, not stretched to the card, in a frame that scrolls sideways
   when the card is narrower. `upright` changes only `ranked`'s bar

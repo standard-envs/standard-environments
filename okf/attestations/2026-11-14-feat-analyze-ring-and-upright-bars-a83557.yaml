@@ -86,3 +86,22 @@
   status: pass
   method: "read-against-code"
   details: "Ring share labels take whichever of the panel and text colours has the higher WCAG contrast on their slice (board-theme.inkOn/contrast, rgba grey laid over the panel); read against board-charts.sectorPie and board-theme.ts."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-analyze-ring-and-upright-bars"
+  at: "2026-11-14T21:54:29Z"
+  kind: reread
+  status: pass
+  method: "Read the Sector composition paragraphs against board-sectors.tsx SectorRing (focusable group, arrow-key tip, hidden described-by list), echart.tsx tip effect (showTip/hideTip) and board-charts.ts ranked upright height (PLOT_MIN, NAME_CHAR, NAME_EXTRA); did not re-read paragraphs outside the Sector cards."
+  details: "Ring keyboard reading and screen-reader slice list; upright chart grows for a long name instead of shrinking the plot."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/feat-analyze-ring-and-upright-bars"
+  at: "2026-11-14T21:54:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because analyze-board.md changed; searched campaigns.md for SectorRing, EChart, tip, PLOT_MIN and composition card: no mention. Not re-read otherwise."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/feat-analyze-ring-and-upright-bars"
+  at: "2026-11-14T21:54:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because docs_seed/analyze.json changed; the change adds two sentences to the Analyze guide and no authoring rule; searched docs-authoring.md for analyze.json: no rule touched. Not re-read otherwise."

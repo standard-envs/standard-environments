@@ -182,6 +182,11 @@ export const ROW_GAP = 40;
 const SLOT_MIN = 40, SLOT_MAX = 64;
 /** The upright plot's left and right sides together, in pixels. */
 const BARS_PAD = 16;
+/** The upright plot's least height under the means, in pixels: a layout size that limits no data, since a longer name
+    makes the chart taller instead. */
+const PLOT_MIN = 200;
+/** About the px one character of a 12 px upright name takes, and the px its margin, swatch and gap add. */
+const NAME_CHAR = 7, NAME_EXTRA = 10 + 9 + 6;
 
 /** How the composition card's row is laid out: ring beside the bars or over them, each slot's bar and gap, the bars'
     chart and frame widths, the ring's size, and whether the bars scroll. */
@@ -249,7 +254,9 @@ export function ranked(v: View, input: Row[], key: string, o: { log?: boolean; u
     bars.data = bars.data.map((d) => ({ ...d, itemStyle: { ...d.itemStyle, borderRadius: d.value < 0 ? [0, 0, 3, 3] : [3, 3, 0, 0] },
       ...(d.value < 0 ? { label: { position: "bottom" } } : {}) }));
     const fit = o.upright(ids.length);
-    return { h: UPRIGHT_HEIGHT, w: fit.chart, fit, skipped, missing, opt: { ...base(v),
+    // The row's height, or taller when the longest name would leave the plot under its least height.
+    const names = Math.max(0, ...ids.map((id) => v.m.label[id].length)) * NAME_CHAR + NAME_EXTRA;
+    return { h: Math.max(UPRIGHT_HEIGHT, 26 + PLOT_MIN + names), w: fit.chart, fit, skipped, missing, opt: { ...base(v),
       grid: { left: BARS_PAD / 2, right: BARS_PAD / 2, top: 26, bottom: 0, containLabel: true },
       // Turned to read up, every name ends at its swatch, so the swatches make one row under the axis.
       xAxis: { type: "category", data: ids.map((id) => v.m.label[id]), triggerEvent: true, ...groupNames(v), axisTick: { show: false }, axisLine: { lineStyle: { color: v.T.rule } },
@@ -940,9 +947,8 @@ export function sectorPie(v: View, axis: SectorAxis, size: number, definitions?:
 /** One domain and capability pair of five or more tasks, with each run group's mean reward over its tasks. */
 export type SectorPair = NonNullable<View["m"]["d"]["sectors"]>["cross"][number];
 
-/** A pair's mean reward per run group in *scope* (the lineup or all) as ranked bars, leaving out a run group with no cell.
-    A cell averages the pair's tasks its run group was scored on (a task it only failed has no reward); hover gives the count.
-    *fit* sizes the card's row for the number of bars drawn. */
+/** A pair's mean reward per run group in *scope* (the lineup or all) as upright bars sized by *fit*, leaving out a run group
+    with no cell; a cell averages the pair's tasks its run group was scored on, and hover gives that count. */
 export function pairScores(v: View, pair: SectorPair, scope: string, fit: (n: number) => RowFit): Built {
   const rows = scopeIds(v, scope).flatMap((id) => {
     const cell = pair.cells.find((c) => c.config === id);
