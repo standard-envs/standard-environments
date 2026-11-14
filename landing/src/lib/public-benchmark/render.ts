@@ -214,7 +214,9 @@ function showStatus(status: HTMLElement, text: string): void {
  *  focus to the control with the same `data-focus`, or to the enabled one beside it. */
 function redraw(frame: HTMLElement, ...children: Node[]): void {
   const key = (frame.ownerDocument.activeElement as HTMLElement | null)?.dataset?.focus;
-  const scrolled = new Map([...frame.querySelectorAll<HTMLElement>("[data-scroll]")].map(inner => [inner.dataset.scroll, [inner.scrollLeft, inner.scrollTop]]));
+  /** An inner frame's `data-scroll` key with its scroll offsets, to put back after the redraw. */
+  const scrollOf = (inner: HTMLElement) => [inner.dataset.scroll, [inner.scrollLeft, inner.scrollTop]] as const;
+  const scrolled = new Map([...frame.querySelectorAll<HTMLElement>("[data-scroll]")].map(scrollOf));
   frame.replaceChildren(...children);
   for (const inner of frame.querySelectorAll<HTMLElement>("[data-scroll]")) {
     const [left, top] = scrolled.get(inner.dataset.scroll) ?? [];
