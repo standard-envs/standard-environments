@@ -768,13 +768,16 @@ async def test_claudes_unversioned_list_names_no_release(
     assert "listed_release" not in catalog
 
 
+@pytest.mark.parametrize("keys", [1, 2])
 @pytest.mark.parametrize("version", ["9.9.9", "../x"])
 async def test_the_per_agent_read_refuses_an_uncataloged_version(
-    client, session, users, version: str
+    client, session, users, version: str, keys: int
 ) -> None:
-    """The per agent read refuses an uncataloged version."""
+    """The per agent read refuses an uncataloged version, also when several keys and
+    no default leave the read deriving no list (#1784)."""
     await _release(session, "codex", "0.159.3", age=1)
-    await _codex_key_via_api(client, users)
+    for index in range(keys):
+        await _codex_key_via_api(client, users, index)
 
     response = await client.get(
         "/agents",

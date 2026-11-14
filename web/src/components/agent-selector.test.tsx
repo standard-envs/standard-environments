@@ -1114,6 +1114,7 @@ describe("AgentSelector", () => {
   it("moves a card onto an unlisted own key only after reading its row naming that key (#1784)", async () => {
     const listedModel = "cheaperinference/acme-model";
     const otherModel = "cheaperinference/other-model";
+    /** An own key's route as the API sends it; a key the read did not list has no `freshness`. */
     const ownKey = (credentialId: string, label: string, choices: string[]) => ({
       fundingRoute: "byo_api_key" as const,
       provider: "cheaperinference" as const,
@@ -1126,6 +1127,7 @@ describe("AgentSelector", () => {
         ...(choices.length ? { freshness: "fresh" as const } : {}),
       },
     });
+    /** Goose's row with the default key listed and the other key carrying `other`. */
     const routed = (other: string[]): AgentRosterEntry => ({
       ...openRouterAgent("goose", []),
       credentialProvider: undefined,
@@ -1181,8 +1183,12 @@ describe("AgentSelector", () => {
     ]);
   });
 
-  it("keeps the card and refuses an own key whose row read lists no model, with removal off meanwhile (#1784)", async () => {
+  it.each([
+    ["lists no model", "goose: no model available"],
+    ["fails", "roster read failed"],
+  ])("keeps the card and refuses an own key whose row read %s, with removal off meanwhile (#1784)", async (outcome, refusal) => {
     const listedModel = "cheaperinference/acme-model";
+    /** An own key's route as the API sends it; a key the read did not list has no `freshness`. */
     const ownKey = (credentialId: string, label: string, choices: string[]) => ({
       fundingRoute: "byo_api_key" as const,
       provider: "cheaperinference" as const,
@@ -1195,6 +1201,7 @@ describe("AgentSelector", () => {
         ...(choices.length ? { freshness: "fresh" as const } : {}),
       },
     });
+    /** Goose's row offering exactly `routes`. */
     const routed = (routes: ReturnType<typeof ownKey>[]): AgentRosterEntry => ({
       ...openRouterAgent("goose", []),
       credentialProvider: undefined,
@@ -1205,9 +1212,16 @@ describe("AgentSelector", () => {
     });
     const listedKey = ownKey(CREDENTIAL_ID, "Default CI", [listedModel]);
     const waiting: Array<() => void> = [];
-    // The named read drops the key's route: its listing came back with no model.
+    // The named read drops the key's route when its listing came back with no model.
     const load = vi.fn(
-      () => new Promise<AgentRosterEntry>((settle) => waiting.push(() => settle(routed([listedKey])))),
+      () =>
+        new Promise<AgentRosterEntry>((settle, fail) =>
+          waiting.push(() =>
+            outcome === "fails"
+              ? fail(new Error("roster read failed"))
+              : settle(routed([listedKey])),
+          ),
+        ),
     );
     const onChange = vi.fn();
     render(
@@ -1237,7 +1251,7 @@ describe("AgentSelector", () => {
     await waitFor(() => expect(route).toBeEnabled());
     expect(screen.getByRole("button", { name: "Remove goose target" })).toBeEnabled();
     expect(onChange).not.toHaveBeenCalled();
-    expect(screen.getByText("goose: no model available")).toBeInTheDocument();
+    expect(screen.getByText(refusal)).toBeInTheDocument();
   });
 
   it("disables a BYOK route whose fresh listing has no available model (Codex r4)", async () => {
@@ -2688,6 +2702,7 @@ describe("native route credential choice", () => {
   it("reads a sign-in's model list before moving the card to it (#1784)", async () => {
     const user = userEvent.setup();
     const onChange = vi.fn();
+    /** One sign-in's choice on the row, listing `choices`. */
     const choice = (id: string, label: string, choices: string[]) => ({
       credentialId: id,
       kind: "oauth_subscription" as const,
@@ -2713,6 +2728,7 @@ describe("native route credential choice", () => {
     };
     const load = vi.fn(async (_name: string, credentialId?: string) =>
       credentialId === OTHER_CREDENTIAL_ID ? named : unnamed);
+    /** The selector keeping the targets it hands back. */
     function Picked() {
       const [targets, setTargets] = useState<readonly RunTargetSelection[]>([target]);
       return (
@@ -2773,14 +2789,18 @@ describe("native route credential choice", () => {
     return { load, release };
   }
 
-  /** The selector over `agents` whose credential reads go through `load`. */
+  /** The selector over `agents` (held as `rows`) whose credential reads go through `load`. */
   function Switching({
     agents,
+    rows = agents.map((agent) => namedRow(agent, [])),
+    credentials = two,
     initial,
     load,
     onChange,
   }: {
     agents: readonly AgentRosterEntry[];
+    rows?: readonly AgentRosterEntry[];
+    credentials?: readonly Credential[];
     initial: readonly RunTargetSelection[];
     load: (name: string, credentialId?: string) => Promise<AgentRosterEntry>;
     onChange: (targets: readonly RunTargetSelection[]) => void;
@@ -2788,14 +2808,14 @@ describe("native route credential choice", () => {
     const [targets, setTargets] = useState(initial);
     return (
       <AgentSelector
-        {...selectorRoster(agents.map((agent) => namedRow(agent, [])))}
+        {...selectorRoster(rows)}
         onLoadAgentModels={load}
         targets={targets}
         onTargetsChange={(next) => {
           onChange(next);
           setTargets(next);
         }}
-        credentials={two}
+        credentials={credentials}
       />
     );
   }
@@ -2866,6 +2886,106 @@ describe("native route credential choice", () => {
     expect(screen.getByRole("combobox", { name: "claude-cli-2 route" })).toBeDisabled();
     await release();
     await waitFor(() => expect(route()).toBeEnabled());
+  });
+
+  it("reads and moves a card added while a switch reads (#1784 review)", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    const sibling: AgentRosterEntry = { ...claude, name: "claude-cli-2" };
+    const { load, release } = deferredMainReads([claude, sibling]);
+    render(<Switching agents={[claude, sibling]} initial={[target]} load={load} onChange={onChange} />);
+
+    await user.selectOptions(route(), OTHER_CREDENTIAL_ID);
+    await user.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "claude-cli-2");
+    await release();
+    await waitFor(() =>
+      expect(load).toHaveBeenCalledWith("claude-cli-2", OTHER_CREDENTIAL_ID, undefined));
+    await release();
+
+    // An unordered native pick replaces the card, and the switch reads and moves the new one.
+    await waitFor(() =>
+      expect(onChange).toHaveBeenLastCalledWith([
+        expect.objectContaining({
+          harness: "claude-cli-2", credentialId: OTHER_CREDENTIAL_ID, providerModelId: "claude-haiku-5",
+        }),
+      ]),
+    );
+  });
+
+  it("moves no card when one added during the reads cannot use the sign-in (#1784 review)", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    const keyChoice = {
+      credentialId: CREDENTIAL_ID, kind: "api_key" as const, source: "byo_api_key" as const,
+      label: "Key", preferred: true, modelCatalog: claude.modelCatalog,
+    };
+    const keyed: AgentRosterEntry = {
+      ...claude,
+      satisfyingCredentialSource: "byo_api_key",
+      credentialChoices: [
+        keyChoice,
+        {
+          credentialId: OTHER_CREDENTIAL_ID, kind: "oauth_subscription", source: "byo_oauth",
+          label: "Main", preferred: false,
+          modelCatalog: { state: "credential_derived", choices: ["claude-haiku-5"] },
+        },
+      ],
+    };
+    // A harness taking only API keys cannot run on the `Main` subscription.
+    const keyOnly: AgentRosterEntry = {
+      ...claude,
+      name: "claude-cli-2",
+      credentialKinds: ["api_key"],
+      satisfyingCredentialSource: "byo_api_key",
+      credentialChoices: [keyChoice],
+    };
+    const waiting: Array<() => void> = [];
+    const load = vi.fn((name: string, credentialId?: string) =>
+      name === "claude-code" && credentialId === OTHER_CREDENTIAL_ID
+        ? new Promise<AgentRosterEntry>((settle) => waiting.push(() => settle(keyed)))
+        : Promise.resolve(name === "claude-code" ? keyed : keyOnly));
+    render(
+      <Switching
+        agents={[claude, keyOnly]}
+        rows={[keyed, keyOnly]}
+        credentials={[
+          credential(CREDENTIAL_ID, "Key", {
+            kind: "api_key", credentialSource: "byo_api_key", isDefault: true,
+          }),
+          credential(OTHER_CREDENTIAL_ID, "Main"),
+        ]}
+        initial={[{ ...target, credentialSource: "byo_api_key" }]}
+        load={load}
+        onChange={onChange}
+      />,
+    );
+
+    await user.selectOptions(route(), OTHER_CREDENTIAL_ID);
+    await user.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "claude-cli-2");
+    await act(async () => waiting.splice(0).forEach((answer) => answer()));
+
+    // The new pick replaced the card, so the refusal leaves it on the key it was added on.
+    expect(await screen.findByText("cannot run claude-cli-2")).toBeInTheDocument();
+    expect(onChange).toHaveBeenLastCalledWith([
+      expect.objectContaining({ harness: "claude-cli-2", credentialId: CREDENTIAL_ID }),
+    ]);
+  });
+
+  it("keeps every card and shows the refusal when a switch's read fails (#1784 review)", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    const load = vi.fn((_name: string, credentialId?: string) =>
+      credentialId === OTHER_CREDENTIAL_ID
+        ? Promise.reject(new Error("roster read failed"))
+        : Promise.resolve(namedRow(claude, [])));
+    render(<Switching agents={[claude]} initial={[target]} load={load} onChange={onChange} />);
+
+    await user.selectOptions(route(), OTHER_CREDENTIAL_ID);
+
+    expect(await screen.findByText("roster read failed")).toBeInTheDocument();
+    await waitFor(() => expect(route()).toBeEnabled());
+    expect(route()).toHaveValue(CREDENTIAL_ID);
+    expect(onChange).not.toHaveBeenCalled();
   });
 
   it("carries the pick to every native target because a run has one credential (Copilot, PR 346)", async () => {
@@ -5147,6 +5267,31 @@ describe("stored CLI lists (main VM)", () => {
     );
     return { onRelist, onTargetsChange };
   };
+
+  it("gives a card left with no model its sign-in's first model once the stored list lands (#1784 review)", () => {
+    // What a switch onto a sign-in whose list is still being made leaves.
+    const bare: RunTargetSelection = {
+      harness: "codex", credentialId: CREDENTIAL_ID, credentialSource: "byo_oauth",
+    };
+    const onTargetsChange = vi.fn();
+    /** The selector holding `bare` over `row`. */
+    const view = (row: AgentRosterEntry) => (
+      <AgentSelector
+        agents={[verdictOf(row)]}
+        rows={new Map([[cardRowKey(bare), row]])}
+        onLoadAgentModels={modelsFrom([row])}
+        targets={[bare]}
+        onTargetsChange={onTargetsChange}
+        pickHarnessVersions
+      />
+    );
+    const { rerender } = render(view(codex({ freshness: "unavailable", reason: "listing", models: [] })));
+    expect(onTargetsChange).not.toHaveBeenCalled();
+
+    rerender(view(codex({ freshness: "fresh", models: [listed("gpt-6.1-sol"), listed("gpt-5.4")] })));
+
+    expect(onTargetsChange).toHaveBeenLastCalledWith([{ ...bare, providerModelId: "gpt-6.1-sol" }]);
+  });
 
   it("shows a list being produced as listing, with no refresh until the deadline passes", () => {
     renderCard(

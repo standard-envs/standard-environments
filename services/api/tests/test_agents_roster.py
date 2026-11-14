@@ -611,16 +611,16 @@ async def test_a_deepseek_key_adds_its_own_byok_route_to_gateway_agents(
     ]
 
 
-@pytest.mark.parametrize("designated", [True, False])
+@pytest.mark.parametrize("case", ["designated", "newest", "newest_lists_none"])
 async def test_the_roster_lists_only_the_preferred_and_named_own_keys(
     client: httpx.AsyncClient,
     api_app,
     monkeypatch: pytest.MonkeyPatch,
     users: dict[str, str],
-    designated: bool,
+    case: str,
 ) -> None:
-    """Issue 1784: every own key is a route, but a read lists only the default key
-    (else the first route, which a first pick takes) and the named ones."""
+    """Issue 1784: every own key is a route, but a read lists the default (else the
+    newest) and named keys, and a provider's others only when those list no model."""
     from ge_api.deps import get_harness_registry, get_model_catalogs
     from ge_core.adapters.model_catalogs import ModelCatalogService
     from ge_core.adapters.provider_http_catalogs import OpenAICompatibleModelsCatalog
@@ -665,11 +665,15 @@ async def test_the_roster_lists_only_the_preferred_and_named_own_keys(
         listed: list[str] = []
 
         async def own_key_catalog(self, provider_id, *, credential, freshness):
-            """Note the key, then list it as the real service does."""
+            """Note the key, then list it as the real service does; in the last case
+            the first key read lists no model."""
             self.listed.append(str(credential.credential_id))
-            return await super().own_key_catalog(
+            listing = await super().own_key_catalog(
                 provider_id, credential=credential, freshness=freshness
             )
+            if case == "newest_lists_none" and len(self.listed) == 1:
+                return dataclasses.replace(listing, models=())
+            return listing
 
     async def accept(*args, **kwargs):
         """Accept any key without a live check."""
@@ -693,7 +697,7 @@ async def test_the_roster_lists_only_the_preferred_and_named_own_keys(
         )
         for index in range(6)
     ]
-    if designated:
+    if case == "designated":
         default = await client.put(
             f"/settings/credentials/{ids[0]}/default",
             headers=as_user(users["contributor"]),
@@ -721,7 +725,7 @@ async def test_the_roster_lists_only_the_preferred_and_named_own_keys(
     try:
         response = await client.get(
             "/agents",
-            params={"credential": ids[4]} if designated else {},
+            params={"credential": ids[4]} if case == "designated" else {},
             headers=as_user(users["contributor"]),
         )
     finally:
@@ -736,16 +740,22 @@ async def test_the_roster_lists_only_the_preferred_and_named_own_keys(
         for r in goose["model_routes"]
         if r["funding_route"] == "byo_api_key"
     }
-    assert set(routes) == set(ids)
     listed = ["deepseek/deepseek-flash", "deepseek/deepseek-v4-pro"]
-    if designated:
+    if case == "designated":
+        assert set(routes) == set(ids)
         assert sorted(service.listed) == sorted([ids[0], ids[4]])
         assert [routes[key] for key in ids] == [listed, [], [], [], listed, []]
-    else:
+    elif case == "newest":
+        assert set(routes) == set(ids)
         # With no default, the first route is listed, since a first pick takes it.
         first = next(iter(routes))
         assert service.listed == [first]
         assert [routes[key] for key in routes] == [listed, [], [], [], [], []]
+    else:
+        # The newest key lists no model, so its route drops and every other is listed.
+        assert sorted(service.listed) == sorted(ids)
+        assert set(routes) == set(ids) - {service.listed[0]}
+        assert all(choices == listed for choices in routes.values())
 
 
 async def test_an_anthropic_key_adds_an_own_key_route_except_where_it_is_native(
@@ -4173,6 +4183,7 @@ async def test_the_roster_reads_only_the_preferred_and_named_lists(
     derived: set[str] = set()
 
     async def recorded(selected, **kwargs):
+        """Note the credential whose list is derived, then derive it."""
         derived.add(str(selected.credential_id))
         return await real(selected, **kwargs)
 

@@ -122,8 +122,9 @@ key's live catalog, e.g. `deepseek/deepseek-flash` or `anthropic/claude-haiku-5-
 Since 2026-11-13 (#1784) a full read lists only the keys a `credential=<id>` names and
 each provider's default key. A provider with no default key has its newest key listed
 instead, because a fresh pick takes the first route, so a first pick still gets a model.
-Every other key's route is still offered, with empty `choices` and no `freshness`, and
-costs no listing.
+When none of a provider's listed keys offers a model, the read lists that provider's other
+keys too, in one more round. Every other key's route is still offered, with empty `choices`
+and no `freshness`, and costs no listing.
 These routes are absent while the server kill switch is off. A harness that takes the
 key's provider natively gets no such route for that provider: claude-code shows no
 Anthropic own-key route, codex and qwen-coder no OpenAI one, the archipelago family no
@@ -201,7 +202,8 @@ It reads the roster twice, both through `GET /agents` and one assembly
   in the full roster. It skips other agents' CLI catalogs (provider rows whose
   `harness` names another agent). An unknown name is a 404. With `version=`, a
   stored CLI list reads at the picked release instead of the newest; a `version`
-  without `agent`, or a release the harness release catalog never held, is a 422.
+  without `agent`, or a release the harness release catalog never held, is a 422,
+  also when several sign-ins and no default leave the read deriving no list (#1784).
   Other agents ignore it.
 - Since 2026-11-13 (#1784) a full read derives a choice's model list only for the
   preferred choice and each credential a repeatable `credential=<id>` names. Every other
@@ -226,8 +228,12 @@ When the user moves the cards to another sign-in, the selector first reads each 
 naming it. Every card's route select is disabled until those reads arrive, and a failed read
 shows as the pick refusal. The switch then applies to the cards as they are at that point,
 keeping a card's model only when the new sign-in lists it; a card added meanwhile is read too.
-A read naming no sign-in also fills the preferred sign-in's key when that key is empty, so a
-card that takes the preferred sign-in keeps its row and reads nothing again.
+If a card added meanwhile cannot use the new sign-in, no card moves and the refusal names its
+harness ("cannot run <harness>"). A card the switch leaves with no model, because that
+sign-in's stored list was still being made, takes the list's first model once it lands.
+A read naming no sign-in also fills the preferred sign-in's key, unless a row landed there
+while it ran, so a card that takes the preferred sign-in keeps a current row and reads nothing
+again.
 
 **Stored CLI lists (2026-10-02).** For `codex`, `claude-code` and `agy`,
 `model_catalog` and each choice's catalog are the picked sign-in's list as the main

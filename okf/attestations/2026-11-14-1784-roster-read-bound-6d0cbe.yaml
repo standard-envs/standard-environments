@@ -33,3 +33,31 @@
   status: pass
   method: "Re-read the card-row read paragraph (Lazy picker reads, line 729) against agent-selector.tsx pickByokRoute and switchCredential and harness-versions.ts rowCredentials; did not re-read the Harbor pin sections."
   details: "The card read names the own API key as well as the native sign-in; picking another own key reads the row first and a key offering no model leaves the card unchanged."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/1784-roster-read-bound"
+  at: "2026-11-14T06:18:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for usePickerRoster, loadAgentModels, readCardRow, agentModels, preferred sign-in, roster read and hooks.ts. Only dataset-taxonomy-publication.md line 604 (the confirm's roster read names the planned credential) touches the roster read, and it still holds; run-outcome-classification.md names hooks.ts only for withRecordedVersion. Not re-read otherwise."
+  details: "Named because web/src/data/hooks.ts changed: readCardRow fills the preferred sign-in's cached row unless one landed during the read, and loadAgentModels drops an async wrapper. Nothing these notes describe changed."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/1784-roster-read-bound"
+  at: "2026-11-14T06:18:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for usePickerRoster, loadAgentModels, readCardRow, agentModels, preferred sign-in, roster read and hooks.ts. Only dataset-taxonomy-publication.md line 604 (the confirm's roster read names the planned credential) touches the roster read, and it still holds; run-outcome-classification.md names hooks.ts only for withRecordedVersion. Not re-read otherwise."
+  details: "Named because web/src/data/hooks.ts changed: readCardRow fills the preferred sign-in's cached row unless one landed during the read, and loadAgentModels drops an async wrapper. Nothing these notes describe changed."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/1784-roster-read-bound"
+  at: "2026-11-14T06:18:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for usePickerRoster, loadAgentModels, readCardRow, agentModels, preferred sign-in, roster read and hooks.ts. Only dataset-taxonomy-publication.md line 604 (the confirm's roster read names the planned credential) touches the roster read, and it still holds; run-outcome-classification.md names hooks.ts only for withRecordedVersion. Not re-read otherwise."
+  details: "Named because web/src/data/hooks.ts changed: readCardRow fills the preferred sign-in's cached row unless one landed during the read, and loadAgentModels drops an async wrapper. Nothing these notes describe changed."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/1784-roster-read-bound"
+  at: "2026-11-14T06:18:53Z"
+  kind: reread
+  status: pass
+  method: "Re-read the own-key paragraph, the agent= / version= bullet and the web client paragraph against agents.py (own_key_lists, bare providers, _lists_models, the listing_key check), agent-selector.tsx (switchCredential's credentialRouteRefusal recheck, targetsOnListedModels) and hooks.ts readCardRow. Did not re-read the rest of the note."
+  details: "Round 2 of PR 1851 review: own-key fallback round, 422 for an uncataloged release with several sign-ins and no default, switch refusal for a card added mid-switch, a model filled once a stored list lands, and the preferred-key fill rule."

@@ -827,6 +827,7 @@ async function readCardRow(
 ): Promise<AgentRosterEntry> {
   const queryKey = queryKeys.agentModels(
     devUserId, pick.harness, pick.harnessVersion, pluginPicks, credentials);
+  const startedAt = Date.now();
   try {
     const row = await api.fetchAgentModels(
       pick.harness,
@@ -836,12 +837,15 @@ async function readCardRow(
       credentials ? credentials.split(",") : [],
     );
     const stamped = withListingWait(row, queryClient.getQueryData(queryKey), Date.now());
-    // A read naming no sign-in loads the preferred one's list, so it also fills that sign-in's
-    // key when empty; a card taking it keeps its row and reads nothing again (#1784).
+    // A read naming no sign-in also fills the preferred sign-in's key, unless a row landed there
+    // during this read, so a card taking that sign-in reads nothing again (#1784).
     const preferred = credentials ? undefined : stamped.satisfyingCredentialId;
     const preferredKey = preferred && queryKeys.agentModels(
       devUserId, pick.harness, pick.harnessVersion, pluginPicks, preferred);
-    if (preferredKey && queryClient.getQueryData(preferredKey) === undefined) {
+    if (
+      preferredKey &&
+      (queryClient.getQueryState(preferredKey)?.dataUpdatedAt ?? 0) < startedAt
+    ) {
       queryClient.setQueryData(preferredKey, stamped);
     }
     return stamped;
@@ -917,7 +921,7 @@ export function usePickerRoster(devUserId: string, picks: readonly CardPick[], p
   const loadAgentModels = useCallback(
     // Always a fresh read (staleTime 0); an in-flight one is shared. The selector adds
     // or moves a target from the row this resolves with, read naming its sign-in.
-    async (name: string, credentialId = "", version?: string) => {
+    (name: string, credentialId = "", version?: string) => {
       return queryClient.fetchQuery({
         queryKey: queryKeys.agentModels(devUserId, name, version, pluginPicks, credentialId),
         queryFn: ({ signal }) =>

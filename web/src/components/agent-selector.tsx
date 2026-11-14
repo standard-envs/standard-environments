@@ -150,8 +150,8 @@ function agentOffersNativeModel(
   return agent.modelCatalog.choices.includes(providerModelId);
 }
 
-/** A card whose release's stored list lacks its model takes that list's default,
- *  so a version switch never keeps a model the release does not list. */
+/** A card with no model, or one its release's stored list lacks, takes that list's
+ *  default once the list is fresh. A switch made mid-listing leaves a card with no model. */
 function targetsOnListedModels(
   targets: readonly RunTargetSelection[],
   rows: ReadonlyMap<string, AgentRosterEntry>,
@@ -159,7 +159,7 @@ function targetsOnListedModels(
   let changed = false;
   const next = targets.map((target) => {
     const row = rows.get(cardRowKey(target));
-    if (!row || target.gateway || !target.providerModelId) return target;
+    if (!row || target.gateway) return target;
     const agent = agentForCredential(row, target.credentialId);
     const catalog = agent.modelCatalog;
     if (!catalog.userListed || catalog.freshness !== "fresh") return target;
@@ -1044,6 +1044,13 @@ export function AgentSelector({
         [...unread.keys()].forEach((key, index) => fresh.set(key, read[index]!));
         unread = unreadCards();
       }
+      // If a card added during the reads cannot use this sign-in, no card moves.
+      const refusal = credentialRouteRefusal(
+        credential, latest.current.targets, [...fresh.values()]);
+      if (refusal) {
+        setPickRefusal(refusal);
+        return;
+      }
       // Applied to the cards as they are now, so a card added or changed meanwhile moves too.
       onTargetsChange(
         latest.current.targets.map((item) => {
@@ -1108,9 +1115,8 @@ export function AgentSelector({
     // A new card uses the sign-in or own key the run's cards are on, so its read names it (#1784).
     const join = peers[0] ? listedCredential(peers[0]) : undefined;
     const loaded = rowNamed(rows, name);
-    // Review (#1784) said this re-reads where an add was instant: a choice's list is loaded
-    // only once a read names it, so `join`'s list needs this read; a harness that cannot use
-    // `join` is a disabled option ("different satisfying credential"), never picked here.
+    // Re-read on purpose (#1784 review): `join`'s list loads only once a read names it, and a
+    // harness that cannot use `join` is a disabled option ("different satisfying credential").
     const loadedNamesJoin =
       !join ||
       loaded?.satisfyingCredentialId === join ||
@@ -1676,10 +1682,8 @@ export function AgentSelector({
                       id={`target-${index}-route`}
                       aria-label={`${target.harness} route`}
                       className="h-7 rounded-sm border border-[var(--field-border)] bg-elev px-2 font-mono text-xs text-muted"
-                      // Review (#1784) said only the clicked card's select is disabled: every
-                      // card's route select reads this one flag, so a switch disables them all;
-                      // model and card edits stay live, and the switch applies to the cards as
-                      // they are when its reads land.
+                      // A switch disables every card's route select until its reads land; card and
+                      // model edits stay enabled, and the switch applies to the cards as they are then.
                       disabled={switchingCredential}
                       value={routeValue}
                       onChange={(event) => {

@@ -4470,17 +4470,38 @@ describe("usePickerRoster", () => {
 
   it("never replaces the preferred sign-in's own newer row with an unnamed read (#1784 review)", async () => {
     vi.spyOn(api, "fetchAgentVerdicts").mockResolvedValue({ verdicts: [verdict("codex")], unreadable: [] });
-    vi.spyOn(api, "fetchAgentModels").mockImplementation(
-      async (name) => ({ ...row(name, ["old"]), satisfyingCredentialId: "sign-in-a" }) as never,
-    );
     const { client, Wrapper } = wrapper({ gcTime: 60_000 });
     const ownKey = queryKeys.agentModels("dev-contributor", "codex", "", false, "sign-in-a");
-    client.setQueryData(ownKey, { ...row("codex", ["fresh"]), satisfyingCredentialId: "sign-in-a" });
+    vi.spyOn(api, "fetchAgentModels").mockImplementation(async (name) => {
+      // The sign-in's own read lands while the unnamed one is out.
+      client.setQueryData(ownKey, { ...row("codex", ["fresh"]), satisfyingCredentialId: "sign-in-a" });
+      return { ...row(name, ["old"]), satisfyingCredentialId: "sign-in-a" } as never;
+    });
     const { result } = renderHook(() => usePickerRoster("dev-contributor", []), { wrapper: Wrapper });
 
     await act(() => result.current.loadAgentModels("codex"));
 
     expect(client.getQueryData<AgentRosterEntry>(ownKey)?.modelCatalog.choices).toEqual(["fresh"]);
+  });
+
+  it("replaces the preferred sign-in's row kept from before an unnamed read (#1784 review)", async () => {
+    vi.spyOn(api, "fetchAgentVerdicts").mockResolvedValue({ verdicts: [verdict("codex")], unreadable: [] });
+    vi.spyOn(api, "fetchAgentModels").mockImplementation(
+      async (name) => ({ ...row(name, ["new"]), satisfyingCredentialId: "sign-in-a" }) as never,
+    );
+    const { client, Wrapper } = wrapper({ gcTime: 60_000 });
+    const ownKey = queryKeys.agentModels("dev-contributor", "codex", "", false, "sign-in-a");
+    // A removed card's row, still cached when the harness is picked again.
+    client.setQueryData(
+      ownKey,
+      { ...row("codex", ["kept"]), satisfyingCredentialId: "sign-in-a" },
+      { updatedAt: Date.now() - 60_000 },
+    );
+    const { result } = renderHook(() => usePickerRoster("dev-contributor", []), { wrapper: Wrapper });
+
+    await act(() => result.current.loadAgentModels("codex"));
+
+    expect(client.getQueryData<AgentRosterEntry>(ownKey)?.modelCatalog.choices).toEqual(["new"]);
   });
 
   it("keeps relist stable when the picks are rebuilt with the same cards (#1784 review)", async () => {

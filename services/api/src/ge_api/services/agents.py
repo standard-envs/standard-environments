@@ -38,6 +38,7 @@ from ge_api.services.model_catalogs import (
     borrowed_catalog,
     credential_ref,
     credential_scope,
+    listing_key,
     rejected_elsewhere,
     selected_account_catalog,
     surface_catalogs,
@@ -466,6 +467,15 @@ def _own_key_route(
     )
 
 
+def _lists_models(catalog: ModelCatalog | None) -> bool:
+    """True when an own key's listing is fresh and names a model its route can offer."""
+    return (
+        catalog is not None
+        and catalog.freshness is CatalogFreshness.FRESH
+        and bool(catalog.models)
+    )
+
+
 def _plugin_keys(
     name: str, credentials: Sequence[UserCredential], native: CredentialProvider | None
 ) -> list[UserCredential]:
@@ -574,28 +584,48 @@ async def list_agent_roster(
         by_provider: dict[CredentialProvider, list[UserCredential]] = {}
         for credential, _row in byok_credentials:
             by_provider.setdefault(credential.provider, []).append(credential)
+
+        async def own_key_lists(
+            pairs: Sequence[tuple[UserCredential, Any]],
+        ) -> dict[UUID, ModelCatalog]:
+            """Each key's own listing, the keys read together."""
+            listings = await asyncio.gather(
+                *(
+                    catalogs.own_key_catalog(
+                        row.id,
+                        credential=credential_ref(credential),
+                        freshness=FreshnessRequirement.DISPLAY_ALLOW_STALE,
+                    )
+                    for credential, row in pairs
+                )
+            )
+            return {
+                credential.credential_id: listing
+                for (credential, _row), listing in zip(pairs, listings, strict=True)
+            }
+
         # Only named keys and each provider's default key (newest if none) are listed;
         # every key is still a route, and a first pick takes the newest (#1784).
         listed = credential_ids | {
             (preferred_credential(keys) or keys[0]).credential_id
             for keys in by_provider.values()
         }
-        read = [pair for pair in byok_credentials if pair[0].credential_id in listed]
-        fetched = dict(
-            zip(
-                (credential.credential_id for credential, _row in read),
-                await asyncio.gather(
-                    *(
-                        catalogs.own_key_catalog(
-                            row.id,
-                            credential=credential_ref(credential),
-                            freshness=FreshnessRequirement.DISPLAY_ALLOW_STALE,
-                        )
-                        for credential, row in read
-                    )
-                ),
-                strict=True,
-            )
+        fetched = await own_key_lists(
+            [pair for pair in byok_credentials if pair[0].credential_id in listed]
+        )
+        # When none of a provider's listed keys offers a model, its other keys are
+        # listed too, so a first pick still finds one if the default or newest has none.
+        bare = {
+            provider
+            for provider, keys in by_provider.items()
+            if not any(_lists_models(fetched.get(key.credential_id)) for key in keys)
+        }
+        fetched |= await own_key_lists(
+            [
+                pair
+                for pair in byok_credentials
+                if pair[0].provider in bare and pair[0].credential_id not in fetched
+            ]
         )
         for credential, _row in byok_credentials:
             cheaper_catalog = fetched.get(credential.credential_id)
@@ -638,6 +668,16 @@ async def list_agent_roster(
         # The public OpenRouter list every key enumerates (193); a choice's
         # catalog is that list filtered through the pinned Harbor route.
         public_openrouter = openrouter_catalog or platform_openrouter_catalog
+        listed_row = catalogs.provider_for_harness(definition.name)
+        if (
+            include_models
+            and harness_version is not None
+            and listed_row is not None
+            and listed_row.catalog_source is CatalogSource.USER_LISTED
+            and any(key.provider is listed_row.credential_provider for key in offered)
+        ):
+            # An uncataloged release is refused even when no list is derived (#1784).
+            await listing_key(session, listed_row, harness_version)
 
         # Sequential on purpose: each call may refresh() a row on the shared
         # AsyncSession, which forbids concurrent operations (Devin, PR 379 r3).
@@ -645,9 +685,8 @@ async def list_agent_roster(
         native_catalogs: dict[UUID, AgentModelCatalogRead] = {}
         for credential in offered:
             # Every key is offered; only preferred and named ones cost a read (#1784).
-            # Review (#1784) asked for the old default: the web is the only reader of
-            # these lists and names each card's key, no CLI reads them, and the owner
-            # chose no legacy path (2026-11-14).
+            # A read naming no key gets no other key's list, because the web, the only
+            # reader of these lists, names each card's key and no CLI reads them.
             if not include_models or (
                 credential is not runnable_selected
                 and credential.credential_id not in credential_ids
@@ -781,9 +820,7 @@ async def list_agent_roster(
             else []
         )
         for cheaper_credential, cheaper in byok_catalogs:
-            if cheaper is not None and (
-                cheaper.freshness is not CatalogFreshness.FRESH or not cheaper.models
-            ):
+            if cheaper is not None and not _lists_models(cheaper):
                 continue
             if cheaper_credential.provider is native_key_provider(definition):
                 continue  # this harness takes that provider's key natively
