@@ -1408,7 +1408,7 @@ async def test_cli_completed_grades_match_benchmark_counts_and_pagination(
 
 
 @pytest.mark.parametrize(
-    "error", [None, "AgentTimeoutError", "NonZeroAgentExitCodeError"]
+    "error", [None, "AgentTimeoutError", "AgentSafetyRefusalError"]
 )
 async def test_replay_repairs_zero_usage_projection_when_trajectory_proves_calls(
     session, users, tmp_path: Path, error
@@ -1418,7 +1418,6 @@ async def test_replay_repairs_zero_usage_projection_when_trajectory_proves_calls
     await _publication(session)
     inventory = _inventory(tmp_path)
     first = inventory.trials[0]
-    exit_error = error == "NonZeroAgentExitCodeError"
     typed_evidence = _typed_calls_evidence(first.source_trial_dir)
     failed_payload = {
         **first.trial_candidate.result,
@@ -1428,10 +1427,7 @@ async def test_replay_repairs_zero_usage_projection_when_trajectory_proves_calls
             "n_cache_tokens": 0,
             "n_output_tokens": 0,
         },
-        "agent_execution": {
-            **({"started_at": "2026-08-25T22:00:00Z"} if exit_error else {}),
-            "finished_at": "2026-08-25T22:03:16Z",
-        },
+        "agent_execution": {"finished_at": "2026-08-25T22:03:16Z"},
     }
     from ge_api.services.cli_run_artifacts import _artifact_digest
 
@@ -1468,9 +1464,8 @@ async def test_replay_repairs_zero_usage_projection_when_trajectory_proves_calls
             TrialReward.dimension == "reward",
         )
     )
-    # An ungraded exit keeps the grader's reward at ingest; its job is what failed.
     assert reward is not None
-    assert reward.status == ("scored" if exit_error else "errored")
+    assert reward.status == "errored"
     job_id = cli_run_import.projected_job_id(
         CLI_TASK_RUN, first.source_harbor_job_id, first.source_trial_id
     )
@@ -2420,39 +2415,51 @@ def test_import_status_accepts_successfully_graded_agent_timeout(score):
     assert cli_run_import._status(payload) == RunStatus.FAILED
 
 
-@pytest.mark.parametrize(("calls", "status"), [(2, "succeeded"), (0, "failed")])
-def test_import_status_counts_a_trajectory_call_for_a_non_zero_exit(calls, status):
-    """As ingestion does: a subscription CLI that exited non-zero with null counters
-    but whose retained trajectory shows model calls keeps its grade on import."""
+@pytest.mark.parametrize(
+    ("error", "status"),
+    [
+        ("AgentSafetyRefusalError", "succeeded"),
+        ("NonZeroAgentExitCodeError", "failed"),
+    ],
+)
+def test_import_status_follows_harbor_for_an_agent_error(error, status):
+    """As ingestion does: an imported refusal keeps its grade and a non-zero exit after
+    model calls does not, as Harbor's table counts their rewards (issue 1863)."""
     payload = {
         "finished_at": "2026-10-07T13:00:00Z",
-        "exception_info": {"exception_type": "NonZeroAgentExitCodeError"},
+        "exception_info": {"exception_type": error},
         "verifier_result": {"rewards": {"reward": 0.5}},
         "agent_result": {
-            "n_input_tokens": None,
-            "n_cache_tokens": None,
-            "n_output_tokens": None,
+            "n_input_tokens": 120,
+            "n_cache_tokens": 0,
+            "n_output_tokens": 40,
         },
         "agent_execution": {
             "started_at": "2026-10-07T12:50:00Z",
             "finished_at": "2026-10-07T12:59:00Z",
         },
     }
-    evidence = _TrialEvidence(
-        authority="host_attested",
-        agent_model_calls=calls,
-        agent_model_calls_trusted=True,
-    )
+    evidence = _TrialEvidence(authority="host_attested")
     assert cli_run_import._status(payload, evidence=evidence) == RunStatus(status)
 
 
-@pytest.mark.parametrize("counter", [0, None])
-def test_typed_calls_that_rescue_a_non_zero_exit_are_bound(counter):
-    """Calls that alone make a zero- or null-counter non-zero exit count get the same
-    digest and source checks as the calls that rescue a model-free run."""
+@pytest.mark.parametrize(
+    ("error", "counter", "bound"),
+    [
+        ("AgentSafetyRefusalError", 0, True),
+        ("AgentSafetyRefusalError", None, False),
+        ("NonZeroAgentExitCodeError", 0, False),
+        ("NonZeroAgentExitCodeError", None, False),
+    ],
+)
+def test_typed_calls_are_bound_only_when_they_rescue_a_zero_counter_run(
+    error, counter, bound
+):
+    """Calls that keep a zero-counter refusal from failing get the digest and source
+    checks; a non-zero exit never counts, so its calls rescue nothing."""
     result = {
         "finished_at": "2026-10-07T13:00:00Z",
-        "exception_info": {"exception_type": "NonZeroAgentExitCodeError"},
+        "exception_info": {"exception_type": error},
         "verifier_result": {"rewards": {"reward": 0.5}},
         "agent_result": {
             "n_input_tokens": counter,
@@ -2467,7 +2474,7 @@ def test_typed_calls_that_rescue_a_non_zero_exit_are_bound(counter):
     candidate = SimpleNamespace(
         result=result, evidence=_TrialEvidence(agent_model_calls=3)
     )
-    assert cli_run_import._typed_calls_rescue_usage(candidate)
+    assert cli_run_import._typed_calls_rescue_usage(candidate) is bound
 
 
 def test_import_status_does_not_hide_timeout_with_errored_grading():

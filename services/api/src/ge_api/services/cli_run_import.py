@@ -70,7 +70,6 @@ from ge_core.harbor.attempt_outcome import (
     classify_grader_refusal,
     classify_step_failures,
     classify_verifier_phase,
-    scored_agent_error,
 )
 from ge_core.harbor.harness_releases import harness_release, pinned_version
 from ge_core.harbor.trajectory_metrics import RETAINED_METRICS_KEY
@@ -366,7 +365,8 @@ def _payload_uuid(payload: dict, field: str) -> UUID | None:
 
 
 def _status(payload: dict, *, evidence: _TrialEvidence | None = None) -> RunStatus:
-    """Successful grading makes an agent time limit a completed imported run."""
+    """Successful grading makes an agent error Harbor counts (a time limit, a refusal)
+    a completed imported run."""
     agent_record = evidence.agent_record if evidence else None
     if classify_step_failures(payload, agent_record=agent_record) is not None:
         return RunStatus.FAILED
@@ -630,19 +630,11 @@ def _validate_batch_call_source(artifact) -> None:
 
 
 def _typed_calls_rescue_usage(candidate) -> bool:
-    """Bind retained typed calls whenever they rescue a model-free source record or
-    are what makes a non-zero agent exit count."""
+    """Bind retained typed calls whenever they rescue a model-free source record."""
     evidence = candidate.evidence
     if not (evidence.agent_model_calls or 0) > 0:
         return False
     scored_error = _scored_error(candidate.result, evidence)
-    # Deliberately without the calls: does the exit count only because of them?
-    if scored_error and not scored_agent_error(
-        candidate.result,
-        agent_record=evidence.agent_record,
-        reward_errors=evidence.reward_errors,
-    ):
-        return True
     payload = (
         evidence.agent_record if evidence.agent_record is not None else candidate.result
     )

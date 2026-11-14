@@ -32,16 +32,15 @@ from ge_core.harbor.attempt_outcome import (
     ATTEMPT_FAILURE_KEY,
     ATTEMPT_OUTCOME_KEY,
     GRADED_AGENT_ERROR_TYPES,
-    GRADED_ZERO_KEYS,
     NO_ANSWER,
     SCORE_REASON_KEY,
+    TIMEOUT_ZERO_KEY,
     AttemptFailure,
     classify_agent_phase,
     classify_grader_attestation,
     classify_score_reason,
     classify_step_failures,
     graded_agent_error,
-    graded_zero_key,
     scored_agent_error,
     ungraded_agent_error,
 )
@@ -158,7 +157,7 @@ async def backfill_attempt_outcomes(
     for trial in trials:
         payload = dict(trial.harbor_payload or {})
         # The timeout repair above never promotes a step-failed trial: its
-        # `_finished_graded_agent_error` rejects any step exception but a timeout.
+        # `_finished_graded_agent_error` rejects a step exception Harbor does not count.
         failure = classify_step_failures(payload) or classify_agent_phase(
             payload, gateway_requests=_gateway_requests(payload)
         )
@@ -351,7 +350,7 @@ async def _retained_no_answer(
 
 
 def _graded_failure_record(payload: dict) -> dict | None:
-    """The agent record rebuilt from a stored failure whose error Harbor grades; a
+    """The agent record rebuilt from a stored failure whose reward Harbor counts; a
     split run's grader trial keeps only that failure's message."""
     failure = payload.get(ATTEMPT_FAILURE_KEY)
     if not isinstance(failure, dict) or failure.get("code") != AGENT_ENVIRONMENT_ERROR:
@@ -441,8 +440,8 @@ async def _rescore_failed_graded_agent_errors(
     job_id: UUID | None,
     dry_run: bool,
 ) -> tuple[list[UUID], list[UUID]]:
-    """Rescore attempts ingest failed on an agent error Harbor grades (a non-zero exit
-    before 2026-11-02) when the agent made model calls and the grader ran."""
+    """Rescore attempts ingest failed on an agent error whose reward Harbor counts (a
+    refusal before issue 1863) when the agent made model calls and the grader ran."""
     message = Trial.harbor_payload[ATTEMPT_FAILURE_KEY]["message"].astext
     failed = (
         Trial.harbor_payload[ATTEMPT_OUTCOME_KEY].astext == "failed",
@@ -574,7 +573,7 @@ async def _backfill_graded_agent_errors(
             payload = dict(trial.harbor_payload or {})
             # Ingestion's mark is trusted; a fresh 0 needs a null result (ingestion
             # failed a NOT SCORED one). Review: a stored failed attempt isn't re-read.
-            zero = any(payload.get(key) is True for key in GRADED_ZERO_KEYS) or (
+            zero = payload.get(TIMEOUT_ZERO_KEY) is True or (
                 payload.get("verifier_result") is None and ungraded_agent_error(payload)
             )
             if (
@@ -606,7 +605,7 @@ async def _backfill_graded_agent_errors(
                         status=RewardStatus.SCORED,
                     )
                 )
-                payload[graded_zero_key(payload)] = True
+                payload[TIMEOUT_ZERO_KEY] = True
                 trial.harbor_payload = payload
             elif (
                 not rewards

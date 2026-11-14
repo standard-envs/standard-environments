@@ -6,31 +6,10 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from enum import StrEnum
 
-RETRYABLE_GRADING_EXCEPTIONS = frozenset(
-    {
-        "VerifierTimeoutError",
-        "VerifierTransportError",
-        "ApiUsageLimitError",
-        "TaskImageBuildSetupError",
-    }
-)
+from ge_core.harbor.error_policy import retry_can_help
+
 #: `harbor.trial.regrade` refusing a record it cannot grade with a task version.
 REGRADE_ERROR = "RegradeError"
-#: Harbor's grader exceptions a retry cannot fix (`harbor.verifier.verifier`, and
-#: `harbor.trial.regrade` refusing a record that lacks a verifier input).
-NONRETRYABLE_GRADING_EXCEPTIONS = frozenset(
-    {
-        "AddTestsDirError",
-        "DownloadVerifierDirError",
-        REGRADE_ERROR,
-        "RewardFileEmptyError",
-        "RewardFileNotFoundError",
-        "VerifierOutputParseError",
-    }
-)
-NONRETRYABLE_AGENT_EXCEPTIONS = frozenset(
-    {"AgentAuthenticationError", "AgentSafetyRefusalError", "ModelNotFoundError"}
-)
 
 
 class RetryDisposition(StrEnum):
@@ -425,11 +404,13 @@ def retryable_per_policy(
 def grading_failure_is_retryable(
     exception_type: str | None, *, reward_error: bool
 ) -> bool:
-    return reward_error or exception_type in RETRYABLE_GRADING_EXCEPTIONS
+    """A judge's reward error retries; a grader exception retries as its row says."""
+    return reward_error or retry_can_help(exception_type)
 
 
 def agent_failure_is_retryable(exception_types: Iterable[str | None]) -> bool:
+    """Failed agent trials retry unless one recorded an exception Harbor won't retry."""
     values = tuple(exception_types)
     return bool(values) and not any(
-        value in NONRETRYABLE_AGENT_EXCEPTIONS for value in values
+        value is not None and not retry_can_help(value) for value in values
     )

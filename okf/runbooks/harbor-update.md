@@ -142,16 +142,17 @@ git -C <fork checkout> log --oneline <current pin>..origin/patched/<tag>
 ```
 
 A pin move changes only the pin lines and `uv.lock`, which no Harbor test names. The
-push hook runs these eight on any `uv.lock` change (`HARBOR_READERS` in
+push hook runs these nine on any `uv.lock` change (`HARBOR_READERS` in
 `scripts/run_touched_tests.py`). Measured 2026-11-11 on two workers: 326 tests in
 22 s for the first five in ge-core (`test_harbor_pin_artifacts.py` adds under a second;
-`test_harbor_pin_refusals.py` ran 7 tests in 1.3 s on 2026-11-13), 84 tests in 39 s for the roster.
+`test_harbor_pin_refusals.py` ran 7 tests in 1.3 s on 2026-11-13, `test_error_policy.py` 62 in 0.2 s on 2026-11-14), 84 tests in 39 s for the roster.
 
 | Test | What a red result means |
 |---|---|
 | `test_harness_launch_snapshot.py` | a CLI is started with a different command, env or config for a model name or key GE sends |
 | `test_harness_registry_integrity.py` | a harness row's facts no longer match Harbor's source (a quoted line moved), so discovery would refuse the pin |
 | `test_harbor_pin.py` | the pin lines, the lock and the installed Harbor disagree |
+| `test_error_policy.py` | Harbor's error policy table (`harbor/models/trial/error_policy.py`) moved, was renamed or changed a row SE reads at runtime: which agent errors count their reward and which failures retry (issue 1863) |
 | `test_harbor_pin_artifacts.py` | the installed Harbor drops a sidecar's restored reward, no longer holds artifact paths inside the artifacts dir, follows a link swapped into a mounted entry (or skips a host fault as if it were one), or no longer hands a mounted verifier dir back before the reward is read |
 | `test_harbor_pin_refusals.py` | the installed Reward Kit no longer grades a part the provider refused as too large in halves or sends a refused system-only request again with a user turn, Codex has no home when the agent cannot enter `/installed-agent`, or Claude Code starts under a task's `LD_PRELOAD` |
 | `test_harness_host_coverage.py` | a harness GE offers has no host coverage behind an allowlist |

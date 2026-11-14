@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from harbor.models.trial.error_policy import ERROR_POLICIES, policy_for
 
 from ge_core.harbor.attempt_outcome import (
     AGENT_ENVIRONMENT_ERROR,
@@ -964,24 +965,74 @@ _SPLIT_GRADE = {
 }
 
 
-def test_graded_agent_errors_are_harbors_own_list():
-    """GE grades after exactly the agent errors Harbor grades after."""
-    from harbor.trial.verification import GRADED_AGENT_ERRORS
-
+def test_counted_agent_errors_are_harbors_reward_valid_rows():
+    """GE counts exactly the agent errors whose reward Harbor's pinned table counts."""
     from ge_core.harbor.attempt_outcome import GRADED_AGENT_ERROR_TYPES
 
-    assert {e.__name__ for e in GRADED_AGENT_ERRORS} == GRADED_AGENT_ERROR_TYPES
-    assert "NonZeroAgentExitCodeError" in GRADED_AGENT_ERROR_TYPES
+    assert {
+        name for name, row in ERROR_POLICIES.items() if row.reward_valid
+    } == GRADED_AGENT_ERROR_TYPES
+    assert "NonZeroAgentExitCodeError" not in GRADED_AGENT_ERROR_TYPES
 
 
-def test_a_non_zero_agent_exit_with_a_reward_is_graded():
-    """Harbor still grades after a non-zero exit, so the grader's reward counts."""
+#: A split run's agent record when the model refused the task (trial 804d2bd2): the
+#: agent ran and called the model, and Harbor labelled the refusal.
+_REFUSED_AGENT = {
+    **_NON_ZERO_AGENT,
+    "exception_info": {
+        "exception_type": "AgentSafetyRefusalError",
+        "exception_message": "Command failed (exit 1): claude ... refused the request",
+    },
+}
+
+
+def test_a_split_agent_refusal_with_a_reward_counts():
+    """Harbor counts a refusal's reward, so the grader's 0.0 is the attempt's score."""
+    from ge_core.harbor.attempt_outcome import graded_agent_error, scored_agent_error
+
+    assert graded_agent_error(_SPLIT_GRADE, agent_record=_REFUSED_AGENT)
+    assert scored_agent_error(_SPLIT_GRADE, agent_record=_REFUSED_AGENT)
+
+
+@pytest.mark.parametrize(
+    "exception_type",
+    sorted(name for name, row in ERROR_POLICIES.items() if row.reward_valid),
+)
+def test_every_reward_valid_harbor_error_counts(exception_type):
+    """Every row whose reward Harbor counts is counted on a one-machine trial."""
     from ge_core.harbor.attempt_outcome import graded_agent_error
 
-    assert graded_agent_error(_SPLIT_GRADE, agent_record=_NON_ZERO_AGENT)
-    # A one-machine trial result carries the agent's own execution and usage.
-    one_machine = {**_SPLIT_GRADE, **_NON_ZERO_AGENT}
-    assert graded_agent_error(one_machine)
+    trial = {
+        **_SPLIT_GRADE,
+        **_NON_ZERO_AGENT,
+        "exception_info": {"exception_type": exception_type},
+    }
+    assert graded_agent_error(trial)
+
+
+#: A split agent record whose CLI exited after the task was done (trial 3e8b8798): the
+#: account's 5-hour limit stopped claude-code after 23 turns, and the grader gave 0.998.
+_EXIT_AFTER_WORK = {
+    **_NON_ZERO_AGENT,
+    "exception_info": {
+        "exception_type": "NonZeroAgentExitCodeError",
+        "exception_message": (
+            'Command failed (exit 1): claude --verbose ... stdout: {"num_turns":23,'
+            '"api_error_status":429,"api_error":"usage_limit_reached","result":'
+            '"You\'ve hit your 5-hour limit"} stderr: None'
+        ),
+    },
+}
+
+
+def test_a_split_exit_after_work_is_not_scored():
+    """At the pin a non-zero exit's reward does not count, however much work it left."""
+    from ge_core.harbor.attempt_outcome import graded_agent_error, scored_agent_error
+
+    finished = {**_SPLIT_GRADE, "verifier_result": {"rewards": {"reward": 0.998}}}
+    assert not graded_agent_error(finished, agent_record=_EXIT_AFTER_WORK)
+    assert not scored_agent_error(finished, agent_record=_EXIT_AFTER_WORK)
+    assert not graded_agent_error({**finished, **_EXIT_AFTER_WORK})
 
 
 #: Agent records of non-zero exits Harbor raised before any model call: an install that
@@ -1027,29 +1078,69 @@ def test_a_non_zero_exit_raised_in_agent_setup_is_not_graded():
     )
 
 
+#: The principal's case (job 33c75f86, 2026-11-14): the claude-code install exited
+#: non-zero in agent setup, so the agent never ran; the stored message, trimmed.
+EACCES_INSTALL_EXIT = (
+    "NonZeroAgentExitCodeError: Command failed (exit 1): set -euo pipefail; if command"
+    " -v apk &> /dev/null; then npm install -g @anthropic-ai/claude-code@2.1.322; else"
+    " cur … claude --version stdout: Setting up Claude Code... Installing Claude Code"
+    " native build 2.1.322... ✘ Installation failed EACCES: permission denied, mkdir"
+    " '/var/lib/claude' stderr: None"
+)
+_EACCES_INSTALL_AGENT = {
+    **_SETUP_EXIT,
+    "exception_info": {
+        "exception_type": "NonZeroAgentExitCodeError",
+        "exception_message": EACCES_INSTALL_EXIT.split(": ", 1)[1],
+    },
+}
+
+
+@pytest.mark.parametrize(
+    "trial, agent_record",
+    [
+        # Split: the grader VM graded anyway and wrote 0.0 beside the agent record.
+        (_SPLIT_GRADE, _EACCES_INSTALL_AGENT),
+        # One machine: Harbor skips the agent and the verifier after a setup failure.
+        (
+            {
+                **_SPLIT_GRADE,
+                **_EACCES_INSTALL_AGENT,
+                "verifier": None,
+                "verifier_result": None,
+            },
+            None,
+        ),
+    ],
+)
+def test_an_install_exit_never_scores(trial, agent_record):
+    """An install that failed in setup is an input error: never a score and never a 0,
+    on either lane, and the attempt stays a retryable environment failure."""
+    from ge_core.harbor.attempt_outcome import (
+        classify_agent_record,
+        graded_agent_error,
+        scored_agent_error,
+        ungraded_agent_error,
+    )
+
+    for counts in (graded_agent_error, ungraded_agent_error, scored_agent_error):
+        assert not counts(trial, agent_record=agent_record)
+    failure = classify_agent_record(agent_record or trial)
+    assert failure is not None
+    assert (failure.code, failure.retryable) == (AGENT_ENVIRONMENT_ERROR, True)
+
+
 def test_a_non_zero_exit_with_no_recorded_model_call_is_not_graded():
-    """A non-zero exit is graded only when its record shows model calls: a run that
-    exited before calling a model (a missing binary) left no work to grade."""
+    """A run that exited before calling a model (a missing binary) is not graded."""
     from ge_core.harbor.attempt_outcome import graded_agent_error
 
     assert not graded_agent_error(_SPLIT_GRADE, agent_record=_UNMETERED_EXIT)
-    one_machine = {**_SPLIT_GRADE, **_UNMETERED_EXIT}
-    assert not graded_agent_error(one_machine)
-    assert not graded_agent_error(one_machine, model_calls=0)
-
-
-def test_a_non_zero_exit_whose_trusted_trajectory_called_a_model_is_graded():
-    """Harbor left the counters null, but the attested trajectory shows model calls:
-    the agent left a trace, so its grade stands, as ingestion's phase check reads it."""
-    from ge_core.harbor.attempt_outcome import graded_agent_error
-
-    assert graded_agent_error(_SPLIT_GRADE, agent_record=_UNMETERED_EXIT, model_calls=3)
-    assert graded_agent_error({**_SPLIT_GRADE, **_UNMETERED_EXIT}, model_calls=3)
+    assert not graded_agent_error({**_SPLIT_GRADE, **_UNMETERED_EXIT})
 
 
 def test_a_step_that_exited_non_zero_is_not_a_graded_agent_error():
-    """A failed step fails the attempt (2026-10-14), so a step's non-zero exit is not
-    graded even though the same error on the whole trial is."""
+    """A failed step fails the attempt (2026-10-14), and Harbor's table does not count
+    a non-zero exit's reward on the trial either."""
     from ge_core.harbor.attempt_outcome import graded_agent_error
 
     step = {"step_name": "security", **_NON_ZERO_AGENT}
@@ -1058,19 +1149,20 @@ def test_a_step_that_exited_non_zero_is_not_a_graded_agent_error():
     assert not graded_agent_error(_SPLIT_GRADE, agent_record={"step_results": [step]})
 
 
-def test_a_non_zero_agent_exit_with_no_reward_scores_zero():
-    """The grader started and wrote nothing: as for a timeout, the attempt scores 0."""
+def test_a_non_zero_agent_exit_with_no_reward_is_not_scored():
+    """The grader started and wrote nothing after a non-zero exit: no reward Harbor
+    counts, so SE writes no 0 for it."""
     from ge_core.harbor.attempt_outcome import scored_agent_error, ungraded_agent_error
 
     rewardless = {**_SPLIT_GRADE, "verifier_result": None}
-    assert ungraded_agent_error(rewardless, agent_record=_NON_ZERO_AGENT)
-    assert scored_agent_error(rewardless, agent_record=_NON_ZERO_AGENT)
+    assert not ungraded_agent_error(rewardless, agent_record=_NON_ZERO_AGENT)
+    assert not scored_agent_error(rewardless, agent_record=_NON_ZERO_AGENT)
 
 
-def test_a_non_zero_agent_exit_with_no_model_call_stays_failed():
+def test_a_refusal_with_no_model_call_stays_failed():
     """No model call means the agent never worked, whatever error it ended on."""
     no_calls = {
-        **_NON_ZERO_AGENT,
+        **_REFUSED_AGENT,
         "agent_result": {
             "n_input_tokens": 0,
             "n_cache_tokens": 0,
@@ -1079,7 +1171,18 @@ def test_a_non_zero_agent_exit_with_no_model_call_stays_failed():
     }
     failure = classify_agent_phase(no_calls, graded_error=True)
     assert failure is not None and failure.code == AGENT_NO_MODEL_CALLS
-    assert classify_agent_phase(_NON_ZERO_AGENT, graded_error=True) is None
+    assert classify_agent_phase(_REFUSED_AGENT, graded_error=True) is None
+
+
+@pytest.mark.parametrize("name", sorted(ERROR_POLICIES))
+def test_agent_record_retry_follows_harbor(name):
+    """A split agent record's retry flag is Harbor's row for its exception."""
+    from ge_core.harbor.attempt_outcome import classify_agent_record
+
+    failure = classify_agent_record(
+        {"exception_info": {"exception_type": name, "exception_message": "x"}}
+    )
+    assert failure is not None and failure.retryable is policy_for(name).retry
 
 
 @pytest.mark.parametrize(
@@ -1397,10 +1500,15 @@ def test_clean_steps_and_a_step_agent_timeout_still_score() -> None:
 
 @pytest.mark.parametrize(
     ("exception_type", "retryable"),
-    [("VerifierTimeoutError", True), ("RewardFileNotFoundError", False)],
+    [
+        ("VerifierTimeoutError", False),
+        ("RewardFileNotFoundError", False),
+        ("AddTestsDirError", True),
+    ],
 )
 def test_a_step_whose_grader_raised_fails_the_verifier_phase(exception_type, retryable):
-    """Harbor records a step's grader exception in the step; it is not an agent's."""
+    """Harbor records a step's grader exception in the step; it is not an agent's, and
+    whether a retry can help is Harbor's row for it."""
     info = {"exception_type": exception_type, "exception_message": "no reward"}
     trial = {"step_results": [_step("security"), _step("validator", info, None)]}
 
@@ -1520,7 +1628,7 @@ def test_a_run_cancelled_after_a_failed_step_stays_cancelled() -> None:
 
 @pytest.mark.parametrize("kind", ["VerifierTransportError", "ApiUsageLimitError"])
 def test_every_registered_grading_exception_fails_a_steps_verifier_phase(kind):
-    """The step classifier reads retry_policy's grading registry, not its own table."""
+    """A grader exception fails the step's verifier phase, retried as Harbor says."""
     info = {"exception_type": kind, "exception_message": "judge unreachable"}
     trial = {"step_results": [_step("validator", info, None)]}
 
@@ -1554,13 +1662,42 @@ def test_several_failed_steps_decide_phase_and_retry_together() -> None:
 
 @pytest.mark.parametrize("kind", ["AgentAuthenticationError", "ModelNotFoundError"])
 def test_a_steps_nonretryable_agent_exception_is_not_retried(kind):
-    """retry_policy's non-retryable agent exceptions stay non-retryable in a step."""
+    """An agent exception Harbor does not retry stays non-retryable in a step."""
     info = {"exception_type": kind, "exception_message": "no"}
     trial = {"step_results": [_step("security", info, None)]}
 
     failure = classify_step_failures(trial)
 
     assert failure is not None and failure.retryable is False
+
+
+def test_a_refusal_step_does_not_fail_a_multi_step_trial() -> None:
+    """A step whose reward Harbor counts (a refusal) is graded like a timed-out step;
+    a step that exited non-zero still fails the attempt (2026-10-14)."""
+    from ge_core.harbor.attempt_outcome import graded_agent_error
+
+    refused = {"exception_type": "AgentSafetyRefusalError", "exception_message": "no"}
+    crashed = {"exception_type": "NonZeroAgentExitCodeError", "exception_message": "x"}
+    stepped = {
+        **_SPLIT_GRADE,
+        "step_results": [_step("security", refused, None), _step("tests", None, None)],
+    }
+
+    assert classify_step_failures(stepped) is None
+    assert graded_agent_error(stepped)
+    failed = classify_step_failures({"step_results": [_step("security", crashed)]})
+    assert failed is not None and failed.phase == "agent"
+
+
+def test_a_refusal_beside_an_uncounted_exception_fails() -> None:
+    """Every recorded exception must be one whose reward Harbor counts."""
+    from ge_core.harbor.attempt_outcome import graded_agent_error, scored_agent_error
+
+    crashed = {"exception_type": "NonZeroAgentExitCodeError", "exception_message": "x"}
+    mixed = {**_SPLIT_GRADE, "step_results": [_step("security", crashed)]}
+
+    assert not graded_agent_error(mixed, agent_record=_REFUSED_AGENT)
+    assert not scored_agent_error(mixed, agent_record=_REFUSED_AGENT)
 
 
 #: Harbor's agent-exit message as job 6157b8a4 recorded it (2026-10-25): the command

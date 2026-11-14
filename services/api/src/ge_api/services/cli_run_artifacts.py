@@ -1241,13 +1241,11 @@ def _inventory_dataset(
 
 
 def _scored_error(payload: Mapping[str, Any], evidence: _TrialEvidence | None) -> bool:
-    """`scored_agent_error` with every input the evidence carries, its typed calls
-    included; admin import validation binds those calls before they are trusted."""
+    """`scored_agent_error` with the evidence's agent record and reward errors."""
     return scored_agent_error(
         payload,
         agent_record=evidence.agent_record if evidence else None,
         reward_errors=evidence.reward_errors if evidence else None,
-        model_calls=evidence.agent_model_calls if evidence else None,
     )
 
 
@@ -1258,7 +1256,6 @@ def _scored_result(candidate: _TrialCandidate) -> Mapping[str, Any]:
         cast(Mapping[str, Any], candidate.result),
         agent_record=evidence.agent_record,
         reward_errors=evidence.reward_errors,
-        model_calls=evidence.agent_model_calls,
     )
 
 
@@ -1295,7 +1292,6 @@ def _validate_completed_grade(candidate: _TrialCandidate) -> None:
         payload,
         agent_record=evidence.agent_record,
         reward_errors=evidence.reward_errors,
-        model_calls=evidence.agent_model_calls,
     )
     if payload.get("exception_info") and not scored_error:
         raise ValueError("trial failed or has no result")
