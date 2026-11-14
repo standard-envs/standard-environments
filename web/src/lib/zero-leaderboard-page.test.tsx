@@ -283,6 +283,68 @@ it("re-reads once when a first marked row's page also changes before the read in
   expect(invalidate).toHaveBeenCalledTimes(1);
 });
 
+/** A key switched away and back starts afresh, so its next change still re-reads. */
+it("re-reads a page whose query key switched away and back", () => {
+  const replica = pageReplica((args) => pageRow(args, { scoresUpdating: true }));
+  synced.zero = replica;
+  const client = new QueryClient();
+  const invalidate = vi.spyOn(client, "invalidateQueries").mockResolvedValue();
+  /** Wire the follower as the leaderboard panels do, under the named key. */
+  function Follower({ name }: { name: string }) {
+    useRestFollowsStoredRow(["rest", name], useZeroLeaderboardPage({ benchmarkId: PAGE_BENCHMARK, sort: ["mean_score:desc", "rank:asc"] }));
+    return null;
+  }
+  const view = render(<QueryClientProvider client={client}><Follower name="a" /></QueryClientProvider>);
+  act(() => replica.publish((args) => pageRow(args, { scoresUpdating: true, total: 99 })));
+  expect(invalidate).toHaveBeenCalledTimes(1);
+  view.rerender(<QueryClientProvider client={client}><Follower name="b" /></QueryClientProvider>);
+  view.rerender(<QueryClientProvider client={client}><Follower name="a" /></QueryClientProvider>);
+  act(() => replica.publish((args) => pageRow(args, { scoresUpdating: true, total: 98 })));
+  expect(invalidate).toHaveBeenCalledTimes(2);
+});
+
+/** TanStack cancels and restarts a re-read that has data, so waiting for it would only delay the fresh page. */
+it("re-reads at once when the stamp moves during a re-read that already has data", () => {
+  const replica = pageReplica((args) => pageRow(args, { calculation: 1 }));
+  synced.zero = replica;
+  const client = new QueryClient();
+  client.setQueryData(["rest", "page"], { items: [], computed_at: new Date(1000).toISOString() });
+  void client.fetchQuery({ queryKey: ["rest", "page"], queryFn: () => new Promise<object>(() => undefined) });
+  // Not mocked: the real invalidation is what notifies the cache.
+  const invalidate = vi.spyOn(client, "invalidateQueries");
+  /** Wire the follower as the leaderboard panels do. */
+  function Follower() {
+    useRestFollowsStoredRow(["rest", "page"], useZeroLeaderboardPage({ benchmarkId: PAGE_BENCHMARK, sort: ["mean_score:desc", "rank:asc"] }));
+    return null;
+  }
+  render(<QueryClientProvider client={client}><Follower /></QueryClientProvider>);
+  expect(client.getQueryState(["rest", "page"])?.fetchStatus).toBe("fetching");
+  act(() => replica.publish((args) => pageRow(args, { calculation: 2 })));
+  expect(invalidate).toHaveBeenCalledTimes(1);
+});
+
+/** The first row needs nothing, since REST already answered with its stamp; the stale flip still re-reads, once. */
+it("re-reads once for a first row that REST's settled answer covers, arriving with a stale flip", async () => {
+  const replica = pageReplica(() => undefined);
+  synced.zero = replica;
+  const client = new QueryClient();
+  client.setQueryData(["rest", "page"], { items: [], computed_at: new Date(1000).toISOString() });
+  // Not mocked: the real invalidation is what notifies the cache.
+  const invalidate = vi.spyOn(client, "invalidateQueries");
+  /** Wire the follower as the leaderboard panels do. */
+  function Follower() {
+    useRestFollowsStoredRow(["rest", "page"], useZeroLeaderboardPage({ benchmarkId: PAGE_BENCHMARK, sort: ["mean_score:desc", "rank:asc"] }));
+    return null;
+  }
+  render(<QueryClientProvider client={client}><Follower /></QueryClientProvider>);
+  act(() => {
+    replica.publish((args) => pageRow(args, { calculation: 1 }));
+    replica.publish((args) => pageRow(args, { calculation: 1, scoresStale: true }));
+  });
+  await act(async () => { await Promise.resolve(); });
+  expect(invalidate).toHaveBeenCalledTimes(1);
+});
+
 it.each([
   ["re-reads it once when that answer predates the row", 500, 1],
   ["leaves it alone when that answer already carries the row's computation", 1000, 0],
