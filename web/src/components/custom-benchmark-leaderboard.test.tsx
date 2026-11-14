@@ -762,7 +762,7 @@ it("shows an in-progress row's usage over the tasks it covered, as Model groups 
     total_completion_seconds: 330, average_completion_seconds: 110, completion_duration_covered_attempts: 3,
   } })] }));
   const spent = await screen.findByText("tokens 500 · completion 1:50 · cost $0.60");
-  expect(spent.getAttribute("title")).not.toMatch(/No complete round|covered task|3 of 10/);
+  expect(spent.getAttribute("title")).toBe("Input: 3/3 complete attempts; output: 3/3; cached input: 3/3. Total tokens = input + output. Cached input is included in input. Cost: 3/3 attempts with known cost; 3/3 complete. Agent execution: 0/3 attempts. Trial completion: 3/3. Completion time includes setup and grading; queue time and earlier retries are excluded.");
 });
 
 

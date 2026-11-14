@@ -43,7 +43,7 @@ export function leaderboardDurationLabel(seconds: number | null | undefined): st
 /** Label the per-round tokens, completion time and cost cells; with no complete round they sum each covered task's mean, or show dashes when nothing was summed. */
 export function leaderboardRoundUsageCells(row: { completed_rounds: number }, usage?: LeaderboardUsage | null) {
   if (!row.completed_rounds && !usage?.per_round) return { title: leaderboardUsageTitle(usage), tokens: "—", duration: "—", cost: "—" };
-  // A summed row carries no coverage caveat by the principal's choice: its Tasks count (252/254) states the coverage.
+  // A summed row carries no coverage caveat: its Tasks count states the coverage.
   return {
     title: leaderboardUsageTitle(usage),
     tokens: usage ? leaderboardTokenLabel(usage.per_round?.total_tokens) : "Not recorded",

@@ -176,12 +176,11 @@ test("an unfinished row carries no coverage caveat, shown, spoken or in a title;
   view.setParts(stored, true);
   const [, partial] = [...table(root, "Leaderboard").querySelectorAll("tbody tr")];
   const tasks = partial.querySelectorAll("td")[4];
-  assert.match(tasks.textContent, /^1\/\d+$/);
-  assert.equal(tasks.querySelectorAll(".srOnly").length, 0);
-  for (const usage of [...partial.querySelectorAll("td")].slice(5, 8)) {
-    assert.doesNotMatch(usage.title, /Summed over|complete round|of \d+ tasks/);
-  }
-  assert.doesNotMatch(partial.textContent, / over \d+ of |task only|tasks only/);
+  assert.equal(tasks.textContent, `1/${row.task_count}`);
+  const usage = [...partial.querySelectorAll("td")].slice(5, 8);
+  assert.deepEqual(usage.map((cell) => cell.title), ["2,400 tokens", "", ""]);
+  // The tokens cell holds the compact count and, for a screen reader, the exact one.
+  assert.deepEqual(usage.map((cell) => cell.textContent), ["2.4K2,400", "2:00", "$0.50"]);
 });
 
 test("the merged model cell still offers the model, harness and reasoning sorts", () => {

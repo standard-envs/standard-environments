@@ -24,18 +24,16 @@ it("labels tokens, completion time and cost with no partial suffix when some att
 });
 
 it("fills an unfinished row's cells with its figures so far, with no coverage caveat", /** The Tasks column already shows 252/254. */ () => {
-  const sofar = { ...usage, rounds: 0, scored_attempts: 252 };
+  const sofar = { ...usage, rounds: 0, scored_attempts: 252, cost_covered_attempts: 252 };
   const cells = leaderboardRoundUsageCells(partialRow, sofar);
   expect([cells.tokens, cells.duration, cells.cost]).toEqual(["10,000", "1:00:00", "$12.50 estimated"]);
-  expect(cells.title).not.toMatch(/No complete round|covered task|no counted attempt|252 of 254/);
-  expect(cells.title).not.toContain("divided by rounds");
-  expect(cells.title).toContain("Completion time includes setup and grading; queue time and earlier retries are excluded.");
+  expect(cells.title).toBe("Input: 248/252 complete attempts; output: 248/252; cached input: 248/252. Total tokens = input + output. Cached input is included in input. Cost: 252/252 attempts with known cost; 248/252 complete. Agent execution: 0/252 attempts. Trial completion: 250/252. Completion time includes setup and grading; queue time and earlier retries are excluded.");
 });
 
 it("gives a row with nothing summed dashes and no coverage caveat", /** Its title explains the usage, not how many tasks lack an attempt. */ () => {
   const cells = leaderboardRoundUsageCells(partialRow, { ...usage, rounds: 0, per_round: null });
   expect([cells.tokens, cells.duration, cells.cost]).toEqual(["—", "—", "—"]);
-  expect(cells.title).not.toMatch(/No complete round|no counted attempt|252 of 254/);
+  expect(cells.title).toBe("Input: 248/254 complete attempts; output: 248/254; cached input: 248/254. Total tokens = input + output. Cached input is included in input. Cost: 254/254 attempts with known cost; 248/254 complete. Agent execution: 0/254 attempts. Trial completion: 250/254. Completion time includes setup and grading; queue time and earlier retries are excluded.");
 });
 
 it("writes an in-progress row's usage line with no coverage suffix", /** The row's own line already shows 252/254 tasks. */ () => {

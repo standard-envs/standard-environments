@@ -229,8 +229,7 @@ test("a model scored on fewer tasks than the pair holds gets no caveat on its ba
   await settle();
   const bar = chartOf(charts, "bar").last;
   const label = bar.yAxis.axisLabel.formatter(bar.yAxis.data[0], 0);
-  assert.doesNotMatch(label, /scored on|3 of 10/);
-  assert.equal(label.split("\n").length, 2, "a model line and its harness line");
+  assert.equal(label, "{name|model-4}\n{meta|codex / 1.0.0 · high}", "a model line and its harness line, nothing more");
   assert.match(bar.tooltip.formatter({ data: bar.series[0].data[0] }), /3 of 10 tasks scored/);
   assert.doesNotMatch(JSON.stringify(bar), /\bran\b/);
 });

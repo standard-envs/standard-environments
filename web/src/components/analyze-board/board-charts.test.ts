@@ -907,7 +907,7 @@ it("prints a partial run group's ranked value with no coverage caveat beside it"
   const rows = metricRows(v, "reward", "all");
   expect(rows.find((r) => r.config === "c0")!.note).toBeUndefined();
   const [bars] = ranked(v, rows, "reward").opt.series as { label: { formatter: (p: unknown) => string }; data: { cfg: string }[] }[];
-  expect(bars.label.formatter({ dataIndex: bars.data.findIndex((d) => d.cfg === "c0"), value: 0.6 })).not.toContain("scored on");
+  expect(bars.label.formatter({ dataIndex: bars.data.findIndex((d) => d.cfg === "c0"), value: 0.6 })).toBe("0.60");
 });
 
 it("states the time split's denominator as the three phases, not wall time", () => {

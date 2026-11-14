@@ -245,7 +245,7 @@ function boardTable(doc: Document, board: Leaderboard, sort: string | null, onSo
       cell(doc, "pinModel modelCell", null, el(doc, "span", "modelName", row.model), el(doc, "span", "modelMeta", `${row.harness} · ${row.reasoning}`)),
       cell(doc, "num", null, meanLabel(row, board.rows)),
       cell(doc, "num", null, String(row.rounds)),
-      // A summed row carries no coverage caveat by the principal's choice: this count (184/330) states the coverage.
+      // A summed row carries no coverage caveat: this count states the coverage.
       cell(doc, "num", null, `${row.covered_tasks}/${row.task_count}`),
       cell(doc, "num", usage.exactTokens ? `${usage.exactTokens} tokens` : null, ...tokenText(doc, usage)),
       cell(doc, "num", null, usage.duration),
