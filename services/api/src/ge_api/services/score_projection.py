@@ -1166,11 +1166,12 @@ async def project_queued(sessions: async_sessionmaker[AsyncSession]) -> int:
 
     rows = await mark_pages_missing_row_fields(sessions)
     logger.info("marked pages missing row fields pages=%d", rows)
-    # Boards stored before a section the build now writes are rebuilt with it, once.
+    # Boards stored before a section the build now writes are rebuilt with it, once, and
+    # listings stored before a part the pass now writes get that pass, once.
     from ge_api.services.analyze_stats import backfill_board_sections
 
     sections = await backfill_board_sections(sessions)
-    logger.info("backfilled board sections boards=%d", sections)
+    logger.info("backfilled board sections and listing parts asked=%d", sections)
     return done
 
 

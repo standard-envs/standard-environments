@@ -167,7 +167,7 @@ test("the five-row frame survives a sort, a second update and a resize", t => {
   assert.equal(frame.style.maxHeight, "241px", "40 header + 5 rows of 40 + 1");
 });
 
-test("an unfinished row states its partial coverage once, in its Tasks cell", () => {
+test("an unfinished row shows no coverage note; screen readers and the usage titles keep the fact", () => {
   const stored = parts();
   const board = part(stored, "leaderboard").content;
   const [row] = board.rows;
@@ -175,11 +175,16 @@ test("an unfinished row states its partial coverage once, in its Tasks cell", ()
   const { root, view } = page();
   view.setParts(stored, true);
   const [done, partial] = [...table(root, "Leaderboard").querySelectorAll("tbody tr")];
-  assert.equal(done.querySelectorAll(".coverageNote").length, 0);
-  const notes = partial.querySelectorAll(".coverageNote");
-  assert.equal(notes.length, 1);
-  assert.equal(notes[0].closest("td"), partial.querySelectorAll("td")[4], "the note sits in the Tasks cell");
-  assert.equal(notes[0].textContent, "Tokens, time, cost: 1 task only");
+  assert.equal(root.querySelectorAll(".coverageNote").length, 0, "a partial row shows no visible coverage note");
+  const tasks = partial.querySelectorAll("td")[4];
+  const spoken = tasks.querySelectorAll(".srOnly");
+  assert.equal(spoken.length, 1);
+  assert.equal(spoken[0].textContent.trim(), "Tokens, time, cost: 1 task only", "a screen reader still tells this row apart");
+  assert.match(tasks.textContent, /^1\/\d+ Tokens, time, cost: 1 task only$/, "review: the sentence must not run into the count");
+  assert.equal(done.querySelectorAll("td")[4].querySelectorAll(".srOnly").length, 0);
+  for (const usage of [...partial.querySelectorAll("td")].slice(5, 8)) {
+    assert.match(usage.title, /Summed over 1 of \d+ tasks, with no complete round/);
+  }
   assert.doesNotMatch(partial.textContent, / over \d+ of /);
 });
 
@@ -367,15 +372,25 @@ test("a focused runs frame keeps keyboard focus when a live update redraws it", 
   assert.ok(root.ownerDocument.activeElement === region(), "arrow keys would stop scrolling until the reader tabs back in");
 });
 
-test("an estimated cost says so under the value, and a recorded one does not", () => {
+test("a cost shows no estimated note, whatever the part's flag says", () => {
   const stored = parts();
   const [row] = part(stored, "leaderboard").content.rows;
   part(stored, "leaderboard").content.rows = [{ ...row, cost_estimated: true }, { ...row, model: "model-b", cost_estimated: false }];
   const { root, view } = page();
   view.setParts(stored, true);
   const costs = [...table(root, "Leaderboard").querySelectorAll("tbody tr")].map(tr => tr.querySelectorAll("td")[7]);
-  assert.equal(costs[0].querySelector(".cellNote")?.textContent, "estimated");
-  assert.equal(costs[1].querySelector(".cellNote"), null, "a recorded cost would read as an estimate");
+  // One run in a hundred without its own cost figure flags a whole Claude Code row, so the flag shows nothing.
+  for (const cost of costs) {
+    // Any note, spoken or shown, would add an element; the value is plain text.
+    assert.equal(cost.children.length, 0, "nothing but the value in the cost cell");
+    assert.doesNotMatch(cost.textContent, /estimated/);
+    assert.doesNotMatch(cost.title, /estimated/);
+  }
+  assert.ok(costs[0].title === costs[1].title, "the flag changes nothing a visitor can read");
+  const shown = usageCells(row).cost;
+  assert.match(shown, /^\$\d/, "the fixture row has a recorded cost to show");
+  assert.equal(costs[0].textContent, shown, "a flagged row still shows its cost");
+  assert.equal(costs[1].textContent, shown);
 });
 
 test("a task with two pass@k levels shows both, and a grouped row counts rounds", () => {

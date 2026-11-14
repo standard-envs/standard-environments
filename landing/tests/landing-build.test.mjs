@@ -71,10 +71,18 @@ test("on a phone the Rank heading stays stuck to the top while the leaderboard s
   assert.match(phone, /th\.pinRank\{[^}]*left:auto/, "the heading drops only its sideways pin");
 });
 
-test("a sort control looks like a button: a visible border and padding around its label", () => {
-  const rule = readAssets(site.out, ".css").match(/\.tableWrap \.sortButton\{[^}]*\}/)?.[0] ?? "";
-  assert.match(rule, /border:1px solid/, "UI rule 1: a clickable heading must not read as plain heading text");
+test("a sort heading has no border but tints on hover and keyboard focus, so it still reads as pressable", () => {
+  const css = readAssets(site.out, ".css");
+  const rule = css.match(/\.tableWrap \.sortButton\{[^}]*\}/)?.[0] ?? "";
+  // These headings are a recorded exception to UI rule 1's visible button border (DESIGN.md).
+  assert.doesNotMatch(rule, /[{;]border(-(top|right|bottom|left|width|style|color))?:/, "no border of any style on a sort heading");
+  assert.doesNotMatch(rule, /[{;]background(-color)?:/, "the resting heading stays transparent, so the tint shows");
   assert.match(rule, /padding:/);
+  assert.match(rule, /cursor:pointer/);
+  // A selector list may share one rule, so each pseudo-class may be followed by more selectors.
+  assert.match(css, /\.tableWrap \.sortButton:hover[^{}]*\{[^}]*background:var\(--rule\)/, "hover tints with the rule colour");
+  assert.match(css, /\.tableWrap \.sortButton:focus-visible[^{}]*\{[^}]*background:var\(--rule\)/, "keyboard focus tints too");
+  assert.match(css, /\.tableWrap \.sortButton:focus-visible\{[^}]*outline:2px solid/, "the focus ring stays");
 });
 
 test("a task's owner prefix never breaks inside itself, even at its own hyphen", () => {

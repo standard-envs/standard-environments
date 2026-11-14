@@ -428,7 +428,9 @@ worker's start-up pass (`project_queued`) marks every stored board whose `board`
 a section `BOARD_SECTIONS` names, holds a usage round without a field
 `USAGE_ROUND_FIELDS` names, or holds statistics without a field `STATS_FIELDS` names
 (`task_corr_marks`, which every statistics pass writes since the 2026-11-03 significance
-change), and asks its owner's rebuild, in one commit (`backfill_board_sections`). On
+change), and asks its owner's rebuild, in one commit (`backfill_board_sections`). The same
+step asks a pass, marking no board, of each public listing missing a part's digest
+(`ask_unsourced_listings`; `okf/datasets/custom-benchmarks.md`). On
 production (read-only, 2026-11-03) the statistics check matches 17 boards in 50 to 89 ms. It reads group and dataset boards (`analyze_group_stats`,
 `analyze_dataset_stats`) and every model setup's board (`SETUP_KINDS`), marking the setup
 as `mark_setups` does; a judge board's document never carries `usage`. Until then the
@@ -574,6 +576,20 @@ The board build adds three sections to the document, and the status read adds on
   The approved plan (`.notes/plans/2026-11-03-sector-analytics-plan.md`) stored per-cell
   sector tables written as each trial scores; the board build computes the section instead, as
   it computes every other section, and those tables wait for the incremental board pass.
+
+  The public site's `analysis` part (2026-11-13) shows this section's domain counts and `cross`
+  pairs, but not from the stored board, which is the owner's and counts owner-only and
+  draft-revision runs a stranger cannot see. `analyze_stats.public_sectors` takes the rows of
+  the stranger's own model-group page and selects their trials as `_document` does
+  (`_selection`, then `_failed_attempts`). It reads the reward cells alone (`REWARD_CELLS`, the
+  `CELLS` reward rows without the other measures' joins) and the task list, and runs
+  `board_sectors` unchanged over label rows the listing takes from its member versions, in
+  place of `LABELS`. When every counted trial ran a member's own version its section equals
+  `_document`'s over that pool, less the cells of the measures it did not read
+  (`test_the_part_is_the_apps_sector_section_over_the_strangers_pool`). `_group_windows` gives
+  both builds the task versions each saved group admits. The refresh holds the part by the
+  same `run_going_on` rule that holds this board, so a run does no public sector work until
+  it ends ("The public site's listing" in `okf/datasets/custom-benchmarks.md`).
 - **`stats.length_bias`** now ranks only trials a judge graded (`analyze_queries.JUDGED`: a
   trial with a scored criterion of a judge kind). Each point carries its configuration.
 - **`stats.judging`**, added per viewer by the status read (`analyze_judging.board_judging`),
@@ -1256,10 +1272,10 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   dropped two columns, with their "?" cards. "Unsure labels" counted primary labels under
   `TAXONOMY_CONFIDENCE_BAR` (0.75), a score the classifier reports for its own label and not
   a measured accuracy. "Also tagged here" counted secondaries at 0.90 or more.
-  `analyze_sectors` still writes `low_confidence` and `also` on each term until a follow-up
-  change stops it. The web schema no longer names them, and zod strips unknown keys, so a
-  stored board with or without them parses. The scores card replaced the "Capability inside
-  each domain" switch and its table.
+  Since 2026-11-14 `analyze_sectors` writes neither count on a term, and `LABELS` no longer
+  reads a label's confidence. The web schema names neither, and zod strips unknown keys, so
+  a board stored before then, which carries them, parses as a rebuilt one does.
+  The scores card replaced the "Capability inside each domain" switch and its table.
 - **"Scores by domain and capability" draws one pair's scores as bars (2026-11-13).** The card
   follows the composition card on every board kind whose Sector section passes the gate. It
   has one chip per `cross` pair, in `cross` order (largest first). A chip names the domain and

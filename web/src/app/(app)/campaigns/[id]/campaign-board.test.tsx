@@ -324,7 +324,7 @@ describe("the task grid", () => {
 
     expect(screen.getByRole("spinbutton", { name: "From" })).toHaveValue(1);
     expect(screen.getByRole("spinbutton", { name: "To" })).toHaveValue(5);
-    expect(screen.getByText("4 of 5 open")).toBeInTheDocument();
+    expect(screen.getByText("4 of 9 open")).toBeInTheDocument();
     expect(push).not.toHaveBeenCalled();
   });
 
@@ -821,11 +821,10 @@ describe("joining", () => {
     await screen.findByText("1 task claimed.");
   });
 
-  it("says the name is public before anything launches, and starts on the next open tasks", async () => {
+  it("starts on the next open tasks", async () => {
     renderBoard(campaign(), [tile(0), tile(1)]);
 
-    const join = await screen.findByRole("region", { name: "Join this campaign" });
-    expect(join).toHaveTextContent("Your display name, transcripts and scores are public to signed-in users. Your email never is.");
+    await screen.findByRole("region", { name: "Join this campaign" });
     expect(screen.getByRole("spinbutton", { name: "From" })).toHaveValue(3);
     expect(screen.getByRole("spinbutton", { name: "To" })).toHaveValue(10);
     expect(screen.getByText("8 of 8 open")).toBeInTheDocument();
@@ -901,13 +900,28 @@ describe("joining", () => {
     expect(screen.getByRole("spinbutton", { name: "From" })).toHaveValue(Number(before));
   });
 
-  it("says in one line that names, transcripts and scores are public and an email never is, before anyone joins", /** The join form's only notice is the one-line consent disclosure; explanations live in the guide. */ async () => {
+  it("shows no notice under a running campaign's join, and no note on keys or what is public", async () => {
     renderBoard(campaign(), []);
 
     const join = await screen.findByRole("region", { name: "Join this campaign" });
 
-    expect(within(join).getByText("Your display name, transcripts and scores are public to signed-in users. Your email never is.")).toBeInTheDocument();
-    expect(join).not.toHaveTextContent(/Each pledge runs on your own|Compute is metered/);
+    expect(join).not.toHaveTextContent("Compute is metered and not charged yet.");
+    expect(join).not.toHaveTextContent("your own API key or sign-in");
+    expect(join).not.toHaveTextContent(/are public to/);
+    expect(screen.getByRole("button", { name: "Set up my run" }).nextElementSibling).toBeNull();
+
+    // The opened launcher gets no notice either; the mock renders it right after its count line.
+    await userEvent.setup().click(screen.getByRole("button", { name: "Set up my run" }));
+    expect(screen.getByText(/^launching \d+ of \d+$/).nextElementSibling).toBeEmptyDOMElement();
+  });
+
+  it("shows no notice under a filling campaign's Pledge tasks either", async () => {
+    renderBoard(campaign({ status: "filling", firedAt: null }), []);
+
+    const join = await screen.findByRole("region", { name: "Join this campaign" });
+
+    expect(join).not.toHaveTextContent(/Pledged tasks wait|are public to|your own API key or sign-in/);
+    expect(screen.getByRole("button", { name: "Pledge tasks" }).nextElementSibling).toBeNull();
   });
 
   it("caps a join at the count the form showed, however stale its tiles are", async () => {

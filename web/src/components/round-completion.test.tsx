@@ -473,8 +473,7 @@ describe("RowRoundProgress", /** The panel a private or model-group page shows. 
     const runNow = within(confirm).getByRole("button", { name: "Run immediately", pressed: false });
     expect(runNow.parentElement).toBe(within(confirm).getByRole("button", { name: "Start campaign" }).parentElement);
     expect(within(confirm).queryByRole("checkbox", { name: "Run immediately" })).not.toBeInTheDocument();
-    expect(within(confirm).getByText("Your display name, transcripts and scores are public to signed-in users. Your email never is.")).toBeInTheDocument();
-    expect(within(confirm).queryByText(/Pledged tasks wait|Starts a campaign on this round's setup/)).not.toBeInTheDocument();
+    expect(confirm).not.toHaveTextContent(/are public to|your own API key or sign-in|Pledged tasks wait|Starts a campaign on this round's setup/);
     await user.click(runNow);
     expect(runNow).toHaveAttribute("aria-pressed", "true");
     await user.click(within(confirm).getByRole("button", { name: "Start campaign" }));
