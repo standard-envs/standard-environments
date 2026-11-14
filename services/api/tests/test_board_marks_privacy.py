@@ -432,3 +432,19 @@ async def test_a_run_ending_on_a_private_job_still_marks_for_its_earlier_public_
     await session.flush()
     await drain_score_queue(session, rebuild=False)
     assert await _marked(session, benchmark)
+
+
+async def test_the_owners_private_run_dirties_its_benchmark_setup(session, users):
+    """A benchmark setup is built as the owner, so the owner's own run marks it, even
+    an owner-only one that no other account may read."""
+    benchmark, tasks, _ = await _scored(session)
+    settings, _ = await _settings(session, benchmark, tasks)
+    await drain_score_queue(session)
+    await rebuild_all_marked(worker_sessions(session))
+    assert not (await _current(session, settings)).dirty
+    run = await _run_group(session, benchmark, tasks[:1])
+    job, trial = await _trial(session, run, tasks[0], model="model-o")
+    await _slot(session, run, tasks[0], job)
+    await _private(session, job, trial)
+    await drain_score_queue(session, rebuild=False)
+    assert (await _current(session, settings)).dirty

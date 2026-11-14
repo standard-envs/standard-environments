@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import copy
 from collections.abc import Collection, Iterable
+from dataclasses import dataclass, field
 from typing import Any
 from uuid import UUID
 
@@ -107,6 +108,16 @@ def counted_trials(builder: Principal | None) -> sa.ColumnElement[bool]:
     return trial_visible_to(builder)
 
 
+@dataclass
+class _ChangeReads:
+    """What one change has read: its trial ids, and each builder's answer per view."""
+
+    trials: list[UUID] | None = None
+    counts: dict[tuple[str | None, frozenset[tuple[str, str]] | None], bool] = field(
+        default_factory=dict
+    )
+
+
 class CountedBy:
     """Which board builders may count a trial of one change's *jobs*: an account id, or
     None for the community pool a public board is built from; each read once."""
@@ -116,7 +127,7 @@ class CountedBy:
         self.jobs = sorted(set(jobs))
         self.families: frozenset[tuple[str, str]] | None = None
         # Shared by every `on` view of this change, so each read runs once.
-        self._memo: dict[Any, Any] = {}
+        self._cache = _ChangeReads()
 
     def on(self, families: Collection[tuple[str, str]]) -> CountedBy:
         """This change as boards holding *families* see it, within any families already
@@ -132,17 +143,17 @@ class CountedBy:
         # Review (#1830, a subquery instead of this id list) kept: the list is read once
         # per change and shared by every table, and Evidence rule 4 asks for a measured
         # slow drain before an optimization; none is recorded.
-        if "trials" not in self._memo:
-            self._memo["trials"] = sorted(
+        if self._cache.trials is None:
+            self._cache.trials = sorted(
                 await session.scalars(
                     sa.select(Trial.trial_id).where(
                         Trial.job_id == sa.any_(uuid_array(self.jobs))
                     )
                 )
             )
-        if not self._memo["trials"]:
+        if not self._cache.trials:
             return sa.false()
-        trials = uuid_array(self._memo["trials"])
+        trials = uuid_array(self._cache.trials)
         stored = [table.trial_ids.op("&&")(trials)]
         if hasattr(table, "page_trial_ids"):
             stored.append(table.page_trial_ids.op("&&")(trials))
@@ -152,9 +163,9 @@ class CountedBy:
         """Whether a board built as *builder* may count a trial of these jobs; a gone
         account counts nothing, since its board stores nothing."""
         key = (builder, self.families)
-        if key not in self._memo:
-            self._memo[key] = await self._reads(session, builder)
-        return bool(self._memo[key])
+        if key not in self._cache.counts:
+            self._cache.counts[key] = await self._reads(session, builder)
+        return self._cache.counts[key]
 
     async def _reads(self, session: AsyncSession, builder: str | None) -> bool:
         """`counted_trials` for the account, or for the community pool when None."""
