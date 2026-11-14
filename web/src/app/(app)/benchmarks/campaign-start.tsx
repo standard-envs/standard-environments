@@ -5,6 +5,7 @@ import { useMemo, useState } from "react";
 
 import { BenchmarkSectionSwitch, type BenchmarkSection } from "@/components/benchmark-sections";
 import { CampaignRangeFields } from "@/components/campaign-board/range-fields";
+import { RunNowToggle } from "@/components/campaign-board/run-now-toggle";
 import { Button } from "@/components/ui/button";
 import { type CampaignRangeError } from "@/data/campaigns-client";
 import { useStartCampaign } from "@/data/campaigns-hooks";
@@ -17,7 +18,6 @@ import {
   type SubmitRunGroupInput,
 } from "@/data/run-groups-client";
 import { prettyBenchmarkName } from "@/lib/benchmark-name";
-import { PLEDGE_NOTE, RUN_NOW_NOTE } from "@/lib/campaign-copy";
 import { FIRST_RANGE, nextOpenRange, type CampaignRange } from "@/lib/campaign-range";
 import { opensCampaign } from "@/lib/campaign-target";
 
@@ -125,11 +125,6 @@ export function CampaignStart({
         <h2 className="section-label">Start A Campaign</h2>
         <Button type="button" variant="ghost" size="sm" disabled={launching} onClick={onClose}>Close</Button>
       </div>
-      <p className="mb-3 max-w-2xl text-[13px] leading-relaxed text-muted">
-        A campaign splits one Library or Community benchmark across everyone who joins. Each person runs a
-        range of tasks on their own API key or sign-in, and the finished campaign goes on the benchmark&apos;s
-        leaderboard.
-      </p>
       <fieldset disabled={launching} className="contents">
         <div className="mb-3">
           <BenchmarkSectionSwitch
@@ -164,13 +159,7 @@ export function CampaignStart({
           </p>
         ) : null}
         {benchmark ? (
-          <>
-            <CampaignRangeFields range={range} taskTotal={taskTotal} tiles={NOTHING_HELD} onChange={setPicked} />
-            <label className="mt-3 flex items-center gap-2 font-mono text-[11px] text-muted">
-              <input type="checkbox" checked={runNow} onChange={(event) => setRunNow(event.target.checked)} />
-              Run immediately
-            </label>
-          </>
+          <CampaignRangeFields range={range} taskTotal={taskTotal} tiles={NOTHING_HELD} onChange={setPicked} />
         ) : null}
       </fieldset>
       {stopped ? (
@@ -193,7 +182,9 @@ export function CampaignStart({
               setup: null,
               action: "Start campaign",
               intent: `start:${sourceKey(source)}:${range.first}-${range.last}:${runNow ? "now" : "fill"}`,
-              notice: runNow ? RUN_NOW_NOTE : PLEDGE_NOTE,
+              // Review finding shown invalid: `launching` trails Start campaign by one effect, as the
+              // old checkbox's fieldset did, and an in-flight submit keeps its own render's `runNow`.
+              beside: <RunNowToggle pressed={runNow} disabled={launching} onChange={setRunNow} />,
               submit,
             }}
           />

@@ -7,23 +7,11 @@ export function campaignSetupLine(campaign: Pick<Campaign, "harness" | "harnessV
   return `${campaign.provider}/${campaign.model} · ${campaign.harness} ${campaign.harnessVersion}${effort}`;
 }
 
-// Review finding shown invalid: the own-key and public-name notes were removed from every campaign
-// form on the owner's instruction (2026-11-14); a form states only when its tasks start.
-/** What a filling campaign's forms say, true whether or not this pledge fills it. */
-export const PLEDGE_NOTE =
-  "Pledged tasks wait, ready on this credential, until every task is pledged. The pledge that takes the last open task starts every pledge at once.";
-
-/** What a start that runs immediately says in place of the pledge note. */
-export const RUN_NOW_NOTE =
-  "Your tasks start as soon as you press Start campaign, and every later pledge starts as it is sent.";
-
-/** What converting an incomplete round does, said above its Start campaign. */
-export const CONVERT_NOTE =
-  "Starts a campaign on this round's setup. The tasks already scored on it with this judge start finished, credited to whoever ran them, and you pledge some of the rest.";
-
+// Review finding shown invalid: asking for the public-name disclosure back. Every notice paragraph,
+// the public-name one included, was removed from the start, join and convert forms on the owner's
+// instruction (2026-11-14), so no campaign form carries one.
 /** Why a round planned on platform funding cannot become a campaign. */
-export const CONVERT_OWN_ROUTE =
-  "This round ran on platform funding, and a campaign runs only on each pledger's own API key or sign-in, so it cannot become a campaign. Start a campaign from the benchmark instead.";
+export const CONVERT_OWN_ROUTE = "A round on platform funding cannot become a campaign; start one from the benchmark.";
 
 /** How a campaign's status reads on its tile and its board. */
 export const CAMPAIGN_STATUS: Readonly<Record<string, { label: string; tone: "warn" | "accent" | "ok" | "neutral" }>> = {

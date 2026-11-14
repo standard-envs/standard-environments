@@ -532,13 +532,13 @@ describe("a filling campaign", () => {
     expect(screen.getByText("Filling")).toBeInTheDocument();
   });
 
-  it("pledges a range and says the pledge that fills the benchmark starts every one", async () => {
+  it("pledges a range with no explanation paragraph", /** How pledges wait lives in the Campaigns guide, not under the launch button. */ async () => {
     const launch = vi.spyOn(campaignsApi, "launchCampaignRange").mockResolvedValue({ campaignId: ID, claimed: 2 });
     renderBoard(filling(), []);
     const user = userEvent.setup();
 
     await user.click(await screen.findByRole("button", { name: "Pledge tasks" }));
-    expect(screen.getByText(/The pledge that takes the last open task starts every pledge at once\./)).toBeInTheDocument();
+    expect(screen.queryByText(/Pledged tasks wait|starts every pledge at once/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Nothing runs yet/)).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Pledge tasks" }));
 
@@ -907,7 +907,7 @@ describe("joining", () => {
 
     expect(join).not.toHaveTextContent("Compute is metered and not charged yet.");
     expect(join).not.toHaveTextContent("your own API key or sign-in");
-    expect(join).not.toHaveTextContent("public to every signed-in user");
+    expect(join).not.toHaveTextContent(/are public to/);
     expect(screen.getByRole("button", { name: "Set up my run" }).nextElementSibling).toBeNull();
 
     // The opened launcher gets no notice either; the mock renders it right after its count line.
@@ -915,13 +915,13 @@ describe("joining", () => {
     expect(screen.getByText(/^launching \d+ of \d+$/).nextElementSibling).toBeEmptyDOMElement();
   });
 
-  it("keeps the pledge notice under a filling campaign's join", async () => {
+  it("shows no notice under a filling campaign's Pledge tasks either", async () => {
     renderBoard(campaign({ status: "filling", firedAt: null }), []);
 
     const join = await screen.findByRole("region", { name: "Join this campaign" });
 
-    expect(join).toHaveTextContent("Pledged tasks wait, ready on this credential, until every task is pledged.");
-    expect(join).not.toHaveTextContent("your own API key or sign-in");
+    expect(join).not.toHaveTextContent(/Pledged tasks wait|are public to|your own API key or sign-in/);
+    expect(screen.getByRole("button", { name: "Pledge tasks" }).nextElementSibling).toBeNull();
   });
 
   it("caps a join at the count the form showed, however stale its tiles are", async () => {

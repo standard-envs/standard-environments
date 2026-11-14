@@ -29,3 +29,10 @@
   status: pass
   method: "Review round on PR 1853: re-read the Names bullet's last sentence ('Start and join forms state this before a launch') against campaign-start.tsx, campaign-join.tsx and campaign-copy.ts, which no longer carry a public-name notice, and removed it. The bullet's other sentences and the rest of the note were not re-read."
   details: "Removed the sentence saying start and join forms state the display-name rule before a launch."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/fix-campaign-open-count"
+  at: "2026-11-14T06:29:21Z"
+  kind: reread
+  status: pass
+  method: "Re-read the merged Claims bullet (N of M open), the Names bullet, the launcher paragraph and the Convert paragraph against campaign-copy.ts, campaign-start.tsx, campaign-join.tsx, round-completion.tsx, run-now-toggle.tsx, range-fields.tsx and the campaign prop (notice optional, rendered only when set; beside) in benchmark-run-launcher.tsx. Did not re-read the API, worker, reconcile, board, standings or leaderboard sections, which this merge did not touch."
+  details: "Merged main (PR 1844, RunNowToggle beside Start campaign, notes removed) into fix/campaign-open-count. The launcher paragraph now takes main's Run immediately toggle wording and says no start, join or Convert form passes a notice or shows a notice paragraph, the public-name disclosure included; PUBLIC_NAME_NOTE is gone. The N of M open explanation from this branch stays."
