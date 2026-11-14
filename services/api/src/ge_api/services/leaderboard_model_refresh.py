@@ -135,6 +135,7 @@ async def mark_model_group_settings(
     owner_id: UUID,
     why: str = DATA,
     changes: Sequence[tuple[str, str, Iterable[str]]] = (),
+    *,
     families: Collection[tuple[str, str]] | None = None,
     counted: CountedBy | None = None,
 ) -> bool:
@@ -172,6 +173,9 @@ async def mark_model_group_settings(
         .where(column == owner_id)
     )
     ids = []
+    # Review (#1830, batch these per-setup reads) kept: each (builder, families) answer
+    # is read once per change, and Evidence rule 4 asks for a measured slow drain first;
+    # production held one setup, none personal, on 2026-11-01.
     for settings_id, definition, builder in rows:
         held = setup_families(definition)
         if families is not None and held is not None and not held & set(families):

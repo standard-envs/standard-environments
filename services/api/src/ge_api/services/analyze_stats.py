@@ -2334,8 +2334,8 @@ async def mark_family_boards(
                 owner_id,
                 why,
                 changes,
-                changed if why == SCORE else None,
-                counted,
+                families=changed if why == SCORE else None,
+                counted=counted,
             )
             if boards:
                 await mark_boards(session, boards, why, changes)

@@ -14,6 +14,7 @@ from test_custom_benchmark_rounds_api import ADMIN, STRANGER, _benchmark, _trial
 from test_custom_benchmark_rounds_api import _group as _run_group
 from test_dataset_reads_api import CURATOR, READER, _run, _score
 from test_fork_run_returns import _fork
+from test_leaderboard_model_lifetime import _setup
 from test_leaderboard_model_refresh import _current, _settings
 from test_watched_groups import _slot
 
@@ -34,7 +35,7 @@ from ge_api.services.analyze_rebuild import rebuild_all_marked
 from ge_api.services.analyze_stats import mark_family_boards
 from ge_api.services.score_projection import QUEUE_COLUMNS, drain
 from ge_api.services.watched_groups import ask_after_retry_decisions
-from ge_api.testing import as_user, drain_score_queue, worker_sessions
+from ge_api.testing import as_user, drain_score_queue, stored_setup, worker_sessions
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.runner import RunStatus
 
@@ -517,3 +518,21 @@ async def test_a_private_run_going_holds_no_dataset_group_board(
     await rebuild_all_marked(worker_sessions(session))
     # A held board keeps its score mark; one built whole clears it.
     assert not await analyze_parts.marks_of(session, [board])
+
+
+async def test_a_stored_trial_turning_owner_only_marks_its_dataset_setup(
+    session, users
+):
+    """A public setup storing a trial its pool can no longer count is marked, and its
+    next build leaves the trial out."""
+    _, context = await _setup(session, "public", evidence=True)
+    stored = await stored_setup(session, context.row)
+    # Both of its model groups store the round's one trial.
+    [first] = set(stored.trial_ids)
+    await session.execute(
+        sa.update(Trial).where(Trial.trial_id == first).values(owner_only=True)
+    )
+    await drain_score_queue(session, rebuild=False)
+    assert (await _current(session, context.row)).dirty
+    await rebuild_all_marked(worker_sessions(session))
+    assert first not in (await stored_setup(session, context.row)).trial_ids
