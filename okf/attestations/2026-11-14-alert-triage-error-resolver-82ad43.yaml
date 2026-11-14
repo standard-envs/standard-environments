@@ -4,14 +4,14 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only because gcp-control-plane.md changed. Searched both notes for alert triage, alert-triage-reader, errorreporting and resolver: no match. Neither note was re-read."
-  details: "gcp-control-plane.md gained the alert-triage-resolver account and its two-permission role; nothing about capacity or usage metering changed."
+  details: "gcp-control-plane.md gained the alert-triage-resolver account and its three-permission role; nothing about capacity or usage metering changed."
 - note: "okf/architectures/compute-usage-metering.md"
   by: "claude/alert-triage-error-resolver"
   at: "2026-11-14T19:31:29Z"
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only because gcp-control-plane.md changed. Searched both notes for alert triage, alert-triage-reader, errorreporting and resolver: no match. Neither note was re-read."
-  details: "gcp-control-plane.md gained the alert-triage-resolver account and its two-permission role; nothing about capacity or usage metering changed."
+  details: "gcp-control-plane.md gained the alert-triage-resolver account and its three-permission role; nothing about capacity or usage metering changed."
 - note: "okf/architectures/skill2env-authoring.md"
   by: "claude/alert-triage-error-resolver"
   at: "2026-11-14T19:36:47Z"

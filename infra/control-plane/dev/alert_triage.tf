@@ -52,11 +52,16 @@ resource "google_service_account" "alert_triage_resolver" {
 }
 
 resource "google_project_iam_custom_role" "alert_triage_resolver" {
-  project     = var.project_id
-  role_id     = "geAlertTriageErrorResolver"
-  title       = "GE alert triage error group resolver"
-  permissions = ["errorreporting.groupMetadata.get", "errorreporting.groupMetadata.update"]
-  depends_on  = [google_project_service.required]
+  project = var.project_id
+  role_id = "geAlertTriageErrorResolver"
+  title   = "GE alert triage error group resolver"
+  # What Google's IAM table for Error Reporting names for `groups.get` and `groups.update`.
+  permissions = [
+    "errorreporting.applications.list",
+    "errorreporting.groupMetadata.get",
+    "errorreporting.groupMetadata.update",
+  ]
+  depends_on = [google_project_service.required]
 }
 
 resource "google_project_iam_member" "alert_triage_resolver_resolves" {

@@ -108,7 +108,7 @@ run "resolving_an_error_group_is_an_account_and_a_role_of_its_own" {
       && google_project_iam_custom_role.alert_triage_resolver.project == var.project_id
       && google_project_iam_member.alert_triage_resolver_resolves.project == var.project_id
       && google_project_service.required["clouderrorreporting.googleapis.com"].service == "clouderrorreporting.googleapis.com"
-      && toset(google_project_iam_custom_role.alert_triage_resolver.permissions) == toset(["errorreporting.groupMetadata.get", "errorreporting.groupMetadata.update"])
+      && toset(google_project_iam_custom_role.alert_triage_resolver.permissions) == toset(["errorreporting.applications.list", "errorreporting.groupMetadata.get", "errorreporting.groupMetadata.update"])
       && google_project_iam_member.alert_triage_resolver_resolves.role == "projects/test/roles/geAlertTriageErrorResolver"
       && google_project_iam_member.alert_triage_resolver_resolves.member == "serviceAccount:alert-triage-resolver@test.iam.gserviceaccount.com"
     )

@@ -700,6 +700,9 @@ and on an admin's when limited to admins; rationale — prove the feature before
 credential proxy exists; compensating controls — those TM-30 lists as implemented, and the
 admin's launch switch (off or admins only) closes it at once, and for an event trigger closes the intake too; owner — Plugins;
 approver — repository principal (2026-10-12, extended to email-started runs 2026-11-08); expiry — November 12, 2026.
+As of 2026-11-14 this acceptance has lapsed: its expiry passed, and the
+`alert-triage-resolver` token TM-30 gained that day was never in its scope, so
+TM-30 fails review until the principal renews it with that scope or closes it.
 
 ## Maintenance and review triggers
 
