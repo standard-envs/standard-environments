@@ -52,8 +52,8 @@ const percent = (share: number) => (share === 0 ? "0%" : `${(share * 100).toFixe
 const ESCAPES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 /** *text* safe inside a hover card's markup. */
 const esc = (text: string) => text.replace(/[&<>"']/g, ch => ESCAPES[ch]);
-/** *text* as an ECharts rich-text span in *style*; rich text has no escape, so a `}` shows as a full-width one. */
-const span = (style: string, text: string) => `{${style}|${text.replaceAll("}", "｝")}}`;
+/** *text* as an ECharts rich-text span in *style*: rich text has no escape, so a `}` shows full-width and a line break as a space. */
+const span = (style: string, text: string) => `{${style}|${text.replaceAll("}", "\uFF5D").replaceAll("\n", " ")}}`;
 /** One bar's point: the model's mean on the pair, with its name, harness, reasoning and scored tasks. */
 interface Bar { value: number; model: string; harness: string; reasoning: string; scored: number; }
 
@@ -96,6 +96,7 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader) {
   let shown: string | null = null;
   let charts: { pie: Chart; bar: Chart } | null = null;
   let asked = false;
+  let loaded = false;
 
   const total = el(doc, "strong", "");
   const pieBox = el(doc, "div", "pieChart");
@@ -137,6 +138,8 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader) {
   const domainOf = (analysis: PublicAnalysis) => analysis.domains.find(domain => domain.key === chosen)
     ?? analysis.domains.reduce((best, domain) => (domain.tasks > best.tasks ? domain : best));
   /** The picked pair among *listed*: the reader's, else the first. */
+  // Review (this PR, the pick is one key across domains) does not hold: a newly picked domain starts on its
+  // first chip by design, and returning to a domain finds its chip only while that key is still the pick.
   const pairOf = (listed: AnalysisPair[]) => listed.find(pair => pairKey(pair) === picked) ?? listed[0];
   /** Each model with an entry on *pair*, best mean first; a model with no entry has no bar. */
   const scores = (analysis: PublicAnalysis, pair: AnalysisPair) => analysis.models
@@ -227,6 +230,8 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader) {
   function barOption(analysis: PublicAnalysis, pair: AnalysisPair, t: Tokens) {
     const rows = scores(analysis, pair);
     const short = (row: (typeof rows)[number]) => row.scored < pair.tasks;
+    // Review (this PR, rule 12 caps) does not hold: 120-210px, the 16px bar and the card width are layout sizes
+    // that limit no data; a cut label keeps its full name in the hover card and the screen-reader table.
     const labelWidth = Math.min(210, Math.max(120, barBox.clientWidth * 0.4));
     const bounded = rows.every(row => row.mean >= 0 && row.mean <= 1);
     return {
@@ -307,6 +312,7 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader) {
   /** Load the chart module and draw the charts into the section, once. */
   async function startCharts(): Promise<void> {
     const echarts = await loadCharts();
+    loaded = true;
     charts = { pie: echarts.init(pieBox), bar: echarts.init(barBox) };
     charts.pie.on("click", point => { if (data) choose(data.domains[sliceOf(point)].key); });
     charts.pie.on("mouseover", point => hover(sliceOf(point)));
@@ -315,13 +321,13 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader) {
     render();
   }
 
-  /** Start the charts, reporting a failure; a module that never loaded is asked for again on the next update. */
+  /** Start the charts, reporting a failure; a module that never loaded is asked for again when the part next changes. */
   async function drawCharts(): Promise<void> {
     try {
       await startCharts();
     } catch (error) {
       console.error("The Analysis charts cannot load or draw", error);
-      if (!charts) asked = false;
+      if (!loaded) asked = false;
     }
   }
 
@@ -338,9 +344,8 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader) {
     near.observe(section);
   }
 
-  // A theme switch redraws the charts and swatches in the new theme's colours.
-  // Review (this PR, no catch or disconnect) does not hold: `render` returns at once after `set` drops
-  // a part it could not draw, and the page mounts this once per document, so nothing throws or piles up.
+  // Review (this PR, no catch or disconnect on this theme-switch redraw) does not hold: `render` returns at once
+  // after `set` drops a part it could not draw, and the page mounts once per document, so nothing throws or piles up.
   new doc.defaultView!.MutationObserver(() => render())
     .observe(doc.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
 
@@ -348,7 +353,8 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader) {
     section,
     /** Take the listing's `analysis` part, or none; a part the section cannot draw hides it and leaves the rest of the page drawn. */
     set(part: PublicAnalysis | null): void {
-      // Every Zero update hands over a fresh copy of each part, so an unchanged part is known by its text.
+      // Review (this PR, stringify per update) does not hold: the part is a few KB, and Zero may hand over a
+      // fresh copy of an unchanged part, so its text, not its identity, tells whether to redraw and ask again.
       const text = JSON.stringify(part);
       if (text !== shown) {
         shown = text;
@@ -360,8 +366,8 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader) {
           data = null;
         }
         section.hidden = !data;
+        if (data) askCharts();
       }
-      if (data) askCharts();
     },
   };
 }

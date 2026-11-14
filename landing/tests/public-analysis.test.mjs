@@ -336,7 +336,7 @@ test("the bars' screen-reader table is hidden by a block around it, since a tabl
   assert.equal(table.parentElement.classList.contains("srOnly"), true);
 });
 
-test("a chart module that fails to load is reported, leaves the tables, and loads on the next update", async t => {
+test("a chart module that fails to load is reported once, leaves the tables, and is asked for again only when the part changes", async t => {
   const reported = t.mock.method(console, "error", () => {});
   const { root, view, charts } = page(fakeCharts(1));
   view.setParts([...parts(), analysisPart()], true);
@@ -346,6 +346,12 @@ test("a chart module that fails to load is reported, leaves the tables, and load
   assert.equal(section(root).hidden, false);
   assert.ok(rows(root, "Tasks by domain").length > 0);
   view.setParts([...parts(), analysisPart()], true);
+  await settle();
+  assert.equal(charts.loads, 1);
+  assert.equal(reported.mock.callCount(), 1);
+  const changed = fixture("public-analysis-part.json");
+  changed.unlabelled += 1;
+  view.setParts([...parts(), analysisPart(changed)], true);
   await settle();
   assert.equal(charts.loads, 2);
   assert.equal(charts.made.length, 2);
@@ -406,4 +412,45 @@ test("every model's label shows, each row sized for the tallest label", async ()
   const bar = chartOf(charts, "bar").last;
   assert.equal(bar.yAxis.axisLabel.interval, 0);
   assert.equal(section(root).querySelector(".barChart").style.height, `${bar.series[0].data.length * 60 + 12}px`);
+});
+
+test("a chart that fails after its module loaded is not built again on a later change", async t => {
+  t.mock.method(console, "error", () => {});
+  const charts = fakeCharts();
+  const init = charts.load;
+  let calls = 0;
+  charts.load = async () => {
+    const module = await init();
+    return { init: box => { calls += 1; if (calls === 2) throw new Error("bar failed"); return module.init(box); } };
+  };
+  const { view } = page(charts);
+  view.setParts([...parts(), analysisPart()], true);
+  await settle();
+  const changed = fixture("public-analysis-part.json");
+  changed.unlabelled += 1;
+  view.setParts([...parts(), analysisPart(changed)], true);
+  await settle();
+  assert.equal(calls, 2);
+});
+
+test("a line break in a model name stays on the label's first line", async () => {
+  const content = fixture("public-analysis-part.json");
+  content.models[2].model = "foo\nbar";
+  const { view, charts } = page();
+  view.setParts([...parts(), analysisPart(content)], true);
+  await settle();
+  const bar = chartOf(charts, "bar").last;
+  const at = bar.series[0].data.findIndex(point => point.model === "foo\nbar");
+  assert.equal(bar.yAxis.axisLabel.formatter(String(at), at).split("\n").length, 2);
+});
+
+test("the pie's hues are the app's sector hues in web/src/components/analyze-board/board-theme.ts", async () => {
+  const theme = readFileSync(new URL("../../web/src/components/analyze-board/board-theme.ts", import.meta.url), "utf8");
+  const appHues = mode => theme.match(new RegExp(`${mode}: \\[([^\\]]+)\\]`))[1].match(/#[0-9a-f]{6}/gi);
+  const { view, charts } = page();
+  view.setParts([...parts(), analysisPart()], true);
+  await settle();
+  const pie = chartOf(charts, "pie").last.series[0].data.slice(0, 8).map(slice => slice.itemStyle.color);
+  assert.equal(pie.length, 8);
+  assert.deepEqual(pie, appHues("light"));
 });
