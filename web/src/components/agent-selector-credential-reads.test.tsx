@@ -5,6 +5,12 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { AgentRosterEntry, Credential, RunTargetSelection } from "@/contracts";
 import { verdictOf } from "@/data/roster.test-support";
+import {
+  emitChange,
+  installFakeEventSource,
+  liveWrapper,
+  streamSubjects,
+} from "@/lib/live-events.test-support";
 
 import { AgentSelector } from "./agent-selector";
 import {
@@ -739,5 +745,60 @@ describe("AgentSelector harness picks on the run's credential", () => {
         }),
       ]),
     );
+  });
+
+  it("keeps naming the run's key while a pick waits on its listing (#1784 review)", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      installFakeEventSource();
+      const { Wrapper } = liveWrapper();
+      const onChange = vi.fn();
+      let aiderReads = 0;
+      // Aider's first read finds the key's stored list still being made.
+      const load = vi.fn(async (name: string, credentialId?: string) =>
+        name === "aider" && ++aiderReads === 1
+          ? {
+            ...keyedRow(name, credentialId),
+            modelCatalog: {
+              state: "credential_derived" as const,
+              choices: [],
+              userListed: true,
+              freshness: "unavailable" as const,
+              reason: "listing" as const,
+            },
+          }
+          : keyedRow(name, credentialId));
+      render(
+        <Wrapper>
+          <OnKeys credentialId={OTHER_CREDENTIAL_ID} load={load} onChange={onChange} />
+        </Wrapper>,
+      );
+
+      await userEvent.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "aider");
+      expect(await screen.findByText(/main VM is listing/)).toBeVisible();
+      const subjects = streamSubjects();
+      expect(subjects).toEqual([expect.stringMatching(/^listings:/)]);
+      await act(async () => {
+        emitChange(subjects);
+        await vi.advanceTimersByTimeAsync(1);
+      });
+
+      // The retry the listing event starts names the same key, not the preferred one.
+      expect(load.mock.calls.filter(([name]) => name === "aider")).toEqual([
+        ["aider", OTHER_CREDENTIAL_ID],
+        ["aider", OTHER_CREDENTIAL_ID],
+      ]);
+      await waitFor(() =>
+        expect(onChange).toHaveBeenLastCalledWith([
+          expect.objectContaining({ harness: "goose", credentialId: OTHER_CREDENTIAL_ID }),
+          expect.objectContaining({
+            harness: "aider", credentialId: OTHER_CREDENTIAL_ID, providerModelId: "vendor/free",
+          }),
+        ]),
+      );
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
   });
 });

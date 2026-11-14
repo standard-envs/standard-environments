@@ -82,3 +82,17 @@
   status: pass
   method: "Read the Lazy Picker Reads own-key pick sentences against pickByokRoute in agent-selector.tsx (the readFor loop and the cardRowKey(readFor) apply). Other sections were not re-read."
   details: "Round 3b (#1784): an own-key route pick whose card gets another release during its read reads the row again at that release, naming the key, and then applies."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/1784-roster-read-bound"
+  at: "2026-11-14T17:08:32Z"
+  kind: reread
+  status: pass
+  method: "Read the harness-version paragraph's switch sentence against useCredentialSwitch and the selector's call; checked the sources list. The rest of the note was not re-read."
+  details: "Round 4 (#1784): the sign-in and own-key switch moved from agent-selector.tsx to useCredentialSwitch in credential-switch.ts (now a source), with firstSelectableNativeModel and agentOffersNativeModel moved to harness-routing.ts; behaviour unchanged."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/1784-roster-read-bound"
+  at: "2026-11-14T17:08:33Z"
+  kind: reread
+  status: pass
+  method: "Read the Lazy Picker Reads switch and own-key sentences against credential-switch.ts, and the Contract Overview own-key paragraph against own_key_catalogs.py. Other sections were not re-read."
+  details: "Round 4 (#1784): the Lazy Picker Reads switch sentence names useCredentialSwitch in credential-switch.ts; own_key_catalogs gains a review note on unlisted keys and list_agent_roster one on its keyword arguments, both comments only."

@@ -496,6 +496,9 @@ async def list_agent_roster(
     include_models: bool = True,
     harness_version: str | None = None,
     plugin_picks: bool = False,
+    # A keyword like the rest (#1784 review): every argument is keyword-only with
+    # a default and callers pass names, so a sixteenth risks no misordered call;
+    # an options object would change every caller's shape and no behaviour.
     credential_ids: frozenset[UUID] = frozenset(),
 ) -> list[AgentRosterRead]:
     """`only` is one agent at `harness_version`; `plugin_picks` adds what a plugin run

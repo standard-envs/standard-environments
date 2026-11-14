@@ -106,6 +106,10 @@ async def own_key_catalogs(
     for credential, _row in keys:
         listing = fetched.get(credential.credential_id)
         if listing is None:
+            # Not re-read (#1784 review): the post-await recheck keeps a revoked
+            # key's models unpublished (PR 379) and this key has none; a pick and
+            # a launch both read its row again, and re-reading every key here
+            # would put back the per-key work #1784 removes.
             offered.append((credential, None))
             continue
         await session.refresh(credential)
