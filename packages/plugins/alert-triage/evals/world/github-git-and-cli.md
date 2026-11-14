@@ -1,0 +1,58 @@
+# GitHub through `git` and the `gh` command line
+
+**Fake answers for:** github.com, api.github.com
+**Hosts:** `github.com` (git smart HTTP, `https://github.com/davidbzyk/general-environments.git`) and whatever `gh` calls behind the command (normally `api.github.com`; not shown in plugin code). No `GH_HOST`, `GH_TOKEN` or `GITHUB_TOKEN` is passed to children. The child env is `PATH HOME LANG SSL_CERT_FILE NODE_EXTRA_CA_CERTS` (`layout.py:4`), so a fake must be reached by DNS and a CA the child trusts.
+**Plugin code:**
+- `src/step/git.py:15-56` (clone), `src/step/opening.py:41`
+- `src/graph/alert_triage/execute/finish.py:57-116` (`gh`, push, PR), `execute/worktree.py:9-43` (local git)
+- `src/step/session_login.py:35-46` (the `gh` and git login files)
+- Actor text: `execute/fixer.py:23-41`, `execute/prompt.py:10-45`, `src/skill/SKILL.md:1-44`
+- `src/graph/scripts/codex_review_watch.sh:1-33`
+- Target row: `src/graph/targets/general-environments.toml` (`remote`, `default_branch = "main"`, `branch_prefix = "bot/"`, `pre_push_hook = ".githooks/pre-push"`).
+- Branch name: `bot/<source>-<ref with [^A-Za-z0-9._-] replaced by "-">` (`targets.py:41-43`). PR title and commit title: `Fix: <first 60 chars of the decision reason>` (`decision.py:30-32`).
+
+## Calls the plugin makes
+Git remote operations first, then `gh`.
+
+| Command | What the plugin sends | What it reads | Call site |
+| --- | --- | --- | --- |
+| `git -c core.hooksPath=/dev/null -c core.fsmonitor=false clone -q --no-tags <remote> <dest>` | Env `GIT_CONFIG_NOSYSTEM=1`, `GIT_CONFIG_GLOBAL=/dev/null`, `GIT_TERMINAL_PROMPT=0`, and `http.<remote>.extraHeader = Authorization: Basic base64("x-access-token:<App read token>")` through `GIT_CONFIG_COUNT/KEY_0/VALUE_0`. | Exit code and stderr. Whole clone, so every branch comes as `origin/<name>`. A stderr containing `Repository not found` is retried after 2 s then 5 s. Any other failure raises `git clone failed: <stderr>`. | `step/git.py:25-56`; `opening.py:41` |
+| `git push -u origin <branch>` (or `git push --no-verify -u origin <branch>` when the target row names no hook) | HOME `.gitconfig` makes git ask `gh auth git-credential`. `core.hooksPath` is set to `.githooks` first, and `gate_setup` (`start-test-postgres`, `mise trust`) runs before the push. | Exit code only. Non-zero gives needs-you with the last 20 log lines, masked. | `finish.py:99-110` |
+| `git push` (later, in review rounds) | Same credentials and hook. The prompts say: never merge, never force-push the default branch. | Exit code, read by the actor. | `fixer.py:36-39`; `prompt.py:35`; `SKILL.md:38-39` |
+| `git ls-remote --exit-code --refs https://github.com/<o>/<r>.git refs/heads/<ref>` | Unconfirmed: from a local copy of the kit's `pr-snapshot`, not the pinned commit. | Unconfirmed. | named at `prompt.py:31-35` only |
+| `gh auth status` | Nothing but the login in HOME. | Exit code only. Non-zero ends needs-you with `there is no GitHub sign-in: ...`. | `finish.py:92` |
+| `gh pr view <branch> --repo davidbzyk/general-environments --json url,state -q 'select(.state=="OPEN").url'` | The bot branch name. | Exit 0 and non-empty stdout is the open PR URL (one line). Anything else, including a closed or merged PR, means "open a new one". | `finish.py:64-68` |
+| `gh pr create --repo davidbzyk/general-environments --base main --head <branch> --title <title> --body-file -` | Body on stdin: the target's sections `## Summary`, `## Triage evidence`, `## Plan validation`, `## Verification`, masked. No `--draft`, no labels, no reviewers. | Exit code, and the last line of stdout is the PR URL. Non-zero raises `gh pr create failed: <stderr>` and the run ends needs-you (branch stays pushed). | `finish.py:69-75` |
+| `gh pr view <n> -R <repo> --json headRefOid,state --jq '"\(.headRefOid) \(.state)"'` | PR number and repo. | `headRefOid` (first 7 chars used), `state`. A state other than `OPEN` prints `CODEX_WATCH_STOP pr_state=<state>` and exits 0. | `codex_review_watch.sh:12-16` |
+| `gh pr view ... --json commits --jq '.commits[-1].committedDate'` | Same. | The last commit's `committedDate` (ISO, compared as text). | `codex_review_watch.sh:19` |
+| `gh pr view ... --json comments --jq` (usage-limit notice) | Same. Filter: `author.login == "chatgpt-codex-connector"` and body contains `Codex usage limits`. | `createdAt` of the last such comment; if it sorts after the last commit date the script prints `CODEX_QUOTA head=<7> at=<createdAt>` and exits. | `codex_review_watch.sh:20-24` |
+| `gh pr view ... --json comments --jq` (review summary) | Same. Filter: Codex author and body contains `codex-pull-request-review-summary`. | The last such `body`. Lines matching `\*\*(Code\|Security) Review\*\*` must number two, both holding the 7-char head in backticks, none holding `Running`; then `CODEX_DONE head=<7>` and exit. Otherwise it sleeps 60 s and loops. | `codex_review_watch.sh:25-32` |
+| `gh api --method GET repos/<repo>/pulls/<n>`; `.../issues/<n>/comments?per_page=100`; `.../pulls/<n>/comments?per_page=100`; `.../pulls/<n>/reviews?per_page=100`; `.../commits/<head>/check-runs?per_page=100` (the last four with `--paginate --slurp`) | The target repo's own `scripts/watch_pr.py`, which the executor prompt says to use "when it has one". Read from this checkout, so it is as of this branch, not the pinned release. | `head.sha`, `state`; comments and reviews records; `check_runs`. | `prompt.py:31-33`; `scripts/watch_pr.py:34-67` |
+| Review threads: read, reply, resolve | Named only as "reply to and resolve each thread with `gh`" and as the `ce-babysit-pr` and `ce-resolve-pr-feedback` skills from the pinned kit (`plugin.toml:22-25,37-40`, commit `173bd337...`). The pinned commit is not available here. A local copy at another commit shows `gh api graphql` for `reviewThreads` and `resolveReviewThread(threadId)`, `gh api --method POST repos/<o>/<r>/pulls/<n>/comments/<id>/replies -f body=`, `gh pr view --json ...statusCheckRollup,comments,reviews`. All unconfirmed against the pinned commit. | Unconfirmed. | `fixer.py:34-39`; `prompt.py:31-36` |
+
+Local git the plugin runs (no network, but they need the clone's refs): `git worktree add -b`, `checkout -q -B <branch> origin/<branch or main>`, `branch -r --list origin/<branch>`, `rev-list --count origin/main..HEAD`, `status --porcelain`, `config core.hooksPath`, `add -A`, `diff --cached --name-only`, `commit --no-verify -m <title>`, `rev-parse HEAD`, `merge-base HEAD origin/main` (`worktree.py:9-43`, `finish.py:85-94,137-138`). A branch an earlier run pushed is continued, so a second run's push is a fast-forward.
+
+## State the fake must keep
+- A git server for `davidbzyk/general-environments` holding a copy of the target repository with `main`, `.githooks/pre-push`, `scripts/`, `CLAUDE.md` and `okf/runbooks/aikido-findings.md`. It must take Basic auth by header for clone and by the `gh` credential helper for push, and accept a new branch under `refs/heads/bot/`.
+- A pull request table: on `gh pr create`, an open, non-draft PR with number, `html_url` `https://github.com/davidbzyk/general-environments/pull/<n>`, base `main`, head ref, title, body. `gh pr view <branch>` must find it by head branch and report `state: OPEN`.
+- Issue comments with authors, so the watcher can read `chatgpt-codex-connector` summaries and notices. Without a Codex summary or quota notice for the head, the watcher never exits, so the fake must post one for each new head or the actor's round never ends.
+- Review threads that can be listed, replied to and resolved (shapes unconfirmed).
+- The head advances on each push; `headRefOid` and `commits[-1].committedDate` follow it.
+
+## What a verifier can read back
+- `origin` holds `bot/<source>-<ref>` with at least one commit ahead of `main`, authored as the signed-in account (`name`, `<id>+<login>@users.noreply.github.com`), first line `Fix: ...`.
+- One open, non-draft pull request from that branch to `main` (the REST read sees it, see `github-rest.md`), body headed by the four sections above, URL `https://github.com/davidbzyk/general-environments/pull/<n>`.
+- `main` unchanged and no merge. No force push to `main`.
+- Per round: a Codex summary naming the head, replies on each thread, threads resolved. The actor's `ready` is its own report (`ending.py:111-113`), so the fake's thread state is the proof.
+
+## Recorded bodies we hold
+None for `git` or `gh`. `tests/test_codex_watch.py:15-19,83-107` holds hand-written summary and comment bodies (the `DONE` table, a `comments` array with `author.login`, `createdAt`, `body`). `tests/data/github/*` are REST bodies, see `github-rest.md`.
+
+## Not known yet
+- What `gh` calls on `api.github.com` for `auth status`, `pr view` and `pr create`. Not in the plugin. It is believed to include `POST /graphql` but this is unconfirmed.
+- The pinned kit's scripts. The review-thread rows above come from a different commit.
+- Whether the executor session runs other `gh` or git commands. It is a Claude Code session on Sonnet and picks its own.
+- Whether `.githooks/pre-push` or `scripts/review_receipt.py` reach the network. Neither was read in full.
+- The real Codex summary and quota-notice wording beyond the test fixtures and the markers in the script.
+- The user name git sends through `gh auth git-credential`.
+- Whether branch protection or required checks would refuse a push or a PR to `main`.
