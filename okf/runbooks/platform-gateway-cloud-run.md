@@ -284,8 +284,11 @@ and starts no instance) when it launches a gateway job (`wake_gateway_at_launch`
 before the agent's first call. LiteLLM keeps one instance, because it takes about 60 s to
 start and the worker's control calls allow 10 s.
 
-Idle: LiteLLM's one warm instance, billed at Cloud Run's idle rate between requests (the proxy at zero), plus `db-f1-micro`,
-about $15 a month. Raise `max_instances` for large benchmarks; the database is
+Idle: LiteLLM's one warm instance plus `db-f1-micro` (the proxy at zero). The gateway keeps its CPU between
+requests (`cpu_idle = false`, 2026-11-14) because LiteLLM's scheduled jobs (spend updates, model and credential
+reloads) timed out against its Prisma engine when Cloud Run throttled it. That bills the instance for its whole
+life: about $58 a month for 1 vCPU and 2 GiB at us-east1's instance-based rates before the free tier, roughly
+$28 a month more than request-based billing at the traffic of 2026-11-13/14. Raise `max_instances` for large benchmarks; the database is
 the ceiling and can be resized in place (`sql_tier`). Cloud SQL's smallest
 instance takes roughly 25 connections per LiteLLM instance; watch
 `cloudsql.googleapis.com/database/postgresql/num_backends` when scaling past a

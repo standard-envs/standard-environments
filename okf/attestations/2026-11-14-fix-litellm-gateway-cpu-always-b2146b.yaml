@@ -1,0 +1,21 @@
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/litellm-gateway-cpu-always"
+  at: "2026-11-14T20:40:30Z"
+  kind: reread
+  status: pass
+  method: "Re-read the call-record throttling sentence (Call records section, after the client_disconnected sentence) against infra/litellm/gcp/main.tf (gateway container resources: cpu_idle = false) and the new terraform test the_gateway_keeps_its_cpu_between_requests. The 2026-11-10 10-second figure was measured under throttled CPU and is dropped, not re-measured with CPU kept. The rest of the note was not re-read."
+  details: "The sentence now says the gateway keeps its CPU between requests (instance-based billing, 2026-11-14), so a call-record write after the response is not throttled; a shutdown mid-write can still lose one."
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "claude/litellm-gateway-cpu-always"
+  at: "2026-11-14T20:40:31Z"
+  kind: reread
+  status: pass
+  method: "Re-read section 5 (Size and cost) against infra/litellm/gcp/main.tf (gateway cpu_idle = false, 1 vCPU, 2Gi, min 1) and the us-east1 Tier 1 rates on https://cloud.google.com/run/pricing fetched 2026-11-14 (instance-based $0.000018/vCPU-s and $0.000002/GiB-s; request-based active $0.000024 CPU and $0.0000025 memory, idle min-instance $0.0000025 each). Traffic figures are Cloud Monitoring instance_count for ge-litellm-poc, 2026-11-13T20:00Z to 2026-11-14T20:00Z (19,920 active and 70,560 idle instance-seconds). The db-f1-micro price was not re-checked; the rest of the runbook was not re-read."
+  details: "The idle paragraph says the gateway keeps its CPU between requests and why, about $58 a month for the warm instance at instance-based rates and about $28 a month above request-based billing at that day's traffic."
+- note: "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md"
+  by: "claude/litellm-gateway-cpu-always"
+  at: "2026-11-14T20:40:32Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Consequences cost bullet against infra/litellm/gcp/main.tf (gateway cpu_idle = false). The rest of the ADR was not re-read."
+  details: "The cost bullet keeps the original $15 figure as history and adds that since 2026-11-14 the gateway keeps its CPU between requests, billing the instance for its whole life, pointing at runbook section 5."
