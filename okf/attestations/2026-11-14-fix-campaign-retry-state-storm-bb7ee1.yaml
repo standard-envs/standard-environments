@@ -26,3 +26,10 @@
   status: unknown
   method: "Dependency-only: searched in-app-docs.md for live-events, live event, run_group and retry; its only link is the live-events source entry for the docs and docs_drafts subjects, which this change leaves as they were. The note body was not re-read."
   details: "Named only because live-events.md changed (run_group_retry kind, useLiveReads); no docs table, docs subject or docs page changed."
+- note: "okf/architectures/live-events.md"
+  by: "claude/campaign-retry-state-storm"
+  at: "2026-11-14T20:31:40Z"
+  kind: reread
+  status: pass
+  method: "Re-read the run_groups-column sentence and the run_group_retry paragraph against 20261114_live_run_group_retry.RETRY_TABLES, read_run_group_operator_retry_state and its helpers (_void_rerun_pairs, _operator_regrade_candidates, _refused_regrades, _recoverable_result_clause, trial_policy.authoritative_trial/rerunnable_trial/complete_grade), the post-insert writers of each named column, and pg_trigger on the watched tables; test_live_changes.py and test_migrations.py (136) pass. Other sections were not re-read."
+  details: "Review of 5f8e77cb47: RETRY_TABLES now watches what the retry read uses that is written after insert (adds failure_retryable, retained_output_ref, harbor_payload, trial_rewards, jobs, job_gateway_routes, current executions, replaces_trial_id; drops trial_grades, ingested_at and the task counts), names a trial-page regrade's root group, uses UPDATE OF; the paragraph lists the insert-only and out-of-group facts left unwatched."

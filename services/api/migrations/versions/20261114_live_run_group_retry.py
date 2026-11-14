@@ -10,18 +10,37 @@ down_revision = "3b8f6d2a9e71"
 branch_labels = None
 depends_on = None
 
-#: The groups a job runs for: its first attempt's membership, or a retried slot's.
-_GROUPS_OF_JOB = """SELECT 'run_group_retry:' || m.group_id FROM (
-    SELECT g.group_id FROM run_group_jobs g WHERE g.job_id = {job}
-    UNION SELECT a.group_id FROM run_group_attempt_executions a
-    WHERE a.job_id = {job}) m"""
+# Review note: a migration is a frozen snapshot; none of the 326 here imports another
+# (two import ge_api helpers), so a later `LIVE_TABLES` edit must not rebuild these
+# triggers. Nor is this registry its subset: `run_group:` hears no regrade root,
+# `failure_retryable`, `retained_output_ref`, `jobs`, gateway route or reward write.
 
-#: Per table, the subjects a change names and the columns retry state reads, a subset
-#: of `run_group:`'s: a run's stage, placement, stockouts and stored cost stay out.
+#: The groups a job runs for (first attempt or retried slot), and those of the job
+#: whose trial it regrades: a trial-page regrade joins no group.
+_GROUPS_OF_JOB = """SELECT 'run_group_retry:' || m.group_id FROM (
+    SELECT g.group_id FROM run_group_jobs g WHERE g.job_id IN ({job}, {root})
+    UNION SELECT a.group_id FROM run_group_attempt_executions a
+    WHERE a.job_id IN ({job}, {root})) m"""
+
+
+def _groups_of_job(job: str) -> str:
+    """The groups a row of job *job* concerns, and those of the trial it regrades."""
+    root = (
+        "(SELECT t.job_id FROM job_submissions s JOIN trials t"
+        f" ON t.trial_id = s.retry_of_trial_id WHERE s.job_id = {job})"
+    )
+    return _GROUPS_OF_JOB.format(job=job, root=root)
+
+
+_OF_TRIAL = "(SELECT t.job_id FROM trials t WHERE t.trial_id = r.trial_id)"
+_REGRADED = "(SELECT t.job_id FROM trials t WHERE t.trial_id = r.retry_of_trial_id)"
+
+#: Per table, the subjects a change names and the columns the retry-state read uses
+#: that are written after insert; a table with none hears its inserts and deletes.
 RETRY_TABLES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     (
         "job_submissions",
-        _GROUPS_OF_JOB.format(job="r.job_id"),
+        _GROUPS_OF_JOB.format(job="r.job_id", root=_REGRADED),
         (
             "status",
             "finished_at",
@@ -29,35 +48,34 @@ RETRY_TABLES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
             "terminal_status",
             "failure_stage",
             "failure_reason",
+            "failure_retryable",
+            "retained_output_ref",
             "purged_at",
         ),
     ),
+    ("jobs", _groups_of_job("r.job_id"), ()),
+    ("job_gateway_routes", _groups_of_job("r.job_id"), ()),
     (
         "trials",
-        _GROUPS_OF_JOB.format(job="r.job_id"),
-        ("job_id", "finished_at", "exception_type", "ingested_at"),
+        _groups_of_job("r.job_id"),
+        ("job_id", "finished_at", "exception_type", "harbor_payload"),
     ),
-    (
-        "trial_grades",
-        _GROUPS_OF_JOB.format(
-            job="(SELECT t.job_id FROM trials t WHERE t.trial_id = r.run_trial_id)"
-        ),
-        ("status", "reward", "counted"),
-    ),
+    ("trial_rewards", _groups_of_job(_OF_TRIAL), ("dimension", "status")),
     (
         "run_groups",
         "SELECT 'run_group_retry:' || r.group_id",
-        (
-            "cancel_requested_at",
-            "reopened_at",
-            "selected_task_count",
-            "planned_trial_count",
-        ),
+        ("cancel_requested_at", "reopened_at"),
     ),
     (
         "run_group_attempt_executions",
         "SELECT 'run_group_retry:' || r.group_id",
-        ("job_id", "automatic_retry_decision"),
+        ("job_id", "automatic_retry_decision", "replaces_trial_id"),
+    ),
+    (
+        "run_group_attempt_current_executions",
+        "SELECT 'run_group_retry:' || s.group_id FROM run_group_attempt_slots s"
+        " WHERE s.slot_id = r.slot_id",
+        ("attempt_number", "job_id"),
     ),
 )
 
@@ -83,18 +101,23 @@ $$;
 
 
 def upgrade() -> None:
-    """Add one notify function and two triggers per table; no row is rewritten."""
+    """Add a notify function and its triggers per table; no row is rewritten."""
     for table, subjects, columns in RETRY_TABLES:
-        old = ", ".join(f"OLD.{c}" for c in columns)
-        new = ", ".join(f"NEW.{c}" for c in columns)
         op.execute(_function(table, subjects))
         op.execute(
             f"""CREATE TRIGGER live_run_group_retry_write AFTER INSERT OR DELETE
                 ON {table} FOR EACH ROW
                 EXECUTE FUNCTION live_run_group_retry_{table}()"""
         )
+        if not columns:
+            continue
+        old = ", ".join(f"OLD.{c}" for c in columns)
+        new = ", ".join(f"NEW.{c}" for c in columns)
+        # `UPDATE OF` skips a statement that sets none of them; the only BEFORE trigger
+        # that edits a row here (`mark_look_at`) writes `look_at`, which none reads.
         op.execute(
-            f"""CREATE TRIGGER live_run_group_retry_update AFTER UPDATE ON {table}
+            f"""CREATE TRIGGER live_run_group_retry_update
+                AFTER UPDATE OF {", ".join(columns)} ON {table}
                 FOR EACH ROW WHEN (({old}) IS DISTINCT FROM ({new}))
                 EXECUTE FUNCTION live_run_group_retry_{table}()"""
         )
@@ -102,7 +125,8 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     """Drop the triggers and their functions; retry state then hears nothing."""
-    for table, _subjects, _columns in RETRY_TABLES:
-        op.execute(f"DROP TRIGGER live_run_group_retry_update ON {table}")
+    for table, _subjects, columns in RETRY_TABLES:
+        if columns:
+            op.execute(f"DROP TRIGGER live_run_group_retry_update ON {table}")
         op.execute(f"DROP TRIGGER live_run_group_retry_write ON {table}")
         op.execute(f"DROP FUNCTION live_run_group_retry_{table}()")

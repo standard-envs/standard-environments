@@ -218,7 +218,7 @@ or, for a retried slot, through `run_group_attempt_executions` (the replacement 
 cancel, pause, resume or reopen writes a watched `run_groups` column (`cancel_requested_at`,
 `paused_at`, `reopened_at`), and so does a task-version delete that shrinks a group
 (`selected_task_count`, `planned_trial_count`), so the group's list row, detail and lineage
-re-read on it, and its retry state on all but a pause or resume (`run_group_retry`, below); a
+re-read on it, and its retry state on a cancel or reopen only (`run_group_retry`, below); a
 paused group writes nothing while held, so nothing re-reads it. A
 placement decision wakes its group, and a zone stockout wakes each group whose decision is in
 that zone's region for that machine shape. A stockout ages out with no write, so a run
@@ -301,16 +301,28 @@ the overlay, so a replica showing a run finished keeps its subject until the fin
 since `run_read` withholds them from non-owners, so those fields stay REST's.
 
 Migration `20261114_live_run_group_retry` sends `run_group_retry:<group id>`, a narrower
-`run_group:` for a group's retry state. Its registry, `RETRY_TABLES`, watches only columns
-that state reads, each one `run_group:` watches too: a job's `status`, `finished_at`,
-`cancel_requested_at`, `terminal_status`, `failure_stage`, `failure_reason` or `purged_at`; a
-trial's `job_id`, `finished_at`, `exception_type` or `ingested_at`; a grade; the group's
-cancel, reopen and task counts; an execution's `job_id` or `automatic_retry_decision`; and an
-insert or delete in any of those tables. A running job's other writes (`started_at`,
+`run_group:` for a group's retry state. Its registry, `RETRY_TABLES`, watches each column
+`read_run_group_operator_retry_state` and its helpers use that is written after insert: a
+job's `status`, `finished_at`, `cancel_requested_at`, `terminal_status`, `failure_stage`,
+`failure_reason`, `failure_retryable`, `retained_output_ref` or `purged_at`; a trial's
+`job_id`, `finished_at`, `exception_type` or `harbor_payload`; a reward's `dimension` or
+`status`; the group's `cancel_requested_at` or `reopened_at`; an execution's `job_id`,
+`automatic_retry_decision` or `replaces_trial_id`; a current execution's `attempt_number` or
+`job_id`; and an insert or delete in any of those tables or in `jobs` (Harbor's row, which
+ends a recoverable result) and `job_gateway_routes` (which stops a Regrade). Each update
+trigger names its columns (`UPDATE OF`), so a statement that sets none of them never runs it.
+A job's, trial's or reward's write names the groups of its job and, for a trial-page
+regrade (which joins no group), the groups of the trial it regrades. Columns set only at
+insert are not watched: `sandbox_graded_in_place`, `retry_of_trial_id`, `grading_purpose`,
+`estimated_usd`, a slot's ordinals, an execution's `task_id`; nor is `harbor_job_config`,
+whose later writes are dispatch stamps (`n_concurrent_trials`, the runner image policy key)
+while the read uses only `agents`, `n_attempts` and `source_jobs`. Task authority, a
+benchmark's membership and versions, a campaign tile's state and another group's rerun are
+not group writes and wake nothing here. A running job's other writes (`started_at`,
 `wait_reason`, `external_ref`, placement hold, image fields, errors), a trial's start, an
-analysis, a placement decision, a zone stockout and the stored row's digest wake `run_group:`
-alone. The Runs row's retry state and the campaign panel's subscribe to it, one subscription
-per group. On 2026-11-14 the campaign panel heard `run_group:` under one key for all of a
+analysis, a grade projection, a placement decision, a zone stockout and the stored row's
+digest wake `run_group:` alone. The Runs row's retry state and the campaign panel's
+subscribe to it, one subscription per group. On 2026-11-14 the campaign panel heard `run_group:` under one key for all of a
 viewer's groups, so each routine event re-read every group back to back: one viewer sent
 6,219 retry-state reads in 50 minutes, 70% of the API's database time in one window.
 

@@ -27,9 +27,13 @@ from ge_api.db.tables import (
     AnalyzeGroupStats,
     CustomBenchmark,
     GcpZoneStockout,
+    Job,
+    JobGatewayRoute,
     JobSubmission,
     RunGroup,
     RunGroupPlacementDecision,
+    Trial,
+    TrialReward,
     User,
 )
 from ge_api.routers import live as live_router
@@ -41,6 +45,7 @@ from ge_api.services.live_changes import LIVE_CHANNEL, LiveWakes, readable_subje
 from ge_api.services.run_group_summaries import store_run_group
 from ge_api.services.run_groups import _run_group_reads
 from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
+from ge_core.models.trial import CredentialSource
 from ge_core.ports.identity import Role
 from ge_core.ports.runner import RunStatus
 
@@ -570,18 +575,11 @@ async def test_a_run_list_hears_a_stage_move_but_not_a_status_move(
         assert (await _sent(writer, heard)).count(stage) == 1
 
 
-def test_a_retry_states_columns_are_ones_its_group_hears() -> None:
-    """`run_group_retry` narrows `run_group:`, so a write that wakes a retry state also
-    wakes every other page of its group, as it did before the split."""
-    live = {table: set(columns) for table, _select, columns in _live_tables()}
-    for table, _select, columns in _registry(RETRY_MIGRATION, "RETRY_TABLES"):
-        assert set(columns) <= live[table], table
-
-
 async def test_a_retry_state_hears_the_groups_of_each_written_row(session) -> None:
-    """A retry's job and its trials and grades name the group they run for, and an
-    execution or a group names its own, as `run_group:` does."""
-    group, job, trial = uuid4(), uuid4(), uuid4()
+    """A retry's job, its Harbor row, route, trials and rewards name the group they run
+    for, as do a trial-page regrade of its trial and that regrade's trials, rewards."""
+    group, job, trial, slot = uuid4(), uuid4(), uuid4(), uuid4()
+    regrade, regraded = uuid4(), uuid4()
     await _shadow(session, "run_group_jobs", "group_id uuid, job_id uuid")
     await _shadow(
         session,
@@ -591,33 +589,60 @@ async def test_a_retry_state_hears_the_groups_of_each_written_row(session) -> No
     )
     await _shadow(
         session,
+        "run_group_attempt_slots",
+        "slot_id uuid, group_id uuid",
+        ((slot, "uuid"), (group, "uuid")),
+    )
+    await _shadow(
+        session,
         "trials",
         "trial_id uuid, job_id uuid",
         ((trial, "uuid"), (job, "uuid")),
+        ((regraded, "uuid"), (regrade, "uuid")),
     )
-    job_id, trial_id = f"CAST('{job}' AS uuid)", f"CAST('{trial}' AS uuid)"
-    group_id = f"CAST('{group}' AS uuid)"
+    await _shadow(
+        session,
+        "job_submissions",
+        "job_id uuid, retry_of_trial_id uuid",
+        ((regrade, "uuid"), (trial, "uuid")),
+    )
+
+    def uid(value) -> str:
+        """*value* as a uuid literal."""
+        return f"CAST('{value}' AS uuid)"
+
     rows = {
-        "job_submissions": f"SELECT {job_id} AS job_id",
-        "trials": f"SELECT {trial_id} AS trial_id, {job_id} AS job_id",
-        "trial_grades": f"SELECT {trial_id} AS run_trial_id",
-        "run_groups": f"SELECT {group_id} AS group_id",
-        "run_group_attempt_executions": f"SELECT {group_id} AS group_id",
+        "job_submissions": [
+            f"SELECT {uid(job)} AS job_id, CAST(NULL AS uuid) AS retry_of_trial_id",
+            f"SELECT {uid(regrade)} AS job_id, {uid(trial)} AS retry_of_trial_id",
+        ],
+        "jobs": [f"SELECT {uid(j)} AS job_id" for j in (job, regrade)],
+        "job_gateway_routes": [f"SELECT {uid(j)} AS job_id" for j in (job, regrade)],
+        "trials": [
+            f"SELECT {uid(t)} AS trial_id, {uid(j)} AS job_id"
+            for t, j in ((trial, job), (regraded, regrade))
+        ],
+        "trial_rewards": [f"SELECT {uid(t)} AS trial_id" for t in (trial, regraded)],
+        "run_groups": [f"SELECT {uid(group)} AS group_id"],
+        "run_group_attempt_executions": [f"SELECT {uid(group)} AS group_id"],
+        "run_group_attempt_current_executions": [f"SELECT {uid(slot)} AS slot_id"],
     }
     retry = _registry(RETRY_MIGRATION, "RETRY_TABLES")
     assert set(rows) == {table for table, _, _ in retry}
     for table, written in rows.items():
-        heard = await _subjects(session, table, written, retry)
-        assert heard == {f"run_group_retry:{group}"}, table
+        for row in written:
+            heard = await _subjects(session, table, row, retry)
+            assert heard == {f"run_group_retry:{group}"}, (table, row)
 
 
 async def test_every_retry_table_names_real_columns_and_has_its_triggers(
     session: AsyncSession,
 ) -> None:
-    """A wrong column in a retry subject query would fail every write to that table."""
+    """A wrong column in a retry subject query would fail every write to that table, and
+    an update fires only when a statement sets a watched column (`UPDATE OF`)."""
     for table, subjects, columns in _registry(RETRY_MIGRATION, "RETRY_TABLES"):
         await session.execute(
-            sa.text(f"SELECT {', '.join(columns)} FROM {table} LIMIT 0")
+            sa.text(f"SELECT {', '.join(('1', *columns))} FROM {table} LIMIT 0")
         )
         await session.execute(
             sa.text(
@@ -634,15 +659,14 @@ async def test_every_retry_table_names_real_columns_and_has_its_triggers(
             {"t": table},
         )
         triggers = {name: definition.lower() for name, definition in rows.all()}
-        assert set(triggers) == {
-            "live_run_group_retry_update",
-            "live_run_group_retry_write",
-        }, table
-        assert "insert or delete" in triggers["live_run_group_retry_write"], table
-        watched = set(
-            re.findall(r"new\.(\w+)", triggers["live_run_group_retry_update"])
-        )
-        assert watched == set(columns), table
+        assert "insert or delete" in triggers.pop("live_run_group_retry_write"), table
+        if not columns:
+            assert triggers == {}, table
+            continue
+        update = triggers.pop("live_run_group_retry_update")
+        assert triggers == {}, table
+        assert f"after update of {', '.join(columns)} on" in update, table
+        assert set(re.findall(r"new\.(\w+)", update)) == set(columns), table
 
 
 async def test_a_running_groups_routine_writes_leave_its_retry_state_alone(
@@ -724,6 +748,93 @@ async def test_a_running_groups_routine_writes_leave_its_retry_state_alone(
         await store_run_group(storer, stored, read)
         sent = await _sent(storer, heard)
         assert page in sent and retry not in sent
+
+
+async def test_each_fact_retry_state_reads_wakes_it_when_written_alone(
+    isolated_engine,
+) -> None:
+    """Each committed write that alone changes what retry state reads wakes it, down to
+    a retry flag, a Harbor job row, a route, a reward, or a trial-page regrade."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        seed.add(User(user_id="owner", role=Role.CONTRIBUTOR, display_name="Owner"))
+        await seed.commit()
+    async with factory() as seed:
+        group = await _custom_run_group(seed, "owner")
+    job, trial_id, regrade_id = _job("owner"), uuid4(), uuid4()
+    retry = f"run_group_retry:{group.group_id}"
+    update = sa.update(JobSubmission).where(JobSubmission.job_id == job.job_id)
+    reward = sa.update(TrialReward).where(TrialReward.trial_id == trial_id)
+    writes = {
+        "failure_retryable": update.values(failure_retryable=True),
+        "retained_output_ref": update.values(retained_output_ref="cas://agent-output"),
+        "jobs insert": sa.insert(Job).values(job_id=job.job_id, harbor_payload={}),
+        "job_gateway_routes insert": sa.insert(JobGatewayRoute).values(
+            job_id=job.job_id,
+            gateway_id="https://gateway.example",
+            key_alias=str(job.job_id),
+            model="model",
+            secret_ref=f"secret://gateway/{job.job_id}",
+        ),
+        "trials insert": sa.insert(Trial).values(
+            trial_id=trial_id,
+            job_id=job.job_id,
+            trial_name="trial",
+            task_name="task",
+            agent_name="agent",
+            harbor_payload={},
+            credential_source=CredentialSource.BYO_API_KEY,
+        ),
+        "trials harbor_payload": sa.update(Trial)
+        .where(Trial.trial_id == trial_id)
+        .values(harbor_payload={"attempt_outcome": "failed"}),
+        "trial_rewards insert": sa.insert(TrialReward).values(
+            trial_id=trial_id, dimension="reward", value=1
+        ),
+        "trial_rewards status": reward.values(
+            status="errored", value=None, error="judge died", kind="judge"
+        ),
+        "trial-page regrade insert": sa.insert(JobSubmission).values(
+            job_id=regrade_id,
+            kind="harbor_run",
+            submitted_by="owner",
+            status=RunStatus.PENDING,
+            harbor_job_config={},
+            retry_of_trial_id=trial_id,
+        ),
+        "trial-page regrade status": sa.update(JobSubmission)
+        .where(JobSubmission.job_id == regrade_id)
+        .values(status=RunStatus.SUCCEEDED),
+        "trial_rewards delete": sa.delete(TrialReward).where(
+            TrialReward.trial_id == trial_id
+        ),
+    }
+    async with (
+        _heard(isolated_engine) as heard,
+        isolated_engine.connect() as connection,
+        AsyncSession(connection, expire_on_commit=False) as writer,
+    ):
+        # The job runs for the group: this connection's triggers read the shadow.
+        await _shadow(
+            writer,
+            "run_group_jobs",
+            "group_id uuid, job_id uuid",
+            ((group.group_id, "uuid"), (job.job_id, "uuid")),
+        )
+        writer.add(job)
+        await writer.commit()
+        await writer.execute(
+            update.values(status=RunStatus.FAILED, finished_at=sa.func.now())
+        )
+        await writer.commit()
+        await _sent(writer, heard)
+        missed = []
+        for fact, write in writes.items():
+            await writer.execute(write)
+            await writer.commit()
+            if (await _sent(writer, heard)).count(retry) != 1:
+                missed.append(fact)
+        assert not missed, "; ".join(missed)
 
 
 async def test_a_retry_state_subject_is_heard_by_whoever_may_read_its_group(
