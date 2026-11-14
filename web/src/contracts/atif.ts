@@ -268,6 +268,8 @@ export interface VerifierArtifacts {
     readonly message: string | null;
     readonly retryable: boolean;
   } | null;
+  /** 1777: why no leaderboard can record this trial, in the server's words; null when one can. */
+  readonly leaderboardUnrecorded?: { readonly reason: string | null; readonly text: string } | null;
   /** Set when these results come from a succeeded regrade of the trial asked for. */
   readonly regrade?: { readonly jobId: string | null } | null;
   /** The launch's declared result role; the regraded trial's, when this is its regrade. */

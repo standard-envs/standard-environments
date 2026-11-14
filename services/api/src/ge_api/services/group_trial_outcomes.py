@@ -12,12 +12,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.db.tables import JobSubmission, RunGroupAttemptExecution, Trial, TrialReward
 from ge_api.schemas import TrialOutcomeCountsRead, VoidTrialRead
 from ge_api.services.trial_policy import (
-    agent_output,
     authoritative_trial,
     complete_grade,
     failed_attempt,
+    leaderboard_counted_trial,
     missing_trial,
     outcome_class,
+    regradable_trial,
 )
 from ge_core.harbor.attempt_outcome import NO_ANSWER, SCORE_REASON_KEY
 from ge_core.models.trial import RewardStatus
@@ -49,11 +50,34 @@ def _trial_outcome() -> sa.ColumnElement[str]:
     )
 
 
+async def regraded_unrecorded(
+    session: AsyncSession, trial_ids: Sequence[UUID]
+) -> dict[UUID, str | None]:
+    """For each of *trial_ids* a counted regrade replaced, that regrade's stored reason
+    when it is scored with no leaderboard record, keyed by the trial it replaced."""
+    if not trial_ids:
+        return {}
+    replacement = sa.orm.aliased(JobSubmission)
+    rows = await session.execute(
+        sa.select(replacement.retry_of_trial_id, Trial.evaluation_config_unrecorded)
+        .join(Trial, Trial.job_id == replacement.job_id)
+        .where(
+            replacement.retry_of_trial_id.in_(list(trial_ids)),
+            replacement.replaces_grade,
+            replacement.status == RunStatus.SUCCEEDED,
+            replacement.purged_at.is_(None),
+            leaderboard_counted_trial(Trial),
+            Trial.evaluation_config_digest.is_(None),
+        )
+    )
+    return {original: reason for original, reason in rows.all() if original}
+
+
 async def void_trials_by_job(
     session: AsyncSession, job_ids: Sequence[UUID]
 ) -> dict[UUID, list[VoidTrialRead]]:
     """The void or failed trials of each job, oldest first: rerun when a rerun names it,
-    regraded when a completed regrade superseded it, regrade when its agent finished."""
+    regraded when a completed regrade superseded it, regrade when `regradable_trial`."""
     jobs = list(dict.fromkeys(job_ids))
     if not jobs:
         return {}
@@ -67,21 +91,24 @@ async def void_trials_by_job(
             Trial.exception_type,
             failed_attempt(Trial),
             rerun,
-            agent_output(Trial),
+            regradable_trial(Trial),
             ~authoritative_trial(Trial),
         )
         .where(Trial.job_id.in_(jobs), missing_trial(Trial))
         .order_by(Trial.job_id, Trial.finished_at.asc().nulls_last(), Trial.trial_id)
     )
     voids: dict[UUID, list[VoidTrialRead]] = {job_id: [] for job_id in jobs}
-    for job_id, trial_id, exception_type, failed, was_rerun, produced, regraded in rows:
+    for job_id, trial_id, exception_type, failed, was_rerun, regrade, regraded in rows:
         voids[job_id].append(
             VoidTrialRead(
                 trial_id=trial_id,
                 exception_type=exception_type,
                 outcome="failed" if failed else "void",
                 rerun=was_rerun,
-                regrade=not failed and produced,
+                # Never NULL (review, issue 1870): `harbor_payload` is NOT NULL and
+                # `regradable_trial` compares null-safely, so this flag and
+                # `rerunnable_trial`'s NOT agree on every trial.
+                regrade=bool(regrade),
                 regraded=regraded,
             )
         )

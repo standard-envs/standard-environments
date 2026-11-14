@@ -63,6 +63,10 @@ def _assigned_tasks(axis: str, keys: tuple[str, ...]) -> sa.Select[tuple[UUID]]:
 def controlled_filter_keys(
     axis: TaxonomyAxis, values: tuple[str, ...]
 ) -> tuple[str, ...]:
+    """*values* as task keys: a task term's label is taken as its key."""
+    # Review: `multiple` labels benchmarks, so no classified task carries it. A task's
+    # legacy free-form domain of "multiple" matches like any legacy value, and facets
+    # list it the same way; dropping it here alone would leave the routes disagreeing.
     label_keys = {term.label: term.key for term in TAXONOMY_REGISTRY.terms_for(axis)}
     return tuple(dict.fromkeys(label_keys.get(value, value) for value in values))
 

@@ -42,6 +42,7 @@ from ge_api.db.tables import (
     Submission,
     Task,
     TaskDraft,
+    User,
     ValidityGateResult,
 )
 from ge_api.services.authored_runs import (
@@ -57,6 +58,7 @@ from ge_api.services.bundles import (
 )
 from ge_api.services.controlled_taxonomy import inherit_task_taxonomy
 from ge_api.services.orgs import org_refusal
+from ge_api.services.profile import UNNAMED
 from ge_api.services.submission_eligibility import (
     SubmissionEligibilityCode,
     SubmissionEligibilityError,
@@ -449,7 +451,12 @@ async def claim(
         and submission.assigned_reviewer_id != principal.user_id
         and not principal.is_admin
     ):
-        raise ReviewForbidden(f"already assigned to {submission.assigned_reviewer_id}")
+        holder = await session.scalar(
+            sa.select(User.display_name).where(
+                User.user_id == submission.assigned_reviewer_id
+            )
+        )
+        raise ReviewForbidden(f"already assigned to {holder or UNNAMED}")
     submission.assigned_reviewer_id = principal.user_id
     return await transition(session, submission, ReviewState.IN_REVIEW)
 

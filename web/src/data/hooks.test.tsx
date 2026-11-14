@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
+  type AgentRosterEntry,
   type AgentVerdict,
   ComparisonGateRunError,
   type ModelEndpoint,
@@ -4412,6 +4413,111 @@ describe("usePickerRoster", () => {
       ["codex", ""],
       ["codex", "0.158.0"],
     ]);
+  });
+
+  it("names each card's native sign-in on its row read, and a new sign-in reads again (#1784)", async () => {
+    vi.spyOn(api, "fetchAgentVerdicts").mockResolvedValue({
+      verdicts: [verdict("codex"), verdict("goose")],
+      unreadable: [],
+    });
+    const models = vi
+      .spyOn(api, "fetchAgentModels")
+      .mockImplementation(async (name) => row(name, ["one"]) as never);
+    const { Wrapper } = wrapper({ gcTime: 60_000 });
+    const mounted = renderHook(
+      ({ credentialId }: { credentialId: string }) =>
+        usePickerRoster("dev-contributor", [
+          { harness: "codex", credentialId },
+          // A gateway pick's key funds a route; it names no choice's list.
+          { harness: "goose", credentialId: "byok-key", gateway: "litellm" },
+        ]),
+      { wrapper: Wrapper, initialProps: { credentialId: "sign-in-a" } },
+    );
+    await waitFor(() => expect(mounted.result.current.rows.size).toBe(2));
+
+    mounted.rerender({ credentialId: "sign-in-b" });
+    await waitFor(() => expect(models).toHaveBeenCalledTimes(3));
+
+    expect(models.mock.calls.map(([name, , , , named]) => [name, named])).toEqual([
+      ["codex", ["sign-in-a"]],
+      ["goose", []],
+      ["codex", ["sign-in-b"]],
+    ]);
+  });
+
+  it("keeps a card's row when it takes the preferred sign-in, reading nothing again (#1784 review)", async () => {
+    vi.spyOn(api, "fetchAgentVerdicts").mockResolvedValue({
+      verdicts: [verdict("codex")],
+      unreadable: [],
+    });
+    const models = vi.spyOn(api, "fetchAgentModels").mockImplementation(
+      async (name) => ({ ...row(name, ["one"]), satisfyingCredentialId: "sign-in-a" }) as never,
+    );
+    const { Wrapper } = wrapper({ gcTime: 60_000 });
+    const mounted = renderHook(
+      ({ credentialId }: { credentialId?: string }) =>
+        usePickerRoster("dev-contributor", [{ harness: "codex", credentialId }]),
+      { wrapper: Wrapper, initialProps: {} as { credentialId?: string } },
+    );
+    await waitFor(() => expect(mounted.result.current.rows.size).toBe(1));
+
+    mounted.rerender({ credentialId: "sign-in-a" });
+
+    expect(mounted.result.current.rows.get("codex")?.modelCatalog.choices).toEqual(["one"]);
+    await act(async () => {});
+    expect(models).toHaveBeenCalledTimes(1);
+  });
+
+  it("never replaces the preferred sign-in's own newer row with an unnamed read (#1784 review)", async () => {
+    vi.spyOn(api, "fetchAgentVerdicts").mockResolvedValue({ verdicts: [verdict("codex")], unreadable: [] });
+    const { client, Wrapper } = wrapper({ gcTime: 60_000 });
+    const ownKey = queryKeys.agentModels("dev-contributor", "codex", "", false, "sign-in-a");
+    vi.spyOn(api, "fetchAgentModels").mockImplementation(async (name) => {
+      // The sign-in's own read lands while the unnamed one is out.
+      client.setQueryData(ownKey, { ...row("codex", ["fresh"]), satisfyingCredentialId: "sign-in-a" });
+      return { ...row(name, ["old"]), satisfyingCredentialId: "sign-in-a" } as never;
+    });
+    const { result } = renderHook(() => usePickerRoster("dev-contributor", []), { wrapper: Wrapper });
+
+    await act(() => result.current.loadAgentModels("codex"));
+
+    expect(client.getQueryData<AgentRosterEntry>(ownKey)?.modelCatalog.choices).toEqual(["fresh"]);
+  });
+
+  it("replaces the preferred sign-in's row kept from before an unnamed read (#1784 review)", async () => {
+    vi.spyOn(api, "fetchAgentVerdicts").mockResolvedValue({ verdicts: [verdict("codex")], unreadable: [] });
+    vi.spyOn(api, "fetchAgentModels").mockImplementation(
+      async (name) => ({ ...row(name, ["new"]), satisfyingCredentialId: "sign-in-a" }) as never,
+    );
+    const { client, Wrapper } = wrapper({ gcTime: 60_000 });
+    const ownKey = queryKeys.agentModels("dev-contributor", "codex", "", false, "sign-in-a");
+    // A removed card's row, still cached when the harness is picked again.
+    client.setQueryData(
+      ownKey,
+      { ...row("codex", ["kept"]), satisfyingCredentialId: "sign-in-a" },
+      { updatedAt: Date.now() - 60_000 },
+    );
+    const { result } = renderHook(() => usePickerRoster("dev-contributor", []), { wrapper: Wrapper });
+
+    await act(() => result.current.loadAgentModels("codex"));
+
+    expect(client.getQueryData<AgentRosterEntry>(ownKey)?.modelCatalog.choices).toEqual(["new"]);
+  });
+
+  it("keeps relist stable when the picks are rebuilt with the same cards (#1784 review)", async () => {
+    vi.spyOn(api, "fetchAgentVerdicts").mockResolvedValue({ verdicts: [verdict("codex")], unreadable: [] });
+    vi.spyOn(api, "fetchAgentModels").mockImplementation(async (name) => row(name, ["one"]) as never);
+    const { Wrapper } = wrapper();
+    // A fresh array each render, as the launcher's `rawTargets` is.
+    const mounted = renderHook(
+      () => usePickerRoster("dev-contributor", [{ harness: "codex", credentialId: "sign-in-a" }]),
+      { wrapper: Wrapper },
+    );
+    const first = mounted.result.current.relist;
+
+    mounted.rerender();
+
+    expect(mounted.result.current.relist).toBe(first);
   });
 
   it("relists a stalled card: asks the main VM, then waits afresh from the new read", async () => {

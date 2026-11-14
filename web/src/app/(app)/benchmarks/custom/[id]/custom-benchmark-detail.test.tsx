@@ -8,13 +8,19 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as leaderboardApi from "@/data/custom-benchmark-leaderboard";
 import * as roundsApi from "@/data/custom-benchmark-rounds-client";
 import * as customBenchmarksApi from "@/data/custom-benchmarks-client";
-import { TEST_TAXONOMY, customBenchmark } from "@/data/custom-benchmarks.test-support";
+import {
+  BENCHMARK_TAXONOMY,
+  TEST_TAXONOMY,
+  WIDE_CAPABILITIES,
+  customBenchmark,
+} from "@/data/custom-benchmarks.test-support";
 
 import * as runGroupsApi from "@/data/run-groups-client";
 import type { Run } from "@/data/runs-client";
 import * as runsApi from "@/data/runs-client";
 import type { BenchmarkSource } from "@/data/run-groups-client";
 import * as promptsApi from "@/data/prompt-workspaces-client";
+import * as personNamesApi from "@/data/person-names-client";
 import * as repoSourcesApi from "@/data/repo-sources-client";
 import * as identityStore from "@/lib/identity-store";
 import * as taskQaApi from "@/data/task-qa-client";
@@ -111,6 +117,38 @@ afterEach(() => {
 /** The id `runGroupWith` gives a group when none is named. */
 const GROUP = "11111111-0000-4000-8000-0000000000aa";
 
+
+it("heads a Multiple benchmark with every domain and every capability, joined", async () => {
+  serve([member(1)]);
+  vi.spyOn(customBenchmarksApi, "fetchTaxonomyRegistry").mockResolvedValue(BENCHMARK_TAXONOMY);
+  vi.spyOn(customBenchmarksApi, "fetchCustomBenchmark").mockResolvedValue(
+    customBenchmark({
+      taskCount: 1,
+      domainKeys: ["multiple", "software_computing", "finance_accounting"],
+      capabilityKeys: WIDE_CAPABILITIES.map((term) => term.key),
+    }),
+  );
+
+  renderDetail();
+
+  const capabilities = await screen.findByText(WIDE_CAPABILITIES.map((term) => term.label).join(", "));
+  expect(capabilities.tagName).toBe("DD");
+  const domains = screen.getByText("Multiple, Software & Computing, Finance & Accounting");
+  expect(domains.tagName).toBe("DD");
+});
+
+it("reads a personal org in the Tasks table as the person, with the raw org/name on hover", async () => {
+  serve([member(1)]);
+  const names = vi.spyOn(personNamesApi, "fetchPersonNames").mockResolvedValue(
+    new Map([["dev-contributor", { name: "Dev Contributor", role: "contributor" }]]),
+  );
+
+  renderDetail();
+
+  const label = await screen.findByTitle("dev-contributor/task-1-fork");
+  expect(label).toHaveTextContent("Dev Contributor/task-1-fork");
+  expect(names).toHaveBeenCalledWith(["dev-contributor"], expect.any(AbortSignal));
+});
 
 it("moves a task down and saves the full order", async () => {
   serve([member(1), member(2), member(3)]);

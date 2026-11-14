@@ -10,6 +10,7 @@ import {
   harnessVersionsFor,
   stalledIfOverdue,
   resolvedHarnessVersion,
+  rowCredentials,
   withListingWait,
   siblingRunGroups,
   siblingDuplicateRefusal,
@@ -29,6 +30,20 @@ const roster = [codex, claude];
 
 const target = (harness: string, extra: Partial<RunTargetSelection> = {}) =>
   ({ harness, providerModelId: "openai/gpt-5.4-mini", ...extra }) as RunTargetSelection;
+
+describe("rowCredentials", () => {
+  it("names each card's sign-in or own API key, never a gateway card with no key (#1784)", () => {
+    const picks = [
+      target("goose", { gateway: "litellm", credentialId: "key-b", credentialSource: "byo_api_key" }),
+      target("goose", { harnessVersion: "1.2.0", credentialId: "key-c" }),
+      target("goose", { gateway: "litellm" }),
+      target("codex", { credentialId: "sign-in-a", credentialSource: "byo_oauth" }),
+    ];
+    expect(rowCredentials(picks, "goose")).toBe("key-b");
+    expect(rowCredentials(picks, "goose@1.2.0")).toBe("key-c");
+    expect(rowCredentials(picks, "codex")).toBe("sign-in-a");
+  });
+});
 
 describe("siblingRunGroups", () => {
   it("keeps a selection with each harness once as one group", () => {

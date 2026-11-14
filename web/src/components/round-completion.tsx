@@ -157,7 +157,10 @@ function CredentialListingHold({
   /** Told `id` once the launch need not wait, and null while it must or once this closes. */
   onCleared: (id: string | null) => void;
 }) {
-  const picks = useMemo(() => [{ harness, harnessVersion }], [harness, harnessVersion]);
+  const picks = useMemo(
+    () => [{ harness, harnessVersion, credentialId }],
+    [harness, harnessVersion, credentialId],
+  );
   const { rows, rowErrors } = usePickerRoster(devUserId, picks);
   const queryClient = useQueryClient();
   // A row cached before this confirm opened may predate the credential or its listing,
@@ -165,7 +168,7 @@ function CredentialListingHold({
   const [fresh, setFresh] = useState(false);
   useEffect(() => {
     let open = true;
-    const queryKey = queryKeys.agentModels(devUserId, harness, harnessVersion);
+    const queryKey = queryKeys.agentModels(devUserId, harness, harnessVersion, false, credentialId);
     void queryClient
       .refetchQueries({ queryKey, exact: true }, { cancelRefetch: false })
       .finally(() => {
@@ -174,7 +177,7 @@ function CredentialListingHold({
     return () => {
       open = false;
     };
-  }, [queryClient, devUserId, harness, harnessVersion]);
+  }, [queryClient, devUserId, harness, harnessVersion, credentialId]);
   const key = cardRowKey({ harness, harnessVersion });
   const row = rows.get(key);
   const choices = row?.credentialChoices ?? [];
