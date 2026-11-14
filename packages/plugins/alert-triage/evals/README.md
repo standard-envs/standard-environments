@@ -57,6 +57,11 @@ holds when the run is over.
   git fake's repository. Its test feeds it the requests real `gh` sent to GitHub on
   2026-11-14 (`tests/data/gh/`) and holds each answer to the recorded one's fields and
   types; `gh` itself is not run against it.
+  `fake_github_rounds.py` is the fifth, the review round: the kit's three GraphQL reads
+  (threads, comments, reviews), the reply, the reviews list, a reply's read and rewrite,
+  and the resolve. A scenario seeds a reviewer's threads and reviews with `add_thread` and
+  `add_review`. It was recorded the same way from the kit's own scripts; what it leaves
+  out is in `world/github-review-rounds.md`, "What the fake answers".
 
 The layout follows `packages/plugins/benchmark-builder/evals/`: cases under `generator/`, and
 later a `generate.py` that writes one Harbor task per case into `tasks/`.

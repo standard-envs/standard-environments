@@ -5,6 +5,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
+# Review (headless, 2026-11-14), not changed: an alias or a directive is read as a field and refused
+# as one the fake does not hold. No recorded operation uses either, and the refusal names the word.
 WORD = re.compile(r"\.\.\.|[A-Za-z_]\w*|[{}()]")
 #: The object types a fragment may name here; one on any other type is not something this cut can judge.
 OBJECTS = ("Repository", "PullRequest", "User", "Bot", "Organization", "Mannequin", "EnterpriseUserAccount")

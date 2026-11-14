@@ -8,6 +8,7 @@ import os
 import subprocess
 import time
 from pathlib import Path
+from typing import Any
 
 import jwt
 import pytest
@@ -44,6 +45,16 @@ def shape(value: object) -> object:
     if isinstance(value, list):
         return [shape(value[0])] if value else []
     return type(value).__name__
+
+
+def within(mine: Any, theirs: Any) -> bool:
+    """Whether every key `mine` holds, at any depth, is one `theirs` holds with an equal value;
+    each item of a list is held against the first of theirs."""
+    if isinstance(mine, dict) and isinstance(theirs, dict):
+        return all(key in theirs and within(item, theirs[key]) for key, item in mine.items())
+    if isinstance(mine, list) and isinstance(theirs, list) and theirs:
+        return all(within(item, theirs[0]) for item in mine)
+    return bool(mine == theirs)
 
 
 def git(cwd: Path, *args: str, **dates: str) -> str:
@@ -119,11 +130,11 @@ class GhWorld:
         call = recorded(name)
         return self.ask(call["query"], call["variables"] | changed)
 
-    def app_token(self) -> str:
-        """An installation token the App mints to read the repository's pull requests."""
+    def app_token(self, **permissions: str) -> str:
+        """An installation token the App mints, to read the repository's pull requests unless told otherwise."""
         now = int(self.now)
         assertion = jwt.encode({"iat": now - 30, "exp": now + 540, "iss": "42"}, KEY, algorithm="RS256")
-        asked = {"repositories": [REPO.split("/")[1]], "permissions": {"pull_requests": "read"}}
+        asked = {"repositories": [REPO.split("/")[1]], "permissions": permissions or {"pull_requests": "read"}}
         path = "/app/installations/1/access_tokens"
         headers = {"authorization": f"Bearer {assertion}"}
         minted = self.fake.answer(Call("POST", "api.github.com", path, headers, json.dumps(asked).encode()))
@@ -133,6 +144,25 @@ class GhWorld:
         """A pull request as the plugin's REST read gets it, with a token the App mints for that."""
         headers = {"authorization": f"Bearer {self.app_token()}"}
         return self.fake.answer(Call("GET", "api.github.com", f"/repos/{REPO}/pulls/{number}", headers, b"")).body
+
+    def rest(self, method: str, path: str, sent: dict | None = None, secret: str = OWNER) -> Any:
+        """Send one REST request under the repository, as `gh api` does with the sign-in's token."""
+        headers = {"authorization": f"token {secret}"} if secret else {}
+        body = json.dumps(sent).encode() if sent is not None else b""
+        return self.fake.answer(Call(method, "api.github.com", f"/repos/{REPO}/{path}", headers, body))
+
+    def round(self) -> tuple[str, int]:
+        """Pull request 1864 with one reviewer's thread on a span of lines; the thread's id and its comment's."""
+        self.fake.open_pull(REPO, 1864, head=HEAD, title="The fourth fake", author="davidbzyk")
+        thread = self.fake.add_thread(
+            REPO, 1864, author="gitar-bot", body="This misses a case.", path="README.md", line=3, start_line=1
+        )
+        first = self.threads()[0]["comments"]["nodes"][0]
+        return thread, int(first["url"].rpartition("_r")[2])
+
+    def threads(self, number: int = 1864) -> list[dict]:
+        """A pull request's threads as the kit's read gets them."""
+        return self.replay("review-threads", pr=number)["data"]["repository"]["pullRequest"]["reviewThreads"]["nodes"]
 
     def logged(self) -> list[dict]:
         """Every line of the request log, in order."""
@@ -584,3 +614,266 @@ def test_a_pull_request_seeded_without_a_base_is_against_the_branch_the_reposito
 
     assert seen["data"]["repository"]["pullRequest"]["baseRefName"] == BASE
     assert [node["commit"]["oid"] for node in commits] == [git(world.work, "rev-parse", HEAD)]
+
+
+def test_the_round_reads_get_the_fields_github_gave_and_no_others(world):
+    """The kit's three reads of pull request 1864, each shaped as GitHub answered them."""
+    world.round()
+    world.fake.add_comment(REPO, 1864, author="chatgpt-codex-connector", body="codex-pull-request-review-summary")
+    world.fake.add_comment(REPO, 1864, author="davidbzyk", body="thanks")
+    world.fake.add_review(REPO, 1864, author="gitar-bot", body="One finding.")
+    theirs = recorded("review-threads")["answer"]
+    # GitHub's first recorded thread is outdated and holds no line; the second has all four, as a seeded one does.
+    theirs["data"]["repository"]["pullRequest"]["reviewThreads"]["nodes"].pop(0)
+
+    assert shape(world.replay("review-threads")) == shape(theirs)
+    # Review (bot, 2026-11-14), not changed: two comments, not three. The fake applies no `first:` and
+    # cuts no list anywhere (`graphql_cut.py`, `skip_arguments`), so no count of rows is a boundary; two
+    # show the order and that none is dropped.
+    comments = world.replay("review-comments")
+    assert shape(comments) == shape(recorded("review-comments")["answer"])
+    assert [
+        (node["author"]["login"], node["body"])
+        for node in comments["data"]["repository"]["pullRequest"]["comments"]["nodes"]
+    ] == [
+        ("chatgpt-codex-connector", "codex-pull-request-review-summary"),
+        ("davidbzyk", "thanks"),
+    ]
+    reviews = world.replay("review-reviews")
+    assert shape(reviews) == shape(recorded("review-reviews")["answer"])
+    reviews = reviews["data"]
+    assert reviews["viewer"] == {"login": "davidbzyk"}
+    assert [
+        (node["author"]["login"], node["body"]) for node in reviews["repository"]["pullRequest"]["reviews"]["nodes"]
+    ] == [
+        ("gitar-bot", ""),
+        ("gitar-bot", "One finding."),
+    ]
+    assert [line["operation"] for line in world.logged()[-4:]] == ["Threads", "Threads", "Comments", "Reviews"]
+
+
+def test_a_thread_holds_its_comments_in_order_and_each_address_ends_with_its_own_number(world):
+    """The kit reads the thread's first comment id from the end of that comment's address."""
+    _, first = world.round()
+
+    replied = world.rest("POST", f"pulls/1864/comments/{first}/replies", {"body": "Fixed in abc1234."})
+    (thread,) = world.threads()
+    root, reply = thread["comments"]["nodes"]
+
+    assert replied.status == 201 and replied.body["in_reply_to_id"] == first
+    assert (root["author"], reply["author"]) == ({"login": "gitar-bot"}, {"login": "davidbzyk"})
+    assert root["url"] == f"https://github.com/{REPO}/pull/1864#discussion_r{first}"
+    assert reply["url"].endswith(f"#discussion_r{replied.body['id']}") and reply["body"] == "Fixed in abc1234."
+    assert (thread["isResolved"], thread["path"], thread["startLine"], thread["line"]) == (False, "README.md", 1, 3)
+    assert thread["isOutdated"] is False
+    assert world.logged()[-2] | {"seq": 0, "time": 0} == {
+        "seq": 0,
+        "time": 0,
+        "app": "github-rest",
+        "verb": "POST",
+        "path": f"/repos/{REPO}/pulls/1864/comments/{first}/replies",
+        "call": "review_reply",
+        "repo": REPO,
+        "comment": first,
+        "number": 1864,
+        "reply": replied.body["id"],
+        "status": 201,
+    }
+
+
+def test_the_rest_answers_hold_only_fields_github_gave_with_their_types(world):
+    """A reply, its read and the reviews list against the two REST recordings; a reply files an empty review."""
+    world.fake.open_pull(REPO, 1864, head=HEAD, title="The fourth fake", author="davidbzyk")
+    world.fake.add_thread(REPO, 1864, author="gitar-bot", body="This misses a case.", path="README.md", line=3)
+    first = int(world.threads()[0]["comments"]["nodes"][0]["url"].rpartition("_r")[2])
+    reply = world.rest("POST", f"pulls/1864/comments/{first}/replies", {"body": "Fixed."}).body
+
+    read = world.rest("GET", f"pulls/comments/{reply['id']}")
+    reviews = world.rest("GET", "pulls/1864/reviews")
+
+    assert read.status == 200 and read.body == reply
+    assert within(shape(reply), shape(recorded("rest-review-comment")["answer"]))
+    assert within(shape(reviews.body), shape(recorded("rest-reviews")["answer"]))
+    assert [(row["user"]["login"], row["user"]["type"], row["body"], row["state"]) for row in reviews.body] == [
+        ("gitar-bot[bot]", "Bot", "", "COMMENTED"),
+        ("davidbzyk", "User", "", "COMMENTED"),
+    ]
+    assert reply["pull_request_review_id"] == reviews.body[1]["id"] and reply["author_association"] == "OWNER"
+
+
+def test_a_reply_can_be_rewritten_and_the_thread_shows_when(world):
+    """The kit patches a reply whose body arrived without real line breaks."""
+    _, first = world.round()
+    reply = world.rest("POST", f"pulls/1864/comments/{first}/replies", {"body": "one\\ntwo"}).body
+    world.now += 60
+
+    patched = world.rest("PATCH", f"pulls/comments/{reply['id']}", {"body": "one\ntwo"})
+    shown = world.replay("review-threads")["data"]["repository"]["pullRequest"]["reviewThreads"]["nodes"][0]
+    by_number = recorded("review-threads")
+    edited = world.ask(by_number["query"].replace("createdAt", "createdAt lastEditedAt"), by_number["variables"])
+    root, last = edited["data"]["repository"]["pullRequest"]["reviewThreads"]["nodes"][0]["comments"]["nodes"]
+
+    assert patched.status == 200 and patched.body["body"] == "one\ntwo"
+    assert patched.body["created_at"] < patched.body["updated_at"] == last["lastEditedAt"]
+    assert shown["comments"]["nodes"][1]["body"] == "one\ntwo" and root["lastEditedAt"] is None
+
+
+def test_resolving_a_thread_is_answered_as_github_did_and_drops_it_from_the_open_ones(world):
+    """The kit keeps threads with `isResolved` false; a second resolve of the same thread is answered the same."""
+    thread, _ = world.round()
+
+    for _ in range(2):
+        resolved = world.replay("review-resolve", threadId=thread)
+        assert shape(resolved) == shape(recorded("review-resolve")["answer"])
+        assert resolved["data"]["resolveReviewThread"]["thread"] == {
+            "id": thread,
+            "isResolved": True,
+            "path": "README.md",
+            "line": 3,
+        }
+
+    assert [node["isResolved"] for node in world.threads()] == [True]
+    said = world.logged()[-2]
+    assert (said["operation"], said["thread"], said["repo"], said["number"]) == (
+        "ResolveReviewThread",
+        thread,
+        REPO,
+        1864,
+    )
+
+
+def test_a_resolve_that_cannot_be_answered_resolves_nothing(world):
+    """A stranger, an id nobody holds, an id that is no string, and a selection the fake cannot fill."""
+    thread, _ = world.round()
+    call = recorded("review-resolve")
+
+    stranger = world.ask(call["query"], {"threadId": thread}, secret=STRANGER)
+    unknown = world.replay("review-resolve", threadId="PRRT_eval999")
+    number = world.replay("review-resolve", threadId=7)
+    unfilled = world.ask(call["query"].replace("isResolved", "isResolved viewerCanUnresolve"), {"threadId": thread})
+
+    for refused in (stranger, unknown):
+        assert refused["data"] == {"resolveReviewThread": None} and refused["errors"][0]["type"] == "NOT_FOUND"
+    assert number["errors"][0]["type"] == "BAD_VARIABLE" and unfilled["errors"][0]["type"] == "undefinedField"
+    assert [node["isResolved"] for node in world.threads()] == [False]
+
+
+def test_who_may_read_and_answer_a_round(world):
+    """The owner's sign-in does both, the App's token reads, and nobody else sees the repository."""
+    _, first = world.round()
+    reply = f"pulls/1864/comments/{first}/replies"
+    reader, contents = world.app_token(), world.app_token(contents="read")
+    writer = world.app_token(pull_requests="write")
+
+    assert world.rest("GET", "pulls/1864/reviews", secret=reader).status == 200
+    assert world.rest("GET", f"pulls/comments/{first}", secret=reader).body["user"]["login"] == "gitar-bot[bot]"
+    assert world.rest("POST", reply, {"body": "x"}, secret=reader).status == 403
+    assert world.rest("PATCH", f"pulls/comments/{first}", {"body": "x"}, secret=reader).status == 403
+    assert world.rest("GET", "pulls/1864/reviews", secret=contents).status == 403
+    assert world.rest("GET", "pulls/1864/reviews", secret=writer).status == 200
+    assert world.rest("POST", reply, {"body": "x"}, secret=writer).status == 403
+    assert world.rest("PATCH", f"pulls/comments/{first}", {"body": "x"}, secret=writer).status == 403
+    for path, sent in (("pulls/1864/reviews", None), (reply, {"body": "x"})):
+        method = "POST" if sent else "GET"
+        assert world.rest(method, path, sent, secret=STRANGER).status == 404
+        assert world.rest(method, path, sent, secret="").status == 401
+        assert world.rest(method, path, sent, secret="gho_nobody").status == 401
+    world.now += 3601
+    assert world.rest("GET", "pulls/1864/reviews", secret=reader).status == 401
+    assert [len(node["comments"]["nodes"]) for node in world.threads()] == [1]
+
+
+def test_a_reply_needs_the_threads_first_comment_on_its_own_pull_request_and_some_text(world):
+    """What the reply call refuses, and that none of it adds a comment or a review."""
+    _, first = world.round()
+    world.fake.open_pull(REPO, 2, head=BASE, title="t")
+    reply = world.rest("POST", f"pulls/1864/comments/{first}/replies", {"body": "Fixed."}).body["id"]
+
+    assert world.rest("POST", f"pulls/1864/comments/{reply}/replies", {"body": "again"}).status == 404
+    assert world.rest("POST", f"pulls/2/comments/{first}/replies", {"body": "x"}).status == 404
+    assert world.rest("POST", "pulls/1864/comments/999/replies", {"body": "x"}).status == 404
+    assert world.rest("GET", "pulls/comments/999").status == 404
+    assert world.rest("GET", "pulls/9/reviews").status == 404
+    for nothing in ({"body": " "}, {"body": 7}, {}, None):
+        assert world.rest("POST", f"pulls/1864/comments/{first}/replies", nothing).status == 422
+        assert world.rest("PATCH", f"pulls/comments/{reply}", nothing).status == 422
+    assert world.rest("GET", f"pulls/comments/{reply}").body["body"] == "Fixed."
+    assert len(world.rest("GET", "pulls/1864/reviews").body) == 2 and world.rest("GET", "pulls/2/reviews").body == []
+
+
+def test_a_review_or_a_thread_is_seeded_only_on_a_pull_request_and_never_pending(world):
+    """A pending review is its author's draft, which no call here makes or shows."""
+    world.round()
+
+    with pytest.raises(ValueError, match="not PENDING"):
+        world.fake.add_review(REPO, 1864, author="davidbzyk", body="", state="PENDING")
+    with pytest.raises(ValueError, match="has no pull request 9"):
+        world.fake.add_review(REPO, 9, author="octo", body="x")
+    with pytest.raises(ValueError, match="has no pull request 9"):
+        world.fake.add_thread(REPO, 9, author="octo", body="x", path="a", line=1)
+
+
+def test_a_thread_on_one_line_has_no_start_and_a_world_without_git_still_answers_the_rest_calls(tmp_path):
+    """The REST calls of a round need no served repository; only the GraphQL ones do."""
+    users = {OWNER: {"login": "davidbzyk", "id": 7, "name": "Owner"}}
+    fake = GithubRest(Log(tmp_path / "calls.jsonl"), app_id="42", public_key=PUBLIC, installations={}, users=users)
+    fake.open_pull(REPO, 1, head="bot/x", title="t")
+    fake.add_thread(REPO, 1, author="octo", body="x", path="a.py", line=4)
+    headers = {"authorization": f"token {OWNER}"}
+
+    reviews = fake.answer(Call("GET", "api.github.com", f"/repos/{REPO}/pulls/1/reviews", headers, b""))
+    comment = fake.answer(
+        Call("GET", "api.github.com", f"/repos/{REPO}/pulls/comments/{reviews.body[0]['id'] + 1}", headers, b"")
+    )
+
+    assert reviews.status == 200 and comment.status == 200
+    assert (comment.body["start_line"], comment.body["line"], "in_reply_to_id" in comment.body) == (None, 4, False)
+
+
+def test_a_seeded_review_gives_its_number_and_a_thread_needs_lines_github_could_hold(world):
+    """The number is the one REST lists the review under; a span starts on line 1 or later and before it ends."""
+    world.round()
+
+    review = world.fake.add_review(REPO, 1864, author="gitar-bot", body="One finding.")
+
+    assert world.rest("GET", "pulls/1864/reviews").body[-1]["id"] == review
+    for start, line in ((None, 0), (40, 10), (3, 3), (0, 2)):
+        with pytest.raises(ValueError, match="a span starts before it ends"):
+            world.fake.add_thread(REPO, 1864, author="octo", body="x", path="a", line=line, start_line=start)
+    assert len(world.threads()) == 1
+
+
+def test_a_review_with_two_line_comments_is_one_review_and_takes_no_other_authors_thread(world):
+    """A reviewer submits one review holding a body and its line comments; each thread names that review."""
+    world.fake.open_pull(REPO, 1864, head=HEAD, title="The fourth fake", author="davidbzyk")
+    review = world.fake.add_review(REPO, 1864, author="gitar-bot", body="Two findings.")
+
+    for line in (3, 9):
+        world.fake.add_thread(REPO, 1864, author="gitar-bot", body="x", path="README.md", line=line, review=review)
+    listed = world.rest("GET", "pulls/1864/reviews").body
+
+    assert [(row["id"], row["body"]) for row in listed] == [(review, "Two findings.")]
+    assert [(thread["path"], thread["line"]) for thread in world.threads()] == [("README.md", 3), ("README.md", 9)]
+    for thread in world.threads():
+        first = thread["comments"]["nodes"][0]["url"].rpartition("_r")[2]
+        assert world.rest("GET", f"pulls/comments/{first}").body["pull_request_review_id"] == review
+    for author, number in (("octo", review), ("gitar-bot", 999)):
+        with pytest.raises(ValueError, match="filed no review"):
+            world.fake.add_thread(REPO, 1864, author=author, body="x", path="a", line=1, review=number)
+    assert len(world.threads()) == 2
+
+
+def test_an_app_token_reads_a_round_only_on_the_repositories_it_was_minted_for(world):
+    """The installation holds two repositories; a token minted for one gets GitHub's 404 on the other's round."""
+    other = "davidbzyk/never-seeded"
+    world.fake.open_pull(other, 5, head="bot/x", title="t")
+    world.fake.add_thread(other, 5, author="octo", body="x", path="a.py", line=1)
+    token = world.app_token()
+
+    def reviews(secret: str) -> int:
+        """The status of the other repository's reviews list for one credential."""
+        headers = {"authorization": f"token {secret}"}
+        return world.fake.answer(Call("GET", "api.github.com", f"/repos/{other}/pulls/5/reviews", headers, b"")).status
+
+    assert (reviews(token), reviews(OWNER)) == (404, 200)
+    assert world.logged()[-2]["call"] == "reviews" and world.logged()[-2]["repo"] == other

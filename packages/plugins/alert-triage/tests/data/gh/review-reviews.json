@@ -1,0 +1,47 @@
+{
+ "recorded": "2026-11-14",
+ "method": "POST",
+ "url": "https://api.github.com/graphql",
+ "status": 200,
+ "query": "query Reviews($owner: String!, $repo: String!, $pr: Int!, $endCursor: String) {\n  viewer { login }\n  repository(owner: $owner, name: $repo) {\n    pullRequest(number: $pr) {\n      reviews(first: 100, after: $endCursor) {\n        nodes {\n          id\n          author { login }\n          body\n          state\n        }\n        pageInfo { hasNextPage endCursor }\n      }\n    }\n  }\n}",
+ "variables": {
+  "owner": "davidbzyk",
+  "pr": 1864,
+  "repo": "general-environments"
+ },
+ "answer": {
+  "data": {
+   "viewer": {
+    "login": "davidbzyk"
+   },
+   "repository": {
+    "pullRequest": {
+     "reviews": {
+      "nodes": [
+       {
+        "id": "PRR_kwDOT8sw5c8AAAABX-hM9g",
+        "author": {
+         "login": "gitar-bot"
+        },
+        "body": "text",
+        "state": "COMMENTED"
+       },
+       {
+        "id": "PRR_kwDOT8sw5c8AAAABX-hNWw",
+        "author": {
+         "login": "gitar-bot"
+        },
+        "body": "text",
+        "state": "COMMENTED"
+       }
+      ],
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": "Y3Vyc29yOnYyOpO0MjAyNi0xMS0xNFQxMzoxNTozMlq0MjAyNi0xMS0xNFQxMzoxNTozMlrPAAAAAV_vVy4="
+      }
+     }
+    }
+   }
+  }
+ }
+}

@@ -65,13 +65,13 @@ Recorded on 2026-11-14 with `GH_DEBUG=api` and gh against github.com; the reques
 - `gh pr create`: three `POST /graphql`: `RepositoryInfo`, then `PullRequestForBranch` with `states: ["OPEN"]`, then the mutation `PullRequestCreate` with `repositoryId`, `baseRefName`, `headRefName`, `title`, `body`, `draft`, `maintainerCanModify`.
 
 ## What the gh fake decides for itself
-- It knows those four operations by name and answers any other with an `errors` entry; a field it does not hold is an `errors` entry too. Nothing is guessed.
+- It knows those four operations by name, and the review round's four (`Threads`, `Comments`, `Reviews`, `ResolveReviewThread`; `github-review-rounds.md`), and answers any other with an `errors` entry; a field it does not hold is an `errors` entry too. Nothing is guessed.
 - No refusal is recorded. A repository the viewer's login does not own, or a number with no pull request, is a `NOT_FOUND` error beside null data. `PullRequestCreate` is refused (`UNPROCESSABLE`) when the head or base is not a pushed branch, when the head has no commit the base lacks, or when an open pull request already has that head and base. The messages are the fake's own.
 - Ids are the fake's (`R_eval1`, `PR_eval7`, `U_eval7`, `IC_eval3`), numbers start at 1 for a repository with none, and the scopes header is `repo`, the one scope the plugin's sign-in asks for (the recording, made with another sign-in, also held `gist`, `read:org` and `workflow`). The create mutation refuses an input field of the wrong type. A pull request the world seeds without a base is against the branch the served repository opens on.
 - A commit's author is a signed-in account only when its email is that account's `<id>+<login>@users.noreply.github.com`.
 - An open pull request's head commit and commits are copied from git when it is opened and again on every GraphQL call, so they outlive a deleted branch. A push followed by a delete with no call in between leaves the copy from before that push. The fake learns of a push only at the next call: a head that grew and was merged in between is listed whole, but one rewritten and then merged between two calls is listed as the old commits plus the new. Deleting a head branch does not close its pull request here.
 - `first:` on a list is not applied: a world holds a handful of rows, all are returned and `hasNextPage` is false.
-- A comment is added by the world (`add_comment`); `gh pr comment` and every review-kit call (`github-review-rounds.md`) have no fake yet.
+- A comment is added by the world (`add_comment`). The review kit's thread reads, reply and resolve are answered (`github-review-rounds.md`, "What the fake answers"); `gh pr comment` and the kit's snapshot calls have no fake yet.
 - Real `gh` has not been run against the fake: it speaks HTTPS to its host only, so that waits for the server that puts the fakes on their hosts.
 
 ## Not known yet
