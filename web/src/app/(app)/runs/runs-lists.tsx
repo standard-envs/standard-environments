@@ -7,8 +7,8 @@ import type { RunQuery } from "@/data/runs-client";
 import { RunsActivity } from "./runs-activity";
 import { RunsTable } from "./runs-table";
 
-/** The in-progress strip above the runs table, both opening on the viewer's own runs (issue
- *  1830); clearing the table's Only mine widens both to every run the viewer may see. */
+/** The in-progress strip above the runs table, sharing its Only mine filter: on by default
+ *  (issue 1830) but off for a `?q=` link; clearing it widens both to every visible run. */
 export function RunsLists({
   devUserId,
   scope = {},
@@ -20,7 +20,10 @@ export function RunsLists({
   title?: string;
   initialSearch?: string;
 }) {
-  const [mineOnly, setMineOnly] = useState(true);
+  // The retry, replacement and regrade links may name another account's job. Review note:
+  // the choice lasts as long as the page, as the table's other filters do; a production
+  // account change is a full AuthKit redirect, so it never crosses accounts.
+  const [mineOnly, setMineOnly] = useState(!initialSearch);
 
   return (
     <>

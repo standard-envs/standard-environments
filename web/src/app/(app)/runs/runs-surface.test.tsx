@@ -312,6 +312,20 @@ describe("RunsSurface table", () => {
     );
   });
 
+  // A retry, replacement or regrade link names a job another account may have submitted.
+  it("opens a linked job's search with Only mine clear, so another account's run is found", async () => {
+    await renderRunsPage(
+      Promise.resolve({ q: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10" }),
+    );
+
+    expect(await screen.findByLabelText("Only mine")).not.toBeChecked();
+    await waitFor(() =>
+      expect(lastListQuery().q).toBe("3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10"),
+    );
+    expect(lastListQuery().submittedBy).toBeUndefined();
+    expect(lastActiveQuery().submittedBy).toBeUndefined();
+  });
+
   it("formats run times in the viewer's timezone", () => {
     expect(
       formatViewerTimestamp("2026-08-27T02:15:00Z", "America/New_York"),

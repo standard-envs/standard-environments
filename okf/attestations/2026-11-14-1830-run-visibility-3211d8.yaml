@@ -110,3 +110,10 @@
   status: unknown
   method: "Dependency-only: Searched the note for source_refs, docs_seed and runs.json: it states how guides are authored and seeded, not any guide's text. The note was not otherwise re-read."
   details: "Dependency only: docs_seed/runs.json gained an Only mine paragraph; custom-benchmarks.json's Share it sentence and Runs tab row were reworded."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/1830-run-visibility"
+  at: "2026-11-14T23:49:38Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph against runs-lists.tsx (useState(!initialSearch)), RunsSurface passing initialSearch from ?q=, the three /runs?q= links in runs-table.tsx and trial-grading-retry-control.tsx, and the new runs-surface.test.tsx deep-link test (red before, green after). The rest of the note was not re-read."
+  details: "Result presentation's Only mine paragraph gained the exception: a /runs?q= link (retry, replacement and regrade links) opens with the box clear, since the job it names may be another account's (second rule-6 review finding)."

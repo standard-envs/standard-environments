@@ -206,7 +206,9 @@ The global Runs page and every benchmark Runs tab, dataset and custom, open with
 mine checked, on every lane (`RunsLists`, issue 1830, 2026-11-14). The in-progress strip
 and the individual runs table then both send `submitted_by` with the viewer's id, so each
 shows only the viewer's own runs. Clearing the box widens both to every run
-`job_visible_to` admits. A benchmark's run groups table is not filtered by it, and
+`job_visible_to` admits. A `/runs?q=` link (the retry, replacement and regrade links)
+opens with the box clear, because the job it names may be another account's. A
+benchmark's run groups table is not filtered by it, and
 `GET /runs` and `GET /runs/active` without `submitted_by` still return every visible run.
 
 Global Runs and public/custom benchmark Runs tabs share four-item scroll viewports for
