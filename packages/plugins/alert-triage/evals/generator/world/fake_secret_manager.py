@@ -64,8 +64,9 @@ class SecretManager:
             if call.host not in self.HOSTS:
                 answer = _refusal(404, "NOT_FOUND", "no such host")
                 entry: dict[str, Any] = {"method": "unknown_host", "host": call.host, "path": call.path}
-            # Review (headless, 2026-11-14), not changed: a path the contract does not list is 404 before
-            # the token is looked at. The plugin makes no such call and Google's order is not recorded.
+            # Review (headless, 2026-11-14), not changed: a path the contract does not list is 404 whoever
+            # asks, and the log still names the account. The plugin makes no such call and Google's order
+            # is not recorded.
             elif found is None:
                 answer = _refusal(404, "NOT_FOUND", "no such method")
                 entry = {"method": "unknown", "verb": call.method, "path": call.path}
