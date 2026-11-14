@@ -17,20 +17,21 @@ export type ChartHub = Set<echarts.ECharts>;
 interface EventParams { componentType?: string; value?: unknown; data?: unknown; seriesId?: string }
 
 /** One lazily mounted chart: initialised when it nears the viewport, redrawn when *built* changes;
-    clicking a run group's mark or name calls *onPick* with its key, hovering it highlights it by *labelOf*. */
-export function EChart({ built, hub, configOf, labelOf, onPick, label }: {
+    clicking a run group's mark or name calls *onPick* with its key, hovering it highlights it by *labelOf* and calls *onHover*. */
+export function EChart({ built, hub, configOf, labelOf, onPick, onHover, label }: {
   built: Built; hub: ChartHub; configOf: (name: string | undefined, seriesId: string | undefined, cfg: string | undefined) => string | null;
-  labelOf: (key: string) => string; onPick: (key: string) => void; label: string;
+  labelOf: (key: string) => string; onPick: (key: string) => void; onHover?: (key: string | null) => void; label: string;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const chart = useRef<echarts.ECharts | null>(null);
   // Without IntersectionObserver (tests, old browsers) every chart mounts at once.
   const [visible, setVisible] = useState(() => typeof IntersectionObserver === "undefined");
   const pick = useRef(onPick);
+  const hover = useRef(onHover);
   const resolve = useRef(configOf);
   const named = useRef(labelOf);
   const series = useRef(built.opt.series);
-  useEffect(() => { pick.current = onPick; resolve.current = configOf; named.current = labelOf; series.current = built.opt.series; });
+  useEffect(() => { pick.current = onPick; hover.current = onHover; resolve.current = configOf; named.current = labelOf; series.current = built.opt.series; });
 
   useEffect(() => {
     const el = box.current;
@@ -68,13 +69,14 @@ export function EChart({ built, hub, configOf, labelOf, onPick, label }: {
     instance.on("mouseover", (p) => {
       const key = keyOf(p as EventParams);
       if (!key) return;
+      hover.current?.(key);
       const name = named.current(key);
       others((c) => {
         c.dispatchAction({ type: "downplay" });
         for (const target of [{ name }, { seriesName: name }, { seriesId: key }]) c.dispatchAction({ type: "highlight", ...target });
       });
     });
-    instance.on("mouseout", () => others((c) => c.dispatchAction({ type: "downplay" })));
+    instance.on("mouseout", () => { hover.current?.(null); others((c) => c.dispatchAction({ type: "downplay" })); });
     const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => instance.resize());
     ro?.observe(el);
     return () => { ro?.disconnect(); hub.delete(instance); instance.dispose(); chart.current = null; };

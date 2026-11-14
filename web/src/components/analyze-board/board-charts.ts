@@ -164,8 +164,12 @@ const median = (xs: number[]) => {
 /** A fraction's interval end held to 0 to 1, as the board shows it; a missing end stays missing. */
 const held = (n: number | null | undefined) => (bad(n) ? n : Math.min(1, Math.max(0, n)));
 
-/** One value per run group: bars on a linear scale, dots on a log scale or with intervals. */
-export function ranked(v: View, input: Row[], key: string, o: { log?: boolean; unit?: string; dir?: string; ci?: boolean; label?: string; max?: number } = {}): Built {
+/** An upright bar chart's height: a layout size that limits no data, leaving room under the plot for slanted names. */
+const UPRIGHT_HEIGHT = 400;
+
+/** One value per run group: bars on a linear scale, dots on a log scale or with intervals. *upright* stands the bars
+    up, best first from the left with the names slanted under them, as the public page draws them; dots stay as they are. */
+export function ranked(v: View, input: Row[], key: string, o: { log?: boolean; unit?: string; dir?: string; ci?: boolean; label?: string; max?: number; upright?: boolean } = {}): Built {
   const unit = o.unit ?? unitOf(v, key);
   const rows = sortBest(input.filter((r) => !bad(r.value) && (!o.log || r.value! > 0)), o.dir ?? meta(v.m, key).direction, (r) => r.value!);
   // A recorded zero (a self-hosted $0) has no place on a log axis; the card names it instead.
@@ -209,6 +213,22 @@ export function ranked(v: View, input: Row[], key: string, o: { log?: boolean; u
     label: { show: true, position: "right", color: v.T.ink, fontFamily: v.T.mono, fontSize: 11,
       formatter: (p: Params) => fv(p.value as number) + (rows[p.dataIndex].note ? ` · ${rows[p.dataIndex].note}` : "") },
   });
+  if (o.upright && !o.log && !o.ci) {
+    const [bars] = series as { label: Option; data: { value: number; itemStyle: Option }[] }[];
+    // A negative bar hangs below the line with its lower corners rounded and its value under it.
+    bars.data = bars.data.map((d) => ({ ...d, itemStyle: { ...d.itemStyle, borderRadius: d.value < 0 ? [0, 0, 3, 3] : [3, 3, 0, 0] },
+      ...(d.value < 0 ? { label: { position: "bottom" } } : {}) }));
+    return { h: UPRIGHT_HEIGHT, skipped, missing, opt: { ...base(v),
+      grid: { left: 8, right: 8, top: 26, bottom: 0, containLabel: true },
+      xAxis: { type: "category", data: ids.map((id) => v.m.label[id]), triggerEvent: true, ...groupNames(v), axisTick: { show: false }, axisLine: { lineStyle: { color: v.T.rule } },
+        axisLabel: { ...groupNames(v).axisLabel, interval: 0, rotate: 60, margin: 10, formatter: (name: string) => nameMarkup(v, v.m.byLabel[name]), rich: richNames(v) } },
+      // A 0 to 1 measure keeps its axis at 0 to 1 with a line every 0.25; any other leaves both ends to the chart.
+      yAxis: { type: "value", min: bounded ? 0 : undefined, max: bounded ? 1 : undefined, interval: bounded ? 0.25 : undefined,
+        axisLabel: { show: false }, axisLine: { show: false }, axisTick: { show: false }, splitLine: { lineStyle: { color: v.T.rule, type: "dotted" } } },
+      tooltip: tooltip(v, { formatter: (p: Params) => tipFor(rows[p.dataIndex]) }),
+      series: [{ ...bars, barWidth: undefined, barMaxWidth: 34, barCategoryGap: "30%",
+        label: { ...bars.label, position: "top", distance: 4, fontSize: 12, fontWeight: 600 } }] } };
+  }
   const right = o.log || o.ci ? rightValues(v, rows.map((r) => fv(r.value) + (o.ci && !bad(r.low) ? `   ${fv(end(r.low))}–${fv(end(r.high))}` : "") + (r.note ? ` · ${r.note}` : ""))) : null;
   // A fraction starts at zero unless a value or interval drawn falls below it (an ICC can).
   const below = rows.some((r) => r.value! < 0 || (o.ci && (end(r.low) ?? 0) < 0));
@@ -836,10 +856,8 @@ export function lengthBias(v: View): Built {
 
 /** One taxonomy axis of a board's sector section. */
 export type SectorAxis = NonNullable<View["m"]["d"]["sectors"]>["axes"][number];
-/** A slice of at least this share is labelled with its name and share; a smaller one is named only in the legend and on hover. */
-const PIE_LABEL_SHARE = 0.04;
-/** The pie's height in pixels; its legend is HTML under the canvas, so it wraps at any card width. */
-const PIE_HEIGHT = 420;
+/** The ring's height in pixels, the public page's 200 px tile; the card under it names a sector, so its slices carry no labels. */
+const RING_SIZE = 200;
 
 /** One slice of a sector pie: the sector, its primary tasks, its hue, the stripe drawn from the ninth slice on, and its registry definition. */
 export interface SectorSlice { key: string; name: string; tasks: number; color: string; stripe: string | null; definition?: string }
@@ -857,30 +875,18 @@ export function sectorSlices(v: View, axis: SectorAxis, definitions?: ReadonlyMa
   ];
 }
 
-/** A pie of what one axis is made of: each sector is a slice sized by its primary tasks, coloured by `sectorSlices`. */
-export function sectorPie(v: View, axis: SectorAxis, definitions?: ReadonlyMap<string, string>): Built {
-  const slices = sectorSlices(v, axis, definitions);
-  const total = slices.reduce((sum, s) => sum + s.tasks, 0);
-  if (!total) return empty(v, "No task on this axis carries a label.");
-  /** *n* tasks as a percentage of the axis's tasks. */
-  const share = (n: number) => fmt("percent", n / total);
-  const data = slices.map((s) => ({ name: s.name, value: s.tasks, definition: s.definition, label: { show: s.tasks / total >= PIE_LABEL_SHARE },
-    itemStyle: { color: s.color, ...(s.stripe ? { decal: { symbol: "rect", symbolSize: 1, dashArrayX: [1, 0], dashArrayY: [3, 5], rotation: Math.PI / 4, color: s.stripe } } : {}) } }));
-  /** A slice's hover card: what the sector means, then its tasks and share. */
-  const card = (p: Params) => {
-    const d = p.data as (typeof data)[number];
-    const lines: [string, string][] = [["Tasks", String(d.value)], ["Share", share(d.value)]];
-    const meaning = d.definition ? `<div style="color:${v.T.muted};margin:-2px 0 6px">${esc(d.definition)}</div>` : "";
-    return `<div style="font-weight:600;margin-bottom:6px">${esc(d.name)}</div>${meaning}` + lines.map(([k, x]) =>
-      `<div style="display:flex;justify-content:space-between;gap:18px"><span style="color:${v.T.muted}">${esc(k)}</span><span style="font-family:${v.T.mono}">${esc(x)}</span></div>`).join("");
-  };
-  return { h: PIE_HEIGHT, opt: { ...base(v),
-    tooltip: tooltip(v, { formatter: card }),
-    series: [{ type: "pie", radius: PIE_HEIGHT * 0.32, center: ["50%", "50%"], startAngle: 90, avoidLabelOverlap: true, data,
-      itemStyle: { borderColor: v.T.panel, borderWidth: 2, borderRadius: 3 },
-      label: { formatter: (p: { name: string; value: number }) => `${p.name}\n${share(p.value)}`, color: v.T.ink, fontSize: 11, lineHeight: 14, width: 150, overflow: "break" },
-      labelLine: { length: 10, length2: 10, lineStyle: { color: v.T.muted } }, labelLayout: { hideOverlap: true },
-      emphasis: { scale: true, scaleSize: 5 } }] } };
+/** A ring of what one axis is made of, as the public page draws it: each sector a slice sized by its primary tasks,
+    coloured by `sectorSlices` and carrying its key as `cfg`, the *pick* outlined; the card under it names a slice. */
+export function sectorPie(v: View, axis: SectorAxis, pick?: string): Built {
+  const slices = sectorSlices(v, axis);
+  if (!slices.some((s) => s.tasks)) return empty(v, "No task on this axis carries a label.", RING_SIZE);
+  // The pick is the slice's own outline, since ECharts' select mode would toggle it off on a second click.
+  const data = slices.map((s) => ({ name: s.name, value: s.tasks, cfg: s.key, itemStyle: { color: s.color,
+    ...(s.stripe ? { decal: { symbol: "rect", symbolSize: 1, dashArrayX: [1, 0], dashArrayY: [3, 5], rotation: Math.PI / 4, color: s.stripe } } : {}),
+    ...(s.key && s.key === pick ? { borderColor: v.T.ink, borderWidth: 3 } : {}) } }));
+  return { h: RING_SIZE, opt: { ...base(v), tooltip: { show: false },
+    series: [{ type: "pie", radius: ["56%", "88%"], center: ["50%", "50%"], startAngle: 90, label: { show: false }, labelLine: { show: false },
+      itemStyle: { borderColor: v.T.panel, borderWidth: 2 }, emphasis: { scale: true, scaleSize: 5 }, data }] } };
 }
 
 /** One domain and capability pair of five or more tasks, with each run group's mean reward over its tasks. */
@@ -898,5 +904,5 @@ export function pairScores(v: View, pair: SectorPair, scope: string): Built {
     const n = cell.n_tasks;
     return [{ config: id, value: cell.mean, extra: n === undefined ? undefined : [["Scored tasks", `${n} of ${pair.tasks}`]] as [string, string][] }];
   });
-  return ranked(v, rows, "reward");
+  return ranked(v, rows, "reward", { upright: true });
 }

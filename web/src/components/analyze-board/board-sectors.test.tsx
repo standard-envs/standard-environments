@@ -1,19 +1,25 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { buildModel } from "./board-model";
 import type { Built, View } from "./board-charts";
 import { SectorBalanced, SectorGate, SectorGrid, SectorMarks, SectorMix, SectorRanks, SectorScores } from "./board-sectors";
 import { CARDS } from "./board-cards";
+import { SECTOR_HUES } from "./board-theme";
 import stored from "./fixtures/stored-board.json";
 import type { Board } from "@/data/analyze-board";
 
+/** The props a chart stand-in is handed; a test calls its callbacks as a hover or click on the canvas would. */
+interface ChartProps { label: string; built: { opt?: { series?: { data?: unknown[] }[] } }; onPick: (key: string) => void;
+  onHover?: (key: string | null) => void; configOf: (name: string | undefined, seriesId: string | undefined, cfg: string | undefined) => string | null }
 // Every chart option the stand-in was handed, in render order, so a test can tell a rebuild from a reuse.
 const handed = vi.hoisted(() => [] as unknown[]);
+const echartProps = vi.hoisted(() => [] as ChartProps[]);
 vi.mock("./echart", () => ({
   /** Charts draw on canvas, which jsdom lacks; the view's own logic is what is tested. */
-  EChart: ({ label, built }: { label: string; built: { opt?: { series?: { data?: unknown[] }[] } } }) => {
-    handed.push(built);
-    return <div role="img" aria-label={label} data-rows={built.opt?.series?.[0]?.data?.length} />;
+  EChart: (props: ChartProps) => {
+    handed.push(props.built);
+    echartProps.push(props);
+    return <div role="img" aria-label={props.label} data-rows={props.built.opt?.series?.[0]?.data?.length} />;
   },
 }));
 
@@ -25,7 +31,7 @@ const registry = vi.hoisted(() => ({ data: { version: "v1", axes: [
   { axis: "capability", maxSelections: 5, requiresPrimary: true, terms: [{ key: "s1", label: "First sector", definition: "What the first capability covers." }] }] } }));
 vi.mock("@/data/custom-benchmarks-hooks", () => ({ useTaxonomyRegistry: () => registry }));
 
-afterEach(() => { cleanup(); handed.length = 0; });
+afterEach(() => { cleanup(); handed.length = 0; echartProps.length = 0; });
 
 /** The stored fixture with a sector section shaped as `analyze_sectors` writes it; *axes* false is a board past the
     gate where under half its tasks carry a domain or capability, so the build offers no axis but still writes pairs. */
@@ -119,30 +125,70 @@ it("heads its run group columns plainly and says model group on a model board", 
   expect(screen.getByText(/run by every compared model group/)).toBeTruthy();
 });
 
-it("draws each share bar against the largest sector", () => {
-  const v = view();
-  const { container } = render(<SectorMix v={v} />);
-  const widths = [...container.querySelectorAll("i.bg-accent")].map((i) => (i as HTMLElement).style.width);
-  expect(widths).toEqual(["120px", "48px", "18px"]);
+/** The card beside the ring, which names the hovered or picked sector. */
+const card = () => screen.getByRole("group", { name: "Sector shown" });
+/** The ring chart's stand-in props, as `SectorMix` last handed them. */
+const ring = () => echartProps.at(-1)!;
+/** The slices of the ring last built, as the stand-in was handed them. */
+const slices = () => ((handed.at(-1) as Built).opt.series as { data: { cfg: string; itemStyle: { borderWidth?: number } }[] }[])[0].data;
+
+it("keys each sector's row by its ring colour, in the table's order", () => {
+  const { container } = render(<SectorMix v={view()} />);
+  const swatches = [...container.querySelectorAll("tbody i")].map((i) => (i as HTMLElement).style.backgroundColor);
+  // The view's theme is light; jsdom reports a hex colour as rgb.
+  expect(swatches).toEqual(SECTOR_HUES.light.slice(0, 3).map((h) => `rgb(${parseInt(h.slice(1, 3), 16)}, ${parseInt(h.slice(3, 5), 16)}, ${parseInt(h.slice(5, 7), 16)})`));
+  expect(container.querySelector("i.bg-accent")).toBeNull();
 });
 
-
-it("swaps the composition table for a pie of every sector and the unlabelled, and back", () => {
+it("draws the ring of every sector and the unlabelled beside the table at once, the task total in its middle", () => {
   render(<SectorMix v={view()} />);
-  fireEvent.click(screen.getByRole("button", { name: "Pie chart" }));
   expect(screen.getByRole("img", { name: "What the benchmark is made of, by domain" }).getAttribute("data-rows")).toBe("4");
-  const legend = within(screen.getByRole("list", { name: "Sectors in the pie" })).getAllByRole("listitem").map((li) => li.textContent);
-  expect(legend).toEqual(["First sector61%", "Second sector24%", "Third sector9.1%", "No label6.1%"]);
-  expect(screen.queryByRole("table")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Pie chart" }));
-  expect(screen.queryByRole("img")).toBeNull();
   expect(screen.getByRole("table")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Pie chart" })).toBeNull();
+  // 20 + 8 + 3 sector tasks and 2 unlabelled.
+  expect(screen.getByText("33").nextSibling?.textContent).toBe("tasks");
 });
 
-it("keeps the built pie when the board re-renders with the same data, so an open hover card stays", () => {
+it("names the largest sector beside the ring until another is picked, with its meaning, tasks and share", () => {
+  render(<SectorMix v={view()} />);
+  expect(card().textContent).toBe("First sectorWhat the first sector covers.20 tasks · 61%");
+  expect(slices().map((s) => s.itemStyle.borderWidth ?? 0)).toEqual([3, 0, 0, 0]);
+  fireEvent.click(screen.getByRole("button", { name: "Second sector" }));
+  expect(screen.getByRole("button", { name: "Second sector" }).getAttribute("aria-pressed")).toBe("true");
+  expect(screen.getByRole("button", { name: "First sector" }).getAttribute("aria-pressed")).toBe("false");
+  expect(card().textContent).toBe("Second sectorWhat the second sector covers.8 tasks · 24%");
+  expect(slices().map((s) => s.itemStyle.borderWidth ?? 0)).toEqual([0, 3, 0, 0]);
+});
+
+it("names a sector beside the ring while its row is hovered or focused, then goes back to the pick", () => {
+  render(<SectorMix v={view()} />);
+  const third = screen.getByRole("button", { name: "Third sector" });
+  fireEvent.mouseEnter(third);
+  expect(card().textContent).toContain("Third sector3 tasks · 9.1%");
+  fireEvent.mouseLeave(third);
+  expect(card().textContent).toContain("First sector");
+  fireEvent.focus(third);
+  expect(card().textContent).toContain("Third sector");
+  fireEvent.blur(third);
+  expect(card().textContent).toContain("First sector");
+});
+
+it("names a slice's sector beside the ring while it is hovered, and picks it on a click", () => {
+  render(<SectorMix v={view()} />);
+  // A slice's event carries its sector key as `cfg`, which the ring resolves to the sector.
+  expect(ring().configOf(undefined, undefined, "s2")).toBe("s2");
+  act(() => ring().onHover!("s2"));
+  expect(card().textContent).toContain("Second sector");
+  act(() => ring().onHover!(null));
+  expect(card().textContent).toContain("First sector");
+  act(() => ring().onPick("s3"));
+  expect(card().textContent).toContain("Third sector");
+  expect(screen.getByRole("button", { name: "Third sector" }).getAttribute("aria-pressed")).toBe("true");
+});
+
+it("keeps the built ring when the board re-renders with the same data, so a hovered slice stays lit", () => {
   const v = view();
   const { rerender } = render(<SectorMix v={v} />);
-  fireEvent.click(screen.getByRole("button", { name: "Pie chart" }));
   const first = handed.at(-1);
   expect(first).toMatchObject({ h: expect.any(Number) });
   const before = handed.length;
@@ -151,10 +197,9 @@ it("keeps the built pie when the board re-renders with the same data, so an open
   expect(handed.at(-1)).toBe(first);
 });
 
-it("keeps the built pie when only the lineup or pass line changes, which the pie does not read", () => {
+it("keeps the built ring when only the lineup or pass line changes, which the ring does not read", () => {
   const v = view();
   const { rerender } = render(<SectorMix v={v} />);
-  fireEvent.click(screen.getByRole("button", { name: "Pie chart" }));
   const first = handed.at(-1);
   expect(first).toMatchObject({ h: expect.any(Number) });
   const before = handed.length;
@@ -163,20 +208,18 @@ it("keeps the built pie when only the lineup or pass line changes, which the pie
   expect(handed.at(-1)).toBe(first);
 });
 
-it("says unlabelled tasks form the pie's No label slice, and are left out of the sector figures elsewhere", () => {
-  render(<SectorMix v={view()} />);
-  expect(screen.getByText(/2 tasks carry no label and are left out of every sector figure/)).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Pie chart" }));
+it("says unlabelled tasks form the ring's No label slice, and are left out of the sector figures on an axis with no ring", () => {
+  const v = view();
+  const { rerender } = render(<SectorMix v={v} />);
   expect(screen.getByText(/2 tasks carry no label and form the grey "No label" slice/)).toBeTruthy();
-  expect(screen.queryByText(/left out of every sector figure/)).toBeNull();
+  v.m.d.sectors!.axes[0].primaries = false;
+  rerender(<SectorMix v={{ ...v }} />);
+  expect(screen.getByText(/2 tasks carry no label and are left out of every sector figure/)).toBeTruthy();
 });
 
-it("says what a sector means on hover of its name, in the table and in the pie's legend", () => {
+it("says what a sector means on hover of its name in the table", () => {
   render(<SectorMix v={view()} />);
   expect(screen.getByTitle("What the first sector covers.").textContent).toContain("First sector");
-  fireEvent.click(screen.getByRole("button", { name: "Pie chart" }));
-  const legend = within(screen.getByRole("list", { name: "Sectors in the pie" }));
-  expect(legend.getByTitle("What the first sector covers.").textContent).toContain("First sector");
 });
 
 it("says what a sector means on hover of its name in every card that names sectors", () => {
@@ -194,11 +237,12 @@ it("says what a sector means on hover of its name in every card that names secto
   expect(screen.getByTitle("What the first sector covers.").textContent).toBe("First sector");
 });
 
-it("offers no pie on an axis without primaries, whose tasks count in several sectors", () => {
+it("offers no ring on an axis without primaries, whose tasks count in several sectors", () => {
   const v = view();
   v.m.d.sectors!.axes[0].primaries = false;
   render(<SectorMix v={v} />);
-  expect(screen.queryByRole("button", { name: "Pie chart" })).toBeNull();
+  expect(screen.queryByRole("img")).toBeNull();
+  expect(screen.queryByRole("group", { name: "Sector shown" })).toBeNull();
   expect(screen.getByRole("table")).toBeTruthy();
 });
 

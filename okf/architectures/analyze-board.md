@@ -1247,24 +1247,33 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   counted in the balanced score. For a viewer who cannot see one of a sector's tasks, a
   sector of fewer than three tasks keeps its count and loses its figures
   (`analyze_stats._trim_hidden_sectors`), since a mean over so few would reveal that task.
-- **"What the benchmark is made of" opens as a table, and its Pie chart switch draws the
-  chosen axis as a pie (2026-11-06).** The switch shows only on an axis with primaries
-  (domain and capability), where each task counts once. Every sector is a slice, plus a grey
-  "No label" slice for unlabelled tasks, so the slices sum to the board's tasks as the
-  table's shares do (`board-charts.sectorSlices`). Slices run largest first, in the table's
-  order, and take `SECTOR_HUES` by place, the charting skill's eight hues in light and dark,
-  with a stripe from the ninth slice on. The hues pass the palette checker only as
-  neighbours in that order, so a sector's colour follows its place, not the sector, and can
-  differ between boards. Slices of 4% or more carry a label, and
-  every slice is named in the legend (an HTML list under the canvas, which wraps at any
-  width) and on hover. A slice's hover card, and every sector name on the Sector tab (the
-  composition table, the legend, the pair chips of the scores card, the run group grid, the
-  strong and weak list and the order table), show the term's one-line registry definition
+- **"What the benchmark is made of" draws the public Benchmarks page's ring beside its
+  table on an axis with primaries (2026-11-14; a Pie chart switch from 2026-11-06 until
+  then).** On domain and capability, where each task counts once, the ring and the table show
+  together; an axis without primaries (environment) shows the table alone. Every sector is a
+  slice, plus a grey "No label" slice for unlabelled tasks, so the slices sum to the board's
+  tasks as the table's shares do (`board-charts.sectorSlices`), and that total sits in the
+  ring's middle. `board-charts.sectorPie` takes the landing's `pieOption` geometry: a 200 px
+  ring from 56% to 88% of its radius, starting at 90 degrees, with no slice labels and no
+  hover card. Slices run largest first, in the table's order, and take `SECTOR_HUES` by
+  place, the charting skill's eight hues in light and dark, with a stripe from the ninth
+  slice on. The hues pass the palette checker only as neighbours in that order, so a
+  sector's colour follows its place, not the sector, and can differ between boards. Each
+  sector's name in the table is a button carrying its slice's swatch, so the table is the
+  ring's key; the share bars and the legend under the old pie are gone. A card under the
+  ring names one sector with its definition, tasks and share: the hovered slice, else the
+  hovered or focused table button (which highlights its slice), else the pick. The pick starts
+  on the largest sector; clicking a slice or a button picks it, the ring outlines it in ink,
+  and a pick an axis switch or rebuild drops falls back to the largest. `EChart` reports the
+  slice under the pointer through `onHover`, and the ring keeps its own chart hub, so its
+  hover highlights no run group elsewhere. Every sector name on the Sector tab (the
+  composition table, the pair chips of the scores card, the run group grid, the strong and
+  weak list and the order table) shows the term's one-line registry definition on hover
   (2026-11-06, one `SectorName` helper). The definitions come from the taxonomy endpoint the
   benchmark form uses (`GET /custom-benchmarks/taxonomy`, `useTaxonomyRegistry`); if that
   read fails, the names show without them. Every board kind with a Sector section.
 - **The composition card has no label columns and no capability drill (2026-11-13).** The
-  table's columns are Sector, Tasks and Share, and the pie's hover card shows tasks and share.
+  table's columns are Sector, Tasks and Share, and the card under the ring shows tasks and share.
   Share divides a sector's tasks by every sector's tasks plus the unlabelled: the board's
   tasks on an axis with primaries, and all sector memberships on one without. The web
   dropped two columns, with their "?" cards. "Unsure labels" counted primary labels under
@@ -1283,8 +1292,14 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   its tasks carry an axis, which then is not offered. The largest pair is selected first. The pick is the card's own state, so a
   lineup or pass-line change keeps it, and a pick a rebuild drops falls back to the first.
   `board-charts.pairScores` builds the bars: each run group's pair mean goes through
-  `ranked(v, rows, "reward")`, so colours, labels, lineup marks and cross-card hover match
-  every other chart. The card has the board's All / Lineup switch (`scope: true`) and follows
+  `ranked(v, rows, "reward", { upright: true })`, so colours (`colorOf`, by the run group's
+  place on the board, grey only for an id not on it), labels, lineup marks and cross-card
+  hover match every other chart. Since 2026-11-14 the bars stand upright as the public
+  Benchmarks page's bar tile draws them (its `barOption`): best first from the left, 34 px
+  at most, the mean above each bar (below one under zero, which hangs from the line), each
+  run group's swatch and name slanted 60 degrees under it, a 0 to 1 axis with dotted lines
+  every 0.25 and no tick labels, in a 400 px chart. `upright` changes only `ranked`'s bar
+  series; its log and interval charts draw dots sideways as before. The card has the board's All / Lineup switch (`scope: true`) and follows
   the lineup until it is pressed, so `pairScores` takes the run groups from `scopeIds` as
   the ranked cards do. A run group with no cell for the pair has no bar, and a lineup member
   without one is named under the chart. A bar prints its value alone, even over fewer of the

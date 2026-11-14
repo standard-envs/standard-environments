@@ -300,7 +300,7 @@ export const CARDS: Card[] = [
     why: ["Note.", "A sector figure on a few tasks is noise, so the section needs enough labelled tasks."], table: (v) => <SectorGate v={v} /> },
   { sector: "sectors", id: "sec-mix", wide: true, title: "What the benchmark is made of", show: (v) => !!v.m.d.sectors?.gate.ok,
     sub: () => "Tasks per sector on the chosen axis, from each task's primary taxonomy label.",
-    why: ["Table with shares, or a pie.", "Shows which sectors carry enough tasks to say anything."], table: (v) => <SectorMix v={v} /> },
+    why: ["Table with shares, beside a ring.","Shows which sectors carry enough tasks to say anything."], table: (v) => <SectorMix v={v} /> },
   { sector: "sectors", id: "sec-scores", wide: true, title: "Scores by domain and capability", info: "reward", scope: true, show: (v) => !!v.m.d.sectors?.gate.ok,
     sub: () => "Mean reward per run group; only pairs of five or more tasks are drawn.",
     why: ["Bars for one pair at a time.", "Shows where a run group scores high or low across domains and capabilities, which its mean over every task cannot show."],

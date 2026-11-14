@@ -1,6 +1,6 @@
-import { Fragment, useId, useMemo, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { useTaxonomyRegistry } from "@/data/custom-benchmarks-hooks";
-import { pairScores, sectorPie, sectorSlices, type Built, type SectorAxis, type SectorPair, type View } from "./board-charts";
+import { pairScores, sectorPie, sectorSlices, type Built, type SectorAxis, type SectorPair, type SectorSlice, type View } from "./board-charts";
 import { bad, fmt, meta, say, signed } from "./board-model";
 import { chip, Swatch, Table } from "./board-ui";
 import { type ChartHub, EChart } from "./echart";
@@ -40,51 +40,86 @@ export function SectorGate({ v }: { v: View }) {
   return <p className="text-sm">{say(v.m, `Sector figures need ${g.min_tasks} tasks with a domain and ${g.min_sectors} domains of ${g.thin} or more tasks; this board has ${g.labelled} of ${g.tasks} tasks labelled, in ${g.sectors} such domains.`)}</p>;
 }
 
-/** The pie's legend: every slice's swatch, name and share, wrapping under the chart at any card width. */
-function PieLegend({ v, axis, definitions }: { v: View; axis: SectorAxis; definitions: Definitions }) {
-  const slices = sectorSlices(v, axis, definitions);
-  const total = slices.reduce((sum, s) => sum + s.tasks, 0);
-  return <ul aria-label="Sectors in the pie" className="flex flex-wrap justify-center gap-x-4 gap-y-1 text-xs">{slices.map((s) =>
-    <li key={s.key || s.name} title={s.definition} className="inline-flex items-center gap-1.5">
-      <i aria-hidden className="inline-block size-2.5 rounded-sm" style={{ backgroundColor: s.color,
-        backgroundImage: s.stripe ? `repeating-linear-gradient(45deg, transparent 0 3px, ${s.stripe} 3px 5px)` : undefined }} />
-      {s.name}<span className="font-mono text-muted">{fmt("percent", s.tasks / total)}</span></li>)}</ul>;
+/** A slice's swatch: its hue, striped from the ninth slice on as the ring draws it. */
+function SliceSwatch({ s }: { s: SectorSlice }) {
+  return <i aria-hidden className="inline-block size-2.5 shrink-0 rounded-sm" style={{ backgroundColor: s.color,
+    backgroundImage: s.stripe ? `repeating-linear-gradient(45deg, transparent 0 3px, ${s.stripe} 3px 5px)` : undefined }} />;
 }
 
-/** The pie and its legend for one axis; the built chart is kept while the board re-renders with the same data. */
-function SectorPie({ v, axis, definitions }: { v: View; axis: SectorAxis; definitions: Definitions }) {
-  // Keyed on what the pie reads: a lineup or pass-line change makes a new view but leaves the pie as it was.
-  const built = useMemo(() => sectorPie(v, axis, definitions), [v.m, v.T, axis, definitions]); // eslint-disable-line react-hooks/exhaustive-deps
-  // The pie gets its own hub because its slices are sectors, not run groups; hovering one highlights nothing elsewhere.
+/** The ring for one axis with its task total in the middle and the *shown* sector's card under it, as the public page draws
+    them; the built ring is kept while the board re-renders with the same data and pick. */
+function SectorRing({ v, axis, slices, pick, shown, lit, onPick, onHover }: { v: View; axis: SectorAxis; slices: SectorSlice[]; pick: string;
+  shown: string; lit: string | null; onPick: (key: string) => void; onHover: (key: string | null) => void }) {
+  // Keyed on what the ring reads: a lineup or pass-line change makes a new view but leaves the ring as it was.
+  const built = useMemo(() => sectorPie(v, axis, pick), [v.m, v.T, axis, pick]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The ring gets its own hub because its slices are sectors, not run groups; hovering one highlights nothing elsewhere.
   const hub = useMemo<ChartHub>(() => new Set(), []);
-  return <><EChart built={built} hub={hub} label={`What the benchmark is made of, by ${axis.axis}`} onPick={() => undefined} labelOf={(key) => key} configOf={() => null} />
-    <PieLegend v={v} axis={axis} definitions={definitions} /></>;
+  const at = slices.findIndex((s) => s.key === lit);
+  // A table row hovered or focused highlights its slice, as hovering the slice itself does.
+  useEffect(() => {
+    for (const c of hub) {
+      c.dispatchAction({ type: "downplay" });
+      if (at >= 0) c.dispatchAction({ type: "highlight", seriesIndex: 0, dataIndex: at });
+    }
+  }, [hub, at, built]);
+  const total = slices.reduce((sum, s) => sum + s.tasks, 0);
+  const s = slices.find((x) => x.key === shown)!;
+  return <div className="grid content-start justify-items-center gap-3 sm:justify-items-stretch">
+    <div className="relative w-[200px]">
+      <EChart built={built} hub={hub} label={`What the benchmark is made of, by ${axis.axis}`} onPick={onPick} onHover={onHover}
+        labelOf={(key) => key} configOf={(_name, _series, cfg) => cfg || null} />
+      <div aria-hidden className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
+        <strong className="text-2xl font-semibold tabular-nums">{total}</strong><span className="text-xs text-muted">tasks</span></div>
+    </div>
+    <div role="group" aria-label="Sector shown" className="grid w-full gap-0.5 rounded-md border border-border-soft bg-bg px-3 py-2.5">
+      <strong className="text-sm font-semibold">{s.name}</strong>
+      {s.definition ? <span className="text-xs leading-snug text-muted">{s.definition}</span> : null}
+      <span className="mt-1 text-sm font-semibold tabular-nums">{`${s.tasks} ${s.tasks === 1 ? "task" : "tasks"} · ${fmt("percent", s.tasks / total)}`}</span>
+    </div>
+  </div>;
 }
 
-/** What the benchmark is made of on one axis: tasks per sector, as a table or a pie. */
+/** What the benchmark is made of on one axis: tasks per sector in a table, beside a ring of them on an axis with primaries. */
 export function SectorMix({ v }: { v: View }) {
   const [axis, control] = useAxis(v);
-  const [pie, setPie] = useState(false);
   const defs = useDefinitions();
+  const [picked, setPicked] = useState<string>();
+  // The slice under the pointer, and the row button under the pointer or holding focus, each by sector key.
+  const [hovered, setHovered] = useState<string | null>(null);
+  const [pointed, setPointed] = useState<string | null>(null);
+  const [focused, setFocused] = useState<string | null>(null);
   if (!axis) return <SectorGate v={v} />;
   // Review finding (#1458, an axis mixing tasks with and without a primary) does not hold: of 183,092 catalog
   // tasks every domain and capability label has one primary and no environment label has one (2026-11-04).
   const total = axis.terms.reduce((s, t) => s + t.tasks, 0) + axis.unlabelled;
-  // Bars scale to the largest sector, so a 3% sector still reads as a bar beside a 38% one.
-  const widest = Math.max(1, ...axis.terms.map((t) => t.tasks));
   // Only on an axis with primaries do the slices sum to the board's tasks; elsewhere a task counts in several sectors.
-  const showPie = pie && axis.primaries;
+  const ring = axis.primaries && axis.terms.length > 0;
+  const slices = sectorSlices(v, axis, defs);
+  const has = (key: string | null) => !!key && axis.terms.some((t) => t.key === key);
+  // The pick is the reader's, else the largest sector; an axis switch or rebuild that drops it falls back to that.
+  const pick = has(picked ?? null) ? picked! : axis.terms[0]?.key;
+  const lit = [pointed, focused].find(has) ?? null;
+  const shown = [hovered, lit].find(has) ?? pick;
+  /** A sector's name in the table: a button that picks it, with its slice's colour swatch, where the ring is drawn. */
+  const nameOf = (t: SectorAxis["terms"][number], i: number) => {
+    const name = <SectorName defs={defs} axis={axis.axis} term={t.key} label={t.label} />;
+    if (!ring) return name;
+    return <button type="button" aria-pressed={t.key === pick} className={`${chip(t.key === pick)} inline-flex items-center gap-1.5 text-left`}
+      onClick={() => setPicked(t.key)} onMouseEnter={() => setPointed(t.key)} onMouseLeave={() => setPointed((k) => (k === t.key ? null : k))}
+      onFocus={() => setFocused(t.key)} onBlur={() => setFocused((k) => (k === t.key ? null : k))}><SliceSwatch s={slices[i]} />{name}</button>;
+  };
+  const table = <Table head={["Sector", "Tasks", "Share"]}
+    rows={axis.terms.map((t, i) => ({ key: t.key, muted: t.thin,
+      cells: [<span key="n">{nameOf(t, i)}{t.thin ? <span className="ml-1 text-xs text-muted">thin</span> : null}</span>, t.tasks, fmt("percent", t.tasks / total)] }))} />;
   return <div className="space-y-2">
-    <div className="flex flex-wrap items-center gap-2">{control}
-      {axis.primaries ? <button type="button" aria-pressed={pie} className={chip(pie)} onClick={() => setPie(!pie)}>Pie chart</button> : null}</div>
+    {control}
     <p className="text-sm text-muted">{axis.primaries ? "Each task counts once, in its primary sector, so the shares sum to the board's tasks." : "No task has a primary on this axis, so a task counts in each sector it carries."}
-      {axis.unlabelled ? ` ${axis.unlabelled} tasks carry no label and ${showPie ? "form the grey \"No label\" slice" : "are left out of every sector figure"}.` : ""}</p>
-    {showPie
-      ? <SectorPie v={v} axis={axis} definitions={defs} />
-      : <Table head={["Sector", "Tasks", "Share"]}
-        rows={axis.terms.map((t) => ({ key: t.key, muted: t.thin,
-          cells: [<span key="n"><SectorName defs={defs} axis={axis.axis} term={t.key} label={t.label} />{t.thin ? <span className="ml-1 text-xs text-muted">thin</span> : null}</span>, t.tasks,
-            <span key="s" className="inline-flex items-center gap-2"><i className="inline-block h-2 rounded-sm bg-accent" style={{ width: `${Math.max(2, Math.round((t.tasks / widest) * 120))}px` }} />{fmt("percent", t.tasks / total)}</span>] }))} />}
+      {axis.unlabelled ? ` ${axis.unlabelled} tasks carry no label and ${ring ? "form the grey \"No label\" slice" : "are left out of every sector figure"}.` : ""}</p>
+    {ring
+      ? <div className="grid items-start gap-5 sm:grid-cols-[200px_minmax(0,1fr)]">
+        <SectorRing v={v} axis={axis} slices={slices} pick={pick!} shown={shown!} lit={lit} onPick={(key) => setPicked(key)} onHover={setHovered} />
+        {table}</div>
+      : table}
   </div>;
 }
 

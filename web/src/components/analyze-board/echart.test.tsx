@@ -27,6 +27,16 @@ it("highlights the hovered configuration on the other charts, not the task it wa
   expect(charts[1].dispatchAction).not.toHaveBeenCalledWith({ type: "highlight", name: "org/task-a" });
 });
 
+it("tells its owner which key the pointer is over, and when it leaves, ignoring a point that names none", () => {
+  const onHover = vi.fn();
+  render(<EChart built={{ h: 100, opt: {} }} hub={new Set()} onPick={() => undefined} onHover={onHover} label="ring"
+    configOf={(_name, _series, cfg) => cfg || null} labelOf={(key) => key} />);
+  charts[0].on.mouseover({ componentType: "series", data: { cfg: "s2" } });
+  charts[0].on.mouseover({ componentType: "series", data: { cfg: "" } });
+  charts[0].on.mouseout({});
+  expect(onHover.mock.calls).toEqual([["s2"], [null]]);
+});
+
 it("gives screen readers each chart's data, or the reason it has none, under its title", () => {
   const props = { hub: new Set() as ChartHub, onPick: () => undefined, configOf: () => null, labelOf: (key: string) => key };
   render(<><EChart {...props} label="By task" built={{ h: 100, opt: { series: [] } }} />

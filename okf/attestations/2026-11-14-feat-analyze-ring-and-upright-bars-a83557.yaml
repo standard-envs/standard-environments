@@ -1,0 +1,20 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-analyze-ring-and-upright-bars"
+  at: "2026-11-14T17:46:51Z"
+  kind: reread
+  status: pass
+  method: "Re-read 'Tool names, judges and sectors' and the three sector bullets under 'Rules that hide or relabel results' against board-sectors.tsx, board-charts.ts (sectorSlices, sectorPie, ranked, pairScores), echart.tsx and board-cards.tsx; the rest of the note was not re-read."
+  details: "The composition card's bullet now describes the ring beside the table (geometry, centre total, card, pick and hover, table buttons as the key) in place of the Pie chart switch, legend and share bars; the scores bullet says the bars are upright through ranked's upright option."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/feat-analyze-ring-and-upright-bars"
+  at: "2026-11-14T17:46:52Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note against the change: this PR edits only the text of four paragraphs in docs_seed/analyze.json (block ids, structure and targets unchanged); test_docs_seed.py passed 27 of 27 on ge_test_analyze_ring_port."
+  details: "Nothing in the note changes; the Analyze guide's composition and scores text was updated."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/feat-analyze-ring-and-upright-bars"
+  at: "2026-11-14T17:46:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because it lists analyze-board.md as a source. Searched it for analyze-board, sector, pie, 'Scores by domain' and 'made of': its one hit is the sources entry. The note's campaign rules were not re-read."

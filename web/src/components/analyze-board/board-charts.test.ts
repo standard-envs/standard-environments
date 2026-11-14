@@ -1243,23 +1243,36 @@ it("draws length bias one series per run group, in each group's colour", () => {
   expect(series[0].itemStyle.color).not.toEqual(series[1].itemStyle.color);
 });
 
-it("draws every sector of an axis as a slice in the board's order, stripes the ninth on and names small slices on hover only", () => {
-  const v = view();
-  // Sector terms as `analyze_sectors` stores them: largest first, so the hues run in their validated order.
+/** An axis of ten sectors stored as `analyze_sectors` writes them: largest first, so the hues run in their validated order. */
+function tenSectors(): SectorAxis {
   const term = (key: string, tasks: number) => ({ key, label: key, tasks, thin: tasks < 5, task_keys: [] });
-  const sizes = [40, 20, 12, 9, 6, 4, 3, 2, 2, 1];
-  const axis: SectorAxis = { axis: "domain", primaries: true, unlabelled: 1, overall_order: [], cells: [], marks: [], ranks: [], balanced: [],
-    terms: sizes.map((n, i) => term(`s${i}`, n)) };
-  const [series] = sectorPie(v, axis).opt.series as { data: { name: string; value: number; label: { show: boolean }; itemStyle: { color: string; decal?: unknown } }[] }[];
-  expect(series.data.map((d) => d.name)).toEqual([...sizes.map((_, i) => `s${i}`), "No label"]);
+  return { axis: "domain", primaries: true, unlabelled: 1, overall_order: [], cells: [], marks: [], ranks: [], balanced: [],
+    terms: [40, 20, 12, 9, 6, 4, 3, 2, 2, 1].map((n, i) => term(`s${i}`, n)) };
+}
+/** The ring's one series as `sectorPie` builds it. */
+type Ring = { type: string; radius: string[]; startAngle: number; label: { show: boolean };
+  data: { name: string; value: number; cfg: string; itemStyle: { color: string; decal?: unknown; borderWidth?: number; borderColor?: string } }[] };
+
+it("draws every sector of an axis as a slice of a ring in the board's order, stripes the ninth on and keys each slice by its sector", () => {
+  const v = view();
+  const [series] = sectorPie(v, tenSectors()).opt.series as Ring[];
+  expect(series.data.map((d) => d.name)).toEqual([...Array.from({ length: 10 }, (_, i) => `s${i}`), "No label"]);
   expect(series.data.map((d) => d.itemStyle.color)).toEqual([...SECTOR_HUES.light, SECTOR_HUES.light[0], SECTOR_HUES.light[1], T.grey]);
   expect(series.data.map((d) => d.itemStyle.decal !== undefined)).toEqual([...Array(8).fill(false), true, true, false]);
-  // 100 tasks: 4 or more is labelled on the slice.
-  expect(series.data.map((d) => d.label.show)).toEqual([true, true, true, true, true, true, false, false, false, false, false]);
-  // The hover card shows no unsure-label or secondary count.
-  expect(tooltipHtml(sectorPie(v, axis).opt)).not.toMatch(/Unsure labels|Also tagged here/);
-  // The registry's definition, when the board has it, says what the sector means.
-  expect(tooltipHtml(sectorPie(v, axis, new Map([["domain|s0", "Create or review software."]])).opt)).toContain("Create or review software.");
+  // The sector key travels on each slice, so a hover or click on it names the sector; the unlabelled slice names none.
+  expect(series.data.map((d) => d.cfg)).toEqual([...Array.from({ length: 10 }, (_, i) => `s${i}`), ""]);
+});
+
+it("draws the ring as the public page does: a hole, no slice labels or hover card, and the picked sector outlined", () => {
+  const v = view();
+  const built = sectorPie(v, tenSectors(), "s2");
+  const [series] = built.opt.series as Ring[];
+  expect([series.type, series.radius, series.startAngle, series.label.show]).toEqual(["pie", ["56%", "88%"], 90, false]);
+  expect((built.opt.tooltip as { show: boolean }).show).toBe(false);
+  expect(series.data.map((d) => d.itemStyle.borderWidth ?? 0)).toEqual([0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0]);
+  expect(series.data[2].itemStyle.borderColor).toBe(T.ink);
+  // With no pick, no slice is outlined.
+  expect((sectorPie(v, tenSectors()).opt.series as Ring[])[0].data.every((d) => d.itemStyle.borderWidth === undefined)).toBe(true);
 });
 
 /** The stored board with one domain and capability pair of six tasks holding *cells*, parsed as the page parses it. */
@@ -1283,6 +1296,31 @@ it("labels a pair's bar with its value alone, and gives every bar its scored-tas
   expect(bars[a].label).toBe("0.50");
   expect(bars[b].tip).toMatch(/Scored tasks[\s\S]*1 of 6/);
   expect(bars[a].tip).toMatch(/Scored tasks[\s\S]*6 of 6/);
+});
+
+it("draws a pair's bars upright as the public page does: best first from the left, in each run group's colour, value above", () => {
+  const [a, b] = stored.configurations.map((c) => c.key);
+  const v = withPair([{ config: a, mean: 0.5, n_tasks: 6 }, { config: b, mean: 0.9, n_tasks: 6 }]);
+  const colours: Record<string, string> = { [a]: PALETTE[3], [b]: PALETTE[5] };
+  const built = pairScores({ ...v, colorOf: (id) => colours[id] ?? null }, v.m.d.sectors!.cross[0], "all");
+  const x = built.opt.xAxis as { type: string; data: string[]; axisLabel: { rotate: number; interval: number } };
+  const y = built.opt.yAxis as { type: string; min: number; max: number; interval: number; axisLabel: { show: boolean } };
+  expect([x.type, x.data, x.axisLabel.rotate, x.axisLabel.interval]).toEqual(["category", [v.m.label[b], v.m.label[a]], 60, 0]);
+  expect([y.type, y.min, y.max, y.interval, y.axisLabel.show]).toEqual(["value", 0, 1, 0.25, false]);
+  const [bars] = built.opt.series as { type: string; barMaxWidth: number; label: { position: string }; data: { cfg: string; itemStyle: { color: string; borderRadius: number[] } }[] }[];
+  expect([bars.type, bars.barMaxWidth, bars.label.position]).toEqual(["bar", 34, "top"]);
+  expect(bars.data.map((d) => [d.cfg, d.itemStyle.color, d.itemStyle.borderRadius])).toEqual([[b, PALETTE[5], [3, 3, 0, 0]], [a, PALETTE[3], [3, 3, 0, 0]]]);
+});
+
+it("hangs a negative upright bar below the line with its value under it, and leaves both ends of an unbounded axis to the chart", () => {
+  const v = view();
+  const [first, ...rest] = v.m.ids;
+  const built = ranked(v, [{ config: first, value: -0.3 }, ...rest.map((config) => ({ config, value: 0.4 }))], "reward", { unit: "fraction", upright: true });
+  const [bars] = built.opt.series as { data: { cfg: string; label?: { position: string }; itemStyle: { borderRadius: number[] } }[] }[];
+  const low = bars.data.find((d) => d.cfg === first)!;
+  expect([low.label?.position, low.itemStyle.borderRadius]).toEqual(["bottom", [0, 0, 3, 3]]);
+  const y = built.opt.yAxis as { min?: number; max?: number };
+  expect([y.min, y.max]).toEqual([undefined, undefined]);
 });
 
 it("draws a pair's bars with no count on a board stored before its cells carried one", () => {
