@@ -38728,7 +38728,7 @@
     },
     "/custom-benchmarks/taxonomy": {
       "get": {
-        "description": "The registry's axes and terms in display order, for the benchmark form.",
+        "description": "The benchmark registry's axes and terms in display order, for the form.",
         "operationId": "readTaxonomy",
         "responses": {
           "200": {
