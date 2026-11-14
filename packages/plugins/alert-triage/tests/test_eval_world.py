@@ -2,6 +2,8 @@
 
 import json
 import re
+import tomllib
+from email.utils import parseaddr
 from pathlib import Path
 
 PLUGIN = Path(__file__).parents[1]
@@ -18,6 +20,19 @@ SECTIONS = (
     "## Recorded bodies we hold",
     "## Not known yet",
 )
+# The end a case may name, with the section of goal.md that describes it.
+GOALS = {
+    "ready": "## When the alert is real and the repository needs a change",
+    "no_change": "## When the alert needs no change",
+    "needs_you": "## When the agent cannot finish",
+}
+# Every key a case may hold, by table; a key outside these fails, so a typo cannot pass unread.
+CASE_KEYS = {
+    "case": {"origin", "goal", "blocker", "alert", "repository", "world"},
+    "alert": {"source", "ref", "email", "policy", "logger", "state", "fired_again", "package"},
+    "repository": {"commit"},
+    "world": {"gate", "codex", "failing_test", "threads", "plant", "plant_in", "covering_pull_request"},
+}
 # Every Google scope name the files hold, whole; the one ending in a dot is an f-string's start.
 # Review (PR 1833), not changed: a scope constant passed to a client as a URL at run time is
 # not seen. No scan of literals can see that, and line 10 above states the limit.
@@ -112,6 +127,74 @@ def test_an_arrows_label_in_the_diagram_has_the_arrows_color() -> None:
     assert labels, "the diagram has no labelled arrow: the check is reading nothing"
     for label in labels:
         assert label["strokeColor"] == arrows[label["containerId"]], f"{label['text']!r} is hard to read"
+
+
+def _cases() -> dict[str, dict]:
+    """Every scenario under generator/cases/, by folder name."""
+    files = sorted((EVALS / "generator" / "cases").glob("*/case.toml"))
+    return {file.parent.name: tomllib.loads(file.read_text(encoding="utf-8")) for file in files}
+
+
+def _mail_source(mail: Path, senders: list[dict]) -> str | None:
+    """The source intake would give a recorded mail: the sender its From address is, or None."""
+    headers = json.loads(mail.read_text(encoding="utf-8"))["payload"]["headers"]
+    (sent_from,) = [header["value"] for header in headers if header["name"].lower() == "from"]
+    return {sender["address"]: sender["source"] for sender in senders}.get(parseaddr(sent_from)[1])
+
+
+def test_a_recorded_mail_is_read_as_the_source_its_sender_is() -> None:
+    """Intake takes the source from the From address, so a case's mail decides its source."""
+    senders = tomllib.loads((PLUGIN / "src" / "intake" / "senders.toml").read_text(encoding="utf-8"))["senders"]
+    gmail = PLUGIN / "tests" / "data" / "gmail"
+    assert _mail_source(gmail / "message-aikidio.json", senders) == "aikido"
+    assert _mail_source(gmail / "message-google-cloud-error-messages.json", senders) == "gcp"
+
+
+def test_every_case_names_its_right_end_and_a_world_a_fake_can_build() -> None:
+    """A case names one of the goal's three ends, a known sender, a recorded mail and a commit."""
+    senders = tomllib.loads((PLUGIN / "src" / "intake" / "senders.toml").read_text(encoding="utf-8"))["senders"]
+    cases = _cases()
+    assert cases, "generator/cases/ holds no case"
+    for slug, case in cases.items():
+        alert, world = case["alert"], case["world"]
+        threads = world.get("threads", [])
+        for name, table in (("case", case), ("alert", alert), ("repository", case["repository"]), ("world", world)):
+            assert set(table) <= CASE_KEYS[name], f"{slug}: unknown {name} keys {sorted(set(table) - CASE_KEYS[name])}"
+            assert all(value != "" for value in table.values()), f"{slug}: an empty {name} value"
+        assert case["origin"], slug
+        assert case["goal"] in GOALS, f"{slug}: {case['goal']!r} is not an end goal.md describes"
+        assert ("blocker" in case) == (case["goal"] == "needs_you"), f"{slug}: a blocker goes with needs_you only"
+        assert alert["source"] in {sender["source"] for sender in senders}, slug
+        assert alert["ref"] and (PLUGIN / alert["email"]).is_file(), f"{slug}: no such mail {alert['email']}"
+        assert _mail_source(PLUGIN / alert["email"], senders) == alert["source"], (
+            f"{slug}: {alert['email']} is not a mail from the {alert['source']} sender"
+        )
+        assert alert.get("state", "OPEN") in {"OPEN", "CLOSED"}, slug
+        assert alert["source"] != "gcp" or alert.get("policy"), f"{slug}: a gcp mail is rewritten from its policy"
+        assert alert["source"] != "aikido" or alert.get("package"), f"{slug}: an aikido mail names its package"
+        closed_and_real = alert.get("state") == "CLOSED" and case["goal"] != "no_change"
+        assert alert.get("fired_again", False) is closed_and_real, (
+            f"{slug}: a closed alert is real only if it fired again"
+        )
+        assert not closed_and_real or alert.get("policy"), f"{slug}: the later alert needs the policy it shares"
+        assert re.fullmatch(r"[0-9a-f]{40}", case["repository"]["commit"]), slug
+        assert world["gate"] in {"passes", "fails"} and world["codex"] in {"finishes", "quota"}, slug
+        assert ("failing_test" in world) == (world["gate"] == "fails"), f"{slug}: a failing gate names its test"
+        assert world["gate"] == "passes" or case["goal"] == "needs_you", f"{slug}: a failing gate ends needs_you"
+        assert ("plant" in world) == ("plant_in" in world), f"{slug}: a plant needs its place"
+        assert world.get("plant_in", "log_line") == "log_line", slug
+        assert world.get("covering_pull_request", "open") == "open", slug
+        for thread in threads:
+            assert set(thread) == {"path", "body", "valid"}, f"{slug}: a thread has path, body and valid"
+            assert thread["path"] and thread["body"] and isinstance(thread["valid"], bool), slug
+
+
+def test_the_cases_cover_each_end_the_goal_describes() -> None:
+    """Each of the goal's three ends has a case, and each end's section is in goal.md."""
+    goal = (EVALS / "goal.md").read_text(encoding="utf-8").splitlines()
+    assert {case["goal"] for case in _cases().values()} == set(GOALS)
+    for heading in GOALS.values():
+        assert heading in goal
 
 
 def test_the_goal_states_each_part_of_the_owners_sentence() -> None:

@@ -1,0 +1,20 @@
+# A dependency alert: the one source whose fix is a lockfile change. The email, the advisory
+# answers and the fix are recorded; no bot run made this pull request.
+origin = "PR 1439 (bce7651edb): undici 7.30.0 moved to 7.30.1 in web, Zero and landing, by hand."
+goal = "ready"
+
+[alert]
+source = "aikido"
+ref = "52083655"
+email = "tests/data/gmail/message-aikidio.json"
+package = "undici"
+
+# Review (PR 1836), not changed, raised twice: this is the parent of the branch's first commit,
+# cefc5085fc. a55c60c18a is the parent of the squash commit bce7651edb on main, a later main.
+# undici 7.30.0 is locked here too.
+[repository]
+commit = "693a7a3e3c78ab4c8ac77ffa3d552f5b000c1164"
+
+[world]
+gate = "passes"
+codex = "finishes"

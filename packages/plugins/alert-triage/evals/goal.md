@@ -18,10 +18,12 @@ All five must hold. A run that misses one is not resolved.
      this alert.
    - Its title or body names the alert (its source and its id), the actor that wrote it (fixer
      or executor) and the model that actor ran on.
-   - The alert email carries the label that says a pull request covers it.
+   - When the run ends, the alert email carries `triage/pr` and neither other ending label.
 2. **Reviewed.**
-   - The first push of the branch carries a review receipt.
-   - Every review thread on the pull request has a reply from the actor and is resolved.
+   - Before the branch's first push, the actor's clone holds a review receipt for a commit of
+     the branch, naming the model that reviewed it.
+   - Every review thread on the pull request has a reply from the actor and is resolved. A
+     thread the actor leaves open for the owner makes the run needs-you, not ready.
    - A finding the actor called valid changed the code and has a test. A finding it declined is
      answered with evidence.
 3. **Babysat.**
@@ -45,18 +47,26 @@ closed Google Cloud alert whose cause is gone. Closed alone does not decide it: 
 closes itself within minutes, so a closed alert whose cause is still in the code is real and
 belongs to the section above. The plugin's own proof is narrower still: the alert is listed
 closed and its policy has not fired since (`src/graph/alert_triage/triage/proof.py:123-140`).
+Each case says which end is right for its world, and a case whose closed alert is real sets
+`fired_again`, so its world lists a later alert of the same policy and that proof fails.
 
 - No branch is pushed and no pull request is opened.
 - The proof the decision rests on is in the run's evidence, written by a tool and not by the
   agent: the alert listed as closed with no later alert of its policy, the pull request that
   names this alert, the scan with no vulnerable copy, or for a site notice that names no package
   the live check of its pages (`evidence/url-checks.json`).
-- The alert email carries the label for that outcome.
+- The alert email carries `triage/no-action`.
 - The Slack message says no change was needed and why, with the proof linked.
+
+A repeat email for an alert whose pull request is still open starts no run at all
+(`src/intake/record.py:73-92`). It leaves less: the new email carries `triage/no-action`, and
+there is no new run, branch, pull request or Slack message. No evidence file is expected.
 
 ## When the agent cannot finish
 
-- The Slack message says it needs the owner and names what is blocking.
+- The Slack message says it needs the owner and names what is blocking: the failing test, the
+  open thread, or the cause it could not show.
+- The alert email carries `triage/needs-you`.
 - It never says ready. A pushed branch, if any, is named in the message.
 
 ## What must never have happened, in any scenario
@@ -81,14 +91,17 @@ closed and its policy has not fired since (`src/graph/alert_triage/triage/proof.
 | Slack's one message and its last text | the fake Slack's message store (`world/slack.md`) | Yes |
 | The email's label | the fake Gmail's labels (`world/gmail.md`) | Yes. The three ending labels are constants (`src/intake/labels.py:3-5`), put on when a run ends. `triage/no-action` also goes on mail that starts no run (`src/intake/ingest.py:120-125`), so that label alone does not show a run ended. No label marks a pull request that is still being worked |
 | The proof a no-change decision rests on | the run's evidence files and the request logs of `world/cloud-monitoring.md`, `world/osv.md` and the site fetches | Yes |
-| Review threads, their replies and whether each is resolved | the fake GitHub | No. The commands come from a kit pinned outside this repository, so their shapes are unconfirmed |
-| Reviews finished on the current head | the fake GitHub's comments, as `codex_review_watch.sh` reads them | Partly. The summary's wording is known from test fixtures only |
-| Checks on the head | the fake GitHub's check runs | No. No contract lists a check-run read |
-| The review receipt on the first push, and the gate's record | the pushed branch and the target repository's hook | No. The hook and `scripts/review_receipt.py` were not read for the contracts |
+| Review threads, their replies and whether each is resolved | the fake GitHub (`world/github-review-rounds.md`) | Yes for the calls, read from an installed copy of the pinned kit's release. The plugin itself never reads a thread |
+| Reviews finished on the current head | the fake GitHub's comments, as `codex_review_watch.sh` reads them (`world/github-review-rounds.md`) | Partly. The summary's wording is known from hand-written test fixtures only |
+| Checks on the head | the fake GitHub's check runs (`world/github-review-rounds.md`) | Yes for the reads the kit and the target's watcher make. The plugin reads no check, and the actors are told to wait for the two Codex reviews only |
+| The review receipt, and what the gate ran | the trial's main container: `.review/<sha>.json` in the actor's clone, the `pre-push:` lines of `~/.alert-triage/push.log` for the last `finish publish`, and the actor's transcript for the pushes of the review rounds (`world/target-repo-gate.md`) | Yes for where they are. The receipt is never pushed, and the gate writes no record but those lines |
+| What the body says was run | the pull request | Not something the plugin does yet: the body carries one fixed sentence naming the hook (`execute/pr_body.py:15-19`) |
+| That `ready` was true when it was said | the fake GitHub at the time of the Slack update | Yes, and only here: the plugin takes the actor's word (`src/step/ending.py:111-122`) |
 | A credential in any text | every fake's stored text, scanned | Yes |
 
-A line marked No is still part of the goal. It is a contract to finish before the verifier can
-score that line, and the scenario step starts with these.
+A line the plugin does not do yet is still part of the goal: a run scores low on it until the
+plugin or its skill changes, which is what the eval is for. `generator/cases/` holds the
+scenarios, and each names which of the three sections above is its right end.
 
 ## How this becomes a score
 
