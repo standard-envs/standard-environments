@@ -4451,9 +4451,9 @@ class JobService:
             or job.kind != HARBOR_RUN_KIND
         ):
             return current
-        # Review (P1, a graded exit that kept its reward): Harbor exits 0 then; 25
-        # graded timeouts with rewards all have succeeded jobs and no mark (2026-11-02),
-        # so only a synthesized 0, which only a timeout gets, needs promoting.
+        # Review (P1, a graded timeout that kept its reward): Harbor exits 0 then; 25
+        # such timeouts all have succeeded jobs and no mark (2026-11-02), so only a
+        # synthesized 0, which only a timeout gets (issue 1863), needs promoting.
         # Ingestion's own mark, which a regrade's grader-result trial carries too.
         timed_out = (
             sa.exists()

@@ -5,7 +5,10 @@ from __future__ import annotations
 import pytest
 from harbor.models.trial import error_policy as harbor_table
 
-from ge_core.harbor.attempt_outcome import TRANSIENT_AGENT_EXCEPTIONS
+from ge_core.harbor.attempt_outcome import (
+    GRADER_EXCEPTION_TYPES,
+    TRANSIENT_AGENT_EXCEPTIONS,
+)
 from ge_core.harbor.error_policy import (
     REWARD_VALID_TYPES,
     SE_ERROR_POLICIES,
@@ -60,3 +63,14 @@ def test_se_image_build_rows_keep_their_retry() -> None:
     assert retry_can_help("TaskImageBuildError") is False
     assert retry_can_help("TaskImageBuildSetupError") is True
     assert not reward_counts("TaskImageBuildSetupError")
+
+
+def test_every_harbor_verifier_failure_is_a_grader_exception():
+    """A pin adding a VERIFIER_FAILED row fails here until the grader set names it."""
+    verifier_failures = {
+        name
+        for name, row in harbor_table.ERROR_POLICIES.items()
+        if row.cause is harbor_table.FailureCause.VERIFIER_FAILED
+    }
+    assert verifier_failures
+    assert verifier_failures <= GRADER_EXCEPTION_TYPES

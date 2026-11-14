@@ -405,11 +405,16 @@ def grading_failure_is_retryable(
     exception_type: str | None, *, reward_error: bool
 ) -> bool:
     """A judge's reward error retries; a grader exception retries as its row says."""
+    # Review (1863, wider grader retry): by design (D3). A one-machine non-zero exit
+    # reaches this as `grader_exception` and retries, as the same exit does on the
+    # split lane; VerifierTimeoutError, whose row says no retry, no longer does.
     return reward_error or retry_can_help(exception_type)
 
 
 def agent_failure_is_retryable(exception_types: Iterable[str | None]) -> bool:
     """Failed agent trials retry unless one recorded an exception Harbor won't retry."""
+    # Review (1863, a failed timeout not retried): by design (D3), Harbor's row says
+    # a retry won't help; Retry failed still reruns any failed run (445).
     values = tuple(exception_types)
     return bool(values) and not any(
         value is not None and not retry_can_help(value) for value in values

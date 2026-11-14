@@ -89,3 +89,10 @@
   status: unknown
   method: "Dependency-only: Named by the impact check through a dependency only. Searched each for NonZeroAgentExit, non-zero exit, _ge_agent_error_zero, GRADED_AGENT, graded agent error, AgentSafetyRefusal, refusal, RETRYABLE_GRADING, NONRETRYABLE, VerifierTimeoutError, read-a-trial, _ge_timeout_zero, timeout rate, agent_environment_error and retryable outside frontmatter: no hits. The bodies were not otherwise read."
   details: "Issue 1863 changes no text these notes carry."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/1863-refusal-follows-harbor"
+  at: "2026-11-14T23:46:08Z"
+  kind: reread
+  status: pass
+  method: "Re-read the multi-step sentence in the graded agent error paragraph against _step_failure, ungraded_agent_error and classify_agent_record after the headless review; the rest of the note was not re-read again."
+  details: "Review fix: a refused or timed-out step does not fail a graded multi-step attempt; without a reward a refused step fails (not retried, per Harbor's row) and a timed-out one scores 0."

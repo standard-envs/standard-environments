@@ -542,6 +542,9 @@ async def _backfill_graded_agent_errors(
 ) -> tuple[list[UUID], list[UUID]]:
     """Clear historical graded agent errors when persisted primary grading succeeded,
     and score 0 one the verifier left with no reward at all."""
+    # Review (1863, counted exits left counted): by the principal's decision a stored
+    # non-zero exit is not rescored either way, and no production trial carries the
+    # removed `_ge_agent_error_zero` mark (read-only count, 2026-11-14).
     query = (
         sa.select(Trial)
         .where(

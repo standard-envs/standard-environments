@@ -331,7 +331,9 @@ counts, whatever work it recorded: Harbor's table does not count its reward, and
 infrastructure failures, such as a harness install that cannot create its home directory
 (`EACCES` on `/var/lib/claude`). Every exception recorded on the trial, its agent record and
 each step must be such an error, so a refusal beside a non-zero exit fails, while a step that
-refused or timed out does not fail a multi-step attempt. Proven zero-model-call attempts and
+refused or timed out does not fail a multi-step attempt whose grading completed. Without a
+reward a refused step fails the attempt, not retried because Harbor's row says so, and a
+timed-out one scores 0 as below. Proven zero-model-call attempts and
 incomplete grader evidence still fail. The agent's error does not force a zero: Harbor's
 grade, including credit for partial output, is retained. Grader timeouts, infrastructure
 exceptions, cancellation, and incomplete evidence keep their existing handling. The

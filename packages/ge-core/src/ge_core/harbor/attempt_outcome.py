@@ -235,13 +235,17 @@ TRANSIENT_AGENT_EXCEPTIONS: dict[str, str] = {
 #: one rule (principal, 2026-11-14: SE should not recreate Harbor's rules).
 GRADED_AGENT_ERROR_TYPES = REWARD_VALID_TYPES
 
-#: SE's task image exceptions and the failure code each names.
+#: SE's task image exceptions and the failure code each names; their retry is
+#: SE's row in `error_policy.py`, so each fact is stated once.
 _IMAGE_BUILD_FAILURES = {
     "TaskImageBuildSetupError": TASK_IMAGE_BUILD_SETUP_FAILED,
     "TaskImageBuildError": TASK_IMAGE_BUILD_FAILED,
 }
 
 #: Harbor exceptions raised at the grader stage, which name a verifier-phase failure.
+#: Review (1863, derive from Harbor): its causes name no stage. Only 4 of these are
+#: VERIFIER_FAILED, 2 share SANDBOX_FAILED with agent setup, 3 have no row; the pin
+#: test fails when Harbor adds a VERIFIER_FAILED row missing here.
 GRADER_EXCEPTION_TYPES = frozenset(
     {
         "AddTestsDirError",
@@ -517,18 +521,13 @@ def classify_verifier_phase(
     """A verifier that reported NOT SCORED graded nothing: the attempt failed in
     the verifier phase. A judge CLI refused for credentials is named as such."""
     info = trial_result.get("exception_info")
-    if isinstance(info, Mapping) and info.get("exception_type") in (
-        "TaskImageBuildError",
-        "TaskImageBuildSetupError",
-    ):
+    kind = info.get("exception_type") if isinstance(info, Mapping) else None
+    image_build = _IMAGE_BUILD_FAILURES.get(kind) if isinstance(kind, str) else None
+    if image_build is not None and isinstance(info, Mapping):
         message = str(info.get("exception_message") or "")
         if _TESTS_IMAGE.match(message):
-            setup = info.get("exception_type") == "TaskImageBuildSetupError"
             return AttemptFailure(
-                "verifier",
-                TASK_IMAGE_BUILD_SETUP_FAILED if setup else TASK_IMAGE_BUILD_FAILED,
-                bounded_message(message),
-                setup,
+                "verifier", image_build, bounded_message(message), retry_can_help(kind)
             )
     if not verifier_stdout or not _NOT_SCORED_LINE.search(verifier_stdout):
         return None
