@@ -868,6 +868,7 @@ async def drain(session: AsyncSession, queued: Sequence[Any]) -> int:
         sa.event.remove(connection, "before_cursor_execute", count)
         # Logged for any call given rows, raised or not, with what it counted so far.
         if queued:
+            laps = {**tally.laps, "marks": tally.marks()}
             _drain_line.info(
                 "score drain families=%d jobs=%d statements=%d skip_ms=%d "
                 "projection_ms=%d run_lock_ms=%d marks_ms=%d campaign_ms=%d "
@@ -875,7 +876,7 @@ async def drain(session: AsyncSession, queued: Sequence[Any]) -> int:
                 tally.families,
                 len(tally.projected),
                 tally.statements,
-                *(round(tally.laps.get(step, 0.0) * 1000) for step in DRAIN_STEPS),
+                *(round(laps.get(step, 0.0) * 1000) for step in DRAIN_STEPS),
                 round((time.monotonic() - started) * 1000),
             )
 
@@ -888,6 +889,18 @@ class _Tally:
     families: int = 0
     projected: set[UUID] = field(default_factory=set)
     statements: int = 0
+    #: When the family loop started and, once reached, ended.
+    looping: float | None = None
+    looped: float | None = None
+
+    def marks(self) -> float:
+        """The family loop's time less its projection and run-end reads, up to now when
+        the loop raised; derived, not lapped, so the loop keeps its indentation."""
+        if self.looping is None:
+            return 0.0
+        end = time.monotonic() if self.looped is None else self.looped
+        spent = self.laps.get("projection", 0.0) + self.laps.get("run_lock", 0.0)
+        return end - self.looping - spent
 
 
 #: The steps `drain` times, in the order its line logs them.
@@ -915,7 +928,7 @@ async def _drain(session: AsyncSession, queued: Sequence[Any], tally: _Tally) ->
     # too; the drain's own sweep has already dropped them, so this query finds none.
     with _lap(laps, "skip"):
         queued = await skip_unscored(session, queued)
-    looping = time.monotonic()
+    tally.looping = time.monotonic()
     failed = 0
     projected = tally.projected
     by_family: dict[tuple[str, str], list[Any]] = {}
@@ -1034,14 +1047,7 @@ async def _drain(session: AsyncSession, queued: Sequence[Any], tally: _Tally) ->
                     last_error=f"{type(error).__name__}: {error}"[:2000],
                 )
             )
-    # Marks are the rest of the family loop: its time less the projection and run-end
-    # reads, derived rather than lapped so the loop body keeps its indentation.
-    laps["marks"] = (
-        time.monotonic()
-        - looping
-        - laps.get("projection", 0.0)
-        - laps.get("run_lock", 0.0)
-    )
+    tally.looped = time.monotonic()
     with _lap(laps, "campaign"):
         await follow_queued_jobs(session, projected)
     with _lap(laps, "comparisons"):

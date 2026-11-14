@@ -155,6 +155,40 @@ async def test_a_drain_that_raises_still_logs_what_it_counted(
     ]
 
 
+async def test_a_failure_escaping_the_family_loop_still_logs_its_marks(
+    client, session, users, fake_catalogs, caplog, monkeypatch
+) -> None:
+    """A failure the family loop does not catch, here in recording a failed projection,
+    still logs the loop's time in marks_ms, then reaches the caller."""
+    _, jobs = await _campaign(client, session, fake_catalogs)
+    now = [0.0]
+    monkeypatch.setattr(
+        score_projection, "time", SimpleNamespace(monotonic=lambda: now[0])
+    )
+
+    async def failing_projection(*_args) -> None:  # noqa: ANN002
+        """Spend two seconds, then fail as a projection that raises does."""
+        now[0] += 2
+        raise RuntimeError("projection failed")
+
+    def failing_report(*_args, **_kwargs) -> None:  # noqa: ANN002, ANN003
+        """Spend eight seconds, then fail where the loop records the failure."""
+        now[0] += 8
+        raise RuntimeError("failure report failed")
+
+    monkeypatch.setattr(score_projection, "project_changes", failing_projection)
+    monkeypatch.setattr(score_projection.logger, "warning", failing_report)
+
+    with pytest.raises(RuntimeError, match="failure report failed"):
+        await _end_a_job(session, jobs[0], caplog)
+    await session.rollback()
+
+    [line] = _drain_lines(caplog)
+    fields = _fields(line)
+    assert (fields["projection_ms"], fields["marks_ms"]) == (2000, 8000)
+    assert fields["total_ms"] == 10000
+
+
 async def test_a_drain_whose_rows_are_all_unscored_logs_no_families(
     client, session, users, fake_catalogs, caplog, monkeypatch
 ) -> None:
