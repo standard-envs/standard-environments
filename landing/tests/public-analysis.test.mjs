@@ -801,6 +801,7 @@ test("rows one to eight take the sector hues, nine to sixteen a solid second ste
   assert.equal(of("model-0").decal, undefined);
   assert.equal(of("model-8").color, "#184276");
   assert.equal(of("model-x5").color, "#ac011a");
+  assert.equal(of("model-x0").color, "#956a25", "the steps take slots nine to sixteen in STEP_ORDER");
   for (const model of ["model-8", "model-9", "model-x0", "model-x5"]) assert.equal(of(model).decal, undefined, model);
   assert.equal(new Set(["model-0", "model-7", "model-8", "model-9", "model-x0", "model-x5"].map(model => of(model).color)).size, 6);
   assert.equal(of("model-x6").color, appHues("light")[0]);
@@ -839,4 +840,18 @@ test("every bar's edge, its outline or else its fill, holds 3:1 against the tile
       assert.ok(contrast(edge, tile(mode)) >= 3, `${mode} ${model}: ${edge} is ${contrast(edge, tile(mode)).toFixed(2)}:1`);
     }
   }
+});
+
+test("the ring gives each slice its own solid colour, the sector hues and then the second steps, and its swatches match", async () => {
+  const { root, view, charts } = page();
+  view.setParts([...parts(), analysisPart()], true);
+  await settle();
+  const slices = chartOf(charts, "pie").last.series[0].data.map(slice => slice.itemStyle);
+  assert.ok(slices.length >= 10, `${slices.length} slices`);
+  for (const style of slices) assert.equal(style.decal, undefined);
+  assert.equal(new Set(slices.map(style => style.color)).size, slices.length, "no slice repeats a fill");
+  assert.deepEqual(slices.slice(0, 8).map(style => style.color), appHues("light"));
+  assert.deepEqual(slices.slice(8, 12).map(style => style.color), ["#184276", "#812c04", "#956a25", "#b10463"]);
+  assert.equal(section(root).querySelectorAll(".swatch.striped").length, 0);
+  assert.deepEqual([...section(root).querySelectorAll(".swatch")].map(swatch => swatch.style.getPropertyValue("--swatch")), slices.map(style => style.color));
 });

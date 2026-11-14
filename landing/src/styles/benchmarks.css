@@ -109,7 +109,6 @@
 .domainButton:hover, .pairChip:hover { border-color: var(--frame); }
 .domainButton[aria-pressed="true"], .pairChip[aria-pressed="true"] { border-color: var(--lime); background: color-mix(in srgb, var(--lime) 12%, var(--raised)); font-weight: 600; }
 .swatch { flex: none; width: 10px; height: 10px; border-radius: 2px; background: var(--swatch); }
-.swatch.striped { background-image: repeating-linear-gradient(45deg, transparent 0 2px, var(--raised) 2px 3.5px); }
 .pairChips { display: flex; flex-wrap: wrap; gap: 6px; margin: 14px 0 10px; }
 .pairChip { padding: 4px 11px; border: 1px solid var(--rule); border-radius: 999px; background: var(--bg);
   color: var(--fg); font: inherit; font-size: 12.5px; line-height: 1.35; font-variant-numeric: tabular-nums; cursor: pointer; }

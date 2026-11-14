@@ -43,17 +43,20 @@ export const loadECharts: ChartLoader = () => import("./analysis-charts.ts");
 // A copy, as the favicon copies the brand mark: `landing/` builds and deploys alone with no shared package, and a change
 // to `board-theme.ts` runs landing's tests (`NODE_PACKAGE_INPUTS`), where the hue test fails on any drift.
 /** The app's sector hues (`SECTOR_HUES` in `web/src/components/analyze-board/board-theme.ts`), checked as neighbours in this
- *  order; a slice past the eighth repeats a hue under a stripe, as the app's pie does. */
+ *  order; they colour the first eight slices and bar rows. */
 const SECTOR_HUES = {
   light: ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#6250d6", "#e34948"],
   dark: ["#3987e5", "#d95926", "#199e70", "#c98500", "#d55181", "#008300", "#9085e9", "#e66767"],
 };
-/** A second lightness step of each sector hue, for bar rows nine to sixteen: each holds 3:1 against the tile and, by the dataviz
+/** A second lightness step of each sector hue, for slices and bar rows nine to sixteen: each holds 3:1 against the tile and, by the dataviz
  *  validator, sits at least ΔE 15 (OKLab ×100) from its own hue, and 9.6 under simulated colour blindness, in each theme. */
 const SECOND_STEPS = {
   light: ["#184276", "#812c04", "#006745", "#956a25", "#b10463", "#005200", "#8d85ff", "#ac011a"],
   dark: ["#92c1fd", "#feb094", "#20f3ad", "#8a5d17", "#fc8caf", "#3cc637", "#6a49de", "#a24c4b"],
 };
+/** The order the second steps take slots nine to sixteen, so neighbouring slices on a ring of up to twelve, the taxonomy's
+ *  domain count, stay at least ΔE 15 apart, and 8.4 under simulated colour blindness, in each theme. */
+const STEP_ORDER = [0, 1, 3, 4, 2, 5, 6, 7];
 /** The sector hues under 3:1 against the tile, by place; a bar in one is outlined in its second step, which holds 3:1. */
 const FAINT_HUES = { light: [2, 3, 4], dark: [] as number[] };
 /** The px each bar's slot needs so its two slanted label lines clear the next; a layout size that limits no data, so a
@@ -92,19 +95,21 @@ function tokens(section: HTMLElement) {
 }
 type Tokens = ReturnType<typeof tokens>;
 
-/** The fill of colour slot *index*: a sector hue, repeated under a stripe past the eighth, as the app's pie does. */
-const fill = (index: number, t: Tokens) => ({
-  color: t.hues[index % t.hues.length],
-  ...(index >= t.hues.length ? { decal: { symbol: "rect", symbolSize: 1, dashArrayX: [1, 0], dashArrayY: [3, 5], rotation: Math.PI / 4, color: t.raised } } : {}),
-});
-/** A bar row's fill in slot *index*: the sector hues, then their second steps, solid, then the pie's striped hues; a faint hue's
- *  bar takes an outline in its second step, so every bar's edge holds 3:1 against the tile. */
+/** The solid colour of slot *index* among sixteen: a sector hue, then a second step in `STEP_ORDER`, starting over at the
+ *  seventeenth. The ring takes it for every slice, so no slice is striped or shares a fill with another of the sixteen. */
+const solid = (index: number, t: Tokens) => {
+  const slot = index % (2 * t.hues.length);
+  return slot < t.hues.length ? t.hues[slot] : t.steps[STEP_ORDER[slot - t.hues.length]];
+};
+/** A bar row's fill in slot *index*: the sixteen solids, then a sector hue under a stripe; a faint hue's bar takes an outline
+ *  in its own second step, so every bar's edge holds 3:1 against the tile. */
 const barFill = (index: number, t: Tokens) => {
   const hue = index % t.hues.length;
-  const step = index >= t.hues.length && index < 2 * t.hues.length;
+  if (index >= t.hues.length && index < 2 * t.hues.length) return { color: solid(index, t) };
   return {
-    ...(step ? { color: t.steps[hue] } : fill(index, t)),
-    ...(!step && t.faint.includes(hue) ? { borderColor: t.steps[hue], borderWidth: 2 } : {}),
+    color: t.hues[hue],
+    ...(index >= 2 * t.hues.length ? { decal: { symbol: "rect", symbolSize: 1, dashArrayX: [1, 0], dashArrayY: [3, 5], rotation: Math.PI / 4, color: t.raised } } : {}),
+    ...(t.faint.includes(hue) ? { borderColor: t.steps[hue], borderWidth: 2 } : {}),
   };
 };
 /** A row's identity: its model, harness and reasoning. */
@@ -157,7 +162,7 @@ function pieOption(analysis: PublicAnalysis, t: Tokens, pick: string, animate: b
   const data = analysis.domains.map((domain, index) => {
     // The pick is drawn as the slice's own outline, since ECharts' select mode would toggle it again on the same click.
     const outline = domain.key === pick ? { borderColor: t.fg, borderWidth: 3 } : {};
-    return { name: labelOf(analysis, "domain", domain.key), value: domain.tasks, key: domain.key, itemStyle: { ...fill(index, t), ...outline } };
+    return { name: labelOf(analysis, "domain", domain.key), value: domain.tasks, key: domain.key, itemStyle: { color: solid(index, t), ...outline } };
   });
   return {
     animation: animate,
@@ -306,8 +311,8 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader) {
   function domainRows(analysis: PublicAnalysis, t: Tokens, sum: number, pick: string): HTMLTableElement {
     const body = analysis.domains.map((domain, index) => {
       const term = analysis.terms.domain[domain.key];
-      const swatch = el(doc, "i", index >= t.hues.length ? "swatch striped" : "swatch");
-      swatch.style.setProperty("--swatch", t.hues[index % t.hues.length]);
+      const swatch = el(doc, "i", "swatch");
+      swatch.style.setProperty("--swatch", solid(index, t));
       const control = button(doc, "domainButton", "", () => choose(domain.key));
       control.append(swatch, term.label);
       control.setAttribute("aria-pressed", String(domain.key === pick));
