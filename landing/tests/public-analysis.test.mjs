@@ -21,13 +21,13 @@ const analysisPart = (content = fixture("public-analysis-part.json")) => ({ list
 /** The index of the fixture's pair of *domain* and *capability*. */
 const pairAt = (content, domain, capability) => content.pairs.findIndex(pair => pair.domain === domain && pair.capability === capability);
 
-/** A stand-in for the ECharts module: every chart it made, each with the options, actions and event handlers it was given. */
-function fakeCharts() {
+/** A stand-in for the ECharts module whose first *fails* loads reject; it keeps every chart made with its options and handlers. */
+function fakeCharts(fails = 0) {
   const made = [];
   const module = {
     /** A chart on *box* that records its options, the actions dispatched to it, and its event handlers. */
     init(box) {
-      const chart = { box, options: [], actions: [], handlers: {}, setOption(option) { this.options.push(option); }, dispatchAction(action) { this.actions.push(action); },
+      const chart = { box, options: [], merges: [], actions: [], handlers: {}, setOption(option, notMerge = false) { this.options.push(option); this.merges.push(notMerge); }, dispatchAction(action) { this.actions.push(action); },
         resize() {}, on(name, handler) { (this.handlers[name] ??= []).push(handler); }, fire(name, params) { for (const handler of this.handlers[name] ?? []) handler(params); },
         get last() { return this.options.at(-1); } };
       made.push(chart);
@@ -35,7 +35,7 @@ function fakeCharts() {
     },
   };
   let loads = 0;
-  return { made, load: async () => { loads += 1; return module; }, get loads() { return loads; } };
+  return { made, load: async () => { loads += 1; if (loads <= fails) throw new Error("chunk failed"); return module; }, get loads() { return loads; } };
 }
 
 /** A page in a fresh document whose charts come from *charts*, once a tick has passed for their load. */
@@ -183,7 +183,7 @@ test("a domain with no listed pair says so in one line instead of chips and bars
   view.setParts([...parts(), analysisPart(content)], true);
   await settle();
   domainButton(root, "Mathematics").click();
-  assert.equal(section(root).querySelector(".noPairs").textContent, "No capability in Mathematics has five or more tasks, so there are no scores to show.");
+  assert.equal(section(root).querySelector(".noPairs").textContent, "No capability in Mathematics has enough tasks to score, so there are no scores to show.");
   assert.equal(chips(root).length, 0);
   assert.equal(section(root).querySelector(".barChart").hidden, true);
   assert.equal(section(root).querySelector("table[aria-label^='Mean score by model']"), null);
@@ -334,4 +334,76 @@ test("the bars' screen-reader table is hidden by a block around it, since a tabl
   assert.equal(table.classList.contains("srOnly"), false);
   assert.equal(table.parentElement.tagName, "DIV");
   assert.equal(table.parentElement.classList.contains("srOnly"), true);
+});
+
+test("a chart module that fails to load is reported, leaves the tables, and loads on the next update", async t => {
+  const reported = t.mock.method(console, "error", () => {});
+  const { root, view, charts } = page(fakeCharts(1));
+  view.setParts([...parts(), analysisPart()], true);
+  await settle();
+  assert.equal(reported.mock.callCount(), 1);
+  assert.equal(charts.made.length, 0);
+  assert.equal(section(root).hidden, false);
+  assert.ok(rows(root, "Tasks by domain").length > 0);
+  view.setParts([...parts(), analysisPart()], true);
+  await settle();
+  assert.equal(charts.loads, 2);
+  assert.equal(charts.made.length, 2);
+});
+
+test("an update that leaves the analysis part as it was redraws nothing", async () => {
+  const { view, charts } = page();
+  view.setParts([...parts(), analysisPart()], true);
+  await settle();
+  const drawn = charts.made.map(made => made.options.length);
+  view.setParts([...parts(), analysisPart()], true);
+  assert.deepEqual(charts.made.map(made => made.options.length), drawn);
+});
+
+test("the bars replace their option whole, so an axis bound set for one pair never carries to the next", async () => {
+  const { root, view, charts } = page();
+  view.setParts([...parts(), analysisPart()], true);
+  await settle();
+  chip(root, "Analysis").click();
+  assert.equal(chartOf(charts, "bar").merges.at(-1), true);
+});
+
+test("a closing brace in a model name stays inside its label's rich-text span", async () => {
+  const content = fixture("public-analysis-part.json");
+  content.models[2].model = "foo}bar";
+  const { view, charts } = page();
+  view.setParts([...parts(), analysisPart(content)], true);
+  await settle();
+  const bar = chartOf(charts, "bar").last;
+  const at = bar.series[0].data.findIndex(point => point.model === "foo}bar");
+  assert.match(bar.yAxis.axisLabel.formatter(String(at), at).split("\n")[0], /^\{name\|[^}]*\}$/);
+});
+
+test("the card keeps the hovered domain when an update reorders the domains", async () => {
+  const { root, view, charts } = page();
+  view.setParts([...parts(), analysisPart()], true);
+  await settle();
+  chartOf(charts, "pie").fire("mouseover", { dataIndex: 3 });
+  assert.equal(domainCard(root)[0], "Natural Sciences");
+  const content = fixture("public-analysis-part.json");
+  content.domains.reverse();
+  view.setParts([...parts(), analysisPart(content)], true);
+  assert.equal(domainCard(root)[0], "Natural Sciences");
+});
+
+test("no copy restates the writer's five-task threshold", async () => {
+  const { root, view } = page();
+  view.setParts([...parts(), analysisPart()], true);
+  assert.doesNotMatch(section(root).textContent, /five/i);
+});
+
+test("every model's label shows, each row sized for the tallest label", async () => {
+  const content = fixture("public-analysis-part.json");
+  content.pairs[pairAt(content, "general_cross_domain", "knowledge_question_answering")].means[2] = { mean: 0.64, scored: 3 };
+  const { root, view, charts } = page();
+  view.setParts([...parts(), analysisPart(content)], true);
+  await settle();
+  const bar = chartOf(charts, "bar").last;
+  assert.equal(bar.yAxis.axisLabel.interval, 0);
+  assert.equal(section(root).querySelector(".barChart").style.height, `${bar.series[0].data.length * 60 + 12}px`);
 });

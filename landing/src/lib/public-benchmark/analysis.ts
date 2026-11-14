@@ -7,7 +7,9 @@ export interface AnalysisTerm { label: string; definition: string; }
 export interface AnalysisMean { mean: number; scored: number; }
 export interface AnalysisPair { domain: string; capability: string; tasks: number; means: (AnalysisMean | null)[]; }
 export interface AnalysisModel { model: string; harness: string; reasoning: string; unfinished: boolean; }
-/** The `analysis` part as `PublicAnalysis` in `public_benchmark_schemas.py` writes it; `means[i]` belongs to `models[i]`. */
+// Review (this PR, PublicAnalysis is absent from this base) does not hold: the writer is PR #1849, and the
+// fixture is a part that writer built, so the shape below is the one production stores.
+/** The `analysis` part as `PublicAnalysis` in `public_benchmark_schemas.py` (PR #1849) writes it; `means[i]` belongs to `models[i]`. */
 export interface PublicAnalysis {
   terms: { domain: Record<string, AnalysisTerm>; capability: Record<string, AnalysisTerm> };
   domains: { key: string; tasks: number }[];
@@ -18,7 +20,7 @@ export interface PublicAnalysis {
 
 /** The calls the section makes on a live chart. */
 interface Chart {
-  setOption(option: object): void; dispatchAction(action: object): void; resize(): void;
+  setOption(option: object, notMerge?: boolean): void; dispatchAction(action: object): void; resize(): void;
   on(event: "click" | "mouseover" | "mouseout", handler: (point: unknown) => void): void;
 }
 /** The slice index ECharts puts on a series mouse event, whose handler arguments it types as `unknown`. */
@@ -50,6 +52,8 @@ const percent = (share: number) => (share === 0 ? "0%" : `${(share * 100).toFixe
 const ESCAPES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 /** *text* safe inside a hover card's markup. */
 const esc = (text: string) => text.replace(/[&<>"']/g, ch => ESCAPES[ch]);
+/** *text* as an ECharts rich-text span in *style*; rich text has no escape, so a `}` shows as a full-width one. */
+const span = (style: string, text: string) => `{${style}|${text.replaceAll("}", "｝")}}`;
 /** One bar's point: the model's mean on the pair, with its name, harness, reasoning and scored tasks. */
 interface Bar { value: number; model: string; harness: string; reasoning: string; scored: number; }
 
@@ -88,7 +92,8 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader) {
   let data: PublicAnalysis | null = null;
   let chosen: string | null = null;
   let picked: string | null = null;
-  let hovered: number | null = null;
+  let hovered: string | null = null;
+  let shown: string | null = null;
   let charts: { pie: Chart; bar: Chart } | null = null;
   let asked = false;
 
@@ -120,7 +125,7 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader) {
         el(doc, "p", "tileNote", "Each task counts once, under its main domain. Pick a domain to see its scores."),
         el(doc, "div", "pieLayout", el(doc, "div", "pieSide", pieFrame, domainCard), domainTable), note),
       el(doc, "div", "analysisTile barTile", barTitle,
-        el(doc, "p", "tileNote", "Each model's mean score on the tasks of one capability in this domain. Capabilities with five or more tasks here are listed."),
+        el(doc, "p", "tileNote", "Each model's mean score on the tasks of one capability in this domain. Capabilities with too few tasks here are left out."),
         chips, noPairs, barBox, scoreTable)));
   section.hidden = true;
 
@@ -143,15 +148,15 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader) {
   /** Fill the card with the hovered or focused domain, else the picked one. */
   function fillCard(analysis: PublicAnalysis): void {
     const sum = analysis.domains.reduce((count, domain) => count + domain.tasks, 0);
-    const domain = (hovered === null ? undefined : analysis.domains[hovered]) ?? domainOf(analysis);
+    const domain = analysis.domains.find(each => each.key === hovered) ?? domainOf(analysis);
     const term = analysis.terms.domain[domain.key];
     cardTitle.textContent = term.label;
     cardText.textContent = term.definition;
     cardFigures.textContent = `${tasksText(domain.tasks)} · ${percent(sum ? domain.tasks / sum : 0)}`;
   }
-  /** Show domain *index* in the card while it is hovered or focused, or go back to the picked one. */
+  /** Show domain *index* in the card while it is hovered or focused, or go back to the picked one; kept by key across updates. */
   const hover = (index: number | null) => {
-    hovered = index;
+    hovered = index === null || !data ? null : data.domains[index].key;
     if (data) fillCard(data);
   };
   /** Highlight the slice of domain *index*, or clear it, and show that domain in the card while it is highlighted. */
@@ -235,11 +240,11 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader) {
       yAxis: {
         type: "category", inverse: true, data: rows.map((_, index) => String(index)), axisTick: { show: false }, axisLine: { lineStyle: { color: t.rule } },
         axisLabel: {
-          width: labelWidth, overflow: "truncate", align: "right", lineHeight: 15,
+          width: labelWidth, overflow: "truncate", align: "right", lineHeight: 15, interval: 0,
           formatter: (_value: string, index: number) => {
             const row = rows[index];
-            const lines = [`{name|${row.model}}`, `{meta|${row.harness} · ${row.reasoning}}`];
-            return [...lines, ...(short(row) ? [`{note|scored on ${row.scored} of ${tasksText(pair.tasks)}}`] : [])].join("\n");
+            const lines = [span("name", row.model), span("meta", `${row.harness} · ${row.reasoning}`)];
+            return [...lines, ...(short(row) ? [span("note", `scored on ${row.scored} of ${tasksText(pair.tasks)}`)] : [])].join("\n");
           },
           rich: {
             name: { color: t.fg, fontFamily: t.font, fontSize: 12.5, fontWeight: 600 },
@@ -286,16 +291,17 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader) {
       chip.dataset.focus = `pair:${pairKey(each)}`;
       return chip;
     }));
-    noPairs.replaceChildren(...(pair ? [] : [el(doc, "p", "noPairs", `No capability in ${label} has five or more tasks, so there are no scores to show.`)]));
+    noPairs.replaceChildren(...(pair ? [] : [el(doc, "p", "noPairs", `No capability in ${label} has enough tasks to score, so there are no scores to show.`)]));
     barBox.hidden = !pair;
     scoreTable.replaceChildren(...(pair ? [scoreRows(analysis, pair)] : []));
     if (!charts) return;
     charts.pie.setOption(pieOption(analysis, t, domain.key));
     if (!pair) return;
     const rows = scores(analysis, pair);
-    barBox.style.height = `${rows.reduce((height, row) => height + (row.scored < pair.tasks ? NOTED_BAR_ROW : BAR_ROW), 12)}px`;
+    // ECharts gives every category the same slot, so each row is sized for the tallest label.
+    barBox.style.height = `${rows.length * (rows.some(row => row.scored < pair.tasks) ? NOTED_BAR_ROW : BAR_ROW) + 12}px`;
     charts.bar.resize();
-    charts.bar.setOption(barOption(analysis, pair, t));
+    charts.bar.setOption(barOption(analysis, pair, t), true);
   }
 
   /** Load the chart module and draw the charts into the section, once. */
@@ -309,20 +315,32 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader) {
     render();
   }
 
+  /** Start the charts, reporting a failure; a module that never loaded is asked for again on the next update. */
+  async function drawCharts(): Promise<void> {
+    try {
+      await startCharts();
+    } catch (error) {
+      console.error("The Analysis charts cannot load or draw", error);
+      if (!charts) asked = false;
+    }
+  }
+
   /** Start the charts once the section nears the screen; with no IntersectionObserver, at once. */
   function askCharts(): void {
     if (asked) return;
     asked = true;
-    if (typeof IntersectionObserver === "undefined") return void startCharts();
+    if (typeof IntersectionObserver === "undefined") return void drawCharts();
     const near = new IntersectionObserver(entries => {
       if (!entries.some(entry => entry.isIntersecting)) return;
       near.disconnect();
-      void startCharts();
+      void drawCharts();
     }, { rootMargin: "300px 0px" });
     near.observe(section);
   }
 
   // A theme switch redraws the charts and swatches in the new theme's colours.
+  // Review (this PR, no catch or disconnect) does not hold: `render` returns at once after `set` drops
+  // a part it could not draw, and the page mounts this once per document, so nothing throws or piles up.
   new doc.defaultView!.MutationObserver(() => render())
     .observe(doc.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
 
@@ -330,14 +348,19 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader) {
     section,
     /** Take the listing's `analysis` part, or none; a part the section cannot draw hides it and leaves the rest of the page drawn. */
     set(part: PublicAnalysis | null): void {
-      data = part;
-      try {
-        render();
-      } catch (error) {
-        console.error("The Analysis section cannot draw this part", error);
-        data = null;
+      // Every Zero update hands over a fresh copy of each part, so an unchanged part is known by its text.
+      const text = JSON.stringify(part);
+      if (text !== shown) {
+        shown = text;
+        data = part;
+        try {
+          render();
+        } catch (error) {
+          console.error("The Analysis section cannot draw this part", error);
+          data = null;
+        }
+        section.hidden = !data;
       }
-      section.hidden = !data;
       if (data) askCharts();
     },
   };
