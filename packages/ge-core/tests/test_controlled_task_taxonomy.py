@@ -126,7 +126,7 @@ def test_benchmark_registry_adds_multiple_and_every_capability() -> None:
     assert multiple is not None and multiple.label == "Multiple"
     assert multiple.sort_order == len(EXPECTED_LABELS[TaxonomyAxis.DOMAIN])
     assert TAXONOMY_REGISTRY.term(TaxonomyAxis.DOMAIN, "multiple") is None
-    assert set(benchmark.terms) - set(TAXONOMY_REGISTRY.terms) == {multiple}
+    assert set(benchmark.terms) == set(TAXONOMY_REGISTRY.terms) | {multiple}
     assert benchmark.version == TAXONOMY_REGISTRY.version
     capability = benchmark.policy_for(TaxonomyAxis.CAPABILITY)
     assert capability.max_selections == len(EXPECTED_LABELS[TaxonomyAxis.CAPABILITY])
