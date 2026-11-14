@@ -458,6 +458,7 @@ tasks, and its centre counts only the labelled tasks. Tasks with no domain stay 
 them (`unlabelled` stays in the part). The domain with the most tasks is picked on load, and a click on its button or slice picks another. A bar
 chart shows each model's mean on one listed capability of the picked domain, `means[i]` belonging to `models[i]`: one
 upright bar per model, best first from the left, its mean above it and its model, harness and reasoning slanted beneath,
+each row in its own colour, slotted by its model, harness and reasoning sorted so a rank or a pick never moves it,
 and a tile narrower than the bars need scrolls them sideways inside it. A model
 with no entry has no bar, and a partial one's bar carries no note: its hover card gives "3 of 10 tasks scored", never "ran". A domain with no listed capability
 says so instead of bars, and so does a listed capability that no model has a score on. The section has no caption and its

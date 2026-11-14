@@ -746,3 +746,50 @@ test("each bar prints its mean above it, over dotted gridlines with no value-axi
   assert.equal(bar.yAxis.splitLine.lineStyle.type, "dotted");
   assert.equal(bar.yAxis.axisLabel.show, false);
 });
+
+/** Each bar's fill (colour and any stripe) by its row's model, harness and reasoning. */
+const fills = bar => new Map(bar.series[0].data.map(point => [`${point.model}|${point.harness}|${point.reasoning}`, JSON.stringify(point.itemStyle)]));
+
+test("a row keeps its bar's fill when its rank, its place in the part's models or the picked chip changes", async () => {
+  const { root, view, charts } = page();
+  view.setParts([...parts(), analysisPart()], true);
+  await settle();
+  const before = fills(chartOf(charts, "bar").last);
+  assert.equal(new Set(before.values()).size, before.size, "every row has its own fill");
+  const moved = fixture("public-analysis-part.json");
+  moved.models.reverse();
+  for (const pair of moved.pairs) pair.means = pair.means.reverse().map(mean => mean && { ...mean, mean: Math.round((1 - mean.mean) * 100) / 100 });
+  view.setParts([...parts(), analysisPart(moved)], true);
+  await settle();
+  const after = chartOf(charts, "bar").last;
+  assert.notEqual(after.series[0].data[0].model, "model-2", "the ranks moved");
+  for (const [row, fill] of fills(after)) assert.equal(fill, before.get(row), row);
+  chip(root, "Analysis").click();
+  for (const [row, fill] of fills(chartOf(charts, "bar").last)) assert.equal(fill, before.get(row), row);
+});
+
+test("two rows of one model on different harnesses get different bar fills", async () => {
+  const content = fixture("public-analysis-part.json");
+  content.models[1] = { ...content.models[1], model: content.models[2].model, harness: "antigravity-cli / 1.4.12" };
+  const { view, charts } = page();
+  view.setParts([...parts(), analysisPart(content)], true);
+  await settle();
+  const same = chartOf(charts, "bar").last.series[0].data.filter(point => point.model === content.models[2].model);
+  assert.equal(same.length, 2);
+  assert.notEqual(JSON.stringify(same[0].itemStyle), JSON.stringify(same[1].itemStyle));
+});
+
+test("each bar takes a sector hue, a row past the eighth repeats one under a stripe, and its value stays in the text colour", async () => {
+  const { view, charts } = page();
+  view.setParts([...parts(), analysisPart()], true);
+  await settle();
+  const bar = chartOf(charts, "bar").last;
+  const of = model => bar.series[0].data.find(point => point.model === model).itemStyle;
+  assert.equal(of("model-0").color, appHues("light")[0]);
+  assert.equal(of("model-7").color, appHues("light")[7]);
+  assert.equal(of("model-0").decal, undefined);
+  assert.equal(of("model-8").color, appHues("light")[0]);
+  assert.ok(of("model-8").decal);
+  assert.equal(bar.series[0].label.color, bar.xAxis.axisLabel.rich.name.color);
+  assert.ok(!appHues("light").includes(bar.series[0].label.color));
+});

@@ -67,7 +67,7 @@ const span = (style: string, text: string) =>
 /** One bar's point: the model's mean on the pair, with its name, harness, reasoning and scored tasks. */
 interface Bar {
   value: number; model: string; harness: string; reasoning: string; scored: number;
-  label?: { position: string }; itemStyle?: { borderRadius: number[] };
+  label?: { position: string }; itemStyle: ReturnType<typeof fill> & { borderRadius: number[] };
 }
 
 /** The page's colours and type, read from its tokens so the charts follow the theme. */
@@ -77,11 +77,21 @@ function tokens(section: HTMLElement) {
   const token = (name: string) => style.getPropertyValue(name).trim();
   return {
     fg: token("--fg"), muted: token("--muted"), rule: token("--rule"), raised: token("--raised"), grid: token("--grid"),
-    bar: token("--series-1"), font: token("font-family"),
+    font: token("font-family"),
     hues: SECTOR_HUES[section.ownerDocument.documentElement.dataset.theme === "dark" ? "dark" : "light"],
   };
 }
 type Tokens = ReturnType<typeof tokens>;
+
+/** The fill of colour slot *index*: a sector hue, repeated under a stripe past the eighth, as the app's pie does. */
+const fill = (index: number, t: Tokens) => ({
+  color: t.hues[index % t.hues.length],
+  ...(index >= t.hues.length ? { decal: { symbol: "rect", symbolSize: 1, dashArrayX: [1, 0], dashArrayY: [3, 5], rotation: Math.PI / 4, color: t.raised } } : {}),
+});
+/** A row's identity: its model, harness and reasoning. */
+const rowKey = (row: { model: string; harness: string; reasoning: string }) => [row.model, row.harness, row.reasoning].join("\u0000");
+/** Each row's colour slot, from its identity's place among the part's rows sorted, so a rank or a pick never moves it. */
+const rowSlots = (analysis: PublicAnalysis) => new Map(analysis.models.map(rowKey).sort().map((key, index) => [key, index]));
 
 /** A hover card's frame in the page's raised panel. */
 function tipFrame(t: Tokens) {
@@ -124,11 +134,9 @@ function scoreRows(doc: Document, analysis: PublicAnalysis, pair: AnalysisPair):
 /** The pie: one slice per domain sized by its tasks, the domain *pick* outlined; the card beside it names the domain. */
 function pieOption(analysis: PublicAnalysis, t: Tokens, pick: string, animate: boolean) {
   const data = analysis.domains.map((domain, index) => {
-    const color = t.hues[index % t.hues.length];
-    const stripe = index >= t.hues.length ? { decal: { symbol: "rect", symbolSize: 1, dashArrayX: [1, 0], dashArrayY: [3, 5], rotation: Math.PI / 4, color: t.raised } } : {};
     // The pick is drawn as the slice's own outline, since ECharts' select mode would toggle it again on the same click.
     const outline = domain.key === pick ? { borderColor: t.fg, borderWidth: 3 } : {};
-    return { name: labelOf(analysis, "domain", domain.key), value: domain.tasks, key: domain.key, itemStyle: { color, ...stripe, ...outline } };
+    return { name: labelOf(analysis, "domain", domain.key), value: domain.tasks, key: domain.key, itemStyle: { ...fill(index, t), ...outline } };
   });
   return {
     animation: animate,
@@ -140,10 +148,11 @@ function pieOption(analysis: PublicAnalysis, t: Tokens, pick: string, animate: b
   };
 }
 
-/** The bars, upright and best first from the left: one per model with an entry on *pair*, its mean above it (below a
- *  negative one) and its model, harness and reasoning slanted beneath. */
+/** The bars, upright and best first from the left: one per model with an entry on *pair* in its row's own fill, its
+ *  mean above it (below a negative one) and its model, harness and reasoning slanted beneath. */
 function barOption(analysis: PublicAnalysis, pair: AnalysisPair, t: Tokens, animate: boolean) {
   const rows = scores(analysis, pair);
+  const slots = rowSlots(analysis);
   const bounded = rows.every(row => row.mean >= 0 && row.mean <= 1);
   return {
     animation: animate,
@@ -174,11 +183,12 @@ function barOption(analysis: PublicAnalysis, pair: AnalysisPair, t: Tokens, anim
         `Mean score ${point.data.value.toFixed(2)} · ${point.data.scored} of ${tasksText(pair.tasks)} scored`),
     },
     series: [{
-      type: "bar", id: "means", barMaxWidth: 34, barCategoryGap: "30%", itemStyle: { color: t.bar, borderRadius: [3, 3, 0, 0] },
+      type: "bar", id: "means", barMaxWidth: 34, barCategoryGap: "30%",
       label: { show: true, position: "top", distance: 4, color: t.fg, fontFamily: t.font, fontSize: 12, fontWeight: 600, formatter: (point: { value: number }) => point.value.toFixed(2) },
       data: rows.map((row): Bar => ({
         value: row.mean, model: row.model, harness: row.harness, reasoning: row.reasoning, scored: row.scored,
-        ...(row.mean < 0 ? { label: { position: "bottom" }, itemStyle: { borderRadius: [0, 0, 3, 3] } } : {}),
+        itemStyle: { ...fill(slots.get(rowKey(row))!, t), borderRadius: row.mean < 0 ? [0, 0, 3, 3] : [3, 3, 0, 0] },
+        ...(row.mean < 0 ? { label: { position: "bottom" } } : {}),
       })),
     }],
   };
