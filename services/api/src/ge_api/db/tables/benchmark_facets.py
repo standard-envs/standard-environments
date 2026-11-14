@@ -51,4 +51,4 @@ class BenchmarkFacetStale(Base):
     mark_id: Mapped[int] = mapped_column(
         sa.BigInteger, sa.Identity(always=True), primary_key=True
     )
-    dataset_id: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False)
+    dataset_id: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False, index=True)

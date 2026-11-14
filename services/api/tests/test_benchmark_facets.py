@@ -4,15 +4,16 @@ and the plans that keep the read off the member tables."""
 from __future__ import annotations
 
 import ast
+import asyncio
 from collections.abc import Awaitable, Callable, Iterator
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import sqlalchemy as sa
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from test_dataset_reads_api import (
     CURATOR,
     READER,
@@ -542,6 +543,85 @@ async def test_a_process_on_an_older_taxonomy_leaves_newer_pairs_alone(
         TAXONOMY_REGISTRY.version
     )
     assert await _marked(session) == set()
+
+
+async def test_repeated_writes_leave_one_mark_per_publication(session, users) -> None:
+    """Marks wait for a rebuild that may not come (a release without one): a
+    publication already marked is not marked again by later statements or rows."""
+    dataset_id = await _publication(session, name="once", seed="once", task_count=2)
+    tasks = []
+    for ordinal in range(2):
+        task = await _member(session, dataset_id, ordinal=ordinal, seed="once")
+        await _classify(
+            session,
+            task,
+            domain="finance_accounting",
+            capability="data_analysis_modeling",
+        )
+        tasks.append(task)
+    await rebuild_benchmark_facets(session)
+    tasks[0].domain = "Health & Medicine"
+    await session.flush()
+    tasks[1].domain = "Health & Medicine"
+    await session.flush()
+    await session.execute(
+        sa.update(Task)
+        .where(Task.task_id.in_([task.task_id for task in tasks]))
+        .values(category="Mathematics")
+    )
+    await _drop_axis(session, tasks[0], TaxonomyAxis.DOMAIN)
+    rows = await session.scalars(sa.select(Stale.dataset_id))
+    assert list(rows) == [dataset_id]
+
+
+async def _committed_marks(engine: AsyncEngine, dataset_id: UUID) -> int:
+    """How many committed marks name *dataset_id*."""
+    async with engine.connect() as connection:
+        count = await connection.scalar(
+            sa.select(sa.func.count())
+            .select_from(Stale)
+            .where(Stale.dataset_id == dataset_id)
+        )
+    assert count is not None
+    return count
+
+
+async def test_a_writer_relying_on_a_mark_and_a_rebuild_never_wait_on_each_other(
+    isolated_engine,
+) -> None:
+    """A writer that adds no mark holds the one it relies on until it commits, and
+    a writer meeting a mark a rebuild is deleting adds its own; neither waits."""
+    dataset_id = uuid4()
+    mark = sa.select(sa.func.mark_benchmark_facets_stale([dataset_id]))
+    async with isolated_engine.begin() as connection:
+        await connection.execute(
+            sa.update(SiteCounts).values(
+                facets_taxonomy_version=TAXONOMY_REGISTRY.version
+            )
+        )
+        await connection.execute(mark)
+    rebuilds = async_sessionmaker(isolated_engine)
+    async with isolated_engine.connect() as writer:
+        await writer.begin()
+        await writer.execute(mark)
+        async with rebuilds() as rebuild:
+            await asyncio.wait_for(rebuild_benchmark_facets(rebuild), 10)
+            await rebuild.commit()
+        assert await _committed_marks(isolated_engine, dataset_id) == 1
+        await writer.commit()
+    async with rebuilds() as rebuild:
+        await rebuild_benchmark_facets(rebuild)
+        await rebuild.commit()
+    assert await _committed_marks(isolated_engine, dataset_id) == 0
+
+    async with isolated_engine.begin() as connection:
+        await connection.execute(mark)
+    async with rebuilds() as rebuild:
+        await rebuild_benchmark_facets(rebuild)
+        async with isolated_engine.begin() as writer:
+            await asyncio.wait_for(writer.execute(mark), 10)
+        await rebuild.commit()
+    assert await _committed_marks(isolated_engine, dataset_id) == 1
 
 
 async def test_site_counts_keeps_only_the_taxonomy_stamp_for_facets(session) -> None:

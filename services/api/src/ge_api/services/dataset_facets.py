@@ -143,9 +143,16 @@ async def rebuild_benchmark_facets(session: AsyncSession) -> None:
     ):
         # A release overlap: the newer release's process rebuilds these pairs and marks.
         return
-    # Only committed marks: a writer still open keeps its mark for the next pass.
+    # Committed marks no open writer holds: a holder needs its mark until it commits.
+    unheld = sa.select(Stale.mark_id).with_for_update(skip_locked=True)
     marked = set(
-        (await session.scalars(sa.delete(Stale).returning(Stale.dataset_id))).all()
+        (
+            await session.scalars(
+                sa.delete(Stale)
+                .where(Stale.mark_id.in_(unheld))
+                .returning(Stale.dataset_id)
+            )
+        ).all()
     )
     benchmark = Task.visibility == TaskVisibility.BENCHMARK
     if built == TAXONOMY_REGISTRY.version:

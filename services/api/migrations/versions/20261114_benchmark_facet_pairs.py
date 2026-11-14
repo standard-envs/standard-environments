@@ -13,14 +13,20 @@ down_revision: str | None = "7c4e1a9d2f60"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
-#: Rows, not a unique key: a writer never waits on, or deadlocks over, another's mark.
+#: A writer adds no mark where an unlocked one names the publication, and locks that one
+#: so a rebuild skips it until the writer commits; no writer or rebuild waits.
 _MARK = """
 CREATE FUNCTION mark_benchmark_facets_stale(dataset_ids uuid[]) RETURNS void
 LANGUAGE plpgsql AS $$
 BEGIN
     IF cardinality(dataset_ids) > 0 THEN
         INSERT INTO benchmark_facet_stale (dataset_id)
-        SELECT DISTINCT unnest(dataset_ids);
+        SELECT DISTINCT marked FROM unnest(dataset_ids) AS marked
+        WHERE NOT EXISTS (
+            SELECT 1 FROM benchmark_facet_stale
+            WHERE dataset_id = marked
+            FOR KEY SHARE SKIP LOCKED
+        );
         PERFORM pg_notify('site_counts', '');
     END IF;
 END;
@@ -115,6 +121,10 @@ CREATE TRIGGER benchmark_facets_assignments_update
 CREATE TRIGGER benchmark_facets_assignments_truncate
     AFTER TRUNCATE ON task_taxonomy_assignments
     FOR EACH STATEMENT EXECUTE FUNCTION mark_assignment_facets_stale();
+-- Review: a row trigger stands, as the site-count and search triggers on tasks are. A
+-- statement one takes no column list with transition tables, so every task UPDATE would
+-- copy its rows; a 3000-task relabel ran 229-341 ms with this trigger and 257-317 ms
+-- without (2026-11-14), and leaves one mark per publication.
 CREATE TRIGGER benchmark_facets_task_labels
     AFTER UPDATE OF domain, category, visibility ON tasks
     FOR EACH ROW WHEN (
@@ -192,6 +202,9 @@ def upgrade() -> None:
             primary_key=True,
         ),
         sa.Column("dataset_id", sa.Uuid, nullable=False),
+    )
+    op.create_index(
+        "ix_benchmark_facet_stale_dataset_id", "benchmark_facet_stale", ["dataset_id"]
     )
     op.add_column("site_counts", sa.Column("facets_taxonomy_version", sa.Text))
     op.execute(_MARK)
