@@ -22,3 +22,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named because web/src/components/round-completion.tsx changed: only the convert panel's notice under its controls lost OWN_ROUTE_NOTE and PUBLIC_NAME_NOTE (it now shows PLEDGE_NOTE or RUN_NOW_NOTE). Searched both notes for own key, own API key, public to, metered, notice, campaign and 'of N open'; their campaign and Convert to Campaign passages describe holds, pins, plans and the convert's place beside Complete this round, and none states that notice text. The notes were not otherwise re-read."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/fix-campaign-open-count"
+  at: "2026-11-14T06:00:10Z"
+  kind: reread
+  status: pass
+  method: "Review round on PR 1853: re-read the Names bullet's last sentence ('Start and join forms state this before a launch') against campaign-start.tsx, campaign-join.tsx and campaign-copy.ts, which no longer carry a public-name notice, and removed it. The bullet's other sentences and the rest of the note were not re-read."
+  details: "Removed the sentence saying start and join forms state the display-name rule before a launch."
