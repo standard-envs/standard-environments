@@ -646,7 +646,8 @@ def push(
             except (_push.PushRefused, httpx.HTTPError, ValueError, OSError) as exc:
                 refused += 1
                 typer.secho(f"  refused: {exc}", fg=typer.colors.RED, err=True)
-        if full_name is not None:
+        # Nothing to refresh when every task was refused.
+        if full_name is not None and refused < len(tasks):
             _say_connected(login, http, full_name)
     if refused:
         typer.secho(f"{refused} of {len(tasks)} refused", fg=typer.colors.RED, err=True)

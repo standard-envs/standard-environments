@@ -525,6 +525,63 @@ def test_push_repo_reports_an_unreadable_repository_list_and_keeps_the_upload(
 
 
 @pytest.mark.parametrize(
+    "answer",
+    [
+        httpx.Response(200, text="<html>sign in</html>"),
+        httpx.Response(200, json={"detail": "not a list"}),
+        httpx.Response(200, json=[{"source_id": "no name"}]),
+    ],
+    ids=["not json", "not a list", "a row without a name"],
+)
+def test_push_repo_reports_a_repository_list_it_cannot_read_and_keeps_the_upload(
+    tmp_path, monkeypatch, login, answer
+):
+    """A 200 that is not a list of repositories, such as a proxy's page, is reported;
+    it does not raise after the tasks uploaded (#1690 review)."""
+    make_task(tmp_path / "a", "acme/a")
+    mock_platform(monkeypatch, _uploaded_or_sources(answer))
+    result = runner.invoke(
+        app,
+        ["push", "--repo", "https://github.com/acme/evals", str(tmp_path / "a")],
+    )
+    assert result.exit_code == 0, result.output
+    assert "acme/a v1: uploaded" in result.output
+    assert "could not check whether acme/evals is connected" in result.output
+
+
+def test_push_repo_says_nothing_of_the_repository_when_no_task_uploaded(
+    tmp_path, monkeypatch, login
+):
+    """A push whose every task was refused sent nothing, so a line saying Import evals
+    can refresh these tasks would mislead (#1690 review)."""
+    task = make_task(tmp_path / "a", "acme/a")
+    (task / "environment" / "k.env").write_text("x\n")
+    seen = mock_platform(monkeypatch, _uploaded_or_sources([_source("acme/evals")]))
+    result = runner.invoke(
+        app, ["push", "--repo", "https://github.com/acme/evals", str(task)]
+    )
+    assert result.exit_code == 1 and list(seen) == []
+    assert "connected" not in result.output
+
+
+def test_push_repo_still_says_so_when_only_some_tasks_were_refused(
+    tmp_path, monkeypatch, login
+):
+    """One task uploaded is enough for Import evals to have something to refresh."""
+    make_task(tmp_path / "set" / "a", "acme/a")
+    bad = make_task(tmp_path / "set" / "b", "acme/b")
+    (bad / "environment" / "k.env").write_text("x\n")
+    mock_platform(monkeypatch, _uploaded_or_sources([_source("acme/evals")]))
+    result = runner.invoke(
+        app,
+        ["push", "--repo", "https://github.com/acme/evals", str(tmp_path / "set")],
+    )
+    assert result.exit_code == 1
+    assert "1 of 2 refused" in result.output
+    assert "acme/evals is connected" in result.output
+
+
+@pytest.mark.parametrize(
     "repo",
     [
         "https://gitlab.com/acme/evals",
@@ -532,6 +589,9 @@ def test_push_repo_reports_an_unreadable_repository_list_and_keeps_the_upload(
         "http://github.com/acme/evals",
         "acme/evals",
         "https://github.com/acme/evals/tree/main",
+        "https://github.com/acme/.",
+        "https://github.com/acme/..",
+        "git@github.com:acme/...git",
     ],
 )
 def test_push_repo_refuses_what_is_not_a_github_repository_before_uploading(

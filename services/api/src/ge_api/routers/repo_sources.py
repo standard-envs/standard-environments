@@ -235,6 +235,8 @@ async def list_sources(
     principal: CurrentUser,
     session: DbSession,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    # Review note (#1690 review): a name no source has, such as a blank one, matches
+    # none: an empty list is the answer to a filter, not a 422.
     full_name: Annotated[str | None, Query(min_length=1)] = None,
 ) -> list[RepoSourceRead]:
     """Only the caller's own, newest *limit* first; `full_name` keeps those of that

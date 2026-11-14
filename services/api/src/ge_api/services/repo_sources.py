@@ -249,6 +249,9 @@ async def list_repo_sources(
     """The caller's newest *limit* sources, only those named *full_name* (GitHub names
     ignore case) when it is given."""
     query = sa.select(RepoSource).where(RepoSource.owner_id == principal.user_id)
+    # Review note (#1690 review): `ix_repo_sources_owner_created` serves the owner
+    # filter, and the `full_name_shape` CHECK keeps stored names ASCII, where `lower`
+    # and `casefold` agree.
     if full_name is not None:
         query = query.where(
             sa.func.lower(RepoSource.full_name) == sa.func.lower(full_name)

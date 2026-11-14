@@ -61,3 +61,17 @@
   status: pass
   method: "Read both changed passages against routers/repo_sources.list_sources, services/repo_sources.list_repo_sources (owner filter, sa.func.lower on both sides, then order and limit) and _push.connected_repo; test_the_source_list_finds_one_repository_by_full_name failed before (the newest source came back) and passes after, and test_push_repo_finds_a_connected_repository_behind_newer_ones failed under limit=200. The rest of the note was not re-read."
   details: "Sources: GET /repo-sources gains the full_name query, matched in lower case on both sides before limit applies and scoped to the caller. The se push --repo paragraph now asks by full_name instead of reading limit=200, and says why the CLI still matches the answer itself."
+- note: "okf/architectures/repo-sources.md"
+  by: "claude/1690-se-push-repo"
+  at: "2026-11-14T23:15:46Z"
+  kind: reread
+  status: pass
+  method: "Read the changed passage against _push.github_repo (the lookahead refusing repositories named . and ..), main.push (_say_connected only when refused < len(tasks)) and _push.connected_repo (a body that is not a list of rows raises PushRefused, which _say_connected reports). The new tests fail before (7 red) and pass after (122 passed in test_push.py). The rest of the note was not re-read."
+  details: "se push --repo: a repository named . or .. is refused before upload; no repository line when every task was refused; an answer that is no list of repositories is reported as an unchecked repository, not raised."
+- note: "okf/architectures/repo-sources.md"
+  by: "claude/1690-se-push-repo"
+  at: "2026-11-14T23:16:52Z"
+  kind: reread
+  status: pass
+  method: "Read the one reworded clause (an answer that is not a list) against _push.connected_repo; the ce-noslop pass over the review-fix prose changed wording only. The rest of the note was not re-read."
+  details: "Wording only: the unreadable-list clause."

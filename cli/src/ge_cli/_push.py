@@ -65,9 +65,12 @@ _QUIET_SECONDS = 240.0
 #: The web bridge takes no larger request from an API key, bar a packed upload.
 _LIST_BYTES = 1024 * 1024
 #: A GitHub repository as `se push --repo` takes it: its https URL or git's SSH form.
+# Review note (#1690 review): these two forms are the contract; `ssh://` and `www.`
+# URLs are refused before upload with the form named, and GitHub allows no repository
+# named `.` or `..`.
 _GITHUB_REPO = re.compile(
     r"^(?:https://github\.com/|git@github\.com:)"
-    r"(?P<name>[A-Za-z0-9-]+/[A-Za-z0-9._-]+?)(?:\.git)?/?$"
+    r"(?P<name>[A-Za-z0-9-]+/(?!\.{1,2}(?:\.git)?/?$)[A-Za-z0-9._-]+?)(?:\.git)?/?$"
 )
 #: The Settings page that connects a repository, so Import evals can refresh its tasks.
 REPOSITORIES_PAGE = "/settings?section=repositories"
@@ -654,9 +657,14 @@ def connected_repo(login: Login, client: httpx.Client, full_name: str) -> str | 
     )
     if response.status_code != 200:
         raise PushRefused(f"repositories refused: {_detail(response)}")
+    # Review note (#1690 review): `--repo` is the author's word for where the tasks
+    # come from; a push sends no repository name, so the CLI cannot check it.
     # Matched here too: a platform older than the filter lists its newest sources.
     wanted = full_name.casefold()
-    names = (str(row["full_name"]) for row in response.json())
+    try:
+        names = [str(row["full_name"]) for row in response.json()]
+    except (ValueError, KeyError, TypeError) as exc:
+        raise PushRefused("repositories answered, but not with a list") from exc
     return next((name for name in names if name.casefold() == wanted), None)
 
 
