@@ -32,7 +32,7 @@ describe("typing a range", () => {
     await user.type(to, "110");
     await user.tab();
 
-    expect(held()).toEqual({ first: "100", last: "110", status: "11 of 11 open" });
+    expect(held()).toEqual({ first: "100", last: "110", status: "11 of 1000 open" });
   });
 
   it("keeps To while a typed From overshoots it and comes back", async () => {
@@ -44,7 +44,7 @@ describe("typing a range", () => {
     await user.type(from, "500{Backspace}");
     await user.tab();
 
-    expect(held()).toEqual({ first: "50", last: "110", status: "61 of 61 open" });
+    expect(held()).toEqual({ first: "50", last: "110", status: "61 of 1000 open" });
   });
 
   it("settles a bound past the other on leaving, to one task", async () => {
@@ -56,7 +56,7 @@ describe("typing a range", () => {
     await user.type(to, "5");
     await user.tab();
 
-    expect(held()).toEqual({ first: "5", last: "5", status: "1 of 1 open" });
+    expect(held()).toEqual({ first: "5", last: "5", status: "1 of 1000 open" });
   });
 
   it("restores a field left empty", async () => {
@@ -66,6 +66,17 @@ describe("typing a range", () => {
     await user.clear(screen.getByRole("spinbutton", { name: "To" }));
     await user.tab();
 
-    expect(held()).toEqual({ first: "100", last: "110", status: "11 of 11 open" });
+    expect(held()).toEqual({ first: "100", last: "110", status: "11 of 1000 open" });
+  });
+});
+
+describe("the open count", () => {
+  it("counts what the range claims out of every open task in the campaign, not the range's width", () => {
+    // A production campaign's shape: 330 tasks, 294 held, so 36 open; range 2-69 holds the next 10.
+    const open = new Set([2, 3, 5, 8, 13, 21, 34, 55, 60, 69, ...Array.from({ length: 26 }, (_, i) => 300 + i)]);
+    const tiles = Array.from({ length: 330 }, (_, i) => ({ ordinal: i, state: open.has(i + 1) ? "open" : "claimed" }));
+    render(<CampaignRangeFields range={{ first: 2, last: 69 }} taskTotal={330} tiles={tiles} onChange={() => undefined} />);
+
+    expect(screen.getByRole("status")).toHaveTextContent("10 of 36 open");
   });
 });

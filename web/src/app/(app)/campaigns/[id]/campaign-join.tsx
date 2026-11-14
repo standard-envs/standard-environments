@@ -10,7 +10,6 @@ import { launchCampaignRange, type Campaign, type CampaignTask } from "@/data/ca
 import { campaignKeys } from "@/data/campaigns-hooks";
 import { cancelRunGroup, latestVersionKey, rerunRunGroup, type LatestVersionKey } from "@/data/run-groups-client";
 import { runGroupRetryStateKey, runGroupRetryStateQuery, useRunGroupRetryStates } from "@/data/run-groups-hooks";
-import { PUBLIC_NAME_NOTE } from "@/lib/campaign-copy";
 import { openInRange, type CampaignRange } from "@/lib/campaign-range";
 import { campaignSource } from "@/lib/campaign-target";
 
@@ -172,7 +171,6 @@ export function CampaignJoin({
               setup,
               action: filling ? "Pledge tasks" : "Join campaign",
               intent: `join:${campaignId}:${range.first}-${range.last}`,
-              notice: PUBLIC_NAME_NOTE,
               submit: async (run, key) => {
                 if (approved.current.key !== key) approved.current = { key, tasks: open };
                 try {
@@ -201,7 +199,6 @@ export function CampaignJoin({
           <Button type="button" variant="primary" disabled={open === 0} onClick={() => setLaunching(true)}>
             {filling ? "Pledge tasks" : "Set up my run"}
           </Button>
-          <p className="mt-2 max-w-xl font-mono text-[11px] text-muted">{PUBLIC_NAME_NOTE}</p>
         </div>
       )}
     </section>

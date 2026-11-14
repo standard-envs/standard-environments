@@ -29,7 +29,7 @@ import { queryKeys, usePickerRoster } from "@/data/hooks";
 import { customBenchmarkSource, datasetSource, submitRunGroupBody } from "@/data/run-groups-client";
 import { judgeConfigurationRefusal, judgeSelectionEnvironment } from "@/data/run-setup";
 import { retryTrialGrading } from "@/data/trial-stream";
-import { CONVERT_OWN_ROUTE, PUBLIC_NAME_NOTE } from "@/lib/campaign-copy";
+import { CONVERT_OWN_ROUTE } from "@/lib/campaign-copy";
 import { KIND_LABEL } from "@/lib/credential-catalog";
 import { cardRowKey, listingStalledMessage } from "@/lib/harness-versions";
 import { useIdentity } from "@/lib/identity";
@@ -755,7 +755,6 @@ function ConvertRound({
             />
             at a time
           </label>
-          <p className="text-faint">{PUBLIC_NAME_NOTE}</p>
         </>
       ) : null}
       <div className="flex flex-wrap items-center gap-2">

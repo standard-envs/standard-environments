@@ -112,7 +112,7 @@ describe("CampaignStart", () => {
     const launch = vi.spyOn(campaignsApi, "launchCampaignRange").mockResolvedValue({ campaignId: "c1", claimed: 63 });
     renderStart();
 
-    expect(screen.getByText("10 of 10 open")).toBeInTheDocument();
+    expect(screen.getByText("10 of 63 open")).toBeInTheDocument();
     await userEvent.setup().click(screen.getByRole("button", { name: "Start campaign" }));
 
     await waitFor(() => expect(push).toHaveBeenCalledWith("/campaigns/c1"));
@@ -169,11 +169,10 @@ describe("CampaignStart", () => {
     expect(launch.mock.calls[0]?.[0]).not.toHaveProperty("runImmediately");
   });
 
-  it("says in one line that names, transcripts and scores are public and an email never is", /** The form's only notice is the one-line consent disclosure; explanations live in the guide. */ () => {
+  it("shows no notice: not what is public, keys, the judge or when tasks start", /** The owner removed every notice from the campaign forms; the guide explains instead. */ () => {
     renderStart();
 
-    expect(screen.getByText("Your display name, transcripts and scores are public to signed-in users. Your email never is.")).toBeInTheDocument();
-    expect(screen.queryByText(/Pledged tasks wait|own API key or sign-in|Compute is metered/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/are public to|own API key or sign-in|Compute is metered|Pledged tasks wait|tasks start as soon as/)).not.toBeInTheDocument();
   });
 
   it("opens on the benchmark picker with no intro paragraph", /** What a campaign is lives in the Campaigns guide, not above the picker. */ () => {
@@ -237,12 +236,6 @@ describe("CampaignStart", () => {
     expect(screen.getByRole("combobox", { name: "Benchmark" })).toBeDisabled();
     expect(screen.getByRole("spinbutton", { name: "To" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Close" })).toBeDisabled();
-  });
-
-  it("states the name rule before anything launches", () => {
-    renderStart();
-
-    expect(screen.getByText("Your display name, transcripts and scores are public to signed-in users. Your email never is.")).toBeInTheDocument();
   });
 
   it("switches to Community benchmarks in place, clearing the pick", async () => {
