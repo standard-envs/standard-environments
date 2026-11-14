@@ -1,4 +1,4 @@
-import { cleanup, render } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { type ChartHub, EChart } from "./echart";
 
@@ -35,6 +35,29 @@ it("tells its owner which key the pointer is over, and when it leaves, ignoring 
   charts[0].on.mouseover({ componentType: "series", data: { cfg: "" } });
   charts[0].on.mouseout({});
   expect(onHover.mock.calls).toEqual([["s2"], [null]]);
+});
+
+it("highlights the point its owner names once the chart starts, and again after each redraw, and lets it go", () => {
+  const props = { hub: new Set() as ChartHub, onPick: () => undefined, label: "ring", configOf: () => null, labelOf: (key: string) => key };
+  const { rerender } = render(<EChart {...props} built={{ h: 100, opt: {} }} highlight={2} />);
+  expect(charts[0].dispatchAction).toHaveBeenLastCalledWith({ type: "highlight", seriesIndex: 0, dataIndex: 2 });
+  charts[0].dispatchAction.mockClear();
+  // A new option clears ECharts' highlight, so the same point is lit again.
+  rerender(<EChart {...props} built={{ h: 100, opt: { series: [] } }} highlight={2} />);
+  expect(charts[0].dispatchAction).toHaveBeenLastCalledWith({ type: "highlight", seriesIndex: 0, dataIndex: 2 });
+  rerender(<EChart {...props} built={{ h: 100, opt: { series: [] } }} highlight={null} />);
+  expect(charts[0].dispatchAction).toHaveBeenLastCalledWith({ type: "downplay", seriesIndex: 0 });
+});
+
+it("gives a chart wider than its card its least width, in a frame that scrolls it sideways", () => {
+  const props = { hub: new Set() as ChartHub, onPick: () => undefined, label: "bars", configOf: () => null, labelOf: (key: string) => key };
+  render(<EChart {...props} built={{ h: 100, w: 480, opt: {} }} />);
+  const chart = screen.getByRole("img", { name: "bars" });
+  expect(chart.style.minWidth).toBe("480px");
+  expect(chart.parentElement!.className).toBe("overflow-x-auto");
+  cleanup();
+  render(<EChart {...props} built={{ h: 100, opt: {} }} />);
+  expect(screen.getByRole("img", { name: "bars" }).parentElement!.className).toBe("");
 });
 
 it("gives screen readers each chart's data, or the reason it has none, under its title", () => {

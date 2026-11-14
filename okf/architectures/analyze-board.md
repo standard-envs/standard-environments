@@ -1262,7 +1262,9 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   sector's name in the table is a button carrying its slice's swatch, so the table is the
   ring's key; the share bars and the legend under the old pie are gone. A card under the
   ring names one sector with its definition, tasks and share: the hovered slice, else the
-  hovered or focused table button (which highlights its slice), else the pick. The pick starts
+  hovered or focused table button (which highlights its slice, through `EChart`'s
+  `highlight`), else the pick. A touch on a slice sends no mouseout, so a row hovered,
+  focused or clicked clears the slice's hover. The pick starts
   on the largest sector; clicking a slice or a button picks it, the ring outlines it in ink,
   and a pick an axis switch or rebuild drops falls back to the largest. `EChart` reports the
   slice under the pointer through `onHover`, and the ring keeps its own chart hub, so its
@@ -1298,7 +1300,9 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   Benchmarks page's bar tile draws them (its `barOption`): best first from the left, 34 px
   at most, the mean above each bar (below one under zero, which hangs from the line), each
   run group's swatch and name slanted 60 degrees under it, a 0 to 1 axis with dotted lines
-  every 0.25 and no tick labels, in a 400 px chart. `upright` changes only `ranked`'s bar
+  every 0.25 and no tick labels, in a 400 px chart. Each bar asks 48 px (the landing's
+  `BAR_SLOT`), returned as `Built.w`; `EChart` gives the chart that least width in a frame
+  that scrolls sideways when the card is narrower. `upright` changes only `ranked`'s bar
   series; its log and interval charts draw dots sideways as before. The card has the board's All / Lineup switch (`scope: true`) and follows
   the lineup until it is pressed, so `pairScores` takes the run groups from `scopeIds` as
   the ranked cards do. A run group with no cell for the pair has no bar, and a lineup member

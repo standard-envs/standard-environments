@@ -17,10 +17,11 @@ export type ChartHub = Set<echarts.ECharts>;
 interface EventParams { componentType?: string; value?: unknown; data?: unknown; seriesId?: string }
 
 /** One lazily mounted chart: initialised when it nears the viewport, redrawn when *built* changes;
-    clicking a run group's mark or name calls *onPick* with its key, hovering it highlights it by *labelOf* and calls *onHover*. */
-export function EChart({ built, hub, configOf, labelOf, onPick, onHover, label }: {
+    clicking a run group's mark or name calls *onPick* with its key, hovering it highlights it by *labelOf* and calls *onHover*.
+    *highlight* names a point of the first series to hold highlighted, or null for none. */
+export function EChart({ built, hub, configOf, labelOf, onPick, onHover, highlight, label }: {
   built: Built; hub: ChartHub; configOf: (name: string | undefined, seriesId: string | undefined, cfg: string | undefined) => string | null;
-  labelOf: (key: string) => string; onPick: (key: string) => void; onHover?: (key: string | null) => void; label: string;
+  labelOf: (key: string) => string; onPick: (key: string) => void; onHover?: (key: string | null) => void; highlight?: number | null; label: string;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const chart = useRef<echarts.ECharts | null>(null);
@@ -91,5 +92,15 @@ export function EChart({ built, hub, configOf, labelOf, onPick, onHover, label }
     instance.setOption({ ...built.opt, aria } as echarts.EChartsCoreOption, { notMerge: true });
   }, [built, visible, label]);
 
-  return <div ref={box} role="img" aria-label={label} style={{ height: built.h }} className="w-full" />;
+  // Runs after the option is set, since a new option clears ECharts' highlight, and once the lazy chart starts.
+  useEffect(() => {
+    const instance = chart.current;
+    if (!instance || highlight === undefined) return;
+    instance.dispatchAction({ type: "downplay", seriesIndex: 0 });
+    if (highlight !== null) instance.dispatchAction({ type: "highlight", seriesIndex: 0, dataIndex: highlight });
+  }, [highlight, built, visible]);
+
+  // A chart that asks more width than its card has scrolls sideways in its own frame, so the page never does.
+  return <div className={built.w ? "overflow-x-auto" : ""}>
+    <div ref={box} role="img" aria-label={label} style={{ height: built.h, minWidth: built.w }} className="w-full" /></div>;
 }

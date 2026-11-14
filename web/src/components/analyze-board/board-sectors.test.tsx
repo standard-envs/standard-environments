@@ -10,7 +10,7 @@ import type { Board } from "@/data/analyze-board";
 
 /** The props a chart stand-in is handed; a test calls its callbacks as a hover or click on the canvas would. */
 interface ChartProps { label: string; built: { opt?: { series?: { data?: unknown[] }[] } }; onPick: (key: string) => void;
-  onHover?: (key: string | null) => void; configOf: (name: string | undefined, seriesId: string | undefined, cfg: string | undefined) => string | null }
+  onHover?: (key: string | null) => void; highlight?: number | null; configOf: (name: string | undefined, seriesId: string | undefined, cfg: string | undefined) => string | null }
 // Every chart option the stand-in was handed, in render order, so a test can tell a rebuild from a reuse.
 const handed = vi.hoisted(() => [] as unknown[]);
 const echartProps = vi.hoisted(() => [] as ChartProps[]);
@@ -184,6 +184,25 @@ it("names a slice's sector beside the ring while it is hovered, and picks it on 
   act(() => ring().onPick("s3"));
   expect(card().textContent).toContain("Third sector");
   expect(screen.getByRole("button", { name: "Third sector" }).getAttribute("aria-pressed")).toBe("true");
+});
+
+it("names a row's sector once it is focused, though a tap left a slice hovered, since a touch sends no mouseout", () => {
+  render(<SectorMix v={view()} />);
+  act(() => ring().onHover!("s2"));
+  fireEvent.focus(screen.getByRole("button", { name: "Third sector" }));
+  expect(card().textContent).toContain("Third sector");
+  fireEvent.click(screen.getByRole("button", { name: "Third sector" }));
+  fireEvent.blur(screen.getByRole("button", { name: "Third sector" }));
+  expect(card().textContent).toContain("Third sector");
+});
+
+it("hands the ring the slice of the row hovered or focused to highlight, and none once it is left", () => {
+  render(<SectorMix v={view()} />);
+  expect(ring().highlight).toBeNull();
+  fireEvent.mouseEnter(screen.getByRole("button", { name: "Third sector" }));
+  expect(ring().highlight).toBe(2);
+  fireEvent.mouseLeave(screen.getByRole("button", { name: "Third sector" }));
+  expect(ring().highlight).toBeNull();
 });
 
 it("keeps the built ring when the board re-renders with the same data, so a hovered slice stays lit", () => {

@@ -1310,6 +1310,8 @@ it("draws a pair's bars upright as the public page does: best first from the lef
   const [bars] = built.opt.series as { type: string; barMaxWidth: number; label: { position: string }; data: { cfg: string; itemStyle: { color: string; borderRadius: number[] } }[] }[];
   expect([bars.type, bars.barMaxWidth, bars.label.position]).toEqual(["bar", 34, "top"]);
   expect(bars.data.map((d) => [d.cfg, d.itemStyle.color, d.itemStyle.borderRadius])).toEqual([[b, PALETTE[5], [3, 3, 0, 0]], [a, PALETTE[3], [3, 3, 0, 0]]]);
+  // Each bar asks 48 px, the public page's slot, so a card narrower than that scrolls the bars sideways.
+  expect(built.w).toBe(96);
 });
 
 it("hangs a negative upright bar below the line with its value under it, and leaves both ends of an unbounded axis to the chart", () => {

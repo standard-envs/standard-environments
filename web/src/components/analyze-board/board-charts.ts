@@ -9,8 +9,8 @@ export type Option = Record<string, unknown>;
 export interface KeyItem { mark: "dashed" | "hollow"; text: string }
 /** A built chart: its height in pixels, its option, and anything left off a log axis. */
 /** A drawn chart; `missing` lists lineup run groups it has no value for, which the card names, and
-    `listed` a long list the card opens from a one-line count. */
-export interface Built { h: number; opt: Option; skipped?: { config: string; value: number | null; why: string }[]; missing?: string[]; note?: string; empty?: string; listed?: { summary: string; items: string[] }; key?: KeyItem[] }
+    `listed` a long list the card opens from a one-line count, and `w` the least width it needs, which a narrower card scrolls. */
+export interface Built { h: number; w?: number; opt: Option; skipped?: { config: string; value: number | null; why: string }[]; missing?: string[]; note?: string; empty?: string; listed?: { summary: string; items: string[] }; key?: KeyItem[] }
 /** What every chart reads: the indexed board, the lineup, the theme and the pass line. */
 export interface View { m: Model; lineup: string[]; colorOf: (id: string) => string | null; T: Theme; tau: string }
 
@@ -166,6 +166,9 @@ const held = (n: number | null | undefined) => (bad(n) ? n : Math.min(1, Math.ma
 
 /** An upright bar chart's height: a layout size that limits no data, leaving room under the plot for slanted names. */
 const UPRIGHT_HEIGHT = 400;
+/** The px each upright bar's slot needs so its value and slanted name clear the next, the public page's `BAR_SLOT`; a
+    layout size that limits no data, so a card narrower than the slots scrolls the bars sideways. */
+const BAR_SLOT = 48;
 
 /** One value per run group: bars on a linear scale, dots on a log scale or with intervals. *upright* stands the bars
     up, best first from the left with the names slanted under them, as the public page draws them; dots stay as they are. */
@@ -218,7 +221,7 @@ export function ranked(v: View, input: Row[], key: string, o: { log?: boolean; u
     // A negative bar hangs below the line with its lower corners rounded and its value under it.
     bars.data = bars.data.map((d) => ({ ...d, itemStyle: { ...d.itemStyle, borderRadius: d.value < 0 ? [0, 0, 3, 3] : [3, 3, 0, 0] },
       ...(d.value < 0 ? { label: { position: "bottom" } } : {}) }));
-    return { h: UPRIGHT_HEIGHT, skipped, missing, opt: { ...base(v),
+    return { h: UPRIGHT_HEIGHT, w: ids.length * BAR_SLOT, skipped, missing, opt: { ...base(v),
       grid: { left: 8, right: 8, top: 26, bottom: 0, containLabel: true },
       xAxis: { type: "category", data: ids.map((id) => v.m.label[id]), triggerEvent: true, ...groupNames(v), axisTick: { show: false }, axisLine: { lineStyle: { color: v.T.rule } },
         axisLabel: { ...groupNames(v).axisLabel, interval: 0, rotate: 60, margin: 10, formatter: (name: string) => nameMarkup(v, v.m.byLabel[name]), rich: richNames(v) } },
@@ -859,11 +862,11 @@ export type SectorAxis = NonNullable<View["m"]["d"]["sectors"]>["axes"][number];
 /** The ring's height in pixels, the public page's 200 px tile; the card under it names a sector, so its slices carry no labels. */
 const RING_SIZE = 200;
 
-/** One slice of a sector pie: the sector, its primary tasks, its hue, the stripe drawn from the ninth slice on, and its registry definition. */
+/** One slice of a sector ring: the sector, its primary tasks, its hue, the stripe drawn from the ninth slice on, and its registry definition. */
 export interface SectorSlice { key: string; name: string; tasks: number; color: string; stripe: string | null; definition?: string }
 
-/** Every sector of one axis as a pie slice, largest first as the table lists them, then the unlabelled tasks in grey.
-    Each takes its registry definition from *definitions*, keyed `axis|key`; the pie and its legend both read these. */
+/** Every sector of one axis as a ring slice, largest first as the table lists them, then the unlabelled tasks in grey.
+    Each takes its registry definition from *definitions*, keyed `axis|key`; the ring, the table's swatches and the card read these. */
 export function sectorSlices(v: View, axis: SectorAxis, definitions?: ReadonlyMap<string, string>): SectorSlice[] {
   const hues = SECTOR_HUES[isDark(v.T) ? "dark" : "light"];
   const stripe = alpha(v.T.panel ?? "#ffffff", 0.55);
@@ -881,6 +884,8 @@ export function sectorPie(v: View, axis: SectorAxis, pick?: string): Built {
   const slices = sectorSlices(v, axis);
   if (!slices.some((s) => s.tasks)) return empty(v, "No task on this axis carries a label.", RING_SIZE);
   // The pick is the slice's own outline, since ECharts' select mode would toggle it off on a second click.
+  // Review finding (the No label slice names nothing on hover) does not hold: it is no sector, so the card has nothing
+  // to define and nothing to pick; the slice still grows on hover, and the line above the table gives its count.
   const data = slices.map((s) => ({ name: s.name, value: s.tasks, cfg: s.key, itemStyle: { color: s.color,
     ...(s.stripe ? { decal: { symbol: "rect", symbolSize: 1, dashArrayX: [1, 0], dashArrayY: [3, 5], rotation: Math.PI / 4, color: s.stripe } } : {}),
     ...(s.key && s.key === pick ? { borderColor: v.T.ink, borderWidth: 3 } : {}) } }));

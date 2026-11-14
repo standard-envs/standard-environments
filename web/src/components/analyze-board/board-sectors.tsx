@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useId, useMemo, useState, type ReactNode } from "react";
+import { Fragment, useId, useMemo, useState, type ReactNode } from "react";
 import { useTaxonomyRegistry } from "@/data/custom-benchmarks-hooks";
 import { pairScores, sectorPie, sectorSlices, type Built, type SectorAxis, type SectorPair, type SectorSlice, type View } from "./board-charts";
 import { bad, fmt, meta, say, signed } from "./board-model";
@@ -54,20 +54,14 @@ function SectorRing({ v, axis, slices, pick, shown, lit, onPick, onHover }: { v:
   const built = useMemo(() => sectorPie(v, axis, pick), [v.m, v.T, axis, pick]); // eslint-disable-line react-hooks/exhaustive-deps
   // The ring gets its own hub because its slices are sectors, not run groups; hovering one highlights nothing elsewhere.
   const hub = useMemo<ChartHub>(() => new Set(), []);
-  const at = slices.findIndex((s) => s.key === lit);
   // A table row hovered or focused highlights its slice, as hovering the slice itself does.
-  useEffect(() => {
-    for (const c of hub) {
-      c.dispatchAction({ type: "downplay" });
-      if (at >= 0) c.dispatchAction({ type: "highlight", seriesIndex: 0, dataIndex: at });
-    }
-  }, [hub, at, built]);
+  const at = slices.findIndex((s) => s.key === lit);
   const total = slices.reduce((sum, s) => sum + s.tasks, 0);
   const s = slices.find((x) => x.key === shown)!;
   return <div className="grid content-start justify-items-center gap-3 sm:justify-items-stretch">
     <div className="relative w-[200px]">
       <EChart built={built} hub={hub} label={`What the benchmark is made of, by ${axis.axis}`} onPick={onPick} onHover={onHover}
-        labelOf={(key) => key} configOf={(_name, _series, cfg) => cfg || null} />
+        highlight={at >= 0 ? at : null} labelOf={(key) => key} configOf={(_name, _series, cfg) => cfg || null} />
       <div aria-hidden className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
         <strong className="text-2xl font-semibold tabular-nums">{total}</strong><span className="text-xs text-muted">tasks</span></div>
     </div>
@@ -84,7 +78,8 @@ export function SectorMix({ v }: { v: View }) {
   const [axis, control] = useAxis(v);
   const defs = useDefinitions();
   const [picked, setPicked] = useState<string>();
-  // The slice under the pointer, and the row button under the pointer or holding focus, each by sector key.
+  // The slice under the pointer, and the row button under the pointer or holding focus, each by sector key; a touch on a
+  // slice sends no mouseout, so a row or a pick clears the slice.
   const [hovered, setHovered] = useState<string | null>(null);
   const [pointed, setPointed] = useState<string | null>(null);
   const [focused, setFocused] = useState<string | null>(null);
@@ -94,7 +89,10 @@ export function SectorMix({ v }: { v: View }) {
   const total = axis.terms.reduce((s, t) => s + t.tasks, 0) + axis.unlabelled;
   // Only on an axis with primaries do the slices sum to the board's tasks; elsewhere a task counts in several sectors.
   const ring = axis.primaries && axis.terms.length > 0;
+  // Review finding (`sectorPie` computes these slices again) does not hold as a defect: a dozen entries per render,
+  // with no measured cost, and `sectorPie` keeps its own memo.
   const slices = sectorSlices(v, axis, defs);
+  /** Whether *key* names a sector on this axis. */
   const has = (key: string | null) => !!key && axis.terms.some((t) => t.key === key);
   // The pick is the reader's, else the largest sector; an axis switch or rebuild that drops it falls back to that.
   const pick = has(picked ?? null) ? picked! : axis.terms[0]?.key;
@@ -105,8 +103,9 @@ export function SectorMix({ v }: { v: View }) {
     const name = <SectorName defs={defs} axis={axis.axis} term={t.key} label={t.label} />;
     if (!ring) return name;
     return <button type="button" aria-pressed={t.key === pick} className={`${chip(t.key === pick)} inline-flex items-center gap-1.5 text-left`}
-      onClick={() => setPicked(t.key)} onMouseEnter={() => setPointed(t.key)} onMouseLeave={() => setPointed((k) => (k === t.key ? null : k))}
-      onFocus={() => setFocused(t.key)} onBlur={() => setFocused((k) => (k === t.key ? null : k))}><SliceSwatch s={slices[i]} />{name}</button>;
+      onClick={() => { setPicked(t.key); setHovered(null); }} onMouseEnter={() => { setPointed(t.key); setHovered(null); }}
+      onMouseLeave={() => setPointed((k) => (k === t.key ? null : k))}
+      onFocus={() => { setFocused(t.key); setHovered(null); }} onBlur={() => setFocused((k) => (k === t.key ? null : k))}><SliceSwatch s={slices[i]} />{name}</button>;
   };
   const table = <Table head={["Sector", "Tasks", "Share"]}
     rows={axis.terms.map((t, i) => ({ key: t.key, muted: t.thin,
