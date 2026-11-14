@@ -125,6 +125,36 @@ def test_unselected_judge_names_a_task_requires_are_empty_not_missing(
     assert "REWARDKIT_JUDGE" not in _channels(tmp_path, bare)[1].blank
 
 
+@pytest.mark.parametrize(
+    "judge",
+    [
+        "openai/byok/anthropic/claude-haiku-5-5",
+        "openrouter/deepseek/deepseek-v4.1-flash-1017",
+    ],
+)
+@pytest.mark.parametrize("task_toml", [TUTORBENCH, UNDECLARED])
+def test_an_api_judge_fills_the_model_a_grader_gate_requires(
+    tmp_path: Path, judge: str, task_toml: str
+) -> None:
+    """Graders refused an API judge while REWARDKIT_MODEL reached them empty."""
+    spec = _spec(tmp_path, task_toml, extra_env={"REWARDKIT_JUDGE": judge})
+
+    _, verifier = _channels(tmp_path, spec)
+
+    assert verifier.env["REWARDKIT_MODEL"] == judge
+    assert "REWARDKIT_MODEL" not in verifier.blank
+
+
+def test_a_cli_judge_without_a_model_still_runs_blank(tmp_path: Path) -> None:
+    """Only an API judge carries its model in the selector; a CLI judge names none."""
+    spec = _spec(tmp_path, TUTORBENCH, extra_env={"REWARDKIT_JUDGE": "claude-code"})
+
+    _, verifier = _channels(tmp_path, spec)
+
+    assert "REWARDKIT_MODEL" not in verifier.env
+    assert "REWARDKIT_MODEL" in verifier.blank
+
+
 def _preflight(config: dict, task_dir: Path) -> None:
     """Harbor's own host-variable check, run against the injected job config."""
     from harbor.cli.jobs import _confirm_host_env_access
