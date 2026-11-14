@@ -140,6 +140,9 @@ it("draws one card top to bottom: the pair chips, the ring of the axis with its 
   expect(chipRow.compareDocumentPosition(ringChart) & 4).toBe(4);
   expect(ringChart.compareDocumentPosition(barChart) & 4).toBe(4);
   expect(ringChart.getAttribute("data-rows")).toBe("4");
+  // About 400 px across where the card is wider, the card's full width on a phone, so chips, ring and bars share a screen.
+  expect(ringChart.parentElement!.className.split(" ")).toEqual(expect.arrayContaining(["w-full", "max-w-[400px]"]));
+  expect(ringChart.parentElement!.className).not.toMatch(/sm:w-1\/2/);
   // 20 + 8 + 3 sector tasks and 2 unlabelled.
   expect(screen.getByText("33").nextSibling?.textContent).toBe("tasks");
   // Nothing in the ring's part is a click target: no table of sectors and no card naming one.

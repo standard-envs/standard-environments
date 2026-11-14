@@ -1259,7 +1259,8 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   slices sum to the board's tasks (`board-charts.sectorSlices`), and that total sits in the
   ring's middle. `board-charts.sectorPie(v, axis, size, definitions)` draws the ring from 56%
   to 88% of its radius, starting at 90 degrees, `size` pixels square: `SectorRing` measures
-  its box with a `ResizeObserver` (half the card from `sm` up, the full width below) and
+  its box with a `ResizeObserver` (400 px where the card is wider, the card's width on a phone,
+  so the chips, ring and top of the bars share a 1440x900 screen) and
   draws at 200 px until measured. Each slice carries its share as an inside label; ECharts'
   `minShowLabelAngle`, set to the angle a 28 px label spans on the ring's middle circle,
   hides the label of a slice too narrow for it, and `labelLayout.hideOverlap` drops any that

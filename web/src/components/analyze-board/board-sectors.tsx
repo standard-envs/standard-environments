@@ -50,7 +50,7 @@ function SectorRing({ v, axis, defs, lit }: { v: View; axis: SectorAxis; defs: D
   useEffect(() => {
     const el = frame.current;
     if (!el) return;
-    /** Take the box's width, which the card's layout sets: half the card from `sm` up, all of it below. */
+    /** Take the box's width, which the card's layout sets: 400 px where the card is wider, the card's width below. */
     const measure = () => setWidth(el.clientWidth);
     measure();
     if (typeof ResizeObserver === "undefined") return;
@@ -66,7 +66,8 @@ function SectorRing({ v, axis, defs, lit }: { v: View; axis: SectorAxis; defs: D
   // Review finding (#1458, an axis mixing tasks with and without a primary) does not hold: of 183,092 catalog
   // tasks every domain and capability label has one primary and no environment label has one (2026-11-04).
   const total = axis.terms.reduce((s, t) => s + t.tasks, 0) + axis.unlabelled;
-  return <div ref={frame} className="relative mx-auto w-full sm:w-1/2">
+  // 400 px is a layout size that limits no data: it keeps the chips, the ring and the top of the bars on one desktop screen.
+  return <div ref={frame} className="relative mx-auto w-full max-w-[400px]">
     <EChart built={built} hub={hub} label={`What the benchmark is made of, by ${axis.axis}`} onPick={() => undefined}
       highlight={lit} labelOf={(key) => key} configOf={() => null} />
     <div aria-hidden className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
@@ -121,7 +122,8 @@ export function SectorMix({ v, scope, draw }: { v: View; scope: string; draw: (b
         {axis.unlabelled ? ` ${axis.unlabelled} tasks carry no label and form the grey "No label" slice.` : ""}</p>
       <SectorRing v={v} axis={axis} defs={defs} lit={pairSlice(axis, pair)} />
     </div> : null}
-    {built ? draw(built) : null}
+    {/* The ring's own margin already parts it from the bars, so the gap above them is pulled in. */}
+    {built ? <div className="-mt-2">{draw(built)}</div> : null}
   </div>;
 }
 
