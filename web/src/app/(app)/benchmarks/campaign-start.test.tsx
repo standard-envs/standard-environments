@@ -19,20 +19,23 @@ const RUN = { agents: ["codex"], nAttempts: 1, sandbox: "docker" };
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
 vi.mock("@/app/(app)/runs/benchmark-run-launcher", () => ({
-  BenchmarkRunLauncher: ({ campaign, source, selectedTaskCount, totalTaskCount, onLaunchingChange }: { campaign: { action: string; notice: ReactNode; submit: (run: unknown, key: string) => Promise<void> }; source: { kind: string; id: string }; selectedTaskCount: number; totalTaskCount: number; onLaunchingChange: (launching: boolean) => void }) => (
+  BenchmarkRunLauncher: ({ campaign, source, selectedTaskCount, totalTaskCount, onLaunchingChange }: { campaign: { action: string; notice: ReactNode; beside?: ReactNode; submit: (run: unknown, key: string) => Promise<void> }; source: { kind: string; id: string }; selectedTaskCount: number; totalTaskCount: number; onLaunchingChange: (launching: boolean) => void }) => (
     <div>
       <p>launching {selectedTaskCount} of {totalTaskCount}</p>
       <p>source {source.kind}:{source.id}</p>
       <p>{campaign.notice}</p>
-      <button
-        type="button"
-        onClick={() => {
-          onLaunchingChange(true);
-          void campaign.submit(RUN, "key").catch(() => undefined).finally(() => onLaunchingChange(false));
-        }}
-      >
-        {campaign.action}
-      </button>
+      <div>
+        <button
+          type="button"
+          onClick={() => {
+            onLaunchingChange(true);
+            void campaign.submit(RUN, "key").catch(() => undefined).finally(() => onLaunchingChange(false));
+          }}
+        >
+          {campaign.action}
+        </button>
+        {campaign.beside}
+      </div>
     </div>
   ),
 }));
@@ -135,14 +138,18 @@ describe("CampaignStart", () => {
     expect(launch.mock.calls[0]?.[0]).toMatchObject({ fromOrdinal: 0, toOrdinal: 49 });
   });
 
-  it("runs the starter's range at once when Run immediately is ticked", async () => {
+  it("runs the starter's range at once when Run immediately, beside Start campaign, is pressed", /** Issue 1797: it was a checkbox far above the button. */ async () => {
     const launch = vi.spyOn(campaignsApi, "launchCampaignRange").mockResolvedValue({ campaignId: "c1", claimed: 10 });
     renderStart();
     const user = userEvent.setup();
     expect(screen.getByText(/Pledged tasks wait/)).toBeInTheDocument();
+    const runNow = screen.getByRole("button", { name: "Run immediately", pressed: false });
+    expect(runNow.parentElement).toBe(screen.getByRole("button", { name: "Start campaign" }).parentElement);
+    expect(screen.queryByRole("checkbox", { name: "Run immediately" })).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole("checkbox", { name: "Run immediately" }));
+    await user.click(runNow);
 
+    expect(runNow).toHaveAttribute("aria-pressed", "true");
     expect(screen.queryByText(/Pledged tasks wait/)).not.toBeInTheDocument();
     expect(screen.getByText(/start as soon as you press Start campaign/)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Start campaign" }));

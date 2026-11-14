@@ -469,7 +469,12 @@ describe("RowRoundProgress", /** The panel a private or model-group page shows. 
     await user.click(screen.getByRole("button", { name: "Convert to Campaign" }));
     const confirm = await screen.findByRole("group", { name: "Convert round to campaign" });
     expect(within(confirm).getByRole("spinbutton", { name: "Tasks to pledge" })).toHaveValue(1);
-    await user.click(within(confirm).getByRole("checkbox", { name: "Run immediately" }));
+    // Issue 1797: Run immediately is a button in Start campaign's row, not a checkbox above it.
+    const runNow = within(confirm).getByRole("button", { name: "Run immediately", pressed: false });
+    expect(runNow.parentElement).toBe(within(confirm).getByRole("button", { name: "Start campaign" }).parentElement);
+    expect(within(confirm).queryByRole("checkbox", { name: "Run immediately" })).not.toBeInTheDocument();
+    await user.click(runNow);
+    expect(runNow).toHaveAttribute("aria-pressed", "true");
     await user.click(within(confirm).getByRole("button", { name: "Start campaign" }));
 
     await waitFor(() => expect(push).toHaveBeenCalledWith("/campaigns/camp-1"));

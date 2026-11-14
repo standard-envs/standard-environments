@@ -5,6 +5,7 @@ import { useMemo, useState } from "react";
 
 import { BenchmarkSectionSwitch, type BenchmarkSection } from "@/components/benchmark-sections";
 import { CampaignRangeFields } from "@/components/campaign-board/range-fields";
+import { RunNowToggle } from "@/components/campaign-board/run-now-toggle";
 import { Button } from "@/components/ui/button";
 import { type CampaignRangeError } from "@/data/campaigns-client";
 import { useStartCampaign } from "@/data/campaigns-hooks";
@@ -164,13 +165,7 @@ export function CampaignStart({
           </p>
         ) : null}
         {benchmark ? (
-          <>
-            <CampaignRangeFields range={range} taskTotal={taskTotal} tiles={NOTHING_HELD} onChange={setPicked} />
-            <label className="mt-3 flex items-center gap-2 font-mono text-[11px] text-muted">
-              <input type="checkbox" checked={runNow} onChange={(event) => setRunNow(event.target.checked)} />
-              Run immediately
-            </label>
-          </>
+          <CampaignRangeFields range={range} taskTotal={taskTotal} tiles={NOTHING_HELD} onChange={setPicked} />
         ) : null}
       </fieldset>
       {stopped ? (
@@ -194,6 +189,7 @@ export function CampaignStart({
               action: "Start campaign",
               intent: `start:${sourceKey(source)}:${range.first}-${range.last}:${runNow ? "now" : "fill"}`,
               notice: `${runNow ? RUN_NOW_NOTE : PLEDGE_NOTE} ${OWN_ROUTE_NOTE} ${PUBLIC_NAME_NOTE}`,
+              beside: <RunNowToggle pressed={runNow} disabled={launching} onChange={setRunNow} />,
               submit,
             }}
           />

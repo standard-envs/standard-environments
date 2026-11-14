@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 
+import { RunNowToggle } from "@/components/campaign-board/run-now-toggle";
 import { JudgeControls, useJudgeSetup } from "@/components/run-setup";
 import { effortLabel } from "@/lib/effort-label";
 import { Button } from "@/components/ui/button";
@@ -761,14 +762,6 @@ function ConvertRound({
             />
             at a time
           </label>
-          <label className="flex items-center gap-2">
-            <input
-              type="checkbox"
-              checked={runNow}
-              onChange={/** Fire the campaign at start instead of when it fills. */ (event) => setRunNow(event.target.checked)}
-            />
-            Run immediately
-          </label>
           <p className="text-faint">{`${runNow ? RUN_NOW_NOTE : PLEDGE_NOTE} ${OWN_ROUTE_NOTE} ${PUBLIC_NAME_NOTE}`}</p>
         </>
       ) : null}
@@ -783,6 +776,7 @@ function ConvertRound({
         >
           {starting ? "Starting…" : "Start campaign"}
         </Button>
+        {plan && !refusal ? <RunNowToggle size="sm" pressed={runNow} disabled={starting} onChange={setRunNow} /> : null}
         <Button size="sm" disabled={starting} onClick={onCancel}>Cancel</Button>
       </div>
       {plan && !refusal && countRefusal ? <p role="alert" className="text-err">{countRefusal}</p> : null}
