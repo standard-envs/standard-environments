@@ -17,6 +17,10 @@ vi.mock("@/lib/zero-reads", () => ({ useZeroReadClient: () => synced.zero, zeroR
   datasetModelPage: /** Name the dataset model table the query reads. */ (args: object) => ({ ...args, table: "analyze_dataset_model_stats" }),
 } } }));
 
+// Review (inline `act`, `publish` and `it` callbacks carry no docstring) stands as decided: each is
+// an argument read in place, like the 43 `act` callbacks this file had before (Code rule 1), and a
+// function with a name of its own (a helper, a component, a spy's stand-in) gets a docstring.
+
 /** A REST read the test holds open: each `read` is one counted request, and `answer` settles the latest one. */
 class HeldRead {
   requests = 0;
