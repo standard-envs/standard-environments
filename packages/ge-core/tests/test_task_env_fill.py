@@ -145,6 +145,42 @@ def test_an_api_judge_fills_the_model_a_grader_gate_requires(
     assert "REWARDKIT_MODEL" not in verifier.blank
 
 
+def test_an_api_judge_fill_reaches_the_gateway_verifier_env(tmp_path: Path) -> None:
+    """The fill is not lost where a gateway route rebuilds the verifier's env."""
+    judge = "openai/byok/anthropic/claude-haiku-5-5"
+    spec = _spec(
+        tmp_path,
+        TUTORBENCH,
+        extra_env={"REWARDKIT_JUDGE": judge, "REWARDKIT_JUDGE_EFFORT": "medium"},
+        judge_credential=_API_KEY,
+    )
+
+    _, verifier = _channels(tmp_path, spec)
+
+    assert verifier.env["REWARDKIT_MODEL"] == judge
+    assert verifier.blank == {
+        "AGY_MODEL_EFFORT",
+        "AGY_AUTH_JSON",
+        "CLAUDE_CODE_OAUTH_TOKEN",
+    }
+
+
+def test_a_selected_model_is_never_replaced_by_the_fill(tmp_path: Path) -> None:
+    """The fill only supplies a model the run did not select."""
+    spec = _spec(
+        tmp_path,
+        TUTORBENCH,
+        extra_env={
+            "REWARDKIT_JUDGE": "openrouter/deepseek/deepseek-v4.1-flash-1017",
+            "REWARDKIT_MODEL": "deepseek-v4.1-flash-1017",
+        },
+    )
+
+    _, verifier = _channels(tmp_path, spec)
+
+    assert verifier.env["REWARDKIT_MODEL"] == "deepseek-v4.1-flash-1017"
+
+
 def test_a_cli_judge_without_a_model_still_runs_blank(tmp_path: Path) -> None:
     """Only an API judge carries its model in the selector; a CLI judge names none."""
     spec = _spec(tmp_path, TUTORBENCH, extra_env={"REWARDKIT_JUDGE": "claude-code"})
