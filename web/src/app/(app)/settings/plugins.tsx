@@ -7,6 +7,7 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 
 import { AgentSelector } from "@/components/agent-selector";
 import { FourRowScroll, listedHeight, rowGapBefore } from "@/components/four-row-scroll";
+import { PersonName } from "@/components/person-name";
 import { useTargetPick } from "@/components/run-setup";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
@@ -15,6 +16,7 @@ import type { RunTargetSelection } from "@/contracts";
 import { launchOptionsKey } from "@/data/analyses-client";
 import type { CredentialModelListing } from "@/data/client";
 import { useVault } from "@/data/hooks";
+import { usePersonNames } from "@/data/person-names-hooks";
 import {
   fetchHarborChecksPick,
   fetchPluginRunArchive,
@@ -590,7 +592,8 @@ interface KeptFile {
 interface KeptRow {
   readonly id: string;
   readonly createdAt: string;
-  readonly what: string;
+  /** What the row is, or the account it belongs to, which the line names by `PersonName`. */
+  readonly what: string | { readonly userId: string };
   readonly detail: string;
   readonly status: string;
   readonly reportHref?: string;
@@ -627,7 +630,7 @@ function conversationRow(row: PluginConversation): KeptRow {
   return {
     id: row.sessionId,
     createdAt: row.createdAt,
-    what: row.ownerId,
+    what: { userId: row.ownerId },
     detail: displayModelName(row.model) ?? row.agent,
     status: row.status,
     empty: "Nothing kept yet; traces appear after the first answer.",
@@ -650,6 +653,7 @@ function PluginRuns({ plugin, conversational }: { plugin: string; conversational
         ? (await fetchPluginConversations(plugin, signal)).map(conversationRow)
         : (await fetchPluginRuns(plugin, signal)).map(runRow),
   });
+  const owners = usePersonNames((rows.data ?? []).flatMap((row) => (typeof row.what === "string" ? [] : [row.what.userId])));
   return (
     <Panel title={`Recent ${noun}`}>
       {rows.isError ? <p role="alert" className="text-[12px] text-err">Could not read the {noun}.</p> : null}
@@ -658,7 +662,7 @@ function PluginRuns({ plugin, conversational }: { plugin: string; conversational
         <FourRowScroll label={`Recent plugin ${noun} for ${plugin}`} rowSelector="li[data-plugin-run-row]" rowHeight={collapsedPluginRunHeight}>
           <ul className="min-w-0 flex flex-col gap-1">
             {rows.data.map((row) => (
-              <RunFiles key={row.id} row={row} />
+              <RunFiles key={row.id} row={row} owners={owners} />
             ))}
           </ul>
         </FourRowScroll>
@@ -669,7 +673,7 @@ function PluginRuns({ plugin, conversational }: { plugin: string; conversational
 
 /** One row's line; opening it lists the files it kept, each downloadable, and all of
  *  them as one `.zip`. */
-function RunFiles({ row }: { row: KeptRow }) {
+function RunFiles({ row, owners }: { row: KeptRow; owners: ReturnType<typeof usePersonNames> }) {
   const [open, setOpen] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
   const listed = typeof row.files === "function" ? row.files : undefined;
@@ -694,7 +698,7 @@ function RunFiles({ row }: { row: KeptRow }) {
     <li data-plugin-run-row data-analysis-id={row.id} className="min-w-0 rounded border border-border px-2 py-1.5 text-[12px]">
       <button type="button" data-run-summary className="min-w-0 flex w-full flex-wrap items-baseline gap-2 text-left" aria-expanded={open} onClick={() => setOpen(!open)}>
         <span className="font-mono text-[11px] text-faint">{formatViewerDate(row.createdAt)}</span>
-        <span>{row.what}</span>
+        <span>{typeof row.what === "string" ? row.what : <PersonName person={owners.data?.get(row.what.userId)} settled={owners.isSuccess} />}</span>
         <span className="min-w-0 break-all font-mono text-[11px] text-muted">{row.detail}</span>
         <span className={cn("ml-auto font-mono text-[11px]", RUN_STATUS_TONE[row.status] ?? "text-muted")}>{row.status}</span>
       </button>

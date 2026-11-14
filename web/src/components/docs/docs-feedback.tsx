@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
+import { UNNAMED } from "@/components/person-name";
 import { Button } from "@/components/ui/button";
 import { docsPageSchema, fetchDocsPageById, type DocsBlock, type DocsPage, type DocsPageSummary } from "@/data/docs-client";
 import { useIdentity } from "@/lib/identity";
@@ -111,7 +112,7 @@ function ProposalCard({ proposal, page, pages, expanded, onToggle, returnTo }: {
     {proposal.target_block_id && <p className="text-xs text-muted">Section: {proposal.target_block_id}</p>}
     <Button size="sm" variant="ghost" aria-expanded={expanded} onClick={onToggle}>{expanded ? "Hide suggested content" : "Show suggested content"}</Button>
     {expanded && <><p className="text-xs text-muted">Diagrams are shown as source in suggestions.</p><DocsBlocks blocks={suggestionSource(proposal.blocks)} idPrefix={`proposal-${proposal.id}-`} /></>}
-    {proposal.decided_by && <p className="text-xs text-muted">Decided by {proposal.decided_by_name || proposal.decided_by}{proposal.decided_by_name && ` (${proposal.decided_by})`}{proposal.decided_at && ` · ${new Date(proposal.decided_at).toLocaleString()}`}</p>}
+    {proposal.decided_by && <p className="text-xs text-muted">Decided by {proposal.decided_by_name || UNNAMED}{proposal.decided_at && ` · ${new Date(proposal.decided_at).toLocaleString()}`}</p>}
     {proposal.decision_note && <p className="whitespace-pre-wrap border-l-2 border-border pl-3 text-sm text-muted">Review decision: {proposal.decision_note}</p>}
     {capabilities.isAdmin && proposal.status === "pending" && <>
       {!reviewing && <Button size="sm" onClick={/** Open the suggestion review controls. */ () => setReviewing(true)}>Review suggestion</Button>}

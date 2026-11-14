@@ -2,6 +2,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 
+import { PersonName } from "@/components/person-name";
 import { Button } from "@/components/ui/button";
 import { fetchJob } from "@/data/client";
 import { queryKeys } from "@/data/hooks";
@@ -9,6 +10,7 @@ import {
   fetchTrialHumanReview,
   humanReviewKeys,
 } from "@/data/human-reviews-client";
+import { usePersonNames } from "@/data/person-names-hooks";
 import type { MachineResultRole } from "@/contracts/atif";
 import { decisionLabel, humanPreferenceFromWire, preferenceLabel, ranksByPreference } from "@/lib/human-preference";
 import { formatViewerTimestamp } from "@/lib/utils";
@@ -36,6 +38,7 @@ export function TrialHumanPreference({ trialId, role, reviewEnabled, taskId, tas
     queryFn: () => fetchJob(jobId as string),
     enabled: integrity && jobId !== null && preference?.reviewEnabled === true,
   });
+  const reviewers = usePersonNames(read.data?.decisions.map((decision) => decision.reviewer_id) ?? []);
   if (!integrity) return null;
   if (read.isError) {
     return <p role="alert" className="border-t border-border-soft px-3.5 py-3 text-xs text-warn">Saved review decisions could not be loaded.</p>;
@@ -62,7 +65,7 @@ export function TrialHumanPreference({ trialId, role, reviewEnabled, taskId, tas
           <thead><tr className="text-muted"><th className="py-1">Reviewer</th><th>Round</th><th>Shown as</th><th>Decision</th><th>Saved</th></tr></thead>
           <tbody>{read.data.decisions.map((decision) => (
             <tr key={`${decision.round_number}/${decision.reviewer_id}`} className="border-t border-border-soft">
-              <td className="py-1.5 font-mono">{decision.reviewer_id}</td>
+              <td className="py-1.5"><PersonName person={reviewers.data?.get(decision.reviewer_id)} settled={reviewers.isSuccess} /></td>
               <td>{decision.round_number}</td>
               <td>Candidate {decision.label}</td>
               <td className={decision.chosen ? "text-ok" : undefined}>{decisionLabel(decision)}</td>

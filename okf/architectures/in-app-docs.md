@@ -236,7 +236,9 @@ at most 10 proposals per rolling 24 hours; decisions free pending capacity. Thes
 retain decisions and do not expire or delete history. Operators accept a pending suggestion
 into a private draft or reject it with a nonblank reason; stale bases cannot overwrite a
 newer draft. Each new decision stores the
-operator's user ID, display name if available, and time. Pre-existing decisions have
+operator's user ID, display name if available, and time. The proposal card shows
+"Decided by" with that stored name, or "Unnamed" when none was stored, and never the user
+ID (since #1494). Pre-existing decisions have
 unknown audit fields; the migration does not invent attribution. Readers cannot see
 private proposals or accepted draft revision IDs.
 Proposal pages share the discussion collection's encoded-content budget and contiguous

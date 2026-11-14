@@ -1716,15 +1716,14 @@ async def _ensure_user(session: AsyncSession, user_id: str) -> Principal:
     missing fixture row would be a poor trade.
     """
     existing = await session.scalar(sa.select(User).where(User.user_id == user_id))
+    # No name is made from the id: a page reads an account without one as "Unnamed".
     if existing is None:
-        session.add(
-            User(user_id=user_id, role=Role.ADMIN, display_name=f"{user_id} (import)")
-        )
+        session.add(User(user_id=user_id, role=Role.ADMIN))
         await session.flush()
-        role = Role.ADMIN
-    else:
-        role = existing.role
-    return Principal(user_id=user_id, role=role, display_name=user_id)
+        return Principal(user_id=user_id, role=Role.ADMIN)
+    return Principal(
+        user_id=user_id, role=existing.role, display_name=existing.display_name
+    )
 
 
 async def _run_dataset(args: argparse.Namespace) -> int:

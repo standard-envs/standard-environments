@@ -4,12 +4,16 @@ import { beforeEach, expect, it, vi } from "vitest";
 
 import { fetchJob } from "@/data/client";
 import { fetchRunHumanReview, fetchTrialHumanReview, humanReviewKeys, type TrialHumanReview } from "@/data/human-reviews-client";
+import { fetchPersonNames } from "@/data/person-names-client";
 
 import { TrialHumanPreference } from "./trial-human-preference";
 
-vi.mock("@/lib/identity", () => ({
+vi.mock("@/lib/identity", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/identity")>(),
   useIdentity: () => ({ identity: { userId: "reviewer" }, capabilities: { canWrite: true, isAdmin: false } }),
 }));
+// The names request has its own fetch-level test; here it answers from the fixture accounts.
+vi.mock("@/data/person-names-client", () => ({ fetchPersonNames: vi.fn() }));
 vi.mock("@/lib/use-human-review-events", () => ({ useHumanReviewEvents: vi.fn() }));
 vi.mock("@/data/client", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/data/client")>(), fetchJob: vi.fn(),
@@ -43,6 +47,10 @@ beforeEach(() => {
   // The section reads only a job's status, to offer the review once it finished.
   vi.mocked(fetchJob).mockResolvedValue({ jobId: JOB, status: "succeeded" } as unknown as Awaited<ReturnType<typeof fetchJob>>);
   vi.mocked(fetchRunHumanReview).mockRejectedValue(new Error("Review is not ready"));
+  vi.mocked(fetchPersonNames).mockResolvedValue(new Map([
+    ["dev-admin", { name: "Dev Admin", role: "admin" }],
+    ["dev-reviewer", { name: null, role: "contributor" }],
+  ]));
 });
 
 /** Render the trial page's preference section, for a trial read declaring *role*. */
@@ -58,15 +66,16 @@ function mount(
   );
 }
 
-it("lists every reviewer's decision on an execution-integrity trial and opens its review", async () => {
+it("lists every reviewer's decision by name, never by account id, and opens its review", async () => {
   vi.mocked(fetchTrialHumanReview).mockResolvedValue(read());
   mount();
   const section = await screen.findByRole("region", { name: "Human preference" });
   expect(section).toHaveAttribute("id", "human-preference");
   expect(within(section).getByText("Preferred 1 of 2 · Leading")).toBeInTheDocument();
   const [, favorite, none] = within(section).getAllByRole("row");
-  expect(favorite).toHaveTextContent("dev-admin1Candidate CFavorite");
-  expect(none).toHaveTextContent("dev-reviewer1Candidate ANone acceptable");
+  await vi.waitFor(() => expect(favorite).toHaveTextContent("Dev Adminadmin1Candidate CFavorite"));
+  expect(none).toHaveTextContent("Unnamedcontributor1Candidate ANone acceptable");
+  expect(section).not.toHaveTextContent(/dev-admin|dev-reviewer/);
 
   fireEvent.click(await within(section).findByRole("button", { name: "Review task outputs" }));
   await vi.waitFor(() => expect(fetchRunHumanReview).toHaveBeenCalledWith(JOB));

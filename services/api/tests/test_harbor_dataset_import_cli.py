@@ -3039,3 +3039,22 @@ async def test_dataset_attempts_takes_no_path_and_no_ingest_flags() -> None:
 
     with pytest.raises(SystemExit):
         parser.parse_args(["dataset-attempts", MANIFEST_DIGEST, "--dry-run"])
+
+
+async def test_an_import_account_has_no_name_built_from_its_account_id(session) -> None:
+    """A new import account reads as unnamed; an existing one keeps its saved name."""
+    import sqlalchemy as sa
+
+    from ge_api.db.tables.identity import User
+
+    created = await cli._ensure_user(session, "harbor-importer")
+    stored = await session.scalar(
+        sa.select(User.display_name).where(User.user_id == "harbor-importer")
+    )
+    assert stored is None
+    assert created.display_name is None
+
+    session.add(User(user_id="named-importer", role=Role.ADMIN, display_name="Ada"))
+    await session.flush()
+    existing = await cli._ensure_user(session, "named-importer")
+    assert existing.display_name == "Ada"
