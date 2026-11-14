@@ -110,7 +110,7 @@ it("says why a scored trial is not on the leaderboard", async () => {
     ? Response.json([{ dimension: "reward", value: 1, status: "scored" }])
     : new Response("{}", { status: 404 }));
 
-  expect(await screen.findByRole("status", { name: "Not on the leaderboard" })).toHaveTextContent(
+  expect(await screen.findByText(/^Not on the leaderboard:/)).toHaveTextContent(
     "Not on the leaderboard: The run used an agent option the leaderboard does not accept.",
   );
 });

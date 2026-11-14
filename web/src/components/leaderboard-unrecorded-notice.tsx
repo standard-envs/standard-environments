@@ -16,11 +16,7 @@ export function LeaderboardUnrecordedNotice({
 }) {
   if (reasons.length === 0) return null;
   return (
-    <p
-      role="status"
-      aria-label="Not on the leaderboard"
-      className={cn("whitespace-normal text-[11px] text-warn", className)}
-    >
+    <p className={cn("whitespace-normal text-[11px] text-warn", className)}>
       Not on the leaderboard: {reasons.map(reasonLabel).join(" ")}
     </p>
   );

@@ -1860,8 +1860,10 @@ async def test_a_trial_read_says_why_the_trial_has_no_record(session, users) -> 
             credential_source=CredentialSource.BYO_API_KEY,
         )
 
-    unrecorded = trial_read(await session.get(Trial, unrecorded_id), viewer)
-    recorded = trial_read(await session.get(Trial, recorded_id), viewer)
+    unrecorded = trial_read(
+        await session.get(Trial, unrecorded_id), viewer, scored=True
+    )
+    recorded = trial_read(await session.get(Trial, recorded_id), viewer, scored=True)
 
     assert unrecorded.leaderboard_unrecorded is not None
     assert unrecorded.leaderboard_unrecorded.model_dump() == {

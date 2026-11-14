@@ -1375,6 +1375,42 @@ async def test_trial_detail_serves_the_criterion_evidence_behind_its_score(
     ]
 
 
+async def test_only_a_scored_trial_with_no_record_says_why_it_is_off_the_board(
+    client, session, corpus
+) -> None:
+    """A scored trial names the check that kept it off the leaderboard; a void one
+    names none, since the leaderboard would not count it anyway (#1777)."""
+    scored: Trial = corpus["benchmark_trial"]  # type: ignore[assignment]
+    scored.evaluation_config_unrecorded = "cli_version_missing"
+    void = await _trial(
+        session, name="void-run", task=corpus["benchmark_task"], submitted_by=RUNNER
+    )
+    void.exception_type = "AgentTimeoutError"
+    void.evaluation_config_unrecorded = "cli_version_missing"
+    await session.flush()
+    why = {
+        "reason": "cli_version_missing",
+        "text": "The CLI or its version was not recorded.",
+    }
+    task_id = corpus["benchmark_task"].task_id
+
+    page = (
+        await client.get(f"/trials?task_id={task_id}", headers=as_user(STRANGER))
+    ).json()
+    listed = {
+        item["trial_id"]: item["leaderboard_unrecorded"] for item in page["items"]
+    }
+    details = {
+        trial.trial_id: (
+            await client.get(f"/trials/{trial.trial_id}", headers=as_user(STRANGER))
+        ).json()["leaderboard_unrecorded"]
+        for trial in (scored, void)
+    }
+
+    assert listed == {str(scored.trial_id): why, str(void.trial_id): None}
+    assert details == {scored.trial_id: why, void.trial_id: None}
+
+
 async def test_benchmark_trial_appears_in_a_strangers_list(client, corpus) -> None:
     """And in the count, not only in the rows.
 

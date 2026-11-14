@@ -190,7 +190,7 @@ it("counts a group's scored trials no leaderboard can record, by reason, under i
 
   fireEvent.click(await screen.findByText("63e9790c"));
 
-  expect(screen.getByRole("status", { name: "Not on the leaderboard" })).toHaveTextContent(
+  expect(screen.getByText(/^Not on the leaderboard:/)).toHaveTextContent(
     "How the run was paid for was not recorded. (2 trials)",
   );
 });
@@ -202,7 +202,7 @@ it("shows no leaderboard notice for a group whose scored trials all have a recor
   fireEvent.click(await screen.findByText("63e9790c"));
 
   expect(screen.getByText("2 scored")).toBeInTheDocument();
-  expect(screen.queryByRole("status", { name: "Not on the leaderboard" })).toBeNull();
+  expect(screen.queryByText(/^Not on the leaderboard:/)).toBeNull();
 });
 
 it("shows a metadata line under a target for whatever the launch snapshot resolved (430)", async () => {

@@ -79,6 +79,7 @@ from ge_api.services.credentials import (
     credential_health,
     unusable_reason,
 )
+from ge_api.services.group_trial_outcomes import scored_trial_ids
 from ge_api.services.human_review_results import trial_preferences, trial_review
 from ge_api.services.jobs import (
     JobSubmissionRefused,
@@ -801,9 +802,10 @@ async def list_trials(
     preferences = await trial_preferences(
         session, principal, [(row.trial_id, row.job_id) for row in rows]
     )
+    scored = await scored_trial_ids(session, [row.trial_id for row in rows])
     items: list[TrialRead] = []
     for row in rows:
-        read = trial_read(row, principal)
+        read = trial_read(row, principal, scored=row.trial_id in scored)
         read.can_analyze = (
             not read.redacted
             and row.finished_at is not None

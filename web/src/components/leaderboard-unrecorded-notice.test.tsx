@@ -19,11 +19,14 @@ it("names each reason with its trial count as a status notice, never a control",
   ].map((row) => unrecordedReasonCountWireSchema.parse(row)));
   render(<LeaderboardUnrecordedNotice reasons={reasons} />);
 
-  const notice = screen.getByRole("status", { name: "Not on the leaderboard" });
+  const notice = screen.getByText(/^Not on the leaderboard:/);
   expect(notice).toHaveTextContent(
     "Not on the leaderboard: The judge's model was left to its CLI and never named. (2 trials) No reason was stored. (1 trial)",
   );
   expect(notice).toHaveClass("text-warn");
+  // A static notice: one live region per table row would read them all aloud at once.
+  expect(notice).not.toHaveAttribute("role");
+  expect(notice).not.toHaveAttribute("aria-label");
   expect(screen.queryByRole("button")).toBeNull();
   expect(screen.queryByRole("link")).toBeNull();
 });
@@ -31,7 +34,7 @@ it("names each reason with its trial count as a status notice, never a control",
 it("leaves the count out for one trial's own reason", () => {
   render(<LeaderboardUnrecordedNotice reasons={[{ reason: "cli_version_missing", text: "The CLI or its version was not recorded." }]} />);
 
-  expect(screen.getByRole("status")).toHaveTextContent(
+  expect(screen.getByText(/^Not on the leaderboard:/)).toHaveTextContent(
     "Not on the leaderboard: The CLI or its version was not recorded.",
   );
 });

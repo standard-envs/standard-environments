@@ -1,18 +1,5 @@
-"""Keep why a trial has no leaderboard record.
-
-`evaluation_config()` returned a bare None for a trial it could not record, so a
-scored run reached no leaderboard and nothing said why (issue 1777). The new nullable
-column holds the fixed `UnrecordedReason` label; a trial never holds both a record and
-a reason.
-
-No row moves: trials ingested earlier keep a null label until a backfill stamps them.
-The check is added NOT VALID and validated separately, so writes keep flowing. A run
-group now counts its unrecorded scored trials, so a trial update that moves the record
-or its label asks the group's stored row to recalculate.
-
-Revision ID: 7c4e1a9d2f60
-Revises: 3b8f6d2a9e71
-"""
+"""Store why a trial has no leaderboard record, never beside one (issue 1777).
+Revision ID: 7c4e1a9d2f60. Revises: 3b8f6d2a9e71."""
 
 from __future__ import annotations
 
@@ -67,11 +54,13 @@ def upgrade() -> None:
         " CHECK (evaluation_config IS NULL OR evaluation_config_unrecorded IS NULL)"
         " NOT VALID"
     )
-    op.execute(
-        "ALTER TABLE trials VALIDATE CONSTRAINT"
-        " ck_trials_evaluation_config_or_unrecorded"
-    )
     _ask_on(ASK_COLUMNS["trials"])
+    # The adds' exclusive lock ends at this commit; the scan then blocks no writes.
+    with op.get_context().autocommit_block():
+        op.execute(
+            "ALTER TABLE trials VALIDATE CONSTRAINT"
+            " ck_trials_evaluation_config_or_unrecorded"
+        )
 
 
 def downgrade() -> None:

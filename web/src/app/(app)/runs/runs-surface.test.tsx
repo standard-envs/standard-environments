@@ -384,7 +384,7 @@ describe("RunsSurface table", () => {
     renderRuns();
 
     expect(
-      await screen.findByRole("status", { name: "Not on the leaderboard" }),
+      await screen.findByText(/^Not on the leaderboard:/),
     ).toHaveTextContent("The judge's model was left to its CLI and never named. (1 trial)");
   });
 

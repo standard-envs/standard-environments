@@ -585,7 +585,7 @@ describe("TaskRunsSection", () => {
     show(<TaskRunsSection task={task()} devUserId={USER} />);
 
     const row = (await screen.findByRole("link", { name: "Open codex run" })).closest("tr")!;
-    expect(within(row).getByRole("status", { name: "Not on the leaderboard" })).toHaveTextContent(
+    expect(within(row).getByText(/^Not on the leaderboard:/)).toHaveTextContent(
       "Not on the leaderboard: The CLI or its version was not recorded.",
     );
   });

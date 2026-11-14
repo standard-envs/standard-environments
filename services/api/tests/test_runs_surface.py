@@ -1056,10 +1056,9 @@ async def test_run_reports_distinct_and_unresolved_authoritative_configurations(
         config["digest"] for config in row["evaluation_configurations"]
     }
     assert row["evaluation_configuration_unresolved_count"] == 2
-    # Neither unrecorded trial kept a label: one predates them, one fails validation.
-    assert row["evaluation_configuration_unrecorded"] == [
-        {"reason": None, "text": "No reason was stored.", "count": 2}
-    ]
+    # Neither names a reason: one was never scored, one holds a record that fails
+    # validation; the trial read and run group skip both by the same rule (#1777).
+    assert row["evaluation_configuration_unrecorded"] == []
 
 
 async def test_batch_lists_one_graded_run_page_per_task(

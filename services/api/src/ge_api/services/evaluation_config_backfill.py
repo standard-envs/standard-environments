@@ -389,6 +389,10 @@ async def backfill_evaluation_configs(
             projected.append(trial.trial_id)
 
     if not dry_run:
+        # Review note (#1777): `unresolved_reasons` counts this pass's verdicts, like
+        # `unresolved_trial_ids` and a dry run, not rows written; a trial an ingest
+        # recorded meanwhile, or a failed re-proof, still counts here and keeps its
+        # record, since the `evaluation_config IS NULL` guard skips it.
         for reason, stopped in reasons.items():
             # A re-proof that fails keeps its record, so it takes no reason beside it.
             await session.execute(

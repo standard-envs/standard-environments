@@ -794,7 +794,9 @@ async def test_funding_source_recomputation_preserves_self_hosted_quantization(
             "sha256:" + "0" * 64
         )
 
-    monkeypatch.setattr(results_service, "evaluation_config", capture_evaluation_config)
+    monkeypatch.setattr(
+        results_service, "evaluate_configuration", capture_evaluation_config
+    )
 
     await ingest_trial_result(
         session,
@@ -836,7 +838,9 @@ async def test_regrade_keeps_source_agent_quantization_and_uses_replacement_judg
         captured_quantizations.append(quantizations)
         return quantizations, "sha256:" + "0" * 64
 
-    monkeypatch.setattr(results_service, "evaluation_config", capture_evaluation_config)
+    monkeypatch.setattr(
+        results_service, "evaluate_configuration", capture_evaluation_config
+    )
     source = JobSubmission(
         job_id=source_job_id,
         submitted_by=users["contributor"],
@@ -1194,7 +1198,9 @@ async def test_a_zero_the_verifier_never_judged_is_scored_with_a_no_answer_reaso
     assert ATTEMPT_OUTCOME_KEY not in trial.harbor_payload
     assert trial.harbor_payload[SCORE_REASON_KEY] == NO_ANSWER
     assert await _rows(session, trial_id) == [("mean_score", 0.0, "scored", None)]
-    read = trial_read(trial, Principal(user_id="dev-admin", role=Role.ADMIN))
+    read = trial_read(
+        trial, Principal(user_id="dev-admin", role=Role.ADMIN), scored=False
+    )
     assert read.score_reason == NO_ANSWER
     assert read.no_answer_counts
 

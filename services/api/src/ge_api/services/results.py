@@ -2489,8 +2489,8 @@ async def ingest_trial_result(
             .values(**configuration_columns(evaluated))
         )
     if isinstance(evaluated, UnrecordedReason):
-        # One warning per trial, so more unrecorded trials after a Harbor pin move
-        # show in the logs the same day.
+        # One warning per ingest of an unrecorded trial, so more of them after a
+        # Harbor pin move show in the logs the same day.
         logger.warning(
             "evaluation config unrecorded: %s (trial %s)", evaluated.value, trial_id
         )

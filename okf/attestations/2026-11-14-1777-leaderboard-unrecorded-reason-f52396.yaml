@@ -82,3 +82,31 @@
   status: unknown
   method: "Dependency-only: Searched each note body for evaluation_config, unresolved, leaderboard_unrecorded, run_group_ask, stored summary, TrialRead, RunRead, RunGroupRead, Runs table and status cell; the hits were about other unresolved states (task classification, Compose arguments, group selections, self-hosted model fields) and none describes what moved. The notes were not otherwise re-read."
   details: "Attestation only (issue 1777): the diff adds leaderboard_unrecorded/evaluation_configuration_unrecorded fields to TrialRead, RunRead and RunGroupRead (schemas.py, client.ts, run-groups-client.ts), a notice in task-sections.tsx and trial-review.tsx, and two docs_seed guide sections; none of these notes states anything about those fields or that notice."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/1777-leaderboard-unrecorded-reason"
+  at: "2026-11-14T00:24:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both bodies for routers/trials.py, GET /trials, the trial list and trial_read: live-events describes only the trial stream and dataset-loading-pipeline the analyze, files and grading-retry routes; neither names the trial list projection. Not re-read otherwise."
+  details: "Review fix (#1777): the GET /trials list now asks scored_trial_ids once per page and passes scored= to trial_read, so only a scored trial with no record names a reason; nothing these notes describe changed."
+- note: "okf/architectures/live-events.md"
+  by: "claude/1777-leaderboard-unrecorded-reason"
+  at: "2026-11-14T00:24:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both bodies for routers/trials.py, GET /trials, the trial list and trial_read: live-events describes only the trial stream and dataset-loading-pipeline the analyze, files and grading-retry routes; neither names the trial list projection. Not re-read otherwise."
+  details: "Review fix (#1777): the GET /trials list now asks scored_trial_ids once per page and passes scored= to trial_read, so only a scored trial with no record names a reason; nothing these notes describe changed."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/1777-leaderboard-unrecorded-reason"
+  at: "2026-11-14T00:24:46Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'Why a trial has no record' paragraph against trial_projection.trial_read, group_trial_outcomes.scored_trial_ids/trial_outcome, runs._trial_evidence_by_job, run_groups summary counts, observability._project_trial and the migration's autocommit validate; re-read the ui-lab-consoles notice paragraph against leaderboard-unrecorded-notice.tsx. The rest of both notes was not re-read."
+  details: "Review fixes (#1777): every read names a reason only for a scored trial with no digest (the run's unresolved count keeps its population); the check validates after the add commits; the notice is static text, no live region."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/1777-leaderboard-unrecorded-reason"
+  at: "2026-11-14T00:24:46Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'Why a trial has no record' paragraph against trial_projection.trial_read, group_trial_outcomes.scored_trial_ids/trial_outcome, runs._trial_evidence_by_job, run_groups summary counts, observability._project_trial and the migration's autocommit validate; re-read the ui-lab-consoles notice paragraph against leaderboard-unrecorded-notice.tsx. The rest of both notes was not re-read."
+  details: "Review fixes (#1777): every read names a reason only for a scored trial with no digest (the run's unresolved count keeps its population); the check validates after the add commits; the notice is static text, no live region."

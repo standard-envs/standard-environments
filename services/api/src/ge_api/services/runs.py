@@ -82,6 +82,7 @@ from ge_api.services.evaluation_config import (
     public_evaluation_configuration_digest,
     public_reasoning_effort,
 )
+from ge_api.services.group_trial_outcomes import trial_outcome
 from ge_api.services.human_review_results import run_preferences
 from ge_api.services.retained_metrics import (
     combine_trial_summaries,
@@ -1056,6 +1057,7 @@ async def _hydrate_run_rows(
         trials,
         evaluation_configs,
         unresolved_configs,
+        unrecorded_reasons,
         observed_efforts,
         retained_costs,
         retained_summaries,
@@ -1092,12 +1094,12 @@ async def _hydrate_run_rows(
                 if trial_id in rewards
             },
             evaluation_configurations=evaluation_configs.get(row.job.job_id, ()),
-            evaluation_configuration_unresolved_count=sum(
-                unresolved_configs.get(row.job.job_id, {}).values()
+            evaluation_configuration_unresolved_count=unresolved_configs.get(
+                row.job.job_id, 0
             ),
             evaluation_configuration_unrecorded=tuple(
                 UnrecordedReasonCountRead.listed(
-                    unresolved_configs.get(row.job.job_id, {})
+                    unrecorded_reasons.get(row.job.job_id, {})
                 )
             ),
             retained_metrics=(
@@ -1235,15 +1237,16 @@ async def _trial_evidence_by_job(
 ) -> tuple[
     dict[UUID, tuple[UUID, ...]],
     dict[UUID, tuple[EvaluationConfigurationRead, ...]],
+    dict[UUID, int],
     dict[UUID, dict[str | None, int]],
     dict[UUID, tuple[str, ...]],
     dict[UUID, float],
     dict[UUID, dict[str, Any]],
 ]:
     """Batch authoritative grade/config IDs apart from all-receipt usage, counting
-    unrecorded trials by reason; a page does no per-row disk or network work."""
+    scored record-less trials by reason; a page does no per-row disk or network work."""
     if not job_ids:
-        return {}, {}, {}, {}, {}, {}
+        return {}, {}, {}, {}, {}, {}, {}
     trial_rows = await session.execute(
         sa.select(
             Trial.job_id,
@@ -1295,12 +1298,14 @@ async def _trial_evidence_by_job(
                 if effort not in observed_efforts.setdefault(job_id, []):
                     observed_efforts[job_id].append(effort)
 
+    scored = (trial_outcome() == "scored").label("scored")
     configuration_rows = await session.execute(
         sa.select(
             Trial.job_id,
             Trial.evaluation_config_digest,
             Trial.evaluation_config,
             Trial.evaluation_config_unrecorded,
+            scored,
             sa.func.count(Trial.trial_id),
         )
         .where(
@@ -1312,18 +1317,23 @@ async def _trial_evidence_by_job(
             Trial.evaluation_config_digest,
             Trial.evaluation_config,
             Trial.evaluation_config_unrecorded,
+            scored,
         )
         .order_by(Trial.job_id.asc(), Trial.evaluation_config_digest.asc().nullslast())
     )
     configurations: dict[UUID, dict[str, EvaluationConfigurationRead]] = {}
-    unresolved: dict[UUID, dict[str | None, int]] = {}
-    for job_id, digest, document, reason, count in configuration_rows.all():
+    unresolved: dict[UUID, int] = {}
+    unrecorded: dict[UUID, dict[str | None, int]] = {}
+    for job_id, digest, document, reason, was_scored, count in configuration_rows:
         if job_id is None:
             continue
         public_configuration = public_evaluation_configuration(digest, document)
         if public_configuration is None:
-            by_reason = unresolved.setdefault(job_id, {})
-            by_reason[reason] = by_reason.get(reason, 0) + count
+            unresolved[job_id] = unresolved.get(job_id, 0) + count
+            # The trial read and run group name a reason by this same rule.
+            if was_scored and digest is None:
+                by_reason = unrecorded.setdefault(job_id, {})
+                by_reason[reason] = by_reason.get(reason, 0) + count
             continue
         configurations.setdefault(job_id, {}).setdefault(
             public_configuration.digest, public_configuration
@@ -1332,6 +1342,7 @@ async def _trial_evidence_by_job(
         {job_id: tuple(ids) for job_id, ids in trials.items()},
         {job_id: tuple(configs.values()) for job_id, configs in configurations.items()},
         unresolved,
+        unrecorded,
         {
             job_id: tuple(efforts)
             for job_id, efforts in observed_efforts.items()

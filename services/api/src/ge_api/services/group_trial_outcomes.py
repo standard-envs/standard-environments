@@ -33,7 +33,7 @@ class JobTrialOutcomes:
     slot_count: int = 1
 
 
-def _trial_outcome() -> sa.ColumnElement[str]:
+def trial_outcome() -> sa.ColumnElement[str]:
     """The outcome class of a `Trial` row, by the rule the group card shares."""
 
     def reward(status: RewardStatus) -> sa.ColumnElement[bool]:
@@ -46,6 +46,21 @@ def _trial_outcome() -> sa.ColumnElement[str]:
 
     return outcome_class(
         Trial, errored=reward(RewardStatus.ERRORED), scored=reward(RewardStatus.SCORED)
+    )
+
+
+async def scored_trial_ids(
+    session: AsyncSession, trial_ids: Sequence[UUID]
+) -> set[UUID]:
+    """Those of *trial_ids* whose outcome class is `scored` by `trial_outcome`."""
+    if not trial_ids:
+        return set()
+    return set(
+        await session.scalars(
+            sa.select(Trial.trial_id).where(
+                Trial.trial_id.in_(trial_ids), trial_outcome() == "scored"
+            )
+        )
     )
 
 
@@ -145,7 +160,7 @@ async def read_job_trial_outcomes(
             .group_by(RunGroupAttemptExecution.job_id)
         )
     }
-    outcome = _trial_outcome()
+    outcome = trial_outcome()
     counted: dict[UUID, dict[str, int]] = {job_id: {} for job_id in jobs}
     for job_id, label, count in await session.execute(
         sa.select(Trial.job_id, outcome, sa.func.count())

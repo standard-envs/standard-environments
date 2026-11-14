@@ -304,7 +304,7 @@ it("says why an ungrouped run is not on the leaderboard under its reward", () =>
     ],
   })]} />);
 
-  expect(screen.getByRole("status", { name: "Not on the leaderboard" })).toHaveTextContent(
+  expect(screen.getByText(/^Not on the leaderboard:/)).toHaveTextContent(
     "How the run was paid for was not recorded. (1 trial)",
   );
 });
