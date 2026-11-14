@@ -425,9 +425,9 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader) {
       const text = JSON.stringify(part);
       if (text !== shown) {
         shown = text;
-        // A part whose tasks all lack a domain label has no slice to draw, so the section stays absent.
-        data = part && part.domains.length > 0 ? part : null;
         try {
+          // A part whose tasks all lack a domain label has no slice to draw, so the section stays absent.
+          data = part && part.domains.length > 0 ? part : null;
           render();
         } catch (error) {
           console.error("The Analysis section cannot draw this part", error);

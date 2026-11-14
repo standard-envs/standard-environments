@@ -702,3 +702,17 @@ test("charts kept while the part is gone draw nothing on a resize, and draw agai
     globalThis.ResizeObserver = kept;
   }
 });
+
+for (const [name, domains] of [["missing", undefined], ["null", null]]) {
+  test(`a part whose domains list is ${name} hides the section, reports it, and leaves the page drawn`, async t => {
+    const reported = t.mock.method(console, "error", () => {});
+    const content = fixture("public-analysis-part.json");
+    content.domains = domains;
+    const { root, view } = page();
+    view.setParts([...parts(), analysisPart(content)], true);
+    await settle();
+    assert.equal(section(root).hidden, true);
+    assert.equal(reported.mock.callCount(), 1);
+    assert.ok(root.querySelector("table"));
+  });
+}
