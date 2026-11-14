@@ -345,6 +345,7 @@ class LiteLlmProxyClient:
             str, tuple[float, LiteLlmProxyError]
         ] = {}
         self._platform_model_locks: dict[str, asyncio.Lock] = {}
+        self._platform_refreshes: dict[str, asyncio.Task[None]] = {}
 
     async def is_ready(self) -> bool:
         try:
@@ -552,9 +553,13 @@ class LiteLlmProxyClient:
     async def platform_models(
         self, provider: PlatformGatewayProvider
     ) -> tuple[CatalogModel, ...]:
+        """One platform provider's synced gateway rows; an expired one is served while
+        one background refresh runs, so only a process that never listed waits."""
         cached = self._platform_model_cache.get(provider.id)
         now = monotonic()
-        if cached is not None and now < cached[0]:
+        if cached is not None:
+            if now >= cached[0]:
+                self._refresh_platform_models_beside(provider, now)
             return cached[1]
         cached_error = self._platform_model_error_cache.get(provider.id)
         if cached_error is not None and now < cached_error[0]:
@@ -594,6 +599,51 @@ class LiteLlmProxyClient:
                 models,
             )
             return models
+
+    def _refresh_platform_models_beside(
+        self, provider: PlatformGatewayProvider, now: float
+    ) -> None:
+        """Start one refresh of an expired listing, unless one runs or the last failed
+        within the cache window."""
+        lock = self._platform_model_locks.setdefault(provider.id, asyncio.Lock())
+        failed = self._platform_model_error_cache.get(provider.id)
+        if provider.id in self._platform_refreshes or (
+            failed is not None and now < failed[0]
+        ):
+            return
+        task = asyncio.create_task(self._refresh_platform_models(provider, lock))
+        self._platform_refreshes[provider.id] = task
+        task.add_done_callback(
+            lambda _: self._platform_refreshes.pop(provider.id, None)
+        )
+
+    async def _refresh_platform_models(
+        self, provider: PlatformGatewayProvider, lock: asyncio.Lock
+    ) -> None:
+        """Replace the listing on success; on failure keep it and note the error, so
+        reads keep the last listing and the next try waits out the cache window."""
+        async with lock:
+            try:
+                async with asyncio.timeout(min(self._timeout, 2.0)):
+                    models = await self._load_platform_models(provider)
+            except (TimeoutError, LiteLlmProxyError) as error:
+                logger.warning(
+                    "platform gateway catalog refresh failed for %s: %s",
+                    provider.id,
+                    error,
+                )
+                self._platform_model_error_cache[provider.id] = (
+                    monotonic() + _PLATFORM_CATALOG_CACHE_SECONDS,
+                    LiteLlmProxyError(
+                        str(error) or "LiteLLM platform catalog timed out"
+                    ),
+                )
+                return
+            self._platform_model_error_cache.pop(provider.id, None)
+            self._platform_model_cache[provider.id] = (
+                monotonic() + _PLATFORM_CATALOG_CACHE_SECONDS,
+                models,
+            )
 
     async def _load_platform_models(
         self, provider: PlatformGatewayProvider

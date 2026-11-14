@@ -7,9 +7,10 @@ import logging
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Query, Request, status
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request, status
 
 from ge_api.adapters.harbor_roster import native_agent_definitions
+from ge_api.db.session import get_sessionmaker
 from ge_api.deps import (
     ApiConfig,
     CoreServices,
@@ -66,6 +67,7 @@ async def list_agents(
     registry: HarnessRegistry,
     services: CoreServices,
     request: Request,
+    background: BackgroundTasks,
     limit: Annotated[int, Query(ge=1)] = 100,
     offset: Annotated[int, Query(ge=0)] = 0,
     compact_models: Annotated[bool, Query()] = False,
@@ -87,13 +89,15 @@ async def list_agents(
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_ENTITY, "version needs the agent it picks"
         )
-    # A stale public endpoint is re-probed here, not by the user clicking refresh.
+    # A stale public endpoint is re-probed after this response; the read never waits.
     await reprobe_stale_endpoints(
         session,
         services.secrets,
         services.settings,
         services.litellm_proxy,
         user_id=principal.user_id,
+        background=background,
+        sessions=getattr(request.app.state, "sessionmaker", None) or get_sessionmaker(),
         transport=getattr(request.app.state, "endpoint_transport", None),
         resolver=getattr(request.app.state, "endpoint_resolver", None),
     )

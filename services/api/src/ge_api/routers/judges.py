@@ -12,9 +12,10 @@ from collections.abc import Sequence
 from dataclasses import replace
 from uuid import UUID
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, BackgroundTasks, Request
 from pydantic import BaseModel
 
+from ge_api.db.session import get_sessionmaker
 from ge_api.db.tables import UserCredential
 from ge_api.deps import CoreServices, CurrentUser, DbSession, ModelCatalogs
 from ge_api.services.credentials import credential_health, list_credentials
@@ -195,6 +196,7 @@ async def judge_model_catalogs(
     catalogs: ModelCatalogs,
     services: CoreServices,
     request: Request,
+    background: BackgroundTasks,
     credential_id: UUID | None = None,
 ) -> JudgeCatalogRead:
     await reprobe_stale_endpoints(
@@ -203,6 +205,8 @@ async def judge_model_catalogs(
         services.settings,
         services.litellm_proxy,
         user_id=principal.user_id,
+        background=background,
+        sessions=getattr(request.app.state, "sessionmaker", None) or get_sessionmaker(),
         transport=getattr(request.app.state, "endpoint_transport", None),
         resolver=getattr(request.app.state, "endpoint_resolver", None),
     )

@@ -1,0 +1,14 @@
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/fix-endpoint-probe-off-read-path"
+  at: "2026-11-14T23:20:10Z"
+  kind: reread
+  status: pass
+  method: "Read the endpoint-service row and lifecycle step 3 (Refresh) against services/endpoints.py reprobe_stale_endpoints, _reprobe, refresh_endpoint and _register_models at this branch's head, with the reprobe tests in test_endpoints_api.py red before and green after. The rest of the note was not re-read."
+  details: "The stale-endpoint re-probe now runs after the run-surface response on its own session with no deadline and one gateway write at a time; only connected, undated-reason, dated endpoints are candidates; a failed probe or unconfirmed registration waits for the owner's refresh."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/fix-endpoint-probe-off-read-path"
+  at: "2026-11-14T23:20:14Z"
+  kind: reread
+  status: pass
+  method: "Read the platform-provider paragraph against LiteLlmProxyClient.platform_models, _refresh_platform_models_beside and _refresh_platform_models, and the defer_models bullet against routers/agents.py and web hooks.ts useAgentRoster/useJudgeCatalog; ge-core proxy tests and the web judge-catalog test red before and green after. The rest of the note was not re-read."
+  details: "An expired platform-provider listing is served while one refresh runs; the stale-endpoint re-probe no longer holds the roster read, and the roster and judge catalog re-read on the endpoints live event."

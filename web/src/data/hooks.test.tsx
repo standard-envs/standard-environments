@@ -4608,7 +4608,7 @@ describe("usePickerRoster", () => {
     });
     expect(done).toBe(false);
     expect(models).toHaveBeenCalledTimes(2);
-    expect(streamSubjects()).toEqual(["listings:dev-contributor"]);
+    expect(streamSubjects()).toEqual(["endpoints:dev-contributor", "listings:dev-contributor"]);
     await act(async () => {
       emitChange(["listings:dev-contributor"]);
       await relisted;
@@ -4790,7 +4790,7 @@ describe("usePickerRoster", () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1_000);
     });
-    expect(streamSubjects()).toEqual(["listings:dev-contributor"]);
+    expect(streamSubjects()).toEqual(["endpoints:dev-contributor", "listings:dev-contributor"]);
     mounted.unmount();
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1);
@@ -4869,13 +4869,13 @@ describe("usePickerRoster", () => {
     });
     await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
     const reads = models.mock.calls.length;
-    expect(streamSubjects()).toEqual(["listings:dev-contributor"]);
+    expect(streamSubjects()).toEqual(["endpoints:dev-contributor", "listings:dev-contributor"]);
     await act(async () => { emitChange(["listings:dev-contributor"]); await vi.advanceTimersByTimeAsync(1); });
     expect(models).toHaveBeenCalledTimes(reads + 1);
     await act(async () => { await vi.advanceTimersByTimeAsync(LISTING_DEADLINE_MS); });
     expect(mounted.result.current.rows.get("codex")?.listingWait?.stalled).toBe(true);
     expect(models).toHaveBeenCalledTimes(reads + 1);
-    expect(streamSubjects()).toEqual([]);
+    expect(streamSubjects()).toEqual(["endpoints:dev-contributor"]);
     vi.useRealTimers();
   });
 
@@ -4986,7 +4986,7 @@ const listingRow = () => ({
         await vi.advanceTimersByTimeAsync(60_000);
       });
       expect(models).toHaveBeenCalledTimes(1);
-      expect(streamSubjects()).toEqual(["listings:dev-contributor"]);
+      expect(streamSubjects()).toEqual(["endpoints:dev-contributor", "listings:dev-contributor"]);
       for (let read = 0; read < 2; read += 1) {
         await act(async () => {
           emitChange(["listings:dev-contributor"]);
@@ -5006,7 +5006,7 @@ const listingRow = () => ({
       });
       expect(models).toHaveBeenCalledTimes(settled);
       expect(settled).toBe(3);
-      expect(streamSubjects()).toEqual([]);
+      expect(streamSubjects()).toEqual(["endpoints:dev-contributor"]);
     } finally {
       vi.useRealTimers();
     }
