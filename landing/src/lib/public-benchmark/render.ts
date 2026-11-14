@@ -219,8 +219,8 @@ function redraw(frame: HTMLElement, ...children: Node[]): void {
   const scrolled = new Map([...frame.querySelectorAll<HTMLElement>("[data-scroll]")].map(scrollOf));
   frame.replaceChildren(...children);
   for (const inner of frame.querySelectorAll<HTMLElement>("[data-scroll]")) {
-    const [left, top] = scrolled.get(inner.dataset.scroll) ?? [];
-    if (left !== undefined) [inner.scrollLeft, inner.scrollTop] = [left, top];
+    const offsets = scrolled.get(inner.dataset.scroll);
+    if (offsets) [inner.scrollLeft, inner.scrollTop] = offsets;
   }
   const control = key ? frame.querySelector<HTMLButtonElement>(`[data-focus="${key}"]`) : null;
   const beside = [...(control?.parentElement?.querySelectorAll("button") ?? [])].find(sibling => !sibling.disabled);
