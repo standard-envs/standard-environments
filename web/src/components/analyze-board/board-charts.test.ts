@@ -1247,7 +1247,7 @@ it("draws length bias one series per run group, in each group's colour", () => {
 it("draws every sector of an axis as a slice in the board's order, stripes the ninth on and names small slices on hover only", () => {
   const v = view();
   // Sector terms as `analyze_sectors` stores them: largest first, so the hues run in their validated order.
-  const term = (key: string, tasks: number) => ({ key, label: key, tasks, thin: tasks < 5, task_keys: [], low_confidence: 2, also: 1 });
+  const term = (key: string, tasks: number) => ({ key, label: key, tasks, thin: tasks < 5, task_keys: [] });
   const sizes = [40, 20, 12, 9, 6, 4, 3, 2, 2, 1];
   const axis: SectorAxis = { axis: "domain", primaries: true, unlabelled: 1, overall_order: [], cells: [], marks: [], ranks: [], balanced: [],
     terms: sizes.map((n, i) => term(`s${i}`, n)) };
@@ -1257,7 +1257,7 @@ it("draws every sector of an axis as a slice in the board's order, stripes the n
   expect(series.data.map((d) => d.itemStyle.decal !== undefined)).toEqual([...Array(8).fill(false), true, true, false]);
   // 100 tasks: 4 or more is labelled on the slice.
   expect(series.data.map((d) => d.label.show)).toEqual([true, true, true, true, true, true, false, false, false, false, false]);
-  // The terms still carry the API's two label counts (`low_confidence`, `also`); the hover card shows neither.
+  // The hover card shows no unsure-label or secondary count.
   expect(tooltipHtml(sectorPie(v, axis).opt)).not.toMatch(/Unsure labels|Also tagged here/);
   // The registry's definition, when the board has it, says what the sector means.
   expect(tooltipHtml(sectorPie(v, axis, new Map([["domain|s0", "Create or review software."]])).opt)).toContain("Create or review software.");
