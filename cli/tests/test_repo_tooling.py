@@ -955,8 +955,8 @@ def _hook_make_calls_for_change(
             input=hook_input,
             capture_output=True,
             text=True,
-            # A hung hook still fails. 2026-11-14: 5 s timed out 16 runs in three
-            # pushes at a load average of 52 to 76; alone the slowest takes 3.5 s.
+            # 2026-11-14: 5 s timed out 16 runs in three pushes at a load average of
+            # 52 to 76; alone the slowest takes 3.5 s.
             timeout=60,
         )
     raw_calls = (

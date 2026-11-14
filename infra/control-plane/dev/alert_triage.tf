@@ -56,6 +56,7 @@ resource "google_project_iam_custom_role" "alert_triage_resolver" {
   role_id     = "geAlertTriageErrorResolver"
   title       = "GE alert triage error group resolver"
   permissions = ["errorreporting.groupMetadata.get", "errorreporting.groupMetadata.update"]
+  depends_on  = [google_project_service.required]
 }
 
 resource "google_project_iam_member" "alert_triage_resolver_resolves" {
