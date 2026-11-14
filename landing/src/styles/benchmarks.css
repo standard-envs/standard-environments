@@ -21,11 +21,7 @@
 .headSorts { display: flex; gap: 12px; margin-top: 3px; color: var(--muted); font-size: 12px; font-weight: 500; }
 .modelCell { white-space: nowrap; }
 .modelName { display: block; font-weight: 600; }
-.modelMeta, .cellNote, .coverageNote { display: block; color: var(--muted); }
-.modelMeta { margin-top: 1px; font-size: 12.5px; }
-.cellNote, .coverageNote { margin-top: 2px; font-size: 11.5px; line-height: 1.3; }
-/* Review note: a wrap width that sets the note in two lines under its count, not a rule 12 cap. */
-.coverageNote { max-width: 9em; margin-left: auto; white-space: normal; }
+.modelMeta { display: block; margin-top: 1px; color: var(--muted); font-size: 12.5px; }
 .tableWrap .boardTable .pinRank { position: sticky; left: 0; z-index: 1; box-sizing: border-box; width: var(--rank-w); min-width: var(--rank-w); background: var(--bg); }
 .tableWrap .boardTable .pinModel { position: sticky; left: var(--rank-w); z-index: 1; background: var(--bg); }
 .tableWrap .boardTable th.pinRank, .tableWrap .boardTable th.pinModel { z-index: 2; background: var(--raised); }
