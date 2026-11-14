@@ -12,6 +12,7 @@ from typing import Any
 import jwt
 from exchange import Access, Answer, Call, Log, stamp
 from fake_github_gh import SCOPES, Gh, Git, new_pull
+from fake_github_rounds import INVALID, WRITES, Rounds
 
 # Review (headless, 2026-11-14), not changed: this is no cap of ours. It is GitHub's rule for an
 # assertion ("The time must be no more than 10 minutes into the future", its JWT page), the one
@@ -66,7 +67,8 @@ class GithubRest:
         self._lock = threading.Lock()
         repos = sorted({repo for held in self._installations.values() for repo in held})
         self._git = git
-        self._gh = Gh(self._pulls, self._users, repos, git, clock) if git else None
+        self._rounds = Rounds(self._pulls, self._users, clock)
+        self._gh = Gh(self._pulls, self._users, repos, git, clock, self._rounds) if git else None
 
     def open_pull(
         self,
@@ -100,6 +102,25 @@ class GithubRest:
             self._comments += 1
             row = {"id": self._comments, "author": author, "body": body, "created": stamp(self._clock())}
             self._pulls[(repo, number)]["comments"].append(row)
+
+    def add_thread(
+        self, repo: str, number: int, *, author: str, body: str, path: str, line: int, start_line: int | None = None
+    ) -> str:
+        """Open a review thread on a pull request's file, as the world does when a reviewer comments on a line.
+        Returns the thread's id, the one `resolveReviewThread` takes."""
+        with self._lock:
+            if (repo, number) not in self._pulls:
+                raise ValueError(f"{repo} has no pull request {number}")
+            return self._rounds.add_thread(
+                repo, number, author=author, body=body, path=path, line=line, start_line=start_line
+            )
+
+    def add_review(self, repo: str, number: int, *, author: str, body: str, state: str = "COMMENTED") -> None:
+        """File a review with a body of its own on a pull request, as the world does when a reviewer submits one."""
+        with self._lock:
+            if (repo, number) not in self._pulls:
+                raise ValueError(f"{repo} has no pull request {number}")
+            self._rounds.add_review(repo, number, author=author, body=body, state=state)
 
     def close_pull(self, repo: str, number: int, *, merged: bool) -> None:
         """Close a pull request, merged or not, as the world does when its owner acts."""
@@ -156,6 +177,9 @@ class GithubRest:
             return self._mint(int(mint.group(1)), bearer if scheme == "Bearer" else "", call.json())
         if call.method == "GET" and pull:
             return {"call": "pull"}, self._read_pull(pull.group(1), int(pull.group(2)), bearer)
+        round_call = self._rounds.match(call.method, call.path)
+        if round_call:
+            return self._round(*round_call, bearer, call.json())
         asked = (call.method, call.path)
         if asked not in (("GET", "/user"), ("GET", "/"), ("POST", "/graphql")) or (
             asked[1] != "/user" and not self._gh
@@ -171,6 +195,20 @@ class GithubRest:
             return {"call": "user"}, Answer(200, user)
         assert self._gh is not None  # the route check above lets `/` and `/graphql` through only with it
         return ({"call": "root"}, self._gh.root()) if kind == "root" else self._gh.graphql(user, call.json())
+
+    def _round(self, kind: str, repo: str, ids: list[int], bearer: str, body: Any) -> tuple[dict[str, Any], Answer]:
+        """A review-round call: a sign-in reads and writes on its own repositories, a live App token only reads.
+        The fake holds no login for the App, so a write by its token is a 403 whatever the token was minted with."""
+        entry = {"call": kind, "repo": repo}
+        user, token = self._users.get(bearer), self._tokens.get(bearer) or {"expiry": 0}
+        if user is None and self._clock() >= token["expiry"]:
+            return entry, Answer(401, BAD_CREDENTIALS)
+        if not (repo.split("/")[0] == user["login"] if user else repo in token["repositories"]):
+            return entry, Answer(404, NOT_FOUND)
+        if user is None and (kind in WRITES or "pull_requests" not in token["permissions"]):
+            return entry, Answer(403, FORBIDDEN)
+        said, answer = self._rounds.run(kind, repo, ids, user["login"] if user else "", body)
+        return entry | said, answer or Answer(404, NOT_FOUND)
 
     def _signed_by_the_app(self, assertion: str) -> bool:
         """Whether GitHub would take the assertion: the App's key and id, and dates good on this fake's clock."""
@@ -210,7 +248,7 @@ class GithubRest:
             or any(level not in ("read", "write") for level in permissions.values())
             or any(not isinstance(name, str) or name not in held for name in asked)
         ):
-            return entry, Answer(422, {"message": "Validation Failed", "status": "422"})
+            return entry, Answer(422, INVALID)
         token = f"ghs_eval{len(self._tokens) + 1:028d}"
         granted = {"metadata": "read", **permissions}
         expiry = self._clock() + TOKEN_SECONDS

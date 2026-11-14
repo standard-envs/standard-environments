@@ -71,7 +71,7 @@ Recorded on 2026-11-14 with `GH_DEBUG=api` and gh against github.com; the reques
 - A commit's author is a signed-in account only when its email is that account's `<id>+<login>@users.noreply.github.com`.
 - An open pull request's head commit and commits are copied from git when it is opened and again on every GraphQL call, so they outlive a deleted branch. A push followed by a delete with no call in between leaves the copy from before that push. The fake learns of a push only at the next call: a head that grew and was merged in between is listed whole, but one rewritten and then merged between two calls is listed as the old commits plus the new. Deleting a head branch does not close its pull request here.
 - `first:` on a list is not applied: a world holds a handful of rows, all are returned and `hasNextPage` is false.
-- A comment is added by the world (`add_comment`); `gh pr comment` and every review-kit call (`github-review-rounds.md`) have no fake yet.
+- A comment is added by the world (`add_comment`). The review kit's thread reads, reply and resolve are answered (`github-review-rounds.md`, "What the fake answers"); `gh pr comment` and the kit's snapshot calls have no fake yet.
 - Real `gh` has not been run against the fake: it speaks HTTPS to its host only, so that waits for the server that puts the fakes on their hosts.
 
 ## Not known yet

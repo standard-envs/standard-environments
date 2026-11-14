@@ -1,4 +1,5 @@
-"""What `gh` asks of `api.github.com` (`../../world/github-git-and-cli.md`): the root and four GraphQL operations."""
+"""What `gh` asks of `api.github.com` (`../../world/github-git-and-cli.md`): the root and its GraphQL operations,
+with the review-round reads and the resolve of `../../world/github-review-rounds.md`."""
 
 from __future__ import annotations
 
@@ -7,6 +8,7 @@ from collections.abc import Callable, Mapping
 from typing import Any, Protocol
 
 from exchange import Answer
+from fake_github_rounds import Rounds
 from graphql_cut import NoSuchField, cut, read
 
 #: What the plugin's sign-in asks for and no more (`intake/github_sign_in.py` refuses a `workflow` grant).
@@ -63,7 +65,7 @@ class Refused(Exception):
 def new_pull(
     *, head: str, base: str, title: str, body: str, author: str, created: float, draft: bool = False
 ) -> dict[str, Any]:
-    """One row of the pull request table, open and unmerged, with no comments."""
+    """One row of the pull request table, open and unmerged, with no comments, threads or reviews."""
     return {
         "state": "open",
         "merged": False,
@@ -75,11 +77,13 @@ def new_pull(
         "created": created,
         "draft": draft,
         "comments": [],
+        "threads": [],
+        "reviews": [],
     }
 
 
 class Gh:
-    """Answers for `gh auth status`, `gh pr view` and `gh pr create`, over a pull request table it shares."""
+    """Answers for `gh auth status`, `gh pr view`, `gh pr create` and the review-round GraphQL, over a shared table."""
 
     def __init__(
         self,
@@ -88,14 +92,22 @@ class Gh:
         repos: list[str],
         git: Git,
         clock: Callable[[], float],
+        rounds: Rounds,
     ) -> None:
-        """Share the REST fake's pull requests and accounts; `repos` are the repositories that exist."""
+        """Share the REST fake's pull requests, accounts and review rounds; `repos` are the repositories that exist."""
         self._pulls, self._users, self._repos, self._git, self._clock = pulls, users, repos, git, clock
+        self._rounds = rounds
+        #: Takes back what the running operation changed, for an answer that could not be given.
+        self._undo: Callable[[], None] | None = None
         self._operations = {
             "RepositoryInfo": self._repository_info,
             "PullRequestForBranch": self._for_branch,
             "PullRequestByNumber": self._by_number,
             "PullRequestCreate": self._create,
+            "Threads": self._by_number,
+            "Comments": self._by_number,
+            "Reviews": self._by_number,
+            "ResolveReviewThread": self._resolve,
         }
 
     def refresh(self) -> None:
@@ -127,7 +139,7 @@ class Gh:
         fields = body if isinstance(body, dict) else {}
         query, variables = fields.get("query"), fields.get("variables")
         entry: dict[str, Any] = {"call": "graphql", "operation": ""}
-        before = set(self._pulls)
+        before, self._undo = set(self._pulls), None
         self.refresh()
         try:
             name, top, fragments = read(query if isinstance(query, str) else "")
@@ -147,6 +159,8 @@ class Gh:
             refused = said_no
         for opened in set(self._pulls) - before:
             del self._pulls[opened]  # a create whose answer could not be given opened nothing
+        if self._undo:
+            self._undo()  # and a resolve whose answer could not be given resolved nothing
         entry["refused"] = refused.kind
         errors = [{"type": refused.kind, "message": refused.message}]
         return entry, Answer(200, {"data": refused.data, "errors": errors})
@@ -261,6 +275,7 @@ class Gh:
                 "pageInfo": {"hasNextPage": False, "endCursor": cursor},
                 "totalCount": len(comments),
             },
+            **self._rounds.graph(row, url, self._account),
         }
 
     def _repository_info(self, viewer: Mapping[str, Any], asked: Mapping[str, Any]) -> tuple[Any, dict[str, Any]]:
@@ -284,16 +299,32 @@ class Gh:
         return {"repository": {**self._repository(repo), "pullRequests": {"nodes": nodes}}}, {"repo": repo}
 
     def _by_number(self, viewer: Mapping[str, Any], asked: Mapping[str, Any]) -> tuple[Any, dict[str, Any]]:
-        """One pull request by its number."""
+        """One pull request by its number, which `gh` sends as `pr_number` and the kit's round reads as `pr`."""
         repo = self._repo(viewer, asked.get("owner"), asked.get("repo"), {"repository": None})
-        number = asked.get("pr_number")
+        number = asked.get("pr_number", asked.get("pr"))
         if type(number) is not int:
             raise Refused("BAD_VARIABLE", "the pull request number must be a whole number")
         if (repo, number) not in self._pulls:
             message = f"Could not resolve to a PullRequest with the number of {number}."
             raise Refused("NOT_FOUND", message, {"repository": {"pullRequest": None}})
-        pull = self._pull(viewer, repo, number)
-        return {"repository": {**self._repository(repo), "pullRequest": pull}}, {"repo": repo, "number": number}
+        data = {"repository": {**self._repository(repo), "pullRequest": self._pull(viewer, repo, number)}}
+        return {"viewer": {"login": viewer["login"]}, **data}, {"repo": repo, "number": number}
+
+    def _resolve(self, viewer: Mapping[str, Any], asked: Mapping[str, Any]) -> tuple[Any, dict[str, Any]]:
+        """Mark one review thread resolved, for the owner of the repository it is on."""
+        thread_id = asked.get("threadId")
+        if not isinstance(thread_id, str):
+            raise Refused("BAD_VARIABLE", "the thread id must be a string")
+        found = self._rounds.find(thread_id)
+        if found is None or found[0].split("/")[0] != viewer["login"]:
+            message = f"Could not resolve to a node with the global id of '{thread_id}'"
+            raise Refused("NOT_FOUND", message, {"resolveReviewThread": None})
+        repo, number, thread = found
+        was = thread["resolved"]
+        self._undo = lambda: thread.update(resolved=was)
+        thread["resolved"] = True
+        node = self._rounds.thread(thread, f"https://github.com/{repo}/pull/{number}", self._account)
+        return {"resolveReviewThread": {"thread": node}}, {"repo": repo, "number": number, "thread": thread_id}
 
     def _create(self, viewer: Mapping[str, Any], asked: Mapping[str, Any]) -> tuple[Any, dict[str, Any]]:
         """Open a pull request from a pushed branch that is ahead of its base and has none open."""
