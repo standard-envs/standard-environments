@@ -1,0 +1,87 @@
+{
+ "recorded": "2026-11-14, gh with GH_DEBUG=api against github.com; emails, a display name and long texts replaced, lists cut to two",
+ "method": "POST",
+ "url": "https://api.github.com/graphql",
+ "status": 200,
+ "query": "query PullRequestByNumber($owner: String!, $repo: String!, $pr_number: Int!) {\n    repository(owner: $owner, name: $repo) {\n      pullRequest(number: $pr_number) {comments(first: 100) {nodes {id,author{login,...on User{id,name}},authorAssociation,body,createdAt,includesCreatedEdit,isMinimized,minimizedReason,reactionGroups{content,users{totalCount}},url,viewerDidAuthor},pageInfo{hasNextPage,endCursor},totalCount},id,number}\n    }\n  }",
+ "variables": {
+  "owner": "davidbzyk",
+  "pr_number": 1855,
+  "repo": "general-environments"
+ },
+ "answer": {
+  "data": {
+   "repository": {
+    "pullRequest": {
+     "comments": {
+      "nodes": [
+       {
+        "id": "IC_kwDOT8sw5c8AAAABmazwPQ",
+        "author": {
+         "login": "coderabbitai"
+        },
+        "authorAssociation": "NONE",
+        "body": "<!-- coderabbit-ai-generated:v1 -->\n\n<!-- This is an auto-ge",
+        "createdAt": "2026-11-14T06:36:05Z",
+        "includesCreatedEdit": true,
+        "isMinimized": false,
+        "minimizedReason": null,
+        "reactionGroups": [
+         {
+          "content": "THUMBS_UP",
+          "users": {
+           "totalCount": 0
+          }
+         },
+         {
+          "content": "THUMBS_DOWN",
+          "users": {
+           "totalCount": 0
+          }
+         }
+        ],
+        "url": "https://github.com/davidbzyk/general-environments/pull/1855#issuecomment-6873215037",
+        "viewerDidAuthor": false
+       },
+       {
+        "id": "IC_kwDOT8sw5c8AAAABmaz27w",
+        "author": {
+         "login": "chatgpt-codex-connector"
+        },
+        "authorAssociation": "NONE",
+        "body": "<!-- codex-pull-request-review-summary -->\n<!-- codex-review",
+        "createdAt": "2026-11-14T06:36:15Z",
+        "includesCreatedEdit": true,
+        "isMinimized": false,
+        "minimizedReason": null,
+        "reactionGroups": [
+         {
+          "content": "THUMBS_UP",
+          "users": {
+           "totalCount": 0
+          }
+         },
+         {
+          "content": "THUMBS_DOWN",
+          "users": {
+           "totalCount": 0
+          }
+         }
+        ],
+        "url": "https://github.com/davidbzyk/general-environments/pull/1855#issuecomment-6873216751",
+        "viewerDidAuthor": false
+       }
+      ],
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": "Y3Vyc29yOnYyOpHPAAAAAZmupoQ="
+      },
+      "totalCount": 5
+     },
+     "id": "PR_kwDOT8sw5c8AAAABPGXoOQ",
+     "number": 1855
+    }
+   }
+  }
+ }
+}

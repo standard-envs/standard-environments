@@ -1,0 +1,27 @@
+{
+ "recorded": "2026-11-14, gh with GH_DEBUG=api against github.com; emails, a display name and long texts replaced, lists cut to two",
+ "method": "POST",
+ "url": "https://api.github.com/graphql",
+ "status": 200,
+ "query": "query PullRequestForBranch($owner: String!, $repo: String!, $headRefName: String!, $states: [PullRequestState!]) {\n    repository(owner: $owner, name: $repo) {\n      pullRequests(headRefName: $headRefName, states: $states, first: 30, orderBy: { field: CREATED_AT, direction: DESC }) {\n        nodes {url,id,number,state,baseRefName,headRefName,isCrossRepository,headRepositoryOwner{id,login,...on User{name}}}\n      }\n      defaultBranchRef { name }\n    }\n  }",
+ "variables": {
+  "headRefName": "alert-triage-eval-fake-github-git",
+  "owner": "davidbzyk",
+  "repo": "general-environments",
+  "states": [
+   "OPEN"
+  ]
+ },
+ "answer": {
+  "data": {
+   "repository": {
+    "pullRequests": {
+     "nodes": []
+    },
+    "defaultBranchRef": {
+     "name": "main"
+    }
+   }
+  }
+ }
+}

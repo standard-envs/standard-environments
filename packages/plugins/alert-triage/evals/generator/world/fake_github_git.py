@@ -8,12 +8,13 @@ import subprocess
 import threading
 from base64 import b64decode
 from collections.abc import Callable
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 # Review (headless, 2026-11-14), not changed: every fake imports `exchange` by this one name from
 # the world folder (`at_support.world_module` does the same), so there is one `Call` and one `Answer`.
-from exchange import Access, Answer, Call, Log
+from exchange import Access, Answer, Call, Log, stamp
 
 ROUTE = re.compile(r"/([^/]+/[^/]+?)(?:\.git)?/(info/refs|git-upload-pack|git-receive-pack)")
 TEXT = {"Content-Type": "text/plain; charset=utf-8"}
@@ -39,6 +40,27 @@ class GithubGit:
         """Every branch and tag of `repo` with the commit it points at, as a verifier reads them."""
         listed = self._git(repo, "for-each-ref", "--format=%(refname) %(objectname)").stdout.decode()
         return dict(line.split(" ") for line in listed.splitlines())
+
+    def holds(self, repo: str) -> bool:
+        """Whether a copy of `repo` is served here."""
+        return (self._root / f"{repo}.git").is_dir()
+
+    def default_branch(self, repo: str) -> str:
+        """The branch `repo` opens on: where its HEAD points."""
+        return self._git(repo, "symbolic-ref", "--short", "HEAD").stdout.decode().strip()
+
+    def commits(self, repo: str, base: str, head: str) -> list[dict[str, str]]:
+        """The commits commit `head` has that commit `base` does not, oldest first, dates in UTC."""
+        names = ("oid", "name", "email", "authored", "committed", "headline", "body")
+        style = "--format=%H%x00%an%x00%ae%x00%aI%x00%cI%x00%s%x00%b"
+        listed = self._git(repo, "log", "-z", "--reverse", style, f"{base}..{head}", "--").stdout.decode()
+        cells = listed.split("\x00")[:-1] if listed else []  # NUL is the one byte a message cannot hold
+        rows = [dict(zip(names, cells[at : at + len(names)], strict=True)) for at in range(0, len(cells), len(names))]
+        for row in rows:
+            row["body"] = row["body"].strip("\n")
+            for date in ("authored", "committed"):
+                row[date] = stamp(datetime.fromisoformat(row[date]).timestamp())
+        return rows
 
     def answer(self, call: Call) -> Answer:
         """Answer one request, one at a time, and log it without the credential it carried."""
@@ -66,7 +88,7 @@ class GithubGit:
         level = self._level(call.headers.get("authorization", ""), repo)
         if level is None:
             return entry, Answer(401, b"Invalid username or token.\n", SIGN_IN)
-        if level not in ("read", "write") or not (self._root / f"{repo}.git").is_dir():
+        if level not in ("read", "write") or not self.holds(repo):
             return entry, Answer(404, NOT_FOUND, TEXT)
         if service == "git-receive-pack" and level != "write":
             return entry, Answer(403, f"Permission to {repo}.git denied.\n".encode(), TEXT)
