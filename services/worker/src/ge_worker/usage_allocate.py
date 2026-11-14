@@ -153,15 +153,13 @@ def _shape(row: ComputeUsageAttempt) -> AttemptShape:
 
 async def write_estimates(session: AsyncSession) -> int:
     """An estimate for each closed attempt that has none and whose shape is priced."""
-    estimated = sa.select(ComputeUsageAmount.attempt_id).where(
-        ComputeUsageAmount.kind == AmountKind.ESTIMATE
+    estimated = sa.exists().where(
+        ComputeUsageAmount.attempt_id == ComputeUsageAttempt.attempt_id,
+        ComputeUsageAmount.kind == AmountKind.ESTIMATE,
     )
     pending = await _attempts(
         session,
-        [
-            ComputeUsageClose.attempt_id.is_not(None),
-            ComputeUsageAttempt.attempt_id.not_in(estimated),
-        ],
+        [ComputeUsageClose.attempt_id.is_not(None), ~estimated],
     )
     if not pending:
         return 0
@@ -212,8 +210,10 @@ async def write_billed(session: AsyncSession) -> int:
     not yet matched: its `batch-job-id` attempt exactly, else its job and phase's
     closed attempts split by tracked seconds (KTD9). A line waits while a matching
     attempt is still open; one whose job has no attempt stays unattributed."""
-    matched = sa.select(ComputeUsageAmount.bill_line_id).where(
-        ComputeUsageAmount.bill_line_id.is_not(None)
+    # `NOT EXISTS` lets Postgres anti-join; it scans a `NOT IN` list again for each
+    # row once the list outgrows `work_mem`.
+    matched = sa.exists().where(
+        ComputeUsageAmount.bill_line_id == ComputeBillLine.line_id
     )
     unmatched = (
         ComputeBillLine.cost_class == CostClass.RUN_COMPUTE,
@@ -221,7 +221,7 @@ async def write_billed(session: AsyncSession) -> int:
             ComputeBillLine.batch_job_id.is_not(None),
             ComputeBillLine.ge_job_id.is_not(None),
         ),
-        ComputeBillLine.line_id.not_in(matched),
+        ~matched,
     )
     lines = list(
         await session.scalars(

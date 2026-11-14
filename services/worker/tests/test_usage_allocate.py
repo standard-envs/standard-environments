@@ -20,7 +20,12 @@ from ge_api.db.tables import (
 from ge_core.metering.cost_classes import CostClass
 from ge_core.metering.payer import PAYER_RULE_VERSION, AttemptOutcome, Payer
 from ge_core.metering.usage import AmountKind, UsageSource
-from ge_worker.usage_allocate import allocate_usage, split_cents, write_billed
+from ge_worker.usage_allocate import (
+    allocate_usage,
+    split_cents,
+    write_billed,
+    write_estimates,
+)
 
 JOB = "c50ca9ba-6026-41cb-9d33-11a235d6316e"
 #: 2026-08-01 10:00 in Los Angeles, the bill's day.
@@ -519,3 +524,29 @@ async def test_a_pass_writes_exact_and_split_amounts_in_one_batch(
         sa.event.remove(isolated_engine.sync_engine, "before_cursor_execute", record)
 
     assert len(inserts) == 1
+
+
+async def test_a_pass_finds_its_waiting_rows_by_anti_join(
+    sessions, isolated_engine
+) -> None:
+    """No read asks `NOT IN` of a subquery, which Postgres scans again for each row
+    once the list outgrows `work_mem`."""
+    await _attempt(sessions, "ge-one-agent", 10)
+    await _bill(sessions, 100, batch_job_id="ge-one-agent")
+    reads: list[str] = []
+
+    def record(conn, cursor, statement, *_) -> None:  # noqa: ANN001, ANN002
+        """Keep each read."""
+        if statement.startswith("SELECT"):
+            reads.append(statement)
+
+    sa.event.listen(isolated_engine.sync_engine, "before_cursor_execute", record)
+    try:
+        async with sessions() as session, session.begin():
+            await write_estimates(session)
+            assert await write_billed(session) == 1
+    finally:
+        sa.event.remove(isolated_engine.sync_engine, "before_cursor_execute", record)
+
+    assert reads
+    assert not [read for read in reads if "NOT IN (SELECT" in read]

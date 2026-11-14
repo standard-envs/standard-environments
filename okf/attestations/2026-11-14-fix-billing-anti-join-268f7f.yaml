@@ -1,0 +1,7 @@
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/fix-billing-anti-join"
+  at: "2026-11-14T17:18:11Z"
+  kind: reread
+  status: pass
+  method: "Re-read the first two paragraphs of 'The bill' against services/worker/src/ge_worker/usage_allocate.py (write_estimates, write_billed, _line_attempts, _attempts) and billing_job.py's run_pass; checked the 6-hour schedule (gcloud scheduler: 30 */6 * * *), the job's 21600 s timeout and the 2026-11-14 executions (cvtzm and wkfmt timed out, flcc4 cancelled 17:11Z) with gcloud, the 4 MB work_mem and the 212,079-row matched list with EXPLAIN on production, and Cloud SQL CPU from Cloud Monitoring. The rest of the note was not re-read."
+  details: "The bill section says write_billed and write_estimates find waiting rows with NOT EXISTS, and records the 2026-11-14 passes that NOT IN made scan the matched list once per bill line."
