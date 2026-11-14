@@ -1,0 +1,65 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-landing-analysis"
+  at: "2026-11-14T05:34:00Z"
+  kind: reread
+  status: pass
+  method: "Re-read 'The public site's listing' against landing/src/lib/public-benchmark/analysis.ts and render.ts and the 20 tests in landing/tests/public-analysis.test.mjs; the hold sentence was checked against the writer's own text on origin/feat/public-analysis-part. The note's other sections were not re-read."
+  details: "Public listing (2026-11-14): a paragraph says how the page draws the analysis part as the Analysis section (pie of labelled tasks, domain pick, bars per listed capability, 'scored on n of N tasks', hold wording, live update in place, lazy chart load)."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/feat-landing-analysis"
+  at: "2026-11-14T05:34:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because landing/** changed. Read the se-landing paragraph (deploy-landing.yml build and deploy on landing/** merges) and the release healer's landing rule: the change adds a lazily loaded ECharts chunk to the same Astro build and alters no deploy step. The rest of the runbook was not read."
+- note: "okf/research/aikido-2026-10-20.md"
+  by: "claude/feat-landing-analysis"
+  at: "2026-11-14T05:34:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because landing/pnpm-lock.yaml changed. Searched both notes for landing, override and tslib: the lock only gains echarts 6.1.0 (2026-05-19), zrender 6.1.0 (2026-05-04) and echarts' exact tslib 2.3.0; the sharp, tinypool and undici overrides are unchanged and cli/tests/test_aikido_dependency_floors.py passes (61). Advisory tables were not re-read."
+- note: "okf/research/aikido-undici-2026-11-03.md"
+  by: "claude/feat-landing-analysis"
+  at: "2026-11-14T05:34:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because landing/pnpm-lock.yaml changed. Searched both notes for landing, override and tslib: the lock only gains echarts 6.1.0 (2026-05-19), zrender 6.1.0 (2026-05-04) and echarts' exact tslib 2.3.0; the sharp, tinypool and undici overrides are unchanged and cli/tests/test_aikido_dependency_floors.py passes (61). Advisory tables were not re-read."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-landing-analysis"
+  at: "2026-11-14T05:34:03Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because okf/datasets/custom-benchmarks.md changed. Searched both for public, listing and landing: neither describes the public listing page, so the new paragraph touches nothing they state. Bodies were not re-read."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/feat-landing-analysis"
+  at: "2026-11-14T05:34:03Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because okf/datasets/custom-benchmarks.md changed. Searched both for public, listing and landing: neither describes the public listing page, so the new paragraph touches nothing they state. Bodies were not re-read."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-landing-analysis"
+  at: "2026-11-14T07:26:44Z"
+  kind: reread
+  status: pass
+  method: "Re-read 'The public site's listing' Analysis paragraph against landing/src/lib/public-benchmark/analysis.ts after the third review round and the 38 tests in landing/tests/public-analysis.test.mjs; the note's other sections were not re-read."
+  details: "Public listing (2026-11-14): the shown domain and capability, picked or default, stay through live updates; a capability no model has a score on says so; chart code that cannot load or start leaves the scores as a visible table and hides the empty pie ring."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/feat-landing-analysis"
+  at: "2026-11-14T08:01:04Z"
+  kind: reread
+  status: pass
+  method: "Read the NODE_PACKAGES/NODE_PACKAGE_INPUTS passages in both notes against NODE_PACKAGE_INPUTS and node_packages in scripts/run_touched_tests.py; test_the_app_sector_hues_also_run_the_landing_package failed before the row and passes after. The rest of each runbook was not re-read."
+  details: "Landing reads the sector hues (2026-11-14): web/src/components/analyze-board/board-theme.ts joins brand-mark.tsx in NODE_PACKAGE_INPUTS['landing/'], so a change to the app's hues runs landing's tests, where the Analysis pie's hue test fails on drift."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/feat-landing-analysis"
+  at: "2026-11-14T08:01:04Z"
+  kind: reread
+  status: pass
+  method: "Read the NODE_PACKAGES/NODE_PACKAGE_INPUTS passages in both notes against NODE_PACKAGE_INPUTS and node_packages in scripts/run_touched_tests.py; test_the_app_sector_hues_also_run_the_landing_package failed before the row and passes after. The rest of each runbook was not re-read."
+  details: "Landing reads the sector hues (2026-11-14): web/src/components/analyze-board/board-theme.ts joins brand-mark.tsx in NODE_PACKAGE_INPUTS['landing/'], so a change to the app's hues runs landing's tests, where the Analysis pie's hue test fails on drift."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-landing-analysis"
+  at: "2026-11-14T08:29:54Z"
+  kind: reread
+  status: pass
+  method: "Re-read 'The public site's listing' Analysis paragraph against landing/src/lib/public-benchmark/analysis.ts after the fourth review round and the 43 tests in landing/tests/public-analysis.test.mjs; the note's other sections were not re-read."
+  details: "Public listing (2026-11-14): a part whose domains list is empty, because no task has a domain label, leaves the section absent without reporting an error."

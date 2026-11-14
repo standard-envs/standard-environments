@@ -19,20 +19,23 @@ const RUN = { agents: ["codex"], nAttempts: 1, sandbox: "docker" };
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
 vi.mock("@/app/(app)/runs/benchmark-run-launcher", () => ({
-  BenchmarkRunLauncher: ({ campaign, source, selectedTaskCount, totalTaskCount, onLaunchingChange }: { campaign: { action: string; notice: ReactNode; submit: (run: unknown, key: string) => Promise<void> }; source: { kind: string; id: string }; selectedTaskCount: number; totalTaskCount: number; onLaunchingChange: (launching: boolean) => void }) => (
+  BenchmarkRunLauncher: ({ campaign, source, selectedTaskCount, totalTaskCount, onLaunchingChange }: { campaign: { action: string; notice: ReactNode; beside?: ReactNode; submit: (run: unknown, key: string) => Promise<void> }; source: { kind: string; id: string }; selectedTaskCount: number; totalTaskCount: number; onLaunchingChange: (launching: boolean) => void }) => (
     <div>
       <p>launching {selectedTaskCount} of {totalTaskCount}</p>
       <p>source {source.kind}:{source.id}</p>
       <p>{campaign.notice}</p>
-      <button
-        type="button"
-        onClick={() => {
-          onLaunchingChange(true);
-          void campaign.submit(RUN, "key").catch(() => undefined).finally(() => onLaunchingChange(false));
-        }}
-      >
-        {campaign.action}
-      </button>
+      <div>
+        <button
+          type="button"
+          onClick={() => {
+            onLaunchingChange(true);
+            void campaign.submit(RUN, "key").catch(() => undefined).finally(() => onLaunchingChange(false));
+          }}
+        >
+          {campaign.action}
+        </button>
+        {campaign.beside}
+      </div>
     </div>
   ),
 }));
@@ -109,7 +112,7 @@ describe("CampaignStart", () => {
     const launch = vi.spyOn(campaignsApi, "launchCampaignRange").mockResolvedValue({ campaignId: "c1", claimed: 63 });
     renderStart();
 
-    expect(screen.getByText("10 of 10 open")).toBeInTheDocument();
+    expect(screen.getByText("10 of 63 open")).toBeInTheDocument();
     await userEvent.setup().click(screen.getByRole("button", { name: "Start campaign" }));
 
     await waitFor(() => expect(push).toHaveBeenCalledWith("/campaigns/c1"));
@@ -135,25 +138,48 @@ describe("CampaignStart", () => {
     expect(launch.mock.calls[0]?.[0]).toMatchObject({ fromOrdinal: 0, toOrdinal: 49 });
   });
 
-  it("runs the starter's range at once when Run immediately is ticked", async () => {
+  it("runs the starter's range at once when Run immediately, beside Start campaign, is pressed", /** Issue 1797: it was a checkbox far above the button. */ async () => {
     const launch = vi.spyOn(campaignsApi, "launchCampaignRange").mockResolvedValue({ campaignId: "c1", claimed: 10 });
     renderStart();
     const user = userEvent.setup();
-    expect(screen.getByText(/Pledged tasks wait/)).toBeInTheDocument();
+    const runNow = screen.getByRole("button", { name: "Run immediately", pressed: false });
+    expect(runNow.parentElement).toBe(screen.getByRole("button", { name: "Start campaign" }).parentElement);
+    expect(screen.queryByRole("checkbox", { name: "Run immediately" })).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole("checkbox", { name: "Run immediately" }));
+    await user.click(runNow);
 
-    expect(screen.queryByText(/Pledged tasks wait/)).not.toBeInTheDocument();
-    expect(screen.getByText(/start as soon as you press Start campaign/)).toBeInTheDocument();
+    expect(runNow).toHaveAttribute("aria-pressed", "true");
     await user.click(screen.getByRole("button", { name: "Start campaign" }));
     await waitFor(() => expect(launch).toHaveBeenCalled());
     expect(launch.mock.calls[0]?.[0]).toMatchObject({ runImmediately: true });
   });
 
-  it("tells each pledger the key is their own and the judge is the campaign's", () => {
+  it("waits for every pledge again when Run immediately is pressed a second time", /** A starter can undo an accidental press before launching. */ async () => {
+    const launch = vi.spyOn(campaignsApi, "launchCampaignRange").mockResolvedValue({ campaignId: "c1", claimed: 10 });
+    renderStart();
+    const user = userEvent.setup();
+    const runNow = screen.getByRole("button", { name: "Run immediately", pressed: false });
+
+    await user.click(runNow);
+    await user.click(runNow);
+
+    expect(runNow).toHaveAttribute("aria-pressed", "false");
+    await user.click(screen.getByRole("button", { name: "Start campaign" }));
+    await waitFor(() => expect(launch).toHaveBeenCalled());
+    expect(launch.mock.calls[0]?.[0]).not.toHaveProperty("runImmediately");
+  });
+
+  it("shows no notice: not what is public, keys, the judge or when tasks start", /** The owner removed every notice from the campaign forms; the guide explains instead. */ () => {
     renderStart();
 
-    expect(screen.getByText(/your own API key or sign-in\. The judge and its reasoning level are set when the campaign starts/)).toBeInTheDocument();
+    expect(screen.queryByText(/are public to|own API key or sign-in|Compute is metered|Pledged tasks wait|tasks start as soon as/)).not.toBeInTheDocument();
+  });
+
+  it("opens on the benchmark picker with no intro paragraph", /** What a campaign is lives in the Campaigns guide, not above the picker. */ () => {
+    renderStart();
+
+    expect(screen.queryByText(/A campaign splits one Library or Community benchmark/)).not.toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Benchmark" })).toBeInTheDocument();
   });
 
   it("lands a duplicate on the open campaign, carrying what differs", async () => {
@@ -210,12 +236,6 @@ describe("CampaignStart", () => {
     expect(screen.getByRole("combobox", { name: "Benchmark" })).toBeDisabled();
     expect(screen.getByRole("spinbutton", { name: "To" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Close" })).toBeDisabled();
-  });
-
-  it("states the name rule before anything launches", () => {
-    renderStart();
-
-    expect(screen.getByText(/Your display name, these tasks' transcripts and their scores are public/)).toBeInTheDocument();
   });
 
   it("switches to Community benchmarks in place, clearing the pick", async () => {

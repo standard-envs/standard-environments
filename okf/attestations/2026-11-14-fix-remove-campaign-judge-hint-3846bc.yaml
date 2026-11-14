@@ -1,0 +1,14 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/fix-remove-campaign-judge-hint"
+  at: "2026-11-14T18:09:42Z"
+  kind: reread
+  status: pass
+  method: "Re-read the launcher paragraph (the join sentence naming judgeLocked on JudgeControls) and the Locked at start bullet against run-setup.tsx JudgeControls (judgeLocked still disables the judge, model and effort selects; the span under them is gone) and benchmark-run-launcher.tsx (judgeLocked={Boolean(locked)}). The rest of the note was not re-read."
+  details: "One sentence added to the launcher paragraph: no sentence under the locked judge controls says the judge is the campaign's; the one that did was removed on the owner's word (2026-11-14). The lock itself is unchanged."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/fix-remove-campaign-judge-hint"
+  at: "2026-11-14T18:09:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because web/src/components/run-setup.tsx changed (five lines removed: the hint span shown under the judge controls while judgeLocked). Searched the note for run-setup, JudgeControls, judgeLocked, 'judge and its level' and 'same for every pledge': it names the file at the launch gate, the credential selector and the campaign regrade refusal, and nowhere describes the removed sentence. The note was not re-read."
+  details: "No text changed: the note does not describe the removed hint."

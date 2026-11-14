@@ -34840,8 +34840,8 @@
     }
   },
   "info": {
-    "description": "Backend for the general-environments platform. Harbor owns execution and grading; this service owns the index, the review pipeline, the catalog, and the market.",
-    "title": "general-environments API",
+    "description": "Backend for the Standard Environments platform. Harbor owns execution and grading; this service owns the index, the review pipeline, the catalog, and the market.",
+    "title": "Standard Environments API",
     "version": "0.1.0"
   },
   "openapi": "3.1.0",

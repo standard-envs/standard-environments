@@ -2,6 +2,8 @@
 // documents hold and how the app shows each value.
 // Every value goes in as a text node, so a task name holding markup stays text.
 import { fitFrame, markEdges, watchFrame } from "../data-table.ts";
+import { loadECharts, mountAnalysis, type ChartLoader, type PublicAnalysis } from "./analysis.ts";
+import { button, el, redraw } from "./dom.ts";
 
 const DASH = "—";
 const NOT_RECORDED = "Not recorded";
@@ -105,11 +107,6 @@ export function usageCells(row: LeaderboardRow): { tokens: string; exactTokens: 
   };
 }
 
-/** What a row with no complete round says once, in its Tasks cell: its usage covers only the tasks it reached. */
-export function coverageNote(row: LeaderboardRow): string | null {
-  return summedUsage(row) ? `Tokens, time, cost: ${taskCount(row.covered_tasks)} only` : null;
-}
-
 /** A benchmark's size in words. */
 function taskCount(count: number): string {
   return `${count} ${count === 1 ? "task" : "tasks"}`;
@@ -127,7 +124,9 @@ export function nextSort(sort: string | null, column: string): string | null {
 }
 
 /** The stored documents as the page reads them, tasks in member order. */
-function readParts(parts: StoredPart[]): { leaderboard: Leaderboard | null; updating: boolean; stale: boolean; tasks: ShownTask[] } {
+function readParts(parts: StoredPart[]): {
+  leaderboard: Leaderboard | null; updating: boolean; stale: boolean; tasks: ShownTask[]; analysis: PublicAnalysis | null;
+} {
   // Review (PR 1529, parse each part at the client) does not hold: the writer stores only
   // closed Pydantic documents and the tests render parts the real writer built, both in this
   // repo; a parse would turn a writer change that skips this file into a refused page.
@@ -143,6 +142,7 @@ function readParts(parts: StoredPart[]): { leaderboard: Leaderboard | null; upda
     updating: status?.updating === true,
     stale: status?.stale === true,
     tasks: tasks.sort((a, b) => a.ordinal - b.ordinal),
+    analysis: content<PublicAnalysis>("analysis") ?? null,
   };
 }
 
@@ -155,14 +155,6 @@ export function runChunks(tasks: ShownTask[]): Set<number> {
 export function connectionKind(state: { name: string }, connectedBefore: boolean): Connection {
   if (state.name === "connected") return "live";
   return !connectedBefore && ["initializing", "connecting"].includes(state.name) ? "connecting" : "unavailable";
-}
-
-/** An element with a class and children, text going in as text. */
-function el<K extends keyof HTMLElementTagNameMap>(doc: Document, tag: K, className: string, ...children: (Node | string)[]): HTMLElementTagNameMap[K] {
-  const node = doc.createElement(tag);
-  if (className) node.className = className;
-  node.append(...children);
-  return node;
 }
 
 /** A table row of plain text cells. */
@@ -189,14 +181,6 @@ function tableFrame(doc: Document, label: string, ...children: Node[]): { frame:
   return { frame, host: el(doc, "div", "tableFade", frame) };
 }
 
-/** A small button with a click action. */
-function button(doc: Document, className: string, label: string, onClick: () => void): HTMLButtonElement {
-  const node = el(doc, "button", className, label);
-  node.type = "button";
-  node.addEventListener("click", onClick);
-  return node;
-}
-
 /** The live status line, hidden until there is something to say. */
 function statusLine(doc: Document): HTMLParagraphElement {
   const status = el(doc, "p", "benchmarkStatus");
@@ -208,26 +192,6 @@ function statusLine(doc: Document): HTMLParagraphElement {
 function showStatus(status: HTMLElement, text: string): void {
   status.textContent = text;
   status.hidden = !text;
-}
-
-/** Replace *frame*'s contents, keeping each inner frame's scroll and focus by its `data-scroll` key and returning
- *  keyboard focus to the control with the same `data-focus`, or to the enabled one beside it. */
-function redraw(frame: HTMLElement, ...children: Node[]): void {
-  const active = frame.ownerDocument.activeElement as HTMLElement | null;
-  const key = active?.dataset?.focus;
-  const focusedFrame = frame.contains(active) ? active?.dataset?.scroll : undefined;
-  /** An inner frame's `data-scroll` key with its scroll offsets, to put back after the redraw. */
-  const scrollOf = (inner: HTMLElement) => [inner.dataset.scroll, [inner.scrollLeft, inner.scrollTop]] as const;
-  const scrolled = new Map([...frame.querySelectorAll<HTMLElement>("[data-scroll]")].map(scrollOf));
-  frame.replaceChildren(...children);
-  for (const inner of frame.querySelectorAll<HTMLElement>("[data-scroll]")) {
-    const offsets = scrolled.get(inner.dataset.scroll);
-    if (offsets) [inner.scrollLeft, inner.scrollTop] = offsets;
-    if (inner.dataset.scroll === focusedFrame) inner.focus({ preventScroll: true });
-  }
-  const control = key ? frame.querySelector<HTMLButtonElement>(`[data-focus="${key}"]`) : null;
-  const beside = [...(control?.parentElement?.querySelectorAll("button") ?? [])].find(sibling => !sibling.disabled);
-  (control?.disabled ? beside : control)?.focus();
 }
 
 /** A leaderboard heading offering *ids*' sorts, each a button where a stored order exists; the first sort leads, the rest sit beneath. */
@@ -276,17 +240,17 @@ function boardTable(doc: Document, board: Leaderboard, sort: string | null, onSo
   const boardRow = (index: number) => {
     const row = board.rows[index];
     const usage = usageCells(row);
-    const note = coverageNote(row);
-    const summed = note ? `Summed over ${row.covered_tasks} of ${taskCount(row.task_count)}, with no complete round` : null;
     return el(doc, "tr", row.unfinished ? "unfinished" : "",
       cell(doc, "num pinRank", null, String(row.rank ?? DASH)),
       cell(doc, "pinModel modelCell", null, el(doc, "span", "modelName", row.model), el(doc, "span", "modelMeta", `${row.harness} · ${row.reasoning}`)),
       cell(doc, "num", null, meanLabel(row, board.rows)),
       cell(doc, "num", null, String(row.rounds)),
-      cell(doc, "num", null, `${row.covered_tasks}/${row.task_count}`, ...(note ? [el(doc, "span", "coverageNote", note)] : [])),
-      cell(doc, "num", usage.exactTokens ? `${usage.exactTokens} tokens${summed ? `. ${summed}` : ""}` : summed, ...tokenText(doc, usage)),
-      cell(doc, "num", summed, usage.duration),
-      cell(doc, "num", summed, usage.cost, ...(row.cost_estimated && row.cost_per_round !== null ? [el(doc, "span", "cellNote", "estimated")] : [])),
+      // A summed row carries no coverage caveat: this count states the coverage.
+      cell(doc, "num", null, `${row.covered_tasks}/${row.task_count}`),
+      cell(doc, "num", usage.exactTokens ? `${usage.exactTokens} tokens` : null, ...tokenText(doc, usage)),
+      cell(doc, "num", null, usage.duration),
+      // `cost_estimated` is set when any one counted receipt was estimated, so the cell shows the cost alone.
+      cell(doc, "num", null, usage.cost),
       cell(doc, "num", null, rateLabel(row.pass_at_1)));
   };
   const table = el(doc, "table", "boardTable", el(doc, "thead", "", heading), el(doc, "tbody", "", ...order.map(boardRow)));
@@ -374,8 +338,9 @@ export function mountCards(root: HTMLElement) {
   };
 }
 
-/** Build one benchmark's results inside *root*; `showRuns` is told which `runs` parts it needs, and an empty set drops them. */
-export function mountPage(root: HTMLElement, showRuns: (chunks: Set<number>) => void) {
+/** Build one benchmark's results inside *root*; `showRuns` is told which `runs` parts it needs, and an empty set drops them.
+ *  `loadCharts` loads the chart module; tests pass a stand-in. */
+export function mountPage(root: HTMLElement, showRuns: (chunks: Set<number>) => void, loadCharts: ChartLoader = loadECharts) {
   const doc = root.ownerDocument;
   let leaderboard: Leaderboard | null = null;
   let tasks: ShownTask[] = [];
@@ -415,7 +380,8 @@ export function mountPage(root: HTMLElement, showRuns: (chunks: Set<number>) => 
   sizes.addEventListener("change", () => { pageSize = Number(sizes.value); page = 0; renderTasks(); });
   const pager = el(doc, "nav", "taskPager", position, sizes, previous, next);
   pager.setAttribute("aria-label", "Benchmark task pages");
-  const results = el(doc, "div", "benchmarkResults", el(doc, "h2", "", "Leaderboard"), boardHost, el(doc, "h2", "", "Tasks"),
+  const analysis = mountAnalysis(doc, loadCharts);
+  const results = el(doc, "div", "benchmarkResults", el(doc, "h2", "", "Leaderboard"), boardHost, analysis.section, el(doc, "h2", "", "Tasks"),
     el(doc, "div", "taskToolbar", toggle, pager), taskHost);
   const back = el(doc, "a", "benchmarkBack", "All benchmarks");
   back.href = "/benchmarks/";
@@ -479,11 +445,13 @@ export function mountPage(root: HTMLElement, showRuns: (chunks: Set<number>) => 
   return {
     /** Take the page's stored documents; `complete` says the server has answered in full. */
     setParts(parts: StoredPart[], complete: boolean): void {
-      ({ leaderboard, updating, stale, tasks } = readParts(parts));
+      const read = readParts(parts);
+      ({ leaderboard, updating, stale, tasks } = read);
       listed = parts.length > 0 ? true : complete ? false : listed;
       renderStatus();
       renderBoard();
       renderTasks();
+      analysis.set(read.analysis);
     },
     /** Take one `runs` part. */
     setRuns(chunk: number, rows: PublicRun[]): void {

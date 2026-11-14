@@ -1124,10 +1124,13 @@ NODE_PACKAGES: dict[str, tuple[tuple[str, ...], ...]] = {
 }
 
 
-# Files outside a package's prefix that its checks read: the landing favicon is
-# generated from the app's brand mark, and Motion type-checks the web files it imports.
+# Files outside a package's prefix that its checks read: landing copies the app's brand
+# mark and sector hues, and Motion type-checks the web files it imports.
 NODE_PACKAGE_INPUTS: dict[str, tuple[str, ...]] = {
-    "landing/": ("web/src/components/brand-mark.tsx",),
+    "landing/": (
+        "web/src/components/brand-mark.tsx",
+        "web/src/components/analyze-board/board-theme.ts",
+    ),
     # Review finding shown invalid: only motion's direct `@/` imports are listed. Web's
     # tsc already checks every file motion compiles; motion alone breaks when an export
     # its sources call changes shape, and those exports live in these files. tsc reads

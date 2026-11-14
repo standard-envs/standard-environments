@@ -1,0 +1,366 @@
+"""What `gh` asks of `api.github.com` (`../../world/github-git-and-cli.md`): the root and its GraphQL operations,
+with the review-round reads and the resolve of `../../world/github-review-rounds.md`."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+from typing import Any, Protocol
+
+from exchange import Answer
+from fake_github_rounds import Rounds, association, page
+from graphql_cut import NoSuchField, cut, read
+
+#: What the plugin's sign-in asks for and no more (`intake/github_sign_in.py` refuses a `workflow` grant).
+# Review (bot, 2026-11-14), not changed: not read from the plugin. A fake imports none of the code it
+# is there to test, and its sidecar holds none; the gh test fails when this and the plugin's `SCOPE` differ.
+SCOPES = "repo"
+#: The create mutation's input: each field `gh` sends and the type GitHub's schema gives it.
+CREATE_INPUT: dict[str, Any] = {
+    "repositoryId": str,
+    "baseRefName": str,
+    "headRefName": str,
+    "title": str,
+    "body": str | None,
+    "draft": bool | None,
+    "maintainerCanModify": bool | None,
+}
+ROOT = {
+    "current_user_url": "https://api.github.com/user",
+    "repository_url": "https://api.github.com/repos/{owner}/{repo}",
+    "user_url": "https://api.github.com/users/{user}",
+}
+REACTIONS = ("THUMBS_UP", "THUMBS_DOWN", "LAUGH", "HOORAY", "CONFUSED", "HEART", "ROCKET", "EYES")
+
+
+class Git(Protocol):
+    """What this fake reads from the git server: branch tips, the default branch, and the commits between two."""
+
+    def refs(self, repo: str) -> dict[str, str]:
+        """Every ref of `repo` with its commit."""
+        ...
+
+    def holds(self, repo: str) -> bool:
+        """Whether a copy of `repo` is served."""
+        ...
+
+    def default_branch(self, repo: str) -> str:
+        """The branch `repo` opens on."""
+        ...
+
+    def commits(self, repo: str, base: str, head: str) -> list[dict[str, str]]:
+        """The commits commit `head` has that commit `base` does not, oldest first."""
+        ...
+
+
+class Refused(Exception):
+    """A GraphQL answer with an `errors` entry; `data` is what GitHub leaves null beside it."""
+
+    def __init__(self, kind: str, message: str, data: Any = None) -> None:
+        """Keep the error's type, its message and the data that goes with it."""
+        super().__init__(message)
+        self.kind, self.message, self.data = kind, message, data
+
+
+# Review (bot, 2026-11-14), not changed: the row stays a plain dict, like every table the fakes keep
+# (Slack's messages, the minted tokens). A `TypedDict` here would type one table of four, and a
+# misspelled key already fails the tests that hold each answer to its recording.
+def new_pull(
+    *, head: str, base: str, title: str, body: str, author: str, created: float, draft: bool = False
+) -> dict[str, Any]:
+    """One row of the pull request table, open and unmerged, with no comments, threads or reviews."""
+    return {
+        "state": "open",
+        "merged": False,
+        "head": head,
+        "base": base,
+        "title": title,
+        "body": body,
+        "author": author,
+        "created": created,
+        "draft": draft,
+        "comments": [],
+        "threads": [],
+        "reviews": [],
+    }
+
+
+class Gh:
+    """Answers for `gh auth status`, `gh pr view`, `gh pr create` and the review-round GraphQL, over a shared table."""
+
+    def __init__(
+        self,
+        pulls: dict[tuple[str, int], dict[str, Any]],
+        users: Mapping[str, Mapping[str, Any]],
+        repos: list[str],
+        git: Git,
+        clock: Callable[[], float],
+        rounds: Rounds,
+    ) -> None:
+        """Share the REST fake's pull requests, accounts and review rounds; `repos` are the repositories that exist."""
+        self._pulls, self._users, self._repos, self._git, self._clock = pulls, users, repos, git, clock
+        self._rounds = rounds
+        #: Takes back what the running operation changed, for an answer that could not be given.
+        self._undo: Callable[[], None] | None = None
+        # Review (bot, 2026-11-14), not changed: an operation is known by its name alone, not by `query` or
+        # `mutation` or by what it selects. A document with a recorded name is taken to be the recorded
+        # one; any other name is refused, a hand-written resolve included (`github-git-and-cli.md`).
+        self._operations = {
+            "RepositoryInfo": self._repository_info,
+            "PullRequestForBranch": self._for_branch,
+            "PullRequestByNumber": self._by_number,
+            "PullRequestCreate": self._create,
+            "Threads": self._by_number,
+            "Comments": self._by_number,
+            "Reviews": self._by_number,
+            "ResolveReviewThread": self._resolve,
+        }
+
+    def refresh(self) -> None:
+        """Copy each open pull request's head commit and commits from git, so they outlive the branch."""
+        # Review (headless, 2026-11-14), not changed: a commit once copied is always still there to read.
+        # The served repositories only take pushes and nothing prunes them. A head rewritten between two
+        # calls is listed as old plus new, which `github-git-and-cli.md` says.
+        for (repo, _), row in self._pulls.items():
+            if row["state"] != "open" or not self._git.holds(repo):
+                continue
+            # Review (PR 1862), not changed: this does not take the git fake's lock, which is held while
+            # that fake asks this one about a credential. One read of the refs gives both commits by
+            # their ids, and a commit never changes, so the head and its commits always agree.
+            refs = self._git.refs(repo)
+            tip, base = refs.get(f"refs/heads/{row['head']}"), refs.get(f"refs/heads/{row['base']}")
+            if tip:
+                ahead = self._git.commits(repo, base, tip) if base else []
+                last = row.get("tip")
+                grown = self._git.commits(repo, last, tip) if last and last != tip and not ahead else []
+                # Nothing ahead of the base: an unmoved head keeps its list, one that grew before the base
+                # took it in adds what it grew by, and one that moved back holds nothing.
+                if ahead or last != tip:
+                    row["commits"] = ahead or (row.get("commits", []) + grown if grown else [])
+                row["tip"] = tip
+
+    def root(self) -> Answer:
+        """The API's front page, with the sign-in's scopes in the header `gh auth status` reads."""
+        return Answer(200, ROOT, {"X-Oauth-Scopes": SCOPES})
+
+    def graphql(self, viewer: Mapping[str, Any], body: Any) -> tuple[dict[str, Any], Answer]:
+        """Run one of the operations `gh` sends and cut the answer to the fields the query selects."""
+        fields = body if isinstance(body, dict) else {}
+        query, variables = fields.get("query"), fields.get("variables")
+        entry: dict[str, Any] = {"call": "graphql", "operation": ""}
+        before, self._undo = set(self._pulls), None
+        self.refresh()
+        try:
+            name, top, fragments = read(query if isinstance(query, str) else "")
+            entry["operation"] = name
+            if name not in self._operations:
+                raise Refused("NOT_FOUND", f"this fake has no operation named {name!r}")
+            if not isinstance(variables, dict | None):
+                raise Refused("BAD_VARIABLE", "the variables must be an object")
+            data, said = self._operations[name](viewer, variables or {})
+            answer = Answer(200, {"data": cut(data, top, fragments)})
+            return entry | said, answer
+        except IndexError:
+            refused = Refused("PARSE", "the query could not be read")
+        except NoSuchField as missing:
+            refused = Refused("undefinedField", f"Field {missing.args[0]!r} is not held by this fake")
+        except Refused as said_no:
+            refused = said_no
+        for opened in set(self._pulls) - before:
+            del self._pulls[opened]  # a create whose answer could not be given opened nothing
+        if self._undo:
+            self._undo()  # and a resolve whose answer could not be given resolved nothing
+        entry["refused"] = refused.kind
+        errors = [{"type": refused.kind, "message": refused.message}]
+        return entry, Answer(200, {"data": refused.data, "errors": errors})
+
+    def _repo(self, viewer: Mapping[str, Any], owner: Any, name: Any, data: Any = None) -> str:
+        """The repository's full name, when it exists and the viewer's login owns it."""
+        if not isinstance(owner, str) or not isinstance(name, str):
+            raise Refused("BAD_VARIABLE", "an owner and a name must each be a string", data)
+        # Review (headless, 2026-11-14), not changed: names are matched by exact case, where GitHub
+        # ignores case. `gh` is given the one spelling in the plugin's target row.
+        repo = f"{owner}/{name}"
+        if repo not in self._repos or owner != viewer["login"] or not self._git.holds(repo):
+            raise Refused("NOT_FOUND", f"Could not resolve to a Repository with the name '{repo}'.", data)
+        return repo
+
+    def _repository(self, repo: str) -> dict[str, Any]:
+        """A repository as GitHub's graph shows it; the fields `gh` asks for and no others."""
+        owner, name = repo.split("/")
+        index = self._repos.index(repo) + 1
+        return {
+            "__typename": "Repository",
+            "id": f"R_eval{index}",
+            "databaseId": index,
+            "name": name,
+            "owner": {"login": owner},
+            "sshUrl": f"git@github.com:{repo}.git",
+            "hasIssuesEnabled": True,
+            "description": "",
+            "hasWikiEnabled": False,
+            "viewerPermission": "ADMIN",
+            "defaultBranchRef": {"name": self._git.default_branch(repo)},
+            "parent": None,
+            "mergeCommitAllowed": True,
+            "rebaseMergeAllowed": True,
+            "squashMergeAllowed": True,
+        }
+
+    def _account(self, login: str) -> dict[str, Any]:
+        """A signed-in account as a User with its name; any other author is a Bot with a login only."""
+        # Review (headless, 2026-11-14), not changed: a repository's owner is never a Bot here. Only its
+        # owner's sign-in can resolve a repository (`_repo`), so the owner is always one of `users`.
+        for user in self._users.values():
+            if user["login"] == login:
+                return {"__typename": "User", "id": f"U_eval{user['id']}", "login": login, "name": user["name"]}
+        return {"__typename": "Bot", "login": login}
+
+    def _commits(self, row: Mapping[str, Any]) -> list[dict[str, Any]]:
+        """A pull request's copied commits as the graph shows them, each with its one author."""
+        mail = {f"{u['id']}+{u['login']}@users.noreply.github.com": u for u in self._users.values()}
+        nodes = []
+        for commit in row.get("commits", []):
+            known = mail.get(commit["email"])
+            user = {"id": f"U_eval{known['id']}", "login": known["login"]} if known else None
+            author = {"name": commit["name"], "email": commit["email"], "user": user}
+            nodes.append(
+                {
+                    "commit": {
+                        "authors": {"nodes": [author]},
+                        "messageHeadline": commit["headline"],
+                        "messageBody": commit["body"],
+                        "oid": commit["oid"],
+                        "committedDate": commit["committed"],
+                        "authoredDate": commit["authored"],
+                    }
+                }
+            )
+        return nodes
+
+    def _comments(self, viewer: Mapping[str, Any], repo: str, url: str, row: Mapping[str, Any]) -> list[dict[str, Any]]:
+        """A pull request's conversation as the graph shows it, oldest first."""
+        return [
+            {
+                "id": f"IC_eval{comment['id']}",
+                "author": self._account(comment["author"]),
+                "authorAssociation": association(repo, comment["author"]),
+                "body": comment["body"],
+                "createdAt": comment["created"],
+                "includesCreatedEdit": False,
+                "isMinimized": False,
+                "minimizedReason": None,
+                "reactionGroups": [{"content": content, "users": {"totalCount": 0}} for content in REACTIONS],
+                "url": f"{url}#issuecomment-{comment['id']}",
+                "viewerDidAuthor": comment["author"] == viewer["login"],
+            }
+            for comment in row["comments"]
+        ]
+
+    def _pull(self, viewer: Mapping[str, Any], repo: str, number: int) -> dict[str, Any]:
+        """One pull request as the graph shows it, with the head commit and commits last copied from git."""
+        row = self._pulls[(repo, number)]
+        url = f"https://github.com/{repo}/pull/{number}"
+        comments = self._comments(viewer, repo, url, row)
+        return {
+            "__typename": "PullRequest",
+            "id": f"PR_eval{number}",
+            "number": number,
+            "url": url,
+            "state": "MERGED" if row["merged"] else row["state"].upper(),
+            "title": row["title"],
+            "body": row["body"],
+            "isDraft": row["draft"],
+            "baseRefName": row["base"],
+            "headRefName": row["head"],
+            "isCrossRepository": False,
+            "headRepositoryOwner": self._account(repo.split("/")[0]),
+            "author": self._account(row["author"]),
+            "headRefOid": row.get("tip"),
+            "commits": {"nodes": self._commits(row)},
+            "comments": page(comments) | {"totalCount": len(comments)},
+            **self._rounds.graph(row, url, self._account),
+        }
+
+    def _repository_info(self, viewer: Mapping[str, Any], asked: Mapping[str, Any]) -> tuple[Any, dict[str, Any]]:
+        """`gh pr create`'s first call: the repository it is about to open a pull request on."""
+        repo = self._repo(viewer, asked.get("owner"), asked.get("name"), {"repository": None})
+        return {"repository": self._repository(repo)}, {"repo": repo}
+
+    def _for_branch(self, viewer: Mapping[str, Any], asked: Mapping[str, Any]) -> tuple[Any, dict[str, Any]]:
+        """Pull requests whose head is one branch, newest first, in the asked states or in any."""
+        repo = self._repo(viewer, asked.get("owner"), asked.get("repo"), {"repository": None})
+        states, head = asked.get("states"), asked.get("headRefName")
+        if not isinstance(states, list | None) or not isinstance(head, str):
+            raise Refused("BAD_VARIABLE", "the head must be a string and the states a list")
+        mine = sorted(
+            (number for (owner, number), row in self._pulls.items() if owner == repo and row["head"] == head),
+            key=lambda number: (self._pulls[(repo, number)]["created"], number),
+            reverse=True,
+        )
+        nodes = [self._pull(viewer, repo, number) for number in mine]
+        nodes = [node for node in nodes if not states or node["state"] in states]
+        return {"repository": {**self._repository(repo), "pullRequests": {"nodes": nodes}}}, {"repo": repo}
+
+    def _by_number(self, viewer: Mapping[str, Any], asked: Mapping[str, Any]) -> tuple[Any, dict[str, Any]]:
+        """One pull request by its number, which `gh` sends as `pr_number` and the kit's round reads as `pr`."""
+        repo = self._repo(viewer, asked.get("owner"), asked.get("repo"), {"repository": None})
+        number = asked.get("pr_number", asked.get("pr"))
+        if type(number) is not int:
+            raise Refused("BAD_VARIABLE", "the pull request number must be a whole number")
+        if (repo, number) not in self._pulls:
+            message = f"Could not resolve to a PullRequest with the number of {number}."
+            raise Refused("NOT_FOUND", message, {"repository": {"pullRequest": None}})
+        data = {"repository": {**self._repository(repo), "pullRequest": self._pull(viewer, repo, number)}}
+        return {"viewer": {"login": viewer["login"]}, **data}, {"repo": repo, "number": number}
+
+    def _resolve(self, viewer: Mapping[str, Any], asked: Mapping[str, Any]) -> tuple[Any, dict[str, Any]]:
+        """Mark one review thread resolved, for the owner of the repository it is on."""
+        thread_id = asked.get("threadId")
+        if not isinstance(thread_id, str):
+            raise Refused("BAD_VARIABLE", "the thread id must be a string")
+        found = self._rounds.find(thread_id)
+        if found is None or found[0].split("/")[0] != viewer["login"]:
+            message = f"Could not resolve to a node with the global id of '{thread_id}'"
+            raise Refused("NOT_FOUND", message, {"resolveReviewThread": None})
+        repo, number, thread = found
+        was = thread["resolved"]
+        self._undo = lambda: thread.update(resolved=was)
+        thread["resolved"] = True
+        node = self._rounds.thread(thread, f"https://github.com/{repo}/pull/{number}", self._account)
+        return {"resolveReviewThread": {"thread": node}}, {"repo": repo, "number": number, "thread": thread_id}
+
+    def _create(self, viewer: Mapping[str, Any], asked: Mapping[str, Any]) -> tuple[Any, dict[str, Any]]:
+        """Open a pull request from a pushed branch that is ahead of its base and has none open."""
+        given = asked.get("input")
+        sent: dict[str, Any] = given if isinstance(given, dict) else {}
+        for field, kind in CREATE_INPUT.items():
+            if not isinstance(sent.get(field), kind):
+                raise Refused("BAD_VARIABLE", f"Variable $input was given an invalid value for {field}")
+        nothing = {"createPullRequest": None}
+        ids = {f"R_eval{index}": repo for index, repo in enumerate(self._repos, start=1)}
+        owner, _, name = ids.get(sent["repositoryId"], "/").partition("/")
+        repo = self._repo(viewer, owner, name, nothing)
+        head, base, draft = sent["headRefName"], sent["baseRefName"], bool(sent.get("draft"))
+        refs = self._git.refs(repo)
+        if f"refs/heads/{head}" not in refs or f"refs/heads/{base}" not in refs or head == base:
+            raise Refused("UNPROCESSABLE", "Head and base must be two branches of the repository", nothing)
+        if any(
+            o == repo and r["state"] == "open" and (r["head"], r["base"]) == (head, base)
+            for (o, _), r in self._pulls.items()
+        ):
+            raise Refused("UNPROCESSABLE", f"A pull request already exists for {viewer['login']}:{head}.", nothing)
+        if not self._git.commits(repo, refs[f"refs/heads/{base}"], refs[f"refs/heads/{head}"]):
+            raise Refused("UNPROCESSABLE", f"No commits between {base} and {head}", nothing)
+        number = max((number for owner, number in self._pulls if owner == repo), default=0) + 1
+        self._pulls[(repo, number)] = new_pull(
+            head=head,
+            base=base,
+            title=sent["title"],
+            body=sent.get("body") or "",
+            author=viewer["login"],
+            created=self._clock(),
+            draft=draft,
+        )
+        self.refresh()
+        said = {"repo": repo, "number": number, "head": head, "base": base, "draft": draft}
+        return {"createPullRequest": {"pullRequest": self._pull(viewer, repo, number)}}, said

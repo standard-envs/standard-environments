@@ -200,6 +200,8 @@ describe("documentation editor", /** Group documentation editor checks. */ () =>
     render(<DocsEditorVisual slug={page.id} />);
     await screen.findByDisplayValue("First");
     await act(/** Finish the earlier save while the recovered editor is open. */ async () => finish({ ...page, title: "First", revision_id: "saved-in-background" }));
+    // The next edit must come after the editor took that save, so the next save uses its revision.
+    expect(await screen.findByText("Private draft saved")).toBeVisible();
     fireEvent.change(screen.getByLabelText("Title"), { target: { value: "After completion" } });
     fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
     await waitFor(/** Save against the revision that just completed. */ () => expect(api.saveDocsPage).toHaveBeenLastCalledWith(page.id, "saved-in-background", expect.objectContaining({ title: "After completion" })), { timeout: 3000 });

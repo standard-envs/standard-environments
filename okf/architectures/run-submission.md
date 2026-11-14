@@ -603,6 +603,12 @@ which runs the same `LocalHarborRunner`) now fill those names in `_credential_ch
 - The selectors a run selected (`REWARDKIT_JUDGE`, `REWARDKIT_MODEL`, the effort
   selectors) always enter the verifier channel, so a task that reads them without
   declaring them (os_1000_t4, synth-astronomy) receives them.
+- An API judge (`openrouter/...`, `openai/byok/...`) names its model inside
+  `REWARDKIT_JUDGE` and selects no `REWARDKIT_MODEL`. The verifier channel then carries
+  `REWARDKIT_MODEL` equal to the judge selector, declared or not, because published
+  graders refuse to score with it empty (2026-11-14: 14 of 36 trials of one run group).
+  Reward Kit 0.2 accepts a model equal to the judge; 0.1.8, which older grader images
+  bake, never reads it for a model judge. A CLI judge with no model still gets it blank.
 - A no-default entry whose host variable is a judge name the run did not select
   (`JUDGE_FILL_NAMES`, derived from the selector and credential registries, never
   `REWARDKIT_JUDGE`) is set to the empty string under the task's own key, through the
@@ -3442,7 +3448,11 @@ those readers can observe its cached page without adding network reads or pollin
 Expanded run-group controls preserve shared report reads while offering a new GE Analyze
 launch only to the group submitter or an authorized operator. Run-group tables in
 public/custom benchmark Runs tabs show four measured rows before scrolling, with
-sticky headers and paging controls outside the viewport. A deep-linked group appears first.
+sticky headers and paging controls outside the viewport. An opened group's panel sits in its
+own row spanning every column under the group (#1818, 2026-11-14), not in the Tasks cell, and the
+panel wraps a long unbreakable string. One wrapper with inline-size containment holds the whole
+panel, so no column changes width when a group opens or closes. The viewport counts each of its four groups together with
+that open panel, on the dataset and custom-benchmark Runs views alike. A deep-linked group appears first.
 New pages start at the top when their data arrives, preserving pinned-group control state;
 switching viewers or benchmark sources also resets the viewport, including cached pages.
 The last linked row stays mounted while its detail is pending, scoped to the same viewer,

@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AgentRosterEntry, Credential } from "@/contracts";
@@ -103,8 +104,8 @@ function rosterRow(overrides: Partial<AgentRosterEntry> = {}): AgentRosterEntry 
   } as AgentRosterEntry;
 }
 
-/** Render the launcher in campaign mode with one open range. */
-function renderCampaign(setup: CampaignSetup | null, submit = vi.fn(async () => undefined)) {
+/** Render the launcher in campaign mode with one open range; `beside` joins its launch row. */
+function renderCampaign(setup: CampaignSetup | null, submit = vi.fn(async () => undefined), beside?: ReactNode) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
   render(
     <QueryClientProvider client={client}>
@@ -120,6 +121,7 @@ function renderCampaign(setup: CampaignSetup | null, submit = vi.fn(async () => 
           intent: "join:1-5",
           notice: "Your display name is public.",
           submit,
+          beside,
         }}
       />
     </QueryClientProvider>,
@@ -279,8 +281,11 @@ describe("a join's locked launcher", () => {
     await waitFor(() => expect(judge).toHaveValue("codex"));
     expect(judge).toBeDisabled();
     expect(screen.getByRole("combobox", { name: /judge model/ })).toBeDisabled();
-    expect(screen.getByRole("combobox", { name: /judge effort/ })).toBeDisabled();
-    expect(screen.getByText(/The judge and its level are the campaign's/)).toBeInTheDocument();
+    const effort = screen.getByRole("combobox", { name: /judge effort/ });
+    expect(effort).toBeDisabled();
+    // No sentence under the disabled controls explains the lock: the judge credential comes next.
+    expect(effort.closest("label")?.nextElementSibling).toHaveTextContent(/^judge credential/);
+    expect(screen.queryByText(/The judge and its level are the campaign's/)).not.toBeInTheDocument();
     const join = screen.getByRole("button", { name: "Join campaign" });
     await waitFor(() => expect(join).toBeEnabled());
     await user.click(join);
@@ -335,5 +340,14 @@ describe("a start's launcher", () => {
     const route = document.querySelector<HTMLElement>('[data-launch-step="credential"]');
     expect(route).not.toBeNull();
     expect(within(route!).queryByRole("option", { name: /platform/i })).not.toBeInTheDocument();
+  });
+
+  it("draws the start's own control in the launch button's row", /** Issue 1797: Run immediately sat far above Start campaign. */ async () => {
+    stubAgentRoster({ items: [rosterRow()], total: 1, limit: 100, offset: 0 });
+    renderCampaign(null, undefined, <button type="button">Run immediately</button>);
+
+    const launch = await screen.findByRole("button", { name: "Join campaign" });
+
+    expect(screen.getByRole("button", { name: "Run immediately" }).parentElement).toBe(launch.parentElement);
   });
 });

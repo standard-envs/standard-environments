@@ -66,7 +66,11 @@ the path that does. It creates missing guides, appends a new draft revision wher
 writes nothing for an unchanged guide, and moves target keys between guides in either manifest
 order, releasing a key held by a page outside the files. **Update and publish** also publishes
 those guides in the same transaction, so one invalid guide changes nothing. Earlier drafts
-stay in History. When importing onto an installation that still holds a
+stay in History. Import and both update actions retire no guide whose file was removed. An
+installation that imported such a guide keeps its page, published if it was, and no docs route
+unpublishes or deletes a page. The Registry guide's file was removed on 2026-11-13 with the
+Registry page (#1791), so an installation that imported that guide still has its page.
+When importing onto an installation that still holds a
 legacy starter guide (`tasks-and-harnesses`, `starting-runs`, `results`, `benchmarks`,
 or `task-qa`) whose targets moved to a separate starter guide (`tasks`, `harnesses`,
 `runs`, `run-setup`, `review`, `campaigns`, or `benchmarks`), import retires the split target bindings from the

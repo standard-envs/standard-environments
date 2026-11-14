@@ -1,0 +1,94 @@
+{
+ "recorded": "2026-11-14",
+ "method": "GET",
+ "url": "https://api.github.com/repos/davidbzyk/general-environments/pulls/1864/reviews?per_page=100",
+ "status": 200,
+ "query": null,
+ "variables": null,
+ "answer": [
+  {
+   "id": 5904026870,
+   "node_id": "PRR_kwDOT8sw5c8AAAABX-hM9g",
+   "user": {
+    "login": "gitar-bot[bot]",
+    "id": 159877585,
+    "node_id": "BOT_kgDOCYeJ0Q",
+    "avatar_url": "https://avatars.githubusercontent.com/in/827041?v=4",
+    "gravatar_id": "",
+    "url": "https://api.github.com/users/gitar-bot%5Bbot%5D",
+    "html_url": "https://github.com/apps/gitar-bot",
+    "followers_url": "https://api.github.com/users/gitar-bot%5Bbot%5D/followers",
+    "following_url": "https://api.github.com/users/gitar-bot%5Bbot%5D/following{/other_user}",
+    "gists_url": "https://api.github.com/users/gitar-bot%5Bbot%5D/gists{/gist_id}",
+    "starred_url": "https://api.github.com/users/gitar-bot%5Bbot%5D/starred{/owner}{/repo}",
+    "subscriptions_url": "https://api.github.com/users/gitar-bot%5Bbot%5D/subscriptions",
+    "organizations_url": "https://api.github.com/users/gitar-bot%5Bbot%5D/orgs",
+    "repos_url": "https://api.github.com/users/gitar-bot%5Bbot%5D/repos",
+    "events_url": "https://api.github.com/users/gitar-bot%5Bbot%5D/events{/privacy}",
+    "received_events_url": "https://api.github.com/users/gitar-bot%5Bbot%5D/received_events",
+    "type": "Bot",
+    "user_view_type": "public",
+    "site_admin": false
+   },
+   "body": "text",
+   "state": "COMMENTED",
+   "html_url": "https://github.com/davidbzyk/general-environments/pull/1864#pullrequestreview-5904026870",
+   "pull_request_url": "https://api.github.com/repos/davidbzyk/general-environments/pulls/1864",
+   "author_association": "NONE",
+   "is_copilot_code_review": false,
+   "copilot_code_review_effort": null,
+   "_links": {
+    "html": {
+     "href": "https://github.com/davidbzyk/general-environments/pull/1864#pullrequestreview-5904026870"
+    },
+    "pull_request": {
+     "href": "https://api.github.com/repos/davidbzyk/general-environments/pulls/1864"
+    }
+   },
+   "submitted_at": "2026-11-14T11:15:30Z",
+   "commit_id": "89e896ed4270bb023a2ce0d541e21836cab2c9b5"
+  },
+  {
+   "id": 5904026971,
+   "node_id": "PRR_kwDOT8sw5c8AAAABX-hNWw",
+   "user": {
+    "login": "gitar-bot[bot]",
+    "id": 159877585,
+    "node_id": "BOT_kgDOCYeJ0Q",
+    "avatar_url": "https://avatars.githubusercontent.com/in/827041?v=4",
+    "gravatar_id": "",
+    "url": "https://api.github.com/users/gitar-bot%5Bbot%5D",
+    "html_url": "https://github.com/apps/gitar-bot",
+    "followers_url": "https://api.github.com/users/gitar-bot%5Bbot%5D/followers",
+    "following_url": "https://api.github.com/users/gitar-bot%5Bbot%5D/following{/other_user}",
+    "gists_url": "https://api.github.com/users/gitar-bot%5Bbot%5D/gists{/gist_id}",
+    "starred_url": "https://api.github.com/users/gitar-bot%5Bbot%5D/starred{/owner}{/repo}",
+    "subscriptions_url": "https://api.github.com/users/gitar-bot%5Bbot%5D/subscriptions",
+    "organizations_url": "https://api.github.com/users/gitar-bot%5Bbot%5D/orgs",
+    "repos_url": "https://api.github.com/users/gitar-bot%5Bbot%5D/repos",
+    "events_url": "https://api.github.com/users/gitar-bot%5Bbot%5D/events{/privacy}",
+    "received_events_url": "https://api.github.com/users/gitar-bot%5Bbot%5D/received_events",
+    "type": "Bot",
+    "user_view_type": "public",
+    "site_admin": false
+   },
+   "body": "text",
+   "state": "COMMENTED",
+   "html_url": "https://github.com/davidbzyk/general-environments/pull/1864#pullrequestreview-5904026971",
+   "pull_request_url": "https://api.github.com/repos/davidbzyk/general-environments/pulls/1864",
+   "author_association": "NONE",
+   "is_copilot_code_review": false,
+   "copilot_code_review_effort": null,
+   "_links": {
+    "html": {
+     "href": "https://github.com/davidbzyk/general-environments/pull/1864#pullrequestreview-5904026971"
+    },
+    "pull_request": {
+     "href": "https://api.github.com/repos/davidbzyk/general-environments/pulls/1864"
+    }
+   },
+   "submitted_at": "2026-11-14T11:15:31Z",
+   "commit_id": "89e896ed4270bb023a2ce0d541e21836cab2c9b5"
+  }
+ ]
+}
