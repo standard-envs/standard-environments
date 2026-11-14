@@ -35,8 +35,8 @@ const FIRST_RUNS = () => part(parts(), "runs:0").content.runs;
 /** A page in a fresh document, with the chunks it last asked for. */
 function page() {
   const { document, HTMLElement } = parseHTML("<!doctype html><html><body><main></main></body></html>");
-  // linkedom tracks no focus, so keep what a browser's `focus()` leaves.
-  HTMLElement.prototype.focus = function () { this.ownerDocument.activeElement = this; };
+  // linkedom tracks no focus, so keep what a browser's `focus()` leaves: only a control or a tab stop takes it.
+  HTMLElement.prototype.focus = function () { if (this.matches("button, a[href], input, select, textarea, [tabindex]")) this.ownerDocument.activeElement = this; };
   const root = document.querySelector("main");
   const asked = [];
   const view = mountPage(root, chunks => asked.push([...chunks]));
@@ -349,15 +349,21 @@ test("an opened runs frame keeps its sideways scroll when a live update redraws 
   assert.equal(region().scrollLeft, 150, "a reader comparing pass rates would be thrown back to the first column");
 });
 
-test("a focused runs frame keeps keyboard focus when a live update redraws it", () => {
-  const { root, view } = page();
+test("a focused runs frame keeps keyboard focus when a live update redraws it", t => {
+  const { root, view, HTMLElement } = page();
+  Object.defineProperty(HTMLElement.prototype, "scrollWidth", { get: () => 900, configurable: true });
+  Object.defineProperty(HTMLElement.prototype, "clientWidth", { get: () => 600, configurable: true });
+  t.after(() => { delete HTMLElement.prototype.scrollWidth; delete HTMLElement.prototype.clientWidth; });
   view.setParts(parts(), true);
   click(root, "Show all graded runs");
   view.setRuns(0, FIRST_RUNS());
   const [first] = part(parts(), "tasks:0").content.tasks;
   const region = () => table(root, `Graded runs of ${first.name}`).closest(".tableWrap");
+  assert.equal(region().getAttribute("tabindex"), "0", "a frame that scrolls sideways is where the keyboard lands");
   region().focus();
+  assert.ok(root.ownerDocument.activeElement === region(), "the reader tabbed into the frame");
   view.setRuns(0, FIRST_RUNS());
+  assert.equal(region().getAttribute("tabindex"), "0");
   assert.ok(root.ownerDocument.activeElement === region(), "arrow keys would stop scrolling until the reader tabs back in");
 });
 
@@ -466,7 +472,7 @@ test("the page warns when the last score update failed, as the app does", () => 
 /** The list of benchmarks in a fresh document. */
 function cardsPage() {
   const { document, HTMLElement } = parseHTML("<!doctype html><html><body><main></main></body></html>");
-  HTMLElement.prototype.focus = function () { this.ownerDocument.activeElement = this; };
+  HTMLElement.prototype.focus = function () { if (this.matches("button, a[href], input, select, textarea, [tabindex]")) this.ownerDocument.activeElement = this; };
   const root = document.querySelector("main");
   return { root, view: mountCards(root) };
 }
