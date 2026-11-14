@@ -7,6 +7,7 @@ import {
   filterExecutions,
   type EvidenceChoices,
 } from "./evidence-selection";
+import * as personNamesApi from "@/data/person-names-client";
 import { GroupPicker } from "./group-picker";
 import { type QaContext } from "@/data/task-qa-client";
 vi.mock("@/data/custom-benchmark-leaderboard", async (importOriginal) => ({ ...await importOriginal<typeof import("@/data/custom-benchmark-leaderboard")>(), fetchLeaderboardGroupsSummary: async () => catalog() }));
@@ -109,6 +110,20 @@ it("deduplicates canonical model choices and freezes the checked task intersecti
   expect(selected.evidence_filter.task_ids).toEqual(["task"]);
   expect(selected.trial_ids).toEqual(["trial-a"]);
   expect(selected.selected_jobs).toEqual({ "run-a": ["shared"] });
+});
+
+/** A fork's org is its owner's account id, so the task list names the person and keeps the raw org/name on hover. */
+it("reads a personal org in the task list as the person", async () => {
+  inventory = async () => ({ ...data, executions: data.executions.map((row) => ({ ...row, task_org: "dev-contributor" })) });
+  vi.spyOn(personNamesApi, "fetchPersonNames").mockResolvedValue(
+    new Map([["dev-contributor", { name: "Dev Contributor", role: "contributor" }]]),
+  );
+  render(<QueryClientProvider client={new QueryClient()}><Harness /></QueryClientProvider>);
+  fireEvent.change(await screen.findByLabelText("Evidence group"), { target: { value: "group" } });
+
+  const label = (await screen.findByText("Dev Contributor")).closest("label");
+  expect(label).toHaveAttribute("title", "dev-contributor/Review");
+  expect(screen.getByRole("checkbox", { name: "Dev Contributor/Review" })).toBeChecked();
 });
 
 /** Provider names keep otherwise identical model choices individually accessible. */

@@ -6,6 +6,8 @@ import { frozenValuesLabel } from "@/lib/leaderboard-format";
 import { configurationModelLabel } from "@/lib/self-hosted";
 import { retainedCostLabel, retainedRunTokenCounts, type RetainedMetrics } from "@/lib/retained-metrics";
 import { RowLink } from "@/components/ui/row-link";
+import { OrgSlot, rawTitle } from "@/components/task-label";
+import { usePersonNames } from "@/data/person-names-hooks";
 import { taskPageHref } from "@/lib/task-links";
 
 import {
@@ -251,6 +253,7 @@ export function CompletedRunsTable({
   });
   const [passRateStart, setPassRateStart] = useState(0);
   const { identity } = useIdentity();
+  const people = usePersonNames(showTask ? runs.flatMap((row) => (row.org ? [row.org] : [])) : []);
   const groups = completedRunGroups(runs, groupRounds);
   const totalByGroup = new Map(groups.map(([key, members]) => [key, groupRounds ? groupTotal(members, totals) : undefined]));
   const bestByGroup = new Map(groups.map(([key, members]) => {
@@ -382,8 +385,9 @@ export function CompletedRunsTable({
                       <RowLink
                         href={taskPageHref(row.taskId)}
                         className="whitespace-nowrap underline"
+                        title={row.org && row.taskName ? rawTitle(row.org, row.taskName, people.data) : undefined}
                       >
-                        {row.org ? `${row.org}/` : ""}{row.taskName ?? row.taskId}
+                        {row.org ? <><OrgSlot org={row.org} people={people.data} />/</> : ""}{row.taskName ?? row.taskId}
                       </RowLink>
                     ) : row.taskName ?? "—"}
                   </td>

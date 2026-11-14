@@ -372,9 +372,28 @@ loaded rows and offers Retry tasks; task invalidations refresh every loaded page
 and changing identity starts a separate list and selection.
 Author resolves each version's `contributor_id` through `/identity/names` and shows
 the saved account name and role. The own-list API filters every page to the same
-contributor, so appending tasks preserves the single-account name lookup key.
+contributor, so appending tasks adds no creator id to the lookup.
 An unnamed account shows Unnamed, and a missing creator id or an unfinished or failed name lookup
 shows a dash; the task's organization never supplies the author label.
+
+A task's `org/name` reads as the person when its org is an account's user id, the org a fork
+lands in when its caller cannot publish in the parent's org (`fork_org`, `okf/architectures/task-orgs.md`). The same `/identity/names` request that names the
+Author column also names every org the page shows (Evaluations, Forks and Drafts), one call for the
+distinct ids. `OrgSlot` (`components/task-label.tsx`) then draws the saved name, Unnamed when there is
+none, in the body font and not the org's mono, so a name someone chose cannot pass for an org slug; a
+saved name holding `/` is not drawn, and the raw org shows instead. `TaskLabel` adds the raw `org/name`
+on hover and in a copy of the whole label, since `se push` takes it. An org that is no
+account reads as written, and so does every org while the names load or after a failed lookup, so a
+personal org's id can show briefly, but once a name is shown it stays while a larger set of ids loads
+(`usePersonNames` keeps the previous names and reports `isSuccess` false until the new set arrives). The
+same name rule covers every other list that shows a task as `org/name`. The task tables (My tasks,
+benchmark and custom benchmark tasks through `TaskSetTable`) and draft cards use `TaskLabel`, so they
+also swap the raw `org/name` into a copy of the whole label, where `se push` names are taken. The
+others carry the raw `org/name` on hover only, since their elements hold more than the label or only
+its org: the Runs table and its in-progress list, the graded runs Task column, the fork dialog's result
+link and failed list, the launcher's task checklist, the Task QA evidence group's task list, and the
+task and draft workbench headers. It does not change aria labels, delete confirmations, search and
+filter text, server messages, or a dataset or benchmark identifier, which stay as written.
 
 The Benchmarks index shows only the published catalog, without a private "Mine"
 section. Custom collections remain in My tasks; access permissions are unchanged.

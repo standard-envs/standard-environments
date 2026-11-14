@@ -7,10 +7,13 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
 import { FourRowScroll, heightWithDetailRows } from "@/components/four-row-scroll";
+import { OrgSlot, rawTitle } from "@/components/task-label";
 import { UnavailablePanel } from "@/components/unavailable-panel";
 import { Button } from "@/components/ui/button";
 import { Chip, type ChipProps } from "@/components/ui/chip";
 import { STATUS_TONE, stageTone } from "./stage-tone";
+import type { PersonName } from "@/data/person-names-client";
+import { usePersonNames } from "@/data/person-names-hooks";
 import { useCancelRun, useRetryAgentRun, useRuns } from "@/data/runs-hooks";
 import {
   displayRunModels,
@@ -153,6 +156,7 @@ export function RunsTable({
   const agentRetry = useRetryAgentRun();
 
   const page = runs.data;
+  const people = usePersonNames((page?.items ?? []).flatMap((run) => (run.org ? [run.org] : [])));
   const viewportKey = JSON.stringify([scope, search, status, since, mineOnly, sort, order, offset, page?.offset]);
   useEffect(() => {
     if (viewportRef.current) viewportRef.current.scrollTop = 0;
@@ -301,6 +305,7 @@ export function RunsTable({
                   onRetryAgent={() => void agentRetry.retry(run.jobId)}
                   retryingAgent={agentRetry.pendingIds.has(run.jobId)}
                   retryError={agentRetry.errors.get(run.jobId) ?? null}
+                  people={people.data}
                 />
               ))}
             </tbody>
@@ -383,6 +388,7 @@ function RunRow({
   onRetryAgent,
   retryingAgent,
   retryError,
+  people,
 }: {
   run: Run;
   devUserId: string;
@@ -393,6 +399,7 @@ function RunRow({
   onRetryAgent: () => void;
   retryingAgent: boolean;
   retryError: string | null;
+  people: ReadonlyMap<string, PersonName> | undefined;
 }) {
   const href = runHref(run, devUserId);
   const logsHref = runLogsHref(run, devUserId);
@@ -450,12 +457,15 @@ function RunRow({
             <RowLink
               href={href}
               className="hover:underline"
+              title={run.org && run.taskName ? rawTitle(run.org, run.taskName, people) : undefined}
               onClick={(event) => event.stopPropagation()}
             >
-              {runTaskLabel(run)}
+              <RunTask run={run} people={people} />
             </RowLink>
           ) : (
-            runTaskLabel(run)
+            <span title={run.org && run.taskName ? rawTitle(run.org, run.taskName, people) : undefined}>
+              <RunTask run={run} people={people} />
+            </span>
           )}
           {logsHref ? (
             <RowLink href={logsHref} onClick={(event) => event.stopPropagation()} className="block text-xs text-muted hover:underline">
@@ -592,7 +602,14 @@ function RunError({ label, message }: { label: string; message: string }) {
   );
 }
 
+/** A run's task as the raw `org/name`, the identity for group keys, aria labels and region names. */
 export function runTaskLabel(run: Run): string {
   if (run.taskName === null) return run.jobId.slice(0, 8);
   return run.org ? `${run.org}/${run.taskName}` : run.taskName;
+}
+
+/** A run's task as `runTaskLabel` names it, with a personal org drawn as its person; display only, never a key. */
+export function RunTask({ run, people }: { run: Run; people: ReadonlyMap<string, PersonName> | undefined }) {
+  if (run.taskName === null || !run.org) return <>{runTaskLabel(run)}</>;
+  return <><OrgSlot org={run.org} people={people} />/{run.taskName}</>;
 }

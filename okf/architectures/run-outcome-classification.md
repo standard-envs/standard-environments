@@ -205,6 +205,10 @@ its diagnostic row in its measured height, and each run group its panel row, bot
 `heightWithDetailRows` in `four-row-scroll.tsx`; headers stay visible and page controls remain
 outside the viewport. Page and filter changes start at the top. Void/failed trial links in
 child-job and execution-lineage details use the same four-item limit, retaining every link.
+In the Runs table, the in-progress lists and the graded runs table's Task column, a task whose org is an
+account's user id reads as that person's saved name with the raw `org/name` on hover
+(`runTaskLabel`, `TaskLabel`; `okf/architectures/ui-lab-consoles.md`); in-progress groups still key and
+name their scroll regions by the raw `org/name`.
 Main task/catalog lists and Analyze views keep their existing behavior.
 
 Harbor reports a job as succeeded when its pipeline ran. That is not the same

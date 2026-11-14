@@ -973,6 +973,15 @@ it("links a run's task to the one task page", () => {
   expect(screen.getByRole("link", { name: "task-one" })).toHaveAttribute("href", "/tasks/task-1");
 });
 
+it("reads a personal org in the Task column as the person, with the raw org/name on hover", async () => {
+  vi.spyOn(namesApi, "fetchPersonNames").mockImplementation(answerNames(new Map([["dev-contributor", { name: "Dev Contributor", role: "contributor" }]])));
+  renderTable(<CompletedRunsTable ariaLabel="Mine" runs={[run({ taskId: "task-1", taskName: "q3-ledger-reconcile-1-fork", org: "dev-contributor" })]} showTask />);
+
+  const link = await screen.findByRole("link", { name: "Dev Contributor/q3-ledger-reconcile-1-fork" });
+  expect(link).toHaveAttribute("title", "dev-contributor/q3-ledger-reconcile-1-fork");
+  expect(link).toHaveAttribute("href", "/tasks/task-1");
+});
+
 /** Production's editorial-skills round: dev-admin's one vote went to grok-4.7. */
 const PICK = { trial_id: "be08699e-0000-4000-8000-000000000001", agent: "grok-build", agent_version: "1.0.70", model: "grok-4.7" };
 
