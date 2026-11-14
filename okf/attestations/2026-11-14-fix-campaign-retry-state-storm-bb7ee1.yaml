@@ -1,0 +1,28 @@
+- note: "okf/architectures/live-events.md"
+  by: "claude/campaign-retry-state-storm"
+  at: "2026-11-14T20:06:34Z"
+  kind: reread
+  status: pass
+  method: "Read Database (registry, run_groups sentence, job_stage paragraph and the new paragraph), the kind table and Browser sections against the migration, live_changes.LIVE_KINDS/SAME_RULE/readable_subjects, live-events.tsx useLiveSubjects/useLiveReads and run-groups-hooks.ts; test_live_changes.py (51) and run-groups-hooks.test.ts pass. The worker cancellation, Studio, polling inventory and documentation sections were not re-read."
+  details: "run_group_retry (2026-11-14): migration 20261114_live_run_group_retry adds run_group_retry:<group id> (RETRY_TABLES, a column subset of run_group:'s); LIVE_KINDS and SAME_RULE admit it under the run_group read rule; useLiveReads keeps one subscription per query; the kind table, the run_groups-column sentence and the Browser section say so, and covers names the migration."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/campaign-retry-state-storm"
+  at: "2026-11-14T20:06:35Z"
+  kind: reread
+  status: pass
+  method: "Read the campaign panel paragraph (Use latest version, retry state reads) against campaign-join.tsx and useRunGroupRetryStates in run-groups-hooks.ts; the rest of the note was not re-read."
+  details: "run_group_retry (2026-11-14): the campaign panel's retry-state paragraph now says each group's query re-reads alone on its run_group_retry:<id> subject, and names the 2026-11-14 read loop in place of the no-incident sentence."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/campaign-retry-state-storm"
+  at: "2026-11-14T20:06:36Z"
+  kind: reread
+  status: pass
+  method: "Searched the body for useRunGroupRetryState, run_group:, live event and retry-state; read the retry-state passages (Retry failed, Regrade, retry skips, operator retry spend, model failures, cancel drains, pause, result recovery) and the Use latest version paragraph against run_group_retries.read_run_group_operator_retry_state and run-groups-hooks.ts. Other sections were not re-read."
+  details: "run_group_retry (2026-11-14): useRunGroupRetryState (Runs row) now re-reads on run_group_retry:<id> instead of run_group:<id>; no text in this note names that subscription, so nothing changed."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/campaign-retry-state-storm"
+  at: "2026-11-14T20:07:57Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched in-app-docs.md for live-events, live event, run_group and retry; its only link is the live-events source entry for the docs and docs_drafts subjects, which this change leaves as they were. The note body was not re-read."
+  details: "Named only because live-events.md changed (run_group_retry kind, useLiveReads); no docs table, docs subject or docs page changed."

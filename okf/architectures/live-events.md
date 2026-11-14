@@ -43,6 +43,7 @@ covers:
   - "scripts/polling_guard/python.py"
   - "services/api/migrations/versions/20261103_live_changes_notify.py"
   - "services/api/migrations/versions/20261106_studio_in_use_wakes.py"
+  - "services/api/migrations/versions/20261114_live_run_group_retry.py"
   - "services/api/tests/test_studio_in_use_events.py"
   - "services/api/migrations/versions/20261105_live_activity_notify.py"
   - "services/api/migrations/versions/20261103_studio_load_progress.py"
@@ -216,8 +217,9 @@ or, for a retried slot, through `run_group_attempt_executions` (the replacement 
 `run_group_jobs` row), so a retry's job, trial and grade writes wake its group too. A
 cancel, pause, resume or reopen writes a watched `run_groups` column (`cancel_requested_at`,
 `paused_at`, `reopened_at`), and so does a task-version delete that shrinks a group
-(`selected_task_count`, `planned_trial_count`), so the group's list row, detail, lineage and
-retry state re-read on it; a paused group writes nothing while held, so nothing re-reads it. A
+(`selected_task_count`, `planned_trial_count`), so the group's list row, detail and lineage
+re-read on it, and its retry state on all but a pause or resume (`run_group_retry`, below); a
+paused group writes nothing while held, so nothing re-reads it. A
 placement decision wakes its group, and a zone stockout wakes each group whose decision is in
 that zone's region for that machine shape. A stockout ages out with no write, so a run
 group read derives `stockout.zones` and `expires_in_seconds` (the oldest mark's remaining
@@ -245,6 +247,7 @@ nothing sends nothing.
 |---|---|---|
 | `job`, `trial`, `run_group` | row id | the `sync_reads` read rule of the same name |
 | `job_stage` | job id | the `job` read rule (`SAME_RULE` in `live_changes.py`): a run's stage, cancel request, error or finish moving |
+| `run_group_retry` | run group id | the `run_group` read rule (`SAME_RULE`): a write that can change the group's retry state |
 | `analysis` | row id | the REST read (`analysis_facts`) in any status, from `REST_READS`: Zero's rule serves only ready, indexed analyses, and a page waits on a queued one |
 | `harbor_checks` | task id or draft id | the REST read from `REST_READS` (2026-11-11): `visible_to` for a task version, the draft read rule for a draft (`authoring.readable_drafts`): one set-based query on `task_drafts` drops unknown ids and admits the viewer's own drafts (any, for an operator), so only another author's draft takes the per-draft base-task check. `harbor_check_runs` sends it when a run is queued or deleted and when its `passed` or `recorded_at` moves; a draft's subject is its draft id, so one subscription covers every revision |
 | `user` | user id | that user: their jobs, run groups and analyses |
@@ -296,6 +299,20 @@ so the stream does not reopen when they land; a run the delivered rows leave out
 disconnected or absent replica puts every row back on `job:`. The subjects follow the REST row, not
 the overlay, so a replica showing a run finished keeps its subject until the finish read settles it. `external_ref` and `last_error` stay unpublished,
 since `run_read` withholds them from non-owners, so those fields stay REST's.
+
+Migration `20261114_live_run_group_retry` sends `run_group_retry:<group id>`, a narrower
+`run_group:` for a group's retry state. Its registry, `RETRY_TABLES`, watches only columns
+that state reads, each one `run_group:` watches too: a job's `status`, `finished_at`,
+`cancel_requested_at`, `terminal_status`, `failure_stage`, `failure_reason` or `purged_at`; a
+trial's `job_id`, `finished_at`, `exception_type` or `ingested_at`; a grade; the group's
+cancel, reopen and task counts; an execution's `job_id` or `automatic_retry_decision`; and an
+insert or delete in any of those tables. A running job's other writes (`started_at`,
+`wait_reason`, `external_ref`, placement hold, image fields, errors), a trial's start, an
+analysis, a placement decision, a zone stockout and the stored row's digest wake `run_group:`
+alone. The Runs row's retry state and the campaign panel's subscribe to it, one subscription
+per group. On 2026-11-14 the campaign panel heard `run_group:` under one key for all of a
+viewer's groups, so each routine event re-read every group back to back: one viewer sent
+6,219 retry-state reads in 50 minutes, 70% of the API's database time in one window.
 
 Migration `20261105_live_activity_notify` adds one function, `live_activity()`, which sends the
 bare subject `activity`. Its own registry, `ACTIVITY_TABLES`, triggers it on insert and delete
@@ -429,7 +446,9 @@ subject keeps its asks and backs off from 1 s to 30 s. There is no timer otherwi
 subscription exists. `useLiveSubjects(subjects, queryKey)` registers a query's subjects and
 re-reads that key when one changes, through one gate per key, held only while a re-read runs or
 waits: a change that lands during a read waits for it, never aborts it, and causes one read after it (`cancelRefetch: false`), and a
-heartbeat skips a failed read already being retried. Falsy subjects subscribe to nothing, which is how a
+heartbeat skips a failed read already being retried. `useLiveReads` does the same for a list of
+queries (`useQueries`), one subscription and gate per query, so one query's change re-reads no
+other. Falsy subjects subscribe to nothing, which is how a
 query waits only while it is queued or running. Subscriptions added in one tick reopen the
 stream once, and the old stream stays open until the new one sends `ready`, so no change
 falls between them. `readUntil` and `waitForQuery` serve the two imperative waits (a first
