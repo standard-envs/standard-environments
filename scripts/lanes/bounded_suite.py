@@ -46,9 +46,8 @@ class Budget:
     cpus: int
 
 
-#: 2026-11-14: test_worker_queue_idle.py's tree (pytest, worker, Temporal) peaked at
-#: 1159 MB alone, so a lane gets 1.5 GB and one core; ten slots share the machine.
-#: Review note (rule 2 exception): the date stays, as Code rule 12 requires it here.
+#: 2026-11-14 (Code rule 12 incident): test_worker_queue_idle.py's tree peaked at
+#: 1159 MB alone (pytest, worker, Temporal), so a lane gets 1.5 GB and one core.
 BUDGETS = {"gate": Budget("gate", lanes=1, memory_mb=1536, cpus=1)}
 #: A process's memory grows with every test it runs, so none runs more than this.
 CHUNK_FILES = 5
