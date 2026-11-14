@@ -1,0 +1,37 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-landing-analysis"
+  at: "2026-11-14T05:34:00Z"
+  kind: reread
+  status: pass
+  method: "Re-read 'The public site's listing' against landing/src/lib/public-benchmark/analysis.ts and render.ts and the 20 tests in landing/tests/public-analysis.test.mjs; the hold sentence was checked against the writer's own text on origin/feat/public-analysis-part. The note's other sections were not re-read."
+  details: "Public listing (2026-11-14): a paragraph says how the page draws the analysis part as the Analysis section (pie of labelled tasks, domain pick, bars per listed capability, 'scored on n of N tasks', hold wording, live update in place, lazy chart load)."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/feat-landing-analysis"
+  at: "2026-11-14T05:34:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because landing/** changed. Read the se-landing paragraph (deploy-landing.yml build and deploy on landing/** merges) and the release healer's landing rule: the change adds a lazily loaded ECharts chunk to the same Astro build and alters no deploy step. The rest of the runbook was not read."
+- note: "okf/research/aikido-2026-10-20.md"
+  by: "claude/feat-landing-analysis"
+  at: "2026-11-14T05:34:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because landing/pnpm-lock.yaml changed. Searched both notes for landing, override and tslib: the lock only gains echarts 6.1.0 (2026-05-19), zrender 6.1.0 (2026-05-04) and echarts' exact tslib 2.3.0; the sharp, tinypool and undici overrides are unchanged and cli/tests/test_aikido_dependency_floors.py passes (61). Advisory tables were not re-read."
+- note: "okf/research/aikido-undici-2026-11-03.md"
+  by: "claude/feat-landing-analysis"
+  at: "2026-11-14T05:34:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because landing/pnpm-lock.yaml changed. Searched both notes for landing, override and tslib: the lock only gains echarts 6.1.0 (2026-05-19), zrender 6.1.0 (2026-05-04) and echarts' exact tslib 2.3.0; the sharp, tinypool and undici overrides are unchanged and cli/tests/test_aikido_dependency_floors.py passes (61). Advisory tables were not re-read."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-landing-analysis"
+  at: "2026-11-14T05:34:03Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because okf/datasets/custom-benchmarks.md changed. Searched both for public, listing and landing: neither describes the public listing page, so the new paragraph touches nothing they state. Bodies were not re-read."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/feat-landing-analysis"
+  at: "2026-11-14T05:34:03Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because okf/datasets/custom-benchmarks.md changed. Searched both for public, listing and landing: neither describes the public listing page, so the new paragraph touches nothing they state. Bodies were not re-read."
