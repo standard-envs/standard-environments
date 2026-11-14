@@ -1,0 +1,28 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/runs-visibility-keys"
+  at: "2026-11-14T21:59:42Z"
+  kind: reread
+  status: pass
+  method: "Read the new paragraph against run_visibility.py (AUDIENCES, job_visible_to, run_audience_keys, run_live_checks, viewer_run_keys, keyed_runs_visible) and benchmark_access.py (same_task_step, shared_job, shared_group, private_group, unapproved_group); test_run_audience_keys.py passes. Re-read the preceding shared-lineage paragraph: shared_job's behaviour is unchanged. The rest of the note was not re-read."
+  details: "Sharing gains one paragraph: the run audience registry, audience keys, viewer keys, live-checked lineage and the equivalence test (services/run_visibility.py, benchmark_access.same_task_step)."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/runs-visibility-keys"
+  at: "2026-11-14T21:59:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both bodies for job_visible_to, shared_job, run_visibility, audience and same_task_step. analyze-board.md lines 686-691 (stats.regrades uses job_visible_to) and 1078-1086 (shared_job reads outward) still hold; benchmark-builder.md has no hit. Nothing else was read."
+  details: "Named because custom-benchmarks.md changed; job_visible_to and shared_job answer as before."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/runs-visibility-keys"
+  at: "2026-11-14T21:59:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both bodies for job_visible_to, shared_job, run_visibility, audience and same_task_step. analyze-board.md lines 686-691 (stats.regrades uses job_visible_to) and 1078-1086 (shared_job reads outward) still hold; benchmark-builder.md has no hit. Nothing else was read."
+  details: "Named because custom-benchmarks.md changed; job_visible_to and shared_job answer as before."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/runs-visibility-keys"
+  at: "2026-11-14T21:59:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for job_visible_to, run_visibility, security_approved, visible and audience; the only hit outside frontmatter is the sources line (344) and a revalidation sentence (992) unrelated to run reads. Nothing else was read."
+  details: "Named because run_visibility.py is a source; unapproved generated runs stay out of the visitor and signed-in audiences as before."

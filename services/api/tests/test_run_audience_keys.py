@@ -1,0 +1,366 @@
+"""Run visibility as audience keys names exactly the runs the old predicate did, for
+every kind of reader and every way a run is shared, hidden or graded."""
+
+from datetime import UTC, datetime
+from uuid import uuid4
+
+import pytest
+import sqlalchemy as sa
+from test_custom_benchmark_rounds_api import (
+    ADMIN,
+    OWNER,
+    STRANGER,
+    _benchmark,
+    _digest,
+    _group,
+    _trial,
+)
+from test_shared_job_walk_up import _lineage
+
+from ge_api.db.tables import (
+    DraftRevision,
+    DraftRevisionRun,
+    JobSubmission,
+    RunGroup,
+    RunGroupJob,
+    Skill2EnvGeneration,
+    Skill2EnvSource,
+    Skill2EnvTaskOrigin,
+    Task,
+    TaskDraft,
+    TaskShare,
+)
+from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
+from ge_api.db.tables.task_run_returns import TaskRunReturn
+from ge_api.services.benchmark_access import shared_job
+from ge_api.services.run_visibility import (
+    job_visible_to,
+    keyed_runs_visible,
+    run_live_checks,
+    viewer_run_keys,
+)
+from ge_api.services.trial_policy import completed_graded_run
+from ge_api.services.visibility import job_evidence_allowed, ran_a_draft, returned_fork
+from ge_core.models.review import ReviewState
+from ge_core.models.task import TaskVisibility
+from ge_core.plugins.skill2env.contracts import GenerationOptions, SkillSource
+from ge_core.ports.identity import Principal, Role
+from ge_core.ports.runner import RunStatus
+
+
+def _old_job_visible_to(principal: Principal | None) -> sa.ColumnElement[bool]:
+    """`job_visible_to` as it stood before audience keys, verbatim: the oracle."""
+    generated = (
+        sa.exists()
+        .where(
+            Skill2EnvTaskOrigin.task_id == JobSubmission.task_id,
+            Skill2EnvTaskOrigin.security_approved_at.is_(None),
+        )
+        .correlate(JobSubmission)
+    )
+    draft = ran_a_draft(JobSubmission.job_id).correlate(JobSubmission)
+    if principal is None:
+        return sa.and_(
+            sa.exists()
+            .where(
+                Task.task_id == JobSubmission.task_id,
+                sa.or_(Task.visibility == TaskVisibility.BENCHMARK, returned_fork()),
+            )
+            .correlate(JobSubmission),
+            completed_graded_run(),
+            JobSubmission.purged_at.is_(None),
+            job_evidence_allowed(principal),
+            ~generated,
+            ~draft,
+        )
+    if principal.is_admin:
+        return job_evidence_allowed(principal)
+    own = JobSubmission.submitted_by == principal.user_id
+    # Load-bearing: an outer query may join Task; this correlate keeps the
+    # EXISTS's Task local instead of binding it to that outer FROM.
+    public_task = (
+        sa.exists()
+        .where(
+            sa.and_(
+                Task.task_id == JobSubmission.task_id,
+                sa.or_(
+                    Task.visibility == TaskVisibility.BENCHMARK,
+                    sa.and_(
+                        Task.visibility == TaskVisibility.LISTED,
+                        Task.state == ReviewState.ACCEPTED,
+                    ),
+                    returned_fork(),
+                ),
+            )
+        )
+        .correlate(JobSubmission)
+    )
+    return sa.and_(
+        job_evidence_allowed(principal),
+        sa.or_(
+            own,
+            shared_job(principal, JobSubmission.job_id),
+            sa.and_(public_task, ~generated, ~draft),
+        ),
+    )
+
+
+READER = "dev-lab"
+VIEWERS = {
+    "visitor": None,
+    "grant-less account": Principal(user_id="runs-keys-nobody", role=Role.CONTRIBUTOR),
+    "benchmark owner": Principal(user_id=OWNER, role=Role.CONTRIBUTOR),
+    "benchmark grantee": Principal(user_id=STRANGER, role=Role.CONTRIBUTOR),
+    "published-benchmark reader": Principal(user_id=READER, role=Role.LAB),
+    "operator": Principal(user_id=ADMIN, role=Role.ADMIN),
+}
+
+
+async def _origin(session, *tasks: Task, approved: bool) -> None:
+    """Mark *tasks* as Skill2Env output, security-approved or not."""
+    source = SkillSource(
+        source_kind="upload",
+        skill_path="demo",
+        name="demo",
+        manifest_digest="sha256:" + "f" * 64,
+        bundle_digest="a" * 64,
+        file_count=1,
+        size_bytes=10,
+    )
+    row = Skill2EnvSource(
+        owner_id=OWNER,
+        manifest_digest=source.manifest_digest,
+        snapshot=source.model_dump(mode="json"),
+    )
+    job = JobSubmission(
+        submitted_by=OWNER,
+        kind="skill2env_generate",
+        harbor_job_config={},
+        status=RunStatus.SUCCEEDED,
+    )
+    session.add_all([row, job])
+    await session.flush()
+    generation = Skill2EnvGeneration(
+        job_id=job.job_id,
+        owner_id=OWNER,
+        source_id=row.source_id,
+        idempotency_key=uuid4().hex,
+        options=GenerationOptions().model_dump(mode="json"),
+    )
+    session.add(generation)
+    await session.flush()
+    session.add_all(
+        Skill2EnvTaskOrigin(
+            task_id=task.task_id,
+            digest=task.digest,
+            generation_id=generation.generation_id,
+            security_approved_at=datetime.now(UTC) if approved else None,
+        )
+        for task in tasks
+    )
+    await session.flush()
+
+
+async def _ran_a_draft(session, job: JobSubmission, task: Task) -> None:
+    """Bind *job* to a draft revision of *task*, as a draft-slot launch does."""
+    draft_id, revision_id = uuid4(), uuid4()
+    harbor = _digest(f"draft-{revision_id}")
+    session.add(
+        TaskDraft(
+            draft_id=draft_id,
+            contributor_id=OWNER,
+            org=task.org,
+            name=task.name,
+            base_task_id=task.task_id,
+            current_revision_id=revision_id,
+        )
+    )
+    await session.flush()
+    session.add(
+        DraftRevision(
+            revision_id=revision_id,
+            draft_id=draft_id,
+            parent_revision_id=None,
+            sequence=1,
+            manifest_digest=_digest(f"draft-archive-{revision_id}"),
+            harbor_digest=harbor,
+            created_by=OWNER,
+        )
+    )
+    await session.flush()
+    session.add(
+        DraftRevisionRun(job_id=job.job_id, revision_id=revision_id, digest=harbor)
+    )
+    await session.flush()
+
+
+async def _corpus(session):
+    """`_lineage`'s shared runs beside one run for each audience rule: graded or not,
+    purged, private, a draft, generated, a returned fork and an unapproved group."""
+    jobs, benchmark, successor = await _lineage(session)
+    shared = await session.scalar(
+        sa.select(RunGroup)
+        .join(RunGroupJob, RunGroupJob.group_id == RunGroup.group_id)
+        .where(RunGroupJob.job_id == jobs["launched"].job_id)
+    )
+    old = await session.get(Task, jobs["launched"].task_id)
+    _, tasks = await _benchmark(session, 7)
+    public, listed, unlisted, generated, approved, fork, gate = tasks
+    for task in (public, generated, approved, gate):
+        task.visibility = TaskVisibility.BENCHMARK
+    listed.visibility = TaskVisibility.LISTED
+    listed.state = unlisted.state = ReviewState.ACCEPTED
+    fork.visibility = unlisted.visibility = TaskVisibility.PRIVATE
+    await session.flush()
+    session.add(
+        TaskRunReturn(
+            fork_task_id=fork.task_id,
+            parent_task_id=public.task_id,
+            fork_digest=fork.digest,
+            parent_org=public.org,
+            parent_name=public.name,
+            parent_version=public.version,
+        )
+    )
+    await _origin(session, generated, gate, approved=False)
+    await _origin(session, approved, approved=True)
+
+    async def run(name: str, task: Task, group=shared, **kwargs) -> JobSubmission:
+        """One run of *task* outside any group unless *group* holds it."""
+        kwargs.setdefault("member", group is not shared)
+        jobs[name], _ = await _trial(session, group, task, **kwargs)
+        return jobs[name]
+
+    await run("visitor graded", public)
+    await run("visitor ungraded", public, reward=None)
+    await run("visitor failed", public, failed=True)
+    (await run("purged", public)).purged_at = datetime.now(UTC)
+    (await run("owner-only evidence", public)).harbor_job_config = {"owner_only": True}
+    (await run("owner-only skill", public)).harbor_job_config = {
+        "skill_overlay": {"owner_only": True}
+    }
+    await _ran_a_draft(session, await run("draft", public), public)
+    await run("listed accepted", listed)
+    await run("accepted, not listed", unlisted)
+    await run("generated", generated)
+    await run("approved generated", approved)
+    await run("returned fork", fork)
+    await run("grantee's own", old, submitted_by=STRANGER)
+    (
+        await run("grantee's own private", old, submitted_by=STRANGER)
+    ).harbor_job_config = {"owner_only": True}
+    (await run("private in shared run", old, member=True)).harbor_job_config = {
+        "owner_only": True
+    }
+    unapproved = await _group(session, benchmark, [old, gate])
+    await run("unapproved group run", old, group=unapproved, submitted_by=ADMIN)
+    await session.flush()
+    return jobs, benchmark, successor
+
+
+async def _grant_state(session, benchmark, successor, state: str) -> None:
+    """Move the shared benchmark into *state*: viewed by the grantee, withdrawn,
+    published to every account, or with the changed version readable to the grantee."""
+    if state in ("withdrawn", "published"):
+        await session.execute(
+            sa.delete(CustomBenchmarkShare).where(
+                CustomBenchmarkShare.benchmark_id == benchmark.benchmark_id
+            )
+        )
+    if state == "published":
+        benchmark.visibility = "public"
+        benchmark.published_at = datetime.now(UTC)
+    if state == "successor readable":
+        successor.visibility = TaskVisibility.SHARED
+        session.add(
+            TaskShare(
+                task_id=successor.task_id,
+                user_id=STRANGER,
+                granted_by=OWNER,
+                can_edit=False,
+            )
+        )
+    await session.flush()
+
+
+async def _visible(session, jobs, clause) -> set[str]:
+    """The jobs *clause* admits, by fixture name, or by id for any unnamed job."""
+    names = {job.job_id: name for name, job in jobs.items()}
+    ids = await session.scalars(sa.select(JobSubmission.job_id).where(clause))
+    return {names.get(job_id, str(job_id)) for job_id in ids}
+
+
+STATES = ["view", "withdrawn", "published", "successor readable"]
+
+
+@pytest.mark.parametrize("state", STATES)
+@pytest.mark.parametrize("viewer", list(VIEWERS))
+async def test_audience_keys_name_the_runs_the_old_predicate_named(
+    session, users, viewer, state
+):
+    """The rewritten predicate and the key match each equal the old predicate."""
+    jobs, benchmark, successor = await _corpus(session)
+    await _grant_state(session, benchmark, successor, state)
+    principal = VIEWERS[viewer]
+    expected = await _visible(session, jobs, _old_job_visible_to(principal))
+    keys = await viewer_run_keys(session, principal)
+    assert await _visible(session, jobs, job_visible_to(principal)) == expected
+    assert (
+        await _visible(session, jobs, keyed_runs_visible(principal, keys)) == expected
+    )
+
+
+SEEN = {
+    ("visitor", "view"): (
+        {"visitor graded", "returned fork", "approved generated"},
+        {"visitor ungraded", "visitor failed", "purged", "owner-only evidence"}
+        | {"owner-only skill", "draft", "generated", "listed accepted", "launched"},
+    ),
+    ("grant-less account", "view"): (
+        {"listed accepted", "visitor ungraded", "purged", "returned fork"},
+        {"accepted, not listed", "draft", "generated", "owner-only evidence"}
+        | {"launched"},
+    ),
+    ("benchmark grantee", "view"): (
+        {"launched", "replacement", "grantee's own", "grantee's own private"},
+        {"unapproved group run", "private in shared run", "changed version"},
+    ),
+    ("benchmark grantee", "successor readable"): (
+        {"changed version", "under changed version"},
+        {"unapproved group run"},
+    ),
+    ("benchmark owner", "view"): (
+        {"unapproved group run", "launched", "draft", "owner-only evidence"},
+        {"grantee's own private"},
+    ),
+    ("published-benchmark reader", "published"): (
+        {"launched", "regrade"},
+        {"unapproved group run", "private in shared run", "changed version"},
+    ),
+    ("operator", "view"): (
+        {"unapproved group run", "draft", "generated", "accepted, not listed"},
+        {"owner-only evidence", "private in shared run", "grantee's own private"},
+    ),
+}
+
+
+@pytest.mark.parametrize(("viewer", "state"), list(SEEN))
+async def test_the_corpus_reaches_every_clause_of_the_rule(
+    session, users, viewer, state
+):
+    """Each audience, share and refusal the equivalence test compares is exercised."""
+    jobs, benchmark, successor = await _corpus(session)
+    await _grant_state(session, benchmark, successor, state)
+    seen = await _visible(session, jobs, _old_job_visible_to(VIEWERS[viewer]))
+    shown, hidden = SEEN[(viewer, state)]
+    assert shown <= seen
+    assert not hidden & seen
+
+
+async def test_only_jobs_whose_lineage_leaves_their_task_are_checked_live(
+    session, users
+):
+    """A share across a task change depends on the reader: only those skip keys."""
+    jobs, _, _ = await _corpus(session)
+    live = await _visible(session, jobs, JobSubmission.job_id.in_(run_live_checks()))
+    assert live == {"changed version", "under changed version", "legacy other task"}
