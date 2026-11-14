@@ -216,7 +216,9 @@ _BAD_SHAPE = (
 
 
 def _apex_details(
-    *results: tuple[float, str, str], run_status: str | None = None
+    *results: tuple[float, str, str],
+    run_status: str | None = None,
+    statusless: bool = False,
 ) -> dict[str, Any]:
     """`grade_details.json` from `apex-agents-v1.1-grader:0.1.0` as ingest reads it:
     results are (score, status, message); a crashed one makes the run `error`."""
@@ -244,6 +246,8 @@ def _apex_details(
             "scoring_method_result_values": {"error": "Cannot compute score"},
         },
     }
+    if statusless:
+        del document["grading_run_status"]
     row = next(r for r in VERIFIER_DETAIL_FORMATS if r.filename == "grade_details.json")
     return row.convert(document, None)
 
@@ -290,6 +294,18 @@ def test_a_run_the_grader_did_not_complete_fails_without_a_crashed_check() -> No
 
     assert failure is not None
     assert failure.message == "Cannot compute score"
+
+
+def test_details_with_no_run_status_keep_their_score() -> None:
+    """Review (PR 1846): older grader files carry no `grading_run_status`, so even a
+    crashed check leaves their score usable. Red if a missing status refuses."""
+    from ge_core.harbor.attempt_outcome import classify_grader_refusal
+
+    details = _apex_details(
+        (1.0, "ok", ""), (0.0, "error", _ARG_LIMIT), statusless=True
+    )
+
+    assert classify_grader_refusal(details) is None
 
 
 def test_a_crashed_check_in_a_step_names_the_failure() -> None:

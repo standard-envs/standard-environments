@@ -1337,17 +1337,24 @@ def _crash_apex_trial(root: Path, bundles: Path, *, passed: int) -> None:
     path.write_text(json.dumps(document), encoding="utf-8")
 
 
+@pytest.mark.parametrize("timed_out", [False, True])
 @pytest.mark.parametrize("passed", [0, 5])
 async def test_a_grader_that_crashed_stores_a_failed_attempt_not_a_zero(
-    session, users, tmp_path, passed
+    session, users, tmp_path, passed, timed_out
 ) -> None:
     """1545: 84 such trials were stored as scored 0.0 with no sign of the crash, and
-    counted in means. Red before: the reward row was `scored`, value 0.0."""
+    counted in means, agent timeout or not. Red before: the reward row was `scored`."""
     jobs, bundles = tmp_path / "jobs", tmp_path / "bundles"
     _crash_apex_trial(jobs, bundles, passed=passed)
 
     [candidate] = _read_trial_results(jobs, task_bundle_root=bundles).candidates
     assert isinstance(candidate.result, dict)
+    if timed_out:
+        candidate.result["finished_at"] = "2026-11-13T12:00:00+00:00"
+        candidate.result["exception_info"] = {
+            "exception_type": "AgentTimeoutError",
+            "exception_message": "Agent timed out",
+        }
     await ingest_trial_result(
         session,
         candidate.result,

@@ -1031,6 +1031,26 @@ async def test_a_refusal_whose_write_fails_is_counted_only_as_failed(
     assert report.failed_trial_ids == [trial.trial_id]
 
 
+async def test_a_candidate_whose_grader_files_are_gone_is_named_as_failed(
+    session, users, tmp_path, attested
+) -> None:
+    """Review (PR 1846): unread files may hide a refusal, so the CLI must stop. Red
+    before: the trial was neither refused nor failed, and the next passes ran."""
+    trial = await _stored_trial(session)
+    await _stored_crash_row(session, trial)
+
+    async def gone(trial_id: UUID) -> ResolvedTrialArtifacts | None:
+        """No retained tree is left for the trial."""
+        return None
+
+    report = await backfill_module.backfill_grader_refusals(
+        session, gone, task_bundle_root=None, job_id=trial.job_id
+    )
+
+    assert report.refused == {}
+    assert report.failed_trial_ids == [trial.trial_id]
+
+
 async def test_the_preview_locks_a_refused_trials_job_before_the_trial(
     isolated_engine, tmp_path
 ) -> None:

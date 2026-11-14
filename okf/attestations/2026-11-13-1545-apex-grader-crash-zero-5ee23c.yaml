@@ -84,3 +84,22 @@
   status: pass
   method: "Read the backfill paragraph against verifier_details_backfill.preview_grader_refusals (now locking the refused trials' jobs with attempt_outcome_backfill._locked_submissions before the trials), the except branch of backfill_grader_refusals (refused.pop) and results.py's ingest lock order (job, then trial); test_the_preview_locks_a_refused_trials_job_before_the_trial and test_a_refusal_whose_write_fails_is_counted_only_as_failed failed on 9e888f0b2 and pass after. The rest of the note was not re-read."
   details: "Review round 3 (PR 1846): a failed refusal write is not counted as reclassified, and the dry-run preview locks jobs before trials so it cannot deadlock with ingest."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/1545-apex-grader-crash-zero"
+  at: "2026-11-14T17:44:38Z"
+  kind: reread
+  status: pass
+  method: "Read the backfill paragraph against backfill_grader_refusals, which now names a candidate whose _attested_details returns None (no attested tree, no readable details) in failed_trial_ids, and cli._run_attempt_outcome_backfill, which exits 1 on any failed id before the other passes; test_a_candidate_whose_grader_files_are_gone_is_named_as_failed failed on 8ef5aec3c and passes after. The rest of the note was not re-read."
+  details: "Review round 4 (PR 1846): unreadable grader files are named as grader_refusal_failed and stop the command before a later pass can promote the job."
+- note: "okf/schemas/ctrf-test-results.md"
+  by: "claude/1545-apex-grader-crash-zero"
+  at: "2026-11-14T17:46:08Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/tests/test_reward_details.py changed (one test gained a graded agent-timeout case). Searched this note for reward_details, grade_details, grader, timeout, apex and unscored: it names that test file only as the holder of the accepted reward-details.json shape, which the change does not touch. Not re-read otherwise."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/1545-apex-grader-crash-zero"
+  at: "2026-11-14T17:46:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-outcome-classification.md changed again (backfill paragraph: unread grader files stop the command). Searched this survey for grade_details, apex, unscored, verifier_not_scored, crash and grader refusal: its apex row is apex-swe pass_fraction scoring, not the apex-agents grade_details runner. Not re-read otherwise."

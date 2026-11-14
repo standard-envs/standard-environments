@@ -352,7 +352,7 @@ class GraderRefusalBackfillReport:
 
     #: Each refused trial and the failure it gets.
     refused: dict[UUID, AttemptFailure] = field(default_factory=dict)
-    #: Raised while being read or written; the run went on to the next trial.
+    #: Grader files unread, or raised while read or written; the run went on.
     failed_trial_ids: list[UUID] = field(default_factory=list)
 
 
@@ -365,9 +365,8 @@ async def _unset_outcome(session: AsyncSession, trial_id: UUID) -> Trial | None:
             ~Trial.harbor_payload.has_key(ATTEMPT_OUTCOME_KEY),
         )
         .execution_options(populate_existing=True)
-        # Review (PR 1846): `key_share=True` without `read` compiles to FOR NO KEY
-        # UPDATE on PostgreSQL. It conflicts with any concurrent UPDATE of the row,
-        # so an outcome write waits for this commit or is seen by this re-read.
+        # Review (PR 1846): FOR NO KEY UPDATE, which any concurrent UPDATE of the row
+        # waits on, so an outcome write waits for this commit or is seen here.
         .with_for_update(key_share=True)
     )
 
@@ -405,10 +404,8 @@ async def backfill_grader_refusals(
 ) -> GraderRefusalBackfillReport:
     """1545: fail stored attempts whose grader said its run did not score, one commit
     per trial. An errored criterion row picks a candidate; its retained files decide."""
-    # Review (1545): a refusal with no crashed check stores no errored row and is never
-    # picked; none were stored (all 85 production `grading_run_status: "error"` runs
-    # crashed a check, 2026-11-13), and ingest fails new ones. Live ingest stores the
-    # errored rows this reads, so it needs no other backfill first.
+    # Review (1545): ingest stores the errored rows read here and fails new refusals;
+    # one with no crashed check has no such row (run-outcome-classification.md).
     query = (
         sa.select(Trial.trial_id)
         .where(
@@ -440,6 +437,11 @@ async def backfill_grader_refusals(
                 else None
             )
             failure = classify_grader_refusal(details)
+            if trial is not None and details is None:
+                # Review (PR 1846): unread files may hide a refusal, so the trial is
+                # named and the CLI stops before a later pass promotes its job.
+                logger.warning("grader refusal files unread for trial %s", trial_id)
+                failed.append(trial_id)
             if failure is not None:
                 # Lock and re-read before writing: an outcome set meanwhile is kept.
                 locked = await _unset_outcome(session, trial_id)
