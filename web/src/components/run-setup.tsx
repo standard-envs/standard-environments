@@ -1199,8 +1199,12 @@ export function EmptyRun({
   onCredentialListingsChange?: (
     listings: ReadonlyMap<string, CredentialModelListing>,
   ) => void;
-  /** Reads a picked harness in full (`usePickerRoster`). */
-  loadAgentModels: (name: string) => Promise<AgentRosterEntry>;
+  /** Reads a picked harness in full, naming a sign-in (`usePickerRoster`). */
+  loadAgentModels: (
+    name: string,
+    credentialId?: string,
+    version?: string,
+  ) => Promise<AgentRosterEntry>;
   /** Asks the main VM to list a card's sign-in again (`usePickerRoster`). */
   relistCard?: (pick: CardPick, credentialId: string) => Promise<void>;
   /** Enables the OpenRouter model picker's live search (ticket 169). */

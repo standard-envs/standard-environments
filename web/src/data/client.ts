@@ -1190,17 +1190,19 @@ export async function fetchAgentVerdicts(
   return { verdicts, unreadable };
 }
 
-/** One picked agent's full row: its model catalogs, credential choices and routes,
- *  with stored CLI lists read at `version` (default the newest release). */
+/** One picked agent's full row at `version` (default the newest release); a choice's
+ *  model list is read only for the preferred credential and `credentialIds`. */
 export async function fetchAgentModels(
   name: string,
   signal?: AbortSignal,
   version?: string,
   pluginPicks = false,
+  credentialIds: readonly string[] = [],
 ): Promise<AgentRosterEntry> {
   const query = new URLSearchParams({ compact_models: "true", agent: name });
   if (version) query.set("version", version);
   if (pluginPicks) query.set("plugin_picks", "true");
+  for (const id of credentialIds) query.append("credential", id);
   const { rows, sharedModels } = await fetchAgentRosterRows(query, signal);
   const [row] = rows;
   if (rows.length !== 1 || rosterRowName(row) !== name) {

@@ -43,6 +43,7 @@ import sqlalchemy as sa
 from fastapi import HTTPException
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession
+from test_dataset_reads_api import _member, _publication
 
 from ge_api.db.tables import (
     CanonicalDatasetPublication,
@@ -64,6 +65,7 @@ from ge_api.routers import runs as runs_router
 from ge_api.schemas import TaskRunBatchRequest
 from ge_api.services import runs as runs_service
 from ge_api.services.evaluation_config import public_evaluation_configuration_digest
+from ge_api.services.fork_run_returns import return_runs
 from ge_api.services.gate import GATE_KIND
 from ge_api.services.reward_policy import pick_reward
 from ge_api.services.run_visibility import task_graded_counts
@@ -1516,6 +1518,142 @@ async def test_dataset_filter_uses_canonical_membership(
     assert _row(page, corpus["bench_failed"])["dataset_id"] == str(dataset.dataset_id)
 
     assert (await _page(client, RUNNER, f"?dataset={uuid4()}"))["total"] == 0
+
+
+async def _task_version(session: AsyncSession, task: Task, version: int) -> Task:
+    """*task*'s family at another *version*, as an import writes it."""
+    row = Task(
+        org=task.org,
+        name=task.name,
+        version=version,
+        digest=_digest(f"{task.name}@{version}"),
+        contributor_id=task.contributor_id,
+        title=task.title,
+        domain=task.domain,
+        state=task.state,
+        provenance=task.provenance,
+    )
+    row.visibility = task.visibility
+    session.add(row)
+    await session.flush()
+    return row
+
+
+async def test_a_run_names_the_benchmark_pinning_its_version_or_a_newer_one(
+    client, session, users
+) -> None:
+    """A run names the benchmark pinning its task's version or a newer one."""
+    dataset = await _publication(session, name="lineage", seed="lineage", task_count=1)
+    first = await _member(
+        session, dataset, ordinal=0, seed="lineage", contributor_id=RUNNER
+    )
+    pinned = await _task_version(session, first, 2)
+    newer = await _task_version(session, first, 3)
+    pin = await session.get(CanonicalDatasetTask, (dataset, 0))
+    pin.task_id, pin.task_digest = pinned.task_id, pinned.digest
+    # A second publication pins the same version: the lower dataset id is the one named.
+    other = await _publication(session, name="second", seed="second", task_count=1)
+    session.add(
+        CanonicalDatasetTask(
+            dataset_id=other,
+            ordinal=0,
+            source_task_id="upstream-second-0",
+            harbor_name="harbor/second-0",
+            bundle_path="tasks/second/0",
+            task_id=pinned.task_id,
+            task_digest=pinned.digest,
+            bundle_manifest_digest=_digest("second-bundle"),
+            step_count=1,
+            verifier_environment_mode="separate",
+            environment_type="docker",
+            criterion_count=1,
+            dimensions=["reward"],
+            app_identities=[],
+        )
+    )
+    lowest = {dataset: "lineage", other: "second"}[min(dataset, other)]
+    fork = Task(
+        org=RUNNER,
+        name=f"{first.name}-fork",
+        version=1,
+        digest=_digest("lineage-fork"),
+        contributor_id=RUNNER,
+        title=first.title,
+        domain=first.domain,
+        state=ReviewState.DRAFT,
+        provenance=first.provenance,
+        forked_from_digest=pinned.digest,
+    )
+    fork.visibility = TaskVisibility.PRIVATE
+    session.add(fork)
+    await session.flush()
+    await return_runs(session, Principal(user_id=ADMIN, role=Role.ADMIN), fork.task_id)
+    unpinned = await _task(session, name="unpinned", visibility=TaskVisibility.PRIVATE)
+    tasks = {
+        "older version": first,
+        "pinned version": pinned,
+        "newer version": newer,
+        "returned fork": fork,
+        "unpinned": unpinned,
+        "no task": None,
+    }
+    jobs = {
+        label: await _run(
+            session, task=task, submitted_by=RUNNER, status=RunStatus.RUNNING
+        )
+        for label, task in tasks.items()
+    }
+
+    page = await _page(client, RUNNER)
+
+    assert {label: _row(page, job)["dataset_name"] for label, job in jobs.items()} == {
+        "older version": lowest,
+        "pinned version": lowest,
+        "newer version": None,
+        "returned fork": lowest,
+        "unpinned": None,
+        "no task": None,
+    }
+
+
+def _assert_lateral_probe_per_task(sql: str) -> None:
+    """*sql* names each page task's benchmark by a lateral probe, not an IN list."""
+    flat = " ".join(sql.split())
+    assert "JOIN LATERAL (SELECT DISTINCT ON (ran.task_id, ran.digest)" in flat
+    assert "WHERE ran.task_id = page_tasks.task_id" in flat
+    assert "page_tasks.task_id IS NOT NULL" in flat
+    assert "ran.task_id IN" not in flat
+
+
+async def test_the_runs_list_probes_the_benchmark_of_each_page_task(session) -> None:
+    """`list_runs` reads benchmark membership once per page task, by index."""
+    reads: list[str] = []
+
+    def record(conn, cursor, statement, parameters, *_) -> None:  # noqa: ANN001, ANN002
+        """Keep each read that names a benchmark."""
+        if "canonical_dataset_tasks" in statement and statement.startswith("WITH"):
+            reads.append(statement)
+
+    connection = await session.connection()
+    sa.event.listen(connection.sync_engine, "before_cursor_execute", record)
+    try:
+        await runs_service.list_runs(session, None, limit=50, offset=0)
+    finally:
+        sa.event.remove(connection.sync_engine, "before_cursor_execute", record)
+
+    assert len(reads) == 1
+    _assert_lateral_probe_per_task(reads[0])
+
+
+def test_the_batch_read_probes_the_benchmark_of_each_requested_task() -> None:
+    """The by-task graded-runs read shares the per-task probe of the run list."""
+    statement = runs_service._graded_runs_by_tasks_statement(
+        Principal(user_id=RUNNER, role=Role.CONTRIBUTOR),
+        task_ids=[uuid4(), uuid4()],
+        limit=20,
+    )
+
+    _assert_lateral_probe_per_task(str(statement.compile(dialect=postgresql.dialect())))
 
 
 async def _custom_benchmark(
