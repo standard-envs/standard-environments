@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import copy
+import threading
 import time
 from collections.abc import Callable, Iterable
 from typing import Any
@@ -15,6 +17,7 @@ BOT = {"user": "U0EVALBOT00", "bot_id": "B0EVALBOT00", "app_id": "A0EVALAPP00", 
 class Slack:
     """Messages per channel, changed only by a call that carries the bot's token."""
 
+    #: The hosts this fake answers for, the contract's `Fake answers for:` line.
     HOSTS = ("slack.com", "hooks.slack.com")
 
     def __init__(
@@ -26,24 +29,29 @@ class Slack:
         self._clock = clock
         self._channels: dict[str, list[dict[str, Any]]] = {channel: [] for channel in channels}
         self._issued = 0
+        self._lock = threading.Lock()
 
     def state(self) -> dict[str, Any]:
-        """Every channel's messages as they stand now."""
-        return {"channels": self._channels}
+        """A copy of every channel's messages as they stand now."""
+        with self._lock:
+            return {"channels": copy.deepcopy(self._channels)}
 
     def answer(self, call: Call) -> Answer:
-        """Answer one request to either host, and log it with what was answered."""
+        """Answer one request, one at a time, so the log's order is the order the store changed."""
         body = call.json()
         fields = body if isinstance(body, dict) else {}
-        if call.host == "hooks.slack.com":
-            # No button press is sent yet, so no reply URL was issued for this one to match.
-            self._log.add("slack", {"method": "response_url", "path": call.path, "body": fields, "answer": {}})
-            return Answer(404, {"ok": False, "error": "no_service"})
-        method = call.path.removeprefix("/api/")
-        authorized = call.headers.get("authorization") == f"Bearer {self._token}"
-        answer = self._chat(method, fields) if authorized else {"ok": False, "error": self._refusal(call)}
-        self._log.add("slack", {"method": method, "authorized": authorized, "body": fields, "answer": answer})
-        return Answer(200, answer)
+        sent = fields if isinstance(body, dict) else call.body.decode("utf-8", "replace")
+        with self._lock:
+            if call.host != "slack.com":
+                # No button press is sent yet, so no reply URL was issued for this one to match.
+                method = "response_url" if call.host == "hooks.slack.com" else "unknown_host"
+                self._log.add("slack", {"method": method, "host": call.host, "path": call.path, "body": sent})
+                return Answer(404, {"ok": False, "error": "no_service"})
+            method = call.path.removeprefix("/api/")
+            authorized = call.headers.get("authorization") == f"Bearer {self._token}"
+            answer = self._chat(method, fields) if authorized else {"ok": False, "error": self._refusal(call)}
+            self._log.add("slack", {"method": method, "authorized": authorized, "body": sent, "answer": answer})
+            return Answer(200, copy.deepcopy(answer))
 
     def _refusal(self, call: Call) -> str:
         """Slack's name for a missing token or one that is not the bot's."""
@@ -56,6 +64,8 @@ class Slack:
         channel = fields.get("channel")
         if channel not in self._channels:
             return {"ok": False, "error": "channel_not_found"}
+        if not fields.get("text") and not fields.get("blocks"):
+            return {"ok": False, "error": "no_text"}
         if method == "chat.postMessage":
             return self._post(channel, fields)
         return self._update(channel, fields)

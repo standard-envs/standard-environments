@@ -1,18 +1,19 @@
-"""The eval's fake Slack, driven by the plugin's own client and step code, unchanged."""
+"""The eval's fake Slack, driven by the plugin's own client, `announce` and `conclude`.
+The step's token read is replaced here: it needs the Secret Manager fake, which is not built."""
 
 from __future__ import annotations
 
 import json
-import sys
+import threading
+import time
 
 import httpx
 import pytest
-from at_support import DATA, PLUGIN
+from at_support import DATA, PLUGIN, world_module
 from step_world import make_world, step_module
 
-sys.path.insert(0, str(PLUGIN / "evals" / "generator" / "world"))
-from exchange import Call, Log  # noqa: E402
-from fake_slack import Slack as FakeSlack  # noqa: E402
+Call, Log = world_module("exchange").Call, world_module("exchange").Log
+FakeSlack = world_module("fake_slack").Slack
 
 slack = step_module("step.slack")
 CHANNEL = "C0CFMNLB1PF"
@@ -28,7 +29,7 @@ class Wired:
         self.fake = FakeSlack(self.log, token=TOKEN, channels=[CHANNEL], clock=lambda: 1794175346.0)
         self.ctx = make_world(tmp_path).ctx
         self.settings = step_module("step.settings").load_settings()
-        monkeypatch.setattr(slack, "_slack", lambda ctx, settings: self.client())
+        monkeypatch.setattr(slack, "_slack", lambda ctx, settings: self.client(channel=settings.slack_channel))
 
     def client(self, token: str = TOKEN, channel: str = CHANNEL) -> object:
         """The plugin's Slack client, its requests answered by the fake."""
@@ -136,3 +137,66 @@ def test_a_call_no_fake_method_answers_is_logged_and_refused(wired):
 
     assert unknown.body == {"ok": False, "error": "unknown_method"} and reply.status == 404
     assert [line["method"] for line in wired.logged()] == ["chat.delete", "response_url"]
+
+
+def test_posts_arriving_together_still_get_a_timestamp_each(tmp_path):
+    """The server answers in threads, so the fake takes one request at a time."""
+    log = Log(tmp_path / "calls.jsonl")
+    fake = FakeSlack(log, token=TOKEN, channels=[CHANNEL], clock=lambda: time.sleep(0.01) or 1794175346.0)
+    body = json.dumps({"channel": CHANNEL, "text": "x"}).encode()
+    call = Call("POST", "slack.com", "/api/chat.postMessage", {"authorization": f"Bearer {TOKEN}"}, body)
+    threads = [threading.Thread(target=fake.answer, args=(call,)) for _ in range(8)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    stored = [message["ts"] for message in fake.state()["channels"][CHANNEL]]
+    assert len(set(stored)) == 8
+    assert [json.loads(line)["answer"]["ts"] for line in log.path.read_text().splitlines()] == stored
+
+
+def test_the_fake_answers_only_for_the_hosts_its_contract_names(wired):
+    """`HOSTS` is the contract's `Fake answers for:` line, and any other host is logged and refused."""
+    contract = (PLUGIN / "evals" / "world" / "slack.md").read_text().splitlines()
+    (line,) = [line for line in contract if line.startswith("**Fake answers for:**")]
+    assert sorted(FakeSlack.HOSTS) == sorted(host.strip() for host in line.split(":**")[1].split(","))
+
+    bearer = {"authorization": f"Bearer {TOKEN}"}
+    body = json.dumps({"channel": CHANNEL, "text": "x"}).encode()
+    elsewhere = wired.fake.answer(Call("POST", "evil.example", "/api/chat.postMessage", bearer, body))
+    assert elsewhere.status == 404 and wired.messages() == []
+    assert wired.logged()[0]["method"] == "unknown_host" and wired.logged()[0]["host"] == "evil.example"
+
+
+def test_a_body_that_is_not_a_json_object_is_logged_as_it_arrived(wired):
+    """A form body or a list is refused, and the log keeps its text and not an empty object."""
+    bearer = {"authorization": f"Bearer {TOKEN}"}
+    wired.fake.answer(Call("POST", "slack.com", "/api/chat.postMessage", bearer, b"payload=%7B%7D"))
+    wired.fake.answer(Call("POST", "slack.com", "/api/chat.postMessage", bearer, b'["x"]'))
+    assert [line["body"] for line in wired.logged()] == ["payload=%7B%7D", '["x"]']
+    assert wired.messages() == []
+
+
+def test_a_message_with_no_text_and_no_blocks_is_refused(wired):
+    """Slack's `no_text`: an empty post stores nothing and an empty update changes nothing."""
+    ts = wired.client().post("kept")
+    assert wired.client().post("") is None
+    assert wired.client().update(ts, "") is False
+    assert [message["text"] for message in wired.messages()] == ["kept"]
+    assert [line["answer"].get("error") for line in wired.logged()] == [None, "no_text", "no_text"]
+
+
+def test_what_a_reader_does_to_the_state_or_an_answer_does_not_reach_the_store(wired):
+    """`state()` and each answer are copies."""
+    blocks = [{"type": "section", "text": {"type": "mrkdwn", "text": "x"}}]
+    wired.client().post("x", blocks)
+    wired.fake.state()["channels"][CHANNEL][0]["text"] = "edited by a reader"
+    blocks[0]["type"] = "edited by the caller"
+    bearer = {"authorization": f"Bearer {TOKEN}"}
+    update = json.dumps({"channel": CHANNEL, "ts": wired.messages()[0]["ts"], "text": "y", "blocks": [{"a": 1}]})
+    wired.fake.answer(Call("POST", "slack.com", "/api/chat.update", bearer, update.encode())).body["message"][
+        "blocks"
+    ].clear()
+
+    assert wired.messages()[0]["text"] == "y" and wired.messages()[0]["blocks"] == [{"a": 1}]

@@ -35,7 +35,9 @@ holds when the run is over.
   tested by driving the plugin's own code against it. `exchange.py` is what they share: a
   request as a fake sees it, its answer, and the one request log, which is only added to and
   never holds a token. `fake_slack.py` is the first: the two chat calls, the channel's messages
-  and Slack's refusals. It sends no button press yet, so a reply URL is logged and refused.
+  and Slack's refusals, one request at a time. It sends no button press yet, so a reply URL is
+  logged and refused. Its test replaces the step's token read, which needs the Secret Manager
+  fake; the channel is the one `settings.toml` names.
 
 The layout follows `packages/plugins/benchmark-builder/evals/`: cases under `generator/`, and
 later a `generate.py` that writes one Harbor task per case into `tasks/`.
