@@ -5,7 +5,8 @@ from __future__ import annotations
 
 import logging
 import time
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from typing import Any
 from uuid import UUID
@@ -833,15 +834,59 @@ async def _dequeue(session: AsyncSession, ids: Sequence[int]) -> None:
     )
 
 
-@sa.event.listens_for(sa.engine.Engine, "before_cursor_execute")
-def _count_statement(conn, _cursor, _statement, _params, _context, _many) -> None:  # noqa: ANN001
-    """Count each statement a connection sends; `drain` logs the ones it sent."""
-    conn.info["statements"] = conn.info.get("statements", 0) + 1
+@contextmanager
+def _lap(laps: dict[str, float], step: str) -> Iterator[None]:
+    """Add the time spent inside to *laps[step]*, raised or not."""
+    start = time.monotonic()
+    try:
+        yield
+    finally:
+        laps[step] = laps.get(step, 0.0) + time.monotonic() - start
 
 
 async def drain(session: AsyncSession, queued: Sequence[Any]) -> int:
     """Project *queued* rows per family, mark the boards holding them, ask for their
     rebuild after commit and move campaign cells; returns the failures."""
+    laps: dict[str, float] = {}
+    sent = 0
+
+    def count(*_args: object) -> None:
+        """Count one statement the drain's connection sends."""
+        nonlocal sent
+        sent += 1
+
+    # Review (pre-push 2026-11-14, take the connection only once rows remain) does not
+    # hold: every caller (project_pending, _project_families, testing.drain_score_queue)
+    # has just run a statement on this session, so this returns the connection it holds.
+    connection = (await session.connection()).sync_connection
+    started = time.monotonic()
+    sa.event.listen(connection, "before_cursor_execute", count)
+    try:
+        failed, families, jobs = await _drain(session, queued, laps)
+    finally:
+        sa.event.remove(connection, "before_cursor_execute", count)
+    if families:
+        logger.info(
+            "score drain families=%d jobs=%d statements=%d skip_ms=%d projection_ms=%d "
+            "run_lock_ms=%d marks_ms=%d campaign_ms=%d comparisons_ms=%d total_ms=%d",
+            families,
+            jobs,
+            sent,
+            *(round(laps.get(step, 0.0) * 1000) for step in DRAIN_STEPS),
+            round((time.monotonic() - started) * 1000),
+        )
+    return failed
+
+
+#: The steps `drain` times, in the order its line logs them.
+DRAIN_STEPS = ("skip", "projection", "run_lock", "marks", "campaign", "comparisons")
+
+
+async def _drain(
+    session: AsyncSession, queued: Sequence[Any], laps: dict[str, float]
+) -> tuple[int, int, int]:
+    """`drain`'s work, timing each step into *laps*; returns the failures, the families
+    held after the unscored skip and the jobs projected."""
     # Imported here because the board reads leaderboards, whose modules import this one.
     from ge_api.services.analyze_parts import SCORE
     from ge_api.services.analyze_rebuild import request_rebuilds
@@ -855,13 +900,11 @@ async def drain(session: AsyncSession, queued: Sequence[Any]) -> int:
         runs_ended,
     )
 
-    started = time.monotonic()
-    counted = (await session.connection()).info
-    sent = counted.get("statements", 0)
     # A commit that projects here (a removal, or no drain) skips its unscored families
     # too; the drain's own sweep has already dropped them, so this query finds none.
-    queued = await skip_unscored(session, queued)
-    looping, projecting, locking = time.monotonic(), 0.0, 0.0
+    with _lap(laps, "skip"):
+        queued = await skip_unscored(session, queued)
+    looping = time.monotonic()
     failed = 0
     projected: set[UUID] = set()
     by_family: dict[tuple[str, str], list[Any]] = {}
@@ -873,11 +916,10 @@ async def drain(session: AsyncSession, queued: Sequence[Any]) -> int:
         for _attempt in range(TRANSIENT_ATTEMPTS):
             try:
                 async with session.begin_nested():
-                    begun = time.monotonic()
-                    digests = await project_changes(
-                        session, [(org, name, row.job_id) for row in rows]
-                    )
-                    projecting += time.monotonic() - begun
+                    with _lap(laps, "projection"):
+                        digests = await project_changes(
+                            session, [(org, name, row.job_id) for row in rows]
+                        )
                     # A removal or any family-wide row marks the family's boards, an
                     # insert's too: it only waits for the drain, a board still reads it.
                     marks_family = await _removes(session, rows) or any(
@@ -886,9 +928,8 @@ async def drain(session: AsyncSession, queued: Sequence[Any]) -> int:
                     jobs = {row.job_id for row in rows if row.job_id}
                     # Read even beside a family-wide row: a run's last job in the same
                     # batch still ends the run for the other families it touched.
-                    begun = time.monotonic()
-                    closed, going = await runs_ended(session, jobs)
-                    locking += time.monotonic() - begun
+                    with _lap(laps, "run_lock"):
+                        closed, going = await runs_ended(session, jobs)
                     holds = marks_family or await _holds_a_trial(session, rows)
                     if holds and going and not marks_family:
                         # A run still going: its boards recalculate only this change,
@@ -981,31 +1022,19 @@ async def drain(session: AsyncSession, queued: Sequence[Any]) -> int:
                     last_error=f"{type(error).__name__}: {error}"[:2000],
                 )
             )
-    looped = time.monotonic()
-    await follow_queued_jobs(session, projected)
-    campaigned = time.monotonic()
-    await follow_comparisons(session, projected)
-    done = time.monotonic()
-    if queued:
-        logger.info(
-            "score drain families=%d jobs=%d statements=%d projection_ms=%d "
-            "run_lock_ms=%d marks_ms=%d campaign_ms=%d comparisons_ms=%d total_ms=%d",
-            len(by_family),
-            len(projected),
-            counted.get("statements", 0) - sent,
-            *(
-                round(seconds * 1000)
-                for seconds in (
-                    projecting,
-                    locking,
-                    looped - looping - projecting - locking,
-                    campaigned - looped,
-                    done - campaigned,
-                    done - started,
-                )
-            ),
-        )
-    return failed
+    # Marks are the rest of the family loop: its time less the projection and run-end
+    # reads, derived rather than lapped so the loop body keeps its indentation.
+    laps["marks"] = (
+        time.monotonic()
+        - looping
+        - laps.get("projection", 0.0)
+        - laps.get("run_lock", 0.0)
+    )
+    with _lap(laps, "campaign"):
+        await follow_queued_jobs(session, projected)
+    with _lap(laps, "comparisons"):
+        await follow_comparisons(session, projected)
+    return failed, len(by_family), len(projected)
 
 
 #: The queue row columns a drain reads.

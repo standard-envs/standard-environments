@@ -135,9 +135,11 @@ the commit (see "Marks and the rebuild"). The writers:
   [measured verdicts](../strategy/ge-analyze-implementation.md), on the same terms: a
   failed one is repaired by the sweep, and a job in no comparison pays one read. Each drain
   with rows logs one `score drain` line: its families, its projected jobs, the statements its
-  connection sent, and the milliseconds of the projection, the run-end reads (`run_lock_ms`,
-  every `runs_ended` call with its lock wait), the rest of the family loop (`marks_ms`),
-  `follow_queued_jobs` (`campaign_ms`), the comparisons and the whole drain. A board reads
+  connection sent (counted by a listener on that connection for the call only), and the
+  milliseconds of the unscored skip, the projection, the run-end reads (`run_lock_ms`, every
+  `runs_ended` call with its lock wait), the rest of the family loop (`marks_ms`),
+  `follow_queued_jobs` (`campaign_ms`), the comparisons and the whole drain. A failed or
+  retried attempt counts in its step, so the steps sum to `total_ms`. A board reads
   only trials, so a queue row marks when it is family-wide (a task row inserted, changed or
   deleted), its job is gone or purged, or its job holds a trial (`_holds_a_trial`); a
   launch, an agent retry or a cancel before any trial landed holds none and marks nothing.
