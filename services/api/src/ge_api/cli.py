@@ -272,8 +272,10 @@ from ge_api.services.trial_records import (
 )
 from ge_api.services.user_roles import RoleChangeRefused, set_role
 from ge_api.services.verifier_details_backfill import (
+    GraderRefusalBackfillReport,
     backfill_grader_refusals,
     backfill_verifier_details,
+    preview_grader_refusals,
 )
 from ge_api.settings import ApiSettings, get_api_settings, resolved_catalog_keys
 from ge_core.adapters.dev_identity import DevHeaderIdentity
@@ -4524,10 +4526,11 @@ async def _run_attempt_outcome_backfill(args: argparse.Namespace) -> int:
         else None
     )
     verb = "would reclassify" if args.dry_run else "reclassified"
+    refusals = GraderRefusalBackfillReport()
     if args.include_grader_refusals:
         # First, so the graded-timeout pass never promotes a job on a refused grade.
         async with session_scope() as session:
-            refused = await backfill_grader_refusals(
+            refusals = await backfill_grader_refusals(
                 session,
                 resolve or _admin_trial_resolver("attempt-outcome-backfill"),
                 task_bundle_root=get_settings().bundle_root,
@@ -4535,10 +4538,22 @@ async def _run_attempt_outcome_backfill(args: argparse.Namespace) -> int:
                 dry_run=args.dry_run,
                 task_storage=build_object_storage(get_settings()),
             )
-        print(f"grader refusals: {verb}={len(refused)}")
-        for trial_id in refused:
+        print(
+            f"grader refusals: {verb}={len(refusals.refused)} "
+            f"failed={len(refusals.failed_trial_ids)}"
+        )
+        for trial_id in refusals.refused:
             print(f"  grader_refusal: {trial_id}")
-    async with session_scope() as session:
+        for trial_id in refusals.failed_trial_ids:
+            print(f"  grader_refusal_failed: {trial_id}")
+        if refusals.failed_trial_ids:
+            # An unread candidate may be a refusal whose job the timeout pass must not
+            # promote, so stop here; rerunning the command resumes the refusal pass.
+            return 1
+    async with (
+        session_scope() as session,
+        preview_grader_refusals(session, refusals.refused if args.dry_run else {}),
+    ):
         report = await backfill_attempt_outcomes(
             session,
             resolve=resolve,

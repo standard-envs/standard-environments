@@ -64,3 +64,16 @@
   status: pass
   method: "Read the amended sentence against cli_run_import._status. The rest of the note was not re-read."
   details: "The grader-refusal sentence now says import status fails it whether or not the agent raised."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/1545-apex-grader-crash-zero"
+  at: "2026-11-14T16:12:27Z"
+  kind: reread
+  status: pass
+  method: "Read the amended backfill paragraph against verifier_details_backfill.backfill_grader_refusals (per-trial commit, rollback and failed_trial_ids), _unset_outcome, preview_grader_refusals and cli._run_attempt_outcome_backfill (exit 1 on an unread candidate, preview savepoint around the outcome pass). test_each_refusal_commits_before_the_next_tree_read and test_a_dry_run_prints_what_the_applied_run_then_does failed on 7a544056b and pass now; test_a_writer_after_the_locked_reread_waits_for_the_refusal fails with with_for_update removed. The rest of the note was not re-read."
+  details: "PR 1846 review round 2: the refusal backfill commits each trial alone (dry run included), names a trial it could not read and exits 1 before the other passes, and a dry run previews the other passes with the refusals applied in a rolled-back savepoint."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/1545-apex-grader-crash-zero"
+  at: "2026-11-14T16:13:08Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-outcome-classification.md's grader-refusal backfill paragraph changed (per-trial commits, exit 1 on an unread candidate, dry-run preview). Searched this survey for backfill, refusal, dry run, savepoint and attempt-outcome: none of those appear, so nothing it says depends on the paragraph. Not re-read otherwise."

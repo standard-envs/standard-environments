@@ -419,8 +419,13 @@ async def test_the_outcome_backfill_hands_grader_refusals_the_store_resolver(
     from ge_api.services.attempt_outcome_backfill import (
         AttemptOutcomeBackfillReport,
     )
+    from ge_api.services.verifier_details_backfill import (
+        GraderRefusalBackfillReport,
+    )
+    from ge_core.harbor.attempt_outcome import AttemptFailure
 
     trial_ids = [uuid4() for _ in range(51)]
+    failure = AttemptFailure("verifier", "verifier_not_scored", "crashed", True)
     seen: dict[str, object] = {}
     order: list[str] = []
 
@@ -441,7 +446,13 @@ async def test_the_outcome_backfill_hands_grader_refusals_the_store_resolver(
         """Record the resolver, flags and task storage the refusal pass was handed."""
         order.append("refusals")
         seen["refusals"] = (resolve, job_id, dry_run, task_storage)
-        return trial_ids
+        return GraderRefusalBackfillReport(refused=dict.fromkeys(trial_ids, failure))
+
+    @contextlib.asynccontextmanager
+    async def preview(_session, refused):
+        """Record the refusals the outcome pass previews on top of."""
+        seen["preview"] = dict(refused)
+        yield
 
     monkeypatch.setattr(cli, "session_scope", session_scope)
     monkeypatch.setattr(cli, "_admin_trial_resolver", lambda _user: "resolver")
@@ -449,6 +460,7 @@ async def test_the_outcome_backfill_hands_grader_refusals_the_store_resolver(
     monkeypatch.setattr(cli, "get_settings", lambda: SimpleNamespace(bundle_root=None))
     monkeypatch.setattr(cli, "backfill_attempt_outcomes", backfill)
     monkeypatch.setattr(cli, "backfill_grader_refusals", refusals)
+    monkeypatch.setattr(cli, "preview_grader_refusals", preview)
     job_id = uuid4()
     args = Namespace(
         limit=None,
@@ -466,9 +478,60 @@ async def test_the_outcome_backfill_hands_grader_refusals_the_store_resolver(
     # Review (PR 1846): refusals land before the graded-timeout pass may promote a job,
     # and every refused trial is named, with no display cap.
     assert order == ["refusals", "outcomes"]
+    # Review (PR 1846): the dry run previews the outcome pass with the refusals applied.
+    assert seen["preview"] == dict.fromkeys(trial_ids, failure)
     out = capsys.readouterr().out
     assert "grader refusals: would reclassify=51" in out
     assert all(f"grader_refusal: {trial_id}" in out for trial_id in trial_ids)
+
+
+async def test_a_refusal_left_unread_stops_before_the_other_passes(
+    monkeypatch, capsys
+) -> None:
+    """Review (PR 1846): an unread candidate may be a refusal whose job must not be
+    promoted, so the command names it and exits 1. Red before: nothing was recorded."""
+    import contextlib
+    from argparse import Namespace
+    from types import SimpleNamespace
+
+    from ge_api import cli
+    from ge_api.services.verifier_details_backfill import (
+        GraderRefusalBackfillReport,
+    )
+
+    unread = uuid4()
+
+    @contextlib.asynccontextmanager
+    async def session_scope():
+        """No database."""
+        yield object()
+
+    async def untouched(*_args, **_kwargs):
+        """The outcome pass may not run."""
+        raise AssertionError("ran the outcome pass")
+
+    async def refusals(*_args, **_kwargs):
+        """One candidate whose retained tree could not be read."""
+        return GraderRefusalBackfillReport(failed_trial_ids=[unread])
+
+    monkeypatch.setattr(cli, "session_scope", session_scope)
+    monkeypatch.setattr(cli, "_admin_trial_resolver", lambda _user: "resolver")
+    monkeypatch.setattr(cli, "build_object_storage", lambda _settings: "storage")
+    monkeypatch.setattr(cli, "get_settings", lambda: SimpleNamespace(bundle_root=None))
+    monkeypatch.setattr(cli, "backfill_attempt_outcomes", untouched)
+    monkeypatch.setattr(cli, "backfill_grader_refusals", refusals)
+    args = Namespace(
+        limit=None,
+        job_id=None,
+        dry_run=False,
+        after=None,
+        include_score_reasons=False,
+        include_graded_timeouts=True,
+        include_grader_refusals=True,
+    )
+
+    assert await cli._run_attempt_outcome_backfill(args) == 1
+    assert f"  grader_refusal_failed: {unread}" in capsys.readouterr().out
 
 
 def test_the_parser_accepts_the_grader_refusal_flag() -> None:

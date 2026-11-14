@@ -2545,9 +2545,8 @@ def _crashed_grader_details() -> dict[str, object]:
     "exception_info", [{"exception_type": "AgentTimeoutError"}, None]
 )
 def test_a_crashed_grader_fails_import_and_admission_as_ingest_does(exception_info):
-    """1545: a grader that crashed on a check wrote 0.0; import status and admin grade
-    admission refuse it as live ingest does, with or without an agent error (review:
-    the ordinary run was SUCCEEDED). Red before: SUCCEEDED and None."""
+    """1545: import status and admin grade admission refuse a crashed grader's 0.0 as
+    ingest does, agent error or not. Red before: SUCCEEDED and None."""
     from types import SimpleNamespace
 
     from ge_api.services.cli_run_artifacts import _completed_grade_attempt_failure
