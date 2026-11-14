@@ -38,3 +38,10 @@
   status: pass
   method: "Re-read the marking paragraph against analyze_stats._benchmark_boards, _dataset_boards, mark_family_boards, leaderboard_model_refresh.mark_model_group_settings and run_visibility.CountedBy.on, and the hold paragraph against run_group_reruns.run_going_on and BoardSource.counted; the rest of the note was not re-read."
   details: "Each group and setup counts only trials on families it compares, the judge pairing follows a public group, and a hold waits only for runs with a trial the board's builder counts."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/1830-cross-account-run-visibility"
+  at: "2026-11-14T00:05:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for run_going_on, run_group_reruns, _unsettled and hold: it names services/run_group_reruns.py only for reruns (rerun_request, _rerun_key, _unsettled, _rerun_selection), none of which changed; run_going_on, the only function changed, is described in analyze-board.md. The rest of the note was not read."
+  details: "Dependency-only: run_group_reruns.run_going_on now takes the board's counted rule; this note's text does not describe it and was not changed."
