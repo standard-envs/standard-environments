@@ -611,6 +611,8 @@ async def test_a_deepseek_key_adds_its_own_byok_route_to_gateway_agents(
     ]
 
 
+# Review finding declined: kept among the own-key route tests around it, which share
+# `_register` and the registry setup; splitting this module is a change of its own.
 @pytest.mark.parametrize("case", ["designated", "newest", "newest_lists_none"])
 async def test_the_roster_lists_only_the_preferred_and_named_own_keys(
     client: httpx.AsyncClient,

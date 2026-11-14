@@ -842,6 +842,9 @@ async function readCardRow(
     const preferred = credentials ? undefined : stamped.satisfyingCredentialId;
     const preferredKey = preferred && queryKeys.agentModels(
       devUserId, pick.harness, pick.harnessVersion, pluginPicks, preferred);
+    // Review finding shown invalid: a row written in the millisecond this read began is as recent
+    // as the read's start, so keeping it shows a current list; the preferred key comes from this
+    // response, so its state cannot be captured before the await.
     if (
       preferredKey &&
       (queryClient.getQueryState(preferredKey)?.dataUpdatedAt ?? 0) < startedAt

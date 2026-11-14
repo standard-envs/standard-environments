@@ -125,7 +125,8 @@ each provider's default key. A provider with no default key has its newest key l
 instead, because a fresh pick takes the first route, so a first pick still gets a model.
 When none of a provider's listed keys offers a model, the read lists that provider's other
 keys too, in one more round. Every other key's route is still offered, with empty `choices`
-and no `freshness`, and costs no listing. `own_key_catalogs` in
+and no `freshness`, and costs no listing. Those keys are rechecked in one query once the
+listings return, so a key revoked during the read is dropped, as a listed one is. `own_key_catalogs` in
 `services/api/src/ge_api/services/own_key_catalogs.py` makes this choice and lists the keys, and
 `list_agent_roster` builds the routes from what it returns.
 These routes are absent while the server kill switch is off. A harness that takes the
@@ -224,7 +225,9 @@ Each card row's read names the native sign-in or own API key of each card on it
 non-default key reads that key's list. A new card's read names the sign-in or own key the run's
 cards are already on. If a switch moves the cards to another sign-in or key while that read
 runs, the new card's row is read again naming the one the cards moved to, unless the row's
-preferred sign-in is that one, since every read lists it. Picking an own key's route reads the
+preferred sign-in is that one, since every read lists it. A pick waiting for the run's sign-in
+or key to be listed (a `listing` catalog) stops waiting when a switch moves the cards, and reads
+the one they moved to. Picking an own key's route reads the
 card's row naming that key first, as a sign-in switch does, and an unlisted own-key route is not
 refused as having no model. When
 that read offers the key no model, the card keeps its route and the pick shows "no model
@@ -239,7 +242,10 @@ keeping a card's model only when the new sign-in lists it; a card added meanwhil
 and a release picked meanwhile is kept. On a campaign join (`targetLocked`), which shows no
 harness picker, a switch's or own-key pick's refusal shows in the picker's place.
 If a card added meanwhile cannot use the new sign-in, no card moves and the refusal names its
-harness ("cannot run <harness>"). A card the switch leaves with no model, because that
+harness ("cannot run <harness>"). In a run of several cards, a gateway card the switch would make
+native is refused ("ordered runs need live server models (<harness>)") when the row read at that
+card's own release gives it no ordered route; a sibling release's row never answers for it.
+A card the switch leaves with no model, because that
 sign-in's stored list was still being made, takes the list's first model once it lands.
 A read naming no sign-in also fills the preferred sign-in's key, unless a row landed there
 while it ran, so a card that takes the preferred sign-in keeps a current row and reads nothing

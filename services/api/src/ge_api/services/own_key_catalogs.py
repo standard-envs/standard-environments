@@ -6,6 +6,7 @@ import asyncio
 from collections.abc import Sequence
 from uuid import UUID
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import UserCredential
@@ -102,15 +103,23 @@ async def own_key_catalogs(
             if pair[0].provider in bare and pair[0].credential_id not in fetched
         ],
     )
+    unlisted = [
+        key.credential_id for key, _row in keys if key.credential_id not in fetched
+    ]
+    if unlisted:
+        # One query reloads every unlisted key, however many there are, so a key revoked
+        # during the awaits is dropped, as a listed key is.
+        await session.execute(
+            select(UserCredential)
+            .where(UserCredential.credential_id.in_(unlisted))
+            .execution_options(populate_existing=True)
+        )
     offered: list[tuple[UserCredential, ModelCatalog | None]] = []
     for credential, _row in keys:
         listing = fetched.get(credential.credential_id)
         if listing is None:
-            # Not re-read (#1784 review): the post-await recheck keeps a revoked
-            # key's models unpublished (PR 379) and this key has none; a pick and
-            # a launch both read its row again, and re-reading every key here
-            # would put back the per-key work #1784 removes.
-            offered.append((credential, None))
+            if credential_health(credential) in RUNNABLE_HEALTH:
+                offered.append((credential, None))
             continue
         await session.refresh(credential)
         if (

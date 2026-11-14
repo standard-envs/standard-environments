@@ -803,4 +803,51 @@ describe("AgentSelector harness picks on the run's credential", () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it("ends a pick's listing wait when a switch moves the cards to another key (#1784 review)", async () => {
+    try {
+      installFakeEventSource();
+      const { Wrapper } = liveWrapper();
+      const onChange = vi.fn();
+      // The default key's aider list is still being made and never lands.
+      const load = vi.fn(async (name: string, credentialId?: string) =>
+        name === "aider" && credentialId === CREDENTIAL_ID
+          ? {
+            ...keyedRow(name, credentialId),
+            modelCatalog: {
+              state: "credential_derived" as const,
+              choices: [],
+              userListed: true,
+              freshness: "unavailable" as const,
+              reason: "listing" as const,
+            },
+          }
+          : keyedRow(name, credentialId));
+      render(
+        <Wrapper>
+          <OnKeys credentialId={CREDENTIAL_ID} load={load} onChange={onChange} />
+        </Wrapper>,
+      );
+
+      await userEvent.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "aider");
+      expect(await screen.findByText(/main VM is listing/)).toBeVisible();
+      await userEvent.selectOptions(
+        screen.getByRole("combobox", { name: "goose route" }),
+        OTHER_CREDENTIAL_ID,
+      );
+
+      // No listing event arrives: the move alone ends the wait, so the pick reads the new key.
+      await waitFor(() => expect(load).toHaveBeenCalledWith("aider", OTHER_CREDENTIAL_ID));
+      await waitFor(() =>
+        expect(onChange).toHaveBeenLastCalledWith([
+          expect.objectContaining({ harness: "goose", credentialId: OTHER_CREDENTIAL_ID }),
+          expect.objectContaining({
+            harness: "aider", credentialId: OTHER_CREDENTIAL_ID, providerModelId: "vendor/free",
+          }),
+        ]),
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

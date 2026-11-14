@@ -15,7 +15,7 @@ import {
   agentUsesOrderedRoute,
   firstSelectableNativeModel,
 } from "@/lib/harness-routing";
-import { cardRowKey } from "@/lib/harness-versions";
+import { cardRow, cardRowKey } from "@/lib/harness-versions";
 import { carryLaunchOptions } from "@/lib/launch-options";
 
 // A card moves onto another sign-in or own key only from its row read naming it (#1784).
@@ -43,6 +43,7 @@ export function credentialRouteRefusal(
   if (!credential.usable) {
     return credential.unusableReason ?? "unusable";
   }
+  // Which credentials run a harness is the same at every release, so any row of it answers.
   const incompatible = targets.find((target) => {
     const targetAgent = agents.find(
       (candidate) => candidate.name === target.harness,
@@ -55,9 +56,8 @@ export function credentialRouteRefusal(
   if (targets.length > 1) {
     const unordered = targets.find((target) => {
       if (target.gateway !== "litellm") return false;
-      const targetAgent = agents.find(
-        (candidate) => candidate.name === target.harness,
-      );
+      // A release's live list decides its route, so each card is judged by its own release's row.
+      const targetAgent = cardRow(agents, target);
       if (!targetAgent) return true;
       return !agentUsesOrderedRoute(
         targetAgent,

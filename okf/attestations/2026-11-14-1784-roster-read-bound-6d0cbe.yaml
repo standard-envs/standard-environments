@@ -96,3 +96,24 @@
   status: pass
   method: "Read the Lazy Picker Reads switch and own-key sentences against credential-switch.ts, and the Contract Overview own-key paragraph against own_key_catalogs.py. Other sections were not re-read."
   details: "Round 4 (#1784): the Lazy Picker Reads switch sentence names useCredentialSwitch in credential-switch.ts; own_key_catalogs gains a review note on unlisted keys and list_agent_roster one on its keyword arguments, both comments only."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/1784-roster-read-bound"
+  at: "2026-11-14T18:12:04Z"
+  kind: reread
+  status: pass
+  method: "Re-read the round-completion confirm paragraph (lines 592-606, the agent-credential pick and the #1784 sentence this PR added) against round-completion.tsx (the plan's credentialId passed into usePickerRoster and queryKeys.agentModels), hooks.ts usePickerRoster/rowCredentials and client.ts appending each credential as credential=. The rest of the note was not re-read; this PR changes only that sentence."
+  details: "PR 1851 review: replaces the dependency-only stamp, since this PR edits the note directly. The confirm's roster read names the planned credential, as the note says."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/1784-roster-read-bound"
+  at: "2026-11-14T18:21:54Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Contract Overview own-key paragraph against own_key_catalogs (the one-query recheck of unlisted keys after the listings) and the Lazy Picker Reads pending-pick sentences against pickHarness in agent-selector.tsx (cancelled on a join change, onReread fired by the targetsJoin effect, a listing read not accepted). Other sections were not re-read."
+  details: "Round 5 of PR 1851 review: unlisted own keys are rechecked in one query after the listings, so a key revoked during the read is dropped; a pick waiting on the run's sign-in or key's listing stops waiting when a switch moves the cards and reads the new one."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/1784-roster-read-bound"
+  at: "2026-11-14T18:27:00Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Lazy Picker Reads switch-refusal sentences against credentialRouteRefusal in credential-switch.ts: the credential-support check matches any row of the harness, the ordered-route check uses cardRow (the row at the card's own release). Other sections were not re-read beyond the earlier record today."
+  details: "Round 6 of PR 1851 review: in a run of several cards the switch's ordered-route refusal judges each gateway card by the row read at its own release."

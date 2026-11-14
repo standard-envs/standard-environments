@@ -845,6 +845,13 @@ export function AgentSelector({
   const pickSeq = useRef(new Map<string, number>());
   // Ends a pick's listing wait, and its live subscription, once a newer pick or unmount supersedes it.
   const pickWaits = useRef(new Map<string, AbortController>());
+  // Each listing wait's read-again trigger; a switch moving the cards to another sign-in or key
+  // fires them, so a waiting pick stops waiting on the old one's list and reads the new one.
+  const pickRereads = useRef(new Map<string, () => void>());
+  const targetsJoin = joinOf(targets);
+  useEffect(() => {
+    for (const reread of pickRereads.current.values()) reread();
+  }, [targetsJoin]);
   // Set at unmount, so a pick whose first read answers afterwards starts no listing wait.
   const unmounted = useRef(false);
   useEffect(() => {
@@ -873,6 +880,7 @@ export function AgentSelector({
     pickSeq.current.set(key, seq);
     pickWaits.current.get(key)?.abort();
     pickWaits.current.delete(key);
+    pickRereads.current.delete(key);
     let wait: AbortController | undefined;
     // A new card uses the sign-in or own key the run's cards are on, so its read names it (#1784).
     let join = joinOf(targets);
@@ -917,16 +925,21 @@ export function AgentSelector({
             done: (next) => !catalogIsListing(next),
             deadlineMs: LISTING_DEADLINE_MS,
             timeout: () => new Error(listingStalledMessage(name)),
-            cancelled: () => seq !== pickSeq.current.get(key),
+            cancelled: () =>
+              seq !== pickSeq.current.get(key) || joinOf(latest.current.targets) !== named,
             since: readAt,
             signal: wait.signal,
+            onReread: (run) => pickRereads.current.set(key, run),
           });
           if (seq !== pickSeq.current.get(key)) return;
         }
         join = joinOf(latest.current.targets);
         // Every read lists the preferred sign-in, which is the row's satisfying one, so only a move
-        // to another sign-in or key costs a read.
-        if (!join || join === named || join === read.satisfyingCredentialId) row = read;
+        // to another sign-in or key costs a read, and a pick whose wait a move ended reads the new one.
+        if (
+          !catalogIsListing(read) &&
+          (!join || join === named || join === read.satisfyingCredentialId)
+        ) row = read;
       }
       resolvedRows.current.set(name, row);
       if (seq !== pickSeq.current.get(key)) return;
@@ -939,7 +952,10 @@ export function AgentSelector({
       setPendingHarness("");
       setPickRefusal(`${name}: ${error instanceof Error ? error.message : String(error)}`);
     } finally {
-      if (wait && pickWaits.current.get(key) === wait) pickWaits.current.delete(key);
+      if (wait && pickWaits.current.get(key) === wait) {
+        pickWaits.current.delete(key);
+        pickRereads.current.delete(key);
+      }
       setLoadingHarnesses((loading) => loading.filter((n) => n !== name));
     }
   }

@@ -620,6 +620,9 @@ async def list_agent_roster(
                 credential is not runnable_selected
                 and credential.credential_id not in credential_ids
             ):
+                # Review finding shown invalid: as on main, a choice is offered from its
+                # pre-await check, and a revocation during the read only blanks its list
+                # (selected_account_catalog); a deferred choice has no list to blank.
                 choice_catalogs.append(_deferred_catalog(definition))
                 continue
             if (
