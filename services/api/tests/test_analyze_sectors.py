@@ -64,8 +64,7 @@ def test_each_task_counts_once_per_axis_and_unlabelled_and_thin_are_named():
     out = board_sectors(rows, cells, tasks, ["cA", "cB"], ["cA", "cB"], tasks)
     [domain] = [a for a in out["axes"] if a["axis"] == "domain"]
     by = {t["key"]: t for t in domain["terms"]}
-    # Review finding (the secondary row is vestigial) does not hold: had it counted,
-    # DOMAINS[1] would hold 13 tasks, so these counts prove it moved nothing.
+    # The secondary on tasks[0] leaves DOMAINS[1] at 12 tasks, not 13.
     assert [by[k]["tasks"] for k in DOMAINS[:4]] == [12, 12, 12, 3]
     assert by[DOMAINS[3]]["thin"] is True
     assert (

@@ -208,10 +208,8 @@ def _axis(
     return {
         "axis": str(axis),
         "primaries": primaries,
-        # Terms omit `low_confidence` and `also`; no web since 99c39c6fb9 reads them. A
-        # tab loaded earlier that never navigated still needs them and fails on its next
-        # rebuilt board, Zero parts included; a navigation reloads it on the new build
-        # ID (Next's fetch-server-response), so keeping them would serve only that tab.
+        # A tab loaded before the web stopped reading `low_confidence` and `also`
+        # fails on its next rebuilt board until it reloads.
         "terms": [
             {
                 "key": t,
