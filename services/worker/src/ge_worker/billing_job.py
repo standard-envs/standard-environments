@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from functools import partial
@@ -36,7 +37,8 @@ def billing_sessions(
     from ge_api.db.session import get_engine, get_sessionmaker  # noqa: PLC0415
 
     sessions = get_sessionmaker()
-    setting = f"{limit // timedelta(milliseconds=1)}ms"
+    # Rounded up: Postgres reads `0ms` as no limit at all.
+    setting = f"{math.ceil(limit / timedelta(milliseconds=1))}ms"
     # Review note: one listener per engine; only `_main` calls this, once per process,
     # and `dispose_engine` drops the engine with its listeners.
     # Review note: not asyncpg `server_settings` in `connect_args`: on Cloud SQL the

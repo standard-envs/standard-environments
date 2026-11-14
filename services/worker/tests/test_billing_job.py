@@ -266,3 +266,11 @@ async def test_postgres_cancels_a_statement_past_the_limit(job_database) -> None
     async with sessions() as session:
         await session.execute(sa.text("select pg_sleep(0.1)"))
         assert await session.scalar(sa.text("show statement_timeout")) == "1s"
+
+
+async def test_a_limit_under_a_millisecond_still_limits(job_database) -> None:
+    """Postgres reads `0ms` as no limit, so a sub-millisecond limit rounds up."""
+    sessions = billing_job.billing_sessions(timedelta(microseconds=500))
+
+    async with sessions() as session:
+        assert await session.scalar(sa.text("show statement_timeout")) == "1ms"
