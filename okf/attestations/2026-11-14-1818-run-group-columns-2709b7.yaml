@@ -54,3 +54,45 @@
   status: unknown
   method: "Dependency-only: run-outcome-classification.md gained a clause on how the runs and run-group tables measure a row with its detail rows. Searched the body for four-row, runs table, run-groups, run group, viewport and heightWithDetailRows; the one run-group match (line 86) is about Analyze board grader keys, not the table viewport. Not re-read otherwise."
   details: "No note text changes."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/1818-run-group-columns"
+  at: "2026-11-14T17:34:02Z"
+  kind: reread
+  status: pass
+  method: "Re-read the In-app plugin runs paragraph, now with the sentence that one inline-size-containment wrapper holds the whole panel so no column changes width, against run-groups-table.tsx lines 615-617 (data-group-panel row, one td with colSpan GROUP_COLUMNS.length + 1, one div with the contain:inline-size class directly inside it) and the table test that asserts one child with that class. Also checked against a page walk on worktree servers (2026-11-14): column widths identical collapsed and open on the dataset and custom-benchmark Runs views, and a control on 2cf3a661e (containment on the grid only) moved every column. The rest of the note was not re-read."
+  details: "Panel containment (2026-11-14, #1818): one wrapper holds the whole panel so no column changes width when a group opens or closes."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/1818-run-group-columns"
+  at: "2026-11-14T17:34:03Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: run-submission.md gained a clause saying one inline-size-containment wrapper holds an opened run group's panel so no column changes width. Searched the body for run-groups-table, expanded or opened group, panel, Tasks cell, contain and FourRowScroll; none describes that panel. Not re-read beyond those searches."
+  details: "No note text changes."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/1818-run-group-columns"
+  at: "2026-11-14T17:34:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: run-submission.md gained a clause saying one inline-size-containment wrapper holds an opened run group's panel so no column changes width. Searched the body for run-groups-table, expanded or opened group, panel, Tasks cell, contain and FourRowScroll; none describes that panel. Not re-read beyond those searches."
+  details: "No note text changes."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/1818-run-group-columns"
+  at: "2026-11-14T17:34:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: run-submission.md gained a clause saying one inline-size-containment wrapper holds an opened run group's panel so no column changes width. Searched the body for run-groups-table, expanded or opened group, panel, Tasks cell, contain and FourRowScroll; none describes that panel. Not re-read beyond those searches."
+  details: "No note text changes."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/1818-run-group-columns"
+  at: "2026-11-14T17:34:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: run-submission.md gained a clause saying one inline-size-containment wrapper holds an opened run group's panel so no column changes width. Searched the body for run-groups-table, expanded or opened group, panel, Tasks cell, contain and FourRowScroll; none describes that panel. Not re-read beyond those searches."
+  details: "No note text changes."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/1818-run-group-columns"
+  at: "2026-11-14T17:34:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: run-submission.md gained a clause saying one inline-size-containment wrapper holds an opened run group's panel so no column changes width. Searched the body for run-groups-table, expanded or opened group, panel, Tasks cell, contain and FourRowScroll; none describes that panel. Not re-read beyond those searches."
+  details: "No note text changes."

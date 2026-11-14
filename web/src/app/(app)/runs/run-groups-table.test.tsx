@@ -2726,6 +2726,8 @@ it.each([
   expect(groupRow.cells).toHaveLength(columns);
   expect(panelRow.cells).toHaveLength(1);
   expect(panelRow.cells[0]).toHaveAttribute("colspan", String(columns));
+  // jsdom lays out nothing, so these pin the classes only. Real-page widths were measured in the #1818
+  // page walk; no browser test layer exists since Playwright was retired on 2026-09-10.
   expect(panelRow.cells[0]).toHaveClass("[overflow-wrap:anywhere]");
   const contained = panelRow.cells[0].firstElementChild as HTMLElement;
   expect(panelRow.cells[0].children).toHaveLength(1);
