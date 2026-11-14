@@ -426,7 +426,7 @@ async def newer_version_task_ids(
         sa.not_(sa.func.coalesce(pending, sa.false())),
         # A run the group's cancel stopped, stamped or left to finish, is no failure; a
         # stamp after a reopen, or on another group, is left to the check above.
-        sa.not_(_cancel_stopped_clause(group)),
+        sa.not_(sa.func.coalesce(_cancel_stopped_clause(group), sa.false())),
     )
     if void_pairs is None:
         void_pairs = await _void_rerun_pairs(session, group)

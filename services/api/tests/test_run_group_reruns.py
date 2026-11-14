@@ -1024,6 +1024,58 @@ async def test_a_failure_the_run_cancel_let_finish_offers_no_newer_version(
     )
 
 
+async def test_a_reopened_run_offers_a_rerun_that_failed_after_the_reopen(
+    client, session, users
+) -> None:
+    """Retrying a cancelled run reopens it; a rerun that then fails is a failure and is
+    offered its newer version, while a failure the cancel stamped before is not."""
+    benchmark_id, forks = await _custom_benchmark(session, count=2)
+    first = await _launch(client, benchmark_id, {"mode": "all"}, "latest-reopened")
+    for job_id in (await _jobs(first)).values():
+        await _fail(session, job_id)
+    cancelled = await client.post(
+        f"/run-groups/{first['group_id']}/cancel", headers=as_user(OWNER)
+    )
+    retried = await client.post(
+        f"/run-groups/{first['group_id']}/retry",
+        json={"idempotency_key": "latest-reopen", "max_replacements": 2},
+        headers=as_user(OWNER),
+    )
+    assert retried.status_code == 202, retried.text
+    replacements = [UUID(job_id) for job_id in retried.json()["replacement_job_ids"]]
+    [rerun_task] = set(
+        await session.scalars(
+            sa.select(RunGroupAttemptExecution.task_id).where(
+                RunGroupAttemptExecution.job_id.in_(replacements)
+            )
+        )
+    )
+    for replacement in replacements:
+        await _fail(session, replacement)
+    fixed = {fork.task_id: await _repoint(session, fork) for fork in forks}
+    group = await session.get(RunGroup, UUID(first["group_id"]))
+    await session.refresh(group)
+    [kept] = [
+        job_id
+        for task_id, job_id in (await _jobs(first)).items()
+        if task_id != rerun_task
+    ]
+    kept_job = await session.get(JobSubmission, kept)
+    await session.refresh(kept_job)
+
+    offered = await _newer_ids(client, first)
+    latest = await _use_latest(client, first, "latest-reopened-press")
+
+    assert cancelled.status_code == 202, cancelled.text
+    assert group is not None and group.cancel_requested_at is None
+    assert group.reopened_at is not None
+    assert kept_job is not None and kept_job.cancel_requested_at is not None
+    assert kept_job.cancel_requested_at <= group.reopened_at
+    assert offered == [str(fixed[rerun_task].task_id)]
+    assert latest.status_code == 202, latest.text
+    assert [child["task_id"] for child in latest.json()["children"]] == offered
+
+
 @pytest.mark.parametrize(
     ("stored", "submitter_offered"),
     [("credential", True), ("drafts", True), ("missing", False)],
