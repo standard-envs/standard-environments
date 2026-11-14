@@ -712,6 +712,40 @@ unresolved because they predate the metadata and Compose host-control guards. A 
 gateway key exposes a distinct judge model; a grader-only replacement remains
 eligible because no agent phase receives that capability.
 
+Why a trial has no record (issue 1777, 2026-11-13). `evaluate_configuration` in
+`evaluation_config.py` returns the record and digest, or the `UnrecordedReason` label of the
+check that stopped it (`evaluation_config()` keeps its old None for callers that only need the
+record). Ingest, the persisted-source re-evaluation and `evaluation-config-backfill` all write
+the label to `trials.evaluation_config_unrecorded` through `configuration_columns`, so a trial
+holds a record or a label, never both (`ck_trials_evaluation_config_or_unrecorded`, migration
+`7c4e1a9d2f60`, added NOT VALID and validated after that commit, so the scan blocks no writes). A regrade whose source quantization cannot be
+proven stores `regrade_source_unproven`; a payload the reader cannot parse, `record_unreadable`.
+Each label's sentence lives once, in `UNRECORDED_REASON_TEXT`, and the API sends it beside the
+label (`UnrecordedReasonRead`); a trial ingested before the column, or holding a label no longer
+in the registry, reads "No reason was stored." Ingest also logs one warning line per ingest of an unrecorded
+trial. Every read names a reason only for a trial the leaderboard would count but for its record:
+no digest, and `leaderboard_counted_trial` in `trial_policy.py`. That predicate is the leaderboard's
+own `counted_trial` (finished, no exception, a complete grade, an answer or real work) plus
+`authoritative_trial`. The trial reads apply it through `leaderboard_counted_trial_ids` in
+`trial_projection.py`, beside `trial_read`; the run and group tallies apply it directly. A failed, void, unscored or
+unfinished trial, or a no-answer with no output, is off the leaderboard for that reason and names
+none, and so does a trial
+a completed regrade replaced: the regrade names its own. The run group, whose regrades run in
+jobs outside its slots, counts a replaced trial by its regrade's reason (`regraded_unrecorded`). The reads:
+`TrialRead.leaderboard_unrecorded` (trial list, detail and the observability snapshot),
+`RunRead.evaluation_configuration_unrecorded` counting the run's authoritative such trials by
+label (`evaluation_configuration_unresolved_count` still counts every authoritative trial with
+no public record), and `RunGroupRead.leaderboard_unrecorded` counting the group's. Migration `7c4e1a9d2f60` widens the `trials` update ask so a change to either column
+recalculates the group's stored summary (`run_group_summaries.py`). The web shows one
+warn-colored text notice, "Not on the leaderboard: <sentence>", on the trial page header,
+the task page's runs table, the runs list status cell, the completed-runs reward cell and the
+expanded run-group panel; it hides nothing and applies to every lane, harness and route alike.
+The campaign board is left out: its tile already marks a trial with no record and links to the
+trial page. The backfill prints `unresolved because <label>: <count>` per label and, unless
+`--dry-run`, stamps each label on trials that still have no record. Each label write checks
+the job, payload, credential source, model and stored label it read, as the record write does;
+a trial an ingest changed meanwhile keeps the ingest's label and is reported raced, not counted.
+
 Controls the runner sets for itself are not identity (2026-10-14). On every run (prebuilt-image
 tasks included since 2026-10-28) `local_runner` adds the
 agent's model hosts to `agent.extra_allowed_hosts` and its setup

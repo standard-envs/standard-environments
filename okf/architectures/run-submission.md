@@ -3147,7 +3147,11 @@ leaves an ask, which settles a pass that finished while the route calculated. Ev
 arrives through `run_group_summary_asks`: each table in `ASK_TABLES` appends in the
 writer's commit, with no foreign or unique key, so concurrent job ends never wait on each
 other. An insert or delete asks once per group per statement (a transition table), and an
-update per row whose read columns moved. `results._ingest_rewards` replaces a trial's map as
+update per row whose read columns moved. Since migration `7c4e1a9d2f60` (2026-11-13) a `trials`
+update also asks when `evaluation_config_digest` or `evaluation_config_unrecorded` moves, because
+a row counts its scored trials with no leaderboard record by reason (`RunGroupRead.leaderboard_unrecorded`,
+shown in the expanded group under its outcome counts; see [Run outcome classification](run-outcome-classification.md)).
+`results._ingest_rewards` replaces a trial's map as
 one delete and one multi-row insert per 4,000 rows (asyncpg's executemany would send one
 statement per row), so a verifier's map costs two asks, not one per dimension. A regrade runs in a job outside the group, so a job's groups also follow
 `retry_of_trial_id`. A stockout mark asks only for groups with queued or running children:

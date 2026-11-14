@@ -28,6 +28,7 @@ import {
 import { cn, formatViewerTimestamp } from "@/lib/utils";
 
 import { isOwnRun, runHref, runLogsHref } from "./run-link";
+import { LeaderboardUnrecordedNotice } from "@/components/leaderboard-unrecorded-notice";
 import { PreferenceOrReward } from "@/components/preference-or-reward";
 import { PreferenceVotesRow } from "@/components/preference-votes";
 import { soleTrialId } from "@/lib/human-preference";
@@ -451,6 +452,10 @@ function RunRow({
               </RowLink>
             ) : null}
           </span>
+          <LeaderboardUnrecordedNotice
+            reasons={run.evaluationConfigurationUnrecorded ?? []}
+            className="mt-1 max-w-[28ch]"
+          />
         </td>
         <td className="px-3.5 py-2.5 font-mono text-[12px]">
           {href ? (

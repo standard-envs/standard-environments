@@ -1,4 +1,5 @@
 import { humanPreferenceWireSchema } from "@/lib/human-preference";
+import { unrecordedReasonWireSchema } from "@/lib/leaderboard-unrecorded";
 import { retainedMetricsSchema } from "@/lib/retained-metrics";
 /**
  * The API seam.
@@ -216,6 +217,8 @@ export const trialWireSchema = z.object({
   credential_source: credentialSourceWireSchema.optional().default("unknown"),
   /* 430: this trial's own job REWARDKIT_JUDGE/_MODEL selectors, when it ran one. */
   judge: judgeSelectorsWireSchema.nullable().optional().default(null),
+  /* 1777: why no leaderboard can record this trial; null when one can. */
+  leaderboard_unrecorded: unrecordedReasonWireSchema.nullable().optional().default(null),
   exception_type: z.string().nullable(),
   /* 166: the platform's attempt classification. `failed` means the agent
      phase never produced a gradable answer; its rewards are errored. */

@@ -76,6 +76,7 @@ from ge_api.schemas import (
     RunGroupTargetRead,
     RunSkillOverlayRead,
     TrialOutcomeCountsRead,
+    UnrecordedReasonCountRead,
     VoidTrialRead,
 )
 from ge_api.services.benchmark_access import shared_group
@@ -88,6 +89,7 @@ from ge_api.services.evaluation_config import reasoning_effort_kwarg
 from ge_api.services.group_trial_outcomes import (
     net_of_reruns,
     regraded_no_answers,
+    regraded_unrecorded,
     void_trials_by_job,
 )
 from ge_api.services.human_review_bindings import (
@@ -111,8 +113,10 @@ from ge_api.services.sandbox_stage import (
 )
 from ge_api.services.task_storage import task_storage_reachable
 from ge_api.services.trial_policy import (
+    authoritative_trial,
     complete_grade,
     counted_evidence,
+    leaderboard_counted_trial,
     outcome_class,
 )
 from ge_api.services.visibility import runnable_to
@@ -2213,10 +2217,40 @@ async def _run_group_reads(
             (Trial.harbor_payload[SCORE_REASON_KEY].astext == NO_ANSWER).label(
                 "no_answer"
             ),
+            Trial.trial_id,
+            Trial.evaluation_config_digest.is_(None).label("unrecorded"),
+            Trial.evaluation_config_unrecorded.label("unrecorded_reason"),
         )
         .join(Trial, Trial.job_id == metric_jobs.c.job_id)
         .subquery()
     )
+    # The leaderboard counts a regrade in place of the trial it replaced (Devin review).
+    counted = sa.orm.aliased(Trial)
+    unrecorded_outcomes = await session.execute(
+        sa.select(
+            trial_outcomes.c.group_id,
+            trial_outcomes.c.unrecorded_reason,
+            sa.func.count(),
+        )
+        .join(counted, counted.trial_id == trial_outcomes.c.trial_id)
+        .where(trial_outcomes.c.unrecorded, leaderboard_counted_trial(counted))
+        .group_by(trial_outcomes.c.group_id, trial_outcomes.c.unrecorded_reason)
+    )
+    unrecorded_by_group: dict[UUID, dict[str | None, int]] = {}
+    for group_id, reason, count in unrecorded_outcomes.all():
+        unrecorded_by_group.setdefault(group_id, {})[reason] = count
+    replaced = (
+        await session.execute(
+            sa.select(trial_outcomes.c.trial_id, trial_outcomes.c.group_id)
+            .join(counted, counted.trial_id == trial_outcomes.c.trial_id)
+            .where(~authoritative_trial(counted))
+        )
+    ).all()
+    replaced_group = {trial_id: group_id for trial_id, group_id in replaced}
+    regraded = await regraded_unrecorded(session, list(replaced_group))
+    for original, reason in regraded.items():
+        reasons = unrecorded_by_group.setdefault(replaced_group[original], {})
+        reasons[reason] = reasons.get(reason, 0) + 1
     retained_outcomes = await session.execute(
         sa.select(
             trial_outcomes.c.group_id,
@@ -2499,6 +2533,9 @@ async def _run_group_reads(
                 execution_phase_stages[group.group_id],
             ),
             attempts=_attempts(group, attempts_by_group[group.group_id]),
+            leaderboard_unrecorded=UnrecordedReasonCountRead.listed(
+                unrecorded_by_group.get(group.group_id, {})
+            ),
             elapsed_seconds=_elapsed_seconds(jobs_by_group[group.group_id]),
             cost_usd=_cost_usd(agent_jobs_by_group[group.group_id]),
             retained_metrics=retained_metrics_read(

@@ -27,6 +27,7 @@ join the trial back to its task.
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -49,6 +50,7 @@ from ge_api.schemas import (
     TrialDetail,
     TrialRead,
     TrialRewardRead,
+    UnrecordedReasonRead,
 )
 from ge_api.services.effective_effort import effective_effort, logged_levels
 from ge_api.services.evaluation_config import (
@@ -79,6 +81,7 @@ from ge_api.services.trial_policy import (
     agent_worked,
     authoritative_trial,
     complete_grade,
+    leaderboard_counted_trial,
     no_answer_counts,
 )
 from ge_api.services.visibility import trial_visible_to
@@ -107,7 +110,7 @@ def viewer_owns(trial: Trial, principal: Principal) -> bool:
     )
 
 
-def trial_read(trial: Trial, principal: Principal) -> TrialRead:
+def trial_read(trial: Trial, principal: Principal, *, scored: bool) -> TrialRead:
     """One trial, redacted unless the caller owns it.
 
     Redaction happens here rather than at the query, because the *rows* are
@@ -117,6 +120,11 @@ def trial_read(trial: Trial, principal: Principal) -> TrialRead:
     """
     read = TrialRead.model_validate(trial)
     _attach_attempt_outcome(read, trial)
+    # Only a scored trial no regrade replaced names why; others are off the board.
+    if scored and trial.evaluation_config_digest is None:
+        read.leaderboard_unrecorded = UnrecordedReasonRead.of(
+            trial.evaluation_config_unrecorded
+        )
     payload = trial.harbor_payload if isinstance(trial.harbor_payload, dict) else {}
     read.reasoning_effort = retained_reasoning_effort(payload)
     if read.reasoning_effort is not None:
@@ -139,6 +147,22 @@ def trial_read(trial: Trial, principal: Principal) -> TrialRead:
         read.attempt_failure = read.attempt_failure.model_copy(update={"message": None})
     read.redacted = True
     return read
+
+
+async def leaderboard_counted_trial_ids(
+    session: AsyncSession, trial_ids: Sequence[UUID]
+) -> set[UUID]:
+    """Those of *trial_ids* a leaderboard counts but for their record, by
+    `leaderboard_counted_trial`."""
+    if not trial_ids:
+        return set()
+    return set(
+        await session.scalars(
+            sa.select(Trial.trial_id).where(
+                Trial.trial_id.in_(trial_ids), leaderboard_counted_trial(Trial)
+            )
+        )
+    )
 
 
 def _attach_attempt_outcome(read: TrialRead, trial: Trial) -> None:
@@ -188,7 +212,8 @@ async def load_trial_detail(
         .where(TrialReward.trial_id == trial_id)
         .order_by(TrialReward.dimension)
     )
-    detail = TrialDetail.model_validate(trial_read(trial, principal))
+    scored = trial_id in await leaderboard_counted_trial_ids(session, [trial_id])
+    detail = TrialDetail.model_validate(trial_read(trial, principal, scored=scored))
     detail.rewards = [TrialRewardRead.model_validate(row) for row in rewards]
     criterion_results = await session.scalars(
         sa.select(TrialCriterionResult)
