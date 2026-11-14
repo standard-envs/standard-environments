@@ -58,11 +58,24 @@ Checks a real `bot/` pull request carries in this repository: `Code review / rev
 
 ## State the fake must keep
 - Per pull request: `number`, `state`, `isDraft`, `url`, `headRefOid`, `headRefName`, `baseRefName`, `author.login`, `mergeable`, `mergeStateStatus`, `reviewDecision`, the base's tip, and its commits with `committedDate`.
-- Per review thread: a node id, `isResolved`, `isOutdated`, `path`, the four line fields, and its comments in order. Each comment has a node id, a numeric id, `author.login`, `body`, `createdAt`, `lastEditedAt` and a `url` ending `#discussion_r<numeric id of the thread's first comment>`.
-- A reply `POST` adds a comment to that thread by the signed-in login with no review id. `resolveReviewThread` sets `isResolved`. A resolved thread drops out of the unresolved read.
+- Per review thread: a node id, `isResolved`, `isOutdated`, `path`, the four line fields, and its comments in order. Each comment has a node id, a numeric id, `author.login`, `body`, `createdAt`, `lastEditedAt` and a `url` ending `#discussion_r<its own numeric id>` (recorded; the kit reads the first comment's).
+- A reply `POST` adds a comment to that thread by the signed-in login, under a review of its own with an empty body (recorded: a reply carries a `pull_request_review_id`, and `GET .../reviews` lists one empty `COMMENTED` review per reply). `resolveReviewThread` sets `isResolved`. A resolved thread drops out of the unresolved read.
 - Reviews with `state`, and top-level comments with authors and bodies. The comment author's login has no `[bot]` suffix through `gh pr view` and has one through REST (`scripts/watch_pr.py:17`).
 - Check runs per head: `name`, workflow name, `status`, `conclusion`, `app.slug`, `head_sha`, times.
 - A reviewer the scenario drives: after each push it posts that scenario's threads and, for the new head, a Codex summary comment with the two rows, first `Running` and then finished. Without the summary or a quota notice the wait never ends.
+
+## What the fake answers (2026-11-14)
+
+`generator/world/fake_github_rounds.py` keeps threads and reviews on the pull request table the other GitHub fakes share. The REST fake routes the four REST calls to it and `fake_github_gh.py` the GraphQL ones.
+
+- **Answered:** `query Threads`, `query Comments`, `query Reviews`, `mutation ResolveReviewThread`, the reply `POST`, `GET .../pulls/<n>/reviews`, and `GET` and `PATCH .../pulls/comments/<id>`.
+- **Seeding:** `add_thread` (author, body, path, line, optional first line of a span) returns the thread's id, files the comment under an empty review of its own or under `review`, a review the same author seeded on that pull request (how one review with several line comments is seeded), and refuses a line before 1 or a span that does not start before it ends; `add_review` returns the review's id and files a review with a body in state `APPROVED`, `CHANGES_REQUESTED`, `COMMENTED` or `DISMISSED`. A `PENDING` review cannot be seeded: it is its author's draft, and no call here makes or shows one, so the kit's exit 2 on a pending review is never reached.
+- **Who may:** the sign-in that owns the repository reads and writes. A live App token reads when it holds `pull_requests` and is refused every write with a 403, whatever it was minted with, because the fake holds no login for the App to write as. Another sign-in gets a 404, as for a private repository.
+- **Refusals:** a reply to a comment that is not its thread's first, or under another pull request's number, is a 404; a body that is missing, not text or blank is a 422. A resolve of an id nobody holds, or by another sign-in, is a `NOT_FOUND` error with `resolveReviewThread: null`. A resolve whose answer cannot be given (a field the fake does not hold) resolves nothing.
+- **An owner may rewrite any comment:** the `PATCH` does not ask who wrote it; its log line names the comment.
+- **Not kept:** a thread is never outdated and its lines never move, whatever is pushed. Reviews have no commit, and a REST answer holds a subset of GitHub's fields (the test holds each to the recording's name and type).
+- **Log:** `review_reply` (pull request, first comment, new reply), `reviews`, `review_comment`, `review_comment_edit`, and GraphQL lines naming the operation, and for a resolve the thread and its pull request. No body is logged.
+- **Still without a fake:** `gh pr comment`, every snapshot call (`gh pr view --json` with `statusCheckRollup`, merge identity, the base ref, runs and check runs), `scripts/watch_pr.py`'s check-run read, and the reviewer a scenario drives.
 
 ## What a verifier can read back
 - Each thread's `isResolved` and comment list. A reply from the actor is a comment by the signed-in login that is not the thread's first.
@@ -73,11 +86,14 @@ Checks a real `bot/` pull request carries in this repository: `Code review / rev
 - Not readable here: what the actor reported. That is `outcome.json` (`state`, `branch`, `pr_url`, `rounds`, `note`; `finish.py:25-32`, kept by `plugin.toml:89`).
 
 ## Recorded bodies we hold
-- None of a review thread, a reply, a resolve or a check run.
+- `tests/data/gh/review-*.json` and `rest-review*.json`, recorded 2026-11-14 from pull request 1864 with the kit's `get-pr-comments` and `resolve-pr-thread` and two `gh api` reads: the three GraphQL reads, a resolve of a thread that was already resolved, the reviews list and one reply. Lists are cut to two items and every `body` and `diff_hunk` is replaced.
+- Not recorded: the reply `POST`'s own answer, a `PATCH`, any refusal, and a check run.
 - `tests/test_codex_watch.py:15-19,83-107` holds hand-written summary bodies with the row layout `| **Code Review** | Done | \`abcdef1\` |`. They are not recordings.
 - Two real pull requests show what reviewers post on a `bot/` branch: #1822 (no thread, one remark as a top-level comment) and #1826 (two threads, one declined with evidence and one fixed). Their text is on GitHub, not in this repository.
 
 ## Not known yet
+- What GitHub answers to a reply sent to a comment that is itself a reply. Its page says this is not supported and names no status; the fake's 404 is a choice.
+- Whether a reply on a thread over a span of lines carries the span's `start_line`. The one recorded reply has none; the fake gives a reply its thread's lines.
 - Whether the installed v3.36.1 copy equals the pinned commit `173bd337`.
 - Which path an actor takes: the kit's resolver, its snapshot watcher, or only the shell watcher and its own `gh` commands. The prompts name none.
 - What `gh pr view --json` and `gh pr create` send on the wire. `gh` itself was not read.

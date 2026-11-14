@@ -2693,6 +2693,8 @@ async def retry_run_group_job(
     )
     group = await session.get(RunGroup, group_id)
     assert group is not None
+    # A regradable trial owes no rerun here on purpose (review, issue 1870): the card
+    # sends it to Retry grading on its trial page, as a void one with output was.
     settled = not current or (
         source.status is RunStatus.SUCCEEDED
         and not await _void_rerun_pairs(session, group, frozenset({source.job_id}))

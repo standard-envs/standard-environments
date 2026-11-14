@@ -127,6 +127,9 @@ async def test_taxonomy_offers_every_axis_with_its_terms(session) -> None:
     assert {axis["axis"] for axis in found["axes"]} == set(TaxonomyAxis)
     domain = next(row for row in found["axes"] if row["axis"] == "domain")
     assert domain["terms"][0].keys() == {"key", "label", "definition"}
+    assert domain["terms"][-1]["key"] == "multiple"
+    capability = next(row for row in found["axes"] if row["axis"] == "capability")
+    assert capability["max_selections"] == len(capability["terms"])
 
 
 async def test_search_tasks_returns_what_the_agent_chooses_by(session, users) -> None:
@@ -152,6 +155,22 @@ async def test_search_tasks_returns_what_the_agent_chooses_by(session, users) ->
     assert row["declared"]["declared_agent_timeout_sec"] == 600.0
     assert row["readiness"]["runnable"] is True
     assert row["graded_trial_count"] == 0
+
+
+async def test_search_tasks_on_a_benchmark_only_domain_finds_nothing(
+    session, users
+) -> None:
+    """`multiple` labels a benchmark, never a task, so searching on it matches none."""
+    dataset = await _publication(session, name="bench", seed="row", task_count=1)
+    task = _admit(await _member(session, dataset, ordinal=0, seed="row"))
+    domain = TAXONOMY_REGISTRY.terms_for(TaxonomyAxis.DOMAIN)[0]
+    capability = TAXONOMY_REGISTRY.terms_for(TaxonomyAxis.CAPABILITY)[0]
+    await _classify(session, task, domain=domain.key, capability=capability.key)
+    await session.flush()
+
+    found = await _tools(session).call("search_tasks", {"domains": ["multiple"]})
+
+    assert (found["total"], found["items"]) == (0, [])
 
 
 async def test_search_tasks_keeps_one_order_across_a_sessions_pages(

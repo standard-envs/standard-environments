@@ -50,6 +50,7 @@ import {
 } from "@/data/custom-benchmarks-hooks";
 import { rereadAfterDelete } from "@/data/delete-reread";
 import type { CorpusTask } from "@/data/dataset-client";
+import { usePersonNames } from "@/data/person-names-hooks";
 import { customBenchmarkSource } from "@/data/run-groups-client";
 import { useChatAccess } from "@/data/chat-access";
 import { useIdentity } from "@/lib/identity";
@@ -686,6 +687,7 @@ function MemberTable({
   const visibleTaskIds = order.slice(pageStart, pageStart + pageSize);
   const gradedTaskIds = visibleTaskIds.filter((id) => (byId.get(id)?.gradedTrialCount ?? 0) > 0);
   const graded = useGradedRunExpansion(devUserId, gradedTaskIds, visibleTaskIds, active);
+  const people = usePersonNames(visibleTaskIds.flatMap((id) => byId.get(id)?.task.org ?? []));
 
   // Every move (arrow, drag or menu) lands here: the page follows the row and the move is announced.
   const [announcement, setAnnouncement] = useState("");
@@ -891,6 +893,7 @@ function MemberTable({
         </div>
         <TaskSetTable
           rows={pageRows}
+          people={people.data}
           expansion={({ task }) => graded.renderExpansion(task.id)}
           selection={
             canLaunch

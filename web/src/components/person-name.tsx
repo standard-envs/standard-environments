@@ -8,6 +8,8 @@ export const UNNAMED = "Unnamed";
 /**
  * A person as every screen names them: the saved name or "Unnamed", then the role label.
  * `settled` is false while the names are loading or failed to load.
+ * Review note: an id that is no account reads "Unnamed" with no role chip (`GET /identity/names`
+ * leaves it out), and a failed load keeps "—"; every caller of this component shares both.
  */
 export function PersonName({
   person,

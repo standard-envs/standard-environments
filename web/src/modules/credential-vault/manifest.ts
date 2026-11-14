@@ -53,6 +53,7 @@ export const credentialVaultManifest = defineModule({
     "credentials.setDefault",
     "credentials.update",
     "credentials.checkUsage",
+    "ui.openGuide",
   ],
   load: () => import("./module"),
 });

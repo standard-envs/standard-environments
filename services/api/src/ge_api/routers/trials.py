@@ -140,6 +140,7 @@ from ge_api.services.trial_artifacts import (
 )
 from ge_api.services.trial_gradings import trial_gradings
 from ge_api.services.trial_projection import (
+    leaderboard_counted_trial_ids,
     load_trial_detail,
     trial_read,
     viewer_owns,
@@ -831,9 +832,12 @@ async def list_trials(
     preferences = await trial_preferences(
         session, principal, [(row.trial_id, row.job_id) for row in rows]
     )
+    scored = await leaderboard_counted_trial_ids(
+        session, [row.trial_id for row in rows]
+    )
     items: list[TrialRead] = []
     for row in rows:
-        read = trial_read(row, principal)
+        read = trial_read(row, principal, scored=row.trial_id in scored)
         read.can_analyze = (
             not read.redacted
             and row.finished_at is not None

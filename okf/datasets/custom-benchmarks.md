@@ -238,6 +238,7 @@ covers:
   - "services/api/src/ge_api/custom_benchmark_limits.py"
   - "services/api/src/ge_api/schemas.py"
   - "services/api/src/ge_api/services/custom_benchmarks.py"
+  - "packages/ge-core/src/ge_core/task_taxonomy.py"
   - "services/api/src/ge_api/services/forks.py"
   - "services/api/src/ge_api/services/fork_run_returns.py"
   - "services/api/src/ge_api/db/tables/task_run_returns.py"
@@ -334,7 +335,8 @@ meaning Edit and Share access while published; `locked` says the fields and memb
 client reads it before offering a change.
 
 The Community page (`/benchmarks/custom`) lists them as cards naming their owner, with a search box and
-one domain and one capability select. A Library | Community switch sits beside Start A Campaign on the
+one domain and one capability select. A card, here and under My benchmarks, shows its task count, primary
+domain and every capability, joined by commas. The detail header lists every domain and capability. A Library | Community switch sits beside Start A Campaign on the
 Library and on the Community page, and the same switch inside Start A Campaign picks either kind of
 benchmark; each Community card the viewer can launch that holds a task offers Start A Campaign too.
 A campaign on a published benchmark pins its members at start, and unpublishing, archiving or
@@ -570,8 +572,14 @@ reorder deletes dropped members and renumbers the rest with one `UPDATE` over
 pass Postgres's 32,767 limit), never re-inserting a row, so it takes no lock on a member task; the `(benchmark_id,
 ordinal)` key is `DEFERRABLE INITIALLY IMMEDIATE` so one statement can permute
 it. Taxonomy keys are validated against
-`TAXONOMY_REGISTRY` (domain and capability need a primary, the registry's caps
-apply) and stored with its version. `visibility: public` is refused with 422 on create
+`BENCHMARK_TAXONOMY_REGISTRY` (domain and capability need a primary, the registry's caps
+apply) and stored with its version. That registry is the task registry `TAXONOMY_REGISTRY` with
+two changes (#1793, 2026-11-13). It adds the benchmark-only domain `multiple` ("Multiple"), for a
+benchmark spanning more domains than its 3 domain slots. Its capability cap equals the number of
+capability terms, so an owner can name every capability. The task classifier, catalog facets and
+Analyze sectors read the task registry only, and the seeded `task_taxonomy_registry_terms` table
+holds its terms only, so no classified task carries Multiple, and a task still takes at most 5 capabilities.
+`GET /custom-benchmarks/taxonomy` and the builder's `taxonomy` tool serve the benchmark registry. `visibility: public` is refused with 422 on create
 and update; an admin publishes with `POST /custom-benchmarks/{id}/publish` (Publishing). Names are unique per owner among live benchmarks;
 archiving frees the name and refuses further edits, forks and launches (409).
 `GET /custom-benchmarks` is a `Page` (`limit`, `offset`) of the caller's live
@@ -879,7 +887,11 @@ in many. The public benchmark page has no such column, since its rows are the or
   `okf/architectures/ui-lab-consoles.md`); every row has Fork, and "Fork selected (n)" sits with the
   selection controls; a whole-benchmark selection pages its ids in 500 at a time
   from `GET /datasets/{id}/tasks`, in the publication's corpus order, forking a
-  task held at two ordinals once, and closing the dialog aborts that walk. Close
+  task held at two ordinals once, and closing the dialog aborts that walk. The dialog's
+  result link and failed-fork list, like each row of the table, show a task whose org is an
+  account's user id under the person's saved name, with the raw `org/name` on hover
+  (`TaskLabel`, ui-lab-consoles.md); the dialog reads the names for its own forks in one
+  `/identity/names` call, and the page reads them for its rows in another. Close
   stays available while forking and aborts the request in flight; forks that
   already landed show in Evaluations (`/tasks`). A chosen benchmark must still be in the live
   list, so one archived meanwhile is not resent. The dialog's heading counts the resolved tasks;
@@ -903,7 +915,8 @@ in many. The public benchmark page has no such column, since its rows are the or
   nor displayed here. They remain available under Evaluations.
 - **`/benchmarks/custom/{id}`**: fields and edit, members (rendered by the same
   `TaskSetTable`, so a member whose task read says `run_readiness.runnable` is false shows
-  the reason and cannot be ticked) with move (`↑ ↓`), a `⠿` grip in the "#" cell, and a `⋯` menu
+  the reason and cannot be ticked; a member whose org is an account's user id shows the person's
+  saved name with the raw `org/name` on hover, `TaskLabel` in ui-lab-consoles.md) with move (`↑ ↓`), a `⠿` grip in the "#" cell, and a `⋯` menu
   (`components/ui/row-menu.tsx`, its actions given as a list) holding "Move to top", "Move to bottom",
   "Remove from benchmark" and "Delete task…". The grip (2026-10-23) is a native HTML5 drag
   (`components/use-row-drag.ts`, no library): a row takes the drop above or below itself by its

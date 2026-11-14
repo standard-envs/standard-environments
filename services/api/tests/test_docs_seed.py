@@ -60,6 +60,24 @@ async def test_import_is_idempotent_and_private(client, users):
     assert (await client.get("/docs/pages", headers=READER)).json()["total"] == 0
 
 
+def test_credentials_guide_says_where_a_saved_key_or_sign_in_goes():
+    """The guide names the native-key path and makes no API-returns-nothing claim."""
+    guide = next(g for g in load_seed_guides() if g["slug"] == "settings-credentials")
+    text = {
+        block["id"]: "".join(item.get("text", "") for item in block["content"])
+        for block in guide["blocks"]
+        if isinstance(block["content"], list)
+    }
+    receives = text["settings-credentials-what-a-run-receives-p"]
+    assert (
+        "a harness that can only use its provider's own key is given yours" in receives
+    )
+    assert "never your provider key" not in receives
+    kept = text["settings-credentials-how-secrets-are-kept-p"]
+    assert "no page shows one again" in kept
+    assert "no page or API returns one" not in kept
+
+
 async def test_import_context_targets_point_to_their_named_sections(client, users):
     """Campaign, run, and review help opens the corresponding guide headings."""
     result = await client.post("/docs/seed", headers=ADMIN)
