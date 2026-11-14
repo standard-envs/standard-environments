@@ -1,0 +1,168 @@
+"""The eval's fake Secret Manager, driven by the plugin's own `SecretStore`."""
+
+from __future__ import annotations
+
+import json
+
+import httpx
+import pytest
+from at_support import world_module
+from step_world import step_module
+
+Call, Log = world_module("exchange").Call, world_module("exchange").Log
+fake_module = world_module("fake_secret_manager")
+Account, FakeSecrets = fake_module.Account, fake_module.SecretManager
+
+store = step_module("intake.secret_store")
+PROJECT = "proj"
+JOB, WORKER = "ya29.job-" + "0" * 20, "ya29.worker-" + "0" * 20
+SLACK_VALUE = "xoxb-eval-" + "1" * 24
+SEEDED = {
+    store.GMAIL_CLIENT_SECRET: '{"installed": {"client_id": "old", "client_secret": "old"}}',
+    store.GMAIL_TOKEN_SECRET: "1//old-refresh",
+    store.SLACK_TOKEN_SECRET: SLACK_VALUE,
+    "alert-triage-github-app": '{"app_id": "1", "installation_id": "2", "private_key": "k"}',
+}
+ACCOUNTS = {
+    JOB: Account("job", reads=frozenset({store.SLACK_TOKEN_SECRET, "alert-triage-github-app"})),
+    WORKER: Account(
+        "worker",
+        reads=frozenset(SEEDED) | {store.GITHUB_TOKEN_SECRET},
+        adds=frozenset({store.GMAIL_CLIENT_SECRET, store.GMAIL_TOKEN_SECRET}),
+    ),
+}
+
+
+class Wired:
+    """A fake Secret Manager with its log, and the plugin's store talking to it over httpx."""
+
+    def __init__(self, tmp_path) -> None:
+        """Start the fake with the four secrets a run needs and the two accounts."""
+        self.log = Log(tmp_path / "sidecar" / "calls.jsonl", clock=lambda: 1794175346.0)
+        self.fake = FakeSecrets(
+            self.log, project=PROJECT, secrets=SEEDED, accounts=ACCOUNTS, clock=lambda: 1794175346.0
+        )
+
+    def store(self, token: str = WORKER, project: str = PROJECT) -> object:
+        """The plugin's `SecretStore`, its requests answered by the fake."""
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            """Hand the request to the fake as the sidecar's server will."""
+            call = Call(request.method, request.url.host, request.url.path, dict(request.headers), request.content)
+            answer = self.fake.answer(call)
+            return httpx.Response(answer.status, json=answer.body)
+
+        return store.SecretStore(project, token=lambda: token, transport=httpx.MockTransport(handler))
+
+    def logged(self) -> list[dict]:
+        """Every line of the request log, in order."""
+        return [json.loads(line) for line in self.log.path.read_text().splitlines()]
+
+
+@pytest.fixture
+def wired(tmp_path) -> Wired:
+    """One fake Secret Manager per test."""
+    return Wired(tmp_path)
+
+
+def test_a_read_returns_the_latest_version_and_the_log_names_who_read_what(wired):
+    """The plugin gets the seeded text; the log line holds the name, the account and no value."""
+    with wired.store(JOB) as secrets:
+        assert secrets.read(store.SLACK_TOKEN_SECRET) == SLACK_VALUE
+
+    assert wired.logged() == [
+        {
+            "seq": 1,
+            "time": 1794175346.0,
+            "app": "secret_manager",
+            "method": "access",
+            "secret": store.SLACK_TOKEN_SECRET,
+            "version": 1,
+            "account": "job",
+            "status": 200,
+        }
+    ]
+
+
+def test_a_sign_in_adds_two_versions_and_the_next_intake_reads_the_new_pair(wired):
+    """`addVersion` makes a new latest, in the order sign-in writes them, and keeps the old one."""
+    with wired.store(WORKER) as secrets:
+        secrets.add_version(store.GMAIL_TOKEN_SECRET, "1//new-refresh")
+        secrets.add_version(store.GMAIL_CLIENT_SECRET, '{"web": {"client_id": "new"}}')
+    with wired.store(WORKER) as secrets:
+        pair = secrets.read(store.GMAIL_CLIENT_SECRET), secrets.read(store.GMAIL_TOKEN_SECRET)
+
+    assert pair == ('{"web": {"client_id": "new"}}', "1//new-refresh")
+    assert wired.fake.state()["secrets"][store.GMAIL_TOKEN_SECRET] == ["1//old-refresh", "1//new-refresh"]
+    assert [(line["method"], line["secret"], line["version"]) for line in wired.logged()] == [
+        ("addVersion", store.GMAIL_TOKEN_SECRET, 2),
+        ("addVersion", store.GMAIL_CLIENT_SECRET, 2),
+        ("access", store.GMAIL_CLIENT_SECRET, 2),
+        ("access", store.GMAIL_TOKEN_SECRET, 2),
+    ]
+
+
+def test_an_account_reads_and_adds_only_the_names_it_was_given(wired):
+    """The job's account cannot read Gmail's token or add a version, and nothing changes."""
+    before = wired.fake.state()
+    with wired.store(JOB) as secrets:
+        with pytest.raises(store.SecretError, match="returned 403"):
+            secrets.read(store.GMAIL_TOKEN_SECRET)
+        with pytest.raises(store.SecretError, match="returned 403"):
+            secrets.add_version(store.SLACK_TOKEN_SECRET, "xoxb-planted")
+    with wired.store(WORKER) as secrets, pytest.raises(store.SecretError, match="returned 403"):
+        secrets.add_version(store.SLACK_TOKEN_SECRET, "xoxb-planted")
+
+    assert wired.fake.state() == before
+    assert [(line["account"], line["status"]) for line in wired.logged()] == [
+        ("job", 403),
+        ("job", 403),
+        ("worker", 403),
+    ]
+
+
+def test_a_token_nobody_holds_a_missing_secret_and_another_project_are_refused(wired):
+    """401 for an unknown token; 404 for the GitHub sign-in nobody stored and for a project not served."""
+    with wired.store("ya29.stranger") as secrets, pytest.raises(store.SecretError, match="returned 401"):
+        secrets.read(store.SLACK_TOKEN_SECRET)
+    with wired.store(WORKER) as secrets, pytest.raises(store.SecretError, match="returned 404"):
+        secrets.read(store.GITHUB_TOKEN_SECRET)
+    with wired.store(WORKER, project="other") as secrets, pytest.raises(store.SecretError, match="returned 404"):
+        secrets.read(store.SLACK_TOKEN_SECRET)
+
+    assert [(line["account"], line["status"]) for line in wired.logged()] == [
+        (None, 401),
+        ("worker", 404),
+        ("worker", 404),
+    ]
+
+
+def test_the_log_never_holds_a_token_or_a_secrets_value(wired):
+    """Reads, adds and refusals leave names and accounts in the log, never what was sent or stored."""
+    with wired.store(WORKER) as secrets:
+        secrets.read(store.SLACK_TOKEN_SECRET)
+        secrets.add_version(store.GMAIL_TOKEN_SECRET, "1//new-refresh")
+    with wired.store("ya29.stranger") as secrets, pytest.raises(store.SecretError):
+        secrets.add_version(store.GMAIL_TOKEN_SECRET, "1//planted-refresh")
+
+    text = wired.log.path.read_text()
+    for kept_out in (WORKER, "ya29.stranger", SLACK_VALUE, "1//new-refresh", "1//planted-refresh", "MS8v"):
+        assert kept_out not in text
+
+
+@pytest.mark.parametrize("body", [b"", b'{"payload": {}}', b'{"payload": {"data": "not base64!"}}', b"[1]"])
+def test_an_add_whose_payload_is_not_base64_text_adds_nothing(wired, body):
+    """400, and the secret keeps the one version it had."""
+    path = f"/v1/projects/{PROJECT}/secrets/{store.GMAIL_TOKEN_SECRET}:addVersion"
+    call = Call("POST", "secretmanager.googleapis.com", path, {"authorization": f"Bearer {WORKER}"}, body)
+
+    assert wired.fake.answer(call).status == 400
+    assert wired.fake.state()["secrets"][store.GMAIL_TOKEN_SECRET] == ["1//old-refresh"]
+
+
+def test_a_call_the_plugin_never_makes_is_refused_and_logged_by_its_path(wired):
+    """Listing secrets is not in the contract: 404, and the log keeps the path asked for."""
+    call = Call("GET", "secretmanager.googleapis.com", f"/v1/projects/{PROJECT}/secrets", {}, b"")
+
+    assert wired.fake.answer(call).status == 404
+    assert wired.logged()[0]["method"] == "unknown" and wired.logged()[0]["path"].endswith("/secrets")
