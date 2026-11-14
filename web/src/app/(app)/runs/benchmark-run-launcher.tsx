@@ -136,6 +136,8 @@ export interface CampaignLaunch {
   readonly intent: string;
   /** Said beside the launch button. */
   readonly notice?: ReactNode;
+  /** Drawn in the launch button's row, such as a start's Run immediately. */
+  readonly beside?: ReactNode;
   /** Sends the launch; *key* stays the same for a retry of this exact request. */
   readonly submit: (run: SubmitRunGroupInput["run"], key: string) => Promise<void>;
 }
@@ -1136,25 +1138,28 @@ function BenchmarkRunLauncherIntent({
         </div>
         </fieldset>
         <div data-launch-step="launch" className="justify-self-start border-t border-border-soft pt-4">
-          <Button
-            type="button"
-            onClick={() => void launch()}
-            disabled={
-              isSubmitting ||
-              Boolean(refusal) ||
-              Boolean(laneRefusal) ||
-              Boolean(maxConcurrencyRefusal) ||
-              selectedCount === 0
-            }
-          >
-            {isSubmitting
-              ? "Launching…"
-              : error
-                ? "Retry launch"
-                : loadNoticeText
-                  ? "Load and run"
-                  : (campaign?.action ?? "Launch run group")}
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              onClick={() => void launch()}
+              disabled={
+                isSubmitting ||
+                Boolean(refusal) ||
+                Boolean(laneRefusal) ||
+                Boolean(maxConcurrencyRefusal) ||
+                selectedCount === 0
+              }
+            >
+              {isSubmitting
+                ? "Launching…"
+                : error
+                  ? "Retry launch"
+                  : loadNoticeText
+                    ? "Load and run"
+                    : (campaign?.action ?? "Launch run group")}
+            </Button>
+            {campaign?.beside}
+          </div>
           {campaign?.notice ? (
             <p className="mt-2 max-w-xl font-mono text-[11px] text-muted">{campaign.notice}</p>
           ) : null}

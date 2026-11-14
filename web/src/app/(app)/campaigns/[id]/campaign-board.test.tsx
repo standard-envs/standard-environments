@@ -532,13 +532,13 @@ describe("a filling campaign", () => {
     expect(screen.getByText("Filling")).toBeInTheDocument();
   });
 
-  it("pledges a range and says the pledge that fills the benchmark starts every one", async () => {
+  it("pledges a range with no explanation paragraph", /** How pledges wait lives in the Campaigns guide, not under the launch button. */ async () => {
     const launch = vi.spyOn(campaignsApi, "launchCampaignRange").mockResolvedValue({ campaignId: ID, claimed: 2 });
     renderBoard(filling(), []);
     const user = userEvent.setup();
 
     await user.click(await screen.findByRole("button", { name: "Pledge tasks" }));
-    expect(screen.getByText(/The pledge that takes the last open task starts every pledge at once\./)).toBeInTheDocument();
+    expect(screen.queryByText(/Pledged tasks wait|starts every pledge at once/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Nothing runs yet/)).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Pledge tasks" }));
 
@@ -825,7 +825,7 @@ describe("joining", () => {
     renderBoard(campaign(), [tile(0), tile(1)]);
 
     const join = await screen.findByRole("region", { name: "Join this campaign" });
-    expect(join).toHaveTextContent("Your display name, these tasks' transcripts and their scores are public");
+    expect(join).toHaveTextContent("Your display name, transcripts and scores are public to signed-in users. Your email never is.");
     expect(screen.getByRole("spinbutton", { name: "From" })).toHaveValue(3);
     expect(screen.getByRole("spinbutton", { name: "To" })).toHaveValue(10);
     expect(screen.getByText("8 of 8 open")).toBeInTheDocument();
@@ -901,12 +901,13 @@ describe("joining", () => {
     expect(screen.getByRole("spinbutton", { name: "From" })).toHaveValue(Number(before));
   });
 
-  it("says compute is metered and not charged before anyone joins", async () => {
+  it("says in one line that names, transcripts and scores are public and an email never is, before anyone joins", /** The join form's only notice is the one-line consent disclosure; explanations live in the guide. */ async () => {
     renderBoard(campaign(), []);
 
     const join = await screen.findByRole("region", { name: "Join this campaign" });
 
-    expect(join).toHaveTextContent("Compute is metered and not charged yet.");
+    expect(within(join).getByText("Your display name, transcripts and scores are public to signed-in users. Your email never is.")).toBeInTheDocument();
+    expect(join).not.toHaveTextContent(/Each pledge runs on your own|Compute is metered/);
   });
 
   it("caps a join at the count the form showed, however stale its tiles are", async () => {
