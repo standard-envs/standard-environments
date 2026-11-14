@@ -333,11 +333,14 @@ function BenchmarkRunLauncherIntent({
   const totalTasks = controlled
     ? (controlledTotalCount ?? 0)
     : (page?.total ?? 0);
-  const selectedCount = controlled
+  const liveCount = controlled
     ? (controlledSelectedCount ?? 0)
     : selectionMode === "all"
       ? totalTasks
       : selectedIds.size;
+  // A join's launch claims the tasks its count came from, so a live count falls to 0 as it runs.
+  const [launchedCount, setLaunchedCount] = useState<number | null>(null);
+  const selectedCount = launchedCount ?? liveCount;
   const plannedTrials = selectedCount * targets.length * rounds;
   const confirmedDelisted = useDelistedTargetConfirmation(
     devUserId,
@@ -698,6 +701,7 @@ function BenchmarkRunLauncherIntent({
       writePendingLaunch(pendingSlot, { key: decided, fingerprint, savedAt: Date.now() });
       return decided;
     };
+    setLaunchedCount(selectedCount);
     setIsSubmitting(true);
     setError(null);
     let created: readonly RunGroup[] = [];
@@ -781,6 +785,7 @@ function BenchmarkRunLauncherIntent({
       }
       // Launch stays disabled until the request settles, even after a selection change.
       setIsSubmitting(false);
+      setLaunchedCount(null);
     }
   }
 
