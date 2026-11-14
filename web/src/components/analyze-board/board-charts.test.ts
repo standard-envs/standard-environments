@@ -4,12 +4,14 @@ import { expect, it } from "vitest";
 import { boardSchema } from "@/data/analyze-board";
 import { buildModel, fmt, gapN, graderName, labelFor, meta, pIs, rawP, say, whatWhy } from "./board-model";
 import { CARDS, SECTORS } from "./board-cards";
-import { curveLine, curves, frontierScatter, outliers, spread, taskDifficulty, stacked, headToHead, judgeCases, judgeDumbbell, lengthBias, linesByTask, metricRows, outcomes, rankChart, ranked, taskCorr, taskGrid, taskQuality, tick, type Option, type View, sectorPie, type SectorAxis } from "./board-charts";
+import { curveLine, curves, frontierScatter, outliers, spread, taskDifficulty, stacked, headToHead, judgeCases, judgeDumbbell, lengthBias, linesByTask, metricRows, outcomes, rankChart, ranked, taskCorr, taskGrid, taskQuality, tick, type Option, type View, pairScores, sectorPie, type SectorAxis } from "./board-charts";
 import { PALETTE, SECTOR_HUES } from "./board-theme";
 import stored from "./fixtures/stored-board.json";
 
 const ATTACK = `<img src=x onerror="alert(1)">`;
 const T = { ink: "#000", muted: "#666", rule: "#ccc", panel: "#fff", grey: "#999", dot: "#333", font: "sans-serif", mono: "monospace" };
+/** The `draw` a table card is handed, for the cards that draw no chart. */
+const noDraw = () => null;
 
 /** The stored board with a model and a task named as markup, as a user could name them. */
 function view(): View {
@@ -475,7 +477,7 @@ it("says the rank test and the ANOVA disagree, and that no pair holds, instead o
   const omnibus = { tasks: 3, configs: 3, holm_family: 3, friedman_chi2: 13.72, friedman_df: 2, friedman_p: 0.0329, kendall_w: 0.457, anova_f: 2.09, anova_df: [2, 4], anova_p: 0.092 };
   const card = CARDS.find((c) => c.id === "s-omnibus")!;
   /** Render the omnibus card for *v*. */
-  const show = (v: View) => render(createElement(Fragment, null, card.table!(v, {} as never, null)));
+  const show = (v: View) => render(createElement(Fragment, null, card.table!(v, {} as never, null, noDraw)));
   const none = show(threeGroups(omnibus, 0));
   expect(screen.getByText(/rank test finds a difference and the ANOVA does not/)).toBeTruthy();
   expect(screen.getByText(/No pair of the 3 holds after the Holm adjustment/)).toBeTruthy();
@@ -487,7 +489,7 @@ it("says the rank test and the ANOVA disagree, and that no pair holds, instead o
 
 it("writes each omnibus statistic and its p as `stat = x, p = y`, never joined by a dot read as times", () => {
   const omnibus = { tasks: 3, configs: 3, holm_family: 3, friedman_chi2: 13.72, friedman_df: 2, friedman_p: 0.0329, kendall_w: 0.457, anova_f: 2.09, anova_df: [2, 4], anova_p: 0.092 };
-  render(createElement(Fragment, null, CARDS.find((c) => c.id === "s-omnibus")!.table!(threeGroups(omnibus, 0), {} as never, null)));
+  render(createElement(Fragment, null, CARDS.find((c) => c.id === "s-omnibus")!.table!(threeGroups(omnibus, 0), {} as never, null, noDraw)));
   expect(screen.getByText(/^χ² = 13\.72\d*, p = 0\.033$/)).toBeTruthy();
   expect(screen.getByText(/^F = 2\.09\d*, p = 0\.092$/)).toBeTruthy();
   expect(screen.getByText(/\(Friedman p = 0\.033, ANOVA p = 0\.092\)/)).toBeTruthy();
@@ -495,7 +497,7 @@ it("writes each omnibus statistic and its p as `stat = x, p = y`, never joined b
 
 it("writes a p below 0.001 as `p < 0.001`, not `p = <0.001`", () => {
   const omnibus = { tasks: 3, configs: 3, holm_family: 3, friedman_chi2: 13.72, friedman_df: 2, friedman_p: 0.0004, kendall_w: 0.457, anova_f: 2.09, anova_df: [2, 4], anova_p: 0.092 };
-  render(createElement(Fragment, null, CARDS.find((c) => c.id === "s-omnibus")!.table!(threeGroups(omnibus, 0), {} as never, null)));
+  render(createElement(Fragment, null, CARDS.find((c) => c.id === "s-omnibus")!.table!(threeGroups(omnibus, 0), {} as never, null, noDraw)));
   expect(screen.getByText(/^χ² = 13\.72\d*, p < 0\.001$/)).toBeTruthy();
   expect(screen.getByText(/\(Friedman p < 0\.001, ANOVA p = 0\.092\)/)).toBeTruthy();
 });
@@ -503,7 +505,7 @@ it("writes a p below 0.001 as `p < 0.001`, not `p = <0.001`", () => {
 it("says the ANOVA could not be computed when the stored record has no ANOVA p, instead of calling it a disagreement", () => {
   // analyze_statistics stores anova_p null when no residual variance is left (sse 0).
   const omnibus = { tasks: 3, configs: 3, holm_family: 3, friedman_chi2: 6, friedman_df: 2, friedman_p: 0.0498, kendall_w: 1, anova_f: null, anova_df: [2, 4], anova_p: null };
-  render(createElement(Fragment, null, CARDS.find((c) => c.id === "s-omnibus")!.table!(threeGroups(omnibus, 0), {} as never, null)));
+  render(createElement(Fragment, null, CARDS.find((c) => c.id === "s-omnibus")!.table!(threeGroups(omnibus, 0), {} as never, null, noDraw)));
   expect(screen.getByText(/The rank test finds a difference, and the ANOVA could not be computed/)).toBeTruthy();
   expect(screen.queryByText(/ANOVA does not/)).toBeNull();
   // An uncomputed ANOVA says so in its fact, not `F = –, p = –`.
@@ -638,7 +640,7 @@ const usage = (b: number) => ({
   shared: [{ a: "c0", b: "c1", key: "cost_usd", tasks: 2, a_total: 2, b_total: b }],
 });
 /** A card's table rendered to the page, for the view *v*. */
-const table = (id: string, v: View) => render(createElement(Fragment, null, CARDS.find((c) => c.id === id)!.table!(v, { scope: "all", metric: "cost_usd", tau: "0.5" }, null)));
+const table = (id: string, v: View) => render(createElement(Fragment, null, CARDS.find((c) => c.id === id)!.table!(v, { scope: "all", metric: "cost_usd", tau: "0.5" }, null, noDraw)));
 
 it("ranks each run group's one-round cost from the stored usage, with the tasks it summed", () => {
   const v = patched({ usage: usage(1) });
@@ -899,13 +901,14 @@ it("draws length bias on a log axis of output tokens and names the trials with n
   expect(built.note).toContain("1 trial with no output tokens");
 });
 
-it("says beside its ranked value that a partial run group ran only some tasks", () => {
+it("says beside its ranked value that a partial run group was scored on only some tasks", () => {
+  // `tasks` is the leaderboard's covered_tasks: tasks with a scored attempt, so a task the run group only failed is not in it.
   const v = patched({ configurations: stored.configurations.map((c, i) => (i ? c : { ...c, complete: false, tasks: 3, task_count: 5 })) });
   const rows = metricRows(v, "reward", "all");
-  expect(rows.find((r) => r.config === "c0")!.note).toBe("ran 3 of 5 tasks");
+  expect(rows.find((r) => r.config === "c0")!.note).toBe("scored on 3 of 5 tasks");
   expect(rows.find((r) => r.config === "c1")!.note).toBeUndefined();
   const [bars] = ranked(v, rows, "reward").opt.series as { label: { formatter: (p: unknown) => string }; data: { cfg: string }[] }[];
-  expect(bars.label.formatter({ dataIndex: bars.data.findIndex((d) => d.cfg === "c0"), value: 0.6 })).toContain("· ran 3 of 5 tasks");
+  expect(bars.label.formatter({ dataIndex: bars.data.findIndex((d) => d.cfg === "c0"), value: 0.6 })).toContain("· scored on 3 of 5 tasks");
 });
 
 it("states the time split's denominator as the three phases, not wall time", () => {
@@ -980,7 +983,7 @@ it("reads the verdict's held pairs from the compared set when no run group is co
   const omnibus = { tasks: 3, configs: 3, holm_family: 3, friedman_chi2: 13.72, friedman_df: 2, friedman_p: 0.0329, kendall_w: 0.457, anova_f: 2.09, anova_df: [2, 4], anova_p: 0.092 };
   const d = threeGroups(omnibus, 2).m.d;
   const v = patched({ ...d, configurations: d.configurations.map((c) => ({ ...c, complete: false })), compared: { configs: ["c0", "c1", "c2"], tasks: 3 } });
-  render(createElement(Fragment, null, CARDS.find((c) => c.id === "s-omnibus")!.table!(v, {} as never, null)));
+  render(createElement(Fragment, null, CARDS.find((c) => c.id === "s-omnibus")!.table!(v, {} as never, null, noDraw)));
   expect(screen.getByText((text) => text.includes(`2 of the 3 pairs hold after the Holm adjustment: ${v.m.label.c0} over ${v.m.label.c1}`))).toBeTruthy();
 });
 
@@ -1254,7 +1257,38 @@ it("draws every sector of an axis as a slice in the board's order, stripes the n
   expect(series.data.map((d) => d.itemStyle.decal !== undefined)).toEqual([...Array(8).fill(false), true, true, false]);
   // 100 tasks: 4 or more is labelled on the slice.
   expect(series.data.map((d) => d.label.show)).toEqual([true, true, true, true, true, true, false, false, false, false, false]);
-  expect(tooltipHtml(sectorPie(v, axis).opt)).toContain("Unsure labels");
+  // The terms still carry the API's two label counts (`low_confidence`, `also`); the hover card shows neither.
+  expect(tooltipHtml(sectorPie(v, axis).opt)).not.toMatch(/Unsure labels|Also tagged here/);
   // The registry's definition, when the board has it, says what the sector means.
   expect(tooltipHtml(sectorPie(v, axis, new Map([["domain|s0", "Create or review software."]])).opt)).toContain("Create or review software.");
+});
+
+/** The stored board with one domain and capability pair of six tasks holding *cells*, parsed as the page parses it. */
+const withPair = (cells: Record<string, unknown>[]) => patched({ sectors: {
+  gate: { ok: true, tasks: 30, labelled: 30, sectors: 3, min_tasks: 30, min_sectors: 3, thin: 5 }, axes: [],
+  cross: [{ domain: "s1", capability: "s1", tasks: 6, cells }] } });
+/** A pair's bars: each bar's label as drawn and its hover card, by run group. */
+function pairBars(v: View) {
+  const built = pairScores(v, v.m.d.sectors!.cross[0], "all");
+  const series = (built.opt.series as { data: { cfg: string; value: number }[]; label: { formatter: (p: unknown) => string } }[])[0];
+  const tooltip = built.opt.tooltip as { formatter: (p: unknown) => string };
+  return Object.fromEntries(series.data.map((d, dataIndex) =>
+    [d.cfg, { label: series.label.formatter({ dataIndex, value: d.value }), tip: tooltip.formatter({ dataIndex, data: d }) }]));
+}
+
+it("marks a pair's bar over fewer than the pair's tasks with how many were scored, and gives every bar its count on hover", () => {
+  const [a, b] = stored.configurations.map((c) => c.key);
+  const bars = pairBars(withPair([{ config: a, mean: 0.5, n_tasks: 6 }, { config: b, mean: 0.9, n_tasks: 1 }]));
+  // A task the run group only failed has no reward, so the count is of scored tasks, not of tasks it ran.
+  expect(bars[b].label).toBe("0.90 · scored on 1 of 6 tasks");
+  expect(bars[a].label).toBe("0.50");
+  expect(bars[b].tip).toMatch(/Scored tasks[\s\S]*1 of 6/);
+  expect(bars[a].tip).toMatch(/Scored tasks[\s\S]*6 of 6/);
+});
+
+it("draws a pair's bars with no count on a board stored before its cells carried one", () => {
+  const [a, b] = stored.configurations.map((c) => c.key);
+  const bars = pairBars(withPair([{ config: a, mean: 0.5 }, { config: b, mean: 0.9 }]));
+  expect([bars[a].label, bars[b].label]).toEqual(["0.50", "0.90"]);
+  expect(bars[b].tip).not.toContain(" of 6");
 });

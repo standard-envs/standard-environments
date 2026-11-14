@@ -25,9 +25,9 @@ describe("FieldHelp", () => {
   });
 
   it("leaves out the Enter line when there is nothing to type", () => {
-    render(<FieldHelp label="Unsure labels" what="Tasks filed on a best guess." />);
+    render(<FieldHelp label="Pass line" what="The reward a task needs to count as solved." />);
     const tip = screen.getByRole("tooltip");
-    expect(tip.textContent).toContain("Tasks filed on a best guess.");
+    expect(tip.textContent).toContain("The reward a task needs to count as solved.");
     expect(tip.textContent).not.toContain("Enter");
   });
 
