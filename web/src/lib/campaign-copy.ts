@@ -11,7 +11,7 @@ export function campaignSetupLine(campaign: Pick<Campaign, "harness" | "harnessV
 // the public-name one included, was removed from the start, join and convert forms on the owner's
 // instruction (2026-11-14), so no campaign form carries one.
 /** Why a round planned on platform funding cannot become a campaign. */
-export const CONVERT_OWN_ROUTE = "A round on platform funding cannot become a campaign; start one from the benchmark.";
+export const CONVERT_OWN_ROUTE = "A round on the owner's keys cannot become a campaign; start one from the benchmark.";
 
 /** How a campaign's status reads on its tile and its board. */
 export const CAMPAIGN_STATUS: Readonly<Record<string, { label: string; tone: "warn" | "accent" | "ok" | "neutral" }>> = {

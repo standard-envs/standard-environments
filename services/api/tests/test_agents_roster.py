@@ -1499,7 +1499,7 @@ async def test_retained_gateway_transport_merges_live_and_registered_catalogs(
     if not platform_funded_routes:
         # Not the owner, and identities are real: the platform key is not offered.
         assert goose.state != "available"
-        assert "owner" in (goose.reason or "")
+        assert goose.reason == "This harness runs only on the owner's own key."
         assert all(route.funding_route != "platform" for route in goose.model_routes)
         # Review P2: the launcher picks gateway_models first, so it must not exist.
         assert goose.gateway_models is None

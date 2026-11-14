@@ -152,7 +152,7 @@ export const KIND_LABEL: Record<CredentialKind, string> = {
 /** The four billing tiers a launch snapshot can report (430); a closed enum
  *  the API owns, not a CLI-keyed table. */
 export const CREDENTIAL_SOURCE_LABEL: Record<CredentialSource, string> = {
-  platform: "platform key",
+  platform: "owner's key",
   byo_oauth: "subscription",
   byo_api_key: "API key",
   unknown: "unrecorded credential",

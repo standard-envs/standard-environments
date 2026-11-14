@@ -13,8 +13,7 @@ from ge_core.models.model_shapes import is_self_hosted_alias
 from ge_core.ports.identity import Principal
 
 PLATFORM_SPEND_REFUSAL = (
-    "the platform's model keys are the owner's; launch with your own provider "
-    "credential"
+    "the model keys here are the owner's own; launch with your own provider credential"
 )
 
 

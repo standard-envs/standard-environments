@@ -97,7 +97,7 @@ function rowGroup(
     (option.routes.includes("direct") ? agent.credentialProvider : undefined);
   return {
     key: `provider:${provider ?? ""}`,
-    label: provider ? providerLabel(provider) : "Platform key",
+    label: provider ? providerLabel(provider) : "Owner's key",
     rank: 2,
   };
 }

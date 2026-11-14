@@ -923,9 +923,9 @@ async def _litellm_byok_intent(
         # One key carries one funding source: never mix platform judge spend
         # into the user's own-key route (425 Codex).
         raise JobSubmissionRefused(
-            f"a {billed_judge.id} judge is platform-funded and cannot share a run "
-            f"on your own {name} key; pick a platform-routed target or "
-            "another judge"
+            f"a {billed_judge.id} judge is billed to the owner's key and cannot "
+            f"share a run on your own {name} key; pick a target on the owner's "
+            "keys or another judge"
         )
     judge_model, judge_model_quantization = _gateway_judge_intent(
         self_hosted,

@@ -408,7 +408,7 @@ function CompleteRoundAction({
             ? "The campaign locks the round's model"
             : `Launches the ${tasks} this round is missing with its model locked`}
           {` (${shown.harness} ${shown.harnessVersion}, ${effortLabel(shown)})`}
-          {converting ? "." : plan !== null && planOnPlatform(plan) ? " on platform funding." : " on your own credential."}
+          {converting ? "." : plan !== null && planOnPlatform(plan) ? " on the owner's keys." :" on your own credential."}
         </p>
         <dl aria-label="Round model (locked)" className="grid gap-1 text-faint">
           <dt className="font-mono text-[10.5px]">model · locked</dt>

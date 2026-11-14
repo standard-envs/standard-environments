@@ -731,6 +731,27 @@ describe("fork comparison client", () => {
     });
   });
 
+  it("names the owner's keys when revalidation on them is unavailable", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        response(
+          {
+            code: "platform_revalidation_unavailable",
+            detail: "revalidation on the owner's keys is unavailable; no gate run was queued",
+          },
+          503,
+        ),
+      ),
+    );
+
+    await expect(runForkGate(DRAFT_ID, REVISION_ID, 0.5)).rejects.toMatchObject({
+      name: "ComparisonGateRunError",
+      code: "platform_revalidation_unavailable",
+      remedy: "Revalidation on the owner's keys is unavailable. Retry when the provider is configured.",
+    });
+  });
+
   it("names the deployment's lane refusal instead of asking for a retry", async () => {
     vi.stubGlobal(
       "fetch",

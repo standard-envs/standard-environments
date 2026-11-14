@@ -1226,7 +1226,11 @@ async def test_a_cheaperinference_judge_on_a_byok_route_is_refused(
     )
 
     assert response.status_code == 409, response.text
-    assert "is platform-funded and cannot share a run on your own" in response.text
+    assert (
+        "is billed to the owner's key and cannot share a run on your own"
+        in response.text
+    )
+    assert "platform" not in response.text.lower()
     assert (
         await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission)) == 0
     )

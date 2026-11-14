@@ -811,7 +811,7 @@ describe("BenchmarksPage", () => {
       );
     });
 
-    it("names platform funding when the plan replays a gateway run on no credential", async () => {
+    it("names the owner's keys when the plan replays a gateway run on no credential", async () => {
       const user = userEvent.setup();
       vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue({
         kind: "ready",
@@ -824,7 +824,8 @@ describe("BenchmarksPage", () => {
       await user.click(await screen.findByRole("button", { name: "Complete this round (4 tasks)" }));
 
       const confirm = await screen.findByRole("group", { name: "Confirm round completion" });
-      expect(confirm).toHaveTextContent("on platform funding.");
+      expect(confirm).toHaveTextContent("on the owner's keys.");
+      expect(confirm).not.toHaveTextContent(/platform/i);
       expect(confirm).not.toHaveTextContent("on your own credential");
     });
 

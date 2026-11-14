@@ -163,7 +163,7 @@ async def _platform_judge_catalog(
     )
 
 
-OWNERS_JUDGE_REASON = "This judge is billed to the platform key, which is the owner's."
+OWNERS_JUDGE_REASON = "This judge is billed to the owner's own key."
 OWN_KEY_JUDGE_OFF_REASON = (
     "A judge on a saved API key needs the gateway, which is off here."
 )

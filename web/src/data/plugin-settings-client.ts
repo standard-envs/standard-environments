@@ -90,7 +90,7 @@ export type PluginSettingsWrite = PluginPickWrite & Pick<PluginSettings, "launch
  * credential of the viewer's own (a platform-funded route) is refused. */
 export function routeRefusal(request: RunLaunchRequest): string | null {
   if (!request.credentialId) {
-    return "Plugins run on your own sign-in or API key; platform-funded routes are not offered.";
+    return "Plugins run on your own sign-in or API key; routes on the owner's keys are not offered.";
   }
   return null;
 }

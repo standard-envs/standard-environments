@@ -83,6 +83,15 @@ describe("People", () => {
     expect(within(row("Lab")).queryByRole("button")).toBeNull();
   });
 
+  it("says only the owner spends the owner's keys, not the platform's", async () => {
+    serve(base());
+    mount();
+
+    const intro = (await screen.findByText(/Only you invite people/)) as HTMLElement;
+    expect(intro).toHaveTextContent("or spend the owner's keys.");
+    expect(intro).not.toHaveTextContent(/platform/i);
+  });
+
   it("shows Unnamed and no email, never the account id, for an account with neither", async () => {
     serve(base());
     mount();

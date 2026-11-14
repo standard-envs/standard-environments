@@ -561,7 +561,7 @@ export function platformRouteLabel(
 /** The platform-key badge for one provider; an unknown provider is not
  *  guessed, the badge just says which key pays. */
 export function platformProviderLabel(provider?: CredentialProvider): string {
-  return provider ? `${providerLabel(provider)} · platform key` : "Platform key";
+  return provider ? `${providerLabel(provider)} · owner's key` : "Owner's key";
 }
 
 /** "CheaperInference · main key": a user-funded gateway route by provider

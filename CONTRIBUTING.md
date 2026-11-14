@@ -262,7 +262,7 @@ hosted Temporal to work around a port collision.
 
 In **Settings → Credentials**, add your own API key or supported OAuth bundle,
 check its health and select it for the intended agent or judge role. The Dev
-role does not grant platform-funded spending; local WorkOS follows the hosted
+role does not grant spending the owner's keys; local WorkOS follows the hosted
 owner check. Stored credential UUIDs are created for your account; do not copy another developer's
 IDs, token files or `.ge-data` directory. Model-provider credentials do not belong
 in the root or web environment files.

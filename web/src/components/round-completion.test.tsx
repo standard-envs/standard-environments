@@ -738,7 +738,7 @@ describe("RowRoundProgress", /** The panel a private or model-group page shows. 
     expect(within(confirm).getByRole("button", { name: "Start campaign" })).toBeDisabled();
   });
 
-  it("says a round planned on platform funding cannot become a campaign", /** A campaign pledge runs on the person's own key or sign-in. */ async () => {
+  it("says a round planned on the owner's keys cannot become a campaign", /** A campaign pledge runs on the person's own key or sign-in. */ async () => {
     const user = userEvent.setup();
     vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue({
       kind: "ready", missingTaskCount: 1, regrades: [],
@@ -750,6 +750,8 @@ describe("RowRoundProgress", /** The panel a private or model-group page shows. 
 
     const confirm = await screen.findByRole("group", { name: "Convert round to campaign" });
     expect(within(confirm).getByRole("alert")).toHaveTextContent(CONVERT_OWN_ROUTE);
+    expect(within(confirm).getByRole("alert")).toHaveTextContent("A round on the owner's keys cannot become a campaign");
+    expect(within(confirm).getByRole("alert")).not.toHaveTextContent(/platform/i);
     // The plan replays the round's own route, so a key added in Settings changes nothing.
     expect(within(confirm).getByRole("alert")).not.toHaveTextContent(/Settings/);
     expect(within(confirm).getByRole("button", { name: "Start campaign" })).toBeDisabled();

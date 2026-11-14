@@ -1616,7 +1616,7 @@ async def _agent_credential(
     if source_id is None:
         if chosen is not None:
             raise RoundCompletionRefused(
-                "this round ran on platform funding, so its agent takes no credential"
+                "this round ran on the owner's keys, so its agent takes no credential"
             )
         return None, []
     source = await session.get(UserCredential, source_id)

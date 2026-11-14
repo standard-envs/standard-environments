@@ -607,8 +607,8 @@ async def create_gate_run(
                 "code": "platform_revalidation_unavailable",
                 "required_credential_source": "platform",
                 "message": (
-                    "Platform credential revalidation is unavailable until "
-                    "a platform provider is configured; no gate run was queued"
+                    "Revalidation on the owner's keys is unavailable until "
+                    "the owner's provider key is configured; no gate run was queued"
                 ),
             },
         )

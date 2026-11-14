@@ -550,7 +550,7 @@ const remedies: Readonly<Record<ComparisonGateRunErrorCode, string>> = {
   credential_conflict: "Review saved credentials in Settings, then retry.",
   gate_run_refused: "Reload the comparison for the current revision and estimate.",
   platform_revalidation_unavailable:
-    "Platform revalidation is unavailable. Retry when the provider is configured.",
+    "Revalidation on the owner's keys is unavailable. Retry when the provider is configured.",
   lane_refused: "This deployment cannot run gates. Run it where a Docker worker serves them.",
   stale_revision:
     "Reloaded the comparison to the current draft revision. Retry the gate.",

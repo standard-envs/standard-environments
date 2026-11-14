@@ -704,27 +704,29 @@ renders them generically and retires `model_effort`.
 ## Provider-named routes in the launcher — 2026-09-16 (PR 412)
 
 The picker and both route dropdowns stop saying "Platform LiteLLM": LiteLLM is
-orchestration, so a route reads `<Provider> · platform key`
-(`platformRouteLabel`), `<Provider> · <credential label>` (`byokRouteLabel`) or
+orchestration, so a route reads `<Provider> · owner's key` (since 2026-11-14,
+#1581; it read `<Provider> · platform key`; `platformRouteLabel`),
+`<Provider> · <credential label>` (`byokRouteLabel`) or
 the self-hosted server's kind and endpoint label (`selfHostedSourceLabel`). The
 provider is the `provider` field the API stamps on every gateway catalog row
 from `PLATFORM_GATEWAY_PROVIDERS` (`CatalogModel.provider`; review found
 `openai/cheaperinference/<id>` read as OpenAI when parsed from the Harbor
 name), so a new platform provider or server kind needs no picker edit. A
 gateway row without a stamp (a choices-only catalog, the retained smoke model)
-is filed under `PLATFORM_KEY_PROVIDER = "openrouter"`, the platform key's own
-provider that `gatewayModelId` already strips from the smoke model, so the
-platform-key source never hides it (Codex, PR 413 r14); direct and self-hosted
+is filed under `PLATFORM_KEY_PROVIDER = "openrouter"`, the owner's-key route's own
+provider that `gatewayModelId` already strips from the smoke model, so that
+source never hides it (Codex, PR 413 r14); a row with no provider at all is
+grouped under "Owner's key" (it read "Platform key"); direct and self-hosted
 rows are never given a guessed provider. Picker rows are stable-sorted into groups with counted
 headings -- the caller's self-hosted servers, then their own keys, then provider
 catalogs -- while keyboard indices stay global. Admission and routing rules on
 this page are untouched.
 
-Source selection (2026-09-16 follow-on, PR 413): the Credential / route dropdown lists every source -- native credentials, the caller's own gateway keys, one entry per platform provider ("OpenRouter · platform key", "CheaperInference · platform key") and one per self-hosted server ("Unsloth Studio · <endpoint>"); LiteLLM is never named. Choosing an entry moves the target onto that source and the picker shows only that source's rows; the dropdown sits above the model list. An unavailable source is not offered; only the run's current route stays listed, disabled with its reason (Dave, 2026-09-16). Admission and routing rules are untouched.
+Source selection (2026-09-16 follow-on, PR 413): the Credential / route dropdown lists every source -- native credentials, the caller's own gateway keys, one entry per provider on the owner's keys ("OpenRouter · owner's key", "CheaperInference · owner's key") and one per self-hosted server ("Unsloth Studio · <endpoint>"); LiteLLM is never named. Choosing an entry moves the target onto that source and the picker shows only that source's rows; the dropdown sits above the model list. An unavailable source is not offered; only the run's current route stays listed, disabled with its reason (Dave, 2026-09-16). Admission and routing rules are untouched.
 
 Campaigns (2026-10-31): `ownRoutesOnly` narrows this dropdown to the caller's own credentials and gateway keys, keeps a refused one listed with its reason, and links to Settings when there are none. `targetLocked` holds a join's card to the campaign's setup: the harness select and remove button go, the version and options are disabled, and the model shows as text, because a joiner's catalog may not list it. Since 2026-11-14 (#1784) a route switch's refusal shows where the harness select would be, since a join has none.
 
-Plugin picks (2026-11-12): Settings → Plugins passes `ownRoutesOnly` for every plugin pick, Harbor checks included (PR 1803), because no plugin runs on the platform key ([run-analysis plugin](run-analysis-plugin.md), Whose credential a run uses). A saved target on a platform route is held on the same disabled "choose your API key or sign-in…" entry, and under `ownRoutesOnly` the platform-provider entries are not counted toward showing the dropdown either.
+Plugin picks (2026-11-12): Settings → Plugins passes `ownRoutesOnly` for every plugin pick, Harbor checks included (PR 1803), because no plugin runs on the owner's keys ([run-analysis plugin](run-analysis-plugin.md), Whose credential a run uses). A saved target on a platform route is held on the same disabled "choose your API key or sign-in…" entry, and under `ownRoutesOnly` the platform-provider entries are not counted toward showing the dropdown either.
 
 ## Harness versions — 2026-09-23
 

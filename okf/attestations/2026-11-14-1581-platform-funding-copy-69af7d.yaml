@@ -1,0 +1,112 @@
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/1581-platform-funding-copy"
+  at: "2026-11-14T23:57:06Z"
+  kind: reread
+  status: pass
+  method: "Read lines 704-727 (Provider-named routes, Source selection, Plugin picks) against platformProviderLabel and platformRouteLabel in harness-routing.ts, the providerless group label in openrouter-model-combobox.tsx, and harness-routing.test.ts, agent-selector.test.tsx and openrouter-model-combobox.test.tsx, which pass with the new label. Lines 208 and 850 (operator enumeration key, no platform funding) were seen as search hits and left unchanged; the rest of the note was not read."
+  details: "The route badge reads Provider - owner's key and a providerless group reads Owner's key (both read platform key before); the plugin-picks sentence says owner's keys."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/1581-platform-funding-copy"
+  at: "2026-11-14T23:57:08Z"
+  kind: reread
+  status: pass
+  method: "Read the Platform routes are the owner's section (lines 557-559) against the retained_gateway_proof branch of list_agent_roster in agents.py and test_agents_roster.py::test_retained_gateway_transport_merges_live_and_registered_catalogs[False], which now asserts the exact reason. Line 175 (platform-funded route and catalog) was a search hit read as the route's description and left; the rest of the note was not read."
+  details: "The reason a non-owner's harness reads is now: This harness runs only on the owner's own key."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/1581-platform-funding-copy"
+  at: "2026-11-14T23:57:09Z"
+  kind: reread
+  status: pass
+  method: "Read the two edited clauses (the Converting a round bullet's round planned on the owner's keys, and the Own credential bullet) against CONVERT_OWN_ROUTE in campaign-copy.ts, the convert refusal in round-completion.tsx, the Funding row of docs_seed/campaigns.json and round-completion.test.tsx, which passes. The rest of the note was not read."
+  details: "A round on the owner's keys cannot become a campaign, and the owner's keys are refused as a campaign's funding; both read platform funding before."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "claude/1581-platform-funding-copy"
+  at: "2026-11-14T23:57:11Z"
+  kind: reread
+  status: pass
+  method: "Read lines 73 and 95 (no plugin runs on the owner's keys; what a picker offers) against NO_OWN_CREDENTIAL in plugin_runs.py, routeRefusal in plugin-settings-client.ts, plugins.test.tsx (the negative route assertion now names owner's key) and test_plugin_runs_api.py::test_an_own_pick_on_the_platform_key_is_refused_at_the_save. The rest of the note was not read."
+  details: "Plugin pick refusals and the picker description say owner's keys instead of platform key."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/1581-platform-funding-copy"
+  at: "2026-11-14T23:57:12Z"
+  kind: reread
+  status: pass
+  method: "Read the Dev role bullet (line 756) against may_spend_platform in platform_spend.py and the People page sentence in people.tsx. The rest of the note was not read."
+  details: "The dev role cannot spend the owner's keys; wording only, the authorization rule is unchanged."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/1581-platform-funding-copy"
+  at: "2026-11-14T23:57:14Z"
+  kind: reread
+  status: pass
+  method: "Read the four edited passages (the campaign Own credential bullet, Provider-named route picks, Owner-only platform funding with its added paragraph, and the plugin routes sentence) against platform_spend.py, judges.py OWNERS_JUDGE_REASON, the judge conflict in jobs.py, plugin_runs.py and the tests that now pin each wording. The platform key mentions at lines 1812, 1855 and 1880 are the GE API-key prefix the upload scan names, a different thing, and were left. The rest of the note was not read."
+  details: "Added what users read on the owner's-key route (refusals, judge reason, badge, confirm sentence) and that identifiers keep the platform name until the rename."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/1581-platform-funding-copy"
+  at: "2026-11-14T23:57:15Z"
+  kind: reread
+  status: pass
+  method: "Read the Owner-only platform spend section (line 611) against platform_spend.py, judges.py, agents.py and the tests that pin the roster and judge reasons. Lines 419, 422 and 875 (platform-funded provider rows, .env enumeration key) were search hits left unchanged; the rest of the note was not read."
+  details: "States that the refusal, judge reason, roster reason and route badge now say the owner's own key, on every lane, with the platform identifiers unchanged until the rename."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/1581-platform-funding-copy"
+  at: "2026-11-14T23:57:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for platform funding, platform-funded, platform key, platform's model keys, billed to the platform, platform revalidation, the changed constants (PLATFORM_SPEND_REFUSAL, OWNERS_JUDGE_REASON, NO_OWN_CREDENTIAL, CREDENTIAL_SOURCE_LABEL, CONVERT_OWN_ROUTE) and the route label helpers. Zero matches in docs-authoring, ui-lab-consoles, skill2env-authoring, task-qa, custom-benchmarks and oidc-byok-vaulting. Matches read in place and left unchanged: adr-0010 (5, a decision record of who may spend the owner's platform keys), local-workos-setup (2, inside earlier verification history) and dataset-taxonomy-publication (1, the internal platform-funding admission rule). The rest of each note was not read."
+  details: "Named by the impact check because wording in code they depend on changed (user-visible text for the owner's keys, #1581); nothing these notes say is affected."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/1581-platform-funding-copy"
+  at: "2026-11-14T23:57:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for platform funding, platform-funded, platform key, platform's model keys, billed to the platform, platform revalidation, the changed constants (PLATFORM_SPEND_REFUSAL, OWNERS_JUDGE_REASON, NO_OWN_CREDENTIAL, CREDENTIAL_SOURCE_LABEL, CONVERT_OWN_ROUTE) and the route label helpers. Zero matches in docs-authoring, ui-lab-consoles, skill2env-authoring, task-qa, custom-benchmarks and oidc-byok-vaulting. Matches read in place and left unchanged: adr-0010 (5, a decision record of who may spend the owner's platform keys), local-workos-setup (2, inside earlier verification history) and dataset-taxonomy-publication (1, the internal platform-funding admission rule). The rest of each note was not read."
+  details: "Named by the impact check because wording in code they depend on changed (user-visible text for the owner's keys, #1581); nothing these notes say is affected."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/1581-platform-funding-copy"
+  at: "2026-11-14T23:57:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for platform funding, platform-funded, platform key, platform's model keys, billed to the platform, platform revalidation, the changed constants (PLATFORM_SPEND_REFUSAL, OWNERS_JUDGE_REASON, NO_OWN_CREDENTIAL, CREDENTIAL_SOURCE_LABEL, CONVERT_OWN_ROUTE) and the route label helpers. Zero matches in docs-authoring, ui-lab-consoles, skill2env-authoring, task-qa, custom-benchmarks and oidc-byok-vaulting. Matches read in place and left unchanged: adr-0010 (5, a decision record of who may spend the owner's platform keys), local-workos-setup (2, inside earlier verification history) and dataset-taxonomy-publication (1, the internal platform-funding admission rule). The rest of each note was not read."
+  details: "Named by the impact check because wording in code they depend on changed (user-visible text for the owner's keys, #1581); nothing these notes say is affected."
+- note: "okf/adrs/adr-0010-invite-only-hosted-dev.md"
+  by: "claude/1581-platform-funding-copy"
+  at: "2026-11-14T23:57:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for platform funding, platform-funded, platform key, platform's model keys, billed to the platform, platform revalidation, the changed constants (PLATFORM_SPEND_REFUSAL, OWNERS_JUDGE_REASON, NO_OWN_CREDENTIAL, CREDENTIAL_SOURCE_LABEL, CONVERT_OWN_ROUTE) and the route label helpers. Zero matches in docs-authoring, ui-lab-consoles, skill2env-authoring, task-qa, custom-benchmarks and oidc-byok-vaulting. Matches read in place and left unchanged: adr-0010 (5, a decision record of who may spend the owner's platform keys), local-workos-setup (2, inside earlier verification history) and dataset-taxonomy-publication (1, the internal platform-funding admission rule). The rest of each note was not read."
+  details: "Named by the impact check because wording in code they depend on changed (user-visible text for the owner's keys, #1581); nothing these notes say is affected."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/1581-platform-funding-copy"
+  at: "2026-11-14T23:57:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for platform funding, platform-funded, platform key, platform's model keys, billed to the platform, platform revalidation, the changed constants (PLATFORM_SPEND_REFUSAL, OWNERS_JUDGE_REASON, NO_OWN_CREDENTIAL, CREDENTIAL_SOURCE_LABEL, CONVERT_OWN_ROUTE) and the route label helpers. Zero matches in docs-authoring, ui-lab-consoles, skill2env-authoring, task-qa, custom-benchmarks and oidc-byok-vaulting. Matches read in place and left unchanged: adr-0010 (5, a decision record of who may spend the owner's platform keys), local-workos-setup (2, inside earlier verification history) and dataset-taxonomy-publication (1, the internal platform-funding admission rule). The rest of each note was not read."
+  details: "Named by the impact check because wording in code they depend on changed (user-visible text for the owner's keys, #1581); nothing these notes say is affected."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/1581-platform-funding-copy"
+  at: "2026-11-14T23:57:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for platform funding, platform-funded, platform key, platform's model keys, billed to the platform, platform revalidation, the changed constants (PLATFORM_SPEND_REFUSAL, OWNERS_JUDGE_REASON, NO_OWN_CREDENTIAL, CREDENTIAL_SOURCE_LABEL, CONVERT_OWN_ROUTE) and the route label helpers. Zero matches in docs-authoring, ui-lab-consoles, skill2env-authoring, task-qa, custom-benchmarks and oidc-byok-vaulting. Matches read in place and left unchanged: adr-0010 (5, a decision record of who may spend the owner's platform keys), local-workos-setup (2, inside earlier verification history) and dataset-taxonomy-publication (1, the internal platform-funding admission rule). The rest of each note was not read."
+  details: "Named by the impact check because wording in code they depend on changed (user-visible text for the owner's keys, #1581); nothing these notes say is affected."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/1581-platform-funding-copy"
+  at: "2026-11-14T23:57:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for platform funding, platform-funded, platform key, platform's model keys, billed to the platform, platform revalidation, the changed constants (PLATFORM_SPEND_REFUSAL, OWNERS_JUDGE_REASON, NO_OWN_CREDENTIAL, CREDENTIAL_SOURCE_LABEL, CONVERT_OWN_ROUTE) and the route label helpers. Zero matches in docs-authoring, ui-lab-consoles, skill2env-authoring, task-qa, custom-benchmarks and oidc-byok-vaulting. Matches read in place and left unchanged: adr-0010 (5, a decision record of who may spend the owner's platform keys), local-workos-setup (2, inside earlier verification history) and dataset-taxonomy-publication (1, the internal platform-funding admission rule). The rest of each note was not read."
+  details: "Named by the impact check because wording in code they depend on changed (user-visible text for the owner's keys, #1581); nothing these notes say is affected."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/1581-platform-funding-copy"
+  at: "2026-11-14T23:57:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for platform funding, platform-funded, platform key, platform's model keys, billed to the platform, platform revalidation, the changed constants (PLATFORM_SPEND_REFUSAL, OWNERS_JUDGE_REASON, NO_OWN_CREDENTIAL, CREDENTIAL_SOURCE_LABEL, CONVERT_OWN_ROUTE) and the route label helpers. Zero matches in docs-authoring, ui-lab-consoles, skill2env-authoring, task-qa, custom-benchmarks and oidc-byok-vaulting. Matches read in place and left unchanged: adr-0010 (5, a decision record of who may spend the owner's platform keys), local-workos-setup (2, inside earlier verification history) and dataset-taxonomy-publication (1, the internal platform-funding admission rule). The rest of each note was not read."
+  details: "Named by the impact check because wording in code they depend on changed (user-visible text for the owner's keys, #1581); nothing these notes say is affected."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/1581-platform-funding-copy"
+  at: "2026-11-14T23:57:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for platform funding, platform-funded, platform key, platform's model keys, billed to the platform, platform revalidation, the changed constants (PLATFORM_SPEND_REFUSAL, OWNERS_JUDGE_REASON, NO_OWN_CREDENTIAL, CREDENTIAL_SOURCE_LABEL, CONVERT_OWN_ROUTE) and the route label helpers. Zero matches in docs-authoring, ui-lab-consoles, skill2env-authoring, task-qa, custom-benchmarks and oidc-byok-vaulting. Matches read in place and left unchanged: adr-0010 (5, a decision record of who may spend the owner's platform keys), local-workos-setup (2, inside earlier verification history) and dataset-taxonomy-publication (1, the internal platform-funding admission rule). The rest of each note was not read."
+  details: "Named by the impact check because wording in code they depend on changed (user-visible text for the owner's keys, #1581); nothing these notes say is affected."
