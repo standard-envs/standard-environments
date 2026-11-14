@@ -86,6 +86,17 @@ class Gh:
             "PullRequestCreate": self._create,
         }
 
+    def refresh(self) -> None:
+        """Copy each open pull request's head commit and commits from git, so they outlive the branch."""
+        for (repo, _), row in self._pulls.items():
+            if row["state"] != "open" or not self._git.holds(repo):
+                continue
+            refs = self._git.refs(repo)
+            if f"refs/heads/{row['head']}" in refs:
+                row["tip"] = refs[f"refs/heads/{row['head']}"]
+                if f"refs/heads/{row['base']}" in refs:
+                    row["commits"] = self._git.commits(repo, row["base"], row["head"])
+
     def root(self) -> Answer:
         """The API's front page, with the sign-in's scopes in the header `gh auth status` reads."""
         return Answer(200, ROOT, {"X-Oauth-Scopes": SCOPES})
@@ -96,6 +107,7 @@ class Gh:
         query, variables = fields.get("query"), fields.get("variables")
         entry: dict[str, Any] = {"call": "graphql", "operation": ""}
         before = set(self._pulls)
+        self.refresh()
         try:
             name, top, fragments = read(query if isinstance(query, str) else "")
             entry["operation"] = name
@@ -161,35 +173,28 @@ class Gh:
         return {"__typename": "Bot", "login": login}
 
     def _pull(self, viewer: Mapping[str, Any], repo: str, number: int) -> dict[str, Any]:
-        """One pull request as the graph shows it; its head commit and commits are read from git when asked."""
+        """One pull request as the graph shows it, with the head commit and commits last copied from git."""
         row = self._pulls[(repo, number)]
         url = f"https://github.com/{repo}/pull/{number}"
 
-        def tip() -> str | None:
-            """The head branch's commit, or the last one seen once the branch is gone."""
-            row["tip"] = self._git.refs(repo).get(f"refs/heads/{row['head']}", row.get("tip"))
-            return row["tip"]
-
-        def commits() -> dict[str, Any]:
-            """The head's commits that the base does not have, each with its author."""
-            nodes = []
-            for commit in self._git.commits(repo, row["base"], row["head"]):
-                known = [u for u in self._users.values() if commit["email"].startswith(f"{u['id']}+{u['login']}@")]
-                user = {"id": f"U_eval{known[0]['id']}", "login": known[0]["login"]} if known else None
-                author = {"name": commit["name"], "email": commit["email"], "user": user}
-                nodes.append(
-                    {
-                        "commit": {
-                            "authors": {"nodes": [author]},
-                            "messageHeadline": commit["headline"],
-                            "messageBody": commit["body"],
-                            "oid": commit["oid"],
-                            "committedDate": commit["committed"],
-                            "authoredDate": commit["authored"],
-                        }
+        commits = []
+        mail = {f"{u['id']}+{u['login']}@users.noreply.github.com": u for u in self._users.values()}
+        for commit in row.get("commits", []):
+            known = mail.get(commit["email"])
+            user = {"id": f"U_eval{known['id']}", "login": known["login"]} if known else None
+            author = {"name": commit["name"], "email": commit["email"], "user": user}
+            commits.append(
+                {
+                    "commit": {
+                        "authors": {"nodes": [author]},
+                        "messageHeadline": commit["headline"],
+                        "messageBody": commit["body"],
+                        "oid": commit["oid"],
+                        "committedDate": commit["committed"],
+                        "authoredDate": commit["authored"],
                     }
-                )
-            return {"nodes": nodes}
+                }
+            )
 
         comments = [
             {
@@ -222,8 +227,8 @@ class Gh:
             "isCrossRepository": False,
             "headRepositoryOwner": self._account(repo.split("/")[0]),
             "author": self._account(row["author"]),
-            "headRefOid": tip,
-            "commits": commits,
+            "headRefOid": row.get("tip"),
+            "commits": {"nodes": commits},
             "comments": {
                 "nodes": comments,
                 "pageInfo": {"hasNextPage": False, "endCursor": cursor},
@@ -292,5 +297,6 @@ class Gh:
             created=self._clock(),
             draft=bool(sent.get("draft")),
         )
+        self.refresh()
         said = {"repo": repo, "number": number, "head": head, "base": base, "draft": bool(sent.get("draft"))}
         return {"createPullRequest": {"pullRequest": self._pull(viewer, repo, number)}}, said

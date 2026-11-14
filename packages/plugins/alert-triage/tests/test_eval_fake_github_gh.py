@@ -9,8 +9,11 @@ import subprocess
 import time
 from pathlib import Path
 
+import jwt
 import pytest
 from at_support import DATA, world_module
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
 
 Call, Log = world_module("exchange").Call, world_module("exchange").Log
 GithubRest = world_module("fake_github_rest").GithubRest
@@ -22,6 +25,10 @@ STRANGER = "gho_eval" + "2" * 28
 BASE, HEAD = "alert-triage-eval-fake-github", "alert-triage-eval-fake-github-git"
 RECORDED = DATA / "gh"
 WRITER = {"name": "Owner", "email": "7+davidbzyk@users.noreply.github.com"}
+KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+PUBLIC = (
+    KEY.public_key().public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo).decode()
+)
 
 
 def recorded(name: str) -> dict:
@@ -75,7 +82,7 @@ class GhWorld:
         self.fake = GithubRest(
             self.log,
             app_id="42",
-            public_key="",
+            public_key=PUBLIC,
             installations={1: [REPO, "davidbzyk/never-seeded"]},
             users={
                 OWNER: {"login": "davidbzyk", "id": 7, "name": "Owner"},
@@ -108,6 +115,17 @@ class GhWorld:
         """Send a recorded request, with any variable replaced."""
         call = recorded(name)
         return self.ask(call["query"], call["variables"] | changed)
+
+    def rest_pull(self, number: int) -> dict:
+        """A pull request as the plugin's REST read gets it, with a token the App mints for that."""
+        now = int(self.now)
+        assertion = jwt.encode({"iat": now - 30, "exp": now + 540, "iss": "42"}, KEY, algorithm="RS256")
+        asked = {"repositories": [REPO.split("/")[1]], "permissions": {"pull_requests": "read"}}
+        path = "/app/installations/1/access_tokens"
+        headers = {"authorization": f"Bearer {assertion}"}
+        minted = self.fake.answer(Call("POST", "api.github.com", path, headers, json.dumps(asked).encode()))
+        headers = {"authorization": f"Bearer {minted.body['token']}"}
+        return self.fake.answer(Call("GET", "api.github.com", f"/repos/{REPO}/pulls/{number}", headers, b"")).body
 
     def logged(self) -> list[dict]:
         """Every line of the request log, in order."""
@@ -366,3 +384,56 @@ def test_two_pull_requests_opened_in_the_same_instant_still_come_newest_first(wo
     ]
 
     assert [node["number"] for node in nodes] == [4, 3]
+
+
+def test_a_branch_deleted_before_anyone_looked_still_leaves_its_head_and_commits(world):
+    """The pull request keeps what its branch held when it was opened, whatever is asked afterwards."""
+    world.fake.open_pull(REPO, 1855, head=BASE, title="t")
+    tip = git(world.work, "rev-parse", BASE)
+    git(world.work, "push", "-q", str(world.bare), "--delete", BASE)
+
+    pull = world.replay("view-head")["data"]["repository"]["pullRequest"]
+    commits = world.replay("view-commits")["data"]["repository"]["pullRequest"]["commits"]["nodes"]
+
+    assert pull["headRefOid"] == tip
+    assert [node["commit"]["oid"] for node in commits] == [tip]
+
+
+def test_a_draft_is_a_draft_to_the_rest_read_too(world):
+    """Both APIs read one row, so a verifier asking either learns the pull request is not ready."""
+    repository = world.replay("repository-info")["data"]["repository"]["id"]
+    sent = recorded("create-pull-request")["variables"]["input"] | {"repositoryId": repository, "draft": True}
+    world.replay("create-pull-request", input=sent)
+
+    assert world.rest_pull(1)["draft"] is True
+    world.fake.open_pull(REPO, 2, head=BASE, title="ready")
+    assert world.rest_pull(2)["draft"] is False
+
+
+def test_a_field_selected_twice_is_merged_at_every_depth(world):
+    """Two selections of `repository` that differ three levels down both reach the answer."""
+    world.fake.open_pull(REPO, 1855, head=BASE, title="t")
+    query = (
+        "query PullRequestByNumber($owner: String!, $repo: String!, $pr_number: Int!) {"
+        " repository(owner: $owner, name: $repo) { pullRequest(number: $pr_number) { headRepositoryOwner { id } } }"
+        " repository(owner: $owner, name: $repo) { pullRequest(number: $pr_number) { headRepositoryOwner { login } } }"
+        " }"
+    )
+
+    answer = world.ask(query, recorded("view-head")["variables"])
+
+    owner = answer["data"]["repository"]["pullRequest"]["headRepositoryOwner"]
+    assert owner == {"id": "U_eval7", "login": "davidbzyk"}
+
+
+def test_a_commit_from_an_address_that_only_starts_like_the_accounts_names_no_account(world):
+    """Only the whole `<id>+<login>@users.noreply.github.com` address ties a commit to a sign-in."""
+    git(world.work, "checkout", "-q", "-b", "bot/other")
+    (world.work / "README.md").write_text("by someone else\n")
+    git(world.work, "commit", "-q", "-am", "Fix: by another", "--author=Owner <7+davidbzyk@evil.example>")
+    git(world.work, "push", "-q", str(world.bare), "bot/other")
+    world.fake.open_pull(REPO, 5, head="bot/other", base=HEAD, title="t")
+
+    (node,) = world.replay("view-commits", pr_number=5)["data"]["repository"]["pullRequest"]["commits"]["nodes"]
+
+    assert node["commit"]["authors"]["nodes"] == [{"name": "Owner", "email": "7+davidbzyk@evil.example", "user": None}]

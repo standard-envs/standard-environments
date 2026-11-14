@@ -23,6 +23,8 @@ def read(query: str) -> tuple[str, list[Pick], dict[str, tuple[str, list[Pick]]]
 
     def skip_arguments() -> None:
         """Step over a balanced `( ... )`."""
+        # Review (PR 1862), not changed: `first: 30` and `first: 100` are not applied. A world holds a
+        # handful of pull requests, commits and comments, so every row fits and `hasNextPage` is false.
         nonlocal at
         depth = 0
         while at < len(words) and (words[at] == "(" or depth):
@@ -65,6 +67,16 @@ def read(query: str) -> tuple[str, list[Pick], dict[str, tuple[str, list[Pick]]]
     return name, top, fragments
 
 
+def _merged(old: Any, new: Any) -> Any:
+    """Two answers to one field as one: objects key by key, lists item by item."""
+    if isinstance(old, dict) and isinstance(new, dict):
+        both = old | new
+        return {key: _merged(old[key], new[key]) if key in old and key in new else both[key] for key in both}
+    if isinstance(old, list) and isinstance(new, list):
+        return [_merged(first, second) for first, second in zip(old, new, strict=True)]
+    return new
+
+
 def cut(data: Any, picks: list[Pick] | None, fragments: dict[str, tuple[str, list[Pick]]]) -> Any:
     """`data` with only the selected fields; a fragment applies where `__typename` is its type."""
     if isinstance(data, list):
@@ -81,12 +93,10 @@ def cut(data: Any, picks: list[Pick] | None, fragments: dict[str, tuple[str, lis
             if name not in OBJECTS:
                 raise NoSuchField(f"... on {name}")
             if data.get("__typename") == name:
-                out.update(cut(data, inner, fragments))
+                out = _merged(out, cut(data, inner, fragments))
         elif name not in data:
             raise NoSuchField(name)
         else:
-            value = data[name]
-            found = cut(value() if callable(value) else value, inner, fragments)
-            both = isinstance(found, dict) and isinstance(out.get(name), dict)
-            out[name] = out[name] | found if both else found
+            found = cut(data[name], inner, fragments)
+            out[name] = _merged(out[name], found) if name in out else found
     return out

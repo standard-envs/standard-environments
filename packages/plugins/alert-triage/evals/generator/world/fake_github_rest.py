@@ -73,6 +73,8 @@ class GithubRest:
             self._pulls[(repo, number)] = new_pull(
                 head=head, base=base, title=title, body=body, author=author, created=self._clock()
             )
+            if self._gh:
+                self._gh.refresh()
 
     def add_comment(self, repo: str, number: int, *, author: str, body: str) -> None:
         """Add a comment to a pull request's conversation, as the world does when a reviewer posts."""
@@ -211,7 +213,7 @@ class GithubRest:
                 "number": number,
                 "state": found["state"],
                 "merged": found["merged"],
-                "draft": False,
+                "draft": found["draft"],
                 "title": found["title"],
                 "html_url": f"https://github.com/{repo}/pull/{number}",
                 "head": {"ref": found["head"]},
