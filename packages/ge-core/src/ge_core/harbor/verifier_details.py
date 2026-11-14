@@ -24,6 +24,10 @@ MAX_CHECK_NAME_CHARS = 120
 #: A score map's rationale is stored on every criterion, so their number is capped.
 MAX_SCORE_MAP_ENTRIES = 200
 
+#: A converted detail's field naming why the grader said its own run did not score;
+#: the attempt then failed in the verifier phase whatever reward it wrote (1545).
+UNSCORED_KEY = "unscored"
+
 Converter = Callable[[object, Mapping[str, Any] | None], dict[str, Any]]
 
 
@@ -105,14 +109,39 @@ def _grade_details(
     if isinstance(final, bool) or not isinstance(final, (int, float)):
         raise InvalidVerifierDetails("scoring_results.final_score must be numeric")
     # Task defaults do not establish which model judged a retained attempt.
-    return {
-        "reward": {
-            "score": float(final),
-            "kind": "llm",
-            "judge": {"model": None},
-            "criteria": criteria,
-        }
+    detail: dict[str, Any] = {
+        "score": float(final),
+        "kind": "llm",
+        "judge": {"model": None},
+        "criteria": criteria,
     }
+    unscored = _grading_run_refusal(document, criteria)
+    if unscored:
+        detail[UNSCORED_KEY] = unscored
+    return {"reward": detail}
+
+
+def _grading_run_refusal(
+    document: Mapping[str, Any], criteria: list[dict[str, Any]]
+) -> str | None:
+    """Why the runner did not score: its run status is not `completed`, named by the
+    checks that crashed, else its scoring error; a `completed` run keeps its score."""
+    status = document.get("grading_run_status")
+    if status is None or status == "completed":
+        return None
+    # Review (PR 1846): an agent-triggered crash also lands here; the owner kept this
+    # rule, and regrading such a trial instead of rerunning it is tracked in #1870.
+    crashed = [criterion["error"] for criterion in criteria if "error" in criterion]
+    if crashed:
+        return f"{len(crashed)} of {len(criteria)} checks errored: {crashed[0]}"
+    scoring = document.get("scoring_results")
+    values = (
+        scoring.get("scoring_method_result_values")
+        if isinstance(scoring, Mapping)
+        else None
+    )
+    error = _text(values.get("error")) if isinstance(values, Mapping) else None
+    return error or f"grading run status {status!r}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -418,6 +447,7 @@ def collect_verifier_details(
 
 __all__ = [
     "TASK_COMPANION_FILES",
+    "UNSCORED_KEY",
     "VERIFIER_DETAIL_FORMATS",
     "CheckListFields",
     "InvalidVerifierDetails",
