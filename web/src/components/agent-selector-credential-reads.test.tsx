@@ -850,4 +850,56 @@ describe("AgentSelector harness picks on the run's credential", () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it("reads the moved-to key when a switch lands before a pick's read reports a listing (#1784 review)", async () => {
+    try {
+      installFakeEventSource();
+      const { Wrapper } = liveWrapper();
+      const onChange = vi.fn();
+      let answer: () => void = () => undefined;
+      // The default key's aider read stays out until the switch has moved the cards.
+      const load = vi.fn((name: string, credentialId?: string) =>
+        name === "aider" && credentialId === CREDENTIAL_ID
+          ? new Promise<AgentRosterEntry>((settle) => {
+            answer = () => settle({
+              ...keyedRow(name, credentialId),
+              modelCatalog: {
+                state: "credential_derived" as const,
+                choices: [],
+                userListed: true,
+                freshness: "unavailable" as const,
+                reason: "listing" as const,
+              },
+            });
+          })
+          : Promise.resolve(keyedRow(name, credentialId)));
+      render(
+        <Wrapper>
+          <OnKeys credentialId={CREDENTIAL_ID} load={load} onChange={onChange} />
+        </Wrapper>,
+      );
+
+      await userEvent.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "aider");
+      await userEvent.selectOptions(
+        screen.getByRole("combobox", { name: "goose route" }),
+        OTHER_CREDENTIAL_ID,
+      );
+      await waitFor(() =>
+        expect(onChange).toHaveBeenLastCalledWith([
+          expect.objectContaining({ harness: "goose", credentialId: OTHER_CREDENTIAL_ID }),
+        ]));
+      answer();
+
+      // No listing event arrives: the pick sees the cards moved and reads their new key.
+      await waitFor(() => expect(load).toHaveBeenCalledWith("aider", OTHER_CREDENTIAL_ID));
+      await waitFor(() =>
+        expect(onChange).toHaveBeenLastCalledWith([
+          expect.objectContaining({ harness: "goose", credentialId: OTHER_CREDENTIAL_ID }),
+          expect.objectContaining({ harness: "aider", credentialId: OTHER_CREDENTIAL_ID }),
+        ]),
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

@@ -911,9 +911,9 @@ export function AgentSelector({
         const readAt = Date.now();
         let read = await onLoadAgentModels(name, named);
         if (unmounted.current) return;
-        // A first-time sign-in has no list yet: re-read when the main VM stores one,
-        // or say it has not once the wait runs out.
-        if (catalogIsListing(read)) {
+        // A first-time sign-in has no list yet: re-read when the main VM stores one, or say it has
+        // not once the wait runs out; a switch that landed during the read skips the wait.
+        if (catalogIsListing(read) && joinOf(latest.current.targets) === named) {
           if (seq !== pickSeq.current.get(key)) return;
           setPickRefusal(`${name}: ${catalogUnavailableReasonLabel("listing")}`);
           const listings = liveSubject.listings(viewerId);
