@@ -202,6 +202,12 @@ function selectionUsesOrderedRoute(
   );
 }
 
+/** True while the main VM is still making `key`'s list on `row`. A row's own catalog is the default
+ *  sign-in's list; each key's list is in its credential choice (#1784). */
+function listingFor(row: AgentRosterEntry, key: string | undefined): boolean {
+  return catalogIsListing(agentForCredential(row, key));
+}
+
 /** An option's refusal from its verdict; the model checks need its full row,
  *  so an unpicked option defers them to the pick. */
 function harnessReason(
@@ -892,8 +898,8 @@ export function AgentSelector({
       loaded?.satisfyingCredentialId === join ||
       (loaded !== undefined &&
         rowCredentials(targets, rowKeyOf(loaded)).split(",").includes(join));
-    if (loaded && !catalogIsListing(loaded) && loadedNamesJoin) {
-      addHarness(name, loaded, targetRows, targets);
+    if (loaded && !listingFor(loaded, join) && loadedNamesJoin) {
+      addHarness(name, agentForCredential(loaded, join), targetRows, targets);
       // Every pick re-reads the agent's models, so a kept row never ages.
       void onLoadAgentModels(name, join).catch(() => undefined);
       return;
@@ -911,9 +917,9 @@ export function AgentSelector({
         const readAt = Date.now();
         let read = await onLoadAgentModels(name, named);
         if (unmounted.current) return;
-        // A first-time sign-in has no list yet: re-read when the main VM stores one, or say it has
-        // not once the wait runs out; a switch that landed during the read skips the wait.
-        if (catalogIsListing(read) && joinOf(latest.current.targets) === named) {
+        // The run's sign-in or key has no stored list yet: re-read when the main VM stores one, or say
+        // it has not once the wait runs out; a switch that landed during the read skips the wait.
+        if (listingFor(read, named) && joinOf(latest.current.targets) === named) {
           if (seq !== pickSeq.current.get(key)) return;
           setPickRefusal(`${name}: ${catalogUnavailableReasonLabel("listing")}`);
           const listings = liveSubject.listings(viewerId);
@@ -922,7 +928,7 @@ export function AgentSelector({
           read = await readUntil(live, {
             subjects: listings ? [listings] : [],
             read: () => onLoadAgentModels(name, named),
-            done: (next) => !catalogIsListing(next),
+            done: (next) => !listingFor(next, named),
             deadlineMs: LISTING_DEADLINE_MS,
             timeout: () => new Error(listingStalledMessage(name)),
             cancelled: () =>
@@ -937,7 +943,7 @@ export function AgentSelector({
         // Every read lists the preferred sign-in, which is the row's satisfying one, so only a move
         // to another sign-in or key costs a read, and a pick whose wait a move ended reads the new one.
         if (
-          !catalogIsListing(read) &&
+          !listingFor(read, join) &&
           (!join || join === named || join === read.satisfyingCredentialId)
         ) row = read;
       }
@@ -946,7 +952,8 @@ export function AgentSelector({
       setPickRefusal(null);
       const view = latest.current;
       const known = new Map([...resolvedRows.current, ...view.rows]).set(name, row);
-      addHarness(name, row, [...known.values()], view.targets);
+      // The card joins on `join`, so it is judged by that key's list, not the default's.
+      addHarness(name, agentForCredential(row, join), [...known.values()], view.targets);
     } catch (error) {
       if (seq !== pickSeq.current.get(key) || wait?.signal.aborted) return;
       setPendingHarness("");

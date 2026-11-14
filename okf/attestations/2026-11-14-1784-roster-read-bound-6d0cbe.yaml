@@ -117,3 +117,10 @@
   status: pass
   method: "Re-read the Lazy Picker Reads switch-refusal sentences against credentialRouteRefusal in credential-switch.ts: the credential-support check matches any row of the harness, the ordered-route check uses cardRow (the row at the card's own release). Other sections were not re-read beyond the earlier record today."
   details: "Round 6 of PR 1851 review: in a run of several cards the switch's ordered-route refusal judges each gateway card by the row read at its own release."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/1784-roster-read-bound"
+  at: "2026-11-14T18:51:39Z"
+  kind: reread
+  status: pass
+  method: "reread against code"
+  details: "Round 8: reread the lazy-picker paragraph against pickHarness and listingFor in web/src/components/agent-selector.tsx; the pick now waits on and adds the card by the run's key's credential_choices entry, not the row's own (preferred sign-in's) catalog."

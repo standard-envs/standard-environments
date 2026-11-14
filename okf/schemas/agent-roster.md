@@ -225,9 +225,11 @@ Each card row's read names the native sign-in or own API key of each card on it
 non-default key reads that key's list. A new card's read names the sign-in or own key the run's
 cards are already on. If a switch moves the cards to another sign-in or key while that read
 runs, the new card's row is read again naming the one the cards moved to, unless the row's
-preferred sign-in is that one, since every read lists it. A pick waiting for the run's sign-in
-or key to be listed (a `listing` catalog) stops waiting when a switch moves the cards, and reads
-the one they moved to. Picking an own key's route reads the
+preferred sign-in is that one, since every read lists it. A row's own catalog is always the
+preferred sign-in's list, and a named key's list is only in its `credential_choices` entry, so
+the pick checks and adds the new card by the run's key's entry. It waits only while that entry is
+`listing`, stops waiting when a switch moves the cards, and reads the one they moved to.
+Picking an own key's route reads the
 card's row naming that key first, as a sign-in switch does, and an unlisted own-key route is not
 refused as having no model. When
 that read offers the key no model, the card keeps its route and the pick shows "no model

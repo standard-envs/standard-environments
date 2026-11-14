@@ -668,6 +668,25 @@ describe("AgentSelector harness picks on the run's credential", () => {
       credentialChoices: [choice(CREDENTIAL_ID, "Default OR"), choice(OTHER_CREDENTIAL_ID, "Personal OR")],
     };
   };
+  /** A list the main VM has not stored yet. */
+  const listing = {
+    state: "credential_derived" as const,
+    choices: [],
+    userListed: true,
+    freshness: "unavailable" as const,
+    reason: "listing" as const,
+  };
+  /** `keyedRow` while `key`'s list is being made, in the roster's shape: the row's own catalog is
+   *  the default key's list, and each key's list is in its credential choice. */
+  const listingRow = (name: string, key: string, named?: string): AgentRosterEntry => {
+    const row = keyedRow(name, named);
+    return {
+      ...row,
+      ...(key === CREDENTIAL_ID ? { modelCatalog: listing } : {}),
+      credentialChoices: row.credentialChoices?.map((choice) =>
+        choice.credentialId === key ? { ...choice, modelCatalog: listing } : choice),
+    };
+  };
   /** A goose card on `credentialId`, holding goose's row read naming it. */
   function OnKeys({
     credentialId,
@@ -756,19 +775,10 @@ describe("AgentSelector harness picks on the run's credential", () => {
       const { Wrapper } = liveWrapper();
       const onChange = vi.fn();
       let aiderReads = 0;
-      // Aider's first read finds the key's stored list still being made.
+      // Aider's first read finds the run's key's stored list still being made.
       const load = vi.fn(async (name: string, credentialId?: string) =>
         name === "aider" && ++aiderReads === 1
-          ? {
-            ...keyedRow(name, credentialId),
-            modelCatalog: {
-              state: "credential_derived" as const,
-              choices: [],
-              userListed: true,
-              freshness: "unavailable" as const,
-              reason: "listing" as const,
-            },
-          }
+          ? listingRow(name, OTHER_CREDENTIAL_ID, credentialId)
           : keyedRow(name, credentialId));
       render(
         <Wrapper>
@@ -809,19 +819,11 @@ describe("AgentSelector harness picks on the run's credential", () => {
       installFakeEventSource();
       const { Wrapper } = liveWrapper();
       const onChange = vi.fn();
-      // The default key's aider list is still being made and never lands.
+      // The default key's aider list is still being made and never lands, so every aider read
+      // carries it as the row's catalog; the other key's list is ready.
       const load = vi.fn(async (name: string, credentialId?: string) =>
-        name === "aider" && credentialId === CREDENTIAL_ID
-          ? {
-            ...keyedRow(name, credentialId),
-            modelCatalog: {
-              state: "credential_derived" as const,
-              choices: [],
-              userListed: true,
-              freshness: "unavailable" as const,
-              reason: "listing" as const,
-            },
-          }
+        name === "aider"
+          ? listingRow(name, CREDENTIAL_ID, credentialId)
           : keyedRow(name, credentialId));
       render(
         <Wrapper>
@@ -857,22 +859,16 @@ describe("AgentSelector harness picks on the run's credential", () => {
       const { Wrapper } = liveWrapper();
       const onChange = vi.fn();
       let answer: () => void = () => undefined;
-      // The default key's aider read stays out until the switch has moved the cards.
+      // The default key's aider list is still being made; its read stays out until the switch has
+      // moved the cards. The other key's list is ready.
       const load = vi.fn((name: string, credentialId?: string) =>
-        name === "aider" && credentialId === CREDENTIAL_ID
-          ? new Promise<AgentRosterEntry>((settle) => {
-            answer = () => settle({
-              ...keyedRow(name, credentialId),
-              modelCatalog: {
-                state: "credential_derived" as const,
-                choices: [],
-                userListed: true,
-                freshness: "unavailable" as const,
-                reason: "listing" as const,
-              },
-            });
-          })
-          : Promise.resolve(keyedRow(name, credentialId)));
+        name !== "aider"
+          ? Promise.resolve(keyedRow(name, credentialId))
+          : credentialId === CREDENTIAL_ID
+            ? new Promise<AgentRosterEntry>((settle) => {
+              answer = () => settle(listingRow(name, CREDENTIAL_ID, credentialId));
+            })
+            : Promise.resolve(listingRow(name, CREDENTIAL_ID, credentialId)));
       render(
         <Wrapper>
           <OnKeys credentialId={CREDENTIAL_ID} load={load} onChange={onChange} />
