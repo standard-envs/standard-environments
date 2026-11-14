@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { fetchApiTrial, fetchJob, fetchTrialLinks } from "./client";
 import { queryKeys } from "./hooks";
 import { fetchTrialHumanReview, humanReviewKeys } from "./human-reviews-client";
-import { preparedChunksQuery, preparedDisplayQuery } from "./prepared-display";
+import { preparedChunksQuery, preparedDisplayQuery, type DisplayChunkPage } from "./prepared-display";
 import { trialDetailQuery } from "./trial-detail-query";
 import { trialPageQuery } from "./trial-page";
 import { fetchTrialAnalysis, fetchTrialGradings, fetchTrialTraces, fetchTrialVerifier } from "./trial-stream";
@@ -118,5 +118,27 @@ it("seeds nothing when the trial itself is not readable", async () => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   await expect(client.fetchQuery(trialPageQuery(client, TRIAL, USER))).rejects.toThrow("404");
   expect(client.getQueryData(trialDetailQuery(TRIAL, USER).queryKey)).toBeUndefined();
+  client.clear();
+});
+
+it("keeps transcript pages the viewer already loaded", async () => {
+  const loaded = { pages: [ROUTES[`/trials/${TRIAL}/display/chunks`]!.body, { state: "ready", revision: REVISION, next_offset: null, chunks: [] }] as DisplayChunkPage[], pageParams: [0, 1] };
+  serve({ [`/trials/${TRIAL}/page`]: { status: 200, body: PAGE } });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const key = preparedChunksQuery(TRIAL, USER, "agent/trajectory.json", REVISION).queryKey;
+  client.setQueryData(key, loaded);
+  await client.fetchQuery(trialPageQuery(client, TRIAL, USER));
+  expect(client.getQueryData(key)).toBe(loaded);
+  client.clear();
+});
+
+it("leaves a chunk page that fails its checks to the viewer and seeds the rest", async () => {
+  serve({ [`/trials/${TRIAL}/page`]: { status: 200, body: { ...PAGE, parts: {
+    ...PAGE.parts, chunks: { status: 200, body: [{ state: "pending", revision: null, next_offset: null, chunks: [] }] },
+  } } } });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  await client.fetchQuery(trialPageQuery(client, TRIAL, USER));
+  expect(client.getQueryData(preparedChunksQuery(TRIAL, USER, "agent/trajectory.json", REVISION).queryKey)).toBeUndefined();
+  expect(client.getQueryData(preparedDisplayQuery(TRIAL, USER).queryKey)).toMatchObject({ revision: REVISION });
   client.clear();
 });

@@ -72,6 +72,7 @@ from ge_api.schemas import (
     TrialDetail,
     TrialGradingRead,
     TrialHumanReviewRead,
+    TrialPageRead,
     TrialRead,
     TrialRewardRead,
     UserCredentialRead,
@@ -2090,6 +2091,12 @@ async def _page_part(response_type: Any, read: Any) -> dict[str, Any]:
         value = await read
     except HTTPException as exc:
         return {"status": exc.status_code, "body": {"detail": exc.detail}}
+    except sa.exc.SQLAlchemyError:
+        raise
+    except Exception:
+        # A storage or validation failure fails only its part; its panel rereads it.
+        logger.exception("trial page part failed")
+        return {"status": 500, "body": {"detail": "This part of the page failed."}}
     adapter = TypeAdapter(response_type)
     return {
         "status": status.HTTP_200_OK,
@@ -2110,7 +2117,7 @@ async def get_trial_page(
     lane_outputs: LaneOutputs,
     live_relays: LiveRelays,
     trial_id: UUID,
-) -> dict[str, Any]:
+) -> TrialPageRead:
     """Answer the page's on-load reads in one request through their own routes, so each
     part keeps that route's authorization, fields and refusals, authenticated once."""
     from ge_api.routers.jobs import get_job
@@ -2169,11 +2176,14 @@ async def get_trial_page(
         )
     if detail.task_id is not None:
         # Last: the task file route closes the session before it reads storage.
+        # Review note (2026-11-14): the parts share one session on purpose, so a page
+        # holds one pooled connection and signs in once; concurrent parts would hold
+        # about nine of the pool's fifteen connections per page.
         parts["task_toml"] = await _page_part(
             TaskFileRead,
             get_task_file(principal, session, storage, detail.task_id, "task.toml"),
         )
-    return {"trial_id": str(trial_id), "parts": parts}
+    return TrialPageRead.model_validate({"trial_id": trial_id, "parts": parts})
 
 
 async def _first_step_pages(
@@ -2181,6 +2191,10 @@ async def _first_step_pages(
 ) -> dict[str, Any]:
     """The chunk pages the viewer reads before it can show a step: from the first, until
     one completes a step or the trajectory ends, stopping at a refused page."""
+    # Review note (2026-11-14): unbounded on purpose. The viewer reads these same pages
+    # before it shows a step (`prepared-display-hooks.tsx`, loadedSteps === 0), and a
+    # first step is at most one artifact, which preparation already limits to 64 MiB;
+    # a cap here would only move the remaining reads back to the browser (rule 12).
     pages: list[Any] = []
     offset = 0
     while True:

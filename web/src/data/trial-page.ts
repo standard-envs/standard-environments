@@ -36,6 +36,7 @@ export function trialPageQuery(client: QueryClient, trialId: string, userId: str
       return true;
     },
     // The panels' own keys hold the data; this entry only marks the read as done.
+    staleTime: 30_000,
     gcTime: 30_000,
     retry: false,
   });
@@ -43,10 +44,12 @@ export function trialPageQuery(client: QueryClient, trialId: string, userId: str
 
 /** Store each carried answer the way that panel's own read would have stored it. */
 export async function seedTrialPage(client: QueryClient, trialId: string, userId: string, parts: Record<string, PartAnswer>) {
+  /** The named part when its status is one a panel reads as an answer. */
   const answer = (name: string, ...statuses: number[]) => {
     const part = parts[name];
     return part && statuses.includes(part.status) ? part : undefined;
   };
+  /** A part's body, or `null` for a 404, as the panel's own fetcher returns it. */
   const found = (part: PartAnswer) => (part.status === 404 ? null : part.body);
   const detailAnswer = answer("detail", 200);
   if (!detailAnswer) return;
@@ -83,12 +86,20 @@ export async function seedTrialPage(client: QueryClient, trialId: string, userId
   const chunks = answer("chunks", 200);
   const revision = metadata.revision;
   if (!chunks || !revision || !Array.isArray(chunks.body) || chunks.body.length === 0) return;
+  const chunkKey = preparedChunksQuery(trialId, userId, ROOT_TRAJECTORY, revision).queryKey;
+  // A revision's pages never change, so pages the viewer already loaded are kept.
+  if (client.getQueryData(chunkKey)) return;
   const pageParams: number[] = [];
   const pages: DisplayChunkPage[] = [];
-  for (const body of chunks.body) {
-    const offset = pages.at(-1)?.next_offset ?? 0;
-    pages.push(checkedChunkPage(body, revision, offset));
-    pageParams.push(offset);
+  try {
+    for (const body of chunks.body) {
+      const offset = pages.at(-1)?.next_offset ?? 0;
+      pages.push(checkedChunkPage(body, revision, offset));
+      pageParams.push(offset);
+    }
+  } catch {
+    // A page that fails its checks is left to the viewer's own read, which reports it.
+    return;
   }
-  client.setQueryData(preparedChunksQuery(trialId, userId, ROOT_TRAJECTORY, revision).queryKey, { pages, pageParams });
+  client.setQueryData(chunkKey, { pages, pageParams });
 }

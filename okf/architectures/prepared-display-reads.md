@@ -67,10 +67,14 @@ parts, then calls each on-load route's own handler in the same session: rewards,
 human review, latest analysis, artifacts, grading details, prepared display metadata and
 its first chunk pages, the run's job and the task's `task.toml`. Each part is that route's
 status and JSON body, so a refused part (a reviewer-only read, an absent analysis) keeps
-its own status and the panel shows its own refusal. The browser stores each 200 answer,
+its own status and the panel shows its own refusal. A part that fails for any reason other than
+a database error answers 500 for that part alone; a database error fails the whole read. The browser stores each 200 answer,
 and each 404 a panel reads as empty, under that panel's own query key, so live events
 and later refreshes re-read the individual routes; a refused part, or a
-failed page read, leaves the panel to read its route itself. Hovering a trial link
+failed page read, leaves the panel to read its route itself. Transcript pages the viewer
+already loaded for the same revision are kept, and a carried chunk page that fails its
+revision or order checks is left to the viewer's own read. The page read stays fresh for
+30 seconds, like finished trial detail. Hovering a trial link
 prefetches this read in place of the detail and display reads. The parts run in order
 on one connection, so the read's time is the sum of its parts' database work.
 

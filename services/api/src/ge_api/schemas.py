@@ -2939,6 +2939,20 @@ class TrialHumanReviewDecisionRead(BaseModel):
     chosen_runs: list[HumanReviewRunRead] = Field(default_factory=list)
 
 
+class TrialPagePartRead(BaseModel):
+    """One on-load route's answer in the trial page read: its status and JSON body."""
+
+    status: int
+    body: Any
+
+
+class TrialPageRead(BaseModel):
+    """Every on-load route answer the trial page shows, keyed by part name."""
+
+    trial_id: UUID
+    parts: dict[str, TrialPagePartRead]
+
+
 class TrialHumanReviewRead(BaseModel):
     """Saved human review decisions on a trial's output, readable by anyone who can
     open the trial."""

@@ -113,6 +113,8 @@ export function TrialReview({ trialId }: { trialId: string }) {
   const { identity } = useIdentity();
   const apiTrial = isApiTrialId(trialId);
   // A failed page read leaves each panel to read its own route.
+  // Review note (2026-11-14): waiting for the whole read is the intent. The page shows its
+  // on-load data at once instead of growing with each answer, and a failed read falls back.
   const page = useQuery({ ...trialPageQuery(queryClient, trialId, identity.userId), enabled: apiTrial });
   if (apiTrial && page.isPending) {
     return <p className="p-4 font-mono text-[11.5px] text-faint">loading trial…</p>;

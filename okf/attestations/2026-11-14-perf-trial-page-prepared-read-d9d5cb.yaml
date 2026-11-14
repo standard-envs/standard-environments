@@ -54,3 +54,10 @@
   status: unknown
   method: "Dependency-only: Searched each note for the trial routes, fetchApiTrial, fetchJob, parsedJobResponse and fetchTrialHumanReview; read live-events' trial stream and subject table passages. The notes were not otherwise re-read."
   details: "Attestation only (trial page read, 2026-11-14): routers/trials.py adds GET /trials/{id}/page, which calls existing handlers and adds no live subject; client.ts splits jobFromWire and trialDetailFromWire out of their fetchers and human-reviews-client.ts splits trialHumanReviewFromWire out of fetchTrialHumanReview, with unchanged results."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/trial-page-prepared-read"
+  at: "2026-11-14T23:40:25Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentences against _page_part, seedTrialPage and trialPageQuery; test_a_failing_part_fails_alone and the two new trial-page.test.ts cases fail on the previous commit and pass. The rest of the note was not re-read."
+  details: "Review fixes (2026-11-14): the page read note adds that a non-database part failure answers 500 for that part alone, that loaded transcript pages for the same revision are kept, that a carried chunk page failing its checks is left to the viewer, and that the page read stays fresh 30 seconds."

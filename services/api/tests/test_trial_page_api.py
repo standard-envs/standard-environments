@@ -140,3 +140,25 @@ async def test_a_private_trial_page_stays_private(
     page = await client.get(f"/trials/{trial.trial_id}/page", headers=as_user(STRANGER))
     assert detail.status_code == page.status_code == 404
     assert "parts" not in page.json()
+
+
+async def test_a_failing_part_fails_alone(
+    client, session, users, tmp_path, monkeypatch
+):
+    """One part's storage failure answers 500 for that part; the others still load."""
+    from ge_api.routers import trials as trials_router
+
+    trial = await _prepared_trial(
+        session, tmp_path, monkeypatch, visibility=TaskVisibility.PRIVATE, name="broke"
+    )
+
+    async def unreachable(*args, **kwargs):
+        """Fail the way an unreachable artifact bucket does."""
+        raise RuntimeError("artifact bucket unreachable")
+
+    monkeypatch.setattr(trials_router, "list_trial_artifacts", unreachable)
+    page = await client.get(f"/trials/{trial.trial_id}/page", headers=as_user(RUNNER))
+    assert page.status_code == 200, page.text
+    parts = page.json()["parts"]
+    assert parts["artifacts"]["status"] == 500
+    assert {parts[name]["status"] for name in ("detail", "rewards", "display")} == {200}
