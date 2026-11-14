@@ -2809,10 +2809,8 @@ class GcpBatchRunner:
             derived,
             machine_type,
             requested,
-            named=_job_named_machine_type(kwargs),
             gpu=frozenset(gpu_shapes),
             boot_disk_gb=int(kwargs.get("disk_gb") or s.boot_disk_gb),
-            disk_named=bool(kwargs.get("disk_gb")),
         )
         return _SubmitShape(
             machine_type=machine_type,
@@ -2890,6 +2888,8 @@ class GcpBatchRunner:
                 )
         # A run group's shared type, else the configured one, names the family.
         base = _cpu_machine_type(kwargs) or s.machine_type
+        # A CPU type the launch names is also the floor: tasks raise it, never lower it.
+        floor = _cpu_machine_type(kwargs) if _job_named_machine_type(kwargs) else None
         in_place = bool(kwargs.get(GRADED_IN_PLACE))
         at_once = trials_at_once(spec.harbor_job_config, self._n_concurrent_trials)
 
@@ -2901,11 +2901,7 @@ class GcpBatchRunner:
             # declared, so a sidecar cannot turn an unsized `main` into a smaller VM.
             need_cpus, need_mib = max(cpus, compose[0]), max(memory_mib, compose[1])
             # A GPU phase runs on its GPU shape, never on the family sized here.
-            if (
-                phase in gpu_phases
-                or _job_named_machine_type(kwargs)
-                or not (need_cpus or need_mib)
-            ):
+            if phase in gpu_phases or not (need_cpus or need_mib):
                 return base
             sized = sized_for(
                 base,
@@ -2917,10 +2913,13 @@ class GcpBatchRunner:
             )
             # A family with no sizing row keeps the configured default.
             if sized is None and sizes(base):
+                named = f" (the launch named {floor})" if floor else ""
                 raise GcpBatchRefused(
                     f"the task needs {need_cpus} vCPUs, {need_mib} MiB; "
-                    f"no {base.split('-')[0]} machine type holds that"
+                    f"no {base.split('-')[0]} machine type holds that{named}"
                 )
+            if floor and sized and _holds_less(sized, floor):
+                return floor
             return sized or base
 
         compose = (declared.compose_cpus, declared.compose_memory_mib)
@@ -2986,17 +2985,16 @@ class GcpBatchRunner:
                 )
                 for phase in BatchPhase
             }
-            # Derived even when `disk_gb` is named, which no job does (0 of 8,168); with
-            # no image bytes the default stays, since declared storage peaks at 30 GiB
-            # (258 run-group tasks) and the 50 GB default holds it (checked 2026-10-29).
+            # A disk the launch names replaces the default as the floor, raised to what
+            # the task needs; with no images and no declared storage nothing is derived.
             disk = (
                 derive_boot_disk_gb(
                     declared,
                     image_bytes,
-                    default=s.boot_disk_gb,
+                    default=int(kwargs.get("disk_gb") or s.boot_disk_gb),
                     cap=s.boot_disk_gb_max,
                 )
-                if image_bytes
+                if image_bytes or declared.storage_mib
                 else None
             )
         except ValueError as exc:
@@ -3972,8 +3970,8 @@ def _skipped_limit(service: str, field: str) -> None:
 
 
 def _with_compose(task: DeclaredTask, files: Mapping[str, bytes]) -> DeclaredTask:
-    """*task* with its environment Compose's services counted as `task_resources` counts
-    them; an unlimited sidecar adds none, and an unreadable file changes nothing."""
+    """*task* with its environment Compose's limits summed by `compose_demand`; an
+    unlimited sidecar adds none, and an unreadable file changes nothing."""
     if (data := files.get(_ENVIRONMENT_COMPOSE)) is None:
         return task
     try:
@@ -4046,29 +4044,30 @@ def _with_derived(
     machine_type: str,
     requested: bool,
     *,
-    named: bool,
     gpu: frozenset[str],
     boot_disk_gb: int,
-    disk_named: bool,
 ) -> tuple[str, bool, bool, str | None, int]:
     """The handle's machine type, requested and derived flags, the grader's own type
-    and the boot disk; a job-named type, a phase's GPU shape or a named disk wins."""
+    and the boot disk; a phase's GPU shape wins, a named type or disk is a floor."""
     is_derived, grader = False, None
     # A GPU shape keeps its own vCPUs: the run group's one GPU task (T4 or L4)
     # declares 2 CPUs, under every GPU shape's count (checked 2026-10-29).
-    if not named:
-        # Each CPU phase is sized as in a CPU job; all 21 GPU jobs to 2026-11-01
-        # put the GPU on the agent alone, leaving a CPU grader.
-        if derived.machine_type and "agent" not in gpu:
-            machine_type, requested, is_derived = derived.machine_type, True, True
-        if "grader" not in gpu and derived.grader_machine_type not in (
-            None,
-            machine_type,
-        ):
-            grader = derived.grader_machine_type
-    if not disk_named:
-        boot_disk_gb = derived.boot_disk_gb or boot_disk_gb
-    return machine_type, requested, is_derived, grader, boot_disk_gb
+    # Each CPU phase is sized as in a CPU job; all 21 GPU jobs to 2026-11-01
+    # put the GPU on the agent alone, leaving a CPU grader.
+    if derived.machine_type and "agent" not in gpu:
+        machine_type, requested, is_derived = derived.machine_type, True, True
+    if "grader" not in gpu and derived.grader_machine_type not in (
+        None,
+        machine_type,
+    ):
+        grader = derived.grader_machine_type
+    return (
+        machine_type,
+        requested,
+        is_derived,
+        grader,
+        derived.boot_disk_gb or boot_disk_gb,
+    )
 
 
 @dataclass(frozen=True)

@@ -313,13 +313,124 @@ async def test_a_run_groups_shared_machine_type_is_never_shrunk(tmp_path, monkey
     assert request.machine_type == "n2-standard-4"
 
 
-async def test_a_named_machine_type_wins_over_the_derived_size(tmp_path, monkeypatch):
-    """A launch naming e2-standard-4 keeps it although the task declares 8 CPUs."""
+async def test_a_named_machine_type_sizes_up_to_the_task(tmp_path, monkeypatch):
+    """#1785: a launch naming e2-standard-4 kept it for an 8-CPU task; the task is now
+    sized in the named type's family, to e2-standard-8."""
     h, _ = await _launched(
         tmp_path, monkeypatch, REMOTION, machine_type="e2-standard-4"
     )
     [request] = h.batch.requests
-    assert request.machine_type == "e2-standard-4"
+    assert request.machine_type == "e2-standard-8"
+
+
+async def test_a_named_machine_type_whose_family_cannot_hold_the_task_is_refused(
+    tmp_path, monkeypatch
+):
+    """#1785: no e2 type holds 64 vCPUs, so a launch naming e2-standard-4 is refused
+    instead of running the task on 4."""
+    from ge_core.adapters.gcp_batch_runner import GcpBatchRefused
+
+    huge = REMOTION.replace(b"cpus = 8", b"cpus = 64")
+    with pytest.raises(GcpBatchRefused, match="64 vCPUs.*e2-standard-4"):
+        await _launched(tmp_path, monkeypatch, huge, machine_type="e2-standard-4")
+
+
+async def test_a_named_machine_type_is_never_sized_below(tmp_path, monkeypatch):
+    """One 4-CPU trial would size down to e2-standard-4; the named e2-standard-16 is
+    the floor."""
+    from ge_core.gcp_batch.testing import Harness
+
+    async def fake_read(_storage, _digest, _patterns):
+        """The PAYMENTS task.toml for every digest."""
+        return {"task.toml": PAYMENTS}
+
+    monkeypatch.setattr(
+        "ge_core.adapters.gcp_batch_runner.read_bundle_files", fake_read
+    )
+    h = Harness(tmp_path)
+    spec = h.spec(machine_type="e2-standard-16")
+    spec = spec.model_copy(
+        update={"harbor_job_config": {**spec.harbor_job_config, "n_attempts": 1}}
+    )
+    await h.launch(spec)
+    [request] = h.batch.requests
+    assert request.machine_type == "e2-standard-16"
+
+
+async def test_a_named_gpu_shape_still_sizes_the_cpu_grader(tmp_path, monkeypatch):
+    """#1785: naming the agent's T4 shape left the 8-CPU grader on the 4-vCPU default;
+    it gets the type it gets when no shape is named."""
+    from ge_core.gcp_batch.handle import GcpBatchHandle
+    from ge_core.gcp_batch.testing import Harness
+
+    async def fake_read(_storage, _digest, _patterns):
+        """The REMOTION task.toml for every digest."""
+        return {"task.toml": REMOTION}
+
+    monkeypatch.setattr(
+        "ge_core.adapters.gcp_batch_runner.read_bundle_files", fake_read
+    )
+    agent_gpu = {"agent": {"count": 1, "types": ["T4"]}}
+    graders = []
+    for name, named in (
+        ("plain", {}),
+        ("named", {"machine_type": "n1-standard-4+nvidia-tesla-t4:1"}),
+    ):
+        h = Harness(tmp_path / name)
+        handle = await h.runner.submit(h.spec(gpus=agent_gpu, **named))
+        assert handle.external_ref is not None
+        typed = GcpBatchHandle.model_validate_json(handle.external_ref)
+        assert typed.gpu_shapes.get("agent")
+        graders.append(typed.grader_machine_type)
+    assert graders == ["e2-standard-8", "e2-standard-8"]
+
+
+async def _derived_disk(tmp_path, monkeypatch, toml: bytes, image_gib: int, **kwargs):
+    """The boot disk a submit settles for *toml* with one *image_gib* image."""
+    from ge_core.gcp_batch.testing import FakeImages, Harness
+
+    async def fake_read(_storage, _digest, _patterns):
+        """*toml* as the task.toml of every digest."""
+        return {"task.toml": toml}
+
+    async def compressed_bytes_for(_reference: str) -> int:
+        """*image_gib* for every image."""
+        return image_gib * GIB
+
+    monkeypatch.setattr(
+        "ge_core.adapters.gcp_batch_runner.read_bundle_files", fake_read
+    )
+    h = Harness(tmp_path)
+    h.images = FakeImages("sha256:" + "a" * 64)
+    h.images.compressed_bytes_for = compressed_bytes_for
+    spec = h.spec(**kwargs)
+    remote = "us-docker.pkg.dev/proj/ge/env@sha256:" + "a" * 64
+    shape = await h.runner._submit_shape(
+        spec, ["sha256:" + "b" * 64], {"env:1": remote}, dict(spec.environment_kwargs)
+    )
+    return shape.boot_disk_gb
+
+
+async def test_a_named_boot_disk_is_never_below_what_the_task_needs(
+    tmp_path, monkeypatch
+):
+    """#1785: a launch naming a 30 GB disk replaced the derived one; 30 GiB of images
+    and 10 GiB of storage need 2 x 30 + 10 + 20 = 90 GB."""
+    disk = await _derived_disk(tmp_path, monkeypatch, PAYMENTS, 30, disk_gb=30)
+    assert disk == boot_disk_gb(declared_task(PAYMENTS), 30 * GIB, default=30, cap=500)
+    assert disk == 90
+
+
+async def test_a_named_boot_disk_above_the_need_is_kept(tmp_path, monkeypatch):
+    """A named 200 GB disk holds the 90 GB the task needs, so it stays."""
+    assert await _derived_disk(tmp_path, monkeypatch, PAYMENTS, 30, disk_gb=200) == 200
+
+
+async def test_declared_storage_alone_sizes_the_boot_disk(tmp_path, monkeypatch):
+    """#1785: with no image bytes the disk stayed at 50 GB, below a task declaring
+    100 GiB of storage; it now gets 100 + 20 GB."""
+    big = PAYMENTS.replace(b"storage_mb = 10240", b"storage_mb = 102400")
+    assert await _derived_disk(tmp_path, monkeypatch, big, 0) == 120
 
 
 def test_highmem_stops_where_the_family_sells_it():

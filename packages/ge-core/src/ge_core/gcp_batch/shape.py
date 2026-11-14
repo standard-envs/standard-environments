@@ -22,8 +22,8 @@ BATCH_SHORT_MAX_RUN_SECONDS = 7 * 24 * 3600
 #: largest), 400 s before Harbor starts and 34 s after (58 phases, 2026-10-29), margin.
 PHASE_OVERHEAD_SECONDS = 1200 + 400 + 34 + 166
 GIB = 1024**3
-#: Decompressed layers and build cache against compressed registry bytes, plus the OS
-#: (the 2x + 20 GiB rule `task_resources` already holds).
+#: Decompressed layers and build cache against compressed registry bytes; the OS adds
+#: `BOOT_DISK_OS_GIB` on top.
 BOOT_DISK_IMAGE_FACTOR = 2
 #: A grader that builds its verifier on the VM unpacks and builds on top: six such jobs
 #: filled 50-56 GB at 2x (diffusiondpo, shell_010, mlflow; 2026-10-29/30).

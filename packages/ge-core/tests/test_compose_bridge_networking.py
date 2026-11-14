@@ -12,10 +12,11 @@ from test_task_resources import BASE
 from ge_core.harbor.compose_networks import (
     _check_namespace_chains,
     egress_controlled_phases,
+    resolved_bounded_compose,
     validate_compose_networks,
 )
 from ge_core.harbor.source_environment import SourceDockerEnvironment
-from ge_core.task_resources import task_resources
+from ge_core.task_resources import compose_demand
 
 # dealbench-100-suite, sha256:479edc1e...: an empty network plus an internal one.
 DEALBENCH = """services:
@@ -406,11 +407,11 @@ def test_bridge_safe_compose_is_admitted(tmp_path, role, compose):
 @pytest.mark.parametrize(
     "name", ["dealbench", "dolphinbench", "apex_swe", "arc_crm_verifier"]
 )
-def test_bridge_safe_compose_sizes_for_a_vm_lane(tmp_path, name):
+def test_bridge_safe_compose_sizes_for_a_vm_lane(name):
     """VM-lane sizing reads the same files without refusing them."""
-    role, compose = ALLOWED[name]
-    bundle(tmp_path, compose, role)
-    assert task_resources(tmp_path).vcpus >= 4
+    _role, compose = ALLOWED[name]
+    document = resolved_bounded_compose(compose, name="docker-compose.yaml")
+    assert compose_demand(document, 2, 4096) >= (2, 4096)
 
 
 @pytest.mark.parametrize("name", ["tb4_nextjs_performance", "dealbench"])
