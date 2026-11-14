@@ -1,4 +1,4 @@
-// The public Benchmarks page's Analysis section: tasks by domain, and the picked domain's scores by capability, from the `analysis` part.
+// The public Benchmarks page's Analysis tile: pair chips, the domain ring and the picked pair's scores, from the `analysis` part.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -28,7 +28,7 @@ function fakeCharts(fails = 0) {
     /** A chart on *box* that records its options, the actions dispatched to it, and its event handlers. */
     init(box) {
       const chart = {
-        box, options: [], merges: [], actions: [], handlers: {}, disposed: false,
+        box, sizeAtInit: [box.style.width, box.style.height], options: [], merges: [], actions: [], handlers: {}, disposed: false,
         /** Record *option* and whether it replaces the last one whole. */
         setOption(option, notMerge = false) { this.options.push(option); this.merges.push(notMerge); },
         /** Record *action*. */
@@ -70,10 +70,6 @@ const section = root => root.querySelector(".analysisSection");
 const chips = root => [...section(root).querySelectorAll(".pairChip")].map(chip => chip.textContent);
 /** The chip whose text starts with *text*. */
 const chip = (root, text) => [...section(root).querySelectorAll(".pairChip")].find(node => node.textContent.startsWith(text));
-/** The domain table's button for the domain labelled *label*. */
-const domainButton = (root, label) => [...section(root).querySelectorAll(".domainButton")].find(node => node.textContent === label);
-/** The labels of the pressed domain buttons. */
-const pressedDomains = root => [...section(root).querySelectorAll(".domainButton[aria-pressed='true']")].map(node => node.textContent);
 /** The cell text of each body row of the table labelled *label*. */
 const rows = (root, label) => [...root.querySelector(`table[aria-label="${label}"]`).querySelectorAll("tbody tr")]
   .map(row => [...row.querySelectorAll("th, td")].map(cell => cell.textContent));
@@ -81,8 +77,10 @@ const rows = (root, label) => [...root.querySelector(`table[aria-label="${label}
 const chartOf = (charts, type) => charts.made.find(made => made.last?.series[0].type === type);
 /** Whether a pie slice carries the picked outline, drawn as its own style so no chart toggle can clear it. */
 const outlined = slice => slice.itemStyle.borderColor === "var(--fg)" && slice.selected === undefined;
-/** The domain card's title, text and figures. */
-const domainCard = root => [...section(root).querySelectorAll(".domainCard > *")].map(node => node.textContent);
+/** The keys of the ring's outlined slices: the picked pair's domain. */
+const outlinedDomains = charts => chartOf(charts, "pie").last.series[0].data.filter(outlined).map(slice => slice.key);
+/** The pressed chip's text. */
+const pressedChip = root => section(root).querySelector(".pairChip[aria-pressed='true']")?.textContent;
 
 test("with no analysis part the section is not on the page", async () => {
   const { root, view, charts } = page();
@@ -93,7 +91,7 @@ test("with no analysis part the section is not on the page", async () => {
   assert.ok(root.querySelector("table[aria-label='Leaderboard']"));
 });
 
-test("the section sits between the leaderboard and the tasks, with no caption or tile notes", /** The tiles follow the heading directly. */ async () => {
+test("the section sits between the leaderboard and the tasks as one tile, chips above a row of the ring then the bars, with no caption or note", async () => {
   const { root, view } = page();
   view.setParts([...parts(), analysisPart()], true);
   await settle();
@@ -102,16 +100,24 @@ test("the section sits between the leaderboard and the tasks, with no caption or
   assert.equal(section(root).hidden, false);
   assert.equal(section(root).querySelector(".analysisCaption, .tileNote"), null);
   assert.doesNotMatch(section(root).textContent, /Charts update|Each task counts once|Each model's mean score/);
-  assert.equal(section(root).querySelector("h2").nextElementSibling.className, "analysisTiles");
-  assert.deepEqual([...section(root).querySelectorAll("h3")].map(node => node.textContent), ["Tasks by domain", "Scores in General & Cross-domain"]);
+  assert.equal(section(root).querySelector("h2").nextElementSibling.className, "analysisTile");
+  assert.equal(section(root).querySelectorAll(".analysisTile").length, 1);
+  assert.equal(section(root).querySelectorAll("h3").length, 0);
+  const tile = section(root).querySelector(".analysisTile");
+  assert.equal(tile.firstElementChild.className, "pairChips");
+  const row = tile.querySelector(".analysisRow");
+  assert.deepEqual([...row.children].map(node => node.className), ["pieFrame", "barColumn"]);
+  assert.equal(section(root).querySelector(".domainCard, .domainButton, .swatch"), null);
 });
 
-test("the domain table lists each domain's tasks and share, with its definition for a screen reader", async () => {
+test("a screen-reader table lists each domain's tasks and share with its definition, in a hidden block and with no control in it", async () => {
   const { root, view } = page();
   view.setParts([...parts(), analysisPart()], true);
   const domains = rows(root, "Tasks by domain");
   assert.equal(domains.length, 12);
   assert.deepEqual(domains[0], ["General & Cross-domainBroad, interdisciplinary, or everyday knowledge without one dominant field.", "28", "8.5%"]);
+  assert.equal(domainTable(root).parentElement.classList.contains("srOnly"), true);
+  assert.equal(domainTable(root).querySelectorAll("button").length, 0);
   assert.equal(section(root).querySelector(".unlabelledNote"), null);
 });
 
@@ -127,84 +133,84 @@ test("the pie's centre counts the labelled tasks it draws, with no note about th
   assert.equal(chartOf(charts, "pie").last.series[0].data.length, 12);
 });
 
-test("the largest domain is picked on load, its button pressed and its slice selected", async () => {
+test("the biggest pair is picked on load: its chip pressed and its domain's slice outlined", async () => {
   const content = fixture("public-analysis-part.json");
-  content.domains[2].tasks = 40;
+  content.pairs[pairAt(content, "mathematics", "analysis_reasoning")].tasks = 40;
   const { root, view, charts } = page();
   view.setParts([...parts(), analysisPart(content)], true);
   await settle();
-  assert.deepEqual(pressedDomains(root), ["Mathematics"]);
-  assert.equal(section(root).querySelectorAll(".domainButton[aria-pressed='false']").length, 11);
-  assert.deepEqual(chartOf(charts, "pie").last.series[0].data.filter(outlined).map(slice => slice.key), ["mathematics"]);
-  assert.deepEqual(domainCard(root), ["Mathematics", "Pure and applied mathematics, statistics, logic, and quantitative methods.", "40 tasks · 12%"]);
+  assert.equal(pressedChip(root), "Mathematics · Analysis & Reasoning 40");
+  assert.equal(section(root).querySelectorAll(".pairChip[aria-pressed='false']").length, content.pairs.length - 1);
+  assert.deepEqual(outlinedDomains(charts), ["mathematics"]);
+  assert.equal(chartOf(charts, "bar").last.series[0].data[0].value, 0.6778);
 });
 
-test("the picked domain's card sits in the tile; hovering a slice or focusing a domain shows that domain, and leaving returns to the pick", async () => {
+test("hovering or tapping a slice shows its domain's name, definition, tasks and share; each slice with room prints its share", async () => {
+  const { view, charts } = page();
+  view.setParts([...parts(), analysisPart()], true);
+  await settle();
+  const pie = chartOf(charts, "pie").last;
+  assert.equal(pie.tooltip.show, true);
+  assert.equal(pie.tooltip.triggerOn, "mousemove|click");
+  const slice = pie.series[0].data[2];
+  assert.equal(pie.tooltip.formatter({ data: slice }),
+    '<strong class="tipTitle">Mathematics</strong><span class="tipText">Pure and applied mathematics, statistics, logic, and quantitative methods.</span><span class="tipFigures">28 tasks · 8.5%</span>');
+  const label = pie.series[0].label;
+  assert.deepEqual([label.show, label.position], [true, "inside"]);
+  assert.equal(label.formatter({ data: slice }), "8.5%");
+  assert.equal(pie.series[0].labelLayout.hideOverlap, true);
+  assert.ok(pie.series[0].minShowLabelAngle > 0, "a slice too narrow for its share prints none");
+});
+
+test("every pair in the part is a chip, biggest first, naming its domain, capability and tasks, the first picked", async () => {
+  const content = fixture("public-analysis-part.json");
+  content.pairs[pairAt(content, "social_sciences", "analysis_reasoning")].tasks = 12;
+  const { root, view } = page();
+  view.setParts([...parts(), analysisPart(content)], true);
+  const names = chips(root);
+  assert.equal(names.length, content.pairs.length);
+  assert.deepEqual(names.slice(0, 3), ["Social Sciences · Analysis & Reasoning 12", "Engineering · Knowledge & Question Answering 10", "General & Cross-domain · Knowledge & Question Answering 10"]);
+  assert.deepEqual([...section(root).querySelectorAll(".pairChip")].slice(0, 2).map(node => node.getAttribute("aria-pressed")), ["true", "false"]);
+  assert.equal(section(root).querySelector(".pairChip").type, "button");
+  assert.equal(section(root).querySelector(".pairChip").getAttribute("aria-label"), "Social Sciences · Analysis & Reasoning, 12 tasks");
+  assert.equal(section(root).querySelector(".pairChips").getAttribute("aria-label"), "Domain and capability");
+});
+
+test("picking a chip of another domain draws its bars and outlines that domain's slice, on the same charts", async () => {
+  const { root, view, charts } = page();
+  view.setParts([...parts(), analysisPart()], true);
+  await settle();
+  chip(root, "Mathematics · Knowledge").click();
+  assert.equal(pressedChip(root), "Mathematics · Knowledge & Question Answering 10");
+  assert.equal(chartOf(charts, "bar").last.series[0].data[0].value, 0.65);
+  assert.deepEqual(outlinedDomains(charts), ["mathematics"]);
+  assert.equal(charts.made.length, 2);
+});
+
+test("the ring is no control: it takes no click, keeps the default cursor, and the chips are the tile's only buttons", async () => {
   const { root, view, charts } = page();
   view.setParts([...parts(), analysisPart()], true);
   await settle();
   const pie = chartOf(charts, "pie");
-  assert.equal(pie.last.tooltip?.show, false);
-  assert.deepEqual(domainCard(root), ["General & Cross-domain", "Broad, interdisciplinary, or everyday knowledge without one dominant field.", "28 tasks · 8.5%"]);
-  const control = section(root).querySelectorAll(".domainButton")[2];
-  control.dispatchEvent(new root.ownerDocument.defaultView.Event("focus"));
-  assert.deepEqual(pie.actions.at(-1), { type: "highlight", seriesIndex: 0, dataIndex: 2 });
-  assert.equal(domainCard(root)[0], "Mathematics");
-  control.dispatchEvent(new root.ownerDocument.defaultView.Event("blur"));
-  assert.deepEqual(pie.actions.at(-1), { type: "downplay", seriesIndex: 0, dataIndex: 2 });
-  assert.equal(domainCard(root)[0], "General & Cross-domain");
-  pie.fire("mouseover", { dataIndex: 3 });
-  assert.equal(domainCard(root)[0], "Natural Sciences");
-  pie.fire("mouseout", { dataIndex: 3 });
-  assert.equal(domainCard(root)[0], "General & Cross-domain");
+  assert.equal(pie.handlers.click, undefined);
+  assert.equal(pie.last.series[0].cursor, "default");
+  const buttons = [...section(root).querySelectorAll("button")];
+  assert.ok(buttons.length > 0);
+  assert.ok(buttons.every(node => node.classList.contains("pairChip")));
 });
 
-test("the picked domain's listed pairs are its chips, each naming its capability and tasks, the first picked", async () => {
-  const { root, view } = page();
-  view.setParts([...parts(), analysisPart()], true);
-  assert.deepEqual(chips(root), ["Knowledge & Question Answering · 10 tasks", "Analysis & Reasoning · 9 tasks", "Research & Information Retrieval · 9 tasks"]);
-  assert.deepEqual([...section(root).querySelectorAll(".pairChip")].map(node => node.getAttribute("aria-pressed")), ["true", "false", "false"]);
-  assert.equal(section(root).querySelector(".pairChip").type, "button");
-  assert.equal(section(root).querySelector(".pairChips").getAttribute("aria-label"), "Capabilities in General & Cross-domain");
-  assert.equal(section(root).querySelector("table[aria-label='Domain and capability pairs']"), null);
-});
-
-test("clicking a domain's button picks it: its chips and bars replace the last domain's", async () => {
-  const { root, view, charts } = page();
-  view.setParts([...parts(), analysisPart()], true);
-  await settle();
-  domainButton(root, "Mathematics").click();
-  assert.deepEqual(pressedDomains(root), ["Mathematics"]);
-  assert.equal(section(root).querySelector(".barTile h3").textContent, "Scores in Mathematics");
-  assert.equal(chip(root, "Knowledge").getAttribute("aria-pressed"), "true");
-  assert.equal(chartOf(charts, "bar").last.series[0].data[0].value, 0.65);
-  assert.deepEqual(chartOf(charts, "pie").last.series[0].data.filter(outlined).map(slice => slice.key), ["mathematics"]);
-  assert.equal(charts.made.length, 2);
-});
-
-test("clicking a slice picks its domain as its button does", async () => {
-  const { root, view, charts } = page();
-  view.setParts([...parts(), analysisPart()], true);
-  await settle();
-  chartOf(charts, "pie").fire("click", { dataIndex: 2 });
-  assert.deepEqual(pressedDomains(root), ["Mathematics"]);
-  assert.equal(chartOf(charts, "bar").last.series[0].data[0].value, 0.65);
-});
-
-test("a domain with no listed pair says so in one line instead of chips and bars", async () => {
+test("a part with no pair draws the ring alone, with no chip, bar or line about it", async () => {
   const content = fixture("public-analysis-part.json");
-  content.pairs = content.pairs.filter(pair => pair.domain !== "mathematics");
-  const { root, view } = page();
+  content.pairs = [];
+  const { root, view, charts } = page();
   view.setParts([...parts(), analysisPart(content)], true);
   await settle();
-  domainButton(root, "Mathematics").click();
-  assert.equal(section(root).querySelector(".noPairs").textContent, "No capability in Mathematics has enough tasks to score, so there are no scores to show.");
   assert.equal(chips(root).length, 0);
-  assert.equal(section(root).querySelector(".barChart").hidden, true);
-  assert.equal(section(root).querySelector("table[aria-label^='Mean score by model']"), null);
-  domainButton(root, "Engineering").click();
   assert.equal(section(root).querySelector(".noPairs"), null);
-  assert.equal(section(root).querySelector(".barChart").hidden, false);
+  assert.equal(section(root).querySelector(".barChart").hidden, true);
+  assert.equal(scoreTable(root), null);
+  assert.equal(chartOf(charts, "pie").last.series[0].data.length, 12);
+  assert.deepEqual(outlinedDomains(charts), []);
 });
 
 test("bars run best first, one per model with an entry, named by the part's own models", async () => {
@@ -213,6 +219,7 @@ test("bars run best first, one per model with an entry, named by the part's own 
   const { root, view, charts } = page();
   view.setParts([...parts(), analysisPart(content)], true);
   await settle();
+  chip(root, "General & Cross-domain · Knowledge").click();
   const bar = chartOf(charts, "bar").last;
   const means = bar.series[0].data.map(point => point.value);
   assert.deepEqual(means, [0.6, 0.55, 0.53, 0.51, 0.49, 0.47, 0.38, 0.36, 0.34]);
@@ -226,9 +233,10 @@ test("bars run best first, one per model with an entry, named by the part's own 
 test("a model scored on fewer tasks than the pair holds gets no caveat on its bar, only its count on hover", /** Its label is the model and harness lines alone. */ async () => {
   const content = fixture("public-analysis-part.json");
   content.pairs[pairAt(content, "general_cross_domain", "knowledge_question_answering")].means[2] = { mean: 0.7, scored: 3 };
-  const { view, charts } = page();
+  const { root, view, charts } = page();
   view.setParts([...parts(), analysisPart(content)], true);
   await settle();
+  chip(root, "General & Cross-domain · Knowledge").click();
   const bar = chartOf(charts, "bar").last;
   const label = bar.xAxis.axisLabel.formatter(bar.xAxis.data[0], 0);
   assert.equal(label, "{name|model-4}\n{meta|codex / 1.0.0 · high}", "a model line and its harness line, nothing more");
@@ -240,19 +248,17 @@ test("picking a chip redraws the bars for that pair on the same chart", async ()
   const { root, view, charts } = page();
   view.setParts([...parts(), analysisPart()], true);
   await settle();
-  domainButton(root, "Mathematics").click();
-  chip(root, "Analysis").click();
-  assert.equal(chip(root, "Analysis").getAttribute("aria-pressed"), "true");
+  chip(root, "Mathematics · Analysis").click();
+  assert.equal(chip(root, "Mathematics · Analysis").getAttribute("aria-pressed"), "true");
   assert.equal(chartOf(charts, "bar").last.series[0].data[0].value, 0.6778);
   assert.equal(charts.made.length, 2);
 });
 
-test("a second update moves the live charts through setOption, never a new chart, and keeps the picked domain and pair", async () => {
+test("a second update moves the live charts through setOption, never a new chart, and keeps the picked pair", async () => {
   const { root, view, charts } = page();
   view.setParts([...parts(), analysisPart()], true);
   await settle();
-  domainButton(root, "Mathematics").click();
-  chip(root, "Analysis").click();
+  chip(root, "Mathematics · Analysis").click();
   const content = fixture("public-analysis-part.json");
   content.domains[0].tasks = 40;
   content.pairs[pairAt(content, "mathematics", "analysis_reasoning")].means[4] = { mean: 0.9, scored: 9 };
@@ -261,24 +267,19 @@ test("a second update moves the live charts through setOption, never a new chart
   assert.equal(charts.made.length, 2);
   assert.equal(charts.loads, 1);
   assert.equal(chartOf(charts, "pie").last.series[0].data[0].value, 40);
-  assert.deepEqual(pressedDomains(root), ["Mathematics"]);
-  assert.equal(chip(root, "Analysis").getAttribute("aria-pressed"), "true");
+  assert.deepEqual(outlinedDomains(charts), ["mathematics"]);
+  assert.equal(chip(root, "Mathematics · Analysis").getAttribute("aria-pressed"), "true");
   assert.equal(chartOf(charts, "bar").last.series[0].data[0].value, 0.9);
 });
 
-test("a rebuild that drops the picked pair falls back to the domain's first, and one that drops the domain to the largest", async () => {
+test("a rebuild that drops the picked pair falls back to the biggest", async () => {
   const { root, view } = page();
   view.setParts([...parts(), analysisPart()], true);
-  domainButton(root, "Mathematics").click();
-  chip(root, "Analysis").click();
+  chip(root, "Mathematics · Analysis").click();
   const content = fixture("public-analysis-part.json");
   content.pairs.splice(pairAt(content, "mathematics", "analysis_reasoning"), 1);
   view.setParts([...parts(), analysisPart(content)], true);
-  assert.deepEqual(pressedDomains(root), ["Mathematics"]);
-  assert.equal(section(root).querySelector(".pairChip[aria-pressed='true']").textContent, "Knowledge & Question Answering · 10 tasks");
-  content.domains = content.domains.filter(domain => domain.key !== "mathematics");
-  view.setParts([...parts(), analysisPart(content)], true);
-  assert.deepEqual(pressedDomains(root), ["General & Cross-domain"]);
+  assert.equal(pressedChip(root), "Engineering · Knowledge & Question Answering 10");
 });
 
 test("the charts load only once the section nears the screen", async () => {
@@ -337,7 +338,8 @@ test("a domain or model name holding markup stays text", async () => {
   view.setParts([...parts(), analysisPart(content)], true);
   await settle();
   assert.equal(section(root).querySelectorAll("img, b").length, 0);
-  assert.equal(domainCard(root)[0], "<img src=x onerror=alert(1)>");
+  const pie = chartOf(charts, "pie").last;
+  assert.match(pie.tooltip.formatter({ data: pie.series[0].data[0] }), /&lt;img src=x onerror=alert\(1\)&gt;/);
   const bar = chartOf(charts, "bar").last;
   assert.doesNotMatch(bar.tooltip.formatter({ data: bar.series[0].data[0] }), /<b>/);
 });
@@ -385,7 +387,7 @@ test("the bars replace their option whole, so an axis bound set for one pair nev
   const { root, view, charts } = page();
   view.setParts([...parts(), analysisPart()], true);
   await settle();
-  chip(root, "Analysis").click();
+  chip(root, "General & Cross-domain · Analysis").click();
   assert.equal(chartOf(charts, "bar").merges.at(-1), true);
 });
 
@@ -400,33 +402,22 @@ test("a closing brace in a model name stays inside its label's rich-text span", 
   assert.match(bar.xAxis.axisLabel.formatter(String(at), at).split("\n")[0], /^\{name\|[^}]*\}$/);
 });
 
-test("the card keeps the hovered domain when an update reorders the domains", async () => {
-  const { root, view, charts } = page();
-  view.setParts([...parts(), analysisPart()], true);
-  await settle();
-  chartOf(charts, "pie").fire("mouseover", { dataIndex: 3 });
-  assert.equal(domainCard(root)[0], "Natural Sciences");
-  const content = fixture("public-analysis-part.json");
-  content.domains.reverse();
-  view.setParts([...parts(), analysisPart(content)], true);
-  assert.equal(domainCard(root)[0], "Natural Sciences");
-});
-
 test("no copy restates the writer's five-task threshold", async () => {
   const { root, view } = page();
   view.setParts([...parts(), analysisPart()], true);
   assert.doesNotMatch(section(root).textContent, /five/i);
 });
 
-test("every model's label shows under its bar at a slant, even for a model scored on fewer tasks", /** Each bar keeps its slanted label. */ async () => {
+test("every model's name reads straight up under its bar, both lines whole, even for a model scored on fewer tasks", async () => {
   const content = fixture("public-analysis-part.json");
-  content.pairs[pairAt(content, "general_cross_domain", "knowledge_question_answering")].means[2] = { mean: 0.64, scored: 3 };
+  content.pairs[0].means[2] = { mean: 0.64, scored: 3 };
   const { view, charts } = page();
   view.setParts([...parts(), analysisPart(content)], true);
   await settle();
-  const bar = chartOf(charts, "bar").last;
-  assert.equal(bar.xAxis.axisLabel.interval, 0);
-  assert.equal(bar.xAxis.axisLabel.rotate, 60);
+  const label = chartOf(charts, "bar").last.xAxis.axisLabel;
+  assert.deepEqual([label.interval, label.rotate], [0, 90]);
+  assert.equal(label.overflow, undefined, "no name is cut");
+  assert.equal(label.width, undefined);
 });
 
 test("a chart that fails after its module loaded is not built again on a later change", async t => {
@@ -462,10 +453,10 @@ test("a line break in a model name stays on the label's first line", async () =>
 /** The app's sector hues for *mode* in `board-theme.ts`. */
 const appHues = mode => readFileSync(new URL("../../web/src/components/analyze-board/board-theme.ts", import.meta.url), "utf8")
   .match(new RegExp(`${mode}: \\[([^\\]]+)\\]`))[1].match(/#[0-9a-f]{6}/gi);
-/** The pressed chip's text. */
-const pressedChip = root => section(root).querySelector(".pairChip[aria-pressed='true']")?.textContent;
 /** The bars' screen-reader table. */
 const scoreTable = root => section(root).querySelector("table[aria-label^='Mean score by model']");
+/** The domains' screen-reader table. */
+const domainTable = root => section(root).querySelector("table[aria-label='Tasks by domain']");
 
 test("the pie's hues are the app's sector hues in web/src/components/analyze-board/board-theme.ts", async () => {
   const { view, charts } = page();
@@ -476,35 +467,20 @@ test("the pie's hues are the app's sector hues in web/src/components/analyze-boa
   assert.deepEqual(pie, appHues("light"));
 });
 
-test("the domain card shares no class with the benchmark list's cards, so neither one's rules restyle the other", async () => {
-  const listing = readFileSync(new URL("../src/lib/public-benchmark/render.ts", import.meta.url), "utf8");
-  const { root, view } = page();
+test("the pair on screen stays through an update that makes another pair biggest or reorders the pairs", async () => {
+  const { root, view, charts } = page();
   view.setParts([...parts(), analysisPart()], true);
-  const card = section(root).querySelector(".domainCard");
-  for (const name of [card, ...card.querySelectorAll("*")].flatMap(node => [...node.classList])) {
-    assert.equal(listing.includes(`"${name}"`), false, name);
-  }
-});
-
-test("the domain and pair on screen stay through an update that makes another domain largest or reorders the pairs", async () => {
-  const { root, view } = page();
-  view.setParts([...parts(), analysisPart()], true);
-  const domain = pressedDomains(root);
+  await settle();
   const pair = pressedChip(root);
   const content = fixture("public-analysis-part.json");
-  content.domains.find(each => each.key === "mathematics").tasks = 1000;
+  content.pairs[pairAt(content, "mathematics", "analysis_reasoning")].tasks = 1000;
   content.pairs.reverse();
   view.setParts([...parts(), analysisPart(content)], true);
-  assert.deepEqual(pressedDomains(root), domain);
   assert.equal(pressedChip(root), pair);
-  domainButton(root, "Mathematics").click();
-  const first = pressedChip(root);
-  view.setParts([...parts(), analysisPart()], true);
-  assert.deepEqual(pressedDomains(root), ["Mathematics"]);
-  assert.equal(pressedChip(root), first);
+  assert.deepEqual(outlinedDomains(charts), ["engineering"]);
 });
 
-test("a resize fits the bars to their frame, and a frame narrower than the bars need scrolls them inside it", async () => {
+test("the bars are as wide as a 48px bar and a 15px gap each need, and a frame narrower than that scrolls them inside it", async () => {
   const observers = [];
   const kept = globalThis.ResizeObserver;
   globalThis.ResizeObserver = class {
@@ -518,18 +494,54 @@ test("a resize fits the bars to their frame, and a frame narrower than the bars 
     view.setParts([...parts(), analysisPart()], true);
     await settle();
     const frame = section(root).querySelector(".barFrame");
-    Object.defineProperty(frame, "clientWidth", { value: 600, configurable: true });
-    for (const callback of observers) callback([]);
-    assert.equal(section(root).querySelector(".barChart").style.width, "600px");
-    Object.defineProperty(frame, "clientWidth", { value: 300, configurable: true });
-    for (const callback of observers) callback([]);
-    assert.equal(section(root).querySelector(".barChart").style.width, `${chartOf(charts, "bar").last.series[0].data.length * 48}px`);
-    assert.deepEqual(["tabindex", "role"].map(name => frame.getAttribute(name)), ["0", "group"]);
-    assert.match(frame.getAttribute("aria-label"), /^Mean score by model on /);
+    const box = section(root).querySelector(".barChart");
+    const series = chartOf(charts, "bar").last.series[0];
+    assert.equal(series.barWidth, 48);
+    const needed = `${series.data.length * 63 + 16}px`;
     Object.defineProperty(frame, "clientWidth", { value: 2000, configurable: true });
     for (const callback of observers) callback([]);
-    assert.equal(section(root).querySelector(".barChart").style.width, "2000px");
+    assert.equal(box.style.width, needed, "never stretched to the frame");
     for (const name of ["tabindex", "role", "aria-label"]) assert.equal(frame.hasAttribute(name), false, name);
+    Object.defineProperty(frame, "clientWidth", { value: 300, configurable: true });
+    for (const callback of observers) callback([]);
+    assert.equal(box.style.width, needed);
+    assert.deepEqual(["tabindex", "role"].map(name => frame.getAttribute(name)), ["0", "group"]);
+    assert.match(frame.getAttribute("aria-label"), /^Mean score by model on /);
+  } finally {
+    globalThis.ResizeObserver = kept;
+  }
+});
+
+test("the bar box has its width and height before the chart starts on it, so ECharts never starts on a zero-height box", async () => {
+  const { view, charts } = page();
+  view.setParts([...parts(), analysisPart()], true);
+  await settle();
+  const [width, height] = chartOf(charts, "bar").sizeAtInit;
+  assert.match(width, /^\d+px$/);
+  assert.match(height, /^\d+px$/);
+});
+
+test("the bars' plot grows with the ring, so ring and bars fill the row together", async () => {
+  const observers = [];
+  const kept = globalThis.ResizeObserver;
+  globalThis.ResizeObserver = class {
+    /** Keep the callback the test fires. */
+    constructor(callback) { observers.push(callback); }
+    /** Watch nothing; the test fires the callback itself. */
+    observe() {}
+  };
+  try {
+    const { root, view } = page();
+    view.setParts([...parts(), analysisPart()], true);
+    await settle();
+    const ring = section(root).querySelector(".pieFrame");
+    const box = section(root).querySelector(".barChart");
+    Object.defineProperty(ring, "clientWidth", { value: 300, configurable: true });
+    for (const callback of observers) callback([]);
+    const small = parseFloat(box.style.height);
+    Object.defineProperty(ring, "clientWidth", { value: 420, configurable: true });
+    for (const callback of observers) callback([]);
+    assert.equal(parseFloat(box.style.height) - small, 120);
   } finally {
     globalThis.ResizeObserver = kept;
   }
@@ -541,6 +553,7 @@ test("a chart module that fails to load shows the scores as a visible table in p
   view.setParts([...parts(), analysisPart()], true);
   await settle();
   assert.equal(scoreTable(root).parentElement.classList.contains("srOnly"), false);
+  assert.equal(domainTable(root).parentElement.classList.contains("srOnly"), false, "the domains show in place of the ring");
   assert.equal(section(root).querySelector(".barChart").hidden, true);
   assert.equal(section(root).querySelector(".pieFrame").hidden, true);
   const changed = fixture("public-analysis-part.json");
@@ -548,6 +561,7 @@ test("a chart module that fails to load shows the scores as a visible table in p
   view.setParts([...parts(), analysisPart(changed)], true);
   await settle();
   assert.equal(scoreTable(root).parentElement.classList.contains("srOnly"), true);
+  assert.equal(domainTable(root).parentElement.classList.contains("srOnly"), true);
   assert.equal(section(root).querySelector(".barChart").hidden, false);
   assert.equal(section(root).querySelector(".pieFrame").hidden, false);
 });
@@ -581,7 +595,7 @@ test("an opening brace in a model name stays inside its label's rich-text span",
 
 test("a pair no model has a score on says so in place of empty bars", async () => {
   const content = fixture("public-analysis-part.json");
-  for (const pair of content.pairs.filter(each => each.domain === "general_cross_domain")) pair.means = pair.means.map(() => null);
+  content.pairs[0].means = content.pairs[0].means.map(() => null);
   const { root, view } = page();
   view.setParts([...parts(), analysisPart(content)], true);
   await settle();
@@ -603,7 +617,7 @@ test("switching the page to dark redraws the pie in the app's dark sector hues",
 
 test("a negative mean keeps its bar on the plot: the axis floor is left to the chart once a score falls outside 0 to 1", async () => {
   const content = fixture("public-analysis-part.json");
-  content.pairs[pairAt(content, "general_cross_domain", "knowledge_question_answering")].means[2] = { mean: -0.4, scored: 10 };
+  content.pairs[0].means[2] = { mean: -0.4, scored: 10 };
   const { view, charts } = page();
   view.setParts([...parts(), analysisPart(content)], true);
   await settle();
@@ -611,7 +625,7 @@ test("a negative mean keeps its bar on the plot: the axis floor is left to the c
   assert.ok(bar.series[0].data.some(point => point.value === -0.4));
   assert.equal(bar.yAxis.min, undefined);
   assert.equal(bar.series[0].data.find(point => point.value === -0.4).label.position, "bottom");
-  assert.equal(bar.xAxis.axisLine.onZero, false, "the slanted names sit under the plot, not over the negative bar");
+  assert.equal(bar.xAxis.axisLine.onZero, false, "the names sit under the plot, not over the negative bar");
 });
 
 test("a 0 to 1 score keeps its axis from 0 to 1", async () => {
@@ -620,40 +634,6 @@ test("a 0 to 1 score keeps its axis from 0 to 1", async () => {
   await settle();
   const bar = chartOf(charts, "bar").last;
   assert.deepEqual([bar.yAxis.min, bar.yAxis.max, bar.yAxis.interval], [0, 1, 0.25]);
-});
-
-test("a domain button that keeps keyboard focus keeps its card and slice after the pointer leaves it", async () => {
-  const { root, view, charts } = page();
-  view.setParts([...parts(), analysisPart()], true);
-  await settle();
-  const pie = chartOf(charts, "pie");
-  const control = section(root).querySelectorAll(".domainButton")[2];
-  const { Event } = root.ownerDocument.defaultView;
-  control.dispatchEvent(new Event("focus"));
-  control.dispatchEvent(new Event("mouseenter"));
-  control.dispatchEvent(new Event("mouseleave"));
-  assert.equal(domainCard(root)[0], "Mathematics");
-  assert.deepEqual(pie.actions.at(-1), { type: "highlight", seriesIndex: 0, dataIndex: 2 });
-  control.dispatchEvent(new Event("blur"));
-  assert.equal(domainCard(root)[0], "General & Cross-domain");
-  assert.deepEqual(pie.actions.at(-1), { type: "downplay", seriesIndex: 0, dataIndex: 2 });
-});
-
-test("a focused domain that an update removes is let go, so leaving another button returns the card to the pick", async () => {
-  const { root, view, charts } = page();
-  view.setParts([...parts(), analysisPart()], true);
-  await settle();
-  const { Event } = root.ownerDocument.defaultView;
-  section(root).querySelectorAll(".domainButton")[2].dispatchEvent(new Event("focus"));
-  assert.equal(domainCard(root)[0], "Mathematics");
-  const content = fixture("public-analysis-part.json");
-  content.domains = content.domains.filter(domain => domain.key !== "mathematics");
-  view.setParts([...parts(), analysisPart(content)], true);
-  const other = domainButton(root, "Software & Computing");
-  other.dispatchEvent(new Event("mouseenter"));
-  other.dispatchEvent(new Event("mouseleave"));
-  assert.equal(domainCard(root)[0], "General & Cross-domain");
-  assert.equal(chartOf(charts, "pie").actions.at(-1).type, "downplay");
 });
 
 test("a part with no labelled domain leaves the section absent without reporting an error", async t => {
@@ -668,21 +648,6 @@ test("a part with no labelled domain leaves the section absent without reporting
   assert.equal(section(root).hidden, true);
   assert.equal(reported.mock.callCount(), 0);
   assert.equal(charts.loads, 0);
-});
-
-test("an update that moves the focused domain to another slice highlights its new slice", async () => {
-  const { root, view, charts } = page();
-  view.setParts([...parts(), analysisPart()], true);
-  await settle();
-  const { Event } = root.ownerDocument.defaultView;
-  domainButton(root, "Mathematics").dispatchEvent(new Event("focus"));
-  const content = fixture("public-analysis-part.json");
-  content.domains.reverse();
-  const moved = content.domains.findIndex(domain => domain.key === "mathematics");
-  view.setParts([...parts(), analysisPart(content)], true);
-  assert.notEqual(moved, 2);
-  assert.deepEqual(chartOf(charts, "pie").actions.at(-1), { type: "highlight", seriesIndex: 0, dataIndex: moved });
-  assert.equal(domainCard(root)[0], "Mathematics");
 });
 
 test("charts kept while the part is gone draw nothing on a resize, and draw again in place when it returns", async () => {
@@ -762,6 +727,7 @@ test("a row keeps its bar's fill when its rank, its place in the part's models o
   view.setParts([...parts(), analysisPart()], true);
   await settle();
   const before = fills(chartOf(charts, "bar").last);
+  const leader = chartOf(charts, "bar").last.series[0].data[0].model;
   assert.equal(new Set(before.values()).size, before.size, "every row has its own fill");
   const moved = fixture("public-analysis-part.json");
   moved.models.reverse();
@@ -769,9 +735,9 @@ test("a row keeps its bar's fill when its rank, its place in the part's models o
   view.setParts([...parts(), analysisPart(moved)], true);
   await settle();
   const after = chartOf(charts, "bar").last;
-  assert.notEqual(after.series[0].data[0].model, "model-2", "the ranks moved");
+  assert.notEqual(after.series[0].data[0].model, leader, "the ranks moved");
   for (const [row, fill] of fills(after)) assert.equal(fill, before.get(row), row);
-  chip(root, "Analysis").click();
+  chip(root, "General & Cross-domain · Analysis").click();
   for (const [row, fill] of fills(chartOf(charts, "bar").last)) assert.equal(fill, before.get(row), row);
 });
 
@@ -841,8 +807,8 @@ test("every bar's edge, its outline or else its fill, holds 3:1 against the tile
   }
 });
 
-test("the ring gives each slice its own solid colour, the sector hues and then the second steps, and its swatches match", async () => {
-  const { root, view, charts } = page();
+test("the ring gives each slice its own solid colour, the sector hues and then the second steps", async () => {
+  const { view, charts } = page();
   view.setParts([...parts(), analysisPart()], true);
   await settle();
   const slices = chartOf(charts, "pie").last.series[0].data.map(slice => slice.itemStyle);
@@ -851,8 +817,6 @@ test("the ring gives each slice its own solid colour, the sector hues and then t
   assert.equal(new Set(slices.map(style => style.color)).size, slices.length, "no slice repeats a fill");
   assert.deepEqual(slices.slice(0, 8).map(style => style.color), appHues("light"));
   assert.deepEqual(slices.slice(8, 12).map(style => style.color), ["#184276", "#812c04", "#956a25", "#b10463"]);
-  assert.equal(section(root).querySelectorAll(".swatch.striped").length, 0);
-  assert.deepEqual([...section(root).querySelectorAll(".swatch")].map(swatch => swatch.style.getPropertyValue("--swatch")), slices.map(style => style.color));
 });
 
 test("two rows that share a model, harness and reasoning, as two providers of one model would, still get different bar fills", async () => {

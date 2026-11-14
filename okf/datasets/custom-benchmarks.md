@@ -453,23 +453,28 @@ On every lane, the page draws the listing's `analysis` part (written by the work
 between the leaderboard and the task list, through `landing/src/lib/public-benchmark/analysis.ts`. With no `analysis` part
 the section is absent, and so it is for a part whose `domains` is empty because no task has a domain label: that part has
 no slice to draw and reports nothing. The part is read as the writer stored it, like every other part, with no validator. The tables draw
-first, and a part the section cannot draw hides only the section and reports with `console.error`. A pie counts each domain's
-tasks, each slice in its own solid colour with no stripe, and its centre counts only the labelled tasks. Tasks with no domain stay out of the pie with no line printed about
-them (`unlabelled` stays in the part). The domain with the most tasks is picked on load, and a click on its button or slice picks another. A bar
-chart shows each model's mean on one listed capability of the picked domain, `means[i]` belonging to `models[i]`: one
-upright bar per model, best first from the left, its mean above it and its model, harness and reasoning slanted beneath,
+first, and a part the section cannot draw hides only the section and reports with `console.error`. The section is one tile:
+a chip for every pair the part lists ("Domain · Capability" and its task count, biggest first, the first picked), then the
+domain ring beside the picked pair's bars, or chips, ring, bars stacked on a phone. The chips are the tile's only control.
+The ring counts each domain's tasks, each slice in its own solid colour with no stripe, prints its share on each slice with
+room for it, and its centre counts only the labelled tasks. It takes no click; a hover or tap shows the domain's name,
+definition, tasks and share, and the picked pair's domain has an outlined slice. Tasks with no domain stay out of the ring
+with no line printed about them (`unlabelled` stays in the part). A screen reader reads the ring's figures from a hidden
+domain table and the bars' from a hidden scores table. A bar
+chart shows each model's mean on the picked pair, `means[i]` belonging to `models[i]`: one
+upright bar per model, best first from the left, its mean above it and its model, harness and reasoning reading straight up beneath,
 each row in its own colour, slotted by its model, harness and reasoning sorted so a rank or a pick never moves it
 (sixteen solid colours, then they start over, with no stripe on either chart; two rows with the same three, as one
 model through two providers, take neighbouring slots),
-and a tile narrower than the bars need scrolls them sideways inside it. A model
-with no entry has no bar, and a partial one's bar carries no note: its hover card gives "3 of 10 tasks scored", never "ran". A domain with no listed capability
-says so instead of bars, and so does a listed capability that no model has a score on. The section has no caption and its
-tiles no notes under their titles. While a run on a member's family is going, the writer keeps the part's figures from
+and a row narrower than the bars need scrolls them sideways inside their frame. A model
+with no entry has no bar, and a partial one's bar carries no note: its hover card gives "3 of 10 tasks scored", never "ran". A part
+with no pair draws the ring alone, and a pair that no model has a score on says so instead of bars. The section has no caption and its
+tile no note. While a run on a member's family is going, the writer keeps the part's figures from
 before it while the leaderboard above moves, and the page says nothing of that hold. A live update
-keeps the domain and capability on screen, whether the reader picked them or they were the defaults, while they exist, and
-redraws the charts in place, so a domain that grows past the shown one does not take its place. The ECharts code loads only
+keeps the pair on screen, whether the reader picked it or it was the default, while it exists, and
+redraws the charts in place, so a pair that grows past the shown one does not take its place. The ECharts code loads only
 when the section comes within 300px of the screen (`landing/DESIGN.md` § Charts). If that code cannot load or start, the
-section stays: the scores show as a visible table in place of the bars, the pie's empty ring is hidden, and code that never
+section stays: the domains and scores show as visible tables in place of the ring and bars, and code that never
 loaded is fetched again when the part next changes.
 
 The worker refreshes a listing at the end of a benchmark's rebuild pass (`refresh_listed`), in its own transaction,

@@ -44,3 +44,31 @@
   status: pass
   method: "Re-read the public Analysis paragraph's colour sentences against solid, barFill, rowSlots and scores in landing/src/lib/public-benchmark/analysis.ts and the bar and ring colour tests in landing/tests/public-analysis.test.mjs. The rest of the note was not re-read."
   details: "Public Analysis charts: sixteen solid colours, then they start over, with no stripe on the ring or the bars; rows with the same model, harness and reasoning take neighbouring slots."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-landing-analysis-vertical-bars"
+  at: "2026-11-14T20:30:03Z"
+  kind: reread
+  status: pass
+  method: "Re-read the public Analysis paragraph for the merged tile against mountAnalysis, render, domainRows, pieOption, barOption, sizeBar and drawBar in landing/src/lib/public-benchmark/analysis.ts and the tile, chip, ring, screen-reader-table and bar-size tests in landing/tests/public-analysis.test.mjs. The rest of the note was not re-read."
+  details: "Merged tile: all-pair chips as the only control, ring with share labels and hover card and no click, hidden domain and scores tables, upright names, 48px bars with a 15px gap."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/feat-landing-analysis-vertical-bars"
+  at: "2026-11-14T20:30:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only through a dependency on changed landing files or on custom-benchmarks.md. Searched each for analysis.ts, public-benchmark, Tasks by domain, domain table, public Analysis and pie; only analyze-board's app pie bullet matched, which describes the app's card, not the public tile. Not read in full."
+  details: "Merged public Analysis tile"
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-landing-analysis-vertical-bars"
+  at: "2026-11-14T20:30:10Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only through a dependency on changed landing files or on custom-benchmarks.md. Searched each for analysis.ts, public-benchmark, Tasks by domain, domain table, public Analysis and pie; only analyze-board's app pie bullet matched, which describes the app's card, not the public tile. Not read in full."
+  details: "Merged public Analysis tile"
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/feat-landing-analysis-vertical-bars"
+  at: "2026-11-14T20:30:11Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only through a dependency on changed landing files or on custom-benchmarks.md. Searched each for analysis.ts, public-benchmark, Tasks by domain, domain table, public Analysis and pie; only analyze-board's app pie bullet matched, which describes the app's card, not the public tile. Not read in full."
+  details: "Merged public Analysis tile"
