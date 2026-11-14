@@ -61,13 +61,25 @@ class GithubRest:
         self._comments = 0
         self._lock = threading.Lock()
         repos = sorted({repo for held in self._installations.values() for repo in held})
+        self._git = git
         self._gh = Gh(self._pulls, self._users, repos, git, clock) if git else None
 
     def open_pull(
-        self, repo: str, number: int, *, head: str, title: str, base: str = "main", body: str = "", author: str = ""
+        self,
+        repo: str,
+        number: int,
+        *,
+        head: str,
+        title: str,
+        base: str | None = None,
+        body: str = "",
+        author: str = "",
     ) -> None:
-        """Record an open pull request, as the world does when one was opened before the run."""
+        """Record an open pull request, as the world does when one was opened before the run.
+        With no `base` it is against the branch the served repository opens on, or `main` with none served."""
         with self._lock:
+            if base is None:
+                base = self._git.default_branch(repo) if self._git and self._git.holds(repo) else "main"
             if (repo, number) in self._pulls:
                 raise ValueError(f"{repo} already has pull request {number}")
             self._pulls[(repo, number)] = new_pull(

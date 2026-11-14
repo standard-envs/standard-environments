@@ -117,15 +117,19 @@ class GhWorld:
         call = recorded(name)
         return self.ask(call["query"], call["variables"] | changed)
 
-    def rest_pull(self, number: int) -> dict:
-        """A pull request as the plugin's REST read gets it, with a token the App mints for that."""
+    def app_token(self) -> str:
+        """An installation token the App mints to read the repository's pull requests."""
         now = int(self.now)
         assertion = jwt.encode({"iat": now - 30, "exp": now + 540, "iss": "42"}, KEY, algorithm="RS256")
         asked = {"repositories": [REPO.split("/")[1]], "permissions": {"pull_requests": "read"}}
         path = "/app/installations/1/access_tokens"
         headers = {"authorization": f"Bearer {assertion}"}
         minted = self.fake.answer(Call("POST", "api.github.com", path, headers, json.dumps(asked).encode()))
-        headers = {"authorization": f"Bearer {minted.body['token']}"}
+        return minted.body["token"]
+
+    def rest_pull(self, number: int) -> dict:
+        """A pull request as the plugin's REST read gets it, with a token the App mints for that."""
+        headers = {"authorization": f"Bearer {self.app_token()}"}
         return self.fake.answer(Call("GET", "api.github.com", f"/repos/{REPO}/pulls/{number}", headers, b"")).body
 
     def logged(self) -> list[dict]:
@@ -552,3 +556,29 @@ def test_a_branch_view_leaves_out_a_pull_request_from_another_branch(world):
 
     for answer in (viewed, checked):
         assert [node["number"] for node in answer["data"]["repository"]["pullRequests"]["nodes"]] == [1]
+
+
+def test_an_installation_token_is_refused_on_both_routes_gh_uses(world):
+    """The App's token is live but no sign-in: `GET /` and `POST /graphql` answer 403 in either scheme."""
+    token, call = world.app_token(), recorded("repository-info")
+    body = json.dumps({"query": call["query"], "variables": call["variables"]}).encode()
+
+    for scheme in ("token", "Bearer"):
+        headers = {"authorization": f"{scheme} {token}"}
+        root = world.fake.answer(Call("GET", "api.github.com", "/", headers, b""))
+        graph = world.fake.answer(Call("POST", "api.github.com", "/graphql", headers, body))
+        assert (root.status, graph.status) == (403, 403)
+    assert [(line["call"], line["status"]) for line in world.logged()[-2:]] == [("root", 403), ("graphql", 403)]
+
+
+def test_a_pull_request_seeded_without_a_base_is_against_the_branch_the_repository_opens_on(world):
+    """The served repository opens on another branch than `main`; the seeded pull request follows it."""
+    git(world.bare, "symbolic-ref", "HEAD", f"refs/heads/{BASE}")
+    world.fake.open_pull(REPO, 3, head=HEAD, title="t")
+    by_number = recorded("view-head")
+
+    seen = world.ask(by_number["query"].replace("headRefOid", "baseRefName"), by_number["variables"] | {"pr_number": 3})
+    commits = world.replay("view-commits", pr_number=3)["data"]["repository"]["pullRequest"]["commits"]["nodes"]
+
+    assert seen["data"]["repository"]["pullRequest"]["baseRefName"] == BASE
+    assert [node["commit"]["oid"] for node in commits] == [git(world.work, "rev-parse", HEAD)]
