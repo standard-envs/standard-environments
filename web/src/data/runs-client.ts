@@ -41,6 +41,11 @@ import {
 } from "./run-skill-overlay";
 
 import { API_BASE_URL } from "@/lib/api-base";
+import {
+  unrecordedFromWire,
+  unrecordedReasonCountWireSchema,
+  type UnrecordedReason,
+} from "@/lib/leaderboard-unrecorded";
 import { displayModelName } from "@/lib/self-hosted";
 
 /** What a live or pre-flight-held job is doing right now; one list for every wire. */
@@ -241,6 +246,7 @@ const runWireSchema = z.object({
   trial_summaries_deferred: z.boolean().default(false),
   evaluation_configurations: z.array(evaluationConfigurationWireSchema).default([]),
   evaluation_configuration_unresolved_count: z.number().int().nonnegative().default(0),
+  evaluation_configuration_unrecorded: z.array(unrecordedReasonCountWireSchema).default([]),
 });
 
 const runPageWireSchema = z.object({
@@ -338,6 +344,8 @@ export interface Run {
   readonly trialSummariesDeferred?: boolean;
   readonly evaluationConfigurations?: readonly EvaluationConfiguration[];
   readonly evaluationConfigurationUnresolvedCount?: number;
+  /** Why those trials have no record, by reason, most trials first. */
+  readonly evaluationConfigurationUnrecorded?: readonly UnrecordedReason[];
 }
 
 export interface SelfHostedReasoning {
@@ -593,6 +601,7 @@ function runFromWire(wire: z.infer<typeof runWireSchema>): Run {
       evaluationConfigurationFromWire,
     ),
     evaluationConfigurationUnresolvedCount: wire.evaluation_configuration_unresolved_count,
+    evaluationConfigurationUnrecorded: unrecordedFromWire(wire.evaluation_configuration_unrecorded),
   };
 }
 

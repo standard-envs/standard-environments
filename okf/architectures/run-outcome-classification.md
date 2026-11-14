@@ -663,6 +663,29 @@ unresolved because they predate the metadata and Compose host-control guards. A 
 gateway key exposes a distinct judge model; a grader-only replacement remains
 eligible because no agent phase receives that capability.
 
+Why a trial has no record (issue 1777, 2026-11-13). `evaluate_configuration` in
+`evaluation_config.py` returns the record and digest, or the `UnrecordedReason` label of the
+check that stopped it (`evaluation_config()` keeps its old None for callers that only need the
+record). Ingest, the persisted-source re-evaluation and `evaluation-config-backfill` all write
+the label to `trials.evaluation_config_unrecorded` through `configuration_columns`, so a trial
+holds a record or a label, never both (`ck_trials_evaluation_config_or_unrecorded`, migration
+`7c4e1a9d2f60`, added NOT VALID then validated). A regrade whose source quantization cannot be
+proven stores `regrade_source_unproven`; a payload the reader cannot parse, `record_unreadable`.
+Each label's sentence lives once, in `UNRECORDED_REASON_TEXT`, and the API sends it beside the
+label (`UnrecordedReasonRead`); a trial ingested before the column, or holding a label no longer
+in the registry, reads "No reason was stored." Ingest also logs one warning line per unrecorded
+trial. The reads: `TrialRead.leaderboard_unrecorded` for a trial with no digest (list and
+detail), `RunRead.evaluation_configuration_unrecorded` counting the run's authoritative trials
+by label, and `RunGroupRead.leaderboard_unrecorded` counting the group's scored trials with no
+digest. Migration `7c4e1a9d2f60` widens the `trials` update ask so a change to either column
+recalculates the group's stored summary (`run_group_summaries.py`). The web shows one
+warn-colored status notice, "Not on the leaderboard: <sentence>", on the trial page header,
+the task page's runs table, the runs list status cell, the completed-runs reward cell and the
+expanded run-group panel; it hides nothing and applies to every lane, harness and route alike.
+The campaign board is left out: its tile already marks a trial with no record and links to the
+trial page. The backfill prints `unresolved because <label>: <count>` per label and, unless
+`--dry-run`, stamps each label on trials that still have no record.
+
 Controls the runner sets for itself are not identity (2026-10-14). On every run (prebuilt-image
 tasks included since 2026-10-28) `local_runner` adds the
 agent's model hosts to `agent.extra_allowed_hosts` and its setup

@@ -914,3 +914,30 @@ async def test_a_group_lock_reads_a_cancel_committed_after_the_group_was_loaded(
 
     assert locked is group
     assert locked.cancel_requested_at is not None
+
+
+async def test_a_group_counts_its_scored_trials_no_leaderboard_can_record(
+    client, session, users
+) -> None:
+    """The group names why each scored trial has no record; void ones don't count."""
+    group_id, _job, _task, trials = await _group_with_voids(
+        client, session, key="unrecorded"
+    )
+    trials[0].evaluation_config_unrecorded = "judge_model_unnamed"
+    trials[3].evaluation_config_unrecorded = "judge_model_unnamed"  # void
+    await session.commit()
+
+    body = (await client.get(f"/run-groups/{group_id}", headers=as_user(USER))).json()
+
+    assert body["leaderboard_unrecorded"] == [
+        {
+            "reason": None,
+            "text": "No reason was stored.",
+            "count": 1,
+        },
+        {
+            "reason": "judge_model_unnamed",
+            "text": "The judge's model was left to its CLI and never named.",
+            "count": 1,
+        },
+    ]

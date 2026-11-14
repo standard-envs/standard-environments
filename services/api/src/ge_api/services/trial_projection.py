@@ -49,6 +49,7 @@ from ge_api.schemas import (
     TrialDetail,
     TrialRead,
     TrialRewardRead,
+    UnrecordedReasonRead,
 )
 from ge_api.services.effective_effort import effective_effort, logged_levels
 from ge_api.services.evaluation_config import (
@@ -117,6 +118,10 @@ def trial_read(trial: Trial, principal: Principal) -> TrialRead:
     """
     read = TrialRead.model_validate(trial)
     _attach_attempt_outcome(read, trial)
+    if trial.evaluation_config_digest is None:
+        read.leaderboard_unrecorded = UnrecordedReasonRead.of(
+            trial.evaluation_config_unrecorded
+        )
     payload = trial.harbor_payload if isinstance(trial.harbor_payload, dict) else {}
     read.reasoning_effort = retained_reasoning_effort(payload)
     if read.reasoning_effort is not None:

@@ -70,6 +70,7 @@ import {
 import { isActiveRunStatus, type RunStatus } from "@/data/runs-client";
 import { skillOverlayName } from "@/data/run-skill-overlay";
 import { FourRowScroll } from "@/components/four-row-scroll";
+import { LeaderboardUnrecordedNotice } from "@/components/leaderboard-unrecorded-notice";
 import { outcomeSummary, VoidTrialLinks } from "./trial-outcomes";
 
 /** A trial count with its noun, e.g. "1 trial" or "2 trials". */
@@ -516,6 +517,7 @@ function GroupRow({
               <Chip tone="warn">{group.attempts.voidCount} void</Chip>
               <Chip>{group.attempts.unscoredCount} unscored</Chip>
             </div>
+            <LeaderboardUnrecordedNotice reasons={group.leaderboardUnrecorded ?? []} />
             {group.rootError == null ? null : (
               <p
                 role="alert"

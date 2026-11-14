@@ -71,6 +71,7 @@ from ge_api.schemas import (
     RunSkillOverlayRead,
     RunTrialSummaryRead,
     SelfHostedReasoningRead,
+    UnrecordedReasonCountRead,
 )
 from ge_api.services.agent_receipts import replaced_by_retry
 from ge_api.services.continuation import CONTINUATION_CONFIG_KEY
@@ -196,6 +197,7 @@ class RunRow:
     trial_ids: tuple[UUID, ...]
     evaluation_configurations: tuple[EvaluationConfigurationRead, ...]
     evaluation_configuration_unresolved_count: int
+    evaluation_configuration_unrecorded: tuple[UnrecordedReasonCountRead, ...]
     reasoning_efforts: tuple[str, ...]
     replaced_by_job_id: UUID | None
     replaced_by_job_status: str | None
@@ -532,6 +534,9 @@ def run_read(row: RunRow, principal: Principal | None) -> RunRead:
         evaluation_configurations=list(row.evaluation_configurations),
         evaluation_configuration_unresolved_count=(
             row.evaluation_configuration_unresolved_count
+        ),
+        evaluation_configuration_unrecorded=list(
+            row.evaluation_configuration_unrecorded
         ),
         external_ref=job.external_ref,
         env=JobEnvSelectors.from_mapping(safe_job_env_selectors(raw_env)),
@@ -1087,8 +1092,13 @@ async def _hydrate_run_rows(
                 if trial_id in rewards
             },
             evaluation_configurations=evaluation_configs.get(row.job.job_id, ()),
-            evaluation_configuration_unresolved_count=unresolved_configs.get(
-                row.job.job_id, 0
+            evaluation_configuration_unresolved_count=sum(
+                unresolved_configs.get(row.job.job_id, {}).values()
+            ),
+            evaluation_configuration_unrecorded=tuple(
+                UnrecordedReasonCountRead.listed(
+                    unresolved_configs.get(row.job.job_id, {})
+                )
             ),
             retained_metrics=(
                 row.stats.harbor_payload[RETAINED_METRICS_KEY]
@@ -1225,13 +1235,13 @@ async def _trial_evidence_by_job(
 ) -> tuple[
     dict[UUID, tuple[UUID, ...]],
     dict[UUID, tuple[EvaluationConfigurationRead, ...]],
-    dict[UUID, int],
+    dict[UUID, dict[str | None, int]],
     dict[UUID, tuple[str, ...]],
     dict[UUID, float],
     dict[UUID, dict[str, Any]],
 ]:
-    """Batch authoritative grade/config IDs separately from all-receipt usage.
-    Listing a page performs no per-row disk, network or pricing work."""
+    """Batch authoritative grade/config IDs apart from all-receipt usage, counting
+    unrecorded trials by reason; a page does no per-row disk or network work."""
     if not job_ids:
         return {}, {}, {}, {}, {}, {}
     trial_rows = await session.execute(
@@ -1290,6 +1300,7 @@ async def _trial_evidence_by_job(
             Trial.job_id,
             Trial.evaluation_config_digest,
             Trial.evaluation_config,
+            Trial.evaluation_config_unrecorded,
             sa.func.count(Trial.trial_id),
         )
         .where(
@@ -1300,17 +1311,19 @@ async def _trial_evidence_by_job(
             Trial.job_id,
             Trial.evaluation_config_digest,
             Trial.evaluation_config,
+            Trial.evaluation_config_unrecorded,
         )
         .order_by(Trial.job_id.asc(), Trial.evaluation_config_digest.asc().nullslast())
     )
     configurations: dict[UUID, dict[str, EvaluationConfigurationRead]] = {}
-    unresolved: dict[UUID, int] = {}
-    for job_id, digest, document, count in configuration_rows.all():
+    unresolved: dict[UUID, dict[str | None, int]] = {}
+    for job_id, digest, document, reason, count in configuration_rows.all():
         if job_id is None:
             continue
         public_configuration = public_evaluation_configuration(digest, document)
         if public_configuration is None:
-            unresolved[job_id] = unresolved.get(job_id, 0) + count
+            by_reason = unresolved.setdefault(job_id, {})
+            by_reason[reason] = by_reason.get(reason, 0) + count
             continue
         configurations.setdefault(job_id, {}).setdefault(
             public_configuration.digest, public_configuration

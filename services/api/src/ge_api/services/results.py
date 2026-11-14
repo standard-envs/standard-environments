@@ -83,8 +83,10 @@ from ge_api.services.effective_effort import record_default_efforts
 from ge_api.services.evaluation_config import (
     JUDGE_ENV_NAMES,
     RETAINED_REASONING_EFFORTS_KEY,
+    UnrecordedReason,
+    configuration_columns,
     configuration_credential_source,
-    evaluation_config,
+    evaluate_configuration,
     judge_credential_exposed_to_agent,
     judge_model_exposed_to_agent,
     predates_gcp_role_isolation,
@@ -2245,7 +2247,7 @@ async def ingest_trial_result(
         source_agent_source,
     )
     evaluated = (
-        evaluation_config(
+        evaluate_configuration(
             scrubbed_trial,
             judge_env=judge_env,
             credential_source=configuration_source,
@@ -2265,7 +2267,7 @@ async def ingest_trial_result(
             agent_uses_gateway_route=agent_routed,
         )
         if source_quantization_proven
-        else None
+        else UnrecordedReason.REGRADE_SOURCE_UNPROVEN
     )
 
     retained = (
@@ -2419,8 +2421,7 @@ async def ingest_trial_result(
         "resolved_model_name": resolved_model_name,
         "reported_agent_version": reported_agent_version,
         "agent_version_check": agent_version_check,
-        "evaluation_config": evaluated[0] if evaluated is not None else None,
-        "evaluation_config_digest": evaluated[1] if evaluated is not None else None,
+        **configuration_columns(evaluated),
         "verifier_environment_mode": scrubbed_trial.get("verifier_environment_mode"),
         "exception_type": effective_exception_type,
         "started_at": _timestamp(scrubbed_trial.get("started_at")),
@@ -2460,7 +2461,7 @@ async def ingest_trial_result(
     )
     if persisted_configuration_source != configuration_source:
         evaluated = (
-            evaluation_config(
+            evaluate_configuration(
                 scrubbed_trial,
                 judge_env=judge_env,
                 credential_source=persisted_configuration_source,
@@ -2480,19 +2481,20 @@ async def ingest_trial_result(
                 agent_uses_gateway_route=agent_routed,
             )
             if source_quantization_proven
-            else None
+            else UnrecordedReason.REGRADE_SOURCE_UNPROVEN
         )
         await session.execute(
             sa.update(Trial)
             .where(Trial.trial_id == trial_id)
-            .values(
-                evaluation_config=evaluated[0] if evaluated is not None else None,
-                evaluation_config_digest=(
-                    evaluated[1] if evaluated is not None else None
-                ),
-            )
+            .values(**configuration_columns(evaluated))
         )
-    if evaluated is not None:
+    if isinstance(evaluated, UnrecordedReason):
+        # One warning per trial, so more unrecorded trials after a Harbor pin move
+        # show in the logs the same day.
+        logger.warning(
+            "evaluation config unrecorded: %s (trial %s)", evaluated.value, trial_id
+        )
+    else:
         await record_default_efforts(
             session, evaluated[0], evaluated[1], evidence.reasoning_efforts
         )

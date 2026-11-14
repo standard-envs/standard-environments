@@ -579,6 +579,17 @@ describe("TaskRunsSection", () => {
     expect(within(row).getByText("agent_environment_error")).toHaveAttribute("title", "step security: ApiOverloadedError: Command failed (exit 3)");
   });
 
+  it("says under a scored trial's outcome why no leaderboard records it", async () => {
+    const unrecorded = { ...runs().items[1], trialId: "unrecorded-1", agent: "codex", reward: 1, leaderboardUnrecorded: { reason: "cli_version_missing", text: "The CLI or its version was not recorded." }, href: "/trials/unrecorded-1" };
+    vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue({ items: [unrecorded] });
+    show(<TaskRunsSection task={task()} devUserId={USER} />);
+
+    const row = (await screen.findByRole("link", { name: "Open codex run" })).closest("tr")!;
+    expect(within(row).getByRole("status", { name: "Not on the leaderboard" })).toHaveTextContent(
+      "Not on the leaderboard: The CLI or its version was not recorded.",
+    );
+  });
+
   it("shows one Harbor analysis at a time across run rows", async () => {
     const first = analyzable(USER).items[0];
     const second = { ...first, trialId: "7c2d4e10-1d3f-4a52-9a1e-1b0a0c0d0e0f", agent: "claude-code", href: "/trials/7c2d4e10-1d3f-4a52-9a1e-1b0a0c0d0e0f" };

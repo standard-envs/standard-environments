@@ -1,0 +1,84 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/1777-leaderboard-unrecorded-reason"
+  at: "2026-11-14T00:06:49Z"
+  kind: reread
+  status: pass
+  method: "Read the new paragraph against evaluation_config.py (evaluate_configuration exits, UNRECORDED_REASON_TEXT, configuration_columns), results.py, evaluation_config_backfill.py, cli.py (--dry-run, unresolved because), schemas.py, runs.py, run_groups.py, trial_projection.py, migration 7c4e1a9d2f60, campaign-board/task-grid.tsx and the five web surfaces; their tests pass. The rest of the note was not re-read."
+  details: "Why a trial has no record (issue 1777, 2026-11-13): new paragraph after the RunRead.evaluation_configurations passage on evaluate_configuration and UnrecordedReason, trials.evaluation_config_unrecorded and its check (migration 7c4e1a9d2f60), UNRECORDED_REASON_TEXT, the TrialRead/RunRead/RunGroupRead reads, the widened trials ask, the web notice on five surfaces, the campaign board left out, and the backfill's per-label output."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/1777-leaderboard-unrecorded-reason"
+  at: "2026-11-14T00:06:51Z"
+  kind: reread
+  status: pass
+  method: "Read the run-submission sentence against migration 7c4e1a9d2f60 (_ask_on, ASK_COLUMNS) and test_run_group_summaries.py's coverage test; read the ui-lab-consoles paragraph against trial-review.tsx, trial-stream.ts fetchTrialVerifier (followRegrade) and task-sections.tsx. Only those passages were re-read."
+  details: "run-submission: the Stored run group rows section says a trials update also asks on evaluation_config_digest and evaluation_config_unrecorded since migration 7c4e1a9d2f60, and why. ui-lab-consoles: a paragraph on the trial header's Not on the leaderboard notice, its regrade-following, and the task page Runs table."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/1777-leaderboard-unrecorded-reason"
+  at: "2026-11-14T00:06:51Z"
+  kind: reread
+  status: pass
+  method: "Read the run-submission sentence against migration 7c4e1a9d2f60 (_ask_on, ASK_COLUMNS) and test_run_group_summaries.py's coverage test; read the ui-lab-consoles paragraph against trial-review.tsx, trial-stream.ts fetchTrialVerifier (followRegrade) and task-sections.tsx. Only those passages were re-read."
+  details: "run-submission: the Stored run group rows section says a trials update also asks on evaluation_config_digest and evaluation_config_unrecorded since migration 7c4e1a9d2f60, and why. ui-lab-consoles: a paragraph on the trial header's Not on the leaderboard notice, its regrade-following, and the task page Runs table."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/1777-leaderboard-unrecorded-reason"
+  at: "2026-11-14T00:06:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note body for evaluation_config, unresolved, leaderboard_unrecorded, run_group_ask, stored summary, TrialRead, RunRead, RunGroupRead, Runs table and status cell; the hits were about other unresolved states (task classification, Compose arguments, group selections, self-hosted model fields) and none describes what moved. The notes were not otherwise re-read."
+  details: "Attestation only (issue 1777): the diff adds leaderboard_unrecorded/evaluation_configuration_unrecorded fields to TrialRead, RunRead and RunGroupRead (schemas.py, client.ts, run-groups-client.ts), a notice in task-sections.tsx and trial-review.tsx, and two docs_seed guide sections; none of these notes states anything about those fields or that notice."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/1777-leaderboard-unrecorded-reason"
+  at: "2026-11-14T00:06:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note body for evaluation_config, unresolved, leaderboard_unrecorded, run_group_ask, stored summary, TrialRead, RunRead, RunGroupRead, Runs table and status cell; the hits were about other unresolved states (task classification, Compose arguments, group selections, self-hosted model fields) and none describes what moved. The notes were not otherwise re-read."
+  details: "Attestation only (issue 1777): the diff adds leaderboard_unrecorded/evaluation_configuration_unrecorded fields to TrialRead, RunRead and RunGroupRead (schemas.py, client.ts, run-groups-client.ts), a notice in task-sections.tsx and trial-review.tsx, and two docs_seed guide sections; none of these notes states anything about those fields or that notice."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/1777-leaderboard-unrecorded-reason"
+  at: "2026-11-14T00:06:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note body for evaluation_config, unresolved, leaderboard_unrecorded, run_group_ask, stored summary, TrialRead, RunRead, RunGroupRead, Runs table and status cell; the hits were about other unresolved states (task classification, Compose arguments, group selections, self-hosted model fields) and none describes what moved. The notes were not otherwise re-read."
+  details: "Attestation only (issue 1777): the diff adds leaderboard_unrecorded/evaluation_configuration_unrecorded fields to TrialRead, RunRead and RunGroupRead (schemas.py, client.ts, run-groups-client.ts), a notice in task-sections.tsx and trial-review.tsx, and two docs_seed guide sections; none of these notes states anything about those fields or that notice."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/1777-leaderboard-unrecorded-reason"
+  at: "2026-11-14T00:06:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note body for evaluation_config, unresolved, leaderboard_unrecorded, run_group_ask, stored summary, TrialRead, RunRead, RunGroupRead, Runs table and status cell; the hits were about other unresolved states (task classification, Compose arguments, group selections, self-hosted model fields) and none describes what moved. The notes were not otherwise re-read."
+  details: "Attestation only (issue 1777): the diff adds leaderboard_unrecorded/evaluation_configuration_unrecorded fields to TrialRead, RunRead and RunGroupRead (schemas.py, client.ts, run-groups-client.ts), a notice in task-sections.tsx and trial-review.tsx, and two docs_seed guide sections; none of these notes states anything about those fields or that notice."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/1777-leaderboard-unrecorded-reason"
+  at: "2026-11-14T00:06:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note body for evaluation_config, unresolved, leaderboard_unrecorded, run_group_ask, stored summary, TrialRead, RunRead, RunGroupRead, Runs table and status cell; the hits were about other unresolved states (task classification, Compose arguments, group selections, self-hosted model fields) and none describes what moved. The notes were not otherwise re-read."
+  details: "Attestation only (issue 1777): the diff adds leaderboard_unrecorded/evaluation_configuration_unrecorded fields to TrialRead, RunRead and RunGroupRead (schemas.py, client.ts, run-groups-client.ts), a notice in task-sections.tsx and trial-review.tsx, and two docs_seed guide sections; none of these notes states anything about those fields or that notice."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/1777-leaderboard-unrecorded-reason"
+  at: "2026-11-14T00:06:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note body for evaluation_config, unresolved, leaderboard_unrecorded, run_group_ask, stored summary, TrialRead, RunRead, RunGroupRead, Runs table and status cell; the hits were about other unresolved states (task classification, Compose arguments, group selections, self-hosted model fields) and none describes what moved. The notes were not otherwise re-read."
+  details: "Attestation only (issue 1777): the diff adds leaderboard_unrecorded/evaluation_configuration_unrecorded fields to TrialRead, RunRead and RunGroupRead (schemas.py, client.ts, run-groups-client.ts), a notice in task-sections.tsx and trial-review.tsx, and two docs_seed guide sections; none of these notes states anything about those fields or that notice."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/1777-leaderboard-unrecorded-reason"
+  at: "2026-11-14T00:06:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note body for evaluation_config, unresolved, leaderboard_unrecorded, run_group_ask, stored summary, TrialRead, RunRead, RunGroupRead, Runs table and status cell; the hits were about other unresolved states (task classification, Compose arguments, group selections, self-hosted model fields) and none describes what moved. The notes were not otherwise re-read."
+  details: "Attestation only (issue 1777): the diff adds leaderboard_unrecorded/evaluation_configuration_unrecorded fields to TrialRead, RunRead and RunGroupRead (schemas.py, client.ts, run-groups-client.ts), a notice in task-sections.tsx and trial-review.tsx, and two docs_seed guide sections; none of these notes states anything about those fields or that notice."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/1777-leaderboard-unrecorded-reason"
+  at: "2026-11-14T00:06:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note body for evaluation_config, unresolved, leaderboard_unrecorded, run_group_ask, stored summary, TrialRead, RunRead, RunGroupRead, Runs table and status cell; the hits were about other unresolved states (task classification, Compose arguments, group selections, self-hosted model fields) and none describes what moved. The notes were not otherwise re-read."
+  details: "Attestation only (issue 1777): the diff adds leaderboard_unrecorded/evaluation_configuration_unrecorded fields to TrialRead, RunRead and RunGroupRead (schemas.py, client.ts, run-groups-client.ts), a notice in task-sections.tsx and trial-review.tsx, and two docs_seed guide sections; none of these notes states anything about those fields or that notice."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/1777-leaderboard-unrecorded-reason"
+  at: "2026-11-14T00:06:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note body for evaluation_config, unresolved, leaderboard_unrecorded, run_group_ask, stored summary, TrialRead, RunRead, RunGroupRead, Runs table and status cell; the hits were about other unresolved states (task classification, Compose arguments, group selections, self-hosted model fields) and none describes what moved. The notes were not otherwise re-read."
+  details: "Attestation only (issue 1777): the diff adds leaderboard_unrecorded/evaluation_configuration_unrecorded fields to TrialRead, RunRead and RunGroupRead (schemas.py, client.ts, run-groups-client.ts), a notice in task-sections.tsx and trial-review.tsx, and two docs_seed guide sections; none of these notes states anything about those fields or that notice."

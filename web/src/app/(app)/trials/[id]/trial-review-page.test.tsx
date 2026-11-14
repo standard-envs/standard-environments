@@ -101,6 +101,20 @@ it("names a worked no-answer's 0 without claiming a board counts this trial", as
   );
 });
 
+it("says why a scored trial is not on the leaderboard", async () => {
+  // TrialRead.leaderboard_unrecorded, as `trial_read` sets it for a trial with no record.
+  renderPage(TRIAL, undefined, {
+    leaderboard_unrecorded: { reason: "agent_option_not_accepted", text: "The run used an agent option the leaderboard does not accept." },
+  });
+  vi.mocked(fetch).mockImplementation(async (url) => String(url).endsWith("/rewards")
+    ? Response.json([{ dimension: "reward", value: 1, status: "scored" }])
+    : new Response("{}", { status: 404 }));
+
+  expect(await screen.findByRole("status", { name: "Not on the leaderboard" })).toHaveTextContent(
+    "Not on the leaderboard: The run used an agent option the leaderboard does not accept.",
+  );
+});
+
 it("offers no SE analyze on a replay trial, which has no run of its own", async () => {
   renderPage("retained-trial");
 

@@ -26555,6 +26555,13 @@
             "title": "Harbor Aggregates",
             "type": "array"
           },
+          "leaderboard_unrecorded": {
+            "items": {
+              "$ref": "#/components/schemas/UnrecordedReasonCountRead"
+            },
+            "title": "Leaderboard Unrecorded",
+            "type": "array"
+          },
           "max_concurrency": {
             "anyOf": [
               {
@@ -27418,6 +27425,13 @@
               }
             ],
             "title": "Estimated Usd"
+          },
+          "evaluation_configuration_unrecorded": {
+            "items": {
+              "$ref": "#/components/schemas/UnrecordedReasonCountRead"
+            },
+            "title": "Evaluation Configuration Unrecorded",
+            "type": "array"
           },
           "evaluation_configuration_unresolved_count": {
             "default": 0,
@@ -32385,6 +32399,16 @@
               }
             ]
           },
+          "leaderboard_unrecorded": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UnrecordedReasonRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "model_name": {
             "anyOf": [
               {
@@ -33309,6 +33333,16 @@
               }
             ]
           },
+          "leaderboard_unrecorded": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UnrecordedReasonRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "model_name": {
             "anyOf": [
               {
@@ -33713,6 +33747,64 @@
           "trusted_at"
         ],
         "title": "TrustRead",
+        "type": "object"
+      },
+      "UnrecordedReasonCountRead": {
+        "description": "How many trials one reason kept off the leaderboard.",
+        "properties": {
+          "count": {
+            "minimum": 1.0,
+            "title": "Count",
+            "type": "integer"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason",
+          "text",
+          "count"
+        ],
+        "title": "UnrecordedReasonCountRead",
+        "type": "object"
+      },
+      "UnrecordedReasonRead": {
+        "description": "Why a trial is not on any leaderboard: the stored label (null when none was\nkept) and the sentence a page shows for it.",
+        "properties": {
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason",
+          "text"
+        ],
+        "title": "UnrecordedReasonRead",
         "type": "object"
       },
       "UploadFileRef": {

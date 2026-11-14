@@ -25,6 +25,7 @@ import { RunDeleteMenu } from "@/components/run-delete";
 import { useRunTrialSummaries } from "@/data/runs-hooks";
 import { useIdentity } from "@/lib/identity";
 import { Button } from "@/components/ui/button";
+import { LeaderboardUnrecordedNotice } from "@/components/leaderboard-unrecorded-notice";
 import { DEFAULT_EFFORT_LABEL, PROVIDER_DEFAULT } from "@/lib/effort-label";
 
 /** The registry's name for the reasoning a self-hosted run froze. */
@@ -412,7 +413,9 @@ export function CompletedRunsTable({
                 </td>
                 <td className="px-3 py-2 text-muted">{child ? row.reasoningEfforts?.map((effort) => effortLabel(effort, row)).join(" + ") || "—" : runReasoningLabel(row)}</td>
                 <td className="px-3 py-2 text-ok"><PreferenceOrReward preference={row.humanPreference} trialId={votesTrial} reward={row.reward}
-                  votes={votesTrial ? { shown: votesShown.has(votesKey), onToggle: () => toggleVotes(votesKey) } : undefined}>{row.reward?.toFixed(2) ?? "—"}</PreferenceOrReward>{grades && grades > 1 ? <span className="text-muted"> · {grades} grades</span> : null}</td>
+                  votes={votesTrial ? { shown: votesShown.has(votesKey), onToggle: () => toggleVotes(votesKey) } : undefined}>{row.reward?.toFixed(2) ?? "—"}</PreferenceOrReward>{grades && grades > 1 ? <span className="text-muted"> · {grades} grades</span> : null}
+                  {/* The run's own row says it once; its expanded trial rows repeat nothing. */}
+                  {child ? null : <LeaderboardUnrecordedNotice reasons={row.evaluationConfigurationUnrecorded ?? []} className="mt-1 max-w-[28ch]" />}</td>
                 {child
                   ? ks.length > 0 ? <td className="px-3 py-2" colSpan={ks.length}>—</td> : null
                   : ks.map((k) => <td key={k} className="px-3 py-2" title="Solved runs (reward 1.0, or the dataset's pass measure) over every graded run of this configuration you may see.">

@@ -76,6 +76,7 @@ from ge_api.schemas import (
     RunGroupTargetRead,
     RunSkillOverlayRead,
     TrialOutcomeCountsRead,
+    UnrecordedReasonCountRead,
     VoidTrialRead,
 )
 from ge_api.services.benchmark_access import shared_group
@@ -2206,10 +2207,24 @@ async def _run_group_reads(
             (Trial.harbor_payload[SCORE_REASON_KEY].astext == NO_ANSWER).label(
                 "no_answer"
             ),
+            Trial.evaluation_config_digest.is_(None).label("unrecorded"),
+            Trial.evaluation_config_unrecorded.label("unrecorded_reason"),
         )
         .join(Trial, Trial.job_id == metric_jobs.c.job_id)
         .subquery()
     )
+    unrecorded_outcomes = await session.execute(
+        sa.select(
+            trial_outcomes.c.group_id,
+            trial_outcomes.c.unrecorded_reason,
+            sa.func.count(),
+        )
+        .where(trial_outcomes.c.outcome == "scored", trial_outcomes.c.unrecorded)
+        .group_by(trial_outcomes.c.group_id, trial_outcomes.c.unrecorded_reason)
+    )
+    unrecorded_by_group: dict[UUID, dict[str | None, int]] = {}
+    for group_id, reason, count in unrecorded_outcomes.all():
+        unrecorded_by_group.setdefault(group_id, {})[reason] = count
     retained_outcomes = await session.execute(
         sa.select(
             trial_outcomes.c.group_id,
@@ -2492,6 +2507,9 @@ async def _run_group_reads(
                 execution_phase_stages[group.group_id],
             ),
             attempts=_attempts(group, attempts_by_group[group.group_id]),
+            leaderboard_unrecorded=UnrecordedReasonCountRead.listed(
+                unrecorded_by_group.get(group.group_id, {})
+            ),
             elapsed_seconds=_elapsed_seconds(jobs_by_group[group.group_id]),
             cost_usd=_cost_usd(agent_jobs_by_group[group.group_id]),
             retained_metrics=retained_metrics_read(

@@ -538,14 +538,14 @@ async def test_backfill_isolates_malformed_historical_payloads(
     session.add_all([malformed, resolved])
     await session.flush()
 
-    real_evaluation_config = backfill_service.evaluation_config
+    real_evaluation_config = backfill_service.evaluate_configuration
 
     def fail_one_payload(payload, **kwargs):
         if payload is malformed.harbor_payload:
             raise TypeError("historical payload shape")
         return real_evaluation_config(payload, **kwargs)
 
-    monkeypatch.setattr(backfill_service, "evaluation_config", fail_one_payload)
+    monkeypatch.setattr(backfill_service, "evaluate_configuration", fail_one_payload)
     report = await backfill_evaluation_configs(session)
 
     assert report.unresolved_trial_ids == [malformed.trial_id]
@@ -1729,3 +1729,143 @@ async def test_live_ingest_keeps_a_pre_isolation_gcp_judge_with_no_binding_unpro
     trial = await session.get(Trial, trial_id)
     assert trial is not None
     assert (trial.evaluation_config is not None) is configured
+
+
+def _ingested(trial_id: UUID, *, version: str | None) -> dict:
+    """The result document ingest reads for a `_trial` run of this CLI version."""
+    return {
+        **_trial(trial_id=trial_id, version=version).harbor_payload,
+        "id": str(trial_id),
+        "trial_name": "live",
+        "task_name": "org/task",
+    }
+
+
+async def test_ingest_stores_why_a_trial_has_no_record_and_clears_it_once_one_lands(
+    session, users
+) -> None:
+    """A trial the reader cannot record keeps the check that stopped it; a later ingest
+    that records it leaves no reason beside the record."""
+    trial_id = uuid4()
+
+    await ingest_trial_result(
+        session,
+        _ingested(trial_id, version=None),
+        submitted_by="dev-admin",
+        credential_source=CredentialSource.BYO_API_KEY,
+    )
+    trial = await session.get(Trial, trial_id)
+    assert trial is not None
+    assert trial.evaluation_config is None
+    assert trial.evaluation_config_unrecorded == "cli_version_missing"
+
+    await ingest_trial_result(
+        session,
+        _ingested(trial_id, version="1.2.3"),
+        submitted_by="dev-admin",
+        credential_source=CredentialSource.BYO_API_KEY,
+    )
+    await session.refresh(trial)
+    assert trial.evaluation_config is not None
+    assert trial.evaluation_config_unrecorded is None
+
+
+async def test_a_trial_never_holds_a_record_and_a_reason(session, users) -> None:
+    """The table refuses a reason beside a record."""
+    trial = _trial()
+    trial.evaluation_config = {"model_name": "gpt-5.5"}
+    trial.evaluation_config_digest = "sha256:" + "0" * 64
+    trial.evaluation_config_unrecorded = "cli_version_missing"
+    session.add(trial)
+
+    with pytest.raises(sa.exc.IntegrityError):
+        await session.flush()
+
+
+async def test_backfill_stamps_and_counts_why_each_trial_stays_unrecorded(
+    session, users
+) -> None:
+    """The backfill stores each unresolved trial's reason and counts them; a dry run
+    counts the same and writes nothing."""
+    unpaid = _trial(trial_id=UUID(int=1), credential_source=CredentialSource.UNKNOWN)
+    unversioned = _trial(trial_id=UUID(int=2), version=None)
+    resolved = _trial(trial_id=UUID(int=3))
+    resolved.evaluation_config_unrecorded = "cli_version_missing"
+    session.add_all([unpaid, unversioned, resolved])
+    await session.flush()
+
+    preview = await backfill_evaluation_configs(session, dry_run=True)
+    assert preview.unresolved_reasons == {
+        "credential_source_unknown": 1,
+        "cli_version_missing": 1,
+    }
+    assert unpaid.evaluation_config_unrecorded is None
+
+    report = await backfill_evaluation_configs(session)
+
+    assert report.unresolved_reasons == preview.unresolved_reasons
+    assert unpaid.evaluation_config_unrecorded == "credential_source_unknown"
+    assert unversioned.evaluation_config_unrecorded == "cli_version_missing"
+    assert resolved.evaluation_config is not None
+    assert resolved.evaluation_config_unrecorded is None
+
+
+async def test_backfill_names_a_regrade_whose_source_run_is_gone(
+    session, users
+) -> None:
+    """A regrade with no source agent job stores `regrade_source_unproven`."""
+    original = _trial()
+    original.evaluation_config_unrecorded = "credential_source_unknown"
+    original.credential_source = CredentialSource.UNKNOWN
+    session.add(original)
+    await session.flush()
+    regrade_job_id = uuid4()
+    session.add(
+        JobSubmission(
+            job_id=regrade_job_id,
+            submitted_by="dev-admin",
+            harbor_job_config={},
+            retry_of_trial_id=original.trial_id,
+        )
+    )
+    await session.flush()
+    session.add(Job(job_id=regrade_job_id, n_total_trials=1))
+    await session.flush()
+    trial = _trial(job_id=regrade_job_id)
+    session.add(trial)
+    await session.flush()
+
+    report = await backfill_evaluation_configs(session)
+
+    assert report.unresolved_reasons == {
+        "regrade_source_unproven": 1,
+        "credential_source_unknown": 1,
+    }
+    assert trial.evaluation_config_unrecorded == "regrade_source_unproven"
+
+
+async def test_a_trial_read_says_why_the_trial_has_no_record(session, users) -> None:
+    """The trial page reads the stored reason in the server's words; a recorded trial
+    reads none."""
+    from ge_api.services.trial_projection import trial_read
+    from ge_core.ports.identity import Principal, Role
+
+    viewer = Principal(user_id="someone-else", role=Role.CONTRIBUTOR)
+    unrecorded_id, recorded_id = uuid4(), uuid4()
+    for trial_id, version in ((unrecorded_id, None), (recorded_id, "1.2.3")):
+        await ingest_trial_result(
+            session,
+            _ingested(trial_id, version=version),
+            submitted_by="dev-admin",
+            credential_source=CredentialSource.BYO_API_KEY,
+        )
+
+    unrecorded = trial_read(await session.get(Trial, unrecorded_id), viewer)
+    recorded = trial_read(await session.get(Trial, recorded_id), viewer)
+
+    assert unrecorded.leaderboard_unrecorded is not None
+    assert unrecorded.leaderboard_unrecorded.model_dump() == {
+        "reason": "cli_version_missing",
+        "text": "The CLI or its version was not recorded.",
+    }
+    assert recorded.leaderboard_unrecorded is None

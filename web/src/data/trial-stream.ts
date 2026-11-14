@@ -16,6 +16,7 @@ import {
 import { z } from "zod";
 
 import { API_BASE_URL } from "@/lib/api-base";
+import { unrecordedReasonWireSchema } from "@/lib/leaderboard-unrecorded";
 import { mergeRewardDetails, rewardDetailsFromCriteria } from "@/lib/verifier";
 import { readTaskGradingType } from "@/lib/task-toml";
 import { fetchTaskFile } from "@/data/dataset-client";
@@ -1196,6 +1197,7 @@ const trialExceptionSchema = z
     exception_type: z.string().nullable().optional(),
     score_reason: z.enum(["no_answer"]).nullable().optional(),
     no_answer_counts: z.boolean().optional(),
+    leaderboard_unrecorded: unrecordedReasonWireSchema.nullable().optional(),
     human_preference: humanPreferenceWireSchema.nullable().optional(),
     attempt_failure: z
       .object({
@@ -1463,6 +1465,8 @@ export async function fetchTrialVerifier(
       trialExceptionSchema.safeParse(detailPayload).data?.no_answer_counts ?? false,
     attemptFailure:
       trialExceptionSchema.safeParse(detailPayload).data?.attempt_failure ?? null,
+    leaderboardUnrecorded:
+      trialExceptionSchema.safeParse(detailPayload).data?.leaderboard_unrecorded ?? null,
     machineResultRole:
       retry?.human_preference?.machine_result_role ?? null,
     reviewEnabled: retry?.human_preference?.review_enabled ?? false,

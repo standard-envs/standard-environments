@@ -4578,6 +4578,8 @@ async def _run_evaluation_config_backfill(args: argparse.Namespace) -> int:
         f"{verb}={report.projected} unresolved={report.unresolved} "
         f"raced={report.raced}"
     )
+    for reason, count in sorted(report.unresolved_reasons.items()):
+        print(f"  unresolved because {reason}: {count}")
     for trial_id in report.unresolved_trial_ids[:50]:
         print(f"  unresolved: {trial_id}")
     for trial_id in report.raced_trial_ids[:50]:
