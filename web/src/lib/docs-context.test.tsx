@@ -399,6 +399,8 @@ it("retains a selected passage during same-path navigation with follow enabled",
 });
 
 it("preserves a legacy fragment passage when revealing a fallback route", /** Canonicalize the selected legacy fragment into docsBlock on navigation. */ () => {
+  // Started on /registry until #1791 removed it; that was a registered route that does not host
+  // run setup, the same as /campaigns, and the push to /tasks below only follows a fallback.
   navigation.pathname = "/campaigns"; window.history.replaceState(null, "", "/campaigns?docs=starting-runs#agent");
   render(<DocsProvider><Workspace /></DocsProvider>);
   fireEvent.click(screen.getByText("Show setup"));
@@ -872,6 +874,11 @@ it("gives every settings section a target gated like the section itself", /** Ho
   expect(docsTargetAccessible("settings-plugins", {})).toBe(true);
   expect(docsTargetAccessible("settings-dataset-imports", { isAdmin: true })).toBe(true);
   expect(docsTargetAccessible("settings-dataset-imports", {})).toBe(false);
+});
+
+it("ignores the registry binding an installation's leftover Registry guide still holds", /** A guide imported before #1791 keeps its registry key, and the reader offers nothing for it. */ () => {
+  for (const capabilities of [{}, { isAdmin: true, isOwner: true, canWrite: true }]) expect(docsTargetAccessible("registry", capabilities)).toBe(false);
+  expect(docsRouteTarget("/registry")).toBeUndefined();
 });
 
 it("opens a collapsed details disclosure when revealing harnesses-integration and maps /harnesses/versions to harnesses-mine", /** Expand closed details targets on reveal and treat saved private versions as My harnesses hosts. */ async () => {

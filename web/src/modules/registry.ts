@@ -79,6 +79,11 @@ export function getModule(id: string): AnyModuleManifest | undefined {
   return MODULE_REGISTRY[id];
 }
 
+/**
+ * Every manifest in registration order, a duplicate id included.
+ * The Registry page was its one app caller (#1791); it stays because the contract tests need this
+ * list to catch a duplicate id, which `MODULE_REGISTRY` silently collapses.
+ */
 export function listModules(): readonly AnyModuleManifest[] {
   return MODULES;
 }
