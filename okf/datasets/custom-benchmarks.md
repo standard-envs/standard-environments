@@ -454,8 +454,8 @@ between the leaderboard and the task list, through `landing/src/lib/public-bench
 the section is absent, and so it is for a part whose `domains` is empty because no task has a domain label: that part has
 no slice to draw and reports nothing. The part is read as the writer stored it, like every other part, with no validator. The tables draw
 first, and a part the section cannot draw hides only the section and reports with `console.error`. A pie counts each domain's
-tasks, and its centre counts only the labelled tasks. A line under it says how many tasks have no domain and that the pie
-leaves them out. The domain with the most tasks is picked on load, and a click on its button or slice picks another. A bar
+tasks, and its centre counts only the labelled tasks. Tasks with no domain stay out of the pie with no line printed about
+them (`unlabelled` stays in the part). The domain with the most tasks is picked on load, and a click on its button or slice picks another. A bar
 chart shows each model's mean on one listed capability of the picked domain, `means[i]` belonging to `models[i]`. A model
 with no entry has no bar, and a partial one's bar carries no note: its hover card gives "3 of 10 tasks scored", never "ran". A domain with no listed capability
 says so instead of bars, and so does a listed capability that no model has a score on. The section has no caption and its

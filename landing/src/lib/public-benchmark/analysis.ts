@@ -204,7 +204,6 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader) {
   const domainCard = el(doc, "div", "domainCard", cardTitle, cardText, cardFigures);
   domainCard.setAttribute("aria-hidden", "true");
   const domainTable = el(doc, "div", "domainTableWrap");
-  const note = el(doc, "div", "");
   const barTitle = el(doc, "h3", "");
   const chips = el(doc, "div", "pairChips");
   chips.setAttribute("role", "group");
@@ -217,7 +216,7 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader) {
     el(doc, "h2", "", "Analysis"),
     el(doc, "div", "analysisTiles",
       el(doc, "div", "analysisTile pieTile", el(doc, "h3", "", "Tasks by domain"),
-        el(doc, "div", "pieLayout", el(doc, "div", "pieSide", pieFrame, domainCard), domainTable), note),
+        el(doc, "div", "pieLayout", el(doc, "div", "pieSide", pieFrame, domainCard), domainTable)),
       el(doc, "div", "analysisTile barTile", barTitle, chips, noPairs, barBox, scoreTable)));
   section.hidden = true;
 
@@ -308,10 +307,6 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader) {
     total.textContent = String(sum);
     redraw(domainTable, domainRows(analysis, t, sum, domain.key));
     fillCard(analysis);
-    const unlabelled = analysis.unlabelled;
-    note.replaceChildren(...(unlabelled > 0
-      ? [el(doc, "p", "unlabelledNote", `${unlabelled} more ${unlabelled === 1 ? "task has" : "tasks have"} no domain label, so the pie leaves ${unlabelled === 1 ? "it" : "them"} out.`)]
-      : []));
     barTitle.textContent = `Scores in ${label}`;
     chips.setAttribute("aria-label", `Capabilities in ${label}`);
     redraw(chips, ...listed.map(each => {

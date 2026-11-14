@@ -86,7 +86,6 @@
 .analysisTiles { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 16px; align-items: start; margin-top: 12px; }
 .analysisTile { min-width: 0; padding: 18px 20px 20px; border: 1px solid var(--rule); border-radius: 10px; background: var(--raised); }
 .analysisTile h3 { margin: 0; font-size: 16px; font-weight: 650; }
-.unlabelledNote { margin: 12px 0 0; color: var(--muted); font-size: 13px; line-height: 1.45; }
 .pieLayout { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 20px; align-items: start; margin-top: 14px; }
 .pieSide { display: grid; gap: 12px; }
 .pieFrame { position: relative; width: 200px; aspect-ratio: 1; }

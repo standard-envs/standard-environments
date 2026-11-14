@@ -115,14 +115,15 @@ test("the domain table lists each domain's tasks and share, with its definition 
   assert.equal(section(root).querySelector(".unlabelledNote"), null);
 });
 
-test("the pie's centre counts the labelled tasks it draws, and unlabelled tasks are told apart from it", async () => {
+test("the pie's centre counts the labelled tasks it draws, with no note about the unlabelled ones", /** Unlabelled tasks leave the pie with nothing printed about them. */ async () => {
   const content = fixture("public-analysis-part.json");
   content.unlabelled = 4;
   const { root, view, charts } = page();
   view.setParts([...parts(), analysisPart(content)], true);
   await settle();
   assert.equal(section(root).querySelector(".pieTotal").textContent, "330labelled tasks");
-  assert.equal(section(root).querySelector(".unlabelledNote").textContent, "4 more tasks have no domain label, so the pie leaves them out.");
+  assert.equal(section(root).querySelector(".unlabelledNote"), null);
+  assert.doesNotMatch(section(root).textContent, /no domain label|leaves (it|them) out/);
   assert.equal(chartOf(charts, "pie").last.series[0].data.length, 12);
 });
 
