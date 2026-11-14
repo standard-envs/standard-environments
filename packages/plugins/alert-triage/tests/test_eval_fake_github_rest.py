@@ -277,7 +277,7 @@ def test_a_mint_asking_for_a_level_github_does_not_have_is_refused(wired, permis
     assert wired.fake.answer(call).status == 422
 
 
-def test_a_credential_sent_without_the_bearer_scheme_is_refused_everywhere(wired):
+def test_a_bare_credential_is_refused_everywhere_and_the_token_scheme_gh_sends_is_taken(wired):
     """A bare assertion, a bare minted token and a bare sign-in are each 401; `token <value>` is `gh`'s own scheme."""
     wired.fake.open_pull(REPO, 7, head="bot/x", title="t")
     token = wired.app().token(REPO, READ)

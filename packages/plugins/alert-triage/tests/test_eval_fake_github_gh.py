@@ -540,3 +540,15 @@ def test_a_create_input_of_the_wrong_type_is_refused_and_opens_nothing(world, wr
 
     assert refused["errors"] and world.logged()[-1]["refused"] == "BAD_VARIABLE"
     assert world.replay("create-pull-request-for-branch")["data"]["repository"]["pullRequests"]["nodes"] == []
+
+
+def test_a_branch_view_leaves_out_a_pull_request_from_another_branch(world):
+    """`gh pr view <branch>` and the create's check get the asked branch's pull request and no other."""
+    world.fake.open_pull(REPO, 1, head=HEAD, base=BASE, title="the asked branch")
+    world.fake.open_pull(REPO, 2, head=BASE, title="another branch")
+
+    viewed = world.replay("view-pull-request-for-branch", headRefName=HEAD)
+    checked = world.replay("create-pull-request-for-branch", headRefName=HEAD)
+
+    for answer in (viewed, checked):
+        assert [node["number"] for node in answer["data"]["repository"]["pullRequests"]["nodes"]] == [1]
