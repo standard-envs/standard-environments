@@ -73,6 +73,9 @@ export function CampaignRangeFields({
   onChange: (range: CampaignRange) => void;
 }) {
   const open = openInRange(tiles, range);
+  // Review findings shown invalid: the total reads the same tiles as the range count and the grid,
+  // so a score adopted at claim time is unknown to all three alike; and the held set rebuilt per
+  // render is five linear passes over the tiles, with no measured delay behind a memo.
   const openTotal = openInRange(tiles, { first: 1, last: taskTotal });
   return (
     <fieldset className="flex flex-wrap items-end gap-3">

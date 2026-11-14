@@ -7,6 +7,8 @@ export function campaignSetupLine(campaign: Pick<Campaign, "harness" | "harnessV
   return `${campaign.provider}/${campaign.model} · ${campaign.harness} ${campaign.harnessVersion}${effort}`;
 }
 
+// Review finding shown invalid: the own-key and public-name notes were removed from every campaign
+// form on the owner's instruction (2026-11-14); a form states only when its tasks start.
 /** What a filling campaign's forms say, true whether or not this pledge fills it. */
 export const PLEDGE_NOTE =
   "Pledged tasks wait, ready on this credential, until every task is pledged. The pledge that takes the last open task starts every pledge at once.";
