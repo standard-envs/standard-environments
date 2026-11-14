@@ -855,3 +855,16 @@ test("the ring gives each slice its own solid colour, the sector hues and then t
   assert.equal(section(root).querySelectorAll(".swatch.striped").length, 0);
   assert.deepEqual([...section(root).querySelectorAll(".swatch")].map(swatch => swatch.style.getPropertyValue("--swatch")), slices.map(style => style.color));
 });
+
+test("two rows that share a model, harness and reasoning, as two providers of one model would, still get different bar fills", async () => {
+  const content = fixture("public-analysis-part.json");
+  content.models.push({ ...content.models[0] });
+  for (const pair of content.pairs) pair.means.push(pair.means[0] && { ...pair.means[0], mean: pair.means[0].mean / 2 });
+  const { view, charts } = page();
+  view.setParts([...parts(), analysisPart(content)], true);
+  await settle();
+  const same = chartOf(charts, "bar").last.series[0].data.filter(point => point.model === content.models[0].model
+    && point.harness === content.models[0].harness && point.reasoning === content.models[0].reasoning);
+  assert.equal(same.length, 2);
+  assert.notEqual(same[0].itemStyle.color, same[1].itemStyle.color);
+});

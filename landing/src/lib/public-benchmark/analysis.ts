@@ -114,10 +114,14 @@ const barFill = (index: number, t: Tokens) => {
 };
 /** A row's identity: its model, harness and reasoning. */
 const rowKey = (row: { model: string; harness: string; reasoning: string }) => [row.model, row.harness, row.reasoning].join("\u0000");
-/** Each row's colour slot, from its identity's place among the part's rows sorted, so a rank or a pick never moves it. */
+/** Each row's colour slot by its place in `models`, from its identity's place among the part's rows sorted, so a rank or a
+ *  pick never moves it; rows with one identity, as two providers of one model have, take the next slots in `models` order. */
 // A row joining or leaving the part can shift the slots that sort after it. Distinct colours for every row need slots
-// from the current rows; a slot hashed from the name alone would let two rows share a colour, which the owner ruled out.
-const rowSlots = (analysis: PublicAnalysis) => new Map(analysis.models.map(rowKey).sort().map((key, index) => [key, index]));
+// from the current rows, since a slot hashed from the identity alone can collide and give two rows one colour.
+const rowSlots = (analysis: PublicAnalysis) => new Map(analysis.models
+  .map((row, index) => ({ key: rowKey(row), index }))
+  .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : a.index - b.index))
+  .map(({ index }, slot) => [index, slot]));
 
 /** A hover card's frame in the page's raised panel. */
 function tipFrame(t: Tokens) {
@@ -141,7 +145,7 @@ const labelOf = (analysis: PublicAnalysis, axis: "domain" | "capability", key: s
 const pairName = (analysis: PublicAnalysis, pair: AnalysisPair) => `${labelOf(analysis, "domain", pair.domain)} · ${labelOf(analysis, "capability", pair.capability)}`;
 /** Each model with an entry on *pair*, best mean first; a model with no entry has no bar. */
 const scores = (analysis: PublicAnalysis, pair: AnalysisPair) => analysis.models
-  .flatMap((model, index) => (pair.means[index] ? [{ ...model, ...pair.means[index]! }] : []))
+  .flatMap((model, index) => (pair.means[index] ? [{ ...model, ...pair.means[index]!, index }] : []))
   .sort((a, b) => b.mean - a.mean);
 
 /** *pair*'s scores as a table in *doc*: the bars' text for a screen reader, and shown in their place when the charts fail. */
@@ -214,7 +218,7 @@ function barOption(analysis: PublicAnalysis, pair: AnalysisPair, t: Tokens, anim
       label: { show: true, position: "top", distance: 4, color: t.fg, fontFamily: t.font, fontSize: 12, fontWeight: 600, formatter: (point: { value: number }) => point.value.toFixed(2) },
       data: rows.map((row): Bar => ({
         value: row.mean, model: row.model, harness: row.harness, reasoning: row.reasoning, scored: row.scored,
-        itemStyle: { ...barFill(slots.get(rowKey(row))!, t), borderRadius: row.mean < 0 ? [0, 0, 3, 3] : [3, 3, 0, 0] },
+        itemStyle: { ...barFill(slots.get(row.index)!, t), borderRadius: row.mean < 0 ? [0, 0, 3, 3] : [3, 3, 0, 0] },
         ...(row.mean < 0 ? { label: { position: "bottom" } } : {}),
       })),
     }],
