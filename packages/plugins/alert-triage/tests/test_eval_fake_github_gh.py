@@ -665,6 +665,7 @@ def test_a_thread_holds_its_comments_in_order_and_each_address_ends_with_its_own
     assert root["url"] == f"https://github.com/{REPO}/pull/1864#discussion_r{first}"
     assert reply["url"].endswith(f"#discussion_r{replied.body['id']}") and reply["body"] == "Fixed in abc1234."
     assert (thread["isResolved"], thread["path"], thread["startLine"], thread["line"]) == (False, "README.md", 1, 3)
+    assert thread["isOutdated"] is False
     assert world.logged()[-2] | {"seq": 0, "time": 0} == {
         "seq": 0,
         "time": 0,
