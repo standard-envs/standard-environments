@@ -266,6 +266,7 @@ def test_an_uncapped_gate_runs_at_a_lower_priority_with_pools_held_to_a_lane(
         monkeypatch.delenv(name)
     bounded_suite.enter(GATE)
     assert {os.environ[pool] for pool in bounded_suite.POOLS} == {"1"}
+    assert os.environ[bounded_suite.SHARE] == "1536"
 
 
 @pytest.mark.parametrize(
