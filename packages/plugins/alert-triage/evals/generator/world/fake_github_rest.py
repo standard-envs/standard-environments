@@ -11,7 +11,7 @@ from typing import Any
 
 import jwt
 from exchange import Access, Answer, Call, Log, stamp
-from fake_github_gh import Gh, Git, new_pull
+from fake_github_gh import SCOPES, Gh, Git, new_pull
 
 # Review (headless, 2026-11-14), not changed: this is no cap of ours. It is GitHub's rule for an
 # assertion ("The time must be no more than 10 minutes into the future", its JWT page), the one
@@ -24,6 +24,10 @@ NOT_FOUND = {"message": "Not Found", "documentation_url": "https://docs.github.c
 BAD_CREDENTIALS = {"message": "Bad credentials", "documentation_url": "https://docs.github.com/rest", "status": "401"}
 FORBIDDEN = {"message": "Resource not accessible by integration", "status": "403"}
 PULL_DOCS = "https://docs.github.com/rest/pulls/pulls#get-a-pull-request"
+
+#: GitHub's words for a workflow-file push it refuses, from memory of real pushes and not recorded.
+OAUTH_WORKFLOW = "refusing to allow an OAuth App to create or update workflow `%s` without `workflow` scope"
+APP_WORKFLOW = "refusing to allow a GitHub App to create or update workflow `%s` without `workflows` permission"
 
 
 class GithubRest:
@@ -120,6 +124,18 @@ class GithubRest:
                 return None
             level: Access = token["permissions"].get("contents", "none")  # a mint takes `read` or `write` only
             return level if repo in token["repositories"] else "none"
+
+    def workflow_refusal(self, secret: str, repo: str) -> str | None:
+        """What GitHub says to a push by `secret` that changes a workflow file (`%s` for the file);
+        None for a sign-in whose scopes hold `workflow` and an App token minted with `workflows: write`."""
+        with self._lock:
+            token = self._tokens.get(secret)
+            if secret in self._users:
+                # Review (headless, 2026-11-14), not changed: one scope list for every sign-in. The plugin
+                # refuses a grant holding `workflow` (`github_sign_in.py:63`), so no sign-in here differs.
+                return None if "workflow" in SCOPES.split(", ") else OAUTH_WORKFLOW
+            may = token and repo in token["repositories"] and token["permissions"].get("workflows") == "write"
+            return None if may else APP_WORKFLOW
 
     def answer(self, call: Call) -> Answer:
         """Answer one request, one at a time, and log it without any token it carried or returned."""
