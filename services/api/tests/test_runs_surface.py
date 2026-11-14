@@ -1539,6 +1539,27 @@ async def test_a_run_names_the_benchmark_pinning_its_version_or_a_newer_one(
     newer = await _task_version(session, first, 3)
     pin = await session.get(CanonicalDatasetTask, (dataset, 0))
     pin.task_id, pin.task_digest = pinned.task_id, pinned.digest
+    # A second publication pins the same version: the lower dataset id is the one named.
+    other = await _publication(session, name="second", seed="second", task_count=1)
+    session.add(
+        CanonicalDatasetTask(
+            dataset_id=other,
+            ordinal=0,
+            source_task_id="upstream-second-0",
+            harbor_name="harbor/second-0",
+            bundle_path="tasks/second/0",
+            task_id=pinned.task_id,
+            task_digest=pinned.digest,
+            bundle_manifest_digest=_digest("second-bundle"),
+            step_count=1,
+            verifier_environment_mode="separate",
+            environment_type="docker",
+            criterion_count=1,
+            dimensions=["reward"],
+            app_identities=[],
+        )
+    )
+    lowest = {dataset: "lineage", other: "second"}[min(dataset, other)]
     fork = Task(
         org=RUNNER,
         name=f"{first.name}-fork",
@@ -1574,10 +1595,10 @@ async def test_a_run_names_the_benchmark_pinning_its_version_or_a_newer_one(
     page = await _page(client, RUNNER)
 
     assert {label: _row(page, job)["dataset_name"] for label, job in jobs.items()} == {
-        "older version": "lineage",
-        "pinned version": "lineage",
+        "older version": lowest,
+        "pinned version": lowest,
         "newer version": None,
-        "returned fork": "lineage",
+        "returned fork": lowest,
         "unpinned": None,
         "no task": None,
     }
