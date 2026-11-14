@@ -47,3 +47,10 @@
   status: pass
   method: "Read the Call models passage of the note against test_each_curl_carries_the_headers_and_body_its_protocol_needs and REQUEST_PARTS in test_call_models_guide.py, and the two curl blocks in settings-api-keys.json (headers content-type and anthropic-version, body fields model, max_tokens, messages). Did not re-read the rest of the note."
   details: "Says each curl keeps its protocol's headers and body fields, with the Anthropic version taken from ANTHROPIC_VERSION in ge_core.credentials.live_probe (review finding on #1872 round 5)."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/lane-1795"
+  at: "2026-11-14T21:11:56Z"
+  kind: reread
+  status: pass
+  method: "Read the Call models passage of the note against test_the_openrouter_model_rule_is_said_once_before_the_curl_examples and the curl-p and url-model blocks in settings-api-keys.json (the OpenRouter vendor rule now sits in curl-p, before the first curl, and was removed from url-model). Did not re-read the rest of the note."
+  details: "Says the host note and the OpenRouter model-id rule (said once) come before the first example (review finding on #1872 round 7)."

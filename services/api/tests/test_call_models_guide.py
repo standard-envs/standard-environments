@@ -199,6 +199,15 @@ def test_the_guide_says_where_another_installations_address_comes_from() -> None
     )
 
 
+def test_the_openrouter_model_rule_is_said_once_before_the_curl_examples() -> None:
+    """A reader copying a curl has already read that an OpenRouter id has a vendor."""
+    blocks = _section("settings-api-keys-call-models")
+    ids = [b["id"] for b in blocks]
+    said = [b["id"] for b in blocks if "starts with the vendor" in _prose([b])]
+    assert len(said) == 1
+    assert ids.index(said[0]) < min(ids.index(block) for block, _ in CURLS.values())
+
+
 def test_the_guide_keeps_calls_only_while_recording_is_on() -> None:
     """The retention claim names the recording switch the Call records section has."""
     claim = _prose([_block("settings-api-keys-call-models-p")])

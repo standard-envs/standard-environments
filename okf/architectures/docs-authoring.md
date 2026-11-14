@@ -61,8 +61,9 @@ its own gateway uses the address its Credentials lines show. `test_call_models_g
 each protocol's `export` lines against what `saved_key_route` yields and its `curl` route, each in
 that protocol's own block, that each `curl` keeps its protocol's headers (the Anthropic one sends
 `ANTHROPIC_VERSION`) and body fields, each refusal's table row (status and message) against the
-status the gateway source sends it with, that the host note comes before the first example, and that
-the section keeps calls as records only while recording is on. The Credentials lines open the section
+status the gateway source sends it with, that the host note and the rule that an OpenRouter model id
+starts with its vendor (said once) come before the first example, and that the section keeps calls
+as records only while recording is on. The Credentials lines open the section
 through the `ui.openGuide` action.
 The API keys page opens the guide from its top with `?docs=settings-api-keys`
 (`guideHref` in `web/src/lib/guide-links.ts`).
