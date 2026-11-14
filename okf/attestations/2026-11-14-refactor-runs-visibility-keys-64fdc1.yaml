@@ -26,3 +26,10 @@
   status: unknown
   method: "Dependency-only: Searched the body for job_visible_to, run_visibility, security_approved, visible and audience; the only hit outside frontmatter is the sources line (344) and a revalidation sentence (992) unrelated to run reads. Nothing else was read."
   details: "Named because run_visibility.py is a source; unapproved generated runs stay out of the visitor and signed-in audiences as before."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/runs-visibility-keys"
+  at: "2026-11-14T22:55:07Z"
+  kind: reread
+  status: pass
+  method: "Re-read the run-keys paragraph after the merge with origin/main against run_visibility.py (AUDIENCES, run_audience, _run_lineage with its IS NOT TRUE step, run_audience_keys, run_live_checks, viewer_run_keys, keyed_runs_visible) and benchmark_access.py (same_task_step, shared_job, shared_group, private_group, unapproved_group, benchmark_grant via task_access.public_benchmark); test_run_audience_keys.py passes 32 of 32. The rest of the note was not re-read."
+  details: "The live-check sentence now also names a step to a task-less legacy parent with no source trial, which shared_job follows only for a reader of the job's task."
