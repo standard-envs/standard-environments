@@ -7,7 +7,7 @@ import logging
 import time
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Any
 from uuid import UUID
 
@@ -67,9 +67,12 @@ from ge_api.services.trial_policy import (
 )
 from ge_core.harbor.attempt_outcome import NO_ANSWER, SCORE_REASON_KEY
 from ge_core.models.trial import RewardStatus
+from ge_core.process_logging import info_line
 from ge_core.reward_map import project_reward, sentinel_scores
 
 logger = logging.getLogger(__name__)
+#: `drain`'s timing line, which production reads in every process.
+_drain_line = info_line(f"{__name__}.drain")
 
 #: Immediate retries of a projection that hit a lock timeout, deadlock or
 #: serialization failure; any other error is a bug, recorded on the queue row.
@@ -847,46 +850,54 @@ def _lap(laps: dict[str, float], step: str) -> Iterator[None]:
 async def drain(session: AsyncSession, queued: Sequence[Any]) -> int:
     """Project *queued* rows per family, mark the boards holding them, ask for their
     rebuild after commit and move campaign cells; returns the failures."""
-    laps: dict[str, float] = {}
-    sent = 0
+    tally = _Tally()
 
     def count(*_args: object) -> None:
         """Count one statement the drain's connection sends."""
-        nonlocal sent
-        sent += 1
+        tally.statements += 1
 
-    # Review (pre-push 2026-11-14, take the connection only once rows remain) does not
-    # hold: every caller (project_pending, _project_families, testing.drain_score_queue)
-    # has just run a statement on this session, so this returns the connection it holds.
+    # Review (take the connection only once rows remain) does not hold: every caller
+    # (project_pending, _project_families, testing.drain_score_queue) has just run a
+    # statement on this session, so this returns the connection it holds.
     connection = (await session.connection()).sync_connection
     started = time.monotonic()
     sa.event.listen(connection, "before_cursor_execute", count)
     try:
-        failed, families, jobs = await _drain(session, queued, laps)
+        return await _drain(session, queued, tally)
     finally:
         sa.event.remove(connection, "before_cursor_execute", count)
-    if families:
-        logger.info(
-            "score drain families=%d jobs=%d statements=%d skip_ms=%d projection_ms=%d "
-            "run_lock_ms=%d marks_ms=%d campaign_ms=%d comparisons_ms=%d total_ms=%d",
-            families,
-            jobs,
-            sent,
-            *(round(laps.get(step, 0.0) * 1000) for step in DRAIN_STEPS),
-            round((time.monotonic() - started) * 1000),
-        )
-    return failed
+        # Logged for any call given rows, raised or not, with what it counted so far.
+        if queued:
+            _drain_line.info(
+                "score drain families=%d jobs=%d statements=%d skip_ms=%d "
+                "projection_ms=%d run_lock_ms=%d marks_ms=%d campaign_ms=%d "
+                "comparisons_ms=%d total_ms=%d",
+                tally.families,
+                len(tally.projected),
+                tally.statements,
+                *(round(tally.laps.get(step, 0.0) * 1000) for step in DRAIN_STEPS),
+                round((time.monotonic() - started) * 1000),
+            )
+
+
+@dataclass
+class _Tally:
+    """What one `drain` call has counted, readable even after it raised."""
+
+    laps: dict[str, float] = field(default_factory=dict)
+    families: int = 0
+    projected: set[UUID] = field(default_factory=set)
+    statements: int = 0
 
 
 #: The steps `drain` times, in the order its line logs them.
 DRAIN_STEPS = ("skip", "projection", "run_lock", "marks", "campaign", "comparisons")
 
 
-async def _drain(
-    session: AsyncSession, queued: Sequence[Any], laps: dict[str, float]
-) -> tuple[int, int, int]:
-    """`drain`'s work, timing each step into *laps*; returns the failures, the families
-    held after the unscored skip and the jobs projected."""
+async def _drain(session: AsyncSession, queued: Sequence[Any], tally: _Tally) -> int:
+    """`drain`'s work, timing each step and counting its families and projected jobs
+    into *tally*; returns the failures."""
+    laps = tally.laps
     # Imported here because the board reads leaderboards, whose modules import this one.
     from ge_api.services.analyze_parts import SCORE
     from ge_api.services.analyze_rebuild import request_rebuilds
@@ -906,10 +917,11 @@ async def _drain(
         queued = await skip_unscored(session, queued)
     looping = time.monotonic()
     failed = 0
-    projected: set[UUID] = set()
+    projected = tally.projected
     by_family: dict[tuple[str, str], list[Any]] = {}
     for row in queued:
         by_family.setdefault((row.task_org, row.task_name), []).append(row)
+    tally.families = len(by_family)
     for (org, name), rows in sorted(by_family.items()):
         ids = [row.queue_id for row in rows]
         error: Exception | None = None
@@ -1034,7 +1046,7 @@ async def _drain(
         await follow_queued_jobs(session, projected)
     with _lap(laps, "comparisons"):
         await follow_comparisons(session, projected)
-    return failed, len(by_family), len(projected)
+    return failed
 
 
 #: The queue row columns a drain reads.
