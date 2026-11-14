@@ -200,7 +200,8 @@ Runs-page headers omit internal SPEC badges, and run-group concurrency copy omit
 
 Global Runs and public/custom benchmark Runs tabs share four-item scroll viewports for
 individual runs and in-progress benchmark, task and run lists. Each archive run includes
-its diagnostic row in its measured height; headers stay visible and page controls remain
+its diagnostic row in its measured height, and each run group its panel row, both through
+`heightWithDetailRows` in `four-row-scroll.tsx`; headers stay visible and page controls remain
 outside the viewport. Page and filter changes start at the top. Void/failed trial links in
 child-job and execution-lineage details use the same four-item limit, retaining every link.
 Main task/catalog lists and Analyze views keep their existing behavior.

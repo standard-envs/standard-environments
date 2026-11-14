@@ -40,3 +40,17 @@
   status: unknown
   method: "Dependency-only: run-submission.md gained one sentence on where an opened run group's panel sits in the runs table. Searched the body for run-groups-table, expanded or opened group, Tasks cell and FourRowScroll; none describes that panel. Not re-read otherwise."
   details: "No note text changes."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/1818-run-group-columns"
+  at: "2026-11-14T16:35:42Z"
+  kind: reread
+  status: pass
+  method: "Read the Runs-tabs four-item viewport paragraph against runs-table.tsx (runRowHeight now calls heightWithDetailRows with data-run-row), run-groups-table.tsx (groupRowHeight with data-group-row) and four-row-scroll.tsx, with runs-lists-scroll.test.tsx, run-groups-scroll.test.tsx and the new four-row-scroll.test.tsx case (all green). The rest of the note was not re-read."
+  details: "The run and run-group tables measure a row with its detail rows through one helper, heightWithDetailRows; run heights are unchanged."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/1818-run-group-columns"
+  at: "2026-11-14T16:36:40Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: run-outcome-classification.md gained a clause on how the runs and run-group tables measure a row with its detail rows. Searched the body for four-row, runs table, run-groups, run group, viewport and heightWithDetailRows; the one run-group match (line 86) is about Analyze board grader keys, not the table viewport. Not re-read otherwise."
+  details: "No note text changes."

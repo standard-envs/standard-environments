@@ -2727,6 +2727,9 @@ it.each([
   expect(panelRow.cells).toHaveLength(1);
   expect(panelRow.cells[0]).toHaveAttribute("colspan", String(columns));
   expect(panelRow.cells[0]).toHaveClass("[overflow-wrap:anywhere]");
+  expect(within(panelRow).getByText(/selected tasks/).closest("div")).toHaveClass("[contain:inline-size]");
+  expect(panelRow.cells[0].id).not.toBe("");
+  expect(summary).toHaveAttribute("aria-controls", panelRow.cells[0].id);
   expect(within(groupRow).queryByText("open durable group")).toBeNull();
   expect(within(panelRow).getByText("open durable group")).toBeInTheDocument();
 
