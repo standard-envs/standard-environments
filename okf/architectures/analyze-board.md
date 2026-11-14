@@ -1217,9 +1217,11 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   read fails, the names show without them. Every board kind with a Sector section.
 - **The composition card has no label columns and no capability drill (2026-11-13).** The
   table's columns are Sector, Tasks and Share, and the pie's hover card shows tasks and share.
-  The web dropped two columns, with their "?" cards. "Unsure labels" counted primary labels
-  under `TAXONOMY_CONFIDENCE_BAR` (0.75), a score the classifier reports for its own label and
-  not a measured accuracy. "Also tagged here" counted secondaries at 0.90 or more.
+  Share divides a sector's tasks by every sector's tasks plus the unlabelled: the board's
+  tasks on an axis with primaries, and all sector memberships on one without. The web
+  dropped two columns, with their "?" cards. "Unsure labels" counted primary labels under
+  `TAXONOMY_CONFIDENCE_BAR` (0.75), a score the classifier reports for its own label and not
+  a measured accuracy. "Also tagged here" counted secondaries at 0.90 or more.
   `analyze_sectors` still writes `low_confidence` and `also` on each term until a follow-up
   change stops it. The web schema no longer names them, and zod strips unknown keys, so a
   stored board with or without them parses. The scores card replaced the "Capability inside
@@ -1228,7 +1230,9 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   follows the composition card on every board kind whose Sector section passes the gate. It
   has one chip per `cross` pair, in `cross` order (largest first). A chip names the domain and
   capability, gives the pair's task count and shows both registry definitions on hover
-  (`SectorName`). The largest pair is selected first. The pick is the card's own state, so a
+  (`SectorName`). A term's name is the board axis's label, else the taxonomy registry's
+  (`useDefinitions("label")`), since a board can pass the gate with pairs while under half
+  its tasks carry an axis, which then is not offered. The largest pair is selected first. The pick is the card's own state, so a
   lineup or pass-line change keeps it, and a pick a rebuild drops falls back to the first.
   `board-charts.pairScores` builds the bars: each run group's pair mean goes through
   `ranked(v, rows, "reward")`, so colours, labels, lineup marks and cross-card hover match
@@ -1236,9 +1240,11 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   the lineup until it is pressed, so `pairScores` takes the run groups from `scopeIds` as
   the ranked cards do. A run group with no cell for the pair has no bar, and a lineup member
   without one is named under the chart. A bar over fewer of the pair's tasks than the chip's
-  count prints "ran n of N tasks" beside its value, the note the board's other ranked bars
-  use for partial coverage, and every bar's hover card has a Tasks line, "n of N". A board
-  stored before cells carried `n_tasks` draws its bars with neither. Each chip's accessible
+  count prints "scored on n of N tasks" beside its value, and every bar's hover card has a
+  Scored tasks line, "n of N". `n_tasks` counts reward cells, which come only from scored
+  attempts, so a task the run group ran and only failed is outside it; the wording says
+  scored, not ran, for that reason. A board stored before cells carried `n_tasks` draws its
+  bars with neither. Each chip's accessible
   name is "Domain · Capability, N tasks", so the count never runs into the capability.
   `BoardCard` hands every `table` card a `draw` function that renders a built chart with the
   key and notes a chart card gets, and this card draws through it. With no pair of five tasks

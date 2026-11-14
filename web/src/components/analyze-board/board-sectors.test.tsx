@@ -27,8 +27,9 @@ vi.mock("@/data/custom-benchmarks-hooks", () => ({ useTaxonomyRegistry: () => re
 
 afterEach(() => { cleanup(); handed.length = 0; });
 
-/** The stored fixture with a sector section shaped as `analyze_sectors` writes it. */
-function view(): View {
+/** The stored fixture with a sector section shaped as `analyze_sectors` writes it; *axes* false is a board past the
+    gate where under half its tasks carry a domain or capability, so the build offers no axis but still writes pairs. */
+function view({ axes = true } = {}): View {
   const base = stored as unknown as Board;
   const [a, b] = base.configurations.map((c) => c.key);
   const term = (key: string, label: string, tasks: number) => ({ key, label, tasks, thin: tasks < 5, task_keys: [], low_confidence: 1, also: 0 });
@@ -41,7 +42,7 @@ function view(): View {
     ranks: [{ term: "s1", order: [a, b], shared: 20, tau: 1, reversal: false }, { term: "s2", order: [b, a], shared: 8, tau: -1, reversal: true }],
     balanced: [{ config: a, micro: 0.67, macro: 0.55, sectors: 2 }, { config: b, micro: 0.63, macro: 0.65, sectors: 2 }],
   });
-  const sectors = { gate: { ok: true, tasks: 33, labelled: 31, sectors: 2, min_tasks: 30, min_sectors: 3, thin: 5 }, axes: [axis("domain"), axis("capability")],
+  const sectors = { gate: { ok: true, tasks: 33, labelled: 31, sectors: 2, min_tasks: 30, min_sectors: 3, thin: 5 }, axes: axes ? [axis("domain"), axis("capability")] : [],
     // Largest first as the build writes them; the first pair has no cell for the second run group.
     cross: [{ domain: "s1", capability: "s1", tasks: 6, cells: [{ config: a, mean: 0.9, n_tasks: 6 }] },
       { domain: "s2", capability: "s1", tasks: 5, cells: [{ config: a, mean: 0.4, n_tasks: 5 }, { config: b, mean: 0.7, n_tasks: 5 }] }] };
@@ -222,6 +223,12 @@ it("offers a chip per domain and capability pair with its tasks, starts on the l
   expect(bars()).toEqual([[v.m.order[0], 0.9]]);
   // The count is a word apart in the chip's name, so a screen reader never runs it into the capability.
   expect(screen.getByRole("button", { name: "Second sector · First sector, 5 tasks" })).toBe(chips()[1]);
+});
+
+it("names a pair's terms by the registry's labels when the board offers no axis for them", () => {
+  render(<SectorScores v={view({ axes: false })} scope="lineup" draw={() => null} />);
+  expect(screen.getByRole("button", { name: "Second sector · First sector, 5 tasks" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /^s\d · s\d/ })).toBeNull();
 });
 
 it("redraws the bars for the pair clicked, best first, and leaves out a run group with no cell for the pair", () => {

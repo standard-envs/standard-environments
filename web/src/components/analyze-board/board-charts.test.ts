@@ -1275,13 +1275,14 @@ function pairBars(v: View) {
     [d.cfg, { label: series.label.formatter({ dataIndex, value: d.value }), tip: tooltip.formatter({ dataIndex, data: d }) }]));
 }
 
-it("marks a pair's bar over fewer than the pair's tasks with how many it ran, and gives every bar its count on hover", () => {
+it("marks a pair's bar over fewer than the pair's tasks with how many were scored, and gives every bar its count on hover", () => {
   const [a, b] = stored.configurations.map((c) => c.key);
   const bars = pairBars(withPair([{ config: a, mean: 0.5, n_tasks: 6 }, { config: b, mean: 0.9, n_tasks: 1 }]));
-  expect(bars[b].label).toBe("0.90 · ran 1 of 6 tasks");
+  // A task the run group only failed has no reward, so the count is of scored tasks, not of tasks it ran.
+  expect(bars[b].label).toBe("0.90 · scored on 1 of 6 tasks");
   expect(bars[a].label).toBe("0.50");
-  expect(bars[b].tip).toContain("1 of 6");
-  expect(bars[a].tip).toContain("6 of 6");
+  expect(bars[b].tip).toMatch(/Scored tasks[\s\S]*1 of 6/);
+  expect(bars[a].tip).toMatch(/Scored tasks[\s\S]*6 of 6/);
 });
 
 it("draws a pair's bars with no count on a board stored before its cells carried one", () => {

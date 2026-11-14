@@ -53,3 +53,17 @@
   status: pass
   method: "Re-read the sectors build bullet (terms, cross) against analyze_sectors.board_sectors (n_tasks on cross cells, the tie-break sort key) and the scores-card bullet against board-charts.pairScores (note and Tasks line), board-sectors.SectorScores (chip aria-label) and the cross schema in data/analyze-board.ts. The rest of the note was not re-read."
   details: "cross cells carry n_tasks and equal pairs sort by key; the scores card prints partial coverage beside a bar and the count in its hover card; chip accessible names separate the count."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-sector-score-bars"
+  at: "2026-11-14T03:39:39Z"
+  kind: reread
+  status: pass
+  method: "Read the sectors build bullet (lines 515-545) against analyze_sectors.board_sectors and analyze_queries.RAW (reward rows only for outcome_class scored with a non-null reward), and the Rules section's Sector bullets (1196-1256) against board-charts.pairScores, board-sectors.SectorMix and SectorScores (labelOf, useDefinitions), board-cards.CARDS and analyze-board.BoardCard. Diffed the note against origin/main: it removes only the label-column text and keeps every #1828 line. The rest of the note was not re-read."
+  details: "Merge of main (#1828, held boards) and bot round 4 (2026-11-13): scores-card bars say 'scored on n of N tasks' with a Scored tasks hover line, since n_tasks counts reward cells, which come only from scored attempts; chip names fall back to the registry label when the board offers no axis; composition Share's denominator stated per axis kind."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/feat-sector-score-bars"
+  at: "2026-11-14T03:39:40Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Analyze reads task labels by sector paragraph (848-857) against SectorMix's headers, the sectors zod schema and analyze_sectors, and the analyze status paragraph (733) that #1828 changed. Diffed against origin/main: only the label-column sentence is replaced. The rest of the note was not re-read."
+  details: "Merge of main (#1828): its run_in_progress line in the analyze status paragraph sits beside this PR's sector paragraph; neither changed the other."

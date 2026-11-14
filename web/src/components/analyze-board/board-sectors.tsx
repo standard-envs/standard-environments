@@ -8,11 +8,12 @@ import { type ChartHub, EChart } from "./echart";
 type Axis = NonNullable<View["m"]["d"]["sectors"]>["axes"][number];
 type Definitions = ReadonlyMap<string, string>;
 
-/** Each registry term's one-line definition keyed `axis|key`, from the taxonomy endpoint; empty while it loads or if it fails. */
-function useDefinitions(): Definitions {
+/** Each registry term's *field* (its one-line definition, or its label) keyed `axis|key`, from the taxonomy endpoint; empty
+    while it loads or if it fails. */
+function useDefinitions(field: "definition" | "label" = "definition"): Definitions {
   const registry = useTaxonomyRegistry();
-  return useMemo(() => new Map((registry.data?.axes ?? []).flatMap((a) => a.terms.map((t) => [`${a.axis}|${t.key}`, t.definition] as const))),
-    [registry.data]);
+  return useMemo(() => new Map((registry.data?.axes ?? []).flatMap((a) => a.terms.map((t) => [`${a.axis}|${t.key}`, t[field]] as const))),
+    [registry.data, field]);
 }
 
 /** A sector's name, with its registry definition on hover; every card that names a sector uses it. */
@@ -94,19 +95,20 @@ const pairKey = (p: { domain: string; capability: string }) => `${p.domain}|${p.
     a lineup or pass-line change and falls to the first pair when a rebuild drops it. *scope* is the card's All / Lineup switch. */
 export function SectorScores({ v, scope, draw }: { v: View; scope: string; draw: (built: Built) => ReactNode }) {
   const defs = useDefinitions();
+  const names = useDefinitions("label");
   const [picked, setPicked] = useState<string>();
   const cross = v.m.d.sectors?.cross ?? [];
-  // Review finding (headless review, the pick carries to another board) is the board's rule, not this card's: a switch to a
-  // board whose read is cached keeps every card mounted, so every card's metric, axis and All / Lineup pick carries the same way.
+  // Review finding (the pick carries to another board) is the board's rule, not this card's: a switch to a board whose
+  // read is cached keeps every card mounted, so every card's metric, axis and All / Lineup pick carries the same way.
   const pair = cross.find((p) => pairKey(p) === picked) ?? cross[0];
   // Keyed on the view, whose lineup and colours the bars read, and the pair and scope.
   const built = useMemo(() => (pair ? pairScores(v, pair, scope) : null), [v, pair, scope]);
   if (!built) return <p className="text-sm text-muted">No pair of a domain and a capability has five or more tasks on this board.</p>;
   const labels = new Map(v.m.d.sectors!.axes.flatMap((a) => a.terms.map((t) => [`${a.axis}|${t.key}`, t.label] as const)));
-  /** A term's label on *axis*, or its key when the board lists no such term. */
-  const labelOf = (axis: string, term: string) => labels.get(`${axis}|${term}`) ?? term;
+  /** A term's label on *axis*: the board's, else the registry's (a pair outlives an axis under half the tasks carry), else its key. */
+  const labelOf = (axis: string, term: string) => labels.get(`${axis}|${term}`) ?? names.get(`${axis}|${term}`) ?? term;
   return <div className="space-y-2">
-    {/* Review finding (headless review, the chip row has no cap) does not hold: Code rule 12 allows no cap without a
+    {/* Review finding (the chip row has no cap) does not hold: Code rule 12 allows no cap without a
         measured incident, none is recorded for pairs, and the row wraps rather than overflows. */}
     <div role="group" aria-label="Domain and capability" className="flex flex-wrap gap-1.5">{cross.map((p) =>
       <button key={pairKey(p)} type="button" aria-pressed={p === pair} aria-label={`${labelOf("domain", p.domain)} · ${labelOf("capability", p.capability)}, ${p.tasks} tasks`} className={chip(p === pair)} onClick={() => setPicked(pairKey(p))}>
