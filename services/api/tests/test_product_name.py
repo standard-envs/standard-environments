@@ -6,8 +6,10 @@ import json
 import re
 from pathlib import Path
 
+import pytest
+
 from ge_api.main import create_app
-from ge_api.settings import PRODUCT_NAME
+from ge_api.settings import PRODUCT_NAME, ApiSettings
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
@@ -23,8 +25,20 @@ def test_the_openapi_document_names_the_product() -> None:
         )
 
 
+def test_no_setting_renames_the_title_apart_from_the_description(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A `GE_API_TITLE` in the environment leaves the title naming PRODUCT_NAME."""
+    monkeypatch.setenv("GE_API_TITLE", "Other API")
+    info = create_app(ApiSettings()).openapi()["info"]
+    assert info["title"] == f"{PRODUCT_NAME} API"
+    assert info["description"].startswith(f"Backend for the {PRODUCT_NAME} platform.")
+
+
 def test_the_api_spells_the_product_as_the_web_does() -> None:
     """The API's PRODUCT_NAME matches the web's SITE_NAME."""
+    # Review note: tests run only from a full checkout (the pre-push hook; Actions runs
+    # none), so web/ exists, and a reshaped SITE_NAME line fails the unpack loudly.
     site = (REPO_ROOT / "web/src/lib/site.ts").read_text()
     [web_name] = re.findall(r'export const SITE_NAME = "([^"]+)";', site)
     assert web_name == PRODUCT_NAME

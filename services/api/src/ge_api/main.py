@@ -653,7 +653,7 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
     RedactRelayPluginPath.install("uvicorn.access", "uvicorn.error", "ge_api")
     settings = api_settings or get_api_settings()
     app = TimedFastAPI(
-        title=settings.title,
+        title=f"{PRODUCT_NAME} API",
         version=settings.version,
         lifespan=lifespan,
         generate_unique_id_function=_operation_id,
