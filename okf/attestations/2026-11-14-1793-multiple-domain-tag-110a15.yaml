@@ -56,22 +56,22 @@
   details: "No change: only the builder's taxonomy listing moved to BENCHMARK_TAXONOMY_REGISTRY."
 - note: "okf/datasets/dataset-taxonomy-publication.md"
   by: "claude/1793-multiple-domain-tag"
-  at: "2026-11-14T17:37:39Z"
+  at: "2026-11-14T19:55:09Z"
   kind: reread
   status: pass
-  method: "Re-read the three paragraphs this round edited (Controlled benchmark taxonomy in dataset-taxonomy-publication.md, the taxonomy tool row in benchmark-builder.md, the Taxonomy keys paragraph in custom-benchmarks.md) against dataset_filters.controlled_filter_keys and its callers taxonomy_match and taxonomy_facet_terms (task_catalog_search._members and _index_query, the builder's search_tasks, the domain filter of GET /datasets). test_a_benchmark_only_domain_matches_no_task_legacy_label_included and test_a_benchmark_only_domain_filters_out_every_benchmark cover it, with and without a text query. The rest of each note was not re-read."
-  details: "Task filters drop the benchmark-only multiple, so a search or filter on it matches no task, an unclassified one with legacy domain multiple included; the registry reference names TAXONOMY_REGISTRY."
+  method: "Re-read the three sentences this round reworded (the custom-benchmark registry paragraph in dataset-taxonomy-publication.md, the taxonomy tool row in benchmark-builder.md, the Taxonomy keys paragraph in custom-benchmarks.md) against dataset_filters.controlled_filter_keys, taxonomy_match and the GET /datasets facet query in routers/datasets.py, and BenchmarkBuilderTools.taxonomy. Confirmed by test that a classified task never matches multiple and an unclassified task with legacy domain multiple matches like any legacy value (test_a_benchmark_only_domain_matches_only_a_legacy_labelled_task). The rest of each note was not re-read."
+  details: "No classified task carries multiple; a legacy free-form domain of multiple is an ordinary legacy value in the catalog search, GET /datasets and its facets."
 - note: "okf/architectures/benchmark-builder.md"
   by: "claude/1793-multiple-domain-tag"
-  at: "2026-11-14T17:37:39Z"
+  at: "2026-11-14T19:55:09Z"
   kind: reread
   status: pass
-  method: "Re-read the three paragraphs this round edited (Controlled benchmark taxonomy in dataset-taxonomy-publication.md, the taxonomy tool row in benchmark-builder.md, the Taxonomy keys paragraph in custom-benchmarks.md) against dataset_filters.controlled_filter_keys and its callers taxonomy_match and taxonomy_facet_terms (task_catalog_search._members and _index_query, the builder's search_tasks, the domain filter of GET /datasets). test_a_benchmark_only_domain_matches_no_task_legacy_label_included and test_a_benchmark_only_domain_filters_out_every_benchmark cover it, with and without a text query. The rest of each note was not re-read."
-  details: "Task filters drop the benchmark-only multiple, so a search or filter on it matches no task, an unclassified one with legacy domain multiple included; the registry reference names TAXONOMY_REGISTRY."
+  method: "Re-read the three sentences this round reworded (the custom-benchmark registry paragraph in dataset-taxonomy-publication.md, the taxonomy tool row in benchmark-builder.md, the Taxonomy keys paragraph in custom-benchmarks.md) against dataset_filters.controlled_filter_keys, taxonomy_match and the GET /datasets facet query in routers/datasets.py, and BenchmarkBuilderTools.taxonomy. Confirmed by test that a classified task never matches multiple and an unclassified task with legacy domain multiple matches like any legacy value (test_a_benchmark_only_domain_matches_only_a_legacy_labelled_task). The rest of each note was not re-read."
+  details: "No classified task carries multiple; a legacy free-form domain of multiple is an ordinary legacy value in the catalog search, GET /datasets and its facets."
 - note: "okf/datasets/custom-benchmarks.md"
   by: "claude/1793-multiple-domain-tag"
-  at: "2026-11-14T17:37:39Z"
+  at: "2026-11-14T19:55:09Z"
   kind: reread
   status: pass
-  method: "Re-read the three paragraphs this round edited (Controlled benchmark taxonomy in dataset-taxonomy-publication.md, the taxonomy tool row in benchmark-builder.md, the Taxonomy keys paragraph in custom-benchmarks.md) against dataset_filters.controlled_filter_keys and its callers taxonomy_match and taxonomy_facet_terms (task_catalog_search._members and _index_query, the builder's search_tasks, the domain filter of GET /datasets). test_a_benchmark_only_domain_matches_no_task_legacy_label_included and test_a_benchmark_only_domain_filters_out_every_benchmark cover it, with and without a text query. The rest of each note was not re-read."
-  details: "Task filters drop the benchmark-only multiple, so a search or filter on it matches no task, an unclassified one with legacy domain multiple included; the registry reference names TAXONOMY_REGISTRY."
+  method: "Re-read the three sentences this round reworded (the custom-benchmark registry paragraph in dataset-taxonomy-publication.md, the taxonomy tool row in benchmark-builder.md, the Taxonomy keys paragraph in custom-benchmarks.md) against dataset_filters.controlled_filter_keys, taxonomy_match and the GET /datasets facet query in routers/datasets.py, and BenchmarkBuilderTools.taxonomy. Confirmed by test that a classified task never matches multiple and an unclassified task with legacy domain multiple matches like any legacy value (test_a_benchmark_only_domain_matches_only_a_legacy_labelled_task). The rest of each note was not re-read."
+  details: "No classified task carries multiple; a legacy free-form domain of multiple is an ordinary legacy value in the catalog search, GET /datasets and its facets."

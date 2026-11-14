@@ -497,7 +497,7 @@ two changes (#1793, 2026-11-13). It adds the benchmark-only domain `multiple` ("
 benchmark spanning more domains than its 3 domain slots. Its capability cap equals the number of
 capability terms, so an owner can name every capability. The task classifier, catalog facets and
 Analyze sectors read the task registry only, and the seeded `task_taxonomy_registry_terms` table
-holds its terms only, so no task carries Multiple, a task filter on it matches nothing (`controlled_filter_keys`), and a task still takes at most 5 capabilities.
+holds its terms only, so no classified task carries Multiple, and a task still takes at most 5 capabilities.
 `GET /custom-benchmarks/taxonomy` and the builder's `taxonomy` tool serve the benchmark registry. `visibility: public` is refused with 422 on create
 and update; an admin publishes with `POST /custom-benchmarks/{id}/publish` (Publishing). Names are unique per owner among live benchmarks;
 archiving frees the name and refuses further edits, forks and launches (409).

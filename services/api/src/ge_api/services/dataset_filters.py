@@ -26,11 +26,7 @@ from ge_api.services.catalog_search import (
 )
 from ge_api.services.visibility import visible_to
 from ge_core.ports.identity import Principal
-from ge_core.task_taxonomy import (
-    BENCHMARK_TAXONOMY_REGISTRY,
-    TAXONOMY_REGISTRY,
-    TaxonomyAxis,
-)
+from ge_core.task_taxonomy import TAXONOMY_REGISTRY, TaxonomyAxis
 
 
 @dataclass(frozen=True)
@@ -67,15 +63,12 @@ def _assigned_tasks(axis: str, keys: tuple[str, ...]) -> sa.Select[tuple[UUID]]:
 def controlled_filter_keys(
     axis: TaxonomyAxis, values: tuple[str, ...]
 ) -> tuple[str, ...]:
-    """*values* as task keys: a label becomes its key, and a benchmark-only term
-    (Multiple) is dropped, since no task carries it, not even by legacy column."""
+    """*values* as task keys: a task term's label is taken as its key."""
+    # Review: `multiple` labels benchmarks, so no classified task carries it. A task's
+    # legacy free-form domain of "multiple" matches like any legacy value, and facets
+    # list it the same way; dropping it here alone would leave the routes disagreeing.
     label_keys = {term.label: term.key for term in TAXONOMY_REGISTRY.terms_for(axis)}
-    return tuple(
-        key
-        for key in dict.fromkeys(label_keys.get(value, value) for value in values)
-        if TAXONOMY_REGISTRY.term(axis, key) is not None
-        or BENCHMARK_TAXONOMY_REGISTRY.term(axis, key) is None
-    )
+    return tuple(dict.fromkeys(label_keys.get(value, value) for value in values))
 
 
 def _legacy_values(axis: TaxonomyAxis, keys: tuple[str, ...]) -> tuple[str, ...]:

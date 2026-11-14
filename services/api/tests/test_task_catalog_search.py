@@ -119,10 +119,10 @@ async def test_a_taxonomy_filter_matches_assigned_and_legacy_tasks(
 
 
 @pytest.mark.parametrize("q", ["", "quarterly"])
-async def test_a_benchmark_only_domain_matches_no_task_legacy_label_included(
+async def test_a_benchmark_only_domain_matches_only_a_legacy_labelled_task(
     session, users, q
 ) -> None:
-    """Multiple labels benchmarks, so a task with that legacy domain stays unmatched."""
+    """No classified task carries Multiple; a legacy domain of it matches like any."""
     domain = TAXONOMY_REGISTRY.terms_for(TaxonomyAxis.DOMAIN)[0]
     capability = TAXONOMY_REGISTRY.terms_for(TaxonomyAxis.CAPABILITY)[0]
     assigned, legacy = await _catalog(session, 2)
@@ -130,13 +130,9 @@ async def test_a_benchmark_only_domain_matches_no_task_legacy_label_included(
     assigned.title = legacy.title = "Quarterly reconciliation"
     legacy.domain = "multiple"
 
-    alone = await _search(session, CatalogFilters(domains=("multiple",), q=q))
-    beside = await _search(
-        session, CatalogFilters(domains=("multiple", domain.key), q=q)
-    )
+    page = await _search(session, CatalogFilters(domains=("multiple",), q=q))
 
-    assert _names(alone) == set()
-    assert _names(beside) == {assigned.name}
+    assert _names(page) == {legacy.name}
 
 
 @pytest.mark.parametrize(

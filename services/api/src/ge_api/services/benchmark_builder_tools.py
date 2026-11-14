@@ -223,7 +223,7 @@ class BuilderTools:
 
     async def taxonomy(self, args: dict[str, Any]) -> dict[str, Any]:
         """The controlled vocabulary a benchmark's fields use; the search filters take
-        the same keys, but no task carries a benchmark-only one such as `multiple`."""
+        the same keys, but no classified task carries benchmark-only `multiple`."""
         return {
             "version": BENCHMARK_TAXONOMY_REGISTRY.version,
             "axes": [

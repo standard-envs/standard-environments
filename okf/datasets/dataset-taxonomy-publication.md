@@ -162,10 +162,10 @@ A user's custom benchmark takes its labels from `BENCHMARK_TAXONOMY_REGISTRY`:
 capability terms (#1793, 2026-11-13). Neither change reaches tasks. The classifier,
 facets and Analyze sectors read `TAXONOMY_REGISTRY` only, and the seeded
 `task_taxonomy_registry_terms` table holds its terms only (`okf/datasets/custom-benchmarks.md`).
-Task filters drop `multiple` in `controlled_filter_keys`, so a filter or search on it matches no
-task, not even an unclassified one whose legacy `Task.domain` says `multiple`. This holds for the
-catalog search, the builder's `search_tasks` and the `domain` filter of `GET /datasets`. The community
-list of custom benchmarks filters on a benchmark's own labels and still offers Multiple.
+No classified task carries `multiple`, so a task filter or search on it finds nothing, apart from
+an unclassified task whose free-form legacy `Task.domain` is literally `multiple`; that matches like
+any legacy value, in the catalog search, the builder's `search_tasks`, `GET /datasets` and its facets.
+The community list of custom benchmarks filters on a benchmark's own labels and still offers Multiple.
 
 New dataset publications classify a shared, bounded task record after curation
 and before publication. The record is the exact model-visible input and its
