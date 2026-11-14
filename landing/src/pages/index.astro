@@ -88,9 +88,9 @@ const counts = [
           <h3>Your keys, your subscriptions, your hardware.</h3>
           <p>Use the subscriptions and API keys you already pay for, or a model on your own machine. These work today: Claude, Codex and Antigravity subscriptions; OpenAI, DeepSeek, OpenRouter and other inference-provider keys; and Unsloth, LM Studio and Ollama running locally.</p>
           <h3>Your credentials stay locked.</h3>
-          {/* Key runs get a gateway job key; runs and plugin orders get the sign-in (agent_secret, external_order); ADR-0008
-              refreshes it; masking: job_logs.py, trials.py, live/publisher.py; old copies: purge_revoked_job_log_contexts. */}
-          <p>Every key and sign-in you save is encrypted with AES-256-GCM under its own key, which Google Cloud KMS wraps, and we never show the full key again. A run on an API key goes through our gateway, so it gets a short-lived key for that job and never yours. A saved sign-in is sent only to a run or plugin runner you start with it, and to its own provider when we refresh it. Credential-shaped text is masked in logs and transcripts. Revoking a credential deletes our copy at once, and a background sweep removes any older copies kept to mask past run logs.</p>
+          {/* Key runs get a gateway job key, native routes the raw key (GW-04, _role_secret); sign-ins go to runs and plugin
+              orders (agent_secret, external_order) and ADR-0008 refresh; old masking copies: purge_revoked_job_log_contexts. */}
+          <p>Every key and sign-in you save is encrypted with AES-256-GCM under its own key, which Google Cloud KMS wraps, and we never show the full key again. A run on an API key usually goes through our gateway and gets a short-lived key for that job; a harness that can only use its provider's own key is given yours. A saved sign-in is sent only to a run or plugin runner you start with it, and to its own provider when we refresh it. Credential-shaped text is masked in logs and transcripts. Revoking a credential deletes our copy at once, and a background sweep removes any older copies kept to mask past run logs.</p>
           <h3>Isolated runs.</h3>
           <p>Each run gets its own machine. The grader runs separately with no network and sees only the output it is meant to score. Your runs are used for your results and nothing else.</p>
           <h3>One file connects your repo.</h3>
