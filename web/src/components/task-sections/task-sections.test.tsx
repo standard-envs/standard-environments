@@ -579,6 +579,7 @@ describe("TaskRunsSection", () => {
     expect(within(row).getByText("agent_environment_error")).toHaveAttribute("title", "step security: ApiOverloadedError: Command failed (exit 3)");
   });
 
+  /** The task page Runs table names why a scored trial has no record. */
   it("says under a scored trial's outcome why no leaderboard records it", async () => {
     const unrecorded = { ...runs().items[1], trialId: "unrecorded-1", agent: "codex", reward: 1, leaderboardUnrecorded: { reason: "cli_version_missing", text: "The CLI or its version was not recorded." }, href: "/trials/unrecorded-1" };
     vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue({ items: [unrecorded] });

@@ -235,6 +235,7 @@ describe("fetchRuns", () => {
     expect(result?.items[0]?.evaluationConfigurationUnresolvedCount).toBe(1);
   });
 
+  /** The runs client maps each run's per-reason counts. */
   it("maps why each unrecorded trial has no leaderboard record", async () => {
     // RunRead.evaluation_configuration_unrecorded, as `UnrecordedReasonCountRead.listed` writes it.
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(page([runWire({

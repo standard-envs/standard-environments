@@ -101,6 +101,7 @@ it("names a worked no-answer's 0 without claiming a board counts this trial", as
   );
 });
 
+/** The trial page header names why a scored trial has no leaderboard record. */
 it("says why a scored trial is not on the leaderboard", async () => {
   // TrialRead.leaderboard_unrecorded, as `trial_read` sets it for a trial with no record.
   renderPage(TRIAL, undefined, {

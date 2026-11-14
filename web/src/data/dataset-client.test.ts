@@ -1457,6 +1457,7 @@ describe("fetchTaskRuns", () => {
     });
   });
 
+  /** The dataset client keeps a listed trial's leaderboard reason. */
   it("keeps why a listed trial has no leaderboard record", async () => {
     // GET /trials?task_id= rows go through `trial_read`, which sets `leaderboard_unrecorded`.
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(trialsPage([{

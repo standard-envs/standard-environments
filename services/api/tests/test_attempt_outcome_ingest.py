@@ -660,6 +660,48 @@ async def test_live_ingest_accepts_masked_runner_owned_antigravity_oauth_path(
     assert trial.evaluation_config_digest is not None
 
 
+async def test_live_ingest_names_a_regrade_whose_source_run_cannot_be_proven(
+    session, users
+) -> None:
+    """A regrade of an imported trial, with no source agent job, stores no record and
+    names `regrade_source_unproven` at ingest (Actions review)."""
+    from test_evaluation_config_backfill import _trial
+
+    original = _trial()
+    session.add(original)
+    await session.flush()
+    job_id = uuid4()
+    session.add(
+        JobSubmission(
+            job_id=job_id,
+            submitted_by=users["contributor"],
+            harbor_job_config={"agents": [{"name": "codex"}]},
+            retry_of_trial_id=original.trial_id,
+        )
+    )
+    await session.flush()
+    session.add(Job(job_id=job_id, harbor_payload={}))
+    await session.flush()
+    trial_id = uuid4()
+    result = _trial_result(trial_id, usage=412, rewards={"reward": 1.0})
+    result["agent_info"] = original.harbor_payload["agent_info"]
+    result["config"] = original.harbor_payload["config"]
+
+    await ingest_trial_result(
+        session,
+        result,
+        job_id=job_id,
+        submitted_by=users["contributor"],
+        credential_source=CredentialSource.BYO_API_KEY,
+    )
+
+    trial = await session.get(Trial, trial_id)
+    assert trial is not None
+    assert trial.evaluation_config is None
+    assert trial.evaluation_config_digest is None
+    assert trial.evaluation_config_unrecorded == "regrade_source_unproven"
+
+
 async def test_regrade_by_an_api_key_judge_proves_its_config_under_the_agents_sign_in(
     session, users
 ) -> None:

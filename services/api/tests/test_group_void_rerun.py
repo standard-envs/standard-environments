@@ -33,6 +33,7 @@ from ge_api.db.tables import (
     Trial,
     TrialReward,
 )
+from ge_api.services.evaluation_config import UNRECORDED_REASON_TEXT, UnrecordedReason
 from ge_api.testing import as_user
 from ge_core.harbor.attempt_outcome import (
     ATTEMPT_OUTCOME_KEY,
@@ -920,16 +921,17 @@ _RECORD_DIGEST = "sha256:" + "0" * 64
 _RECORD_DOCUMENT: dict[str, object] = {"recorded": True}
 
 
-@pytest.mark.parametrize("original_recorded", [False, True], ids=["fixed", "lost"])
+@pytest.mark.parametrize("case", ["fixed", "lost", "void"])
 async def test_a_group_counts_a_regraded_trials_reason_from_its_replacement(
-    client, session, users, original_recorded
+    client, session, users, case
 ) -> None:
-    """A completed regrade of a scored trial is the grade the leaderboard counts, so the
-    group names the replacement's missing record, not the original's (Devin review)."""
+    """A completed regrade, of a scored or a void trial, is the grade the leaderboard
+    counts, so the group names the replacement's missing record (Devin, OCR review)."""
     group_id, _job, task, trials = await _group_with_voids(
-        client, session, key=f"unrecorded-regraded-{original_recorded}"
+        client, session, key=f"unrecorded-regraded-{case}"
     )
-    original, sibling = trials[0], trials[1]
+    replacement_unrecorded = case != "fixed"
+    original, sibling = (trials[3] if case == "void" else trials[0]), trials[1]
     sibling.evaluation_config_digest = _RECORD_DIGEST
     sibling.evaluation_config = _RECORD_DOCUMENT
     regrade = JobSubmission(
@@ -953,9 +955,11 @@ async def test_a_group_counts_a_regraded_trials_reason_from_its_replacement(
         )
     )
     replacement = _api_trial(regrade.job_id, task, 8, void=False)
-    if original_recorded:
-        original.evaluation_config_digest = _RECORD_DIGEST
-        original.evaluation_config = _RECORD_DOCUMENT
+    if replacement_unrecorded:
+        # "lost": the original had a record; "void": the scored trials all have one.
+        recorded = original if case == "lost" else trials[0]
+        recorded.evaluation_config_digest = _RECORD_DIGEST
+        recorded.evaluation_config = _RECORD_DOCUMENT
         replacement.evaluation_config_unrecorded = "judge_model_unnamed"
     else:
         original.evaluation_config_unrecorded = "cli_version_missing"
@@ -983,9 +987,40 @@ async def test_a_group_counts_a_regraded_trials_reason_from_its_replacement(
                 "count": 1,
             }
         ]
-        if original_recorded
+        if replacement_unrecorded
         else []
     )
+
+
+async def test_the_observability_snapshot_names_why_a_scored_trial_has_no_record(
+    client, session, users
+) -> None:
+    """The snapshot's trials carry the trial page's reason: a scored trial with no
+    record names it; a void trial and a recorded one name none (Actions review)."""
+    group_id, _job, _task, trials = await _group_with_voids(
+        client, session, key="unrecorded-observability"
+    )
+    trials[0].evaluation_config_unrecorded = "cli_version_missing"
+    trials[1].evaluation_config_digest = _RECORD_DIGEST
+    trials[1].evaluation_config = _RECORD_DOCUMENT
+    trials[3].evaluation_config_unrecorded = "cli_version_missing"  # void
+    await session.commit()
+
+    result = await client.get(
+        f"/observability/run_group/{group_id}", headers=as_user(USER)
+    )
+
+    assert result.status_code == 200, result.text
+    named = {
+        trial_id: read["leaderboard_unrecorded"]
+        for trial_id, read in result.json()["trials"].items()
+    }
+    assert named[str(trials[0].trial_id)] == {
+        "reason": "cli_version_missing",
+        "text": UNRECORDED_REASON_TEXT[UnrecordedReason.CLI_VERSION_MISSING],
+    }
+    assert named[str(trials[1].trial_id)] is None
+    assert named[str(trials[3].trial_id)] is None
 
 
 async def test_a_group_counts_its_scored_trials_no_leaderboard_can_record(

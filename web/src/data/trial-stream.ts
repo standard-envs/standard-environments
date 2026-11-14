@@ -1465,8 +1465,7 @@ export async function fetchTrialVerifier(
       trialExceptionSchema.safeParse(detailPayload).data?.no_answer_counts ?? false,
     attemptFailure:
       trialExceptionSchema.safeParse(detailPayload).data?.attempt_failure ?? null,
-    leaderboardUnrecorded:
-      trialExceptionSchema.safeParse(detailPayload).data?.leaderboard_unrecorded ?? null,
+    leaderboardUnrecorded: retry?.leaderboard_unrecorded ?? null,
     machineResultRole:
       retry?.human_preference?.machine_result_role ?? null,
     reviewEnabled: retry?.human_preference?.review_enabled ?? false,

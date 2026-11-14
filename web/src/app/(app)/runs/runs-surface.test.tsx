@@ -369,6 +369,7 @@ describe("RunsSurface table", () => {
     expect(cancel).toHaveBeenCalled();
   });
 
+  /** The runs list status cell names why a finished run is off the leaderboard. */
   it("says in the status cell why a finished run is not on the leaderboard", async () => {
     vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(
       pageOf([

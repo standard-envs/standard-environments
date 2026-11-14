@@ -179,6 +179,7 @@ it("renders partial evidence without treating provisional Harbor metrics as auth
   );
 });
 
+/** A group counts its unrecorded scored trials by reason under its outcomes. */
 it("counts a group's scored trials no leaderboard can record, by reason, under its outcomes", async () => {
   // RunGroupRead.leaderboard_unrecorded, as `UnrecordedReasonCountRead.listed` orders it.
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(pageResponse(groupWire({
@@ -195,6 +196,7 @@ it("counts a group's scored trials no leaderboard can record, by reason, under i
   );
 });
 
+/** A group whose scored trials all have a record shows no notice. */
 it("shows no leaderboard notice for a group whose scored trials all have a record", async () => {
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(pageResponse(groupWire())));
   renderTable();
