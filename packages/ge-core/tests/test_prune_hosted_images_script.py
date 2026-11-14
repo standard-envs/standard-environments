@@ -166,6 +166,116 @@ def test_a_rolled_back_release_keeps_its_older_build() -> None:
     assert "sha256:b-index" in gone
 
 
+#: Tonight's five merges, oldest first; each descends from the one before it on `main`.
+_NIGHT = {
+    "9f94": "9f94d45df66a7421a838ada14b433d1bb77ad4f0",
+    "00e5": "00e5f16a8402d75c1c25ea8f0544541cdc09b304",
+    "52d4": "52d468b42560ae35975a4b144853d202e76402a2",
+    "7106": "71061008d11598db6b5327f800efe21245b4cff5",
+    "99c3": "99c39c6fb96aea91dac0a339e4ca977a80e73092",
+}
+
+
+def _pushed(commit: str, at: str) -> list[dict]:
+    """A Zero build of *commit* pushed at *at* (UTC), as the registry lists it."""
+    row = {"createTime": f"2026-11-14T{at}.000000Z", "package": "r/ge/zero"}
+    return [
+        {**row, "version": f"sha256:{commit[:12]}-image", "tags": []},
+        {**row, "version": f"sha256:{commit[:12]}-attestation", "tags": []},
+        {**row, "version": f"sha256:{commit[:12]}-index", "tags": [f"sha-{commit}"]},
+    ]
+
+
+def _replay(monkeypatch, versions: list[dict], release: str) -> set[str]:
+    """Run Deploy's prune over *versions*; returns the `sha-` tags it leaves listed."""
+    module = _load()
+    gone: list[str] = []
+    monkeypatch.setattr(module, "list_versions", lambda package: versions)
+    monkeypatch.setattr(
+        module,
+        "index_children",
+        lambda package, token: (
+            lambda d: [
+                d.replace("-index", "-image"),
+                d.replace("-index", "-attestation"),
+            ]
+        ),
+    )
+    monkeypatch.setattr(module, "delete", lambda package, d: gone.append(d))
+    module.prune("r/ge/zero", "token", 2, 2, f"sha-{release}")
+    return {t for v in versions if v["version"] not in gone for t in v["tags"]}
+
+
+def test_the_prune_before_a_queued_release_keeps_the_builds_it_still_needs(
+    monkeypatch,
+) -> None:
+    """Deploy 43559482005 (2026-11-14 05:33:56) released 9f94d45 and deleted 00e5f16a's
+    and 52d468's pushes, so their Deploys rebuilt them and the next prune kept those."""
+    versions = [
+        # The 02:33 release's build; its push time is a stand-in older than all five.
+        *_pushed("50150cdeba18c68c1a917263ef2043a6302eb538", "02:20:00"),
+        *_pushed(_NIGHT["9f94"], "05:00:50"),
+        *_pushed(_NIGHT["00e5"], "05:09:00"),
+        *_pushed(_NIGHT["52d4"], "05:14:57"),
+        *_pushed(_NIGHT["7106"], "05:19:28"),
+        *_pushed(_NIGHT["99c3"], "05:24:14"),
+    ]
+
+    kept = _replay(monkeypatch, versions, _NIGHT["9f94"])
+
+    assert kept == {f"sha-{c}" for c in _NIGHT.values()}
+
+
+def test_a_rebuilt_older_commit_never_costs_a_later_commit_its_build(
+    monkeypatch,
+) -> None:
+    """Deploy 43560156873 (05:46:27) released 00e5f16a and deleted sha-71061008, whose
+    Deploy wrote zero.json at 05:50:26; the Zero VM's pull answered `not found`."""
+    versions = [
+        *_pushed(_NIGHT["9f94"], "05:00:50"),
+        *_pushed(_NIGHT["7106"], "05:19:28"),
+        *_pushed(_NIGHT["99c3"], "05:24:14"),
+        *_pushed(_NIGHT["00e5"], "05:36:19"),
+        *_pushed(_NIGHT["52d4"], "05:38:30"),
+    ]
+
+    kept = _replay(monkeypatch, versions, _NIGHT["00e5"])
+
+    assert kept == {f"sha-{_NIGHT[c]}" for c in ("00e5", "52d4", "7106", "99c3")}
+
+
+def test_the_tip_release_in_a_quiet_queue_prunes_as_before(monkeypatch) -> None:
+    """Nothing descends from the tip, so its prune keeps it and the two newest builds
+    and deletes everything older: storage does not grow."""
+    versions = [
+        *_pushed(_NIGHT["00e5"], "05:36:19"),
+        *_pushed(_NIGHT["52d4"], "05:38:30"),
+        *_pushed(_NIGHT["99c3"], "05:50:06"),
+    ]
+
+    kept = _replay(monkeypatch, versions, _NIGHT["99c3"])
+
+    assert kept == {f"sha-{_NIGHT['52d4']}", f"sha-{_NIGHT['99c3']}"}
+
+
+def test_a_tag_whose_commit_git_cannot_place_falls_back_to_the_newest_builds(
+    monkeypatch,
+) -> None:
+    """`git merge-base` exits 128 for a commit this checkout lacks; that build is judged
+    by age alone, and the pass still runs."""
+    unknown = "deadbeef" * 5
+    versions = [
+        *_pushed(unknown, "05:01:00"),
+        *_pushed(_NIGHT["9f94"], "05:00:50"),
+        *_pushed(_NIGHT["7106"], "05:19:28"),
+        *_pushed(_NIGHT["99c3"], "05:24:14"),
+    ]
+
+    kept = _replay(monkeypatch, versions, _NIGHT["9f94"])
+
+    assert kept == {f"sha-{_NIGHT[c]}" for c in ("9f94", "7106", "99c3")}
+
+
 def test_a_failed_delete_with_no_message_is_still_reported(monkeypatch) -> None:
     """Review: a killed gcloud leaves stderr empty, which raised IndexError."""
     import subprocess
