@@ -188,6 +188,26 @@ async def test_a_counted_trial_turning_owner_only_still_marks_its_board(session,
     assert await analyze_parts.marks_of(session, [stored.board_id])
 
 
+async def test_a_private_retry_marks_the_board_storing_its_lineage(session, users):
+    """A retry's projection rewrites its whole lineage, so a board storing the first
+    attempt is marked even when the retry is one its builder may not read."""
+    dataset, members, _ = await _dataset(session)
+    group = await _group(session, dataset, members)
+    (_, first), _ = await _round(session, members)
+    await drain_score_queue(session)
+    stored = await _board(session, dataset, group)
+    retry = await _run(
+        session, members[0], status=RunStatus.SUCCEEDED, submitted_by=STRANGER
+    )
+    retry.retry_of_job_id = first
+    trial = await _score(
+        session, retry, members[0], seed="retry", config_version="1.0.0"
+    )
+    await _private(session, retry, trial)
+    await drain_score_queue(session, rebuild=False)
+    assert await analyze_parts.marks_of(session, [stored.board_id])
+
+
 async def test_another_accounts_private_run_leaves_a_model_setup_clean(session, users):
     """A benchmark setup is built as the owner, so another account's owner-only run
     neither dirties nor marks it."""
@@ -438,6 +458,29 @@ async def test_a_run_ending_on_a_private_job_still_marks_for_its_earlier_public_
     last.status = RunStatus.SUCCEEDED
     await session.flush()
     await drain_score_queue(session, rebuild=False)
+    assert await _marked(session, benchmark)
+
+
+async def test_a_run_ending_on_a_private_jobs_retry_decision_marks_for_its_public_one(
+    session, users
+):
+    """The retry-decision run end is asked over every job of the run too: an earlier
+    public job marks the board although the decided job is private."""
+    benchmark, tasks, _ = await _scored(session)
+    await _public(session, tasks)
+    await drain_score_queue(session)
+    run = await _run_group(session, benchmark, tasks[:2], submitted_by=STRANGER)
+    seen, _ = await _trial(session, run, tasks[0], submitted_by=STRANGER)
+    await _slot(session, run, tasks[0], seen)
+    last, hidden = await _trial(session, run, tasks[1], submitted_by=STRANGER)
+    await _slot(session, run, tasks[1], last)
+    await _private(session, last, hidden)
+    await drain_score_queue(session, rebuild=False)
+    # The jobs' own marks, cleared as a build would clear them.
+    for board_id, (seen_digest, _) in (await _marked(session, benchmark)).items():
+        await analyze_parts.clear_mark(session, board_id, seen_digest)
+    assert await _marked(session, benchmark) == {}
+    await ask_after_retry_decisions(session, [last.job_id])
     assert await _marked(session, benchmark)
 
 

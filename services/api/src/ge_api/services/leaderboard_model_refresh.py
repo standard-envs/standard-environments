@@ -19,6 +19,7 @@ from ge_api.services.analyze_parts import (
     DATA,
     HELD,
     SCORED,
+    CountedBy,
     clear_mark,
     hold_mark,
     mark_boards,
@@ -30,7 +31,6 @@ from ge_api.services.model_setup_tables import (
     SETUP_KINDS,
     lock_setup,
 )
-from ge_api.services.run_visibility import CountedBy
 
 logger = logging.getLogger(__name__)
 

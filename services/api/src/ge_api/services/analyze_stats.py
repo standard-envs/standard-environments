@@ -70,6 +70,7 @@ from ge_api.services.analyze_parts import (
     OWED,
     SCORE,
     SCORED,
+    CountedBy,
     built_boards,
     clear_mark,
     hold_mark,
@@ -136,7 +137,7 @@ from ge_api.services.observability import authorize_trial_set, trial_set_readabl
 # Review (this import closes a cycle through the retry scheduler) does not hold: that
 # scheduler imports `watched_groups` inside its function, so no module loads in a loop.
 from ge_api.services.run_group_reruns import run_going_on
-from ge_api.services.run_visibility import CountedBy, counted_trials, job_visible_to
+from ge_api.services.run_visibility import counted_trials, job_visible_to
 from ge_api.services.score_state import scores_state
 from ge_api.services.stored_leaderboard import (
     group_entry,
@@ -2309,7 +2310,10 @@ async def mark_family_boards(
     changed = await _with_returned_parents(session, families)
     # A board cannot count a run its builder may not read, and a mark replicates to
     # every reader, so such a run would show another account's activity (issue 1830).
-    change = None if jobs is None else CountedBy(jobs)
+    # The projection rewrites each job's whole lineage, so its retries count too.
+    from ge_api.services.score_projection import lineage_jobs
+
+    change = None if jobs is None else CountedBy(await lineage_jobs(session, [*jobs]))
     # Review (#1830, batch these per-owner reads) kept: the loop already read per owner,
     # this adds a few reads on each owner's own rows, and Evidence rule 4 asks for a
     # measured slow drain before an optimization; none is recorded.

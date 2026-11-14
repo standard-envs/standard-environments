@@ -6,22 +6,17 @@ same audience rule without creating a runs <-> dataset_reads import cycle.
 
 from __future__ import annotations
 
-import copy
-from collections.abc import Collection, Iterable
-from dataclasses import dataclass, field
+from collections.abc import Iterable
 from typing import Any
-from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
-from ge_api.db.base import uuid_array
 from ge_api.db.tables import JobSubmission, Task, TaskRunReturn, Trial
 from ge_api.db.tables.skill2env import Skill2EnvTaskOrigin
 from ge_api.services.agent_receipts import replaced_by_retry
 from ge_api.services.benchmark_access import shared_job
-from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.trial_policy import (
     authoritative_trial,
     completed_graded_run,
@@ -106,103 +101,6 @@ def counted_trials(builder: Principal | None) -> sa.ColumnElement[bool]:
     if builder is None:
         return public_task_trial_clause()
     return trial_visible_to(builder)
-
-
-@dataclass
-class _ChangeReads:
-    """What one change has read: its trial ids, and each builder's answer per view."""
-
-    trials: list[UUID] | None = None
-    counts: dict[tuple[str | None, frozenset[tuple[str, str]] | None], bool] = field(
-        default_factory=dict
-    )
-
-
-class CountedBy:
-    """Which board builders may count a trial of one change's *jobs*: an account id, or
-    None for the community pool a public board is built from; each read once."""
-
-    def __init__(self, jobs: Iterable[UUID]) -> None:
-        """Remember the change's jobs; nothing is read until a builder is asked."""
-        self.jobs = sorted(set(jobs))
-        self.families: frozenset[tuple[str, str]] | None = None
-        # Shared by every `on` view of this change, so each read runs once.
-        self._cache = _ChangeReads()
-
-    def on(self, families: Collection[tuple[str, str]]) -> CountedBy:
-        """This change as boards holding *families* see it, within any families already
-        held: only its trials on them or on a returned fork of one count."""
-        view = copy.copy(self)
-        narrowed = frozenset(families)
-        view.families = narrowed if self.families is None else self.families & narrowed
-        return view
-
-    async def stored_on(self, session: AsyncSession, table: Any) -> Any:
-        """A filter on a stored board *table*: the row stores a trial of these jobs, so
-        its readers already read it and a change to its privacy must reach it."""
-        # Review (#1830, a subquery instead of this id list) kept: the list is read once
-        # per change and shared by every table, and Evidence rule 4 asks for a measured
-        # slow drain before an optimization; none is recorded.
-        if self._cache.trials is None:
-            self._cache.trials = sorted(
-                await session.scalars(
-                    sa.select(Trial.trial_id).where(
-                        Trial.job_id == sa.any_(uuid_array(self.jobs))
-                    )
-                )
-            )
-        if not self._cache.trials:
-            return sa.false()
-        trials = uuid_array(self._cache.trials)
-        stored = [table.trial_ids.op("&&")(trials)]
-        if hasattr(table, "page_trial_ids"):
-            stored.append(table.page_trial_ids.op("&&")(trials))
-        return sa.or_(*stored)
-
-    async def __call__(self, session: AsyncSession, builder: str | None) -> bool:
-        """Whether a board built as *builder* may count a trial of these jobs; a gone
-        account counts nothing, since its board stores nothing."""
-        key = (builder, self.families)
-        if key not in self._cache.counts:
-            self._cache.counts[key] = await self._reads(session, builder)
-        return self._cache.counts[key]
-
-    async def _reads(self, session: AsyncSession, builder: str | None) -> bool:
-        """`counted_trials` for the account, or for the community pool when None."""
-        if not self.jobs or self.families == frozenset():
-            return False
-        principal = None
-        if builder is not None:
-            principal = await DatabasePrincipalRepository.read_principal(
-                session, builder
-            )
-            if principal is None:
-                return False
-        found = sa.exists().where(
-            Trial.job_id == sa.any_(uuid_array(self.jobs)),
-            counted_trials(principal),
-            self._on_families(),
-        )
-        return bool(await session.scalar(sa.select(found)))
-
-    def _on_families(self) -> sa.ColumnElement[bool]:
-        """A trial on one of the held families or on a returned fork of one, which a
-        board files under the fork while its parent's holder counts it."""
-        if self.families is None:
-            return sa.true()
-        held = sorted(self.families)
-        own = aliased(Task)
-        return sa.or_(
-            sa.exists().where(
-                own.task_id == Trial.task_id, sa.tuple_(own.org, own.name).in_(held)
-            ),
-            sa.exists().where(
-                TaskRunReturn.fork_task_id == Trial.task_id,
-                sa.tuple_(TaskRunReturn.parent_org, TaskRunReturn.parent_name).in_(
-                    held
-                ),
-            ),
-        )
 
 
 def task_versions(
