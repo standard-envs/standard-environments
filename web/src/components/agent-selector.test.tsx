@@ -26,106 +26,19 @@ import type {
 } from "@/contracts";
 
 import { AgentSelector } from "./agent-selector";
+import {
+  CREDENTIAL_ID,
+  OTHER_CREDENTIAL_ID,
+  model,
+  nativeRouteFixtures,
+  openRouterAgent,
+  selectorRoster,
+} from "./agent-selector.test-support";
 import { modelsFrom, verdictOf } from "@/data/roster.test-support";
 import { LISTING_DEADLINE_MS, cardRowKey } from "@/lib/harness-versions";
 import { emitChange, installFakeEventSource, liveWrapper, streamSubjects } from "@/lib/live-events.test-support";
 
 const NO_ROWS: ReadonlyMap<string, AgentRosterEntry> = new Map();
-
-/** Full rows as a caller with every row loaded passes them: verdicts as options, rows as picked. */
-/** Options from `rows`, and each card's full row as the picker reads it: a card
- *  on a picked release holds that release's own row. */
-function selectorRoster(
-  rows: readonly AgentRosterEntry[],
-  cards: readonly RunTargetSelection[] = [],
-) {
-  const held = new Map(rows.map((row) => [row.name, row]));
-  for (const card of cards) {
-    const row = rows.find((candidate) => candidate.name === card.harness);
-    if (row && card.harnessVersion) {
-      held.set(cardRowKey(card), { ...row, listedVersion: card.harnessVersion });
-    }
-  }
-  return { agents: rows.map(verdictOf), rows: held, onLoadAgentModels: modelsFrom(rows) };
-}
-
-const CREDENTIAL_ID = "d13b3791-bba3-4ba8-a328-ad21f0696510";
-const OTHER_CREDENTIAL_ID = "9a9e3327-38ae-451e-a486-cebc7ce60ff5";
-
-function model(
-  providerModelId: string,
-  options: {
-    free?: boolean;
-    available?: boolean;
-    reason?: "cache_expired" | "provider_unavailable";
-  } = {},
-) {
-  return {
-    providerModelId,
-    harborModelName: `openrouter/${providerModelId}`,
-    provider: "openrouter",
-    displayName: `Display ${providerModelId}`,
-    contextLength: 131_072,
-    inputModalities: ["text"],
-    outputModalities: ["text"],
-    supportedParameters: ["tools"],
-    price: {
-      inputUsdPerToken: options.free ? "0" : "0.00000125",
-      outputUsdPerToken: options.free ? "0" : "0.00001",
-      requestUsd: null,
-      imageUsd: null,
-      webSearchUsd: null,
-      internalReasoningUsd: null,
-      inputCacheReadUsdPerToken: null,
-      inputCacheWriteUsdPerToken: null,
-      currency: "USD" as const,
-      tokenUnit: "token" as const,
-      requestUnit: "request" as const,
-      imageUnit: "image" as const,
-      observedAt: "2026-08-24T12:00:00Z",
-    },
-    efforts: [],
-    isFree: options.free ?? false,
-    available: options.available ?? true,
-    ...(options.reason ? { availabilityReason: options.reason } : {}),
-  };
-}
-
-function openRouterAgent(
-  name: string,
-  models = [model("vendor/free", { free: true }), model("vendor/paid")],
-  credentialId = CREDENTIAL_ID,
-): AgentRosterEntry {
-  return {
-    name,
-    state: "available",
-    credentialProvider: "openrouter",
-    credentialKinds: ["api_key"],
-    satisfyingCredentialId: credentialId,
-    satisfyingCredentialSource: "byo_api_key",
-    routing: {
-      classification: "shared-routing",
-      acceptedProviders: ["openrouter"],
-      modelNameSeparator: "/",
-      credentialChannel: "model_connection",
-      sourceSha256: "fixture-proof",
-      evidenceFreshness: "fresh",
-    },
-    modelCatalog: {
-      state: "credential_derived",
-      choices: models
-        .filter((item) => item.available)
-        .map((item) => item.providerModelId),
-      freshness: "fresh",
-      models,
-      observedAt: "2026-08-24T12:00:00Z",
-      freshUntil: "2026-08-24T12:05:00Z",
-      staleUntil: "2026-08-24T12:30:00Z",
-      providerTotal: models.length,
-      truncated: false,
-    },
-  };
-}
 
 function runtimeDefaultAgent(name: string): AgentRosterEntry {
   return {
@@ -2419,61 +2332,8 @@ describe("unpriced models (191)", () => {
 
 
 describe("native route credential choice", () => {
-  const claude: AgentRosterEntry = {
-    name: "claude-code",
-    state: "available",
-    credentialProvider: "anthropic",
-    credentialKinds: ["oauth_subscription", "api_key"],
-    satisfyingCredentialId: CREDENTIAL_ID,
-    satisfyingCredentialSource: "byo_oauth",
-    routing: {
-      classification: "subscription-cli",
-      routingMechanism: "external_cli",
-      acceptedProviders: ["anthropic"],
-      modelNameSeparator: "/",
-      credentialChannel: "model_connection",
-      sourceSha256: "claude-proof",
-      gatewaySmokeProven: true,
-      gatewaySmokeModel: "openrouter/anthropic/claude-sonnet-5",
-      evidenceFreshness: "fresh",
-    },
-    modelCatalog: {
-      state: "credential_derived",
-      choices: ["claude-sonnet-5", "claude-opus-5"],
-    },
-  };
-  // Shape of `GET /credentials` rows after `credentialFromWire` (client.ts).
-  function credential(
-    id: string,
-    label: string,
-    overrides: Partial<Credential> = {},
-  ): Credential {
-    return {
-      id,
-      provider: "anthropic",
-      kind: "oauth_subscription",
-      label,
-      fingerprint: `fp-${id.slice(0, 8)}`,
-      hint: "sk-ant-…4wAA",
-      credentialSource: "byo_oauth",
-      health: "valid",
-      usable: true,
-      isDefault: false,
-      createdAt: "2026-09-11T16:25:35Z",
-      ...overrides,
-    };
-  }
-  const target: RunTargetSelection = {
-    harness: claude.name,
-    providerModelId: "claude-sonnet-5",
-    credentialId: CREDENTIAL_ID,
-    credentialSource: "byo_oauth",
-  };
+  const { claude, credential, target, two, route } = nativeRouteFixtures();
   const API_KEY_ID = "33333333-3333-4333-8333-333333333333";
-  const two = [
-    credential(CREDENTIAL_ID, "Anthropic 2", { isDefault: true }),
-    credential(OTHER_CREDENTIAL_ID, "Main"),
-  ];
 
   /** The selector is controlled; this wrapper keeps the targets it hands back. */
   function Stateful({
@@ -2500,9 +2360,6 @@ describe("native route credential choice", () => {
       />
     );
   }
-
-  const route = () =>
-    screen.getByRole("combobox", { name: "claude-code route" });
 
   it("offers one option per vault credential plus the platform gateway", () => {
     render(<Stateful credentials={two} />);
@@ -4576,7 +4433,7 @@ describe("AgentSelector with a deferred roster", () => {
       "aider",
     );
 
-    expect(onLoadAgentModels).toHaveBeenCalledWith("aider");
+    expect(onLoadAgentModels).toHaveBeenCalledWith("aider", undefined);
     expect(screen.getByRole("status")).toHaveTextContent("loading aider models…");
     expect(onTargetsChange).not.toHaveBeenCalled();
 
@@ -4746,7 +4603,7 @@ describe("AgentSelector with a deferred roster", () => {
     );
 
     expect(onTargetsChange).toHaveBeenCalledTimes(1);
-    expect(onLoadAgentModels).toHaveBeenCalledWith("aider");
+    expect(onLoadAgentModels).toHaveBeenCalledWith("aider", undefined);
   });
 });
 
@@ -4807,6 +4664,31 @@ describe("stored CLI lists (main VM)", () => {
     );
     return { onRelist, onTargetsChange };
   };
+
+  it("gives a card left with no model its sign-in's first model once the stored list lands (#1784 review)", () => {
+    // What a switch onto a sign-in whose list is still being made leaves.
+    const bare: RunTargetSelection = {
+      harness: "codex", credentialId: CREDENTIAL_ID, credentialSource: "byo_oauth",
+    };
+    const onTargetsChange = vi.fn();
+    /** The selector holding `bare` over `row`. */
+    const view = (row: AgentRosterEntry) => (
+      <AgentSelector
+        agents={[verdictOf(row)]}
+        rows={new Map([[cardRowKey(bare), row]])}
+        onLoadAgentModels={modelsFrom([row])}
+        targets={[bare]}
+        onTargetsChange={onTargetsChange}
+        pickHarnessVersions
+      />
+    );
+    const { rerender } = render(view(codex({ freshness: "unavailable", reason: "listing", models: [] })));
+    expect(onTargetsChange).not.toHaveBeenCalled();
+
+    rerender(view(codex({ freshness: "fresh", models: [listed("gpt-6.1-sol"), listed("gpt-5.4")] })));
+
+    expect(onTargetsChange).toHaveBeenLastCalledWith([{ ...bare, providerModelId: "gpt-6.1-sol" }]);
+  });
 
   it("shows a list being produced as listing, with no refresh until the deadline passes", () => {
     renderCard(

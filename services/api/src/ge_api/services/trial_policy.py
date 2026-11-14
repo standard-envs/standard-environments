@@ -6,22 +6,27 @@ from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import JSONB, JSONPATH
-from sqlalchemy.orm import InstrumentedAttribute
+from sqlalchemy.orm import InstrumentedAttribute, aliased
 
 from ge_api.db.tables import (
     Job,
+    JobProviderPhase,
     JobSubmission,
     Trial,
     TrialReward,
 )
 from ge_api.services.reward_policy import PREFERRED_REWARD_DIMENSION
+from ge_api.services.run_outputs import LOCAL_SHIP_PHASE
 from ge_core.harbor.attempt_outcome import (
+    ATTEMPT_FAILURE_KEY,
     ATTEMPT_OUTCOME_KEY,
     NO_ANSWER,
     SCORE_REASON_KEY,
+    VERIFIER_NOT_SCORED,
 )
 from ge_core.harbor.step_agents import STEPS_WITH_AGENT_JSONPATH
 from ge_core.harbor.trajectory_metrics import metric_number
+from ge_core.lanes import WORKER_LOCAL_ENVIRONMENTS
 from ge_core.models.trial import RewardStatus
 from ge_core.ports.runner import RunStatus
 
@@ -256,6 +261,12 @@ def counted_trial(trial: type[Trial] = Trial) -> sa.ColumnElement[bool]:
     )
 
 
+def leaderboard_counted_trial(trial: type[Trial] = Trial) -> sa.ColumnElement[bool]:
+    """A trial a leaderboard counts once it has a record: `counted_trial`, and no
+    completed regrade replaced it (`authoritative_trial`). Every reason read uses it."""
+    return sa.and_(counted_trial(trial), authoritative_trial(trial))
+
+
 def completed_graded_run(
     *, status: RunStatus | None = RunStatus.SUCCEEDED, every_trial: bool = False
 ) -> sa.ColumnElement[bool]:
@@ -306,13 +317,52 @@ def missing_trial(trial: type[Trial] = Trial) -> sa.ColumnElement[bool]:
     )
 
 
-def rerunnable_trial(trial: type[Trial] = Trial) -> sa.ColumnElement[bool]:
-    """A missing trial the agent must run again: its attempt failed, or it is void and
-    the agent produced nothing; a void trial with agent output is regraded instead."""
-    return sa.or_(
-        failed_attempt(trial),
-        sa.and_(missing_trial(trial), ~agent_output(trial)),
+def _run_tree_kept(trial: type[Trial]) -> sa.ColumnElement[bool]:
+    """`grading_evidence_refusal`'s data rule in SQL: the run kept the tree a regrade
+    reads, a worker-local lane's shipped tree or a remote lane's `cas:` output."""
+    job = aliased(JobSubmission)
+    shipped = sa.exists().where(
+        JobProviderPhase.job_id == job.job_id,
+        JobProviderPhase.phase == LOCAL_SHIP_PHASE,
+        JobProviderPhase.output_digest.is_not(None),
     )
+    return (
+        sa.exists()
+        .where(
+            job.job_id == trial.job_id,
+            sa.case(
+                (
+                    job.environment.in_(WORKER_LOCAL_ENVIRONMENTS),
+                    sa.and_(job.output_dir.is_not(None), shipped),
+                ),
+                else_=job.retained_output_ref.is_not(None),
+            ),
+        )
+        .correlate(trial)
+    )
+
+
+def regradable_trial(trial: type[Trial] = Trial) -> sa.ColumnElement[bool]:
+    """Of a missing trial, whether the trial Regrade grades it again instead of a rerun:
+    it kept its agent output and run tree, and is void or its grader did not score."""
+    payload = trial.harbor_payload
+    return sa.and_(
+        agent_output(trial),
+        _run_tree_kept(trial),
+        sa.or_(
+            payload[ATTEMPT_OUTCOME_KEY].astext.is_distinct_from("failed"),
+            # Code, not phase (review, issue 1870): the issue names only this code, and
+            # the other verifier-phase codes rerun until the principal rules on them.
+            payload[ATTEMPT_FAILURE_KEY]["code"].astext.is_not_distinct_from(
+                VERIFIER_NOT_SCORED
+            ),
+        ),
+    )
+
+
+def rerunnable_trial(trial: type[Trial] = Trial) -> sa.ColumnElement[bool]:
+    """A missing trial the agent must run again: one `regradable_trial` leaves out."""
+    return sa.and_(missing_trial(trial), ~regradable_trial(trial))
 
 
 def scored_attempt(trial: type[Trial] = Trial) -> sa.ColumnElement[bool]:

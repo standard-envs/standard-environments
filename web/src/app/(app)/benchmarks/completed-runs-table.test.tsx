@@ -6,6 +6,8 @@ import type { ReactElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import * as reviewsApi from "@/data/human-reviews-client";
+import * as namesApi from "@/data/person-names-client";
+import { answerNames } from "@/data/person-names.test-support";
 import type { ConfigurationTotal, Run } from "@/data/runs-client";
 import * as runsApi from "@/data/runs-client";
 import * as skill2env from "@/data/skill2env-client";
@@ -292,6 +294,21 @@ describe("the cells the public site stores", () => {
 /** Recorded effort takes precedence when the launch configuration left it unresolved. */
 it("prefers recorded effort over an unresolved configured default", () => {
   expect(runReasoningLabel(run({ reasoningEfforts: ["high"], evaluationConfigurations: [{ digest: "sha256:" + "a".repeat(64), modelProvider: "openrouter", modelName: "vendor/model", modelQuantization: null, harness: "codex", harnessVersion: "1.0.0", reasoningEffort: "provider_default", agentOptions: {}, judge: { backend: "none", model: "", effort: "", modelQuantization: null } }] }))).toBe("high");
+});
+
+/** A run no leaderboard can record says why under its reward, and stays its own row. */
+it("says why an ungrouped run is not on the leaderboard under its reward", () => {
+  renderTable(<CompletedRunsTable ariaLabel="Completed runs" groupRounds runs={[run({
+    trialIds: ["9f1c1f70-1d3f-4a52-9a1e-1b0a0c0d0e0f"],
+    evaluationConfigurationUnresolvedCount: 1,
+    evaluationConfigurationUnrecorded: [
+      { reason: "credential_source_unknown", text: "How the run was paid for was not recorded.", count: 1 },
+    ],
+  })]} />);
+
+  expect(screen.getByText(/^Not on the leaderboard:/)).toHaveTextContent(
+    "How the run was paid for was not recorded. (1 trial)",
+  );
 });
 
 /** No Configuration column; continuation and prompt-overlay notes sit under the harness. */
@@ -971,11 +988,21 @@ it("links a run's task to the one task page", () => {
   expect(screen.getByRole("link", { name: "task-one" })).toHaveAttribute("href", "/tasks/task-1");
 });
 
+it("reads a personal org in the Task column as the person, with the raw org/name on hover", async () => {
+  vi.spyOn(namesApi, "fetchPersonNames").mockImplementation(answerNames(new Map([["dev-contributor", { name: "Dev Contributor", role: "contributor" }]])));
+  renderTable(<CompletedRunsTable ariaLabel="Mine" runs={[run({ taskId: "task-1", taskName: "q3-ledger-reconcile-1-fork", org: "dev-contributor" })]} showTask />);
+
+  const link = await screen.findByRole("link", { name: "Dev Contributor/q3-ledger-reconcile-1-fork" });
+  expect(link).toHaveAttribute("title", "dev-contributor/q3-ledger-reconcile-1-fork");
+  expect(link).toHaveAttribute("href", "/tasks/task-1");
+});
+
 /** Production's editorial-skills round: dev-admin's one vote went to grok-4.7. */
 const PICK = { trial_id: "be08699e-0000-4000-8000-000000000001", agent: "grok-build", agent_version: "1.0.70", model: "grok-4.7" };
 
-it("opens a preference run's votes under its row, naming each vote's pick and the winner so far", async () => {
+it("opens a preference run's votes under its row, naming each vote's reviewer, pick and the winner so far", async () => {
   const user = userEvent.setup();
+  vi.spyOn(namesApi, "fetchPersonNames").mockImplementation(answerNames(new Map([["dev-admin", { name: "Dev Admin", role: "admin" }]])));
   const read = vi.spyOn(reviewsApi, "fetchTrialHumanReview").mockResolvedValue({
     trial_id: "9102d13f-0000-4000-8000-000000000001", job_id: null,
     human_preference: { machine_result_role: "execution_integrity", review_enabled: true, preferred_count: 0, decided_count: 1, leading: false },
@@ -991,7 +1018,8 @@ it("opens a preference run's votes under its row, naming each vote's pick and th
 
   const votes = await screen.findByRole("table", { name: "Votes" });
   const [vote, winner] = within(votes).getAllByRole("row").slice(1);
-  expect(vote).toHaveTextContent("dev-admin");
+  expect(await within(vote!).findByText("Dev Admin")).toBeInTheDocument();
+  expect(vote).not.toHaveTextContent("dev-admin");
   expect(vote).toHaveTextContent("Round 1");
   expect(vote).toHaveTextContent("Chose another output");
   expect(vote).toHaveTextContent("grok-build 1.0.70");

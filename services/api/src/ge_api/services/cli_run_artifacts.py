@@ -30,6 +30,7 @@ from ge_core.harbor.attempt_outcome import (
     classify_agent_phase,
     classify_agent_record,
     classify_grader_attestation,
+    classify_grader_refusal,
     classify_step_failures,
     classify_verifier_phase,
     graded_agent_error,
@@ -1279,6 +1280,7 @@ def _completed_grade_attempt_failure(
             graded_error=graded_error,
         )
         or classify_verifier_phase(payload, evidence.verifier_stdout)
+        or classify_grader_refusal(evidence.reward_details)
         or classify_grader_attestation(evidence.reason)
     )
 

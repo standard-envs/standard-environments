@@ -277,8 +277,8 @@ def test_a_mint_asking_for_a_level_github_does_not_have_is_refused(wired, permis
     assert wired.fake.answer(call).status == 422
 
 
-def test_a_credential_sent_without_the_bearer_scheme_is_refused_everywhere(wired):
-    """A bare assertion, a bare minted token and a bare sign-in are each 401."""
+def test_a_bare_credential_is_refused_everywhere_and_the_token_scheme_gh_sends_is_taken(wired):
+    """A bare assertion, a bare minted token and a bare sign-in are each 401; `token <value>` is `gh`'s own scheme."""
     wired.fake.open_pull(REPO, 7, head="bot/x", title="t")
     token = wired.app().token(REPO, READ)
     bare_mint = _mint_call(wired, _assertion())
@@ -289,7 +289,7 @@ def test_a_credential_sent_without_the_bearer_scheme_is_refused_everywhere(wired
         Call("GET", "api.github.com", "/user", {"authorization": OAUTH}, b""),
         Call("GET", "api.github.com", "/user", {"authorization": f"token {OAUTH}"}, b""),
     ]
-    assert [wired.fake.answer(call).status for call in calls] == [401] * 4
+    assert [wired.fake.answer(call).status for call in calls] == [401, 401, 401, 200]
 
 
 def test_mints_arriving_together_each_get_a_token_that_works_for_its_own_repository(tmp_path):
@@ -336,3 +336,11 @@ def test_an_assertion_issued_in_the_future_is_refused(wired):
 
     assert wired.fake.answer(_mint_call(wired, _assertion(iat=ahead, exp=ahead + 300))).status == 401
     assert [line["status"] for line in wired.logged()] == [401]
+
+
+def test_an_app_assertion_sent_with_the_token_scheme_mints_nothing(wired):
+    """GitHub takes the App's assertion as `Bearer` only; `token` is for a sign-in or a minted token."""
+    call = _mint_call(wired, _assertion())
+    wrong = Call(call.method, call.host, call.path, {"authorization": f"token {_assertion()}"}, call.body)
+
+    assert wired.fake.answer(wrong).status == 401

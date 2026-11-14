@@ -40,6 +40,32 @@ it("follows declared targets only when opted in without cancelling their action"
   expect(push).toHaveBeenCalledWith("normal-action");
 });
 
+/** A button that opens a guide itself, the way the Credentials row's "How to call models" button does. */
+function OpenGuide({ marked }: { marked: boolean }) {
+  const docs = useDocs();
+  return <button {...(marked ? { "data-docs-opens-guide": "" } : {})} onClick={/** Select the call-models passage. */ () => docs.select("settings-api-keys", "settings-api-keys-call-models")}>{marked ? "Open marked guide" : "Open unmarked guide"}</button>;
+}
+
+it("keeps the guide a control opens itself when Follow is on and the control sits in a followed target", /** The click that selects a guide is not replayed as a context follow. */ () => {
+  navigation.pathname = "/settings"; window.history.replaceState(null, "", "/settings"); localStorage.setItem("ge.docs.follow", "true");
+  render(<DocsProvider><Workspace /><div data-docs-target="settings-credentials-stored" tabIndex={-1}><OpenGuide marked /></div></DocsProvider>);
+  fireEvent.click(screen.getByText("Docs"));
+  fireEvent.focusIn(screen.getByText("Open marked guide"));
+  expect(screen.getByTestId("context-target")).not.toHaveTextContent("settings-credentials-stored");
+  fireEvent.click(screen.getByText("Open marked guide"));
+  expect(screen.getByRole("status")).toHaveTextContent("settings-api-keys");
+  expect(screen.getByTestId("passage")).toHaveTextContent("settings-api-keys-call-models");
+  expect(screen.getByTestId("context-target")).toHaveTextContent("none");
+});
+
+it("still follows an ordinary control in the same target when Follow is on", /** Only a control that opens a guide itself opts out of following. */ () => {
+  navigation.pathname = "/settings"; window.history.replaceState(null, "", "/settings"); localStorage.setItem("ge.docs.follow", "true");
+  render(<DocsProvider><Workspace /><div data-docs-target="settings-credentials-stored" tabIndex={-1}><OpenGuide marked={false} /></div></DocsProvider>);
+  fireEvent.click(screen.getByText("Docs"));
+  fireEvent.click(screen.getByText("Open unmarked guide"));
+  expect(screen.getByTestId("context-target")).toHaveTextContent("settings-credentials-stored");
+});
+
 it("addresses a passage without replacing app filters and restores it on browser history", /** Addresses a passage without replacing app filters and restores it on browser history. */ () => {
   window.history.replaceState(null, "", "/benchmarks?domain=finance");
   render(<DocsProvider><Workspace /></DocsProvider>);

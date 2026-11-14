@@ -1457,6 +1457,30 @@ describe("fetchTaskRuns", () => {
     });
   });
 
+  /** The dataset client keeps a listed trial's leaderboard reason. */
+  it("keeps why a listed trial has no leaderboard record", async () => {
+    // GET /trials?task_id= rows go through `trial_read`, which sets `leaderboard_unrecorded`.
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(trialsPage([{
+      trial_id: "9f1c1f70-1d3f-4a52-9a1e-1b0a0c0d0e0f",
+      task_id: TASK_ID,
+      agent_name: "codex",
+      model_name: "gpt-5.4-mini",
+      exception_type: null,
+      started_at: "2026-08-22T12:00:00Z",
+      finished_at: "2026-08-22T12:02:00Z",
+      cost_usd: 0.36,
+      can_analyze: true,
+      reward: 1,
+      leaderboard_unrecorded: { reason: "judge_self_hosted", text: "A self-hosted judge cannot be recorded." },
+    }])));
+
+    const runs = await fetchTaskRuns(TASK_ID, DIGEST);
+
+    expect(runs.items.find((run) => run.source === "api")?.leaderboardUnrecorded).toEqual({
+      reason: "judge_self_hosted", text: "A self-hosted judge cannot be recorded.",
+    });
+  });
+
   it("reads each listed run's score and job from the list projection, which sends no rewards", async () => {
     // GET /trials?task_id= (TrialRead list projection) carries `reward` and `job_id`, never `rewards`.
     vi.stubGlobal(

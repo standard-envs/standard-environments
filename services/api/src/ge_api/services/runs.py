@@ -33,6 +33,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from dataclasses import field as dataclass_field
 from datetime import datetime
 from enum import StrEnum
 from typing import Any
@@ -71,6 +72,7 @@ from ge_api.schemas import (
     RunSkillOverlayRead,
     RunTrialSummaryRead,
     SelfHostedReasoningRead,
+    UnrecordedReasonCountRead,
 )
 from ge_api.services.agent_receipts import replaced_by_retry
 from ge_api.services.continuation import CONTINUATION_CONFIG_KEY
@@ -100,6 +102,7 @@ from ge_api.services.trial_policy import (
     agent_worked_sql,
     authoritative_trial,
     completed_graded_run,
+    leaderboard_counted_trial,
 )
 from ge_api.services.visibility import (
     public_task_trial_clause,
@@ -196,6 +199,7 @@ class RunRow:
     trial_ids: tuple[UUID, ...]
     evaluation_configurations: tuple[EvaluationConfigurationRead, ...]
     evaluation_configuration_unresolved_count: int
+    evaluation_configuration_unrecorded: tuple[UnrecordedReasonCountRead, ...]
     reasoning_efforts: tuple[str, ...]
     replaced_by_job_id: UUID | None
     replaced_by_job_status: str | None
@@ -533,6 +537,9 @@ def run_read(row: RunRow, principal: Principal | None) -> RunRead:
         evaluation_configuration_unresolved_count=(
             row.evaluation_configuration_unresolved_count
         ),
+        evaluation_configuration_unrecorded=list(
+            row.evaluation_configuration_unrecorded
+        ),
         external_ref=job.external_ref,
         env=JobEnvSelectors.from_mapping(safe_job_env_selectors(raw_env)),
         refused_env_names=refused,
@@ -554,12 +561,14 @@ def run_read(row: RunRow, principal: Principal | None) -> RunRead:
 # --------------------------------------------------------------------------
 
 
-def _membership(task_ids: Select[tuple[UUID | None]] | None = None) -> sa.Subquery:
-    """One canonical dataset per task version, as a joinable subquery: the lowest id
-    of the publications pinning that version or a newer one (`dataset_run_filter`)."""
+def _membership(task_ids: Select[tuple[UUID | None]]) -> sa.Subquery:
+    """One canonical dataset per version of the tasks in the one-column *task_ids*, as a
+    joinable subquery: the lowest id pinning that version or a newer one."""
     pinned = sa.orm.aliased(Task)
     ran = run_family("ran")
-    statement = (
+    page = task_ids.distinct().subquery("page_tasks")
+    # One lateral probe per task: `ran.task_id IN (...)` is planned as most of `tasks`.
+    pins = (
         sa.select(
             ran.c.task_id.label("task_id"),
             ran.c.digest.label("task_digest"),
@@ -568,12 +577,19 @@ def _membership(task_ids: Select[tuple[UUID | None]] | None = None) -> sa.Subque
         .select_from(CanonicalDatasetTask)
         .join(pinned, pinned.task_id == CanonicalDatasetTask.task_id)
         .join(ran, pinned_version_of(ran.c, pinned))
+        .where(ran.c.task_id == page.c.task_id)
         .distinct(ran.c.task_id, ran.c.digest)
         .order_by(ran.c.task_id, ran.c.digest, CanonicalDatasetTask.dataset_id)
+        .correlate(page)
+        .lateral("pins")
     )
-    if task_ids is not None:
-        statement = statement.where(ran.c.task_id.in_(task_ids))
-    return statement.subquery()
+    return (
+        sa.select(pins.c.task_id, pins.c.task_digest, pins.c.dataset_id)
+        .select_from(page)
+        .join(pins, sa.true())
+        .where(page.c.task_id.is_not(None))
+        .subquery()
+    )
 
 
 def _order_by(
@@ -1047,14 +1063,7 @@ async def _hydrate_run_rows(
 ) -> list[RunRow]:
     """Attach bounded trial/config/replacement projections to selected jobs."""
     job_ids = [row.job.job_id for row in fetched]
-    (
-        trials,
-        evaluation_configs,
-        unresolved_configs,
-        observed_efforts,
-        retained_costs,
-        retained_summaries,
-    ) = await _trial_evidence_by_job(session, job_ids)
+    evidence = await _trial_evidence_by_job(session, job_ids)
     readable_trial_ids = (
         await session.scalars(
             sa.select(Trial.trial_id).where(
@@ -1080,27 +1089,34 @@ async def _hydrate_run_rows(
             can_retry_agent=row.can_retry_agent,
             solved=row.solved,
             human_preference=preferences.get(row.job.job_id),
-            trial_ids=trials.get(row.job.job_id, ()),
+            trial_ids=evidence.trials.get(row.job.job_id, ()),
             trial_rewards={
                 trial_id: rewards.get(trial_id, (None, None))[1]
-                for trial_id in trials.get(row.job.job_id, ())
+                for trial_id in evidence.trials.get(row.job.job_id, ())
                 if trial_id in rewards
             },
-            evaluation_configurations=evaluation_configs.get(row.job.job_id, ()),
-            evaluation_configuration_unresolved_count=unresolved_configs.get(
+            evaluation_configurations=evidence.evaluation_configs.get(
+                row.job.job_id, ()
+            ),
+            evaluation_configuration_unresolved_count=evidence.unresolved_configs.get(
                 row.job.job_id, 0
+            ),
+            evaluation_configuration_unrecorded=tuple(
+                UnrecordedReasonCountRead.listed(
+                    evidence.unrecorded_reasons.get(row.job.job_id, {})
+                )
             ),
             retained_metrics=(
                 row.stats.harbor_payload[RETAINED_METRICS_KEY]
                 if row.stats is not None
                 and isinstance(row.stats.harbor_payload, dict)
                 and isinstance(row.stats.harbor_payload.get(RETAINED_METRICS_KEY), dict)
-                else retained_summaries.get(row.job.job_id)
+                else evidence.retained_summaries.get(row.job.job_id)
             ),
-            retained_cost_usd=retained_costs.get(row.job.job_id),
+            retained_cost_usd=evidence.retained_costs.get(row.job.job_id),
             reasoning_efforts=(
-                observed_efforts[row.job.job_id]
-                if row.job.job_id in observed_efforts
+                evidence.observed_efforts[row.job.job_id]
+                if row.job.job_id in evidence.observed_efforts
                 else tuple(config_reasoning_efforts(row.job.harbor_job_config))
             ),
             replaced_by_job_id=(
@@ -1220,20 +1236,35 @@ def public_evaluation_configuration(
     )
 
 
+@dataclass(frozen=True, slots=True)
+class _TrialEvidence:
+    """A page's per-job trial projections, read by name so a later field cannot be
+    unpacked into another's place."""
+
+    trials: dict[UUID, tuple[UUID, ...]] = dataclass_field(default_factory=dict)
+    evaluation_configs: dict[UUID, tuple[EvaluationConfigurationRead, ...]] = (
+        dataclass_field(default_factory=dict)
+    )
+    unresolved_configs: dict[UUID, int] = dataclass_field(default_factory=dict)
+    unrecorded_reasons: dict[UUID, dict[str | None, int]] = dataclass_field(
+        default_factory=dict
+    )
+    observed_efforts: dict[UUID, tuple[str, ...]] = dataclass_field(
+        default_factory=dict
+    )
+    retained_costs: dict[UUID, float] = dataclass_field(default_factory=dict)
+    retained_summaries: dict[UUID, dict[str, Any]] = dataclass_field(
+        default_factory=dict
+    )
+
+
 async def _trial_evidence_by_job(
     session: AsyncSession, job_ids: Sequence[UUID]
-) -> tuple[
-    dict[UUID, tuple[UUID, ...]],
-    dict[UUID, tuple[EvaluationConfigurationRead, ...]],
-    dict[UUID, int],
-    dict[UUID, tuple[str, ...]],
-    dict[UUID, float],
-    dict[UUID, dict[str, Any]],
-]:
-    """Batch authoritative grade/config IDs separately from all-receipt usage.
-    Listing a page performs no per-row disk, network or pricing work."""
+) -> _TrialEvidence:
+    """Batch authoritative grade/config IDs apart from all-receipt usage, counting
+    scored record-less trials by reason; a page does no per-row disk or network work."""
     if not job_ids:
-        return {}, {}, {}, {}, {}, {}
+        return _TrialEvidence()
     trial_rows = await session.execute(
         sa.select(
             Trial.job_id,
@@ -1285,11 +1316,14 @@ async def _trial_evidence_by_job(
                 if effort not in observed_efforts.setdefault(job_id, []):
                     observed_efforts[job_id].append(effort)
 
+    scored = leaderboard_counted_trial(Trial).label("scored")
     configuration_rows = await session.execute(
         sa.select(
             Trial.job_id,
             Trial.evaluation_config_digest,
             Trial.evaluation_config,
+            Trial.evaluation_config_unrecorded,
+            scored,
             sa.func.count(Trial.trial_id),
         )
         .where(
@@ -1300,32 +1334,43 @@ async def _trial_evidence_by_job(
             Trial.job_id,
             Trial.evaluation_config_digest,
             Trial.evaluation_config,
+            Trial.evaluation_config_unrecorded,
+            scored,
         )
         .order_by(Trial.job_id.asc(), Trial.evaluation_config_digest.asc().nullslast())
     )
     configurations: dict[UUID, dict[str, EvaluationConfigurationRead]] = {}
     unresolved: dict[UUID, int] = {}
-    for job_id, digest, document, count in configuration_rows.all():
+    unrecorded: dict[UUID, dict[str | None, int]] = {}
+    for job_id, digest, document, reason, was_scored, count in configuration_rows:
         if job_id is None:
             continue
         public_configuration = public_evaluation_configuration(digest, document)
         if public_configuration is None:
             unresolved[job_id] = unresolved.get(job_id, 0) + count
+            # The trial read and run group name a reason by this same rule.
+            if was_scored and digest is None:
+                by_reason = unrecorded.setdefault(job_id, {})
+                by_reason[reason] = by_reason.get(reason, 0) + count
             continue
         configurations.setdefault(job_id, {}).setdefault(
             public_configuration.digest, public_configuration
         )
-    return (
-        {job_id: tuple(ids) for job_id, ids in trials.items()},
-        {job_id: tuple(configs.values()) for job_id, configs in configurations.items()},
-        unresolved,
-        {
+    return _TrialEvidence(
+        trials={job_id: tuple(ids) for job_id, ids in trials.items()},
+        evaluation_configs={
+            job_id: tuple(configs.values())
+            for job_id, configs in configurations.items()
+        },
+        unresolved_configs=unresolved,
+        unrecorded_reasons=unrecorded,
+        observed_efforts={
             job_id: tuple(efforts)
             for job_id, efforts in observed_efforts.items()
             if efforts
         },
-        await retained_trial_cost_totals(session, job_ids),
-        {
+        retained_costs=await retained_trial_cost_totals(session, job_ids),
+        retained_summaries={
             job_id: combined
             for job_id, values in summaries.items()
             if (combined := combine_trial_summaries(values, expected_counts[job_id]))

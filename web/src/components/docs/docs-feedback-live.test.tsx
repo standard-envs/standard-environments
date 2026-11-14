@@ -62,11 +62,23 @@ describe("proposal live updates", /** Group proposal live updates checks. */ () 
     expect(await screen.findByText("New public suggestion")).toBeVisible();
   });
 
-  it("shows the deciding operator identity and time for a reviewed suggestion", /** Shows the deciding operator identity and time for a reviewed suggestion. */ async () => {
+  it("names the deciding operator and time for a reviewed suggestion, never their account id", /** Names the decider by name and time, never by account id. */ async () => {
     await openProposals();
     state.items = [{ ...proposal("Reviewed change"), status: "rejected", decided_by: "operator-id", decided_by_name: "Alex", decided_at: "2026-11-05T12:00:00Z" }];
     fireEvent.change(screen.getByLabelText("Status"), { target: { value: "rejected" } });
-    expect(await screen.findByText(/Decided by Alex \(operator-id\)/)).toHaveTextContent(new Date("2026-11-05T12:00:00Z").toLocaleString());
+    const line = await screen.findByText(/^Decided by Alex/);
+    expect(line).toHaveTextContent(new Date("2026-11-05T12:00:00Z").toLocaleString());
+    expect(line).not.toHaveTextContent("operator-id");
+  });
+
+  it("reads Unnamed for an author and a decider who saved no name, never their account id", /** People with no saved name read Unnamed. */ async () => {
+    await openProposals();
+    state.items = [{ ...proposal("Reviewed change"), status: "rejected", author_name: null, decided_by: "operator-id", decided_by_name: null, decided_at: "2026-11-05T12:00:00Z" }];
+    fireEvent.change(screen.getByLabelText("Status"), { target: { value: "rejected" } });
+    const line = await screen.findByText(/^Decided by Unnamed/);
+    expect(line).not.toHaveTextContent("operator-id");
+    expect(screen.getByText("Unnamed")).toBeVisible();
+    expect(screen.queryByText("Contributor")).toBeNull();
   });
 
 });

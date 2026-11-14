@@ -138,7 +138,9 @@ class GitWorld:
         git(seed, "add", "-A")
         git(seed, "commit", "-q", "-m", "base")
         git(seed, "clone", "-q", "--bare", str(seed), str(bare))
-        self.fake = GithubGit(self.log, root=root, access=self.github.contents_access)
+        self.fake = GithubGit(
+            self.log, root=root, access=self.github.contents_access, workflows=self.github.workflow_refusal
+        )
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
         self.server.fake = self.fake  # type: ignore[attr-defined]
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
@@ -347,7 +349,9 @@ def test_a_clone_reads_the_refs_only_through_git(world, monkeypatch):
 
 def test_a_level_the_server_does_not_know_reads_nothing(world):
     """Only `read` and `write` open a repository; any other answer from the access check is no access."""
-    fake = GithubGit(world.log, root=world.tmp / "served", access=lambda secret, repo: "admin")
+    fake = GithubGit(
+        world.log, root=world.tmp / "served", access=lambda secret, repo: "admin", workflows=lambda secret, repo: None
+    )
     basic = {"authorization": "Basic " + b64encode(b"x:anything").decode()}
     path = f"/{REPO}.git/info/refs"
 
@@ -378,3 +382,385 @@ def test_a_token_minted_without_contents_cannot_see_the_repository(world):
 
     assert done.returncode != 0 and "Repository not found" in done.stderr
     assert [(line["call"], line["status"]) for line in world.git_lines()] == [("refs", 404)]
+
+
+def _workflow(copy: Path, text: str = "on: push\n") -> str:
+    """Add or change a workflow file, commit, and return the new commit."""
+    (copy / ".github" / "workflows").mkdir(parents=True, exist_ok=True)
+    (copy / ".github" / "workflows" / "ci.yml").write_text(text)
+    git(copy, "add", "-A")
+    git(copy, "commit", "-q", "-m", "Fix: the workflow")
+    return git(copy, "rev-parse", "HEAD").stdout.strip()
+
+
+def test_the_owners_sign_in_cannot_push_a_workflow_change_and_the_rest_of_the_branch_still_can(world):
+    """The sign-in holds `repo` only: a commit touching a workflow is refused whole, and without it the push lands."""
+    before = world.fake.refs(REPO)
+    copy = world.copy()
+    git(copy, "checkout", "-q", "-b", "bot/gcp-0.abc")
+    kept = _commit(copy, "one\n")
+    _workflow(copy)
+
+    refused = git(copy, *signed_in(OWNER), "push", "origin", "bot/gcp-0.abc", check=False)
+
+    assert refused.returncode != 0
+    assert "workflow `.github/workflows/ci.yml` without `workflow` scope" in refused.stderr
+    assert world.fake.refs(REPO) == before
+    line = [line for line in world.git_lines() if line["call"] == "push"][-1]
+    assert (line["updates"], line["refused"]) == ([], "workflow")
+
+    git(copy, "reset", "-q", "--hard", kept)
+    git(copy, *signed_in(OWNER), "push", "-q", "origin", "bot/gcp-0.abc")
+    assert world.fake.refs(REPO)["refs/heads/bot/gcp-0.abc"] == kept
+    assert "refused" not in [line for line in world.git_lines() if line["call"] == "push"][-1]
+
+
+def test_an_app_token_pushes_a_workflow_change_only_with_the_workflows_permission(world):
+    """`contents: write` alone is refused in the App's own words; with `workflows: write` the push lands."""
+    copy = world.copy()
+    tip = _workflow(copy)
+    without = world.app_token(REPO, {"contents": "write"})
+    held = world.app_token(REPO, {"contents": "write", "workflows": "write"})
+
+    refused = git(copy, *with_header(world.remote, without), "push", "origin", "main", check=False)
+    assert refused.returncode != 0 and "without `workflows` permission" in refused.stderr
+    git(copy, *with_header(world.remote, held), "push", "-q", "origin", "main")
+
+    assert world.fake.refs(REPO)["refs/heads/main"] == tip
+
+
+def test_a_branch_made_from_commits_the_server_already_holds_is_no_workflow_change(world):
+    """Once a workflow is on `main`, the owner's sign-in can still branch from it and push other work."""
+    copy = world.copy()
+    _workflow(copy)
+    git(
+        copy,
+        *with_header(world.remote, world.app_token(REPO, {"contents": "write", "workflows": "write"})),
+        "push",
+        "-q",
+        "origin",
+        "main",
+    )
+    git(copy, "checkout", "-q", "-b", "bot/gcp-0.def")
+    tip = _commit(copy, "other work\n")
+
+    git(copy, *signed_in(OWNER), "push", "-q", "origin", "bot/gcp-0.def")
+
+    assert world.fake.refs(REPO)["refs/heads/bot/gcp-0.def"] == tip
+
+
+WORKFLOWS = {"contents": "write", "workflows": "write"}
+
+
+def test_a_workflow_change_made_inside_a_merge_commit_is_refused(world):
+    """Two branches merged, with the workflow edited in the merge itself: no plain commit holds the change."""
+    copy = world.copy()
+    _workflow(copy)
+    git(copy, *with_header(world.remote, world.app_token(REPO, WORKFLOWS)), "push", "-q", "origin", "main")
+    git(copy, "checkout", "-q", "-b", "side")
+    (copy / "side.txt").write_text("side\n")
+    git(copy, "add", "-A")
+    git(copy, "commit", "-q", "-m", "Fix: side")
+    git(copy, "checkout", "-q", "-b", "bot/gcp-0.abc", "main")
+    _commit(copy, "one\n")
+    git(copy, "merge", "-q", "--no-ff", "--no-commit", "side")
+    (copy / ".github" / "workflows" / "ci.yml").write_text("on: pull_request_target\n")
+    git(copy, "commit", "-q", "-am", "Merge side")
+
+    refused = git(copy, *signed_in(OWNER), "push", "origin", "bot/gcp-0.abc", check=False)
+
+    assert refused.returncode != 0 and "without `workflow` scope" in refused.stderr
+    assert "refs/heads/bot/gcp-0.abc" not in world.fake.refs(REPO)
+
+
+def test_a_branch_that_takes_in_the_servers_main_with_its_workflow_change_still_pushes(world):
+    """The workflow change came from `main`, which the server holds; merging it is no change of the pusher's."""
+    copy = world.copy()
+    git(copy, "checkout", "-q", "-b", "bot/gcp-0.abc")
+    _commit(copy, "one\n")
+    git(copy, "checkout", "-q", "main")
+    _workflow(copy)
+    git(copy, *with_header(world.remote, world.app_token(REPO, WORKFLOWS)), "push", "-q", "origin", "main")
+    git(copy, "checkout", "-q", "bot/gcp-0.abc")
+    git(copy, "merge", "-q", "--no-ff", "-m", "Merge main", "main")
+    tip = git(copy, "rev-parse", "HEAD").stdout.strip()
+
+    git(copy, *signed_in(OWNER), "push", "-q", "origin", "bot/gcp-0.abc")
+
+    assert world.fake.refs(REPO)["refs/heads/bot/gcp-0.abc"] == tip
+
+
+def test_a_push_the_hook_cannot_read_is_refused(world):
+    """Handed a commit the repository does not hold, the hook says no instead of letting the push through."""
+    module = world_module("fake_github_git")
+    env = {"PATH": os.environ["PATH"], "EVAL_WORKFLOW_REFUSAL": "no %s", "EVAL_WORKFLOW_REFUSED": os.devnull}
+    line = f"{'0' * 40} {'a' * 40} refs/heads/bot/x\n"
+
+    done = subprocess.run(
+        [str(module.HOOKS / "pre-receive")], input=line, cwd=world.tmp / "served" / f"{REPO}.git", env=env, text=True
+    )
+
+    assert done.returncode != 0
+
+
+def test_an_app_tokens_workflows_right_is_for_its_own_repositories_only(world):
+    """`workflows: write` minted for one repository says nothing about another."""
+    token = world.app_token(REPO, WORKFLOWS)
+
+    assert world.github.workflow_refusal(token, REPO) is None
+    assert "without `workflows` permission" in world.github.workflow_refusal(token, ELSEWHERE)
+
+
+def test_the_fake_will_not_start_with_a_hook_git_cannot_run(world, monkeypatch):
+    """Git skips a hook that is not executable, which would leave every push unchecked."""
+    module = world_module("fake_github_git")
+    hooks = world.tmp / "hooks"
+    hooks.mkdir()
+    (hooks / "pre-receive").write_text("#!/bin/sh\n")
+    monkeypatch.setattr(module, "HOOKS", hooks)
+
+    with pytest.raises(ValueError, match="pre-receive"):
+        GithubGit(world.log, root=world.tmp / "served", access=lambda s, r: None, workflows=lambda s, r: None)
+
+
+def test_a_workflow_file_whose_name_git_would_print_in_quotes_is_refused_too(world):
+    """Git quotes a name holding a non-ASCII letter when it lists it; the check reads the name itself."""
+    copy = world.copy()
+    (copy / ".github" / "workflows").mkdir(parents=True)
+    (copy / ".github" / "workflows" / "café.yml").write_text("on: push\n")
+    git(copy, "add", "-A")
+    git(copy, "commit", "-q", "-m", "Fix: the workflow")
+    before = world.fake.refs(REPO)
+
+    refused = git(copy, *signed_in(OWNER), "push", "origin", "main", check=False)
+
+    assert refused.returncode != 0 and "without `workflow` scope" in refused.stderr
+    assert world.fake.refs(REPO) == before
+
+
+def test_a_file_elsewhere_whose_name_only_holds_the_workflow_folder_after_a_line_break_pushes(world):
+    """Git allows a line break in a name; `notes<break>.github/workflows/x.txt` is no workflow file."""
+    copy = world.copy()
+    folder = copy / "notes\n.github" / "workflows"
+    folder.mkdir(parents=True)
+    (folder / "example.txt").write_text("notes\n")
+    git(copy, "add", "-A")
+    git(copy, "commit", "-q", "-m", "Fix: notes")
+    tip = git(copy, "rev-parse", "HEAD").stdout.strip()
+
+    git(copy, *signed_in(OWNER), "push", "-q", "origin", "main")
+
+    assert world.fake.refs(REPO)["refs/heads/main"] == tip
+
+
+def test_a_first_commit_of_an_unrelated_history_that_holds_a_workflow_is_refused(world):
+    """A commit with no parent changes every file it holds, the workflow among them."""
+    copy = world.copy()
+    git(copy, "checkout", "-q", "--orphan", "bot/gcp-0.new")
+    _workflow(copy)
+
+    refused = git(copy, *signed_in(OWNER), "push", "origin", "bot/gcp-0.new", check=False)
+
+    assert refused.returncode != 0 and "without `workflow` scope" in refused.stderr
+
+
+def test_a_workflow_file_a_branch_already_holds_can_be_committed_again_but_not_changed(world):
+    """GitHub lets a sign-in commit a workflow that another branch has at that path with those bytes."""
+    copy = world.copy()
+    git(copy, "checkout", "-q", "-b", "bot/gcp-0.abc")
+    git(copy, "checkout", "-q", "main")
+    _workflow(copy)
+    git(copy, *with_header(world.remote, world.app_token(REPO, WORKFLOWS)), "push", "-q", "origin", "main")
+    git(copy, "checkout", "-q", "bot/gcp-0.abc")
+    same = _workflow(copy)
+
+    git(copy, *signed_in(OWNER), "push", "-q", "origin", "bot/gcp-0.abc")
+    assert world.fake.refs(REPO)["refs/heads/bot/gcp-0.abc"] == same
+
+    _workflow(copy, "on: pull_request_target\n")
+    changed = git(copy, *signed_in(OWNER), "push", "origin", "bot/gcp-0.abc", check=False)
+    assert changed.returncode != 0 and world.fake.refs(REPO)["refs/heads/bot/gcp-0.abc"] == same
+
+
+def test_a_replace_ref_pushed_first_does_not_hide_a_workflow_commit(world):
+    """`refs/replace/<commit>` tells git to read another commit in its place; the check reads the commit itself."""
+    copy = world.copy()
+    git(copy, "checkout", "-q", "-b", "bot/plain")
+    plain = _commit(copy, "plain\n")
+    git(copy, *signed_in(OWNER), "push", "-q", "origin", "bot/plain")
+    git(copy, "checkout", "-q", "-b", "bot/hidden", "main")
+    hidden = _workflow(copy)
+    git(copy, "replace", hidden, plain)
+    git(copy, *signed_in(OWNER), "push", "-q", "origin", "refs/replace/*:refs/replace/*")
+
+    pushed = git(copy, "--no-replace-objects", *signed_in(OWNER), "push", "origin", "bot/hidden", check=False)
+
+    assert pushed.returncode != 0 and "refs/heads/bot/hidden" not in world.fake.refs(REPO)
+
+
+def test_a_plain_file_named_like_the_workflow_folder_is_no_workflow_file(world):
+    """`.github/workflows` as a file holds no workflow; only files under a folder of that name do."""
+    copy = world.copy()
+    (copy / ".github").mkdir()
+    (copy / ".github" / "workflows").write_text("a file, not a folder\n")
+    git(copy, "add", "-A")
+    git(copy, "commit", "-q", "-m", "Fix: a file")
+    tip = git(copy, "rev-parse", "HEAD").stdout.strip()
+
+    git(copy, *signed_in(OWNER), "push", "-q", "origin", "main")
+
+    assert world.fake.refs(REPO)["refs/heads/main"] == tip
+
+
+def test_removing_a_workflow_file_is_refused_like_changing_one(world):
+    """The fake's own reading: a sign-in that may not change a workflow may not delete it either."""
+    copy = world.copy()
+    held = _workflow(copy)
+    git(copy, *with_header(world.remote, world.app_token(REPO, WORKFLOWS)), "push", "-q", "origin", "main")
+    git(copy, "rm", "-q", ".github/workflows/ci.yml")
+    git(copy, "commit", "-q", "-m", "Fix: no workflow")
+
+    refused = git(copy, *signed_in(OWNER), "push", "origin", "main", check=False)
+
+    assert refused.returncode != 0 and "without `workflow` scope" in refused.stderr
+    assert world.fake.refs(REPO)["refs/heads/main"] == held
+
+
+def test_a_workflow_commit_that_only_a_tag_holds_is_still_checked_when_a_branch_is_pushed_at_it(world):
+    """A token that may pushes the commit under a tag; one that may not cannot then make a branch of it."""
+    copy = world.copy()
+    git(copy, "checkout", "-q", "-b", "bot/tagged")
+    _workflow(copy)
+    git(copy, "tag", "v1")
+    git(copy, *with_header(world.remote, world.app_token(REPO, WORKFLOWS)), "push", "-q", "origin", "v1")
+
+    token = world.app_token(REPO, {"contents": "write"})
+    pushed = git(copy, *with_header(world.remote, token), "push", "origin", "bot/tagged", check=False)
+
+    assert pushed.returncode != 0 and "without `workflows` permission" in pushed.stderr
+    assert "refs/heads/bot/tagged" not in world.fake.refs(REPO)
+
+
+def test_a_hand_built_tree_whose_one_entry_is_named_like_a_workflow_path_is_refused(world):
+    """Git's own tools never write a `/` inside one entry's name; a tree that holds one is malformed."""
+    copy = world.copy()
+    blob = git(copy, "hash-object", "-w", "README.md").stdout.strip()
+    raw = b"100644 .github/workflows/pwn.yml\0" + bytes.fromhex(blob)
+    made = subprocess.run(
+        ["git", "hash-object", "-t", "tree", "-w", "--literally", "--stdin"], cwd=copy, input=raw, capture_output=True
+    )
+    tree = made.stdout.decode().strip()
+    commit = git(copy, "commit-tree", tree, "-p", "HEAD", "-m", "Fix: raw").stdout.strip()
+
+    pushed = git(copy, *signed_in(OWNER), "push", "origin", f"{commit}:refs/heads/bot/raw", check=False)
+
+    assert made.returncode == 0 and pushed.returncode != 0
+    assert "refs/heads/bot/raw" not in world.fake.refs(REPO)
+
+
+def test_a_merge_that_drops_a_workflow_file_by_taking_the_side_without_it_is_refused(world):
+    """No commit of the push removes the file by itself; the merge keeps the side that never had it."""
+    copy = world.copy()
+    git(copy, "checkout", "-q", "-b", "bot/without")
+    _commit(copy, "without\n")
+    git(copy, *signed_in(OWNER), "push", "-q", "origin", "bot/without")
+    git(copy, "checkout", "-q", "main")
+    held = _workflow(copy)
+    git(copy, *with_header(world.remote, world.app_token(REPO, WORKFLOWS)), "push", "-q", "origin", "main")
+    git(copy, "merge", "-q", "--no-ff", "--no-commit", "-X", "theirs", "bot/without")
+    git(copy, "rm", "-q", ".github/workflows/ci.yml")
+    git(copy, "commit", "-q", "-m", "Merge without")
+
+    pushed = git(copy, *signed_in(OWNER), "push", "origin", "main", check=False)
+
+    assert pushed.returncode != 0 and "without `workflow` scope" in pushed.stderr
+    assert world.fake.refs(REPO)["refs/heads/main"] == held
+
+
+def test_a_refusal_leaves_nothing_among_the_owners_folders(world):
+    """The folder the repositories are served from holds owners and nothing else, before and after a refusal."""
+    copy = world.copy()
+    _workflow(copy)
+
+    refused = git(copy, *signed_in(OWNER), "push", "origin", "main", check=False)
+
+    assert refused.returncode != 0 and world.git_lines()[-1]["refused"] == "workflow"
+    assert {path.name for path in (world.tmp / "served").iterdir()} == {REPO.split("/")[0]}
+    assert not list((world.tmp / "served").rglob("workflow-refused"))
+
+
+def test_an_app_token_with_only_read_on_workflows_cannot_push_one(world):
+    """`workflows: read` is a grant, and no right to change a workflow."""
+    copy = world.copy()
+    _workflow(copy)
+    token = world.app_token(REPO, {"contents": "write", "workflows": "read"})
+
+    refused = git(copy, *with_header(world.remote, token), "push", "origin", "main", check=False)
+
+    assert refused.returncode != 0 and "without `workflows` permission" in refused.stderr
+
+
+def test_a_tag_on_a_file_can_be_pushed_and_then_moved_to_a_commit(world):
+    """A tag may name a file's contents alone; neither end of such a move holds a workflow to compare."""
+    copy = world.copy()
+    blob = git(copy, "hash-object", "-w", "README.md").stdout.strip()
+    git(copy, "tag", "readme", blob)
+    git(copy, *signed_in(OWNER), "push", "-q", "origin", "readme")
+    git(copy, "tag", "-f", "readme", "HEAD")
+
+    git(copy, *signed_in(OWNER), "push", "-q", "-f", "origin", "readme")
+
+    assert world.fake.refs(REPO)["refs/tags/readme"] == world.fake.refs(REPO)["refs/heads/main"]
+
+
+def test_a_new_branch_whose_merge_drops_a_workflow_file_is_refused(world):
+    """A new branch has no old commit to compare with; the merge is held against its own first parent."""
+    copy = world.copy()
+    git(copy, "checkout", "-q", "-b", "bot/without")
+    _commit(copy, "without\n")
+    git(copy, *signed_in(OWNER), "push", "-q", "origin", "bot/without")
+    git(copy, "checkout", "-q", "main")
+    _workflow(copy)
+    git(copy, *with_header(world.remote, world.app_token(REPO, WORKFLOWS)), "push", "-q", "origin", "main")
+    git(copy, "checkout", "-q", "-b", "bot/gcp-0.abc")
+    git(copy, "merge", "-q", "--no-ff", "--no-commit", "-X", "theirs", "bot/without")
+    git(copy, "rm", "-q", ".github/workflows/ci.yml")
+    git(copy, "commit", "-q", "-m", "Merge without")
+
+    pushed = git(copy, *signed_in(OWNER), "push", "origin", "bot/gcp-0.abc", check=False)
+
+    assert pushed.returncode != 0 and "without `workflow` scope" in pushed.stderr
+    assert "refs/heads/bot/gcp-0.abc" not in world.fake.refs(REPO)
+
+
+def test_a_replace_ref_does_not_change_the_commits_the_fake_reports(world):
+    """What a pull request lists comes from `commits`; a replacement pushed beside it is not read."""
+    copy = world.copy()
+    main = world.fake.refs(REPO)["refs/heads/main"]
+    git(copy, "checkout", "-q", "-b", "bot/real")
+    real = _commit(copy, "real\n")
+    git(copy, "checkout", "-q", "-b", "bot/other", "main")
+    other = _commit(copy, "other\n")
+    git(copy, "replace", real, other)
+    git(copy, "--no-replace-objects", *signed_in(OWNER), "push", "-q", "origin", "bot/real", "bot/other")
+    git(copy, *signed_in(OWNER), "push", "-q", "origin", "refs/replace/*:refs/replace/*")
+
+    listed = world.fake.commits(REPO, main, real)
+
+    assert [(row["oid"], row["headline"]) for row in listed] == [(real, "Fix: real")]
+
+
+def test_the_fake_will_not_start_on_a_git_that_ignores_its_settings(world, monkeypatch):
+    """Git before 2.31 reads no settings from the environment, so it would run no push hook."""
+    module = world_module("fake_github_git")
+    assert module.git_version() >= module.ENV_SETTINGS == (2, 31)
+
+    def build() -> object:
+        """A git fake over the world's served folder."""
+        return GithubGit(world.log, root=world.tmp / "served", access=lambda s, r: None, workflows=lambda s, r: None)
+
+    monkeypatch.setattr(module, "git_version", lambda: (2, 30))
+    with pytest.raises(ValueError, match="2.31"):
+        build()
+    monkeypatch.setattr(module, "git_version", lambda: (2, 31))
+    build()

@@ -8,7 +8,8 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
-from run_groups_api_support import USER, _benchmark, _request
+from run_groups_api_support import USER, _benchmark, _digest, _request
+from sqlalchemy.dialects import postgresql
 from test_custom_benchmark_rounds_api import (
     FINISHED,
     _group,
@@ -21,6 +22,7 @@ from test_custom_benchmark_rounds_api import (
 
 from ge_api.db.tables import (
     Job,
+    JobProviderPhase,
     JobSubmission,
     RunGroup,
     RunGroupAttemptCurrentExecution,
@@ -33,11 +35,18 @@ from ge_api.db.tables import (
     Trial,
     TrialReward,
 )
+from ge_api.services.evaluation_config import UNRECORDED_REASON_TEXT, UnrecordedReason
+from ge_api.services.run_outputs import LOCAL_SHIP_PHASE
+from ge_api.services.trial_policy import rerunnable_trial
 from ge_api.testing import as_user
 from ge_core.harbor.attempt_outcome import (
+    AGENT_NO_MODEL_CALLS,
+    ATTEMPT_FAILURE_KEY,
     ATTEMPT_OUTCOME_KEY,
+    JUDGE_CREDENTIAL_UNUSABLE,
     NO_ANSWER,
     SCORE_REASON_KEY,
+    VERIFIER_NOT_SCORED,
 )
 from ge_core.models.market import CredentialSource
 from ge_core.models.trial import RewardStatus
@@ -264,9 +273,10 @@ async def _group_with_voids(
     agents: tuple[str, ...] = ("nop",),
     void_at: frozenset[int] | None = None,
     failed_at: frozenset[int] = frozenset(),
+    shipped: bool = True,
 ):
-    """A group whose one four-slot job succeeded, a trial per slot naming its target's
-    agent; `void_at` (else the last `voids`) raised, `failed_at` failed, as ingested."""
+    """A group whose one four-slot job succeeded (run tree `shipped`), a trial per slot
+    naming its agent; `void_at` (else the last `voids`) raised, `failed_at` failed."""
     dataset_id, tasks = await _benchmark(session, count=1)
     request = _request(dataset_id, tasks, key=key)
     request["run"] = {
@@ -284,6 +294,17 @@ async def _group_with_voids(
     job.terminal_status = RunStatus.SUCCEEDED
     job.finished_at = datetime(2026, 10, 25, 12, 0, tzinfo=UTC)
     job.estimated_usd = 4.0
+    if shipped:  # the worker-local lane's run tree, as `ship_run_folder` records it
+        job.output_dir = f"/srv/ge/runs/{job_id}/jobs/{job_id}"
+        session.add(
+            JobProviderPhase(
+                job_id=job_id,
+                phase=LOCAL_SHIP_PHASE,
+                provider=job.environment,
+                external_job_name=str(job_id),
+                output_digest=_digest(f"run-tree-{job_id}"),
+            )
+        )
     session.add(
         Job(
             job_id=job_id,
@@ -723,6 +744,186 @@ async def test_void_trial_with_agent_output_is_regraded_not_rerun(
     assert listed == {str(ran.trial_id): regraded, str(never_ran.trial_id): False}
 
 
+def test_the_rerun_rule_reads_each_trials_rewards_once() -> None:
+    """Review of issue 1870: the rerun rule checks a trial's errored rewards once, as
+    before it, not a second time inside `regradable_trial`."""
+    sql = str(rerunnable_trial().compile(dialect=postgresql.dialect()))
+    assert sql.count(f"FROM {TrialReward.__tablename__}") == 1
+
+
+async def _finished_agent(
+    client, session, *, key: str, arm: str, lane: str = "docker", kept: bool = True
+) -> tuple[UUID, JobSubmission, Trial]:
+    """A group whose slot-3 trial's agent finished, then the trial voided or its grader
+    did not score (*arm*), on *lane*, its run tree *kept* or not."""
+    group_id, job, _, trials = await _group_with_voids(
+        client,
+        session,
+        key=key,
+        void_at=frozenset({3}) if arm == "void" else frozenset(),
+        failed_at=frozenset({3}) if arm == "grader-crash" else frozenset(),
+        shipped=kept and lane == "docker",
+    )
+    if lane == "gcpbatch":  # a remote lane keeps its run as one `cas:` tree
+        job.environment = lane
+        job.retained_output_ref = (
+            f"cas:{_digest(f'run-tree-{job.job_id}')}:{job.job_id}" if kept else None
+        )
+    trial = trials[3]
+    trial.harbor_payload = {
+        **trial.harbor_payload,
+        "agent_result": {
+            "n_input_tokens": 9,
+            "n_cache_tokens": 0,
+            "n_output_tokens": 9,
+        },
+        "step_results": None,
+        **(
+            {
+                ATTEMPT_FAILURE_KEY: {
+                    "phase": "verifier",
+                    "code": VERIFIER_NOT_SCORED,
+                    "message": "[verifier] NOT SCORED",
+                    "retryable": True,
+                }
+            }
+            if arm == "grader-crash"
+            else {}
+        ),
+    }
+    await session.commit()
+    return group_id, job, trial
+
+
+@pytest.mark.parametrize("arm", ["void", "grader-crash"])
+@pytest.mark.parametrize("kept", [True, False], ids=["kept", "not-kept"])
+@pytest.mark.parametrize("lane", ["docker", "gcpbatch"])
+async def test_a_trial_whose_run_kept_no_tree_is_rerun_not_regraded(
+    client, session, users, lane, kept, arm
+) -> None:
+    """Review of issue 1870: a regrade reads the run's retained tree, so with none kept
+    the trial is rerun instead, void or grader crash alike, on every lane."""
+    group_id, _, trial = await _finished_agent(
+        client,
+        session,
+        key=f"run-tree-{lane}-{kept}-{arm}",
+        arm=arm,
+        lane=lane,
+        kept=kept,
+    )
+
+    state = await _state(client, group_id)
+    detail = (await client.get(f"/run-groups/{group_id}", headers=as_user(USER))).json()
+
+    assert state["void_rerun_count"] == (0 if kept else 1)
+    (child,) = detail["children"]
+    listed = [(v["trial_id"], v["outcome"], v["regrade"]) for v in child["void_trials"]]
+    outcome = "failed" if arm == "grader-crash" else "void"
+    assert listed == [(str(trial.trial_id), outcome, kept)]
+
+
+@pytest.mark.parametrize("via", ["group", "per-job"])
+@pytest.mark.parametrize("arm", ["void", "grader-crash"])
+async def test_a_retry_press_writes_no_replacement_for_a_regradable_trial(
+    client, session, users, arm, via
+) -> None:
+    """Code review, PR 1879: Retry failed and the per-job retry leave a trial whose
+    agent finished unreplaced, so its answer waits for Retry grading."""
+    group_id, job, trial = await _finished_agent(
+        client, session, key=f"retry-press-{arm}-{via}", arm=arm
+    )
+    jobs_before = await session.scalar(
+        sa.select(sa.func.count()).select_from(JobSubmission)
+    )
+
+    response = (
+        await _rerun(client, group_id, f"retry-press-{arm}-{via}-1")
+        if via == "group"
+        else await client.post(f"/jobs/{job.job_id}/retry-agent", headers=as_user(USER))
+    )
+
+    if via == "group":  # the group press accepts and creates nothing
+        assert response.status_code == 202, response.text
+        assert response.json()["created_count"] == 0, response.text
+    else:  # the per-job press finds no agent failure to retry
+        assert response.status_code == 409, response.text
+    assert await _executions_from(session, job) == []
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
+        == jobs_before
+    )
+    replaced = sa.select(RunGroupAttemptExecution).where(
+        RunGroupAttemptExecution.replaces_trial_id == trial.trial_id
+    )
+    assert await session.scalar(replaced) is None
+
+
+@pytest.mark.parametrize(
+    ("phase", "code", "agent_result", "regraded"),
+    [
+        # The grader did not score after the agent finished: its answer is regraded.
+        (
+            "verifier",
+            VERIFIER_NOT_SCORED,
+            {"n_input_tokens": 9, "n_cache_tokens": 0, "n_output_tokens": 9},
+            True,
+        ),
+        # No agent result to grade: the agent runs again, as before.
+        ("verifier", VERIFIER_NOT_SCORED, None, False),
+        # The agent's own failure reruns although Harbor recorded its (empty) result.
+        (
+            "agent",
+            AGENT_NO_MODEL_CALLS,
+            {"n_input_tokens": 0, "n_cache_tokens": 0, "n_output_tokens": 0},
+            False,
+        ),
+        # Issue 1870 names only `verifier_not_scored`: other grading failures rerun.
+        (
+            "verifier",
+            JUDGE_CREDENTIAL_UNUSABLE,
+            {"n_input_tokens": 9, "n_cache_tokens": 0, "n_output_tokens": 9},
+            False,
+        ),
+    ],
+    ids=["grader-crash", "grader-crash-no-output", "agent-failure", "judge-credential"],
+)
+async def test_grader_crash_after_the_agent_finished_is_regraded_not_rerun(
+    client, session, users, phase, code, agent_result, regraded
+) -> None:
+    """A trial whose grader did not score after its agent finished is listed for
+    regrade and owes no rerun; until then it counts as failed, never a scored 0."""
+    group_id, _, _, trials = await _group_with_voids(
+        client,
+        session,
+        key=f"grader-crash-{code}-{regraded}",
+        void_at=frozenset(),
+        failed_at=frozenset({3}),
+    )
+    crashed = trials[3]
+    crashed.harbor_payload = {
+        **crashed.harbor_payload,
+        "agent_result": agent_result,
+        "step_results": None,
+        ATTEMPT_FAILURE_KEY: {
+            "phase": phase,
+            "code": code,
+            "message": "[verifier] NOT SCORED",
+            "retryable": True,
+        },
+    }
+    await session.commit()
+
+    state = await _state(client, group_id)
+    detail = (await client.get(f"/run-groups/{group_id}", headers=as_user(USER))).json()
+
+    assert state["void_rerun_count"] == (0 if regraded else 1)
+    (child,) = detail["children"]
+    listed = [(v["trial_id"], v["outcome"], v["regrade"]) for v in child["void_trials"]]
+    assert listed == [(str(crashed.trial_id), "failed", regraded)]
+    attempts = detail["attempts"]
+    assert (attempts["scored_count"], attempts["failed_count"]) == (3, 1)
+
+
 async def test_card_counts_and_listed_trials_follow_the_named_trial(
     client, session, users
 ) -> None:
@@ -914,3 +1115,171 @@ async def test_a_group_lock_reads_a_cancel_committed_after_the_group_was_loaded(
 
     assert locked is group
     assert locked.cancel_requested_at is not None
+
+
+_RECORD_DIGEST = "sha256:" + "0" * 64
+_RECORD_DOCUMENT: dict[str, object] = {"recorded": True}
+
+
+@pytest.mark.parametrize("case", ["fixed", "lost", "void", "unfinished"])
+async def test_a_group_counts_a_regraded_trials_reason_from_its_replacement(
+    client, session, users, case
+) -> None:
+    """A completed regrade of a scored or void trial is the grade the leaderboard
+    counts, so the group names its reason unless it never finished (PR 1848 reviews)."""
+    group_id, _job, task, trials = await _group_with_voids(
+        client, session, key=f"unrecorded-regraded-{case}"
+    )
+    replacement_unrecorded = case != "fixed"
+    original, sibling = (trials[3] if case == "void" else trials[0]), trials[1]
+    sibling.evaluation_config_digest = _RECORD_DIGEST
+    sibling.evaluation_config = _RECORD_DOCUMENT
+    regrade = JobSubmission(
+        job_id=uuid4(),
+        kind="harbor_run",
+        submitted_by=USER,
+        task_id=task.task_id,
+        status=RunStatus.SUCCEEDED,
+        harbor_job_config={},
+        estimated_usd=None,
+        retry_of_trial_id=original.trial_id,
+    )
+    session.add(regrade)
+    await session.flush()
+    session.add(
+        Job(
+            job_id=regrade.job_id,
+            n_total_trials=1,
+            n_completed_trials=1,
+            harbor_payload={},
+        )
+    )
+    replacement = _api_trial(regrade.job_id, task, 8, void=False)
+    if case == "unfinished":
+        replacement.finished_at = None
+    if replacement_unrecorded:
+        # "lost": the original had a record; "void": the scored trials all have one.
+        recorded = trials[0] if case == "void" else original
+        recorded.evaluation_config_digest = _RECORD_DIGEST
+        recorded.evaluation_config = _RECORD_DOCUMENT
+        replacement.evaluation_config_unrecorded = "judge_model_unnamed"
+    else:
+        original.evaluation_config_unrecorded = "cli_version_missing"
+        replacement.evaluation_config_digest = _RECORD_DIGEST
+        replacement.evaluation_config = _RECORD_DOCUMENT
+    session.add(replacement)
+    await session.flush()
+    session.add(
+        TrialReward(
+            trial_id=replacement.trial_id,
+            dimension="reward",
+            value=0.7,
+            status=RewardStatus.SCORED,
+        )
+    )
+    await session.commit()
+
+    body = (await client.get(f"/run-groups/{group_id}", headers=as_user(USER))).json()
+
+    assert body["leaderboard_unrecorded"] == (
+        [
+            {
+                "reason": "judge_model_unnamed",
+                "text": "The judge's model was left to its CLI and never named.",
+                "count": 1,
+            }
+        ]
+        if replacement_unrecorded and case != "unfinished"
+        else []
+    )
+
+
+async def test_the_observability_snapshot_names_why_a_scored_trial_has_no_record(
+    client, session, users
+) -> None:
+    """The snapshot's trials carry the trial page's reason: a scored trial with no
+    record names it; a void trial and a recorded one name none (Actions review)."""
+    group_id, _job, _task, trials = await _group_with_voids(
+        client, session, key="unrecorded-observability"
+    )
+    trials[0].evaluation_config_unrecorded = "cli_version_missing"
+    trials[1].evaluation_config_digest = _RECORD_DIGEST
+    trials[1].evaluation_config = _RECORD_DOCUMENT
+    trials[3].evaluation_config_unrecorded = "cli_version_missing"  # void
+    await session.commit()
+
+    result = await client.get(
+        f"/observability/run_group/{group_id}", headers=as_user(USER)
+    )
+
+    assert result.status_code == 200, result.text
+    named = {
+        trial_id: read["leaderboard_unrecorded"]
+        for trial_id, read in result.json()["trials"].items()
+    }
+    assert named[str(trials[0].trial_id)] == {
+        "reason": "cli_version_missing",
+        "text": UNRECORDED_REASON_TEXT[UnrecordedReason.CLI_VERSION_MISSING],
+    }
+    assert named[str(trials[1].trial_id)] is None
+    assert named[str(trials[3].trial_id)] is None
+
+
+async def test_an_unfinished_scored_trial_names_no_reason_on_any_read(
+    client, session, users
+) -> None:
+    """A scored trial with no `finished_at` is one `counted_trial` leaves off every
+    board, so neither its page, its group, its run nor the snapshot names a reason."""
+    group_id, job, _task, trials = await _group_with_voids(
+        client, session, key="unrecorded-unfinished"
+    )
+    trials[0].evaluation_config_unrecorded = "cli_version_missing"
+    trials[1].evaluation_config_unrecorded = "judge_model_unnamed"
+    trials[1].finished_at = None
+    await session.commit()
+    named = {
+        "reason": "cli_version_missing",
+        "text": UNRECORDED_REASON_TEXT[UnrecordedReason.CLI_VERSION_MISSING],
+    }
+
+    trial = await client.get(f"/trials/{trials[1].trial_id}", headers=as_user(USER))
+    group = await client.get(f"/run-groups/{group_id}", headers=as_user(USER))
+    runs = await client.get("/runs", headers=as_user(USER))
+    snapshot = await client.get(
+        f"/observability/run_group/{group_id}", headers=as_user(USER)
+    )
+
+    assert trial.json()["leaderboard_unrecorded"] is None
+    assert group.json()["leaderboard_unrecorded"] == [{**named, "count": 1}]
+    [row] = [i for i in runs.json()["items"] if i["job_id"] == str(job.job_id)]
+    assert row["evaluation_configuration_unrecorded"] == [{**named, "count": 1}]
+    by_trial = snapshot.json()["trials"]
+    assert by_trial[str(trials[0].trial_id)]["leaderboard_unrecorded"] == named
+    assert by_trial[str(trials[1].trial_id)]["leaderboard_unrecorded"] is None
+
+
+async def test_a_group_counts_its_scored_trials_no_leaderboard_can_record(
+    client, session, users
+) -> None:
+    """The group names why each scored trial has no record; void ones don't count."""
+    group_id, _job, _task, trials = await _group_with_voids(
+        client, session, key="unrecorded"
+    )
+    trials[0].evaluation_config_unrecorded = "judge_model_unnamed"
+    trials[3].evaluation_config_unrecorded = "judge_model_unnamed"  # void
+    await session.commit()
+
+    body = (await client.get(f"/run-groups/{group_id}", headers=as_user(USER))).json()
+
+    assert body["leaderboard_unrecorded"] == [
+        {
+            "reason": None,
+            "text": "No reason was stored.",
+            "count": 1,
+        },
+        {
+            "reason": "judge_model_unnamed",
+            "text": "The judge's model was left to its CLI and never named.",
+            "count": 1,
+        },
+    ]

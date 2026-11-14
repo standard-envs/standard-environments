@@ -7,11 +7,17 @@ import threading
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
 #: What a credential may do to a repository's files.
 Access = Literal["none", "read", "write"]
+
+
+def stamp(seconds: float) -> str:
+    """A moment as GitHub writes one: UTC, to the second, ending in `Z`."""
+    return datetime.fromtimestamp(seconds, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 @dataclass(frozen=True)

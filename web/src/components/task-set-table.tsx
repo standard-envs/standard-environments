@@ -4,9 +4,11 @@ import { RowLink } from "@/components/ui/row-link";
 import { Fragment, type HTMLAttributes, type ReactNode } from "react";
 
 import { StateChip } from "@/components/state-chip";
+import { TaskLabel } from "@/components/task-label";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import type { CorpusTask } from "@/data/dataset-client";
+import type { PersonName } from "@/data/person-names-client";
 import { taskPageHref } from "@/lib/task-links";
 import { cn } from "@/lib/utils";
 
@@ -113,6 +115,7 @@ export function TaskSetTable<Row extends { task: CorpusTask }>({
   ariaLabel = "Benchmark tasks",
   scrollContained = false,
   rowProps,
+  people,
 }: {
   rows: readonly Row[];
   selection?: TaskSetSelection;
@@ -126,6 +129,8 @@ export function TaskSetTable<Row extends { task: CorpusTask }>({
   scrollContained?: boolean;
   /** Attributes a page adds to a row and to its expansion row; `expanded` says one follows the row. */
   rowProps?: (row: Row, part: "row" | "expansion", expanded: boolean) => HTMLAttributes<HTMLTableRowElement>;
+  /** Names for the orgs the rows show, so a personal org reads as its person; absent until known. */
+  people?: ReadonlyMap<string, PersonName>;
 }) {
   const header = selection?.header;
   const span = leadingColumns.length + columns.length + 2;
@@ -201,8 +206,7 @@ export function TaskSetTable<Row extends { task: CorpusTask }>({
                       />
                     ) : null}
                     <RowLink href={taskPageHref(task.id)} className="block">
-                      <span className="font-mono text-[12px] text-faint">{task.org}/</span>
-                      <span className="font-mono text-[12.5px] font-medium">{task.name}</span>
+                      <TaskLabel org={task.org} name={task.name} people={people} />
                       <span className="ml-2 font-mono text-[10.5px] text-faint">v{task.version}</span>
                       <div className="mt-0.5 flex items-center gap-2 text-[12px] text-muted">
                         {task.title}
