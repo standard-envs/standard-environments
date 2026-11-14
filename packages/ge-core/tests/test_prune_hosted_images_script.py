@@ -293,10 +293,22 @@ def test_only_a_full_commit_in_a_tag_is_asked_of_git(monkeypatch) -> None:
         *_pushed(_NIGHT["7106"], "05:19:28"),
         *_pushed(_NIGHT["99c3"], "05:24:14"),
     ]
+    import subprocess
 
+    asked: list[list[str]] = []
+    run = subprocess.run
+
+    def recorded(command: list[str], **kwargs):
+        """Record each git argv, then run it, so the test sees what reached git."""
+        asked.append(list(command))
+        return run(command, **kwargs)
+
+    # A checkout with no local `main` answers 128 for it; only the argv shows a leak.
+    monkeypatch.setattr(subprocess, "run", recorded)
     kept = _replay(monkeypatch, versions, _NIGHT["9f94"])
 
     assert "sha-main" not in kept
+    assert not [argv for argv in asked if "main" in argv]
 
 
 def test_a_checkout_that_cannot_place_the_release_prunes_nothing(monkeypatch) -> None:
