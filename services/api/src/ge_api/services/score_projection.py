@@ -777,6 +777,9 @@ async def skip_unscored(session: AsyncSession, queued: Sequence[Any]) -> list[An
                 session,
                 [r.queue_id for r in queued if (r.task_org, r.task_name) in skipped],
             )
+            # Review (#1830, pass these rows' jobs) does not hold: `unscored_families`
+            # takes only families whose rows are all job-less task changes and that hold
+            # no trial or job, so no account's run is behind this family-wide mark.
             if owners := await mark_family_boards(session, skipped):
                 request_rebuilds(session, owners)
     except Exception as exc:
@@ -841,6 +844,7 @@ async def drain(session: AsyncSession, queued: Sequence[Any]) -> int:
     from ge_api.services.watched_groups import (
         finished_watched_owners,
         run_families,
+        run_jobs,
         runs_ended,
     )
 
@@ -875,19 +879,43 @@ async def drain(session: AsyncSession, queued: Sequence[Any]) -> int:
                         # A run still going: its boards recalculate only this change,
                         # and compare again when the run ends.
                         scored = sorted(digests.get((org, name), ()))
+                        # Review (#1830, a private job's digests ride a shared mark)
+                        # does not hold: `changes` is outside Zero's publication, and
+                        # the narrowed rebuild recalculates those cells from what its
+                        # builder reads, so a reader sees nothing of that job.
                         # Review (name a returned fork's parent in the change) does
                         # not hold: a board files a fork's trial under the fork's own
                         # family (843 of 843 on the 2026-11-10 copy), and those are
                         # the cells this recalculates.
                         owners = await mark_family_boards(
-                            session, {(org, name)}, SCORE, [(org, name, scored)]
+                            session,
+                            {(org, name)},
+                            SCORE,
+                            [(org, name, scored)],
+                            jobs=jobs,
                         )
                     elif holds or closed:
-                        # A run's last job marks every board the run touched.
-                        owners = await mark_family_boards(
-                            session,
-                            {(org, name), *await run_families(session, closed)},
-                        )
+                        # A run's last job marks every board the run touched that may
+                        # count it; a removal or task change marks every board.
+                        finished = await run_jobs(session, closed)
+                        ended = await run_families(session, closed)
+                        # Review (#1830, skip the run-end call when no run closed) does
+                        # not hold: `ended` is then empty and each kind's `holdings`
+                        # returns before any read, so that call reads nothing.
+                        if marks_family:
+                            # Review (#1830, merge these two calls) kept: an owner named
+                            # twice is asked once (`request_rebuilds` keeps a set), and
+                            # Evidence rule 4 asks for a measured slow drain first.
+                            owners = [
+                                *await mark_family_boards(session, {(org, name)}),
+                                *await mark_family_boards(
+                                    session, ended, jobs=finished
+                                ),
+                            ]
+                        else:
+                            owners = await mark_family_boards(
+                                session, {(org, name), *ended}, jobs=jobs | finished
+                            )
                     else:
                         owners = []
                     watched = (
@@ -1138,11 +1166,12 @@ async def project_queued(sessions: async_sessionmaker[AsyncSession]) -> int:
 
     rows = await mark_pages_missing_row_fields(sessions)
     logger.info("marked pages missing row fields pages=%d", rows)
-    # Boards stored before a section the build now writes are rebuilt with it, once.
+    # Boards stored before a section the build now writes are rebuilt with it, once, and
+    # listings stored before a part the pass now writes get that pass, once.
     from ge_api.services.analyze_stats import backfill_board_sections
 
     sections = await backfill_board_sections(sessions)
-    logger.info("backfilled board sections boards=%d", sections)
+    logger.info("backfilled board sections and listing parts asked=%d", sections)
     return done
 
 

@@ -1,0 +1,21 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/1791-remove-registry"
+  at: "2026-11-14T00:10:48Z"
+  kind: reread
+  status: pass
+  method: "Read the Initial guides section against services/api/src/ge_api/services/docs_seed.py (import_guides, update_guides, _release_targets_outside_files) and the full route list of routers/docs.py (no delete or unpublish route; no code sets revision_id or published_revision_id to None); test_docs_seed.py passes (26) on ge_test_1791 with registry.json out of docs_seed.json. The Model, Editing and Discussion sections were not re-read."
+  details: "Registry guide removed (2026-11-13, #1791): Initial guides now says neither import nor Update from repo retires a guide whose file was removed, the page stays (published if it was), no docs route unpublishes or deletes a page, and the Registry guide left the files this way."
+- note: "okf/architectures/docs-rendering.md"
+  by: "claude/1791-remove-registry"
+  at: "2026-11-14T00:10:49Z"
+  kind: reread
+  status: pass
+  method: "Read the Following app context section against web/src/components/docs/docs-reader.tsx (revealPageTarget and select filter bindings through docsTargetAccessible, which returns false for an unregistered key) and web/src/lib/docs-targets.ts with the registry row removed; docs-context.test.tsx and docs-default-guide.test.tsx pass. The rendering, media and editor sections were searched for registry and DOCS_TARGETS only, not re-read."
+  details: "Registry target removed (2026-11-13, #1791): Following app context now says the reader ignores a page binding whose key is not in DOCS_TARGETS, such as the registry key a leftover Registry guide still holds."
+- note: "okf/strategy/vision-plan.md"
+  by: "claude/1791-remove-registry"
+  at: "2026-11-14T00:10:51Z"
+  kind: reread
+  status: pass
+  method: "Read the product status table row against the deleted web/src/app/(app)/registry/page.tsx and web/src/lib/nav.ts (no /registry row). The harness-building paragraph that says finished harnesses publish through the component registry is the owner's plan and was left unchanged; the rest of the note was not re-read."
+  details: "Component registry row (2026-11-13, #1791): status changed from Preview to not planned, its preview page removed on 2026-11-13; the issue says the Registry is not used and will not be."

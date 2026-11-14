@@ -11,6 +11,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.tables import (
+    CustomBenchmark,
     LeaderboardModelGroup,
     LeaderboardModelSettings,
 )
@@ -18,6 +19,7 @@ from ge_api.services.analyze_parts import (
     DATA,
     HELD,
     SCORED,
+    CountedBy,
     clear_mark,
     hold_mark,
     mark_boards,
@@ -31,6 +33,19 @@ from ge_api.services.model_setup_tables import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _setup_builder() -> sa.ColumnElement[str | None]:
+    """Who a setup is built as: a benchmark's current owner, a personal setup's creator
+    ('' once gone), and the community pool (NULL) for a public dataset setup."""
+    return sa.case(
+        (LeaderboardModelSettings.kind == "benchmark", CustomBenchmark.owner_id),
+        (
+            LeaderboardModelSettings.kind == "custom",
+            sa.func.coalesce(LeaderboardModelSettings.created_by, ""),
+        ),
+        else_=sa.null(),
+    )
 
 
 async def setup_boards(
@@ -120,26 +135,55 @@ async def mark_model_group_settings(
     owner_id: UUID,
     why: str = DATA,
     changes: Sequence[tuple[str, str, Iterable[str]]] = (),
+    *,
     families: Collection[tuple[str, str]] | None = None,
+    counted: CountedBy | None = None,
 ) -> bool:
-    """Mark an owner's setups, personal ones too, for its rebuild; with *families*, only
-    those that saved one or read their tasks live; True when one was marked."""
+    """Mark an owner's setups for its rebuild: with *families* those that saved one or
+    read tasks live, with *counted* those whose builder counts its jobs; True if one."""
     setup = SETUP_KINDS.get(kind)
     # A board kind with no settings owner column holds no model setups.
     if setup is None:
         return False
     column = setup.settings_column
-    ids = [
-        setup
-        for setup, definition in await session.execute(
-            sa.select(
-                LeaderboardModelSettings.id, LeaderboardModelSettings.definition
-            ).where(column == owner_id)
+    # A setup already storing a trial of the change is marked whoever builds it.
+    stored = (
+        set()
+        if counted is None
+        else set(
+            await session.scalars(
+                sa.select(setup.table.settings_id).where(
+                    getattr(setup.table, setup.owner_column) == owner_id,
+                    await counted.stored_on(session, setup.table),
+                )
+            )
         )
-        if families is None
-        or (held := setup_families(definition)) is None
-        or held & set(families)
-    ]
+    )
+    rows = await session.execute(
+        sa.select(
+            LeaderboardModelSettings.id,
+            LeaderboardModelSettings.definition,
+            _setup_builder(),
+        )
+        .outerjoin(
+            CustomBenchmark,
+            CustomBenchmark.benchmark_id
+            == LeaderboardModelSettings.custom_benchmark_id,
+        )
+        .where(column == owner_id)
+    )
+    ids = []
+    # Review (#1830, batch these per-setup reads) kept: each (builder, families) answer
+    # is read once per change, and Evidence rule 4 asks for a measured slow drain first;
+    # production held one setup, none personal, on 2026-11-01.
+    for settings_id, definition, builder in rows:
+        held = setup_families(definition)
+        if families is not None and held is not None and not held & set(families):
+            continue
+        # A setup counts only the change's trials on the families it saved.
+        sees = counted if counted is None or held is None else counted.on(held)
+        if sees is None or settings_id in stored or await sees(session, builder):
+            ids.append(settings_id)
     if ids:
         await mark_setups(session, kind, ids, why, changes)
     return bool(ids)

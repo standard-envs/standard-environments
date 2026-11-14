@@ -170,7 +170,8 @@ tab.
   until an admin saves it) or Off. On Everyone each user's chats run on their own saved pick, and
   with none saved the page shows Set up. This holds for every harness on every lane, because the
   access check never reads the lane.
-- Admins see every user's builder chats under Recent conversations on that page and can download
+- Admins see every user's builder chats under Recent conversations on that page, each named by
+  its owner's saved name ("Unnamed" when none; since #1494, never the account id), and can download
   the native log and ATIF trace each kept. Those files hold the chat's prompts, answers and tool
   calls; its page, history and export stay its owner's.
 - A task failing admission is never picked. A task naming a required key is picked only after the user

@@ -229,6 +229,27 @@ def require_live(benchmark: CustomBenchmark) -> None:
         raise CustomBenchmarkConflict("this custom benchmark is archived")
 
 
+async def load_launchable(
+    session: AsyncSession,
+    principal: Principal,
+    benchmark_id: UUID,
+    *,
+    campaign: bool,
+    for_share: bool = False,
+) -> CustomBenchmark:
+    """The benchmark *principal* may launch on now, by the rule every launch applies; a
+    campaign's needs it published. Refuses as `load_owned` and `require_live` do."""
+    benchmark = await load_owned(
+        session, principal, benchmark_id, for_share=for_share, launch=True
+    )
+    require_live(benchmark)
+    # A campaign launches only on a published benchmark. An admin may run a private
+    # one, so this check under the lock is what refuses a start after an unpublish.
+    if campaign and not is_published(benchmark):
+        raise CustomBenchmarkNotFound(f"no custom benchmark {benchmark_id}")
+    return benchmark
+
+
 #: Why a published benchmark refuses its owner's and editors' changes.
 PUBLISHED_LOCKED = "this benchmark is published; only an admin changes it now"
 
@@ -815,6 +836,16 @@ def member_rows_query(benchmark_id: UUID, principal: Principal) -> sa.Select:
         .where(CustomBenchmarkTask.benchmark_id == benchmark_id, visible_to(principal))
         .order_by(CustomBenchmarkTask.ordinal.asc())
     )
+
+
+def newest_by_name(members: Iterable[Task]) -> dict[tuple[str, str], Task]:
+    """Each `org/name` among *members* with its highest version, in first-seen order."""
+    newest: dict[tuple[str, str], Task] = {}
+    for task in members:
+        name = (task.org, task.name)
+        if name not in newest or task.version > newest[name].version:
+            newest[name] = task
+    return newest
 
 
 async def list_members(

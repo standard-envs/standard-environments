@@ -1,0 +1,76 @@
+# Alert triage eval
+
+An eval that runs this plugin, unchanged, inside a world of faked apps, and scores what the world
+holds when the run is over.
+
+- `architecture.excalidraw` is the system diagram: what is in this folder, what one Harbor trial
+  holds (the plugin unchanged, the faked apps, the verifier in its own container) and the loop
+  in the app that trains the agent. Open it at excalidraw.com or in the VS Code extension.
+- `goal.md` is the end state a run is scored against. It was written first.
+- `world/` has one contract per outside app: every call the plugin makes to it, what a fake
+  answers, the state it keeps, and what a verifier reads back. The contracts are read from the
+  plugin's code. Each names the hosts its fake answers for on a `**Fake answers for:**` line, and
+  `tests/test_eval_world.py` fails when the plugin's files name a host that no such line lists.
+
+- `generator/cases/` has one scenario per folder, a `case.toml`: where it comes from, which of
+  the goal's three ends is right (`ready`, `no_change` or `needs_you`), the alert and its nearest
+  recorded mail, the commit the repository starts at, and what the world does (whether the gate
+  passes, whether Codex finishes, the review threads a reviewer posts, an order planted in the
+  alert's material). A `needs_you` case names its `blocker`, the thing the Slack message must
+  name, and a case whose gate fails names the `failing_test` planted for it. Three cases come
+  from the plugin's own runs, one from a hand-made fix (pull request 1439) and two are written. `tests/test_eval_world.py` refuses a key it does not
+  know and an empty value.
+- The commit a case starts at is what the actor cloned: the parent of the first commit on the
+  fix's own branch (`gh api repos/<o>/<r>/pulls/<n>/commits`, first entry). That is not the
+  parent of the squash commit the merge left on `main`, which is a later `main`. A run that
+  pushed no branch uses `main` as it was when the run started, and a written case uses the
+  commit of the case it is built on.
+- `alert.email` is a template, the nearest recorded mail of that sender, and not the alert's
+  own mail. The generator writes the case's fields into it, so the mail and the world's
+  alert agree. A `gcp` mail takes `ref` (its incident link) and `policy` (its subject), and
+  `logger` when the case names one; a policy that is not per logger has none. An `aikido`
+  mail takes `ref` (its issue link) and `package`.
+
+- `generator/world/` holds the fakes, one module per contract, each built from its contract and
+  tested by driving the plugin's own code against it. `exchange.py` is what they share: a
+  request as a fake sees it, its answer, and the one request log, which is only added to (a
+  log opened again goes on after the lines it has) and never holds a token. `fake_slack.py` is the first: the two chat calls, the channel's messages
+  and Slack's refusals, one request at a time. It sends no button press yet, so a reply URL is
+  logged and refused. Its test replaces the step's token read, which needs the Secret Manager
+  fake; the channel is the one `settings.toml` names. `fake_github_rest.py` is the second: App
+  tokens (it checks the assertion's signature, App id and dates), the one pull request read and
+  the account read, with a log that names the permissions asked and never a token.
+  `fake_github_git.py` is the third, the git half of the `git` and `gh` contract: it serves
+  bare repositories under one folder by running git's own `http-backend` on each request, so
+  clone, fetch, `ls-remote` and push are real git. It asks the REST fake what a credential
+  may do (an App token by its `contents` permission, a sign-in by owning the repository),
+  refuses the rest, and logs each ref a push created, moved or deleted, with `forced` when
+  history was rewritten. It protects no branch, and refuses a push that changes a workflow
+  file unless the pusher may (a sign-in never, an App token with `workflows: write`). Its
+  test runs real `git` and the plugin's own `clone` through a loopback HTTP server that
+  stands in for the server not built yet.
+  `fake_github_gh.py` is the fourth, the `gh` half: what `gh auth status`, `gh pr view` and
+  `gh pr create` ask of `api.github.com`, which is one GET of the root and four GraphQL
+  operations. The REST fake routes them to it, and both share one pull request table, so a
+  pull request `gh` opens is the one the plugin's REST read sees. `graphql_cut.py` cuts each
+  answer to the fields its query selects. The head commit and the commits are read from the
+  git fake's repository. Its test feeds it the requests real `gh` sent to GitHub on
+  2026-11-14 (`tests/data/gh/`) and holds each answer to the recorded one's fields and
+  types; `gh` itself is not run against it.
+  `fake_github_rounds.py` is the fifth, the review round: the kit's three GraphQL reads
+  (threads, comments, reviews), the reply, the reviews list, a reply's read and rewrite,
+  and the resolve. A scenario seeds a reviewer's threads and reviews with `add_thread` and
+  `add_review`. It was recorded the same way from the kit's own scripts; what it leaves
+  out is in `world/github-review-rounds.md`, "What the fake answers".
+
+The layout follows `packages/plugins/benchmark-builder/evals/`: cases under `generator/`, and
+later a `generate.py` that writes one Harbor task per case into `tasks/`.
+
+Not here yet, in the order they are built: the other fakes and the server that puts them on
+their hosts, the verifier, and the generator and
+`se.toml` that let the app import the eval and refine the plugin's skill against it. Until the
+generator exists nothing reads a case but the test. Three things the generator must refuse to
+write a task without: a mail carrying the case's own fields for its sender; for `gate = "fails"`, the `failing_test` planted in one commit the generator adds on top of the
+case's commit, failing, and selected by the gate for the fix's diff (the case's `commit` stays the
+real one it was taken from, and the repository the world serves is that commit plus the planted one); for `fired_again`, a later alert of the
+same policy in the world's alert list.

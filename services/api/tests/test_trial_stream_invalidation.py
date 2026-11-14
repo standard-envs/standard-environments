@@ -376,9 +376,9 @@ async def replica(isolated_engine, tmp_path, monkeypatch):
     )
     monkeypatch.setattr(main_module, "dispose_engine", no_dispose)
 
-    async def deaf_watcher(*_args, **_kwargs):
+    async def deaf_watcher(*_args, stop_event, **_kwargs):
         """No file ever changes: only a committed hint can wake the stream."""
-        await asyncio.Event().wait()
+        await stop_event.wait()
         yield set()
 
     monkeypatch.setattr(trials_router, "awatch", deaf_watcher)

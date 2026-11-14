@@ -20,6 +20,7 @@ import type { Run } from "@/data/runs-client";
 import * as runsApi from "@/data/runs-client";
 import type { BenchmarkSource } from "@/data/run-groups-client";
 import * as promptsApi from "@/data/prompt-workspaces-client";
+import * as personNamesApi from "@/data/person-names-client";
 import * as repoSourcesApi from "@/data/repo-sources-client";
 import * as identityStore from "@/lib/identity-store";
 import * as taskQaApi from "@/data/task-qa-client";
@@ -134,6 +135,19 @@ it("heads a Multiple benchmark with every domain and every capability, joined", 
   expect(capabilities.tagName).toBe("DD");
   const domains = screen.getByText("Multiple, Software & Computing, Finance & Accounting");
   expect(domains.tagName).toBe("DD");
+});
+
+it("reads a personal org in the Tasks table as the person, with the raw org/name on hover", async () => {
+  serve([member(1)]);
+  const names = vi.spyOn(personNamesApi, "fetchPersonNames").mockResolvedValue(
+    new Map([["dev-contributor", { name: "Dev Contributor", role: "contributor" }]]),
+  );
+
+  renderDetail();
+
+  const label = await screen.findByTitle("dev-contributor/task-1-fork");
+  expect(label).toHaveTextContent("Dev Contributor/task-1-fork");
+  expect(names).toHaveBeenCalledWith(["dev-contributor"], expect.any(AbortSignal));
 });
 
 it("moves a task down and saves the full order", async () => {

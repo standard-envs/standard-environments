@@ -77,7 +77,7 @@ def test_collection_ignores_invalid_operator_dotenv(tmp_path):
     output = _run_isolated_pytest(
         tmp_path,
         "from ge_api.main import fastapi_app\n"
-        "from ge_api.settings import ApiSettings, get_api_settings\n"
+        "from ge_api.settings import PRODUCT_NAME, ApiSettings, get_api_settings\n"
         "from ge_core.config import Settings\n"
         "from ge_worker.settings import WorkerSettings\n"
         "assert get_api_settings().database_pool_size == 10\n"
@@ -87,8 +87,10 @@ def test_collection_ignores_invalid_operator_dotenv(tmp_path):
         "assert WorkerSettings(_env_file='fixture.env').max_attempts == 37\n"
         "assert Settings(_env_file='fixture.env').data_dir.as_posix() "
         "== '/fixture-data'\n"
+        # Review note: the title reads PRODUCT_NAME on purpose; test_product_name.py
+        # pins the literal spelling, so a rename edits one test, not this isolation one.
         "def test_imported_app():\n"
-        "    assert fastapi_app.title == 'general-environments API'\n",
+        "    assert fastapi_app.title == f'{PRODUCT_NAME} API'\n",
         "GE_API_DATABASE_POOL_SIZE=invalid\n"
         "GE_WORKER_MAX_ATTEMPTS=invalid\n"
         "GE_DATA_DIR=/operator-data\n",

@@ -12,17 +12,21 @@ url = "https://storage.googleapis.com/cloud-sql-connectors/cloud-sql-proxy/v2.25
 checksum = "sha256:5067052493436363db9f2bdad87689c9c41d710fdc690b11e8f777968c8ae42c"
 url = "https://storage.googleapis.com/cloud-sql-connectors/cloud-sql-proxy/v2.25.0/cloud-sql-proxy.darwin.arm64"
 
-[[tools.temporal]]
-version = "1.31.2"
-backend = "aqua:temporalio/temporal"
+[[tools."aqua:temporalio/cli"]]
+version = "1.8.2"
+backend = "aqua:temporalio/cli"
 
-[tools.temporal."platforms.linux-x64"]
-checksum = "sha256:36d3227fbbc522409bd2ac259db58d23f190e83f55f1aebe85564190b34fae16"
-url = "https://github.com/temporalio/temporal/releases/download/v1.31.2/temporal_1.31.2_linux_amd64.tar.gz"
+[tools."aqua:temporalio/cli"."platforms.linux-x64"]
+checksum = "sha256:d8421bda989e6514b4bdb4d63a9012a8a05a806892e881a5aad8510496349a94"
+checksum_source = "mise-versions"
+url = "https://github.com/temporalio/cli/releases/download/v1.8.2/temporal_cli_1.8.2_linux_amd64.tar.gz"
+url_api = "https://api.github.com/repos/temporalio/cli/releases/assets/496832528"
 
-[tools.temporal."platforms.macos-arm64"]
-checksum = "sha256:cef6f8a28da8fe276b1b502062f05a0cff9466451d4f07f70ec1c5a0cbd3d4fb"
-url = "https://github.com/temporalio/temporal/releases/download/v1.31.2/temporal_1.31.2_darwin_arm64.tar.gz"
+[tools."aqua:temporalio/cli"."platforms.macos-arm64"]
+checksum = "sha256:dacdc3587682c04cf27e67c8878ca2d755230b6ad63c0c6ebddd7348ae90ed94"
+checksum_source = "mise-versions"
+url = "https://github.com/temporalio/cli/releases/download/v1.8.2/temporal_cli_1.8.2_darwin_arm64.tar.gz"
+url_api = "https://api.github.com/repos/temporalio/cli/releases/assets/496832538"
 
 [[tools.terraform]]
 version = "1.16.4"

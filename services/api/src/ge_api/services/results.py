@@ -83,8 +83,10 @@ from ge_api.services.effective_effort import record_default_efforts
 from ge_api.services.evaluation_config import (
     JUDGE_ENV_NAMES,
     RETAINED_REASONING_EFFORTS_KEY,
+    UnrecordedReason,
+    configuration_columns,
     configuration_credential_source,
-    evaluation_config,
+    evaluate_configuration,
     judge_credential_exposed_to_agent,
     judge_model_exposed_to_agent,
     predates_gcp_role_isolation,
@@ -190,6 +192,7 @@ from ge_core.harbor.attempt_outcome import (
     classify_agent_phase,
     classify_agent_record,
     classify_grader_attestation,
+    classify_grader_refusal,
     classify_score_reason,
     classify_step_failures,
     classify_verifier_phase,
@@ -221,6 +224,7 @@ from ge_core.harbor.evidence import (
 )
 from ge_core.harbor.harness_releases import (
     VersionCheck,
+    bare_version,
     check_reported_version,
     harness_release,
     pinned_version,
@@ -1753,6 +1757,7 @@ async def ingest_trial_result(
             scrubbed_trial,
             scrub(evidence.verifier_stdout) if evidence.verifier_stdout else None,
         )
+        or classify_grader_refusal(evidence.reward_details)
         or classify_grader_attestation(
             evidence.reason,
             verifier_stdout=(
@@ -2180,7 +2185,7 @@ async def ingest_trial_result(
         else check_reported_version(
             harness, pinned=pinned, reported=reported_agent_version
         )
-        if pinned == agent_info.get("version")
+        if pinned == _agent_version(agent_info)
         else VersionCheck.UNVERIFIED
     )
     previous_trial = (
@@ -2245,7 +2250,7 @@ async def ingest_trial_result(
         source_agent_source,
     )
     evaluated = (
-        evaluation_config(
+        evaluate_configuration(
             scrubbed_trial,
             judge_env=judge_env,
             credential_source=configuration_source,
@@ -2265,7 +2270,7 @@ async def ingest_trial_result(
             agent_uses_gateway_route=agent_routed,
         )
         if source_quantization_proven
-        else None
+        else UnrecordedReason.REGRADE_SOURCE_UNPROVEN
     )
 
     retained = (
@@ -2412,15 +2417,14 @@ async def ingest_trial_result(
         "dataset_source": scrubbed_trial.get("source"),
         "agent_id": agent_id,
         "agent_name": agent_name,
-        "agent_version": agent_info.get("version"),
+        "agent_version": _agent_version(agent_info),
         "model_id": model_id,
         "model_name": model_info.get("name"),
         "model_provider": model_info.get("provider"),
         "resolved_model_name": resolved_model_name,
         "reported_agent_version": reported_agent_version,
         "agent_version_check": agent_version_check,
-        "evaluation_config": evaluated[0] if evaluated is not None else None,
-        "evaluation_config_digest": evaluated[1] if evaluated is not None else None,
+        **configuration_columns(evaluated),
         "verifier_environment_mode": scrubbed_trial.get("verifier_environment_mode"),
         "exception_type": effective_exception_type,
         "started_at": _timestamp(scrubbed_trial.get("started_at")),
@@ -2460,7 +2464,7 @@ async def ingest_trial_result(
     )
     if persisted_configuration_source != configuration_source:
         evaluated = (
-            evaluation_config(
+            evaluate_configuration(
                 scrubbed_trial,
                 judge_env=judge_env,
                 credential_source=persisted_configuration_source,
@@ -2480,19 +2484,20 @@ async def ingest_trial_result(
                 agent_uses_gateway_route=agent_routed,
             )
             if source_quantization_proven
-            else None
+            else UnrecordedReason.REGRADE_SOURCE_UNPROVEN
         )
         await session.execute(
             sa.update(Trial)
             .where(Trial.trial_id == trial_id)
-            .values(
-                evaluation_config=evaluated[0] if evaluated is not None else None,
-                evaluation_config_digest=(
-                    evaluated[1] if evaluated is not None else None
-                ),
-            )
+            .values(**configuration_columns(evaluated))
         )
-    if evaluated is not None:
+    if isinstance(evaluated, UnrecordedReason):
+        # One warning per ingest of an unrecorded trial, so more of them after a
+        # Harbor pin move show in the logs the same day.
+        logger.warning(
+            "evaluation config unrecorded: %s (trial %s)", evaluated.value, trial_id
+        )
+    else:
         await record_default_efforts(
             session, evaluated[0], evaluated[1], evidence.reasoning_efforts
         )
@@ -2794,9 +2799,18 @@ async def _ingest_rewards(
     return len(rewards)
 
 
+def _agent_version(agent_info: Mapping[str, Any]) -> str | None:
+    """The version Harbor recorded for the agent, cut to the bare version."""
+    # Review finding shown invalid: the agent row and its prelock keep their own
+    # missing-version and non-string rules, and both cut with `bare_version` too.
+    version = agent_info.get("version")
+    return bare_version(version) if isinstance(version, str) else None
+
+
 async def _intern_agent(
     session: AsyncSession, agent_info: dict[str, Any]
 ) -> UUID | None:
+    """The `agents` row id for the harness and its bare version, created when new."""
     name = agent_info.get("name")
     if not name:
         return None
@@ -2805,6 +2819,7 @@ async def _intern_agent(
     version = agent_info.get("version") or "unknown"
     if not isinstance(version, str):
         raise ValueError("agent version must be a string")
+    version = bare_version(version)
     statement = (
         pg_insert(Agent)
         .values(name=name, version=version)
@@ -2842,7 +2857,7 @@ async def prelock_trial_identities(
         if isinstance(name, str) and name:
             version = agent_info.get("version") or "unknown"
             if isinstance(version, str):
-                agents.add((name, version))
+                agents.add((name, bare_version(version)))
         model_info = agent_info.get("model_info")
         if not isinstance(model_info, dict):
             continue

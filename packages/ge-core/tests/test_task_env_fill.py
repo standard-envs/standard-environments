@@ -23,6 +23,7 @@ from ge_core.harbor.task_env import (
 from ge_core.harbor_process import _inject_channels
 from ge_core.models.credential import CredentialKind, CredentialProvider, env_for
 from ge_core.models.task_secrets import TASK_SECRET_ENV_NAMES, TASK_SECRETS
+from ge_core.ports.gateway_route import GatewayRuntime
 from ge_core.ports.runner import JobSpec
 
 #: The tutorbench fork: every judge name is a no-default template.
@@ -123,6 +124,70 @@ def test_unselected_judge_names_a_task_requires_are_empty_not_missing(
 
     bare = _spec(tmp_path, TUTORBENCH.replace("REWARDKIT_MODEL", "REWARDKIT_JUDGE"))
     assert "REWARDKIT_JUDGE" not in _channels(tmp_path, bare)[1].blank
+
+
+@pytest.mark.parametrize(
+    "judge",
+    [
+        "openai/byok/anthropic/claude-haiku-5-5",
+        "openrouter/deepseek/deepseek-v4.1-flash-1017",
+    ],
+)
+@pytest.mark.parametrize("task_toml", [TUTORBENCH, UNDECLARED])
+def test_an_api_judge_fills_the_model_a_grader_gate_requires(
+    tmp_path: Path, judge: str, task_toml: str
+) -> None:
+    """Graders refused an API judge while REWARDKIT_MODEL reached them empty."""
+    spec = _spec(tmp_path, task_toml, extra_env={"REWARDKIT_JUDGE": judge})
+
+    _, verifier = _channels(tmp_path, spec)
+
+    assert verifier.env["REWARDKIT_MODEL"] == judge
+    assert "REWARDKIT_MODEL" not in verifier.blank
+
+
+def test_an_api_judge_fill_reaches_the_gateway_verifier_env(tmp_path: Path) -> None:
+    """A saved-key judge's rebuilt gateway env still carries the filled model."""
+    judge = "openai/byok/anthropic/claude-haiku-5-5"
+    key = "sk-judge-0123456789abcdefghijklmnop"
+    spec = _spec(
+        tmp_path,
+        TUTORBENCH,
+        extra_env={"REWARDKIT_JUDGE": judge, "REWARDKIT_JUDGE_EFFORT": "medium"},
+        judge_gateway_runtime=GatewayRuntime(key=key, base_url="https://gw.example"),
+    )
+
+    _, verifier = _channels(tmp_path, spec)
+
+    assert verifier.env["REWARDKIT_MODEL"] == judge
+    assert verifier.env["OPENAI_BASE_URL"].startswith("https://gw.example")
+    assert verifier.env["OPENAI_API_KEY"] == key
+
+
+def test_a_selected_model_is_never_replaced_by_the_fill(tmp_path: Path) -> None:
+    """The fill only supplies a model the run did not select."""
+    spec = _spec(
+        tmp_path,
+        TUTORBENCH,
+        extra_env={
+            "REWARDKIT_JUDGE": "openrouter/deepseek/deepseek-v4.1-flash-1017",
+            "REWARDKIT_MODEL": "deepseek-v4.1-flash-1017",
+        },
+    )
+
+    _, verifier = _channels(tmp_path, spec)
+
+    assert verifier.env["REWARDKIT_MODEL"] == "deepseek-v4.1-flash-1017"
+
+
+def test_a_cli_judge_without_a_model_still_runs_blank(tmp_path: Path) -> None:
+    """Only an API judge carries its model in the selector; a CLI judge names none."""
+    spec = _spec(tmp_path, TUTORBENCH, extra_env={"REWARDKIT_JUDGE": "claude-code"})
+
+    _, verifier = _channels(tmp_path, spec)
+
+    assert "REWARDKIT_MODEL" not in verifier.env
+    assert "REWARDKIT_MODEL" in verifier.blank
 
 
 def _preflight(config: dict, task_dir: Path) -> None:

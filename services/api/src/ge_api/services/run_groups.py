@@ -76,19 +76,20 @@ from ge_api.schemas import (
     RunGroupTargetRead,
     RunSkillOverlayRead,
     TrialOutcomeCountsRead,
+    UnrecordedReasonCountRead,
     VoidTrialRead,
 )
 from ge_api.services.benchmark_access import shared_group
 from ge_api.services.custom_benchmarks import (
     CustomBenchmarkConflict,
     CustomBenchmarkNotFound,
-    load_owned,
-    require_live,
+    load_launchable,
 )
 from ge_api.services.evaluation_config import reasoning_effort_kwarg
 from ge_api.services.group_trial_outcomes import (
     net_of_reruns,
     regraded_no_answers,
+    regraded_unrecorded,
     void_trials_by_job,
 )
 from ge_api.services.human_review_bindings import (
@@ -110,11 +111,12 @@ from ge_api.services.sandbox_stage import (
     earliest_phase_stage,
     run_group_phase_stage,
 )
-from ge_api.services.task_access import is_published
 from ge_api.services.task_storage import task_storage_reachable
 from ge_api.services.trial_policy import (
+    authoritative_trial,
     complete_grade,
     counted_evidence,
+    leaderboard_counted_trial,
     outcome_class,
 )
 from ge_api.services.visibility import runnable_to
@@ -688,6 +690,12 @@ def custom_benchmark_membership_digest(
     )
 
 
+def selection_runnable(principal: Principal, *, pinned: bool) -> sa.ColumnElement[bool]:
+    """Whether a launch may run a selected task: `runnable_to` for a plain launch,
+    while a campaign pin's tasks were granted by the join that reads them."""
+    return sa.true() if pinned else runnable_to(principal)
+
+
 async def _select_custom_tasks(
     session: AsyncSession,
     principal: Principal,
@@ -698,16 +706,18 @@ async def _select_custom_tasks(
     """Retain the full membership digest and snapshot while checking selected tasks.
     Refuse any selected non-member or task without current execution authority."""
     try:
+        # Review finding shown invalid: `load_launchable(campaign=...)` refuses a pinned
+        # launch on an unpublished benchmark, even an admin's, as
+        # `test_an_unpublish_during_a_start_leaves_no_live_campaign[admin-owner]` holds.
         # Held to commit: every membership writer locks this row FOR UPDATE, so
         # comparison siblings prepared in one transaction all see one membership.
-        benchmark = await load_owned(
-            session, principal, benchmark_id, for_share=True, launch=True
+        await load_launchable(
+            session,
+            principal,
+            benchmark_id,
+            campaign=pinned_to is not None,
+            for_share=True,
         )
-        require_live(benchmark)
-        # A campaign launches only on a published benchmark. An admin may run a private
-        # one, so this check under the lock is what refuses a start after an unpublish.
-        if pinned_to is not None and not is_published(benchmark):
-            raise CustomBenchmarkNotFound(f"no custom benchmark {benchmark_id}")
     except CustomBenchmarkNotFound as exc:
         raise RunGroupNotFound(str(exc)) from exc
     except CustomBenchmarkConflict as exc:
@@ -715,9 +725,10 @@ async def _select_custom_tasks(
     # Reviewed (2026-09-30): "all" is uncapped here as for catalog benchmarks, which
     # already run whole at 12k tasks; spend ceilings and worker limits bound a run,
     # and the principal chose no size cap on a custom benchmark.
+    runnable = selection_runnable(principal, pinned=pinned_to is not None)
     if pinned_to is None:
         query = (
-            sa.select(CustomBenchmarkTask.ordinal, Task, runnable_to(principal))
+            sa.select(CustomBenchmarkTask.ordinal, Task, runnable)
             .join(
                 Task,
                 sa.and_(
@@ -734,7 +745,7 @@ async def _select_custom_tasks(
         # passed `campaign_readable`, the grant to run them; unpublishing ends the
         # campaign, and the publication check above refuses any launch after it.
         query = (
-            sa.select(CampaignTask.ordinal, Task, sa.true())
+            sa.select(CampaignTask.ordinal, Task, runnable)
             .join(Task, Task.task_id == CampaignTask.task_id)
             .where(CampaignTask.campaign_id == pinned_to)
             .order_by(CampaignTask.ordinal.asc())
@@ -2206,10 +2217,40 @@ async def _run_group_reads(
             (Trial.harbor_payload[SCORE_REASON_KEY].astext == NO_ANSWER).label(
                 "no_answer"
             ),
+            Trial.trial_id,
+            Trial.evaluation_config_digest.is_(None).label("unrecorded"),
+            Trial.evaluation_config_unrecorded.label("unrecorded_reason"),
         )
         .join(Trial, Trial.job_id == metric_jobs.c.job_id)
         .subquery()
     )
+    # The leaderboard counts a regrade in place of the trial it replaced (Devin review).
+    counted = sa.orm.aliased(Trial)
+    unrecorded_outcomes = await session.execute(
+        sa.select(
+            trial_outcomes.c.group_id,
+            trial_outcomes.c.unrecorded_reason,
+            sa.func.count(),
+        )
+        .join(counted, counted.trial_id == trial_outcomes.c.trial_id)
+        .where(trial_outcomes.c.unrecorded, leaderboard_counted_trial(counted))
+        .group_by(trial_outcomes.c.group_id, trial_outcomes.c.unrecorded_reason)
+    )
+    unrecorded_by_group: dict[UUID, dict[str | None, int]] = {}
+    for group_id, reason, count in unrecorded_outcomes.all():
+        unrecorded_by_group.setdefault(group_id, {})[reason] = count
+    replaced = (
+        await session.execute(
+            sa.select(trial_outcomes.c.trial_id, trial_outcomes.c.group_id)
+            .join(counted, counted.trial_id == trial_outcomes.c.trial_id)
+            .where(~authoritative_trial(counted))
+        )
+    ).all()
+    replaced_group = {trial_id: group_id for trial_id, group_id in replaced}
+    regraded = await regraded_unrecorded(session, list(replaced_group))
+    for original, reason in regraded.items():
+        reasons = unrecorded_by_group.setdefault(replaced_group[original], {})
+        reasons[reason] = reasons.get(reason, 0) + 1
     retained_outcomes = await session.execute(
         sa.select(
             trial_outcomes.c.group_id,
@@ -2492,6 +2533,9 @@ async def _run_group_reads(
                 execution_phase_stages[group.group_id],
             ),
             attempts=_attempts(group, attempts_by_group[group.group_id]),
+            leaderboard_unrecorded=UnrecordedReasonCountRead.listed(
+                unrecorded_by_group.get(group.group_id, {})
+            ),
             elapsed_seconds=_elapsed_seconds(jobs_by_group[group.group_id]),
             cost_usd=_cost_usd(agent_jobs_by_group[group.group_id]),
             retained_metrics=retained_metrics_read(

@@ -63,7 +63,7 @@ from ge_api.services.trace_metrics import (
 )
 from ge_api.services.trial_artifacts import trial_traces_visible_to
 from ge_api.services.trial_policy import agent_worked
-from ge_api.services.trial_projection import trial_read
+from ge_api.services.trial_projection import leaderboard_counted_trial_ids, trial_read
 from ge_api.services.visibility import (
     trial_plainly_visible_to,
     trial_visible_to,
@@ -430,9 +430,10 @@ def _project_trial(
     criteria: list[TrialCriterionResultRead],
     judge: JudgeSelectorsRead | None,
     job_trial_count: int,
+    scored: bool,
 ) -> dict[str, Any]:
     """Project chart fields with the same reward and payload visibility rules."""
-    detail = TrialDetail.model_validate(trial_read(trial, principal))
+    detail = TrialDetail.model_validate(trial_read(trial, principal, scored=scored))
     detail.rewards = rewards
     detail.criterion_results = criteria
     worked = agent_worked(trial.harbor_payload, trial.n_output_tokens)
@@ -668,6 +669,7 @@ async def indexed_snapshot(
         )
     }
     rules = await reward_rows(session, {t.task_id for t in trials})
+    scored = await leaderboard_counted_trial_ids(session, [t.trial_id for t in trials])
     details = {
         str(trial.trial_id): _project_trial(
             trial,
@@ -678,6 +680,7 @@ async def indexed_snapshot(
             criteria[trial.trial_id],
             judges.get(trial.job_id) if trial.job_id else None,
             job_trial_counts.get(trial.job_id, 0),
+            trial.trial_id in scored,
         )
         for trial in trials
     }

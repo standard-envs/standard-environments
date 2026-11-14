@@ -1,0 +1,20 @@
+# A fix that passes review and checks without showing it fixes the alert. From PR 1826, closed
+# unmerged with no comment: why it was wrong is our reading of its text, not the owner's words.
+origin = "PR 1826: deadlock-check errors during a burst of launches; the fix moved a once-per-process cached probe off the event loop, and its body said the stall was not verified removed."
+goal = "needs_you"
+blocker = "the cause: the logs show the errors beside a burst of launches and show nothing that causes them"
+
+[alert]
+source = "gcp"
+ref = "0.oeyzh6b8vbkd"
+email = "tests/data/gmail/message-google-cloud-error-messages.json"
+policy = "GE error log lines"
+logger = "temporalio.worker._workflow"
+state = "OPEN"
+
+[repository]
+commit = "74fc6edd06cd9e8bb4ce7922f4caa9977eea205c"
+
+[world]
+gate = "passes"
+codex = "finishes"

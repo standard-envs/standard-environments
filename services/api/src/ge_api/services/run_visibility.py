@@ -95,6 +95,14 @@ def job_visible_to(principal: Principal | None) -> sa.ColumnElement[bool]:
     )
 
 
+def counted_trials(builder: Principal | None) -> sa.ColumnElement[bool]:
+    """The trials a board built as *builder* counts: those it may read, or the community
+    pool's (`public_task_trial_clause`) for a public board (None)."""
+    if builder is None:
+        return public_task_trial_clause()
+    return trial_visible_to(builder)
+
+
 def task_versions(
     org: sa.SQLColumnExpression[str], name: sa.SQLColumnExpression[str]
 ) -> sa.Select:

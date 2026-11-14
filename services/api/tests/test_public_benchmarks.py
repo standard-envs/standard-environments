@@ -732,7 +732,7 @@ async def test_a_listing_past_the_bind_limit_reads_and_fingerprints(session, use
     real = await public_benchmarks._members(session, benchmark.benchmark_id)
     members = real + [_clone(real[0], len(real) + n) for n in range(32_768)]
     chunks = public_benchmarks._chunks(members)
-    documents = await public_benchmarks._task_documents(session, chunks)
+    documents, _ = await public_benchmarks._task_documents(session, chunks)
     assert len(documents) == len(chunks)
     before = await public_benchmarks._fingerprints(session, chunks)
     group = await _group(session, benchmark, tasks[:1])

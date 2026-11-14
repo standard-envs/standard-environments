@@ -5,7 +5,7 @@ import { retainedCostLabel } from "@/lib/retained-metrics";
 
 import { RowLink } from "@/components/ui/row-link";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import { useIdentity } from "@/lib/identity";
 import { AnalyzeControl } from "@/components/analyze-control";
@@ -19,7 +19,7 @@ import { ADD_JUDGE_HELP, AddJudgePanel } from "./add-judge-panel";
 import { STAGE_TONE, stageTone } from "./stage-tone";
 import { useRunAgain } from "./use-run-again";
 import { CREDENTIAL_SOURCE_LABEL } from "@/lib/credential-catalog";
-import { formatSeconds, formatViewerTime } from "@/lib/utils";
+import { cn, formatSeconds, formatViewerTime } from "@/lib/utils";
 import {
   OPERATOR_RUN_GROUP_RETRY_REASONS,
   cancelRunGroup,
@@ -28,10 +28,13 @@ import {
   resumeRunGroup,
   recoverRunGroupResults,
   hasAnalyzableSlots,
+  latestVersionKey,
+  rerunRunGroup,
   retryRunGroupFailures,
   sourceHref,
   sourceKey,
   type BenchmarkSource,
+  type LatestVersionKey,
   type RunGroup,
   type RunGroupProgress,
   type RetryRunGroupFailuresInput,
@@ -69,8 +72,12 @@ import {
 } from "@/data/run-groups-hooks";
 import { isActiveRunStatus, type RunStatus } from "@/data/runs-client";
 import { skillOverlayName } from "@/data/run-skill-overlay";
-import { FourRowScroll } from "@/components/four-row-scroll";
+import { FourRowScroll, heightWithDetailRows } from "@/components/four-row-scroll";
+import { LeaderboardUnrecordedNotice } from "@/components/leaderboard-unrecorded-notice";
 import { outcomeSummary, VoidTrialLinks } from "./trial-outcomes";
+
+/** The labelled columns after the select checkbox, which GroupRow's panel row spans with it. */
+const GROUP_COLUMNS = ["Status", "Tasks", "Target", "Rounds", "Progress", "Owner", "Environment", "Submitted"] as const;
 
 /** A trial count with its noun, e.g. "1 trial" or "2 trials". */
 const trialCount = (n: number): string => `${n} ${n === 1 ? "trial" : "trials"}`;
@@ -185,7 +192,7 @@ export function RunGroupsTable({
         ) : null
       ) : (
         <>
-          <FourRowScroll label="Run groups" viewportRef={viewportRef}>
+          <FourRowScroll label="Run groups" viewportRef={viewportRef} rowSelector="tr[data-group-row]" rowHeight={groupRowHeight}>
           <table className="w-full border-collapse text-[12.5px]">
           <thead className="sticky top-0 z-10 bg-panel">
             <tr className="border-b border-border-soft text-left">
@@ -200,16 +207,7 @@ export function RunGroupsTable({
                   }
                 />
               </th>
-              {[
-                "Status",
-                "Tasks",
-                "Target",
-                "Rounds",
-                "Progress",
-                "Owner",
-                "Environment",
-                "Submitted",
-              ].map((label) => (
+              {GROUP_COLUMNS.map((label) => (
                 <th
                   key={label}
                   className="section-label px-3.5 py-2 font-semibold"
@@ -266,6 +264,11 @@ export function RunGroupsTable({
   );
 }
 
+/** A group row's height with its panel row, so the viewport counts four whole groups. */
+function groupRowHeight(row: HTMLElement): number {
+  return heightWithDetailRows(row, "data-group-row");
+}
+
 /** One group's row; `selected` ticks its checkbox and `onSelect` reports a tick to the table's selection. */
 function GroupRow({
   group: listed,
@@ -294,8 +297,10 @@ function GroupRow({
   const mayControl = listed.submittedBy === devUserId || capabilities.isAdmin;
   const queryClient = useQueryClient();
   const [expanded, setExpanded] = useState(initiallyExpanded);
+  const panelId = useId();
   const retryIntent = useRef<RetryRunGroupFailuresInput | null>(null);
   const regradeIntent = useRef<RetryRunGroupFailuresInput | null>(null);
+  const latestIntent = useRef<LatestVersionKey | undefined>(undefined);
   const [lineageCursors, setLineageCursors] = useState<(string | null)[]>([
     null,
   ]);
@@ -423,6 +428,23 @@ function GroupRow({
       await refreshAfterRetry();
     },
   });
+  const newerVersionTaskIds = retryState.data?.newerVersionTaskIds ?? [];
+  // Use latest version: a new run of the failed tasks the benchmark holds newer versions of.
+  const latest = useMutation({
+    mutationFn: () => {
+      latestIntent.current = latestVersionKey(latestIntent.current, newerVersionTaskIds);
+      return rerunRunGroup(group.groupId, latestIntent.current.key, "newer_versions");
+    },
+    onSuccess: async () => {
+      latestIntent.current = undefined;
+      await Promise.all([
+        refreshAfterRetry(),
+        ...(source.kind === "custom"
+          ? [queryClient.invalidateQueries({ queryKey: customBenchmarkKeys.rounds(devUserId, source.id) })]
+          : []),
+      ]);
+    },
+  });
   const recoverableCount = retryState.data?.recoverableCount ?? 0;
   const recover = useMutation({
     mutationFn: () => recoverRunGroupResults(group.groupId),
@@ -438,705 +460,762 @@ function GroupRow({
   });
   const summary = groupSummary(group);
   return (
-    <tr className="border-b border-border-soft align-top">
-      <td className="px-3.5 py-2.5">
-        {onSelect ? (
-          <input
-            type="checkbox"
-            aria-label={`Select run group ${group.groupId.slice(0, 8)}`}
-            checked={selected}
-            onChange={(event) => onSelect(event.target.checked)}
-          />
-        ) : null}
-      </td>
-      <td className="px-3.5 py-2.5">
-        <Chip tone={summary.tone}>{summary.label}</Chip>
-        {group.stockout ? (
-          <div className="mt-1">
-            <span className="font-mono text-[10.5px] text-warn">
-              {stockoutLabel(group.stockout)}
-            </span>
-          </div>
-        ) : null}
-        {group.quotaPaced ? (
-          <div className="mt-1">
-            {group.quotaPaced.quotaConsoleUrl ? (
-              <a
-                href={group.quotaPaced.quotaConsoleUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="font-mono text-[10.5px] text-warn hover:underline"
-              >
-                {quotaPacedLabel(group.quotaPaced)}
-              </a>
-            ) : (
+    <>
+      <tr data-group-row className={cn("border-b border-border-soft align-top", expanded ? "border-b-0" : null)}>
+        <td className="px-3.5 py-2.5">
+          {onSelect ? (
+            <input
+              type="checkbox"
+              aria-label={`Select run group ${group.groupId.slice(0, 8)}`}
+              checked={selected}
+              onChange={(event) => onSelect(event.target.checked)}
+            />
+          ) : null}
+        </td>
+        <td className="px-3.5 py-2.5">
+          <Chip tone={summary.tone}>{summary.label}</Chip>
+          {group.stockout ? (
+            <div className="mt-1">
               <span className="font-mono text-[10.5px] text-warn">
-                {quotaPacedLabel(group.quotaPaced)}
+                {stockoutLabel(group.stockout)}
               </span>
-            )}
-          </div>
-        ) : null}
-      </td>
-      <td className="px-3.5 py-2.5 font-mono text-[11.5px]">
-        <span>
-          {group.progress.terminalCount} of {group.selectedTaskCount} tasks terminal
-        </span>
-        <details
-          open={expanded}
-          className="mt-1 text-faint"
-          onToggle={(event) => setExpanded(event.currentTarget.open)}
-        >
-          <summary className="cursor-pointer">{group.groupId.slice(0, 8)}</summary>
-          <div className="mt-1">
-            <RowLink
-              href={`${sourceHref(source)}?view=runs&group=${group.groupId}`}
-              aria-label={`run group ${group.groupId}`}
-              className="hover:underline"
-            >
-              open durable group
-            </RowLink>
-          </div>
-          <div className="mt-2 grid gap-1.5">
-            <span>
-              {group.totalTaskCount === null
-                ? `${group.selectedTaskCount} selected tasks · historical total not retained`
-                : `${group.selectedTaskCount} of ${group.totalTaskCount} selected tasks`}
-            </span>
-            <span>
-              {group.attempts.completeCount} of {group.attempts.totalCount} attempts complete
-            </span>
-            <div className="flex flex-wrap gap-1">
-              <Chip tone="ok">{group.attempts.scoredCount} scored</Chip>
-              {group.attempts.noAnswerCount > 0 ? (
-                <Chip tone="warn">{group.attempts.noAnswerCount} no answer</Chip>
-              ) : null}
-              {group.attempts.failedCount > 0 ? (
-                <Chip tone="err">{group.attempts.failedCount} failed</Chip>
-              ) : null}
-              <Chip tone="warn">{group.attempts.voidCount} void</Chip>
-              <Chip>{group.attempts.unscoredCount} unscored</Chip>
             </div>
-            {group.rootError == null ? null : (
-              <p
-                role="alert"
-                aria-label="Run group failure"
-                className="rounded border border-err/40 px-2 py-1 text-err"
-              >
-                {group.rootError}
-              </p>
-            )}
-            <div className="flex flex-wrap gap-2">
-              {group.elapsedSeconds === null ? null : (
-                <span>{formatSeconds(group.elapsedSeconds)} elapsed</span>
-              )}
-              {group.costUsd === null && group.retainedMetrics?.estimated_cost_usd == null && group.retainedMetrics?.known_cost_usd == null ? null : (
-                <span>{retainedCostLabel(group.costUsd, group.retainedMetrics)}{group.retainedMetrics ? "" : " retained cost"}</span>
+          ) : null}
+          {group.quotaPaced ? (
+            <div className="mt-1">
+              {group.quotaPaced.quotaConsoleUrl ? (
+                <a
+                  href={group.quotaPaced.quotaConsoleUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="font-mono text-[10.5px] text-warn hover:underline"
+                >
+                  {quotaPacedLabel(group.quotaPaced)}
+                </a>
+              ) : (
+                <span className="font-mono text-[10.5px] text-warn">
+                  {quotaPacedLabel(group.quotaPaced)}
+                </span>
               )}
             </div>
-            {group.harborAggregates.length === 0 ? null : (
-              <FourRowScroll
-                label={`Harbor metrics of group ${group.groupId.slice(0, 8)}`}
-                rowSelector="div[data-aggregate-row]"
-              >
-                <div className="grid gap-1.5">
-                  {group.harborAggregates.map((aggregate, aggregateIndex) => (
-                    <div
-                      key={`${aggregate.jobId}:${aggregate.evalName}`}
-                      data-aggregate-row={aggregateIndex}
-                    >
-                      <div
-                        className="flex flex-wrap gap-2 text-muted"
-                        aria-label={`Harbor aggregate for ${taskLabel(aggregate.taskId)}, eval ${aggregate.evalName}, job ${aggregate.jobId.slice(0, 8)}`}
-                      >
-                        <RowLink
-                          href={`/tasks/${aggregate.taskId}`}
-                          className="hover:underline"
-                        >
-                          {taskLabel(aggregate.taskId)}
-                        </RowLink>
-                        <span>{aggregate.evalName}</span>
-                        <span>job {aggregate.jobId.slice(0, 8)}</span>
-                      </div>
-                      {aggregate.metrics.map((metrics, index) => (
-                        <div key={index} className="flex flex-wrap gap-2">
-                          {Object.entries(metrics).map(([dimension, value]) => (
-                            <span key={dimension}>{dimension} {value}</span>
-                          ))}
-                        </div>
-                      ))}
-                      {Object.keys(aggregate.passAtK).length === 0 ? (
-                        <span>pass@k not available</span>
-                      ) : (
-                        <div className="flex flex-wrap gap-2">
-                          {Object.entries(aggregate.passAtK).map(([k, value]) => (
-                            <span key={k}>pass@{k} {value}</span>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              </FourRowScroll>
-            )}
-            {!showCohort ? null : (
-              <section className="mt-2 rounded border border-border-soft p-2">
-                <span className="section-label">comparable cohort</span>
-                {cohort.error ? (
-                  <p role="alert" className="mt-1 text-err">
-                    {cohort.error.message}
-                  </p>
-                ) : cohort.data === undefined ? (
-                  <p className="mt-1">loading cohort…</p>
-                ) : "ineligibleReason" in cohort.data ? (
-                  <p className="mt-1">{cohort.data.ineligibleReason}</p>
-                ) : (
-                  <>
-                    <p className="mt-1 text-muted">
-                      {cohort.data.runCount} graded runs ·{" "}
-                      {cohort.data.contributorCount} contributors
-                    </p>
-                    <dl className="mt-2 grid gap-1">
-                      <div>
-                        <dt className="text-muted">Task set</dt>
-                        <dd className="break-all">{group.taskSetDigest}</dd>
-                      </div>
-                      <div>
-                        <dt className="text-muted">Targets</dt>
-                        {group.targets.map((target) => (
-                          <dd
-                            key={`${targetHarnessLabel(target)}:${target.modelName ?? ""}`}
-                          >
-                            {targetHarnessLabel(target)} ·{" "}
-                            {displayModelName(target.modelName) ?? "runtime default"}
-                            {targetMetaLine(target) ? (
-                              <span className="block text-[10.5px] text-faint">
-                                {targetMetaLine(target)}
-                              </span>
-                            ) : null}
-                          </dd>
-                        ))}
-                      </div>
-                      <div>
-                        <dt className="text-muted">Environment</dt>
-                        <dd>{group.environment}</dd>
-                      </div>
-                      <div>
-                        <dt className="text-muted">Attempt policy</dt>
-                        <dd>Harbor n_attempts = {group.nAttempts}</dd>
-                      </div>
-                      <div>
-                        <dt className="text-muted">Fingerprint</dt>
-                        <dd>{cohort.data.fingerprint.version}</dd>
-                        <dd className="break-all">{cohort.data.fingerprint.digest}</dd>
-                      </div>
-                    </dl>
-                    <p className="mt-2 text-muted">
-                      Fingerprint also covers provider route, normalized harness
-                      parameters, judge and grader configuration, verifier and
-                      task-bundle digests, and environment capabilities.
-                    </p>
-                  </>
-                )}
-              </section>
-            )}
-            {group.cancelRequestedAt ? (
-              <span role="status" aria-label="Cancellation" className="text-warn">
-                {hasNonterminalChild
-                  ? `cancelling — queued trials stopped; ${group.progress.runningCount} running ${
-                      group.progress.runningCount === 1 ? "trial" : "trials"
-                    } finishing and grading`
-                  : "cancelled — queued trials stopped; launched trials finished and graded"}
-              </span>
-            ) : (
-              <>
-                {paused ? (
-                  <span role="status" aria-label="Pause" className="text-warn">
-                    {`paused — ${group.progress.queuedCount} queued ${
-                      group.progress.queuedCount === 1 ? "trial waits" : "trials wait"
-                    }; ${group.progress.runningCount} running ${
-                      group.progress.runningCount === 1 ? "trial" : "trials"
-                    } finishing and grading`}
+          ) : null}
+        </td>
+        <td className="px-3.5 py-2.5 font-mono text-[11.5px]">
+          <span>
+            {group.progress.terminalCount} of {group.selectedTaskCount} tasks terminal
+          </span>
+          <details
+            open={expanded}
+            className="mt-1 text-faint"
+            onToggle={(event) => setExpanded(event.currentTarget.open)}
+          >
+            <summary aria-controls={panelId} className="cursor-pointer">{group.groupId.slice(0, 8)}</summary>
+          </details>
+        </td>
+        <td className="px-3.5 py-2.5 font-mono text-[11.5px]">
+          {group.targets.length === 0 ? (
+            <span>—</span>
+          ) : (
+            <div className="grid gap-1.5">
+              {group.comparisonId ? (
+                // Siblings of one version comparison carry the same short tag.
+                <span
+                  className="text-[10.5px] text-faint"
+                  title={`Launched with the other groups tagged comparison ${group.comparisonId.slice(0, 8)} to compare them`}
+                >
+                  comparison {group.comparisonId.slice(0, 8)}
+                </span>
+              ) : null}
+              {group.comparisonId ? <ComparisonVerdicts groupIds={[group.groupId]} comparisonId={group.comparisonId} only={group.groupId} /> : null}
+              {group.skillOverlay ? (
+                <span
+                  className="text-[10.5px] text-faint"
+                  title={`Uploaded skills replaced ${group.skillOverlay.folders.join(", ")} in each task image`}
+                >
+                  prompts: {skillOverlayName(group.skillOverlay)}
+                </span>
+              ) : group.comparisonId ? (
+                <span className="text-[10.5px] text-faint">prompts: image&apos;s skills</span>
+              ) : null}
+              {group.targets.map((target) => (
+                <span key={`${targetHarnessLabel(target)}:${target.modelName ?? ""}`}>
+                  <span>{targetHarnessLabel(target)}</span>
+                  <span className="block text-[10.5px] text-faint">
+                    {displayModelName(target.modelName) ?? "runtime default"}
                   </span>
-                ) : null}
-                {mayControl && (paused || hasStoppableWork) ? (
-                  <button
-                    type="button"
-                    disabled={controlPending}
-                    onClick={() => pausing.mutate(!paused)}
-                    title={
-                      paused
-                        ? "Queued trials launch again."
-                        : "Holds queued trials and retries; running trials finish and grade."
-                    }
-                    className="w-fit rounded border border-accent px-2 py-1 text-accent disabled:opacity-40"
-                  >
-                    {pausing.isPending
-                      ? paused ? "Resuming…" : "Pausing…"
-                      : paused ? "Resume group" : "Pause group"}
-                  </button>
-                ) : null}
-                {hasStoppableWork && mayControl ? (
-                  <button
-                    type="button"
-                    disabled={controlPending}
-                    onClick={() => { if (mayControl) cancellation.mutate(); }}
-                    title="Stops queued trials; running trials finish and grade."
-                    className="w-fit rounded border border-warn px-2 py-1 text-warn disabled:opacity-40"
-                  >
-                    {cancellation.isPending ? "Cancelling…" : "Cancel group"}
-                  </button>
-                ) : null}
-              </>
-            )}
-            {/* Mounted only while open, so rows fetch nothing; a group with runs still going
-                or failures awaiting a retry is analyzed over what it has (R4). */}
-            {expanded ? (
-              <AnalyzeControl target={{ kind: "run_group", groupId: group.groupId }} launchable={hasAnalyzableSlots(group) && mayControl} />
+                  {targetMetaLine(target) ? (
+                    <span className="block text-[10.5px] text-faint">
+                      {targetMetaLine(target)}
+                    </span>
+                  ) : null}
+                </span>
+              ))}
+            </div>
+          )}
+        </td>
+        <td className="px-3.5 py-2.5 font-mono text-[11.5px]">
+          <span>
+            {group.nAttempts} rounds · pass@{group.nAttempts} enabled
+          </span>
+          <span className="block text-[10.5px] text-faint">
+            {group.plannedTrialCount} planned trials
+          </span>
+        </td>
+        <td className="px-3.5 py-2.5">
+          <div className="flex flex-wrap gap-1">
+            <Chip>{group.progress.queuedCount} queued</Chip>
+            {group.progress.placingCount > 0 ? (
+              <Chip tone={STAGE_TONE.placing}>{group.progress.placingCount} placing</Chip>
             ) : null}
-            {cancellation.error ? (
-              <span role="alert" className="text-err">
-                {cancellation.error.message}
-              </span>
-            ) : null}
-            {pausing.error ? (
-              <span role="alert" className="text-err">
-                {pausing.error.message}
-              </span>
-            ) : null}
-            {hasNonterminalChild || !mayControl ? null : (
-              <button
-                type="button"
-                disabled={rerun.isPending || !mayRunAgain}
-                onClick={() => { if (mayRunAgain) rerun.mutate(group); }}
-                title={
-                  !mayRunAgain
-                    ? "Current execution permission is required to run again."
-                    : group.comparisonId
-                    ? "Runs every version of this comparison again, not this one alone, on the source's current tasks."
-                    : "Runs this launch again, every target, on the source's current tasks."
-                }
-                className="w-fit rounded border border-accent px-2 py-1 text-accent disabled:opacity-40"
-              >
-                {rerun.isPending
-                  ? "Starting…"
-                  : group.comparisonId
-                    ? "Run comparison again"
-                    : "Run again"}
-              </button>
-            )}
-            {rerun.error ? (
-              <span role="alert" className="text-err">
-                {rerun.error.message}
-              </span>
-            ) : rerun.isSuccess ? (
-              <span role="status" className="text-ok">
-                {group.comparisonId
-                  ? "Started the whole comparison again; its runs are listed above."
-                  : "Started a new run; it is listed above."}
-              </span>
-            ) : null}
-            {retryState.data && retryState.data.pendingCount > 0 ? (
-              <span>
-                {retryState.data.pendingCount} failed runs await automatic retry exhaustion
-              </span>
-            ) : null}
-            {/* 182: a compact pending-retry summary, additive block. Uses
-                the retry-state's own failed-slot total as the denominator
-                -- attempts.failedCount is a different axis (trial outcomes,
-                not current-slot retry eligibility) and never lines up with
-                it (Macroscope PR 244 review). */}
-            {retryState.data && retryState.data.pendingCount > 0 ? (
-              <Chip tone="warn">
-                {retryState.data.pendingCount}/
-                {retryState.data.pendingCount +
-                  retryState.data.retryableCount +
-                  retryState.data.unavailableCount}{" "}
-                awaiting retry evaluation
+            {group.progress.acquiringCapacityCount > 0 ? (
+              <Chip tone={STAGE_TONE.acquiring_capacity}>
+                {group.progress.acquiringCapacityCount} acquiring capacity
               </Chip>
             ) : null}
-            {retryState.data && retryState.data.unavailableCount > 0 ? (
-              <span>
-                {retryState.data.unavailableCount} failed or cancelled runs are not
-                retried
-              </span>
+            {group.progress.bootingCount > 0 ? (
+              <Chip tone={STAGE_TONE.booting}>{group.progress.bootingCount} booting</Chip>
             ) : null}
-            {retryState.error ? (
-              <span role="alert" className="text-err">
-                {retryState.error.message}
-              </span>
+            <Chip tone={STAGE_TONE.running}>{activeAgentCount(group)} running</Chip>
+            {group.progress.gradingCount > 0 ? (
+              <Chip tone={STAGE_TONE.grading}>{group.progress.gradingCount} grading</Chip>
             ) : null}
-            {recoverableCount > 0 ? (
-              <div className="flex flex-wrap items-center gap-2">
-                <span>
-                  {recoverableCount} finished on the VM; only reading the result failed
-                </span>
-                {mayControl ? <button
-                  type="button"
-                  disabled={recover.isPending}
-                  onClick={() => { if (mayControl) recover.mutate(); }}
-                  className="rounded border border-accent px-2 py-1 text-accent disabled:opacity-40"
-                >
-                  {recover.isPending ? "Recovering…" : "Recover results (free)"}
-                </button> : null}
-              </div>
+            <Chip tone="ok">{group.progress.succeededCount} succeeded</Chip>
+            {group.progress.failedCount > 0 ? (
+              <Chip tone="err">{group.progress.failedCount} failed</Chip>
             ) : null}
-            {recover.error ? (
-              <span role="alert" className="text-err">
-                {recover.error.message}
-              </span>
-            ) : null}
-            {retryableCount > 0 ? (
-              <div className="flex flex-wrap items-end gap-2">
-                {mayControl ? <button
-                  type="button"
-                  disabled={retry.isPending}
-                  onClick={() => { if (mayControl) retry.mutate(); }}
-                  className="rounded border border-accent px-2 py-1 text-accent disabled:opacity-40"
-                >
-                  {retry.isPending ? "Retrying…" : retryLabel}
-                </button> : null}
-                <span className="text-muted">
-                  estimated ${retryEstimate} for {retryableCount} runs
-                  {voidRerunCount > 0 ? ` (${trialCount(voidRerunCount)} to rerun)` : ""}
-                  {group.cancelRequestedAt ? "; reopens the group" : ""}
-                </span>
-              </div>
-            ) : null}
-            {retry.data ? <OperatorRetryResult result={retry.data} /> : null}
-            {retry.error ? (
-              <span role="alert" className="text-err">
-                {retry.error.message}
-              </span>
-            ) : null}
-            {regradableCount > 0 ? (
-              <div className="flex flex-wrap items-end gap-2">
-                {mayControl ? <button
-                  type="button"
-                  disabled={regrade.isPending}
-                  onClick={() => { if (mayControl) regrade.mutate(); }}
-                  className="rounded border border-accent px-2 py-1 text-accent disabled:opacity-40"
-                >
-                  {regrade.isPending ? "Regrading…" : "Regrade"}
-                </button> : null}
-                <span className="text-muted">
-                  {regradableCount} failed at grading; grades them again without running the agent
-                </span>
-              </div>
-            ) : null}
-            {regrade.data ? <OperatorRetryResult result={regrade.data} /> : null}
-            {regrade.error ? (
-              <span role="alert" className="text-err">
-                {regrade.error.message}
-              </span>
-            ) : null}
-            {onSelect && group.attempts.scoredCount > 0 ? (
-              addingJudge ? (
-                <AddJudgePanel
-                  devUserId={devUserId}
-                  groupIds={[group.groupId]}
-                  onCancel={() => setAddingJudge(false)}
-                />
-              ) : (
-                <div className="flex flex-wrap items-end gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setAddingJudge(true)}
-                    className="rounded border border-accent px-2 py-1 text-accent"
-                  >
-                    Add a judge
-                  </button>
-                  <span className="text-muted">{ADD_JUDGE_HELP}</span>
-                </div>
-              )
+            {group.progress.cancelledCount > 0 ? (
+              <Chip tone="warn">{group.progress.cancelledCount} cancelled</Chip>
             ) : null}
           </div>
-          {listed.summaryFacts && !detail.data ? (
-            // A replica row's jobs come from the detail read: say so while it pends or fails.
-            !expanded ? null : detail.error ? (
-              <p role="alert" className="mt-1 font-mono text-[11.5px] text-err">{detail.error.message}</p>
-            ) : (
-              <p className="mt-1 font-mono text-[11.5px] text-muted">Loading the group&apos;s jobs…</p>
-            )
-          ) : (
-          <div className="mt-1"><FourRowScroll label={`Jobs in group ${group.groupId.slice(0, 8)}`} rowSelector="li[data-child-row]">
-          <ul className="grid gap-1">
-            {group.children.map((child) => (
-              <li key={child.jobId} data-child-row className="flex flex-wrap gap-2">
-                <RowLink href={`/tasks/${child.taskId}`} className="hover:underline">
-                  {taskLabel(child.taskId)}
-                </RowLink>
-                {child.currentJobId === null ? (
-                  <RowLink href={`/tasks/${child.taskId}`} className="hover:underline">
-                    executions of {child.jobId.slice(0, 8)}
-                  </RowLink>
-                ) : (
-                  <RowLink
-                    href={`/tasks/${child.taskId}?job=${encodeURIComponent(child.currentJobId)}`}
-                    className="hover:underline"
-                  >
-                    job {child.currentJobId.slice(0, 8)}
-                  </RowLink>
+          {phaseProgressLine(group.progress) ? (
+            <span className="mt-1 block font-mono text-[10.5px] text-faint">
+              {phaseProgressLine(group.progress)}
+            </span>
+          ) : null}
+          {group.maxConcurrency ? (
+            <span className="block pt-1 text-[10.5px] text-faint">
+              {`${group.progress.runningCount} of ${group.selectedTaskCount} tasks running · ` +
+                `at most ${group.maxConcurrency} trials at once`}
+            </span>
+          ) : null}
+        </td>
+        <td className="px-3.5 py-2.5 text-[11.5px] text-muted">
+          <PersonName person={owner} settled={ownersSettled} />
+        </td>
+        <td className="px-3.5 py-2.5 font-mono text-[11.5px] text-muted">
+          {group.environment}
+        </td>
+        <td className="px-3.5 py-2.5 font-mono text-[11px] text-faint">
+          <time dateTime={group.createdAt} suppressHydrationWarning>
+            {new Date(group.createdAt).toLocaleString()}
+          </time>
+        </td>
+      </tr>
+      {/* The in-app Runs guide stays as is: it only says to expand a run group, and that still holds.
+          This fixes a layout bug (#1818) and adds no feature, check or option to document. */}
+      {/* Stays mounted while collapsed, as the closed details body did. The wrapper's inline-size
+          containment keeps the whole panel's text out of the table's column widths. */}
+      <tr data-group-panel className={cn("border-b border-border-soft align-top", expanded ? null : "hidden")}>
+        <td id={panelId} colSpan={GROUP_COLUMNS.length + 1} className="px-3.5 pb-2.5 font-mono text-[11.5px] text-faint [overflow-wrap:anywhere]">
+          <div className="[contain:inline-size]">
+            <div className="mt-1">
+              <RowLink
+                href={`${sourceHref(source)}?view=runs&group=${group.groupId}`}
+                aria-label={`run group ${group.groupId}`}
+                className="hover:underline"
+              >
+                open durable group
+              </RowLink>
+            </div>
+            <div className="mt-2 grid gap-1.5">
+              <span>
+                {group.totalTaskCount === null
+                  ? `${group.selectedTaskCount} selected tasks · historical total not retained`
+                  : `${group.selectedTaskCount} of ${group.totalTaskCount} selected tasks`}
+              </span>
+              <span>
+                {group.attempts.completeCount} of {group.attempts.totalCount} attempts complete
+              </span>
+              <div className="flex flex-wrap gap-1">
+                <Chip tone="ok">{group.attempts.scoredCount} scored</Chip>
+                {group.attempts.noAnswerCount > 0 ? (
+                  <Chip tone="warn">{group.attempts.noAnswerCount} no answer</Chip>
+                ) : null}
+                {group.attempts.failedCount > 0 ? (
+                  <Chip tone="err">{group.attempts.failedCount} failed</Chip>
+                ) : null}
+                <Chip tone="warn">{group.attempts.voidCount} void</Chip>
+                <Chip>{group.attempts.unscoredCount} unscored</Chip>
+              </div>
+              <LeaderboardUnrecordedNotice reasons={group.leaderboardUnrecorded ?? []} />
+              {group.rootError == null ? null : (
+                <p
+                  role="alert"
+                  aria-label="Run group failure"
+                  className="rounded border border-err/40 px-2 py-1 text-err"
+                >
+                  {group.rootError}
+                </p>
+              )}
+              <div className="flex flex-wrap gap-2">
+                {group.elapsedSeconds === null ? null : (
+                  <span>{formatSeconds(group.elapsedSeconds)} elapsed</span>
                 )}
-                <Chip tone={stageTone(child.stage, CHILD_STATUS_TONE[child.status])}>
-                  {child.stage ?? child.status}
-                </Chip>
-                {outcomeSummary(child.outcomes) === "" ? null : (
-                  <Chip tone={(child.voidTrials?.length ?? 0) > 0 ? "warn" : undefined}>
-                    {outcomeSummary(child.outcomes)}
-                  </Chip>
+                {group.costUsd === null && group.retainedMetrics?.estimated_cost_usd == null && group.retainedMetrics?.known_cost_usd == null ? null : (
+                  <span>{retainedCostLabel(group.costUsd, group.retainedMetrics)}{group.retainedMetrics ? "" : " retained cost"}</span>
                 )}
-                <div className="basis-full">
-                  <VoidTrialLinks trials={child.voidTrials ?? []} />
-                </div>
-                {child.error == null ? null : (
-                  <p
-                    role="alert"
-                    aria-label="Child run failure"
-                    className="text-err"
-                  >
-                    {child.error}
-                  </p>
-                )}
-              </li>
-            ))}
-          </ul></FourRowScroll></div>
-          )}
-          <div className="mt-3 border-t border-border-soft pt-2">
-            <span className="section-label">execution lineage</span>
-            {lineage.error ? (
-              <p role="alert" className="mt-1 text-err">
-                {lineage.error.message}
-              </p>
-            ) : !expanded || lineage.data === undefined ? (
-              <p className="mt-1">loading lineage…</p>
-            ) : lineage.data.items.length === 0 ? (
-              <p className="mt-1">No retained execution lineage.</p>
-            ) : (
-              <>
-                <div className="mt-1"><FourRowScroll key={lineagePageIndex} label={`Execution lineage of group ${group.groupId.slice(0, 8)}`} rowSelector="li[data-lineage-row]">
-                <ul className="grid gap-1.5">
-                  {lineage.data.items.map((execution) => (
-                    <li
-                      data-lineage-row
-                      key={`${execution.slotId}:${execution.attemptNumber}`}
-                      className="rounded border border-border-soft px-2 py-1.5"
-                    >
-                      <div className="flex flex-wrap items-center gap-2">
-                        <Chip tone={CHILD_STATUS_TONE[execution.status]}>
-                          {execution.isCurrent ? "current" : "replaced"} · {execution.status}
-                        </Chip>
-                        <span>
+              </div>
+              {group.harborAggregates.length === 0 ? null : (
+                <FourRowScroll
+                  label={`Harbor metrics of group ${group.groupId.slice(0, 8)}`}
+                  rowSelector="div[data-aggregate-row]"
+                >
+                  <div className="grid gap-1.5">
+                    {group.harborAggregates.map((aggregate, aggregateIndex) => (
+                      <div
+                        key={`${aggregate.jobId}:${aggregate.evalName}`}
+                        data-aggregate-row={aggregateIndex}
+                      >
+                        <div
+                          className="flex flex-wrap gap-2 text-muted"
+                          aria-label={`Harbor aggregate for ${taskLabel(aggregate.taskId)}, eval ${aggregate.evalName}, job ${aggregate.jobId.slice(0, 8)}`}
+                        >
                           <RowLink
-                            href={`/tasks/${execution.taskId}`}
+                            href={`/tasks/${aggregate.taskId}`}
                             className="hover:underline"
                           >
-                            {taskLabel(execution.taskId)}
-                          </RowLink>{" "}
-                          · target {execution.targetOrdinal + 1} · round {execution.sampleOrdinal + 1}
-                        </span>
-                        <RowLink
-                          href={`/tasks/${execution.taskId}?job=${encodeURIComponent(execution.jobId)}`}
-                          className="hover:underline"
-                        >
-                          job {execution.jobId.slice(0, 8)}
-                        </RowLink>
-                        {outcomeSummary(execution.jobOutcomes) === "" ? null : (
-                          <Chip tone={execution.jobOutcomes.void > 0 ? "warn" : undefined}>
-                            {outcomeSummary(execution.jobOutcomes)}
-                          </Chip>
-                        )}
-                        {execution.jobSlotCount > 1 ? (
-                          <span className="text-faint">shared by {execution.jobSlotCount} slots</span>
-                        ) : null}
-                      </div>
-                      <VoidTrialLinks trials={execution.voidTrials} />
-                      <div className="mt-1 flex flex-wrap gap-2 text-[10.5px]">
-                        <span>attempt {execution.attemptNumber}</span>
-                        {execution.reasonCode === null ? null : (
-                          <span>{execution.reasonCode.replaceAll("_", " ")}</span>
-                        )}
-                        {execution.predecessorJobId === null ? null : (
-                          <span>
-                            replaces {execution.predecessorJobId.slice(0, 8)}
-                          </span>
+                            {taskLabel(aggregate.taskId)}
+                          </RowLink>
+                          <span>{aggregate.evalName}</span>
+                          <span>job {aggregate.jobId.slice(0, 8)}</span>
+                        </div>
+                        {aggregate.metrics.map((metrics, index) => (
+                          <div key={index} className="flex flex-wrap gap-2">
+                            {Object.entries(metrics).map(([dimension, value]) => (
+                              <span key={dimension}>{dimension} {value}</span>
+                            ))}
+                          </div>
+                        ))}
+                        {Object.keys(aggregate.passAtK).length === 0 ? (
+                          <span>pass@k not available</span>
+                        ) : (
+                          <div className="flex flex-wrap gap-2">
+                            {Object.entries(aggregate.passAtK).map(([k, value]) => (
+                              <span key={k}>pass@{k} {value}</span>
+                            ))}
+                          </div>
                         )}
                       </div>
-                      <div className="mt-1 grid gap-1 text-[10.5px] text-faint">
-                        {execution.nextAttemptAt === null ? null : (
-                          <span>
-                            next attempt{" "}
-                            <time
-                              dateTime={execution.nextAttemptAt}
-                              suppressHydrationWarning
-                            >
-                              {new Date(execution.nextAttemptAt).toLocaleString()}
-                            </time>
-                          </span>
-                        )}
-                        {execution.automaticRetryDecision === null ? null : (
-                          <span>
-                            automatic retry decision:{" "}
-                            {execution.automaticRetryDecision}
-                          </span>
-                        )}
-                        {execution.automaticRetryEvaluatedAt === null ? null : (
-                          <span>
-                            automatic retry evaluated{" "}
-                            <time
-                              dateTime={execution.automaticRetryEvaluatedAt}
-                              suppressHydrationWarning
-                            >
-                              {new Date(
-                                execution.automaticRetryEvaluatedAt,
-                              ).toLocaleString()}
-                            </time>
-                          </span>
-                        )}
-                        {execution.automaticRetryError === null ? null : (
-                          <span className="text-err">
-                            automatic retry error:{" "}
-                            {execution.automaticRetryError}
-                          </span>
-                        )}
-                      </div>
-                    </li>
-                  ))}
-                </ul></FourRowScroll></div>
-                {lineage.data.total > lineage.data.limit ? (
-                  <div className="mt-2 flex items-center justify-end gap-2 text-[10.5px]">
-                    <span>
-                      page {lineagePageIndex + 1} · {lineage.data.total} retained executions
-                    </span>
-                    <button
-                      type="button"
-                      disabled={lineagePageIndex === 0}
-                      onClick={() => setLineagePageIndex(lineagePageIndex - 1)}
-                      className="rounded border border-border px-2 py-1 disabled:opacity-40"
-                    >
-                      Previous lineage
-                    </button>
-                    <button
-                      type="button"
-                      disabled={lineage.data.nextCursor === null}
-                      onClick={() => {
-                        const nextCursor = lineage.data?.nextCursor;
-                        if (nextCursor === undefined || nextCursor === null) return;
-                        setLineageCursors([
-                          ...lineageCursors.slice(0, lineagePageIndex + 1),
-                          nextCursor,
-                        ]);
-                        setLineagePageIndex(lineagePageIndex + 1);
-                      }}
-                      className="rounded border border-border px-2 py-1 disabled:opacity-40"
-                    >
-                      Next lineage
-                    </button>
+                    ))}
                   </div>
-                ) : null}
-              </>
-            )}
-          </div>
-        </details>
-      </td>
-      <td className="px-3.5 py-2.5 font-mono text-[11.5px]">
-        {group.targets.length === 0 ? (
-          <span>—</span>
-        ) : (
-          <div className="grid gap-1.5">
-            {group.comparisonId ? (
-              // Siblings of one version comparison carry the same short tag.
-              <span
-                className="text-[10.5px] text-faint"
-                title={`Launched with the other groups tagged comparison ${group.comparisonId.slice(0, 8)} to compare them`}
-              >
-                comparison {group.comparisonId.slice(0, 8)}
-              </span>
-            ) : null}
-            {group.comparisonId ? <ComparisonVerdicts groupIds={[group.groupId]} comparisonId={group.comparisonId} only={group.groupId} /> : null}
-            {group.skillOverlay ? (
-              <span
-                className="text-[10.5px] text-faint"
-                title={`Uploaded skills replaced ${group.skillOverlay.folders.join(", ")} in each task image`}
-              >
-                prompts: {skillOverlayName(group.skillOverlay)}
-              </span>
-            ) : group.comparisonId ? (
-              <span className="text-[10.5px] text-faint">prompts: image&apos;s skills</span>
-            ) : null}
-            {group.targets.map((target) => (
-              <span key={`${targetHarnessLabel(target)}:${target.modelName ?? ""}`}>
-                <span>{targetHarnessLabel(target)}</span>
-                <span className="block text-[10.5px] text-faint">
-                  {displayModelName(target.modelName) ?? "runtime default"}
+                </FourRowScroll>
+              )}
+              {!showCohort ? null : (
+                <section className="mt-2 rounded border border-border-soft p-2">
+                  <span className="section-label">comparable cohort</span>
+                  {cohort.error ? (
+                    <p role="alert" className="mt-1 text-err">
+                      {cohort.error.message}
+                    </p>
+                  ) : cohort.data === undefined ? (
+                    <p className="mt-1">loading cohort…</p>
+                  ) : "ineligibleReason" in cohort.data ? (
+                    <p className="mt-1">{cohort.data.ineligibleReason}</p>
+                  ) : (
+                    <>
+                      <p className="mt-1 text-muted">
+                        {cohort.data.runCount} graded runs ·{" "}
+                        {cohort.data.contributorCount} contributors
+                      </p>
+                      <dl className="mt-2 grid gap-1">
+                        <div>
+                          <dt className="text-muted">Task set</dt>
+                          <dd className="break-all">{group.taskSetDigest}</dd>
+                        </div>
+                        <div>
+                          <dt className="text-muted">Targets</dt>
+                          {group.targets.map((target) => (
+                            <dd
+                              key={`${targetHarnessLabel(target)}:${target.modelName ?? ""}`}
+                            >
+                              {targetHarnessLabel(target)} ·{" "}
+                              {displayModelName(target.modelName) ?? "runtime default"}
+                              {targetMetaLine(target) ? (
+                                <span className="block text-[10.5px] text-faint">
+                                  {targetMetaLine(target)}
+                                </span>
+                              ) : null}
+                            </dd>
+                          ))}
+                        </div>
+                        <div>
+                          <dt className="text-muted">Environment</dt>
+                          <dd>{group.environment}</dd>
+                        </div>
+                        <div>
+                          <dt className="text-muted">Attempt policy</dt>
+                          <dd>Harbor n_attempts = {group.nAttempts}</dd>
+                        </div>
+                        <div>
+                          <dt className="text-muted">Fingerprint</dt>
+                          <dd>{cohort.data.fingerprint.version}</dd>
+                          <dd className="break-all">{cohort.data.fingerprint.digest}</dd>
+                        </div>
+                      </dl>
+                      <p className="mt-2 text-muted">
+                        Fingerprint also covers provider route, normalized harness
+                        parameters, judge and grader configuration, verifier and
+                        task-bundle digests, and environment capabilities.
+                      </p>
+                    </>
+                  )}
+                </section>
+              )}
+              {group.cancelRequestedAt ? (
+                <span role="status" aria-label="Cancellation" className="text-warn">
+                  {hasNonterminalChild
+                    ? `cancelling — queued trials stopped; ${group.progress.runningCount} running ${
+                        group.progress.runningCount === 1 ? "trial" : "trials"
+                      } finishing and grading`
+                    : "cancelled — queued trials stopped; launched trials finished and graded"}
                 </span>
-                {targetMetaLine(target) ? (
-                  <span className="block text-[10.5px] text-faint">
-                    {targetMetaLine(target)}
+              ) : (
+                <>
+                  {paused ? (
+                    <span role="status" aria-label="Pause" className="text-warn">
+                      {`paused — ${group.progress.queuedCount} queued ${
+                        group.progress.queuedCount === 1 ? "trial waits" : "trials wait"
+                      }; ${group.progress.runningCount} running ${
+                        group.progress.runningCount === 1 ? "trial" : "trials"
+                      } finishing and grading`}
+                    </span>
+                  ) : null}
+                  {mayControl && (paused || hasStoppableWork) ? (
+                    <button
+                      type="button"
+                      disabled={controlPending}
+                      onClick={() => pausing.mutate(!paused)}
+                      title={
+                        paused
+                          ? "Queued trials launch again."
+                          : "Holds queued trials and retries; running trials finish and grade."
+                      }
+                      className="w-fit rounded border border-accent px-2 py-1 text-accent disabled:opacity-40"
+                    >
+                      {pausing.isPending
+                        ? paused ? "Resuming…" : "Pausing…"
+                        : paused ? "Resume group" : "Pause group"}
+                    </button>
+                  ) : null}
+                  {hasStoppableWork && mayControl ? (
+                    <button
+                      type="button"
+                      disabled={controlPending}
+                      onClick={() => { if (mayControl) cancellation.mutate(); }}
+                      title="Stops queued trials; running trials finish and grade."
+                      className="w-fit rounded border border-warn px-2 py-1 text-warn disabled:opacity-40"
+                    >
+                      {cancellation.isPending ? "Cancelling…" : "Cancel group"}
+                    </button>
+                  ) : null}
+                </>
+              )}
+              {/* Mounted only while open, so rows fetch nothing; a group with runs still going
+                  or failures awaiting a retry is analyzed over what it has (R4). */}
+              {expanded ? (
+                <AnalyzeControl target={{ kind: "run_group", groupId: group.groupId }} launchable={hasAnalyzableSlots(group) && mayControl} />
+              ) : null}
+              {cancellation.error ? (
+                <span role="alert" className="text-err">
+                  {cancellation.error.message}
+                </span>
+              ) : null}
+              {pausing.error ? (
+                <span role="alert" className="text-err">
+                  {pausing.error.message}
+                </span>
+              ) : null}
+              {hasNonterminalChild || !mayControl ? null : (
+                <button
+                  type="button"
+                  disabled={rerun.isPending || !mayRunAgain}
+                  onClick={() => { if (mayRunAgain) rerun.mutate(group); }}
+                  title={
+                    !mayRunAgain
+                      ? "Current execution permission is required to run again."
+                      : group.comparisonId
+                      ? "Runs every version of this comparison again, not this one alone, on the source's current tasks."
+                      : "Runs this launch again, every target, on the source's current tasks."
+                  }
+                  className="w-fit rounded border border-accent px-2 py-1 text-accent disabled:opacity-40"
+                >
+                  {rerun.isPending
+                    ? "Starting…"
+                    : group.comparisonId
+                      ? "Run comparison again"
+                      : "Run again"}
+                </button>
+              )}
+              {rerun.error ? (
+                <span role="alert" className="text-err">
+                  {rerun.error.message}
+                </span>
+              ) : rerun.isSuccess ? (
+                <span role="status" className="text-ok">
+                  {group.comparisonId
+                    ? "Started the whole comparison again; its runs are listed above."
+                    : "Started a new run; it is listed above."}
+                </span>
+              ) : null}
+              {retryState.data && retryState.data.pendingCount > 0 ? (
+                <span>
+                  {retryState.data.pendingCount} failed runs await automatic retry exhaustion
+                </span>
+              ) : null}
+              {/* 182: a compact pending-retry summary, additive block. Uses
+                  the retry-state's own failed-slot total as the denominator
+                  -- attempts.failedCount is a different axis (trial outcomes,
+                  not current-slot retry eligibility) and never lines up with
+                  it (Macroscope PR 244 review). */}
+              {retryState.data && retryState.data.pendingCount > 0 ? (
+                <Chip tone="warn">
+                  {retryState.data.pendingCount}/
+                  {retryState.data.pendingCount +
+                    retryState.data.retryableCount +
+                    retryState.data.unavailableCount}{" "}
+                  awaiting retry evaluation
+                </Chip>
+              ) : null}
+              {retryState.data && retryState.data.unavailableCount > 0 ? (
+                <span>
+                  {retryState.data.unavailableCount} failed or cancelled runs are not
+                  retried
+                </span>
+              ) : null}
+              {retryState.error ? (
+                <span role="alert" className="text-err">
+                  {retryState.error.message}
+                </span>
+              ) : null}
+              {recoverableCount > 0 ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  <span>
+                    {recoverableCount} finished on the VM; only reading the result failed
                   </span>
-                ) : null}
-              </span>
-            ))}
+                  {mayControl ? <button
+                    type="button"
+                    disabled={recover.isPending}
+                    onClick={() => { if (mayControl) recover.mutate(); }}
+                    className="rounded border border-accent px-2 py-1 text-accent disabled:opacity-40"
+                  >
+                    {recover.isPending ? "Recovering…" : "Recover results (free)"}
+                  </button> : null}
+                </div>
+              ) : null}
+              {recover.error ? (
+                <span role="alert" className="text-err">
+                  {recover.error.message}
+                </span>
+              ) : null}
+              {retryableCount > 0 ? (
+                <div className="flex flex-wrap items-end gap-2">
+                  {mayControl ? <button
+                    type="button"
+                    disabled={retry.isPending}
+                    onClick={() => { if (mayControl) retry.mutate(); }}
+                    className="rounded border border-accent px-2 py-1 text-accent disabled:opacity-40"
+                  >
+                    {retry.isPending ? "Retrying…" : retryLabel}
+                  </button> : null}
+                  <span className="text-muted">
+                    estimated ${retryEstimate} for {retryableCount} runs
+                    {voidRerunCount > 0 ? ` (${trialCount(voidRerunCount)} to rerun)` : ""}
+                    {group.cancelRequestedAt ? "; reopens the group" : ""}
+                  </span>
+                </div>
+              ) : null}
+              {retry.data ? <OperatorRetryResult result={retry.data} /> : null}
+              {retry.error ? (
+                <span role="alert" className="text-err">
+                  {retry.error.message}
+                </span>
+              ) : null}
+              {regradableCount > 0 ? (
+                <div className="flex flex-wrap items-end gap-2">
+                  {mayControl ? <button
+                    type="button"
+                    disabled={regrade.isPending}
+                    onClick={() => { if (mayControl) regrade.mutate(); }}
+                    className="rounded border border-accent px-2 py-1 text-accent disabled:opacity-40"
+                  >
+                    {regrade.isPending ? "Regrading…" : "Regrade"}
+                  </button> : null}
+                  <span className="text-muted">
+                    {regradableCount} failed at grading; grades them again without running the agent
+                  </span>
+                </div>
+              ) : null}
+              {regrade.data ? <OperatorRetryResult result={regrade.data} /> : null}
+              {regrade.error ? (
+                <span role="alert" className="text-err">
+                  {regrade.error.message}
+                </span>
+              ) : null}
+              {/* Review finding shown invalid: the server lists no newer ids for a compared
+                  run (`newer_version_task_ids`), so the count is 0 there and a second gate
+                  here would state the rule twice. */}
+              {/* Review finding shown invalid: a rerun whose answer was lost is its own row in
+                  this table, so this button is not the only way to it once the list empties. */}
+              {mayControl && newerVersionTaskIds.length > 0 ? (
+                <div className="flex flex-wrap items-end gap-2">
+                  {/* Review finding shown invalid: the guide's "Failed" rule counts a void
+                      trial as failed, so the line below keeps the guide's word. */}
+                  <button
+                    type="button"
+                    disabled={latest.isPending}
+                    onClick={() => latest.mutate()}
+                    className="rounded border border-accent px-2 py-1 text-accent disabled:opacity-40"
+                  >
+                    {latest.isPending ? "Starting…" : "Use latest version"}
+                  </button>
+                  <span className="text-muted">
+                    {newerVersionTaskIds.length === 1
+                      ? "1 failed task has a newer version in the benchmark; runs it as a new run on that version"
+                      : `${newerVersionTaskIds.length} failed tasks have a newer version in the benchmark; runs them as a new run on that version`}
+                  </span>
+                </div>
+              ) : null}
+              {latest.data ? (
+                <span
+                  role="status"
+                  aria-label="Use latest version result"
+                  className="flex flex-wrap items-center gap-2 text-ok"
+                >
+                  Started a new run on the latest versions.
+                  <RowLink
+                    href={`${sourceHref(source)}?view=runs&group=${latest.data.groupId}`}
+                    className="rounded border border-accent px-2 py-1 text-accent"
+                  >
+                    Open the new run
+                  </RowLink>
+                </span>
+              ) : null}
+              {latest.error ? (
+                <span role="alert" className="text-err">
+                  {latest.error.message}
+                </span>
+              ) : null}
+              {onSelect && group.attempts.scoredCount > 0 ? (
+                addingJudge ? (
+                  <AddJudgePanel
+                    devUserId={devUserId}
+                    groupIds={[group.groupId]}
+                    onCancel={() => setAddingJudge(false)}
+                  />
+                ) : (
+                  <div className="flex flex-wrap items-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setAddingJudge(true)}
+                      className="rounded border border-accent px-2 py-1 text-accent"
+                    >
+                      Add a judge
+                    </button>
+                    <span className="text-muted">{ADD_JUDGE_HELP}</span>
+                  </div>
+                )
+              ) : null}
+            </div>
+            {listed.summaryFacts && !detail.data ? (
+              // A replica row's jobs come from the detail read: say so while it pends or fails.
+              !expanded ? null : detail.error ? (
+                <p role="alert" className="mt-1 font-mono text-[11.5px] text-err">{detail.error.message}</p>
+              ) : (
+                <p className="mt-1 font-mono text-[11.5px] text-muted">Loading the group&apos;s jobs…</p>
+              )
+            ) : (
+            <div className="mt-1"><FourRowScroll label={`Jobs in group ${group.groupId.slice(0, 8)}`} rowSelector="li[data-child-row]">
+            <ul className="grid gap-1">
+              {group.children.map((child) => (
+                <li key={child.jobId} data-child-row className="flex flex-wrap gap-2">
+                  <RowLink href={`/tasks/${child.taskId}`} className="hover:underline">
+                    {taskLabel(child.taskId)}
+                  </RowLink>
+                  {child.currentJobId === null ? (
+                    <RowLink href={`/tasks/${child.taskId}`} className="hover:underline">
+                      executions of {child.jobId.slice(0, 8)}
+                    </RowLink>
+                  ) : (
+                    <RowLink
+                      href={`/tasks/${child.taskId}?job=${encodeURIComponent(child.currentJobId)}`}
+                      className="hover:underline"
+                    >
+                      job {child.currentJobId.slice(0, 8)}
+                    </RowLink>
+                  )}
+                  <Chip tone={stageTone(child.stage, CHILD_STATUS_TONE[child.status])}>
+                    {child.stage ?? child.status}
+                  </Chip>
+                  {outcomeSummary(child.outcomes) === "" ? null : (
+                    <Chip tone={(child.voidTrials?.length ?? 0) > 0 ? "warn" : undefined}>
+                      {outcomeSummary(child.outcomes)}
+                    </Chip>
+                  )}
+                  <div className="basis-full">
+                    <VoidTrialLinks trials={child.voidTrials ?? []} />
+                  </div>
+                  {child.error == null ? null : (
+                    <p
+                      role="alert"
+                      aria-label="Child run failure"
+                      className="text-err"
+                    >
+                      {child.error}
+                    </p>
+                  )}
+                </li>
+              ))}
+            </ul></FourRowScroll></div>
+            )}
+            <div className="mt-3 border-t border-border-soft pt-2">
+              <span className="section-label">execution lineage</span>
+              {lineage.error ? (
+                <p role="alert" className="mt-1 text-err">
+                  {lineage.error.message}
+                </p>
+              ) : !expanded || lineage.data === undefined ? (
+                <p className="mt-1">loading lineage…</p>
+              ) : lineage.data.items.length === 0 ? (
+                <p className="mt-1">No retained execution lineage.</p>
+              ) : (
+                <>
+                  <div className="mt-1"><FourRowScroll key={lineagePageIndex} label={`Execution lineage of group ${group.groupId.slice(0, 8)}`} rowSelector="li[data-lineage-row]">
+                  <ul className="grid gap-1.5">
+                    {lineage.data.items.map((execution) => (
+                      <li
+                        data-lineage-row
+                        key={`${execution.slotId}:${execution.attemptNumber}`}
+                        className="rounded border border-border-soft px-2 py-1.5"
+                      >
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Chip tone={CHILD_STATUS_TONE[execution.status]}>
+                            {execution.isCurrent ? "current" : "replaced"} · {execution.status}
+                          </Chip>
+                          <span>
+                            <RowLink
+                              href={`/tasks/${execution.taskId}`}
+                              className="hover:underline"
+                            >
+                              {taskLabel(execution.taskId)}
+                            </RowLink>{" "}
+                            · target {execution.targetOrdinal + 1} · round {execution.sampleOrdinal + 1}
+                          </span>
+                          <RowLink
+                            href={`/tasks/${execution.taskId}?job=${encodeURIComponent(execution.jobId)}`}
+                            className="hover:underline"
+                          >
+                            job {execution.jobId.slice(0, 8)}
+                          </RowLink>
+                          {outcomeSummary(execution.jobOutcomes) === "" ? null : (
+                            <Chip tone={execution.jobOutcomes.void > 0 ? "warn" : undefined}>
+                              {outcomeSummary(execution.jobOutcomes)}
+                            </Chip>
+                          )}
+                          {execution.jobSlotCount > 1 ? (
+                            <span className="text-faint">shared by {execution.jobSlotCount} slots</span>
+                          ) : null}
+                        </div>
+                        <VoidTrialLinks trials={execution.voidTrials} />
+                        <div className="mt-1 flex flex-wrap gap-2 text-[10.5px]">
+                          <span>attempt {execution.attemptNumber}</span>
+                          {execution.reasonCode === null ? null : (
+                            <span>{execution.reasonCode.replaceAll("_", " ")}</span>
+                          )}
+                          {execution.predecessorJobId === null ? null : (
+                            <span>
+                              replaces {execution.predecessorJobId.slice(0, 8)}
+                            </span>
+                          )}
+                        </div>
+                        <div className="mt-1 grid gap-1 text-[10.5px] text-faint">
+                          {execution.nextAttemptAt === null ? null : (
+                            <span>
+                              next attempt{" "}
+                              <time
+                                dateTime={execution.nextAttemptAt}
+                                suppressHydrationWarning
+                              >
+                                {new Date(execution.nextAttemptAt).toLocaleString()}
+                              </time>
+                            </span>
+                          )}
+                          {execution.automaticRetryDecision === null ? null : (
+                            <span>
+                              automatic retry decision:{" "}
+                              {execution.automaticRetryDecision}
+                            </span>
+                          )}
+                          {execution.automaticRetryEvaluatedAt === null ? null : (
+                            <span>
+                              automatic retry evaluated{" "}
+                              <time
+                                dateTime={execution.automaticRetryEvaluatedAt}
+                                suppressHydrationWarning
+                              >
+                                {new Date(
+                                  execution.automaticRetryEvaluatedAt,
+                                ).toLocaleString()}
+                              </time>
+                            </span>
+                          )}
+                          {execution.automaticRetryError === null ? null : (
+                            <span className="text-err">
+                              automatic retry error:{" "}
+                              {execution.automaticRetryError}
+                            </span>
+                          )}
+                        </div>
+                      </li>
+                    ))}
+                  </ul></FourRowScroll></div>
+                  {lineage.data.total > lineage.data.limit ? (
+                    <div className="mt-2 flex items-center justify-end gap-2 text-[10.5px]">
+                      <span>
+                        page {lineagePageIndex + 1} · {lineage.data.total} retained executions
+                      </span>
+                      <button
+                        type="button"
+                        disabled={lineagePageIndex === 0}
+                        onClick={() => setLineagePageIndex(lineagePageIndex - 1)}
+                        className="rounded border border-border px-2 py-1 disabled:opacity-40"
+                      >
+                        Previous lineage
+                      </button>
+                      <button
+                        type="button"
+                        disabled={lineage.data.nextCursor === null}
+                        onClick={() => {
+                          const nextCursor = lineage.data?.nextCursor;
+                          if (nextCursor === undefined || nextCursor === null) return;
+                          setLineageCursors([
+                            ...lineageCursors.slice(0, lineagePageIndex + 1),
+                            nextCursor,
+                          ]);
+                          setLineagePageIndex(lineagePageIndex + 1);
+                        }}
+                        className="rounded border border-border px-2 py-1 disabled:opacity-40"
+                      >
+                        Next lineage
+                      </button>
+                    </div>
+                  ) : null}
+                </>
+              )}
+            </div>
           </div>
-        )}
-      </td>
-      <td className="px-3.5 py-2.5 font-mono text-[11.5px]">
-        <span>
-          {group.nAttempts} rounds · pass@{group.nAttempts} enabled
-        </span>
-        <span className="block text-[10.5px] text-faint">
-          {group.plannedTrialCount} planned trials
-        </span>
-      </td>
-      <td className="px-3.5 py-2.5">
-        <div className="flex flex-wrap gap-1">
-          <Chip>{group.progress.queuedCount} queued</Chip>
-          {group.progress.placingCount > 0 ? (
-            <Chip tone={STAGE_TONE.placing}>{group.progress.placingCount} placing</Chip>
-          ) : null}
-          {group.progress.acquiringCapacityCount > 0 ? (
-            <Chip tone={STAGE_TONE.acquiring_capacity}>
-              {group.progress.acquiringCapacityCount} acquiring capacity
-            </Chip>
-          ) : null}
-          {group.progress.bootingCount > 0 ? (
-            <Chip tone={STAGE_TONE.booting}>{group.progress.bootingCount} booting</Chip>
-          ) : null}
-          <Chip tone={STAGE_TONE.running}>{activeAgentCount(group)} running</Chip>
-          {group.progress.gradingCount > 0 ? (
-            <Chip tone={STAGE_TONE.grading}>{group.progress.gradingCount} grading</Chip>
-          ) : null}
-          <Chip tone="ok">{group.progress.succeededCount} succeeded</Chip>
-          {group.progress.failedCount > 0 ? (
-            <Chip tone="err">{group.progress.failedCount} failed</Chip>
-          ) : null}
-          {group.progress.cancelledCount > 0 ? (
-            <Chip tone="warn">{group.progress.cancelledCount} cancelled</Chip>
-          ) : null}
-        </div>
-        {phaseProgressLine(group.progress) ? (
-          <span className="mt-1 block font-mono text-[10.5px] text-faint">
-            {phaseProgressLine(group.progress)}
-          </span>
-        ) : null}
-        {group.maxConcurrency ? (
-          <span className="block pt-1 text-[10.5px] text-faint">
-            {`${group.progress.runningCount} of ${group.selectedTaskCount} tasks running · ` +
-              `at most ${group.maxConcurrency} trials at once`}
-          </span>
-        ) : null}
-      </td>
-      <td className="px-3.5 py-2.5 text-[11.5px] text-muted">
-        <PersonName person={owner} settled={ownersSettled} />
-      </td>
-      <td className="px-3.5 py-2.5 font-mono text-[11.5px] text-muted">
-        {group.environment}
-      </td>
-      <td className="px-3.5 py-2.5 font-mono text-[11px] text-faint">
-        <time dateTime={group.createdAt} suppressHydrationWarning>
-          {new Date(group.createdAt).toLocaleString()}
-        </time>
-      </td>
-    </tr>
+        </td>
+      </tr>
+    </>
   );
 }
 

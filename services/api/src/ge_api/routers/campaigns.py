@@ -57,7 +57,7 @@ from ge_core.ports.identity import Principal
 router = APIRouter(prefix="/campaigns", tags=["campaigns"])
 
 
-def _launcher(
+def campaign_launcher(
     principal: Principal,
     session: DbSession,
     services: CoreServices,
@@ -66,8 +66,10 @@ def _launcher(
     harness_registry: HarnessRegistry,
     image_publisher: ImagePublisher,
     image_liveness: ImageLivenessDep,
+    rerun_of: UUID | None = None,
 ) -> Launch:
-    """The ordinary group launch with a campaign set on it by the server."""
+    """The ordinary group launch with a campaign set on it by the server, and marked
+    as *rerun_of*'s rerun when Use latest version rejoins for that run."""
 
     async def launch(body: RunGroupSubmitRequest, campaign_id: UUID) -> RunGroupRead:
         """Launch one run group as part of this campaign."""
@@ -81,6 +83,7 @@ def _launcher(
             body,
             image_publisher,
             image_liveness,
+            rerun_of=rerun_of,
             campaign_id=campaign_id,
         )
 
@@ -137,7 +140,7 @@ async def start_campaign_route(
                 session, principal, source, round_ref, page_size=settings.max_page_size
             ),
         )
-    launch = _launcher(
+    launch = campaign_launcher(
         principal,
         session,
         services,
@@ -234,7 +237,7 @@ async def join_campaign_route(
 ) -> CampaignJoinRead:
     """Claim what is open in the range and launch it on the caller's credential, held
     while the campaign fills."""
-    launch = _launcher(
+    launch = campaign_launcher(
         principal,
         session,
         services,

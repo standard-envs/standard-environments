@@ -5,6 +5,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import type { AgentCatalogModel, AgentRosterEntry, Credential } from "@/contracts";
 import * as api from "@/data/client";
+import * as namesApi from "@/data/person-names-client";
+import { answerNames } from "@/data/person-names.test-support";
 import * as pluginsApi from "@/data/plugin-settings-client";
 import { stubAgentRoster } from "@/data/roster.test-support";
 import * as download from "@/lib/download";
@@ -46,6 +48,11 @@ beforeEach(() => {
   vi.spyOn(pluginsApi, "fetchPluginRuns").mockResolvedValue([]);
   vi.spyOn(pluginsApi, "fetchPluginConversations").mockResolvedValue([]);
   vi.spyOn(pluginsApi, "fetchHarborChecksPick").mockResolvedValue(NO_CHECKER);
+  // The names request has its own fetch-level test; here it answers, as the endpoint does, only for the ids asked.
+  vi.spyOn(namesApi, "fetchPersonNames").mockImplementation(answerNames(new Map([
+    ["dev-contributor", { name: "Dev Contributor", role: "contributor" }],
+    ["dev-admin", { name: null, role: "admin" }],
+  ])));
   identityStore.setIdentity(identityStore.PRESETS.admin);
   nav.go("/settings?section=plugins&plugin=run-analysis");
 });
@@ -625,8 +632,8 @@ it("lists a plugin's recent runs and downloads a kept trace", async () => {
   expect(saved).toHaveBeenCalledWith("run.zip", zip);
 });
 
-/** A chat plugin's card offers Everyone and lists every user's conversations with their traces. */
-it("offers Everyone for a chat plugin and downloads a conversation's ATIF", async () => {
+/** A chat plugin's card offers Everyone and lists every user's conversations, by name, with their traces. */
+it("offers Everyone for a chat plugin, names each conversation's owner and downloads its ATIF", async () => {
   const user = userEvent.setup();
   const sessionId = "0f6e5c1a-2b7d-4c3e-9a41-6d2f8b7c9e10";
   const builder: pluginsApi.PluginSettings = { ...UNSET, plugin: "benchmark-builder", title: "Benchmark builder", conversational: true, launch: "admins" };
@@ -655,14 +662,16 @@ it("offers Everyone for a chat plugin and downloads a conversation's ATIF", asyn
   expect(listed).toHaveBeenCalledWith("benchmark-builder", expect.anything());
   expect(pluginsApi.fetchPluginRuns).not.toHaveBeenCalled();
 
-  await user.click(await within(panel).findByRole("button", { name: /dev-contributor.*claude-sonnet-5-5.*idle/ }));
+  await user.click(await within(panel).findByRole("button", { name: /Dev Contributor.*claude-sonnet-5-5.*idle/ }));
+  expect(panel).not.toHaveTextContent(/dev-contributor|dev-admin/);
+  expect(namesApi.fetchPersonNames).toHaveBeenCalledWith(["dev-admin", "dev-contributor"], expect.anything());
   expect(await within(panel).findByText("ATIF")).toBeInTheDocument();
   expect(within(panel).queryByRole("link", { name: "open the report" })).not.toBeInTheDocument();
   await user.click(within(panel).getByRole("button", { name: atif.path }));
   expect(fetchFile).toHaveBeenCalledWith(sessionId, atif);
   expect(saved).toHaveBeenCalledWith("trace.json", blob);
 
-  await user.click(within(panel).getByRole("button", { name: /dev-admin.*gpt-6-luna.*failed/ }));
+  await user.click(within(panel).getByRole("button", { name: /Unnamed.*gpt-6-luna.*failed/ }));
   expect(await within(panel).findByText("ATIF conversion failed")).toBeInTheDocument();
 });
 
@@ -991,7 +1000,7 @@ it("shows a conversation's traces once the list has them, in a row opened before
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(<QueryClientProvider client={client}><Plugins /></QueryClientProvider>);
   const panel = await screen.findByRole("region", { name: "Recent conversations" });
-  await user.click(await within(panel).findByRole("button", { name: /dev-contributor.*gpt-6-luna.*running/ }));
+  await user.click(await within(panel).findByRole("button", { name: /Dev Contributor.*gpt-6-luna.*running/ }));
   expect(await within(panel).findByText(/Nothing kept yet/)).toBeInTheDocument();
 
   listed.mockResolvedValue([{ ...row, status: "idle", files: [atif] }]);

@@ -179,6 +179,34 @@ it("renders partial evidence without treating provisional Harbor metrics as auth
   );
 });
 
+/** A group counts its unrecorded scored trials by reason under its outcomes. */
+it("counts a group's scored trials no leaderboard can record, by reason, under its outcomes", async () => {
+  // RunGroupRead.leaderboard_unrecorded, as `UnrecordedReasonCountRead.listed` orders it.
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(pageResponse(groupWire({
+    leaderboard_unrecorded: [
+      { reason: "credential_source_unknown", text: "How the run was paid for was not recorded.", count: 2 },
+    ],
+  }))));
+  renderTable();
+
+  fireEvent.click(await screen.findByText("63e9790c"));
+
+  expect(screen.getByText(/^Not on the leaderboard:/)).toHaveTextContent(
+    "How the run was paid for was not recorded. (2 trials)",
+  );
+});
+
+/** A group whose scored trials all have a record shows no notice. */
+it("shows no leaderboard notice for a group whose scored trials all have a record", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(pageResponse(groupWire())));
+  renderTable();
+
+  fireEvent.click(await screen.findByText("63e9790c"));
+
+  expect(screen.getByText("2 scored")).toBeInTheDocument();
+  expect(screen.queryByText(/^Not on the leaderboard:/)).toBeNull();
+});
+
 it("shows a metadata line under a target for whatever the launch snapshot resolved (430)", async () => {
   vi.stubGlobal(
     "fetch",
@@ -1596,6 +1624,116 @@ it("offers Regrade beside Retry failed with its own count, request and result", 
   expect(retryBodies[1]?.idempotency_key).not.toBe(retryBodies[0]?.idempotency_key);
 });
 
+const LATEST_ID = "5f0c3a1e-0000-4000-8000-0000000000aa";
+const LATEST_BENCHMARK = "8d2e4b10-0000-4000-8000-0000000000bb";
+
+/** A custom-benchmark group's fetches with *newer* failed tasks on a newer version; each
+ *  rerun body is kept, and a rerun answers with the new group. */
+function latestFetch(newer: number, rerunBodies: Record<string, unknown>[]) {
+  return vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const json = (body: unknown, status = 200) =>
+      Promise.resolve(
+        new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } }),
+      );
+    if (url.endsWith("/retry-state")) {
+      return json({
+        active_count: 0,
+        pending_count: 0,
+        retryable_count: 1,
+        unavailable_count: 0,
+        newer_version_task_ids: Array.from({ length: newer }, (_, i) => `${LATEST_ID.slice(0, -2)}${i}0`),
+      });
+    }
+    if (url.includes("/lineage?")) return json({ items: [], total: 0, limit: 50, next_cursor: null });
+    if (init?.method === "POST" && url.endsWith("/rerun")) {
+      rerunBodies.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+      return json(groupWire({ group_id: LATEST_ID, dataset_id: null, custom_benchmark_id: LATEST_BENCHMARK }), 202);
+    }
+    return Promise.resolve(
+      pageResponse(groupWire({ dataset_id: null, custom_benchmark_id: LATEST_BENCHMARK })),
+    );
+  });
+}
+
+it("offers Use latest version for failed tasks with a newer version and links the new run", async () => {
+  const rerunBodies: Record<string, unknown>[] = [];
+  vi.stubGlobal("fetch", latestFetch(2, rerunBodies));
+  const queryClient = renderTable(undefined, GROUP_ID, customBenchmarkSource(LATEST_BENCHMARK));
+  const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+
+  expect(
+    await screen.findByText(
+      "2 failed tasks have a newer version in the benchmark; runs them as a new run on that version",
+    ),
+  ).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Use latest version" }));
+
+  const started = await screen.findByRole("status", { name: "Use latest version result" });
+  expect(started).toHaveTextContent("Started a new run on the latest versions.");
+  expect(within(started).getByRole("link", { name: "Open the new run" })).toHaveAttribute(
+    "href",
+    `/benchmarks/custom/${LATEST_BENCHMARK}?view=runs&group=${LATEST_ID}`,
+  );
+  expect(rerunBodies).toHaveLength(1);
+  expect(rerunBodies[0]).toMatchObject({ scope: "newer_versions" });
+  expect(rerunBodies[0]?.idempotency_key).toEqual(expect.any(String));
+  await waitFor(() =>
+    expect(invalidate).toHaveBeenCalledWith({
+      queryKey: ["run-group-retry-state", "dev-contributor", GROUP_ID],
+    }),
+  );
+});
+
+it("resends Use latest version under its key for the same tasks, and a fresh key once others moved", async () => {
+  const keys: unknown[] = [];
+  let newer = ["task-a"];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const json = (body: unknown, status = 200) =>
+        Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } }));
+      if (url.endsWith("/retry-state")) {
+        return json({ active_count: 0, pending_count: 0, retryable_count: 1, unavailable_count: 0, newer_version_task_ids: newer });
+      }
+      if (url.includes("/lineage?")) return json({ items: [], total: 0, limit: 50, next_cursor: null });
+      if (init?.method === "POST" && url.endsWith("/rerun")) {
+        keys.push((JSON.parse(String(init.body)) as Record<string, unknown>).idempotency_key);
+        // The first two answers are lost: the run may have been stored, so the key is kept.
+        return keys.length <= 2 ? json({ detail: "gateway timeout" }, 504) : json(groupWire({ group_id: LATEST_ID }), 202);
+      }
+      return Promise.resolve(pageResponse(groupWire({ dataset_id: null, custom_benchmark_id: LATEST_BENCHMARK })));
+    }),
+  );
+  const queryClient = renderTable(undefined, GROUP_ID, customBenchmarkSource(LATEST_BENCHMARK));
+  const press = () => fireEvent.click(screen.getByRole("button", { name: "Use latest version" }));
+
+  await screen.findByRole("button", { name: "Use latest version" });
+  press();
+  await waitFor(() => expect(keys).toHaveLength(1));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Use latest version" })).toBeEnabled());
+  press();
+  await waitFor(() => expect(keys).toHaveLength(2));
+  // Another task's fix moves it; the run is offered again with a different newer task.
+  newer = ["task-b"];
+  await queryClient.invalidateQueries({ queryKey: ["run-group-retry-state", "dev-contributor", GROUP_ID] });
+  await waitFor(() => expect(screen.getByRole("button", { name: "Use latest version" })).toBeEnabled());
+  press();
+  await waitFor(() => expect(keys).toHaveLength(3));
+
+  expect(keys[1]).toBe(keys[0]);
+  expect(keys[2]).not.toBe(keys[0]);
+});
+
+it("offers no Use latest version when no failed task has a newer version", async () => {
+  vi.stubGlobal("fetch", latestFetch(0, []));
+  renderTable(undefined, GROUP_ID, customBenchmarkSource(LATEST_BENCHMARK));
+
+  expect(await screen.findByRole("button", { name: "Retry failed" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Use latest version" })).toBeNull();
+});
+
 it("rounds a retry estimate up to the next cent, never down", async () => {
   // Review 3: "1.000000000001" became "1.00", below what the API then required.
   const fetchMock = vi.fn((input: RequestInfo | URL) => {
@@ -2481,7 +2619,7 @@ it("offers the one-group shortcut beside the row's other actions, on anyone's gr
   fireEvent.click(await screen.findByText(FOREIGN_GROUP.slice(0, 8)));
   const buttons = await screen.findAllByRole("button", { name: "Add a judge" });
   expect(buttons).toHaveLength(2);
-  expect(buttons[0].closest("tr")).toHaveTextContent(GROUP_ID.slice(0, 8));
+  expect(buttons[0].closest("tr")!.previousElementSibling).toHaveTextContent(GROUP_ID.slice(0, 8));
   expect(buttons[0].parentElement).toHaveTextContent("Grades the group's completed trials again with the judge you pick");
   fireEvent.click(buttons[0]);
   expect(screen.getByRole("button", { name: "Preview for 1 group" })).toBeInTheDocument();
@@ -2593,4 +2731,42 @@ it("offers one rerun of the void trials and posts the existing retry request", a
 
   await waitFor(() => expect(bodies).toHaveLength(1));
   expect(bodies[0]?.reason_codes).toContain("void_trial");
+});
+
+/** An open group's panel sits in its own row spanning every column, not in the group's row (#1818). */
+it.each([
+  ["dataset", undefined],
+  ["custom benchmark", customBenchmarkSource(DATASET_ID)],
+])("puts an open %s group's panel in its own row spanning every column", async (_kind, source) => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(pageResponse(groupWire({ root_error: "x".repeat(400) }))));
+  renderTable(undefined, undefined, source);
+
+  const summary = await screen.findByText(GROUP_ID.slice(0, 8));
+  const groupRow = summary.closest("tr")!;
+  const columns = screen.getAllByRole("columnheader").length;
+  expect(groupRow.nextElementSibling).toHaveClass("hidden");
+  fireEvent.click(summary);
+
+  const panelRow = (await screen.findByRole("alert", { name: "Run group failure" })).closest("tr")!;
+  expect(panelRow).not.toBe(groupRow);
+  expect(groupRow.nextElementSibling).toBe(panelRow);
+  expect(panelRow).not.toHaveClass("hidden");
+  expect(groupRow.cells).toHaveLength(columns);
+  expect(panelRow.cells).toHaveLength(1);
+  expect(panelRow.cells[0]).toHaveAttribute("colspan", String(columns));
+  // jsdom lays out nothing, so these pin the classes only. Real-page widths were measured in the #1818
+  // page walk; no browser test layer exists since Playwright was retired on 2026-09-10.
+  expect(panelRow.cells[0]).toHaveClass("[overflow-wrap:anywhere]");
+  const contained = panelRow.cells[0].firstElementChild as HTMLElement;
+  expect(panelRow.cells[0].children).toHaveLength(1);
+  expect(contained).toHaveClass("[contain:inline-size]");
+  expect(within(contained).getByRole("region", { name: /^Jobs in group/ })).toBeInTheDocument();
+  expect(within(contained).getByText("execution lineage")).toBeInTheDocument();
+  expect(panelRow.cells[0].id).not.toBe("");
+  expect(summary).toHaveAttribute("aria-controls", panelRow.cells[0].id);
+  expect(within(groupRow).queryByText("open durable group")).toBeNull();
+  expect(within(panelRow).getByText("open durable group")).toBeInTheDocument();
+
+  fireEvent.click(summary);
+  await waitFor(() => expect(panelRow).toHaveClass("hidden"));
 });

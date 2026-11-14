@@ -24,6 +24,7 @@ async def test_evaluation_config_backfill_uses_bounded_default_and_forwards_args
             considered=1,
             unresolved=1,
             unresolved_trial_ids=[uuid4()],
+            unresolved_reasons={"cli_version_missing": 1},
         )
 
     monkeypatch.setattr(cli, "session_scope", scope)
@@ -40,6 +41,7 @@ async def test_evaluation_config_backfill_uses_bounded_default_and_forwards_args
     }
     output = capsys.readouterr().out
     assert "would project=0 unresolved=1 raced=0" in output
+    assert "unresolved because cli_version_missing: 1" in output
 
 
 async def test_evaluation_config_backfill_rejects_zero_before_opening_session(

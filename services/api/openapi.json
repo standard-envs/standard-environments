@@ -26217,6 +26217,14 @@
             "title": "Can Run Again",
             "type": "boolean"
           },
+          "newer_version_task_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Newer Version Task Ids",
+            "type": "array"
+          },
           "pending_count": {
             "minimum": 0.0,
             "title": "Pending Count",
@@ -26555,6 +26563,13 @@
             "title": "Harbor Aggregates",
             "type": "array"
           },
+          "leaderboard_unrecorded": {
+            "items": {
+              "$ref": "#/components/schemas/UnrecordedReasonCountRead"
+            },
+            "title": "Leaderboard Unrecorded",
+            "type": "array"
+          },
           "max_concurrency": {
             "anyOf": [
               {
@@ -26709,6 +26724,15 @@
             "maxLength": 190,
             "minLength": 1,
             "title": "Idempotency Key",
+            "type": "string"
+          },
+          "scope": {
+            "default": "all",
+            "enum": [
+              "all",
+              "newer_versions"
+            ],
+            "title": "Scope",
             "type": "string"
           }
         },
@@ -27418,6 +27442,13 @@
               }
             ],
             "title": "Estimated Usd"
+          },
+          "evaluation_configuration_unrecorded": {
+            "items": {
+              "$ref": "#/components/schemas/UnrecordedReasonCountRead"
+            },
+            "title": "Evaluation Configuration Unrecorded",
+            "type": "array"
           },
           "evaluation_configuration_unresolved_count": {
             "default": 0,
@@ -32385,6 +32416,16 @@
               }
             ]
           },
+          "leaderboard_unrecorded": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UnrecordedReasonRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "model_name": {
             "anyOf": [
               {
@@ -33309,6 +33350,16 @@
               }
             ]
           },
+          "leaderboard_unrecorded": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UnrecordedReasonRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "model_name": {
             "anyOf": [
               {
@@ -33713,6 +33764,64 @@
           "trusted_at"
         ],
         "title": "TrustRead",
+        "type": "object"
+      },
+      "UnrecordedReasonCountRead": {
+        "description": "How many trials one reason kept off the leaderboard.",
+        "properties": {
+          "count": {
+            "minimum": 1.0,
+            "title": "Count",
+            "type": "integer"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason",
+          "text",
+          "count"
+        ],
+        "title": "UnrecordedReasonCountRead",
+        "type": "object"
+      },
+      "UnrecordedReasonRead": {
+        "description": "Why a trial is not on any leaderboard: the stored label (null when none was\nkept) and the sentence a page shows for it.",
+        "properties": {
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason",
+          "text"
+        ],
+        "title": "UnrecordedReasonRead",
         "type": "object"
       },
       "UploadFileRef": {
@@ -34731,8 +34840,8 @@
     }
   },
   "info": {
-    "description": "Backend for the general-environments platform. Harbor owns execution and grading; this service owns the index, the review pipeline, the catalog, and the market.",
-    "title": "general-environments API",
+    "description": "Backend for the Standard Environments platform. Harbor owns execution and grading; this service owns the index, the review pipeline, the catalog, and the market.",
+    "title": "Standard Environments API",
     "version": "0.1.0"
   },
   "openapi": "3.1.0",

@@ -60,7 +60,7 @@ function RangeBound({
   );
 }
 
-/** Picks a task range and says how much of it a launch would claim. */
+/** Picks a task range and says how many tasks a launch would claim of all those still open. */
 export function CampaignRangeFields({
   range,
   taskTotal,
@@ -73,7 +73,10 @@ export function CampaignRangeFields({
   onChange: (range: CampaignRange) => void;
 }) {
   const open = openInRange(tiles, range);
-  const size = range.last - range.first + 1;
+  // Review findings shown invalid: the total reads the same tiles as the range count and the grid,
+  // so a score adopted at claim time is unknown to all three alike; and the held set rebuilt per
+  // render is five linear passes over the tiles, with no measured delay behind a memo.
+  const openTotal = openInRange(tiles, { first: 1, last: taskTotal });
   return (
     <fieldset className="flex flex-wrap items-end gap-3">
       <legend className="section-label mb-2">Tasks</legend>
@@ -92,7 +95,7 @@ export function CampaignRangeFields({
         onBound={(last) => onChange({ first: Math.min(range.first, last), last })}
       />
       <p role="status" className="pb-1 font-mono text-[11px] text-muted">
-        {open} of {size} open
+        {open} of {openTotal} open
       </p>
       {NEXT_OPEN.map((count) => {
         const next = nextOpenRange(tiles, taskTotal, count);

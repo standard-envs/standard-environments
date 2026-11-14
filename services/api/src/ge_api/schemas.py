@@ -20,6 +20,7 @@ adding pagination to a shipped array response is a breaking change.
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from datetime import date, datetime
 from decimal import Decimal
 from enum import StrEnum
@@ -67,6 +68,10 @@ from ge_api.retry_spend import (
     RETRY_SPEND_MAX_DIGITS,
 )
 from ge_api.services.effective_effort import effective_effort
+from ge_api.services.evaluation_config import (
+    NO_STORED_REASON_TEXT,
+    UNRECORDED_REASON_TEXT,
+)
 from ge_api.services.orgs import org_name_problem
 from ge_api.services.sandbox_stage import SandboxPhase, SandboxStage
 from ge_api.services.trial_analysis import BlockedCode
@@ -1323,6 +1328,10 @@ def nonblank_idempotency_key(value: str) -> str:
     return value
 
 
+#: What a rerun runs: the whole stored launch, or only failed tasks with a newer one.
+RunGroupRerunScope = Literal["all", "newer_versions"]
+
+
 class RunGroupRerunRequest(BaseModel):
     """Run a finished group's launch again; the same key replays the same rerun."""
 
@@ -1330,6 +1339,8 @@ class RunGroupRerunRequest(BaseModel):
 
     #: Bound to the run it reruns before it is stored, so one key names one rerun.
     idempotency_key: str = Field(min_length=1, max_length=190)
+    #: `newer_versions` reruns only failed tasks the benchmark holds a newer version of.
+    scope: RunGroupRerunScope = "all"
 
     @field_validator("idempotency_key")
     @classmethod
@@ -1612,6 +1623,46 @@ class RunGroupLaneReadinessRead(BaseModel):
     lanes: list[RunGroupLaneRead]
 
 
+class UnrecordedReasonRead(BaseModel):
+    """Why a trial is not on any leaderboard: the stored label (null when none was
+    kept) and the sentence a page shows for it."""
+
+    reason: str | None
+    text: str
+
+    @classmethod
+    def of(cls, reason: str | None) -> UnrecordedReasonRead:
+        """The read for one stored label, worded by the server's own registry."""
+        text = UNRECORDED_REASON_TEXT.get(reason or "", NO_STORED_REASON_TEXT)
+        return cls(
+            reason=reason if reason in UNRECORDED_REASON_TEXT else None, text=text
+        )
+
+
+class UnrecordedReasonCountRead(UnrecordedReasonRead):
+    """How many trials one reason kept off the leaderboard."""
+
+    count: int = Field(ge=1)
+
+    @classmethod
+    def listed(
+        cls, counts: Mapping[str | None, int]
+    ) -> list[UnrecordedReasonCountRead]:
+        """One read per reason, most trials first; a label no longer in the registry
+        counts with the trials that kept none."""
+        merged: dict[str | None, int] = {}
+        for label, count in counts.items():
+            known = UnrecordedReasonRead.of(label).reason
+            merged[known] = merged.get(known, 0) + count
+        return [
+            cls(**UnrecordedReasonRead.of(label).model_dump(), count=count)
+            for label, count in sorted(
+                merged.items(), key=lambda item: (-item[1], item[0] or "")
+            )
+            if count > 0
+        ]
+
+
 class TrialOutcomeCountsRead(BaseModel):
     """How many trials ended in each outcome class."""
 
@@ -1849,6 +1900,10 @@ class RunGroupRead(BaseModel):
     children: list[RunGroupChildRead]
     progress: RunGroupProgressRead
     attempts: RunGroupAttemptsRead
+    #: Scored trials no leaderboard can record, by the check that stopped each.
+    leaderboard_unrecorded: list[UnrecordedReasonCountRead] = Field(
+        default_factory=list
+    )
     elapsed_seconds: float | None
     retained_metrics: RetainedMetricsRead | None = None
     cost_usd: float | None
@@ -1985,6 +2040,8 @@ class RunGroupOperatorRetryStateRead(BaseModel):
     #: The void or failed trials of succeeded jobs a rerun would replace; counted in
     #: `retryable_count` and priced in `retryable_estimated_usd`.
     void_rerun_count: int = Field(default=0, ge=0)
+    #: The newer task ids Use latest version would run, once each, in member order.
+    newer_version_task_ids: list[UUID] = Field(default_factory=list)
 
     @field_serializer("retryable_estimated_usd")
     def _fixed_point(self, value: Decimal) -> str:
@@ -2938,6 +2995,8 @@ class TrialRead(ORMModel):
     #: The trial's own job env selectors (430); `None` when the job carried no
     #: `REWARDKIT_JUDGE` -- an ungraded or programmatically-verified trial.
     judge: JudgeSelectorsRead | None = None
+    #: Why no leaderboard can record this trial; `None` when it has a record.
+    leaderboard_unrecorded: UnrecordedReasonRead | None = None
     verifier_environment_mode: str | None
     exception_type: str | None
     started_at: datetime | None
@@ -4855,6 +4914,10 @@ class RunRead(BaseModel):
     )
     #: Authoritative trials whose configuration identity could not be proven.
     evaluation_configuration_unresolved_count: int = Field(default=0, ge=0)
+    #: Those trials counted by the check that stopped each, most trials first.
+    evaluation_configuration_unrecorded: list[UnrecordedReasonCountRead] = Field(
+        default_factory=list
+    )
 
     #: Withheld from non-owners: a pid locally, a GKE job name in cloud.
     external_ref: str | None = None
