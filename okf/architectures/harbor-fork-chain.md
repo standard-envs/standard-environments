@@ -243,12 +243,14 @@ version is still 0.2.4.
   `$CLAUDE_CONFIG_DIR/settings.json`. A value the operator set for the agent outranks the task's,
   and a task without `LD_PRELOAD` runs the same commands with the same env.
 - `packages/ge-core/tests/test_harbor_pin_refusals.py` runs the installed Harbor on each rule:
-  `test_the_pinned_rewardkit_grades_a_part_too_large_for_one_grammar_in_halves`,
+  `test_the_pinned_rewardkit_grades_a_part_too_large_for_one_grammar_in_halves` (25, 49 and 58
+  criteria against a provider that refuses more than 24, so a refused half splits again; every
+  criterion is graded once and in order, and usage sums the accepted requests),
   `test_the_pinned_rewardkit_retries_a_system_only_refusal_with_a_user_turn`,
   `test_the_pinned_codex_uses_tmp_when_the_agent_cannot_enter_installed_agent`
   and `test_the_pinned_claude_code_runs_clear_of_a_task_preload_and_its_tools_get_it`. Three
   controls keep the old behavior pinned: any other bad request is not split, and a task with no
-  `LD_PRELOAD` (absent or empty) gets no settings file. The four rule tests fail on `3ed8058c`
+  `LD_PRELOAD` (absent or empty) gets no settings file. The six rule cases fail on `3ed8058c`
   and the controls pass on both.
 
 What changes for GE:

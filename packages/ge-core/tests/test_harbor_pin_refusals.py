@@ -20,6 +20,10 @@ _SYSTEM_ONLY_REFUSAL = "Anthropic requires at least one non-system message."
 # Anthropic's strict-schema limit on Haiku 5.5, as measured in harbor-patches#98
 # (2026-11-13); the stub provider refuses a schema past it.
 _MAX_SCHEMA_PROPERTIES = 24
+# What each criterion an accepted request grades reports, so usage can be summed.
+_TOKENS_IN = 100
+_TOKENS_OUT = 10
+_COST = 0.001
 
 
 def _bad_request(message: str) -> Any:
@@ -47,32 +51,67 @@ def _refusing_judge(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
             raise _bad_request(_GRAMMAR_REFUSAL)
         reply = {name: {"score": "yes", "reasoning": "ok"} for name in names}
         message = SimpleNamespace(content=json.dumps(reply))
-        return SimpleNamespace(choices=[SimpleNamespace(message=message)])
+        usage = SimpleNamespace(
+            prompt_tokens=_TOKENS_IN * len(names),
+            completion_tokens=_TOKENS_OUT * len(names),
+        )
+        return SimpleNamespace(
+            choices=[SimpleNamespace(message=message)],
+            usage=usage,
+            _hidden_params={"response_cost": _COST * len(names)},
+        )
 
     monkeypatch.setattr(judges.litellm, "acompletion", answer)
     return sent
 
 
+@pytest.mark.parametrize(
+    ("count", "request_sizes"),
+    [
+        (25, [25, 12, 13]),
+        (49, [49, 24, 25, 12, 13]),
+        (58, [58, 29, 14, 15, 29, 14, 15]),
+    ],
+)
 async def test_the_pinned_rewardkit_grades_a_part_too_large_for_one_grammar_in_halves(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    count: int,
+    request_sizes: list[int],
 ) -> None:
-    """A batched part of 25 criteria was refused whole and its reward went unscored;
-    it is now graded as two halves, in order, each split again while it is refused."""
+    """A refused part is graded as two halves, each split again while it is refused;
+    every criterion is graded once, in order, and usage sums the accepted requests."""
     from rewardkit import judges
     from rewardkit.models import Criterion, LLMJudge
 
     sent = _refusing_judge(monkeypatch)
     answer = tmp_path / "answer.md"
     answer.write_text("the agent's final report")
-    criteria = [Criterion(description=f"r{i}", name=f"r{i:02d}") for i in range(25)]
+    criteria = [Criterion(description=f"r{i}", name=f"r{i:02d}") for i in range(count)]
+    weights = [float(i + 1) for i in range(count)]
+    model = "openai/byok/acme/claude-haiku"
 
     result = await judges.arun_llm(
-        LLMJudge(model="openai/byok/acme/claude-haiku", files=(str(answer),)), criteria
+        LLMJudge(model=model, files=(str(answer),)), criteria, weights
     )
 
-    assert [len(request["names"]) for request in sent] == [25, 12, 13]
-    assert [score.name for score in result.scores] == [c.name for c in criteria]
+    assert [len(request["names"]) for request in sent] == request_sizes
+    names = [criterion.name for criterion in criteria]
+    graded = [
+        name
+        for request in sent
+        if len(request["names"]) <= _MAX_SCHEMA_PROPERTIES
+        for name in request["names"]
+    ]
+    assert graded == names
+    assert [score.name for score in result.scores] == names
+    assert [score.weight for score in result.scores] == weights
     assert all(score.value == 1.0 for score in result.scores)
+    # Refused requests report no usage, so the total is one pass over every criterion.
+    assert result.usage["input_tokens"] == _TOKENS_IN * count
+    assert result.usage["output_tokens"] == _TOKENS_OUT * count
+    assert result.usage["cost_usd"] == pytest.approx(_COST * count)
+    assert result.usage["models"][model]["input_tokens"] == _TOKENS_IN * count
 
 
 async def test_the_pinned_rewardkit_does_not_split_any_other_bad_request(

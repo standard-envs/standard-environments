@@ -61,3 +61,10 @@
   status: unknown
   method: "Dependency-only: Named because uv.lock changed. Read the lock diff against origin/main: ten lines, all the rev of harbor and harbor-rewardkit moving from fork commit 3ed8058c to 5c21e3b6; no third-party package changed version. The note was not re-read."
   details: "Harbor fork pin move (2026-11-13) for judge refusals, a Codex home and a task preload under Claude Code: the lock moves the two fork packages only."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/harbor-pin-5c21e3b6"
+  at: "2026-11-14T03:51:25Z"
+  kind: reread
+  status: pass
+  method: "Re-read the tests bullet of the 2026-11-13 section against packages/ge-core/tests/test_harbor_pin_refusals.py (9 cases: the judge's halves at 25, 49 and 58 criteria, the system-only retry, Codex, Claude Code and three controls). Ran the module on 5c21e3b6 (9 passed) and with harbor and rewardkit from 3ed8058c on PYTHONPATH (6 failed, the 3 controls passed). Two mutations of the 5c21e3b6 judge in a scratch copy were each caught: usage not summed fails all three halves cases, and splitting only the first refusal fails 49 and 58. The rest of the note was not re-read."
+  details: "The tests bullet names the 25, 49 and 58 criteria cases and says six rule cases fail on 3ed8058c."
