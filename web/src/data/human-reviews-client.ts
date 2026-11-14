@@ -114,7 +114,12 @@ export type TrialHumanReview = z.infer<typeof trialDecisionsWireSchema>;
 
 /** Read every reviewer's saved decision on rounds that showed one trial's output. */
 export async function fetchTrialHumanReview(trialId: string, signal?: AbortSignal): Promise<TrialHumanReview> {
-  return trialDecisionsWireSchema.parse(await request(`/trials/${encodeURIComponent(trialId)}/human-review`, { signal }));
+  return trialHumanReviewFromWire(await request(`/trials/${encodeURIComponent(trialId)}/human-review`, { signal }));
+}
+
+/** The trial human-review route's answer, validated. */
+export function trialHumanReviewFromWire(payload: unknown): TrialHumanReview {
+  return trialDecisionsWireSchema.parse(payload);
 }
 
 /** Read a reviewer's existing presentation and saved decision. */

@@ -65,6 +65,7 @@ import type { ModuleCapabilities } from "@/modules/types";
 import type { Transcript } from "@/contracts";
 import { trialDetailQuery } from "@/data/trial-detail-query";
 import { trialVerifierQuery } from "@/data/trial-verifier-query";
+import { trialPageQuery } from "@/data/trial-page";
 
 const TRAJECTORY = "agent/trajectory.json";
 
@@ -106,8 +107,21 @@ export function TrialRunAnalyze({ trialId, devUserId }: { trialId: string; devUs
   ) : null;
 }
 
-/** Present trial identity, retained evidence and grading without conflating access. */
+/** Read everything the page shows on load in one request, then render the review from it. */
 export function TrialReview({ trialId }: { trialId: string }) {
+  const queryClient = useQueryClient();
+  const { identity } = useIdentity();
+  const apiTrial = isApiTrialId(trialId);
+  // A failed page read leaves each panel to read its own route, as every panel did before.
+  const page = useQuery({ ...trialPageQuery(queryClient, trialId, identity.userId), enabled: apiTrial });
+  if (apiTrial && page.isPending) {
+    return <p className="p-4 font-mono text-[11.5px] text-faint">loading trial…</p>;
+  }
+  return <TrialReviewBody trialId={trialId} />;
+}
+
+/** Present trial identity, retained evidence and grading without conflating access. */
+function TrialReviewBody({ trialId }: { trialId: string }) {
   const queryClient = useQueryClient();
   const router = useRouter();
   const { capabilities, identity } = useIdentity();

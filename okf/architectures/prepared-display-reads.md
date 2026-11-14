@@ -19,6 +19,7 @@ sources:
   - "services/api/src/ge_api/services/sync_reads.py"
   - "web/src/data/prepared-display.ts"
   - "web/src/data/prepared-display-hooks.tsx"
+  - "web/src/data/trial-page.ts"
   - "web/src/lib/zero-reads.tsx"
 related:
   - "okf/architectures/run-submission.md"
@@ -44,7 +45,9 @@ read-time validation and come directly from the stored projection.
 Completed trajectory playback stores scrubbed metadata separately from ordered ATIF
 steps. A normal step fits one chunk; larger steps use ordered fragments, each no more
 than 128 KiB of UTF-8. The browser requests eight chunks at a time and renders complete
-steps as they arrive. The root trajectory and each retained step trajectory use the
+steps as they arrive. The trial page's own read (`GET /trials/{id}/page`, below) carries
+the root trajectory's metadata and its chunk pages from the first until one completes a
+step, so the viewer starts with a step to show; later pages load as the viewer scrolls. The root trajectory and each retained step trajectory use the
 same contract across harnesses and lanes. Live runs keep their streaming path.
 Preparation caps each source and serialized artifact at 64 MiB and each artifact at
 4096 chunks, and retains at most 128 MiB of prepared metadata and chunk content per trial.
@@ -56,6 +59,20 @@ An absent step stays pending while the trial's preparation request is active;
 only a completed preparation can establish that the step artifact is absent. The
 trial page re-reads a pending preparation when its projection row is written (a
 `trial:` live event, `okf/architectures/live-events.md`), never on a timer.
+
+The trial page reads everything it shows on load in one request, `GET /trials/{id}/page`
+(`get_trial_page` in `routers/trials.py`, `web/src/data/trial-page.ts`). It answers the
+trial detail first, so a trial the viewer cannot read is that route's 404 and carries no
+parts, then calls each on-load route's own handler in the same session: rewards, gradings,
+human review, latest analysis, artifacts, grading details, prepared display metadata and
+its first chunk pages, the run's job and the task's `task.toml`. Each part is that route's
+status and JSON body, so a refused part (a reviewer-only read, an absent analysis) keeps
+its own status and the panel shows its own refusal. The browser stores each 200 answer,
+and each 404 a panel reads as empty, under that panel's own query key, so live events
+and later refreshes re-read the individual routes as before; a refused part, or a
+failed page read, leaves the panel to read its route itself. Hovering a trial link
+prefetches this read in place of the detail and display reads. The parts run in order
+on one connection, so the read's time is the sum of its parts' database work.
 
 A durable database queue leases preparation to a serial control-worker consumer.
 The display consumer is supervised by the worker: unexpected cancellation or

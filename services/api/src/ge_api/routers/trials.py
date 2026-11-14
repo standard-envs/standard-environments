@@ -25,6 +25,7 @@ import anyio
 import sqlalchemy as sa
 from fastapi import APIRouter, HTTPException, Query, Request, status
 from fastapi.responses import Response, StreamingResponse
+from pydantic import TypeAdapter
 from starlette.background import BackgroundTask
 from starlette.concurrency import iterate_in_threadpool, run_in_threadpool
 from starlette.types import Receive, Scope, Send
@@ -60,8 +61,10 @@ from ge_api.deps import (
 from ge_api.schemas import (
     GradingRetryRead,
     GradingRetryRequest,
+    JobSubmissionRead,
     Page,
     SandboxSelection,
+    TaskFileRead,
     TrialAnalysisRead,
     TrialAnalysisReadiness,
     TrialAnalyzeRequest,
@@ -2078,3 +2081,128 @@ async def retry_trial_display(
     if result is None:
         raise HTTPException(status_code=404, detail=f"no trial {trial_id}")
     return result
+
+
+async def _page_part(response_type: Any, read: Any) -> dict[str, Any]:
+    """One route's answer as the status and JSON body that route sends; a refused
+    read keeps its status and detail, so its panel shows its own refusal."""
+    try:
+        value = await read
+    except HTTPException as exc:
+        return {"status": exc.status_code, "body": {"detail": exc.detail}}
+    adapter = TypeAdapter(response_type)
+    return {
+        "status": status.HTTP_200_OK,
+        "body": adapter.dump_python(
+            adapter.validate_python(value), mode="json", by_alias=True
+        ),
+    }
+
+
+@router.get("/{trial_id}/page", summary="Everything the trial page shows on load")
+async def get_trial_page(
+    principal: CurrentUser,
+    session: DbSession,
+    services: CoreServices,
+    storage: Storage,
+    artifact_storage: ArtifactStorage,
+    original_artifact_storage: OriginalArtifactStorage,
+    lane_outputs: LaneOutputs,
+    live_relays: LiveRelays,
+    trial_id: UUID,
+) -> dict[str, Any]:
+    """Answer the page's on-load reads in one request through their own routes, so each
+    part keeps that route's authorization, fields and refusals under one sign-in."""
+    from ge_api.routers.jobs import get_job
+    from ge_api.routers.tasks import get_task_file
+
+    detail = await load_trial_detail(session, principal, services, trial_id)
+    parts: dict[str, dict[str, Any]] = {
+        "detail": await _page_part(TrialDetail, _ready(detail)),
+        "rewards": await _page_part(
+            list[TrialRewardRead], get_trial_rewards(principal, session, trial_id)
+        ),
+        "gradings": await _page_part(
+            list[TrialGradingRead], get_trial_gradings(principal, session, trial_id)
+        ),
+        "human_review": await _page_part(
+            TrialHumanReviewRead, get_trial_human_review(principal, session, trial_id)
+        ),
+        "analysis": await _page_part(
+            TrialAnalysisRead, get_trial_analysis(principal, session, trial_id)
+        ),
+        "artifacts": await _page_part(
+            list[TrialArtifactRead],
+            list_trial_artifacts(
+                principal,
+                session,
+                artifact_storage,
+                original_artifact_storage,
+                lane_outputs,
+                trial_id,
+            ),
+        ),
+        "grading_details": await _page_part(
+            RetainedGradingRead,
+            get_trial_grading_details(
+                principal,
+                session,
+                storage,
+                artifact_storage,
+                original_artifact_storage,
+                lane_outputs,
+                trial_id,
+            ),
+        ),
+        "display": await _page_part(
+            dict[str, Any], get_trial_display(principal, session, trial_id)
+        ),
+    }
+    display = parts["display"]["body"]
+    if display.get("state") == "ready" and display.get("chunk_count", 0) > 0:
+        parts["chunks"] = await _first_step_pages(
+            principal, session, trial_id, display["revision"]
+        )
+    if detail.job_id is not None:
+        parts["job"] = await _page_part(
+            JobSubmissionRead, get_job(principal, session, live_relays, detail.job_id)
+        )
+    if detail.task_id is not None:
+        # Last: the task file route closes the session before it reads storage.
+        parts["task_toml"] = await _page_part(
+            TaskFileRead,
+            get_task_file(principal, session, storage, detail.task_id, "task.toml"),
+        )
+    return {"trial_id": str(trial_id), "parts": parts}
+
+
+async def _first_step_pages(
+    principal: Any, session: DbSession, trial_id: UUID, revision: str
+) -> dict[str, Any]:
+    """The chunk pages the viewer reads before it can show a step: from the first, until
+    one completes a step or the trajectory ends, stopping at a refused page."""
+    pages: list[Any] = []
+    offset = 0
+    while True:
+        page = await _page_part(
+            dict[str, Any],
+            get_trial_display_chunks(
+                principal, session, trial_id, revision, offset=offset
+            ),
+        )
+        if page["status"] != status.HTTP_200_OK:
+            break
+        body = page["body"]
+        pages.append(body)
+        complete = any(
+            chunk["part_index"] == chunk["part_count"] - 1 for chunk in body["chunks"]
+        )
+        if complete or body["next_offset"] is None:
+            break
+        offset = body["next_offset"]
+    return {"status": status.HTTP_200_OK, "body": pages}
+
+
+async def _ready(value: Any) -> Any:
+    """An already-read value in the awaitable shape `_page_part` reads."""
+    return value

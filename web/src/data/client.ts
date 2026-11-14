@@ -636,6 +636,11 @@ async function parsedJobResponse(response: Response): Promise<PlatformJob> {
     const detail = jobErrorDetail(payload, response.status);
     throw new ApiRequestError(detail, response.status);
   }
+  return jobFromWire(payload);
+}
+
+/** One job's wire answer (`GET /jobs/{id}`) in the client's names. */
+export function jobFromWire(payload: unknown): PlatformJob {
   const wire = jobWireSchema.parse(payload);
   return {
     id: wire.job_id,
@@ -1478,9 +1483,14 @@ export async function fetchApiTrial(trialId: string, devUserId?: string) {
       `Trial ${trialId} is an API trial but no viewer identity is available.`,
     );
   }
+  return trialDetailFromWire(await apiJson(`/trials/${trialId}`));
+}
+
+/** One trial detail's wire answer (`GET /trials/{id}`), retaining the fields its panels read. */
+export function trialDetailFromWire(wire: unknown) {
   // TrialDetail requires these fields even for queued/redacted rows; retry-only fixtures
   // are not endpoint responses (PR 988 review). Keep the server contract validated.
-  const { harbor_payload: payload, ...detail } = trialWireSchema.passthrough().parse(await apiJson(`/trials/${trialId}`));
+  const { harbor_payload: payload, ...detail } = trialWireSchema.passthrough().parse(wire);
   const harbor = typeof payload === "object" && payload !== null ? payload as Record<string, unknown> : {};
   const agent = typeof harbor.agent_result === "object" && harbor.agent_result !== null
     ? harbor.agent_result as Record<string, unknown> : {};

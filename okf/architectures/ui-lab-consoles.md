@@ -120,6 +120,8 @@ Provides real-time tool telemetry for active evaluation trials on every lane:
 
 Workspace transcripts, grades, retained metrics, trial-to-task links and grading
 retry controls share one trial-detail query keyed by trial and viewer identity.
+The trial page fills that query and its panels' queries from one page read
+(`GET /trials/{id}/page`, [Prepared display reads](prepared-display-reads.md)) before it renders.
 The retained verifier uses that same detail on the trial page and the task page,
 while its rewards and report reads still refresh independently.
 A successful, completely graded regrade still supplies the original trial's grading; the shared

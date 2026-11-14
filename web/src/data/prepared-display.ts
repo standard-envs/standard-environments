@@ -70,25 +70,28 @@ export async function retryPreparedDisplay(trialId: string, artifactPath = ROOT_
   return displaySchema.parse(await response.json());
 }
 
+/** Validate one chunk page against its revision, offset, order and fragment size. */
+export function checkedChunkPage(payload: unknown, revision: string, offset: number): DisplayChunkPage {
+  const page = pageSchema.parse(payload);
+  if (page.state !== "ready" || page.revision !== revision) throw new Error("Trajectory revision changed. Refresh the transcript to continue.");
+  for (let index = 0; index < page.chunks.length; index += 1) {
+    const chunk = page.chunks[index]!;
+    if (chunk.chunk_index !== offset + index || new TextEncoder().encode(chunk.content).byteLength > 128 * 1024) {
+      throw new Error("Invalid trajectory chunk order or size.");
+    }
+  }
+  if (page.next_offset !== null && (page.next_offset <= offset || page.next_offset !== offset + page.chunks.length)) throw new Error("Invalid trajectory chunk cursor.");
+  return page;
+}
+
 /** Keep every cached body tied to both the authorized identity and immutable revision. */
 export function preparedChunksQuery(trialId: string, userId: string, artifactPath: string, revision: string) {
   return infiniteQueryOptions({
     queryKey: ["prepared-display", userId, trialId, artifactPath, revision, "chunks"] as const,
     initialPageParam: 0,
-    queryFn: async ({ pageParam, signal }) => {
-      const page = pageSchema.parse(await readDisplay(
-        `/trials/${encodeURIComponent(trialId)}/display/chunks?artifact_path=${encodeURIComponent(artifactPath)}&revision=${encodeURIComponent(revision)}&offset=${pageParam}&limit=8`, signal,
-      ));
-      if (page.state !== "ready" || page.revision !== revision) throw new Error("Trajectory revision changed. Refresh the transcript to continue.");
-      for (let index = 0; index < page.chunks.length; index += 1) {
-        const chunk = page.chunks[index]!;
-        if (chunk.chunk_index !== pageParam + index || new TextEncoder().encode(chunk.content).byteLength > 128 * 1024) {
-          throw new Error("Invalid trajectory chunk order or size.");
-        }
-      }
-      if (page.next_offset !== null && (page.next_offset <= pageParam || page.next_offset !== pageParam + page.chunks.length)) throw new Error("Invalid trajectory chunk cursor.");
-      return page;
-    },
+    queryFn: async ({ pageParam, signal }) => checkedChunkPage(await readDisplay(
+      `/trials/${encodeURIComponent(trialId)}/display/chunks?artifact_path=${encodeURIComponent(artifactPath)}&revision=${encodeURIComponent(revision)}&offset=${pageParam}&limit=8`, signal,
+    ), revision, pageParam),
     getNextPageParam: (page) => page.next_offset ?? undefined,
     staleTime: Infinity,
     gcTime: 5 * 60_000,

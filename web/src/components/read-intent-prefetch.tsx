@@ -5,8 +5,7 @@ import { useQueryClient } from "@tanstack/react-query";
 
 import { useIdentity } from "@/lib/identity";
 import { useZeroReadClient, zeroReadQueries } from "@/lib/zero-reads";
-import { preparedDisplayQuery } from "@/data/prepared-display";
-import { trialDetailQuery } from "@/data/trial-detail-query";
+import { trialPageQuery } from "@/data/trial-page";
 import { taskPreviewQuery } from "@/data/task-preview-query";
 
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
@@ -28,10 +27,7 @@ export function ReadIntentPrefetch() {
       if (!match) return;
       const [, kind, id] = match;
       if (kind === "tasks") void client.prefetchQuery(taskPreviewQuery(id!, identity.userId));
-      else {
-        void client.prefetchQuery(trialDetailQuery(id!, identity.userId));
-        void client.prefetchQuery(preparedDisplayQuery(id!, identity.userId));
-      }
+      else void client.prefetchQuery(trialPageQuery(client, id!, identity.userId));
       if (zero && !cleanups.has(`${kind}:${id}`)) {
         const preload = kind === "tasks"
           ? zero.preload(zeroReadQueries.tasks.display({ taskId: id! }), { ttl: 60 })

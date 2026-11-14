@@ -19,7 +19,7 @@ import { API_BASE_URL } from "@/lib/api-base";
 import { unrecordedReasonWireSchema } from "@/lib/leaderboard-unrecorded";
 import { mergeRewardDetails, rewardDetailsFromCriteria } from "@/lib/verifier";
 import { readTaskGradingType } from "@/lib/task-toml";
-import { fetchTaskFile } from "@/data/dataset-client";
+import { fetchTaskFile, taskFileFromWire, taskFileWireSchema } from "@/data/dataset-client";
 
 // No bound by default: a step is never cut or refused; tests pass a small one.
 const DEFAULT_MAX_FRAME_BYTES = Number.MAX_SAFE_INTEGER;
@@ -85,7 +85,12 @@ export async function fetchTrialAnalysis(
   if (response.status === 404) return null;
   if (!response.ok)
     throw new Error(`Analysis read failed (${response.status}).`);
-  return mapTrialAnalysis(trialAnalysisSchema.parse(await response.json()));
+  return trialAnalysisFromWire(await response.json());
+}
+
+/** The latest analysis's wire answer (`GET /trials/{id}/analysis`) in the client's names. */
+export function trialAnalysisFromWire(payload: unknown): TrialAnalysis {
+  return mapTrialAnalysis(trialAnalysisSchema.parse(payload));
 }
 
 /** The five distinct repair paths the server can name (ticket 170) instead of
@@ -804,9 +809,13 @@ function toTrace(wire: z.infer<typeof artifactSchema>): TrialTrace {
 export async function fetchTrialTraces(
   trialId: string,
 ): Promise<readonly TrialTrace[]> {
-  const payload = await traceJson(
+  return tracesFromWire(await traceJson(
     `/trials/${encodeURIComponent(trialId)}/artifacts`,
-  );
+  ));
+}
+
+/** The artifacts route's answer as traces; its 404 (`null`) is a run that left nothing. */
+export function tracesFromWire(payload: unknown): readonly TrialTrace[] {
   if (payload === null) return [];
   return z.array(artifactSchema).parse(payload).map(toTrace);
 }
@@ -1351,11 +1360,13 @@ export async function retryTrialGrading(
 }
 
 /** Read retained explanations and report failures without discarding scores. */
-async function fetchRecordedGrading(trialId: string): Promise<{
+async function fetchRecordedGrading(trialId: string, answer?: PartAnswer): Promise<{
   details: RewardDetails | null; error: string | null; invalid: boolean;
 }> {
   try {
-    const payload = await traceJson(`/trials/${encodeURIComponent(trialId)}/grading-details`);
+    const payload = answer
+      ? answeredJson(answer)
+      : await traceJson(`/trials/${encodeURIComponent(trialId)}/grading-details`);
     if (payload !== null) {
       const report = z.object({
         details: z.record(z.string(), z.unknown()).nullable(),
@@ -1394,8 +1405,35 @@ export type TrialGrading = z.infer<typeof trialGradingSchema>;
 
 /** Every grading of the run a trial stands for (`GET /trials/{id}/gradings`), the counted one first. */
 export async function fetchTrialGradings(trialId: string, signal?: AbortSignal): Promise<TrialGrading[]> {
-  const payload = await traceJson(`/trials/${encodeURIComponent(trialId)}/gradings`, signal);
+  return gradingsFromWire(await traceJson(`/trials/${encodeURIComponent(trialId)}/gradings`, signal));
+}
+
+/** The gradings route's answer; its 404 (`null`) is a run with no gradings. */
+export function gradingsFromWire(payload: unknown): TrialGrading[] {
   return payload === null ? [] : z.array(trialGradingSchema).parse(payload);
+}
+
+/** One route's answer carried inside the trial page read: its status and JSON body. */
+export type PartAnswer = { status: number; body: unknown };
+
+/** The verifier's own reads, already answered by the trial page read (`GET /trials/{id}/page`). */
+export type VerifierAnswers = { rewards: PartAnswer; gradingDetails: PartAnswer; taskToml?: PartAnswer };
+
+/** A carried answer as `traceJson` would return it: the body, or `null` for a 404. */
+function answeredJson(answer: PartAnswer): unknown {
+  if (answer.status === 404) return null;
+  if (answer.status !== 200) throw new Error(`Trial traces request failed with HTTP ${answer.status}`);
+  return answer.body;
+}
+
+/** The task's grading type from a carried `task.toml` answer; absent or unreadable is unknown. */
+function answeredGradingType(answer: PartAnswer | undefined): string | null {
+  if (answer?.status !== 200) return null;
+  try {
+    return readTaskGradingType(taskFileFromWire(taskFileWireSchema.parse(answer.body)).content);
+  } catch {
+    return null;
+  }
 }
 
 /** Load recorded grading without hiding scores when an evidence read fails; a
@@ -1404,9 +1442,10 @@ export async function fetchTrialVerifier(
   trialId: string,
   followRegrade = true,
   detail?: Awaited<ReturnType<typeof fetchApiTrial>>,
+  answers?: VerifierAnswers,
 ): Promise<VerifierArtifacts | null> {
   const [rewardPayload, detailPayload] = await Promise.all([
-    traceJson(`/trials/${encodeURIComponent(trialId)}/rewards`),
+    answers ? answeredJson(answers.rewards) : traceJson(`/trials/${encodeURIComponent(trialId)}/rewards`),
     detail ?? traceJson(`/trials/${encodeURIComponent(trialId)}`),
   ]);
   const retry = trialExceptionSchema.safeParse(detailPayload).data;
@@ -1431,8 +1470,10 @@ export async function fetchTrialVerifier(
   );
   const taskId = trialExceptionSchema.safeParse(detailPayload).data?.task_id;
   const [details, gradingType] = await Promise.all([
-    fetchRecordedGrading(trialId),
-    taskId
+    fetchRecordedGrading(trialId, answers?.gradingDetails),
+    answers
+      ? answeredGradingType(taskId ? answers.taskToml : undefined)
+      : taskId
       ? fetchTaskFile(taskId, "task.toml")
         .then((file) => readTaskGradingType(file.content))
         // Optional task context must never hide the trial's recorded score.
