@@ -391,7 +391,7 @@ build does not constitute a cloud rollout.
 This section is dated by the first 0.25 pin; each later move is dated in
 [harbor-fork-chain.md](harbor-fork-chain.md).
 
-GE pins Harbor 0.25.0 and RewardKit 0.2.4 at fork commit `3ed8058c` (fork branch
+GE pins Harbor 0.25.0 and RewardKit 0.2.4 at fork commit `5c21e3b6` (fork branch
 `patched/v0.25.0`: the 83 patches of `patched/v0.24.0` replayed onto upstream v0.25.0, plus
 `model-name-aliases` (harbor-patches#87), the oracle's count of skipped steps
 (harbor-patches#89), three gateway route patches (harbor-patches#88), check's absolute
@@ -399,8 +399,10 @@ result path (harbor-patches#90), lint's known `[ge]` table (harbor-patches#92), 
 restored reward surviving the stale-reward cleanup (harbor-patches#91) and artifact paths
 that stay under the artifacts directory (harbor-patches#93), a mounted verifier directory handed
 back to the host user before the reward is read (harbor-patches#95) and no read or write through a
-link swapped into the agent's bind mount (harbor-patches#96)). The first 0.25 pin was `9aa40e3f`,
-then `526f8804`, `64be9814`, `27daba73` and `6eec8148`. What moved in GE:
+link swapped into the agent's bind mount (harbor-patches#96), and a judge that grades a part the
+provider refused as too large in halves, a Codex home the agent can enter and a task preload Claude
+Code can start under (harbor-patches#98)). The first 0.25 pin was `9aa40e3f`, then `526f8804`,
+`64be9814`, `27daba73`, `6eec8148` and `3ed8058c`. What moved in GE:
 
 - **Where Harbor resolves credentials.** Upstream deleted `harbor.agents.model_connection`.
   GE reads `harbor.agents.agent_auth_resolution` (`PROVIDERS`, `ModelConnectionSpec`,
@@ -498,7 +500,8 @@ own installer on 0.24 and 0.25 alike.
 Recorded runs stay comparable across the pin: see "Controls the runner sets for itself" in
 [run-outcome-classification.md](run-outcome-classification.md). The run-analysis and
 benchmark-builder evals vendor the RewardKit 0.2.4 wheel built at `9aa40e3f`; `packages/rewardkit`
-is identical at `3ed8058c`, so the wheel did not move.
+was identical through `3ed8058c`, but `judges.py` differs at `5c21e3b6`, so that wheel does not
+carry the judge change in harbor-patches#98 and was not rebuilt by this move.
 
 ## Harbor 0.24 pin (2026-10-13)
 
