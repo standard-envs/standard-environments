@@ -35,3 +35,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named because okf/datasets/custom-benchmarks.md changed. Searched both for public, listing and landing: neither describes the public listing page, so the new paragraph touches nothing they state. Bodies were not re-read."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-landing-analysis"
+  at: "2026-11-14T07:26:44Z"
+  kind: reread
+  status: pass
+  method: "Re-read 'The public site's listing' Analysis paragraph against landing/src/lib/public-benchmark/analysis.ts after the third review round and the 38 tests in landing/tests/public-analysis.test.mjs; the note's other sections were not re-read."
+  details: "Public listing (2026-11-14): the shown domain and capability, picked or default, stay through live updates; a capability no model has a score on says so; chart code that cannot load or start leaves the scores as a visible table and hides the empty pie ring."

@@ -27,9 +27,23 @@ function fakeCharts(fails = 0) {
   const module = {
     /** A chart on *box* that records its options, the actions dispatched to it, and its event handlers. */
     init(box) {
-      const chart = { box, options: [], merges: [], actions: [], handlers: {}, setOption(option, notMerge = false) { this.options.push(option); this.merges.push(notMerge); }, dispatchAction(action) { this.actions.push(action); },
-        resize() {}, on(name, handler) { (this.handlers[name] ??= []).push(handler); }, fire(name, params) { for (const handler of this.handlers[name] ?? []) handler(params); },
-        get last() { return this.options.at(-1); } };
+      const chart = {
+        box, options: [], merges: [], actions: [], handlers: {}, disposed: false,
+        /** Record *option* and whether it replaces the last one whole. */
+        setOption(option, notMerge = false) { this.options.push(option); this.merges.push(notMerge); },
+        /** Record *action*. */
+        dispatchAction(action) { this.actions.push(action); },
+        /** Do nothing; the tests read options, not sizes. */
+        resize() {},
+        /** Keep *handler* for the chart event *name*. */
+        on(name, handler) { (this.handlers[name] ??= []).push(handler); },
+        /** Mark the chart thrown away. */
+        dispose() { this.disposed = true; },
+        /** Call each handler kept for *name* with *params*, as the chart would on that event. */
+        fire(name, params) { for (const handler of this.handlers[name] ?? []) handler(params); },
+        /** The option set last. */
+        get last() { return this.options.at(-1); },
+      };
       made.push(chart);
       return chart;
     },
@@ -444,13 +458,136 @@ test("a line break in a model name stays on the label's first line", async () =>
   assert.equal(bar.yAxis.axisLabel.formatter(String(at), at).split("\n").length, 2);
 });
 
+/** The app's sector hues for *mode* in `board-theme.ts`. */
+const appHues = mode => readFileSync(new URL("../../web/src/components/analyze-board/board-theme.ts", import.meta.url), "utf8")
+  .match(new RegExp(`${mode}: \\[([^\\]]+)\\]`))[1].match(/#[0-9a-f]{6}/gi);
+/** The pressed chip's text. */
+const pressedChip = root => section(root).querySelector(".pairChip[aria-pressed='true']")?.textContent;
+/** The bars' screen-reader table. */
+const scoreTable = root => section(root).querySelector("table[aria-label^='Mean score by model']");
+
 test("the pie's hues are the app's sector hues in web/src/components/analyze-board/board-theme.ts", async () => {
-  const theme = readFileSync(new URL("../../web/src/components/analyze-board/board-theme.ts", import.meta.url), "utf8");
-  const appHues = mode => theme.match(new RegExp(`${mode}: \\[([^\\]]+)\\]`))[1].match(/#[0-9a-f]{6}/gi);
   const { view, charts } = page();
   view.setParts([...parts(), analysisPart()], true);
   await settle();
   const pie = chartOf(charts, "pie").last.series[0].data.slice(0, 8).map(slice => slice.itemStyle.color);
   assert.equal(pie.length, 8);
   assert.deepEqual(pie, appHues("light"));
+});
+
+test("the domain card shares no class with the benchmark list's cards, so neither one's rules restyle the other", async () => {
+  const listing = readFileSync(new URL("../src/lib/public-benchmark/render.ts", import.meta.url), "utf8");
+  const { root, view } = page();
+  view.setParts([...parts(), analysisPart()], true);
+  const card = section(root).querySelector(".domainCard");
+  for (const name of [card, ...card.querySelectorAll("*")].flatMap(node => [...node.classList])) {
+    assert.equal(listing.includes(`"${name}"`), false, name);
+  }
+});
+
+test("the domain and pair on screen stay through an update that makes another domain largest or reorders the pairs", async () => {
+  const { root, view } = page();
+  view.setParts([...parts(), analysisPart()], true);
+  const domain = pressedDomains(root);
+  const pair = pressedChip(root);
+  const content = fixture("public-analysis-part.json");
+  content.domains.find(each => each.key === "mathematics").tasks = 1000;
+  content.pairs.reverse();
+  view.setParts([...parts(), analysisPart(content)], true);
+  assert.deepEqual(pressedDomains(root), domain);
+  assert.equal(pressedChip(root), pair);
+  domainButton(root, "Mathematics").click();
+  const first = pressedChip(root);
+  view.setParts([...parts(), analysisPart()], true);
+  assert.deepEqual(pressedDomains(root), ["Mathematics"]);
+  assert.equal(pressedChip(root), first);
+});
+
+test("a resize redraws the bars with a label width and tick step for the new width", async () => {
+  const observers = [];
+  const kept = globalThis.ResizeObserver;
+  globalThis.ResizeObserver = class {
+    /** Keep the callback the test fires. */
+    constructor(callback) { observers.push(callback); }
+    /** Watch nothing; the test fires the callback itself. */
+    observe() {}
+  };
+  try {
+    const { root, view, charts } = page();
+    view.setParts([...parts(), analysisPart()], true);
+    await settle();
+    Object.defineProperty(section(root).querySelector(".barChart"), "clientWidth", { value: 600, configurable: true });
+    for (const callback of observers) callback([]);
+    const bar = chartOf(charts, "bar").last;
+    assert.equal(bar.yAxis.axisLabel.width, 210);
+    assert.equal(bar.xAxis.interval, 0.25);
+  } finally {
+    globalThis.ResizeObserver = kept;
+  }
+});
+
+test("a chart module that fails to load shows the scores as a visible table in place of the charts, until the charts draw", async t => {
+  t.mock.method(console, "error", () => {});
+  const { root, view } = page(fakeCharts(1));
+  view.setParts([...parts(), analysisPart()], true);
+  await settle();
+  assert.equal(scoreTable(root).parentElement.classList.contains("srOnly"), false);
+  assert.equal(section(root).querySelector(".barChart").hidden, true);
+  assert.equal(section(root).querySelector(".pieFrame").hidden, true);
+  const changed = fixture("public-analysis-part.json");
+  changed.unlabelled += 1;
+  view.setParts([...parts(), analysisPart(changed)], true);
+  await settle();
+  assert.equal(scoreTable(root).parentElement.classList.contains("srOnly"), true);
+  assert.equal(section(root).querySelector(".barChart").hidden, false);
+  assert.equal(section(root).querySelector(".pieFrame").hidden, false);
+});
+
+test("a bar chart that fails to start throws away the pie made before it and shows the scores as a table", async t => {
+  t.mock.method(console, "error", () => {});
+  const charts = fakeCharts();
+  const init = charts.load;
+  let calls = 0;
+  charts.load = async () => {
+    const module = await init();
+    return { init: box => { calls += 1; if (calls === 2) throw new Error("bar failed"); return module.init(box); } };
+  };
+  const { root, view } = page(charts);
+  view.setParts([...parts(), analysisPart()], true);
+  await settle();
+  assert.equal(charts.made[0].disposed, true);
+  assert.equal(scoreTable(root).parentElement.classList.contains("srOnly"), false);
+});
+
+test("an opening brace in a model name stays inside its label's rich-text span", async () => {
+  const content = fixture("public-analysis-part.json");
+  content.models[2].model = "foo{meta|x}bar";
+  const { view, charts } = page();
+  view.setParts([...parts(), analysisPart(content)], true);
+  await settle();
+  const bar = chartOf(charts, "bar").last;
+  const at = bar.series[0].data.findIndex(point => point.model === "foo{meta|x}bar");
+  assert.match(bar.yAxis.axisLabel.formatter(String(at), at).split("\n")[0], /^\{name\|[^{}]*\}$/);
+});
+
+test("a pair no model has a score on says so in place of empty bars", async () => {
+  const content = fixture("public-analysis-part.json");
+  for (const pair of content.pairs.filter(each => each.domain === "general_cross_domain")) pair.means = pair.means.map(() => null);
+  const { root, view } = page();
+  view.setParts([...parts(), analysisPart(content)], true);
+  await settle();
+  assert.ok(pressedChip(root));
+  assert.equal(section(root).querySelector(".barChart").hidden, true);
+  assert.match(section(root).querySelector(".noPairs").textContent, /^No model has a score on /);
+  assert.equal(scoreTable(root), null);
+});
+
+test("switching the page to dark redraws the pie in the app's dark sector hues", async () => {
+  const { document, view, charts } = page();
+  view.setParts([...parts(), analysisPart()], true);
+  await settle();
+  document.documentElement.dataset.theme = "dark";
+  await settle();
+  const pie = chartOf(charts, "pie").last.series[0].data.slice(0, 8).map(slice => slice.itemStyle.color);
+  assert.deepEqual(pie, appHues("dark"));
 });

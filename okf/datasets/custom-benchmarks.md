@@ -405,10 +405,13 @@ tasks, and its centre counts only the labelled tasks. A line under it says how m
 leaves them out. The domain with the most tasks is picked on load, and a click on its button or slice picks another. A bar
 chart shows each model's mean on one listed capability of the picked domain, `means[i]` belonging to `models[i]`. A model
 with no entry has no bar, and a partial one reads "scored on 3 of 10 tasks", never "ran". A domain with no listed capability
-says so instead of bars. The section's sub-line, "Charts update when a run finishes.", states the hold: while a run on a
+says so instead of bars, and so does a listed capability that no model has a score on. The section's sub-line, "Charts update when a run finishes.", states the hold: while a run on a
 member's family is going, the writer keeps the part's figures from before it while the leaderboard above moves. A live update
-keeps the picked domain and capability while they exist and redraws the charts in place. The ECharts code loads only when
-the section comes within 300px of the screen (`landing/DESIGN.md` § Charts).
+keeps the domain and capability on screen, whether the reader picked them or they were the defaults, while they exist, and
+redraws the charts in place, so a domain that grows past the shown one does not take its place. The ECharts code loads only
+when the section comes within 300px of the screen (`landing/DESIGN.md` § Charts). If that code cannot load or start, the
+section stays: the scores show as a visible table in place of the bars, the pie's empty ring is hidden, and code that never
+loaded is fetched again when the part next changes.
 
 The worker refreshes a listing at the end of a benchmark's rebuild pass (`refresh_listed`), in its own transaction,
 after the watched-group check and even when that check raised, so a launch that keeps breaking cannot hold the page

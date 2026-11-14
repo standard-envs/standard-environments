@@ -103,14 +103,14 @@
 .pieTotal span { color: var(--muted); font-size: 12px; }
 /* The hovered, focused or picked domain's meaning, in a fixed spot so it never covers the slice being read. */
 .domainCard { display: grid; gap: 2px; padding: 10px 12px; border: 1px solid var(--rule); border-radius: 8px; background: var(--bg); }
-.cardTitle { font-size: 13.5px; font-weight: 650; }
-.cardText { color: var(--muted); font-size: 12.5px; line-height: 1.4; }
-.cardFigures { margin-top: 4px; font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
-.domainTable { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
-.domainTable th, .domainTable td { padding: 3px 0 3px 10px; border-bottom: 1px solid var(--rule); text-align: left; font-weight: 400; }
-.domainTable thead th { padding-bottom: 6px; color: var(--muted); font-size: 12px; font-weight: 600; }
-.domainTable th:first-child { padding-left: 0; }
-.domainTable tbody tr:last-child > * { border-bottom: 0; }
+.domainTitle { font-size: 13.5px; font-weight: 650; }
+.domainText { color: var(--muted); font-size: 12.5px; line-height: 1.4; }
+.domainFigures { margin-top: 4px; font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.domainTable, .scoreTable table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+.domainTable th, .domainTable td, .scoreTable th, .scoreTable td { padding: 3px 0 3px 10px; border-bottom: 1px solid var(--rule); text-align: left; font-weight: 400; }
+.domainTable thead th, .scoreTable thead th { padding-bottom: 6px; color: var(--muted); font-size: 12px; font-weight: 600; }
+.domainTable th:first-child, .scoreTable th:first-child { padding-left: 0; }
+.domainTable tbody tr:last-child > *, .scoreTable tbody tr:last-child > * { border-bottom: 0; }
 .domainTable .num { text-align: right; white-space: nowrap; }
 .domainButton { display: inline-flex; align-items: center; gap: 7px; max-width: 100%; padding: 2px 8px; border: 1px solid var(--rule); border-radius: 6px;
   background: var(--bg); color: var(--fg); font: inherit; text-align: left; cursor: pointer; }
@@ -124,7 +124,10 @@
 .domainButton:focus-visible, .pairChip:focus-visible { outline: 2px solid var(--lime); outline-offset: 2px; }
 .noPairs { margin: 14px 0 0; padding: 8px 12px; border-left: 3px solid var(--frame); background: var(--bg); color: var(--muted); font-size: 13px; }
 .barChart { width: 100%; min-height: 60px; }
-.barChart[hidden] { display: none; }
+.barChart[hidden], .pieFrame[hidden] { display: none; }
+/* The scores' table, shown in place of the bars when the charts cannot load or start. */
+.scoreTable { margin-top: 10px; }
+.scoreTable tbody th span { display: block; color: var(--muted); font-size: 12px; }
 .analysisSection .tipTitle, .analysisSection .tipText, .analysisSection .tipFigures { display: block; white-space: normal; }
 .analysisSection .tipTitle { font-weight: 650; }
 .analysisSection .tipText { margin: 2px 0 6px; color: var(--muted); font-size: 12.5px; line-height: 1.4; }

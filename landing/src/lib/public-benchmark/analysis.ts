@@ -3,13 +3,12 @@
 import { watchFrame } from "../data-table.ts";
 import { button, el, redraw } from "./dom.ts";
 
-export interface AnalysisTerm { label: string; definition: string; }
-export interface AnalysisMean { mean: number; scored: number; }
-export interface AnalysisPair { domain: string; capability: string; tasks: number; means: (AnalysisMean | null)[]; }
-export interface AnalysisModel { model: string; harness: string; reasoning: string; unfinished: boolean; }
-// Review (this PR, PublicAnalysis is absent from this base) does not hold: the writer is PR #1849, and the
-// fixture is a part that writer built, so the shape below is the one production stores.
-/** The `analysis` part as `PublicAnalysis` in `public_benchmark_schemas.py` (PR #1849) writes it; `means[i]` belongs to `models[i]`. */
+interface AnalysisTerm { label: string; definition: string; }
+interface AnalysisMean { mean: number; scored: number; }
+interface AnalysisPair { domain: string; capability: string; tasks: number; means: (AnalysisMean | null)[]; }
+interface AnalysisModel { model: string; harness: string; reasoning: string; unfinished: boolean; }
+// The worker's `PublicAnalysis` writes this part and the tests' fixture is one it built, so this shape is the stored one.
+/** The `analysis` part as `PublicAnalysis` in `public_benchmark_schemas.py` writes it; `means[i]` belongs to `models[i]`. */
 export interface PublicAnalysis {
   terms: { domain: Record<string, AnalysisTerm>; capability: Record<string, AnalysisTerm> };
   domains: { key: string; tasks: number }[];
@@ -20,7 +19,7 @@ export interface PublicAnalysis {
 
 /** The calls the section makes on a live chart. */
 interface Chart {
-  setOption(option: object, notMerge?: boolean): void; dispatchAction(action: object): void; resize(): void;
+  setOption(option: object, notMerge?: boolean): void; dispatchAction(action: object): void; resize(): void; dispose(): void;
   on(event: "click" | "mouseover" | "mouseout", handler: (point: unknown) => void): void;
 }
 /** The slice index ECharts puts on a series mouse event, whose handler arguments it types as `unknown`. */
@@ -30,6 +29,7 @@ const sliceOf = (point: unknown): number => (point as { dataIndex: number }).dat
 export interface ChartModule { init(box: HTMLElement): Chart; }
 /** Loads the chart module once the section nears the screen. */
 export type ChartLoader = () => Promise<ChartModule>;
+/** The page's loader: `analysis-charts.ts` as its own chunk, fetched on first call. */
 export const loadECharts: ChartLoader = () => import("./analysis-charts.ts");
 
 const CAPTION = "Charts update when a run finishes.";
@@ -52,8 +52,9 @@ const percent = (share: number) => (share === 0 ? "0%" : `${(share * 100).toFixe
 const ESCAPES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 /** *text* safe inside a hover card's markup. */
 const esc = (text: string) => text.replace(/[&<>"']/g, ch => ESCAPES[ch]);
-/** *text* as an ECharts rich-text span in *style*: rich text has no escape, so a `}` shows full-width and a line break as a space. */
-const span = (style: string, text: string) => `{${style}|${text.replaceAll("}", "\uFF5D").replaceAll("\n", " ")}}`;
+/** *text* as an ECharts rich-text span in *style*: rich text has no escape, so a brace shows full-width and a line break as a space. */
+const span = (style: string, text: string) =>
+  `{${style}|${text.replaceAll("{", "\uFF5B").replaceAll("}", "\uFF5D").replaceAll("\n", " ")}}`;
 /** One bar's point: the model's mean on the pair, with its name, harness, reasoning and scored tasks. */
 interface Bar { value: number; model: string; harness: string; reasoning: string; scored: number; }
 
@@ -63,7 +64,7 @@ function tokens(section: HTMLElement) {
   /** One token's value. */
   const token = (name: string) => style.getPropertyValue(name).trim();
   return {
-    fg: token("--fg"), muted: token("--muted"), rule: token("--rule"), raised: token("--raised"), bg: token("--bg"), grid: token("--grid"),
+    fg: token("--fg"), muted: token("--muted"), rule: token("--rule"), raised: token("--raised"), grid: token("--grid"),
     bar: token("--series-1"), font: token("font-family"),
     hues: SECTOR_HUES[section.ownerDocument.documentElement.dataset.theme === "dark" ? "dark" : "light"],
   };
@@ -97,14 +98,16 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader) {
   let charts: { pie: Chart; bar: Chart } | null = null;
   let asked = false;
   let loaded = false;
+  let failed = false;
 
   const total = el(doc, "strong", "");
   const pieBox = el(doc, "div", "pieChart");
   const pieFrame = el(doc, "div", "pieFrame", pieBox, el(doc, "div", "pieTotal", total, el(doc, "span", "", "labelled tasks")));
   pieFrame.setAttribute("aria-hidden", "true");
-  const cardTitle = el(doc, "strong", "cardTitle");
-  const cardText = el(doc, "span", "cardText");
-  const cardFigures = el(doc, "span", "cardFigures");
+  // The card's classes are its own: the benchmark list's cards style `cardTitle` for their name and chip.
+  const cardTitle = el(doc, "strong", "domainTitle");
+  const cardText = el(doc, "span", "domainText");
+  const cardFigures = el(doc, "span", "domainFigures");
   // The domain table carries the same words for a screen reader, so the card is hidden from screen readers.
   const domainCard = el(doc, "div", "domainCard", cardTitle, cardText, cardFigures);
   domainCard.setAttribute("aria-hidden", "true");
@@ -138,8 +141,7 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader) {
   const domainOf = (analysis: PublicAnalysis) => analysis.domains.find(domain => domain.key === chosen)
     ?? analysis.domains.reduce((best, domain) => (domain.tasks > best.tasks ? domain : best));
   /** The picked pair among *listed*: the reader's, else the first. */
-  // Review (this PR, the pick is one key across domains) does not hold: a newly picked domain starts on its
-  // first chip by design, and returning to a domain finds its chip only while that key is still the pick.
+  // One pick serves every domain: a newly picked domain starts on its first chip, so a domain left and come back to does too.
   const pairOf = (listed: AnalysisPair[]) => listed.find(pair => pairKey(pair) === picked) ?? listed[0];
   /** Each model with an entry on *pair*, best mean first; a model with no entry has no bar. */
   const scores = (analysis: PublicAnalysis, pair: AnalysisPair) => analysis.models
@@ -230,8 +232,8 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader) {
   function barOption(analysis: PublicAnalysis, pair: AnalysisPair, t: Tokens) {
     const rows = scores(analysis, pair);
     const short = (row: (typeof rows)[number]) => row.scored < pair.tasks;
-    // Review (this PR, rule 12 caps) does not hold: 120-210px, the 16px bar and the card width are layout sizes
-    // that limit no data; a cut label keeps its full name in the hover card and the screen-reader table.
+    // 120-210px, the 16px bar and the card width are layout sizes that limit no data, so no incident date sits by them;
+    // a cut label keeps its full name in the hover card and the score table.
     const labelWidth = Math.min(210, Math.max(120, barBox.clientWidth * 0.4));
     const bounded = rows.every(row => row.mean >= 0 && row.mean <= 1);
     return {
@@ -281,6 +283,10 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader) {
     const label = labelOf(analysis, "domain", domain.key);
     const listed = analysis.pairs.filter(pair => pair.domain === domain.key);
     const pair = pairOf(listed);
+    // What is on screen becomes the pick, so an update that reorders or resizes domains leaves it in place.
+    chosen = domain.key;
+    picked = pair ? pairKey(pair) : picked;
+    const scored = pair ? scores(analysis, pair).length > 0 : false;
     total.textContent = String(sum);
     redraw(domainTable, domainRows(analysis, t, sum, domain.key));
     fillCard(analysis);
@@ -296,38 +302,69 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader) {
       chip.dataset.focus = `pair:${pairKey(each)}`;
       return chip;
     }));
-    noPairs.replaceChildren(...(pair ? [] : [el(doc, "p", "noPairs", `No capability in ${label} has enough tasks to score, so there are no scores to show.`)]));
-    barBox.hidden = !pair;
-    scoreTable.replaceChildren(...(pair ? [scoreRows(analysis, pair)] : []));
+    const empty = !pair ? `No capability in ${label} has enough tasks to score, so there are no scores to show.`
+      : !scored ? `No model has a score on ${labelOf(analysis, "capability", pair.capability)} in ${label} yet.` : null;
+    noPairs.replaceChildren(...(empty ? [el(doc, "p", "noPairs", empty)] : []));
+    // Charts that cannot load or start leave the scores as a visible table and the pie's empty ring hidden.
+    pieFrame.hidden = failed;
+    barBox.hidden = !scored || failed;
+    scoreTable.className = failed ? "scoreTable" : "srOnly";
+    scoreTable.replaceChildren(...(pair && scored ? [scoreRows(analysis, pair)] : []));
     if (!charts) return;
     charts.pie.setOption(pieOption(analysis, t, domain.key));
-    if (!pair) return;
+    if (pair && scored) drawBar(analysis, pair, t);
+  }
+
+  /** Size the bar chart for *pair*'s rows and draw them at the chart's current width. */
+  function drawBar(analysis: PublicAnalysis, pair: AnalysisPair, t: Tokens): void {
     const rows = scores(analysis, pair);
     // ECharts gives every category the same slot, so each row is sized for the tallest label.
     barBox.style.height = `${rows.length * (rows.some(row => row.scored < pair.tasks) ? NOTED_BAR_ROW : BAR_ROW) + 12}px`;
-    charts.bar.resize();
-    charts.bar.setOption(barOption(analysis, pair, t), true);
+    charts!.bar.resize();
+    charts!.bar.setOption(barOption(analysis, pair, t), true);
+  }
+
+  /** Fit both charts to their boxes; the bars are drawn again, since their label width and tick step follow the width. */
+  function fit(): void {
+    if (!charts || !data) return;
+    charts.pie.resize();
+    const pair = pairOf(data.pairs.filter(each => each.domain === domainOf(data!).key));
+    if (pair && scores(data, pair).length) drawBar(data, pair, tokens(section));
   }
 
   /** Load the chart module and draw the charts into the section, once. */
   async function startCharts(): Promise<void> {
     const echarts = await loadCharts();
     loaded = true;
-    charts = { pie: echarts.init(pieBox), bar: echarts.init(barBox) };
+    const pie = echarts.init(pieBox);
+    let bar: Chart;
+    try {
+      bar = echarts.init(barBox);
+    } catch (error) {
+      pie.dispose();
+      throw error;
+    }
+    charts = { pie, bar };
     charts.pie.on("click", point => { if (data) choose(data.domains[sliceOf(point)].key); });
     charts.pie.on("mouseover", point => hover(sliceOf(point)));
     charts.pie.on("mouseout", () => hover(null));
-    watchFrame(() => { charts?.pie.resize(); charts?.bar.resize(); }, pieBox, barBox);
+    watchFrame(fit, pieBox, barBox);
+    failed = false;
     render();
   }
 
-  /** Start the charts, reporting a failure; a module that never loaded is asked for again when the part next changes. */
+  /** Start the charts, reporting a failure and showing the scores as a table; a module that never loaded is asked for again on the next change. */
   async function drawCharts(): Promise<void> {
     try {
       await startCharts();
     } catch (error) {
       console.error("The Analysis charts cannot load or draw", error);
+      charts?.pie.dispose();
+      charts?.bar.dispose();
+      charts = null;
+      failed = true;
       if (!loaded) asked = false;
+      render();
     }
   }
 
@@ -344,8 +381,8 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader) {
     near.observe(section);
   }
 
-  // Review (this PR, no catch or disconnect on this theme-switch redraw) does not hold: `render` returns at once
-  // after `set` drops a part it could not draw, and the page mounts once per document, so nothing throws or piles up.
+  // This redraw needs no catch or disconnect: `render` returns at once while no drawable part is held,
+  // and the page mounts once per document.
   new doc.defaultView!.MutationObserver(() => render())
     .observe(doc.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
 
@@ -353,8 +390,8 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader) {
     section,
     /** Take the listing's `analysis` part, or none; a part the section cannot draw hides it and leaves the rest of the page drawn. */
     set(part: PublicAnalysis | null): void {
-      // Review (this PR, stringify per update) does not hold: the part is a few KB, and Zero may hand over a
-      // fresh copy of an unchanged part, so its text, not its identity, tells whether to redraw and ask again.
+      // Zero may hand over a fresh copy of an unchanged part, so its text, not its identity, tells whether to
+      // redraw and ask again; the part is a few KB.
       const text = JSON.stringify(part);
       if (text !== shown) {
         shown = text;
