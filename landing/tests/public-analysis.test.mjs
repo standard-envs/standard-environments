@@ -484,6 +484,7 @@ test("the pair on screen stays through an update that makes another pair biggest
 /** The Analysis row's width at a 390, 1024 and 1440px wide page, as Chrome lays the page out. */
 const ROW = { 390: 316, 1024: 880, 1440: 1254 };
 
+// A test's callback has no docstring of its own: the title passed with it says what it checks, as for every test here.
 test("the row's sizing: every slot is 40 to 64px, a bar three quarters of it, and the bars frame, the gap and the ring's space fill the row", () => {
   for (const [page, width] of Object.entries(ROW)) {
     let last = null;
@@ -966,4 +967,29 @@ test("two rows that share a model, harness and reasoning, as two providers of on
     && point.harness === content.models[0].harness && point.reasoning === content.models[0].reasoning);
   assert.equal(same.length, 2);
   assert.notEqual(same[0].itemStyle.color, same[1].itemStyle.color);
+});
+
+test("drawn through the real chart module, a ring with too many slices drops the shares that would overlap", async () => {
+  const { use } = await import("echarts/core");
+  const { SVGRenderer } = await import("echarts/renderers");
+  use([SVGRenderer]);
+  const { init } = await import("../src/lib/public-benchmark/analysis-charts.ts");
+  const chart = init(null, null, { renderer: "svg", ssr: true, width: 300, height: 300 });
+  const slices = Array.from({ length: 40 }, (_, index) => ({ name: `d${index}`, value: 1 }));
+  chart.setOption({
+    animation: false,
+    series: [{ type: "pie", radius: ["55%", "85%"], label: { show: true, position: "inside", fontSize: 11, formatter: "2.5%" }, labelLayout: { hideOverlap: true }, data: slices }],
+  });
+  const shown = (chart.renderToSVGString().match(/>2\.5%</g) ?? []).length;
+  chart.dispose();
+  assert.ok(shown > 0 && shown < slices.length, `${shown} of ${slices.length} shares drawn`);
+});
+
+test("the row's column gap comes from the layout, not a second copy in the stylesheet", async () => {
+  const { root, view } = page();
+  view.setParts([...parts(), analysisPart()], true);
+  await settle();
+  assert.equal(section(root).querySelector(".analysisRow").style.columnGap, "40px");
+  const css = readFileSync(new URL("../src/styles/benchmarks.css", import.meta.url), "utf8");
+  assert.doesNotMatch(css.match(/\.analysisRow \{[^}]*\}/)[0], /column-gap/);
 });

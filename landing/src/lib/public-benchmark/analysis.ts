@@ -253,7 +253,8 @@ function namesHeight(rows: { model: string; harness: string; reasoning: string }
 
 /** The bars, upright and best first from the left: one per model with an entry on *pair* in its row's own fill, its
  *  mean above it (below a negative one) and its model, harness and reasoning reading straight up beneath. */
-function barOption(analysis: PublicAnalysis, pair: AnalysisPair, t: Tokens, bar: number, names: number, animate: boolean) {
+function barOption(analysis: PublicAnalysis, pair: AnalysisPair, t: Tokens, size: { bar: number; names: number }, animate: boolean) {
+  const { bar, names } = size;
   const rows = scores(analysis, pair);
   const slots = rowSlots(analysis);
   const bounded = rows.every(row => row.mean >= 0 && row.mean <= 1);
@@ -330,6 +331,8 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader) {
   /** The picked pair among *listed*: the reader's, else the biggest. */
   const pairOf = (listed: AnalysisPair[]) => listed.find(pair => pairKey(pair) === picked) ?? listed[0];
   const row = el(doc, "div", "analysisRow", pieFrame, el(doc, "div", "barColumn", noPairs, barFrame, scoreTable));
+  // The gap `analysisLayout` subtracts is the one the row draws, so the columns always fit the row.
+  row.style.columnGap = `${ROW_GAP}px`;
   // A canvas measures the names in the page's own font; a page with none, as in tests, estimates them.
   let pen: CanvasRenderingContext2D | null = null;
   try {
@@ -441,7 +444,7 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader) {
       for (const name of ["tabindex", "role", "aria-label"]) barFrame.removeAttribute(name);
     }
     charts!.bar.resize();
-    charts!.bar.setOption(barOption(analysis, pair, t, layout.bar, layout.names, !stillMotion(doc)), true);
+    charts!.bar.setOption(barOption(analysis, pair, t, layout, !stillMotion(doc)), true);
   }
 
   /** Lay the row out again at its new width and fit both charts to it. */
