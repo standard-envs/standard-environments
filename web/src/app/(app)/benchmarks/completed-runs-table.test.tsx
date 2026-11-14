@@ -6,7 +6,8 @@ import type { ReactElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import * as reviewsApi from "@/data/human-reviews-client";
-import * as personNamesApi from "@/data/person-names-client";
+import * as namesApi from "@/data/person-names-client";
+import { answerNames } from "@/data/person-names.test-support";
 import type { ConfigurationTotal, Run } from "@/data/runs-client";
 import * as runsApi from "@/data/runs-client";
 import * as skill2env from "@/data/skill2env-client";
@@ -973,9 +974,7 @@ it("links a run's task to the one task page", () => {
 });
 
 it("reads a personal org in the Task column as the person, with the raw org/name on hover", async () => {
-  vi.spyOn(personNamesApi, "fetchPersonNames").mockResolvedValue(
-    new Map([["dev-contributor", { name: "Dev Contributor", role: "contributor" }]]),
-  );
+  vi.spyOn(namesApi, "fetchPersonNames").mockImplementation(answerNames(new Map([["dev-contributor", { name: "Dev Contributor", role: "contributor" }]])));
   renderTable(<CompletedRunsTable ariaLabel="Mine" runs={[run({ taskId: "task-1", taskName: "q3-ledger-reconcile-1-fork", org: "dev-contributor" })]} showTask />);
 
   const link = await screen.findByRole("link", { name: "Dev Contributor/q3-ledger-reconcile-1-fork" });
@@ -986,8 +985,9 @@ it("reads a personal org in the Task column as the person, with the raw org/name
 /** Production's editorial-skills round: dev-admin's one vote went to grok-4.7. */
 const PICK = { trial_id: "be08699e-0000-4000-8000-000000000001", agent: "grok-build", agent_version: "1.0.70", model: "grok-4.7" };
 
-it("opens a preference run's votes under its row, naming each vote's pick and the winner so far", async () => {
+it("opens a preference run's votes under its row, naming each vote's reviewer, pick and the winner so far", async () => {
   const user = userEvent.setup();
+  vi.spyOn(namesApi, "fetchPersonNames").mockImplementation(answerNames(new Map([["dev-admin", { name: "Dev Admin", role: "admin" }]])));
   const read = vi.spyOn(reviewsApi, "fetchTrialHumanReview").mockResolvedValue({
     trial_id: "9102d13f-0000-4000-8000-000000000001", job_id: null,
     human_preference: { machine_result_role: "execution_integrity", review_enabled: true, preferred_count: 0, decided_count: 1, leading: false },
@@ -1003,7 +1003,8 @@ it("opens a preference run's votes under its row, naming each vote's pick and th
 
   const votes = await screen.findByRole("table", { name: "Votes" });
   const [vote, winner] = within(votes).getAllByRole("row").slice(1);
-  expect(vote).toHaveTextContent("dev-admin");
+  expect(await within(vote!).findByText("Dev Admin")).toBeInTheDocument();
+  expect(vote).not.toHaveTextContent("dev-admin");
   expect(vote).toHaveTextContent("Round 1");
   expect(vote).toHaveTextContent("Chose another output");
   expect(vote).toHaveTextContent("grok-build 1.0.70");

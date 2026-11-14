@@ -1,0 +1,42 @@
+{
+ "recorded": "2026-11-14",
+ "method": "POST",
+ "url": "https://api.github.com/graphql",
+ "status": 200,
+ "query": "query Comments($owner: String!, $repo: String!, $pr: Int!, $endCursor: String) {\n  repository(owner: $owner, name: $repo) {\n    pullRequest(number: $pr) {\n      comments(first: 100, after: $endCursor) {\n        nodes {\n          id\n          author { login }\n          body\n        }\n        pageInfo { hasNextPage endCursor }\n      }\n    }\n  }\n}",
+ "variables": {
+  "owner": "davidbzyk",
+  "pr": 1864,
+  "repo": "general-environments"
+ },
+ "answer": {
+  "data": {
+   "repository": {
+    "pullRequest": {
+     "comments": {
+      "nodes": [
+       {
+        "id": "IC_kwDOT8sw5c8AAAABmd4DQA",
+        "author": {
+         "login": "coderabbitai"
+        },
+        "body": "text"
+       },
+       {
+        "id": "IC_kwDOT8sw5c8AAAABmd4HDw",
+        "author": {
+         "login": "chatgpt-codex-connector"
+        },
+        "body": "text"
+       }
+      ],
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": "Y3Vyc29yOnYyOpHPAAAAAZngrR8="
+      }
+     }
+    }
+   }
+  }
+ }
+}

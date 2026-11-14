@@ -10,6 +10,9 @@ from ge_api.db.tables.identity import User
 from ge_api.profile_schemas import PersonNameRead, ProfileWrite
 from ge_api.services.custom_benchmarks import refresh_listings
 
+#: A person who saved no name, as the web's `UNNAMED` reads; never their account id.
+UNNAMED = "Unnamed"
+
 
 async def read_profile(session: AsyncSession, user_id: str) -> User | None:
     """The account's row as stored now, or None when it has none."""

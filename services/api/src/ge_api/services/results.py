@@ -190,6 +190,7 @@ from ge_core.harbor.attempt_outcome import (
     classify_agent_phase,
     classify_agent_record,
     classify_grader_attestation,
+    classify_grader_refusal,
     classify_score_reason,
     classify_step_failures,
     classify_verifier_phase,
@@ -1754,6 +1755,7 @@ async def ingest_trial_result(
             scrubbed_trial,
             scrub(evidence.verifier_stdout) if evidence.verifier_stdout else None,
         )
+        or classify_grader_refusal(evidence.reward_details)
         or classify_grader_attestation(
             evidence.reason,
             verifier_stdout=(

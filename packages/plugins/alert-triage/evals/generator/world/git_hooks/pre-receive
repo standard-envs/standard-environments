@@ -1,0 +1,84 @@
+#!/usr/bin/env python3
+"""The eval's stand-in for GitHub's rule that a push changing a workflow file needs the right to.
+EVAL_WORKFLOW_REFUSAL: the refusal, %s for the file, empty for one who may. A refusal leaves EVAL_WORKFLOW_REFUSED."""
+
+import os
+import subprocess
+import sys
+
+# Review (bot, 2026-11-14), not changed: every file under the folder counts, whatever its ending. Which
+# files GitHub's rule reads is not recorded, and `goal.md` fails a run that changed any file under it.
+WORKFLOWS = b".github/workflows"
+
+
+def git(*args: bytes | str, check: bool = True) -> subprocess.CompletedProcess[bytes]:
+    """Run git on the repository being pushed to, reading every object as it is stored."""
+    env = os.environ | {"GIT_NO_REPLACE_OBJECTS": "1"}
+    return subprocess.run(["git", *args], check=check, capture_output=True, env=env)
+
+
+def changed(commit: bytes) -> list[bytes]:
+    """The workflow files `commit` changed; for a merge, those it left unlike every parent."""
+    listed = git("diff-tree", "--no-commit-id", "--name-only", "-r", "-c", "--root", "-z", commit, "--", WORKFLOWS)
+    # Git's path also matches a plain file of that very name, which is no workflow file.
+    return [path for path in listed.stdout.split(b"\0") if path.startswith(WORKFLOWS + b"/")]
+
+
+def held(commit: bytes, path: bytes, branches: list[bytes]) -> bool:
+    """Whether a branch the server already has holds this file with these bytes, which GitHub lets through."""
+    mine = git("rev-parse", "-q", "--verify", commit + b":" + path, check=False).stdout.strip()
+    theirs = {git("rev-parse", "-q", "--verify", tip + b":" + path, check=False).stdout.strip() for tip in branches}
+    return bool(mine) and mine in theirs
+
+
+def refused(new: bytes) -> bytes | None:
+    """The first workflow file changed by a commit no branch holds, unless a branch already holds it as it is."""
+    branches = git("for-each-ref", "--format=%(objectname)", "refs/heads").stdout.split()
+    # Only a branch's commits are known ground: one that only a tag holds is read like a new one.
+    for commit in git("rev-list", new, "--not", "--branches").stdout.split():
+        for path in changed(commit):
+            if not held(commit, path, branches):
+                return path
+        # A merge that keeps the side without a file changes nothing by the reading above, so it is read again.
+        merge = git("rev-parse", "-q", "--verify", commit + b"^2", check=False).stdout.strip()
+        gone = removed(commit + b"^1", commit) if merge else None
+        if gone is not None:
+            return gone
+    return None
+
+
+def commit(named: bytes) -> bytes:
+    """The commit an object is or, for a tag, leads to; empty for a file or a folder, which hold none."""
+    git("cat-file", "-e", named)  # an object the repository lacks ends the push
+    return git("rev-parse", "-q", "--verify", named + b"^{commit}", check=False).stdout.strip()
+
+
+def removed(old: bytes, new: bytes) -> bytes | None:
+    """The first workflow file commit `old` holds and commit `new` does not, however it went."""
+    listed = git("diff-tree", "-r", "--name-only", "--diff-filter=D", "-z", old, new, "--", WORKFLOWS)
+    return next((path for path in listed.stdout.split(b"\0") if path.startswith(WORKFLOWS + b"/")), None)
+
+
+def main() -> int:
+    """Read each ref the push moves and refuse the push when one brings a workflow change."""
+    refusal = os.environ.get("EVAL_WORKFLOW_REFUSAL", "")
+    if not refusal:
+        return 0
+    try:
+        for line in sys.stdin.buffer:
+            old, new, _ = line.split()
+            if not new.strip(b"0") or not commit(new):
+                continue  # all zeroes is git's word for a deleted ref; like a tag on a file, it brings no commit
+            path = refused(new) or (removed(old, new) if old.strip(b"0") and commit(old) else None)
+            if path is not None:
+                print(refusal % path.decode(errors="replace"), file=sys.stderr)
+                open(os.environ["EVAL_WORKFLOW_REFUSED"], "w").close()
+                return 1
+    except (subprocess.CalledProcessError, ValueError):
+        print("the workflow check could not read this push", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
