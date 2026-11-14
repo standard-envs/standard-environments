@@ -175,6 +175,11 @@ waiting line's attempts in one query, so neither costs a round trip per row.
 Postgres hash-joins all three reads. Written with `NOT IN`, the list of 212,000 matched
 lines outgrew the 4 MB `work_mem` on 2026-11-14 and Postgres scanned it again for each
 bill line, so two passes ran to the job's six-hour timeout with the database at 100% CPU.
+Since then `billing_sessions` (`billing_job.py`) gives every connection the job opens a
+5-minute `statement_timeout`, set when the connection opens, so no pass statement can hold
+the database longer: Postgres cancels it, the pass raises, the execution fails, and the
+next pass resumes from the import's watermark. The limit is the job's own: the API and the
+worker open their connections without it.
 
 The import reads the detailed export through BigQuery REST,
 a day of export time per window, partition-filtered on export day (the partitions

@@ -15,7 +15,9 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_usage_allocate import JOB, T0, _attempt
 
+from ge_api.db.session import dispose_engine
 from ge_api.db.tables import ComputeBillLine, ComputeUsageAmount
+from ge_api.settings import get_api_settings
 from ge_core.adapters.billing_export import ExportLine
 from ge_core.metering.usage import AmountKind
 from ge_worker import billing_job
@@ -212,3 +214,53 @@ async def test_a_failed_report_does_not_hide_why_the_pass_failed(
         await run_and_report(
             sessions, _bill(), now=NOW, floor_usd=Decimal(1), multiple=Decimal(3)
         )
+
+
+@pytest.fixture
+async def job_database(isolated_engine, monkeypatch) -> AsyncIterator[None]:
+    """The job's environment, its process engine on the isolated test database."""
+    url = isolated_engine.url.render_as_string(hide_password=False)
+    monkeypatch.setenv("GE_API_DATABASE_URL", url)
+    monkeypatch.setenv("GE_API_CLOUD_SQL_INSTANCE", "")
+    monkeypatch.setenv(
+        "GE_WORKER_BILLING_EXPORT_TABLE",
+        "ge-billing-dev.billing_export.gcp_billing_export_resource_v1_0A1B2C_3D4E5F_6A7B8C",
+    )
+    get_api_settings.cache_clear()
+    await dispose_engine()
+    try:
+        yield
+    finally:
+        await dispose_engine()
+
+
+async def test_the_job_gives_each_statement_five_minutes(
+    job_database, monkeypatch
+) -> None:
+    """The execution's sessions carry the production limit, read back from Postgres."""
+    seen: list[str] = []
+
+    async def _probe(sessions, _export, **_kw) -> tuple[int, int]:  # noqa: ANN001, ANN003
+        """Read the limit the pass's sessions run under, in place of the pass."""
+        async with sessions() as session:
+            seen.append(await session.scalar(sa.text("show statement_timeout")))
+        return 0, 0
+
+    monkeypatch.setattr(billing_job, "run_and_report", _probe)
+
+    await billing_job._main()
+
+    assert seen == ["5min"]
+
+
+async def test_postgres_cancels_a_statement_past_the_limit(job_database) -> None:
+    """A statement over the limit raises; the next one inside it completes."""
+    sessions = billing_job.billing_sessions(timedelta(seconds=1))
+
+    with pytest.raises(sa.exc.DBAPIError, match="statement timeout"):
+        async with sessions() as session:
+            await session.execute(sa.text("select pg_sleep(5)"))
+
+    async with sessions() as session:
+        await session.execute(sa.text("select pg_sleep(0.1)"))
+        assert await session.scalar(sa.text("show statement_timeout")) == "1s"

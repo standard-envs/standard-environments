@@ -246,8 +246,9 @@ BigQuery's default `projectReaders`/`projectWriters` grants never reach billing 
 ## Billing job (2026-10-30)
 
 `billing_job.tf` keeps the `ge-billing` Cloud Run job (one task, no retries, a 6-hour timeout,
-1 vCPU and 4 GiB) and the Cloud Scheduler job that starts it at half past every sixth hour UTC,
-half an hour after the worker's `usage-close` sweep. The job runs as the runtime account, which
+1 vCPU and 4 GiB; Postgres cancels any statement of its own past 5 minutes, see
+`compute-usage-metering.md`) and the Cloud Scheduler job that starts it at half past every
+sixth hour UTC, half an hour after the worker's `usage-close` sweep. The job runs as the runtime account, which
 already holds the dataset `READER` grant, `roles/bigquery.jobUser` and the Cloud SQL login, so
 it adds no database identity. Terraform sets everything but the image. Each release sets the
 image to the control-plane digest (`deploy.yml`), so the deployer holds `roles/run.developer` on
