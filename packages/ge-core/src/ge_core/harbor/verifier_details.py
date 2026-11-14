@@ -129,6 +129,8 @@ def _grading_run_refusal(
     status = document.get("grading_run_status")
     if status is None or status == "completed":
         return None
+    # Review (PR 1846): an agent-triggered crash also lands here; the owner kept this
+    # rule, and regrading such a trial instead of rerunning it is tracked in #1870.
     crashed = [criterion["error"] for criterion in criteria if "error" in criterion]
     if crashed:
         return f"{len(crashed)} of {len(criteria)} checks errored: {crashed[0]}"
