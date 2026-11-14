@@ -128,8 +128,8 @@ it("shows an unfinished configuration's mean and usage so far in the lighter fon
   expect(line).toHaveTextContent("mean 0.6840");
   const spent = line.nextElementSibling!;
   expect(spent).toHaveClass("text-muted");
-  expect(spent).toHaveTextContent("tokens 350 · completion 30.0s · cost $0.40, over 9 of 10 tasks");
-  expect(spent).not.toHaveTextContent(/partial/);
+  expect(spent.textContent).toBe("tokens 350 · completion 30.0s · cost $0.40");
+  expect(spent).not.toHaveTextContent(/partial|over 9 of 10/);
 });
 
 it("shows an unfinished configuration's pass@1 so far when its row carries one", /** pass@1 joins the mean on the unfinished line when the row has it. */ async () => {
@@ -752,7 +752,7 @@ it("shows no per-round usage for an in-progress row with no complete round", asy
 });
 
 
-it("shows an in-progress row's usage over the tasks it covered, as Model groups does", /** A Standard row with no complete round shows its covered tasks' summed means. */ async () => {
+it("shows an in-progress row's usage over the tasks it covered, as Model groups does", /** A Standard row with no complete round shows its covered tasks' summed means, with no coverage caveat. */ async () => {
   mount(/** Return one in-progress row that covered three tasks. */ () => page({ items: [], total: 0, incomplete: [row({ mean_score: null, rank: null, completed_rounds: 0, covered_tasks: 3, pass_at_k: {}, usage: {
     scored_attempts: 3, rounds: 0, per_round: { input_tokens: 400, output_tokens: 100, cached_input_tokens: 0, total_tokens: 500, cost_usd: 0.6, completion_seconds: 110 },
     retained_metrics: null, input_tokens: 1200, input_covered_attempts: 3, output_tokens: 300, output_covered_attempts: 3,
@@ -761,7 +761,8 @@ it("shows an in-progress row's usage over the tasks it covered, as Model groups 
     average_agent_seconds: null, agent_duration_covered_attempts: 0,
     total_completion_seconds: 330, average_completion_seconds: 110, completion_duration_covered_attempts: 3,
   } })] }));
-  expect(await screen.findByText("tokens 500 · completion 1:50 · cost $0.60, over 3 of 10 tasks")).toHaveAttribute("title", expect.stringMatching(/^No complete round: tokens, completion time and cost sum the means of the 3 covered tasks/));
+  const spent = await screen.findByText("tokens 500 · completion 1:50 · cost $0.60");
+  expect(spent.getAttribute("title")).not.toMatch(/No complete round|covered task|3 of 10/);
 });
 
 

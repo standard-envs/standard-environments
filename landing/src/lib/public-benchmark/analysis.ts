@@ -40,7 +40,6 @@ export type ChartLoader = () => Promise<ChartModule>;
 /** The page's loader: `analysis-charts.ts` as its own chunk, fetched on first call. */
 export const loadECharts: ChartLoader = () => import("./analysis-charts.ts");
 
-const CAPTION = "Charts update when a run finishes.";
 // A copy, as the favicon copies the brand mark: `landing/` builds and deploys alone with no shared package, and a change
 // to `board-theme.ts` runs landing's tests (`NODE_PACKAGE_INPUTS`), where the hue test fails on any drift.
 /** The app's sector hues (`SECTOR_HUES` in `web/src/components/analyze-board/board-theme.ts`), checked as neighbours in this
@@ -49,9 +48,8 @@ const SECTOR_HUES = {
   light: ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#6250d6", "#e34948"],
   dark: ["#3987e5", "#d95926", "#199e70", "#c98500", "#d55181", "#008300", "#9085e9", "#e66767"],
 };
-/** Bar rows' heights in px: a model line and its harness line, and a third when it says how many tasks it was scored on. */
+/** A bar row's height in px: a model line and its harness line. */
 const BAR_ROW = 46;
-const NOTED_BAR_ROW = 60;
 
 /** A pair's key in the chips and the pick. */
 const pairKey = (pair: { domain: string; capability: string }) => `${pair.domain}|${pair.capability}`;
@@ -138,11 +136,9 @@ function pieOption(analysis: PublicAnalysis, t: Tokens, pick: string, animate: b
   };
 }
 
-/** The bars in a chart *width* px wide: one per model with an entry on *pair*, best first, each named with its harness and any tasks it was not scored on. */
+/** The bars in a chart *width* px wide: one per model with an entry on *pair*, best first, each named with its harness. */
 function barOption(analysis: PublicAnalysis, pair: AnalysisPair, t: Tokens, width: number, animate: boolean) {
   const rows = scores(analysis, pair);
-  /** Whether *row*'s model was scored on fewer tasks than the pair holds. */
-  const short = (row: (typeof rows)[number]) => row.scored < pair.tasks;
   // 120-210px, the 16px bar and the card width are layout sizes that limit no data, so no incident date sits by them;
   // a cut label keeps its full name in the hover card and the score table.
   const labelWidth = Math.min(210, Math.max(120, width * 0.4));
@@ -162,13 +158,11 @@ function barOption(analysis: PublicAnalysis, pair: AnalysisPair, t: Tokens, widt
         width: labelWidth, overflow: "truncate", align: "right", lineHeight: 15, interval: 0,
         formatter: (_value: string, index: number) => {
           const row = rows[index];
-          const lines = [span("name", row.model), span("meta", `${row.harness} · ${row.reasoning}`)];
-          return [...lines, ...(short(row) ? [span("note", `scored on ${row.scored} of ${tasksText(pair.tasks)}`)] : [])].join("\n");
+          return [span("name", row.model), span("meta", `${row.harness} · ${row.reasoning}`)].join("\n");
         },
         rich: {
           name: { color: t.fg, fontFamily: t.font, fontSize: 12.5, fontWeight: 600 },
           meta: { color: t.muted, fontFamily: t.font, fontSize: 11 },
-          note: { color: t.muted, fontFamily: t.font, fontSize: 11, fontStyle: "italic" },
         },
       },
     },
@@ -221,14 +215,10 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader) {
   const scoreTable = el(doc, "div", "srOnly");
   const section = el(doc, "section", "analysisSection",
     el(doc, "h2", "", "Analysis"),
-    el(doc, "p", "analysisCaption", CAPTION),
     el(doc, "div", "analysisTiles",
       el(doc, "div", "analysisTile pieTile", el(doc, "h3", "", "Tasks by domain"),
-        el(doc, "p", "tileNote", "Each task counts once, under its main domain. Pick a domain to see its scores."),
         el(doc, "div", "pieLayout", el(doc, "div", "pieSide", pieFrame, domainCard), domainTable), note),
-      el(doc, "div", "analysisTile barTile", barTitle,
-        el(doc, "p", "tileNote", "Each model's mean score on the tasks of one capability in this domain. Capabilities with too few tasks here are left out."),
-        chips, noPairs, barBox, scoreTable)));
+      el(doc, "div", "analysisTile barTile", barTitle, chips, noPairs, barBox, scoreTable)));
   section.hidden = true;
 
   /** The picked domain: the reader's, else the one with the most tasks; a rebuild that drops the reader's falls back to that. */
@@ -349,7 +339,7 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader) {
   function drawBar(analysis: PublicAnalysis, pair: AnalysisPair, t: Tokens): void {
     const rows = scores(analysis, pair);
     // ECharts gives every category the same slot, so each row is sized for the tallest label.
-    barBox.style.height = `${rows.length * (rows.some(row => row.scored < pair.tasks) ? NOTED_BAR_ROW : BAR_ROW) + 12}px`;
+    barBox.style.height = `${rows.length * BAR_ROW + 12}px`;
     charts!.bar.resize();
     charts!.bar.setOption(barOption(analysis, pair, t, barBox.clientWidth, !stillMotion(doc)), true);
   }

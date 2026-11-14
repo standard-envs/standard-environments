@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { parseHTML } from "linkedom";
 import { startPublicBenchmark } from "../src/lib/public-benchmark/client.ts";
 import {
-  connectionKind, coverageNote, formatDuration, formatTimestamp, meanLabel, mountCards, mountPage, nextSort, runChunks, usageCells,
+  connectionKind, formatDuration, formatTimestamp, meanLabel, mountCards, mountPage, nextSort, runChunks, usageCells,
 } from "../src/lib/public-benchmark/render.ts";
 
 /** Every frame a page asked to be told about on resize, with the callback a browser would run. */
@@ -167,25 +167,21 @@ test("the five-row frame survives a sort, a second update and a resize", t => {
   assert.equal(frame.style.maxHeight, "241px", "40 header + 5 rows of 40 + 1");
 });
 
-test("an unfinished row shows no coverage note; screen readers and the usage titles keep the fact", () => {
+test("an unfinished row carries no coverage caveat, shown, spoken or in a title; its Tasks cell holds the count", () => {
   const stored = parts();
   const board = part(stored, "leaderboard").content;
   const [row] = board.rows;
   board.rows = [row, { ...row, rank: null, rounds: 0, covered_tasks: 1, unfinished: true, mean_score: 0.5 }];
   const { root, view } = page();
   view.setParts(stored, true);
-  const [done, partial] = [...table(root, "Leaderboard").querySelectorAll("tbody tr")];
-  assert.equal(root.querySelectorAll(".coverageNote").length, 0, "a partial row shows no visible coverage note");
+  const [, partial] = [...table(root, "Leaderboard").querySelectorAll("tbody tr")];
   const tasks = partial.querySelectorAll("td")[4];
-  const spoken = tasks.querySelectorAll(".srOnly");
-  assert.equal(spoken.length, 1);
-  assert.equal(spoken[0].textContent.trim(), "Tokens, time, cost: 1 task only", "a screen reader still tells this row apart");
-  assert.match(tasks.textContent, /^1\/\d+ Tokens, time, cost: 1 task only$/, "the sentence must not run into the count");
-  assert.equal(done.querySelectorAll("td")[4].querySelectorAll(".srOnly").length, 0);
+  assert.match(tasks.textContent, /^1\/\d+$/);
+  assert.equal(tasks.querySelectorAll(".srOnly").length, 0);
   for (const usage of [...partial.querySelectorAll("td")].slice(5, 8)) {
-    assert.match(usage.title, /Summed over 1 of \d+ tasks, with no complete round/);
+    assert.doesNotMatch(usage.title, /Summed over|complete round|of \d+ tasks/);
   }
-  assert.doesNotMatch(partial.textContent, / over \d+ of /);
+  assert.doesNotMatch(partial.textContent, / over \d+ of |task only|tasks only/);
 });
 
 test("the merged model cell still offers the model, harness and reasoning sorts", () => {
@@ -284,13 +280,10 @@ test("two rows that read the same at four places with different ranks show twelv
   assert.equal(meanLabel({ rank: 1, mean_score: 0.75 }, [{ rank: 1, mean_score: 0.75 }, { rank: 1, mean_score: 0.75 }]), "0.7500");
 });
 
-test("a row with no complete round names what it summed once, and shows dashes with nothing recorded", () => {
+test("a row with no complete round shows its summed figures, and dashes with nothing recorded", () => {
   const row = { rounds: 0, covered_tasks: 184, task_count: 330, tokens_per_round: 1200, completion_seconds_per_round: null, cost_per_round: 0.005, cost_estimated: true };
   assert.deepEqual(usageCells(row), { tokens: "1.2K", exactTokens: "1,200", duration: "Not recorded", cost: "$0.0050" });
-  assert.equal(coverageNote(row), "Tokens, time, cost: 184 tasks only");
   assert.deepEqual(usageCells({ ...row, tokens_per_round: null, cost_per_round: null }), { tokens: "—", exactTokens: null, duration: "—", cost: "—" });
-  assert.equal(coverageNote({ ...row, tokens_per_round: null, cost_per_round: null }), null);
-  assert.equal(coverageNote({ ...row, rounds: 1 }), null);
 });
 
 test("durations and dates read as the app's", () => {

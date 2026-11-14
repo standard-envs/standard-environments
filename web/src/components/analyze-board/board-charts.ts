@@ -223,13 +223,11 @@ export function ranked(v: View, input: Row[], key: string, o: { log?: boolean; u
 
 /** A stored metric's value per run group (by the registry's aggregate), with the t interval of a mean at five
     or more tasks; a value measured on fewer than every task prints how many beside it. */
-/** A count of tasks with a scored attempt, short of *of*; a task a run group ran and only failed has no score, so is not one. */
-const scoredOn = (n: number, of: number) => `scored on ${n} of ${of} tasks`;
 /** What a run group's figure lacks: a measure recorded on fewer tasks than it was scored on
-    (Grok's cost on 253 of 254, 2026-11-03), or a run group scored on only some tasks (`tasks` is `covered_tasks`). */
+    (Grok's cost on 253 of 254, 2026-11-03; `tasks` is `covered_tasks`). */
 const shortOf = (v: View, id: string, n: number) => {
-  const { tasks, task_count } = v.m.cfg[id];
-  return n < tasks ? `recorded on ${n} of ${tasks} tasks` : tasks < task_count ? scoredOn(tasks, task_count) : undefined;
+  const { tasks } = v.m.cfg[id];
+  return n < tasks ? `recorded on ${n} of ${tasks} tasks` : undefined;
 };
 export const metricRows = (v: View, key: string, scope: string): Row[] => scopeIds(v, scope).flatMap((id) => {
   const r = v.m.row(key, id);
@@ -241,15 +239,13 @@ export const metricRows = (v: View, key: string, scope: string): Row[] => scopeI
 /** What a usage card shows on a board stored before its current usage totals, until its rebuild adds them. */
 export const REBUILDING = "This board was stored before its current usage totals; it is being rebuilt with them.";
 
-/** Each run group's usage for one round, its task means summed, ranked on a log axis with the tasks it summed. */
+/** Each run group's usage for one round, its task means summed, ranked on a log axis with the tasks it summed on hover. */
 export function roundTotals(v: View, key: string, scope: string): Built {
   const usage = v.m.d.usage;
   if (!usage) return empty(v, REBUILDING);
   const rows = scopeIds(v, scope).flatMap((id) => {
     const r = usage.rounds.find((x) => x.config === id && x.key === key), of = v.m.cfg[id].task_count;
-    // A round over fewer tasks costs less for that alone, so its count prints beside the total.
-    return r ? [{ config: id, value: r.total, note: r.tasks < of ? `${r.tasks} of ${of} tasks` : undefined,
-      extra: [["Tasks summed", `${r.tasks} of ${of}`]] as [string, string][] }] : [];
+    return r ? [{ config: id, value: r.total, extra: [["Tasks summed", `${r.tasks} of ${of}`]] as [string, string][] }] : [];
   });
   return ranked(v, rows, key, { log: true, unit: key === "cost_usd" ? "usd" : "tokens", dir: v.m.reg[key]?.direction ?? "lower", label: `${whatWhy(v.m, key).label}, one round` });
 }
@@ -891,7 +887,7 @@ export function sectorPie(v: View, axis: SectorAxis, definitions?: ReadonlyMap<s
 export type SectorPair = NonNullable<View["m"]["d"]["sectors"]>["cross"][number];
 
 /** A pair's mean reward per run group in *scope* (the lineup or all) as ranked bars, leaving out a run group with no cell.
-    A cell averages the pair's tasks its run group was scored on (a task it only failed has no reward); a bar over fewer says how many. */
+    A cell averages the pair's tasks its run group was scored on (a task it only failed has no reward); hover gives the count. */
 export function pairScores(v: View, pair: SectorPair, scope: string): Built {
   const rows = scopeIds(v, scope).flatMap((id) => {
     const cell = pair.cells.find((c) => c.config === id);
@@ -900,8 +896,7 @@ export function pairScores(v: View, pair: SectorPair, scope: string): Built {
     // counts the board's tasks, not the pair's; and like every `scopeIds` card, All names a run group with no value only
     // when it is in the lineup (`ranked`'s `missing`).
     const n = cell.n_tasks;
-    return [{ config: id, value: cell.mean, note: n !== undefined && n < pair.tasks ? scoredOn(n, pair.tasks) : undefined,
-      extra: n === undefined ? undefined : [["Scored tasks", `${n} of ${pair.tasks}`]] as [string, string][] }];
+    return [{ config: id, value: cell.mean, extra: n === undefined ? undefined : [["Scored tasks", `${n} of ${pair.tasks}`]] as [string, string][] }];
   });
   return ranked(v, rows, "reward");
 }

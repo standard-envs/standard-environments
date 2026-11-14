@@ -93,16 +93,16 @@ test("with no analysis part the section is not on the page", async () => {
   assert.ok(root.querySelector("table[aria-label='Leaderboard']"));
 });
 
-test("the section sits between the leaderboard and the tasks, its caption under its heading, ahead of both tiles", async () => {
+test("the section sits between the leaderboard and the tasks, with no caption or tile notes", async () => {
   const { root, view } = page();
   view.setParts([...parts(), analysisPart()], true);
   await settle();
   const headings = [...root.querySelectorAll(".benchmarkResults h2")].map(node => node.textContent);
   assert.deepEqual(headings, ["Leaderboard", "Analysis", "Tasks"]);
   assert.equal(section(root).hidden, false);
-  const caption = section(root).querySelector(".analysisCaption");
-  assert.equal(caption.textContent, "Charts update when a run finishes.");
-  assert.equal(caption.previousElementSibling.tagName, "H2");
+  assert.equal(section(root).querySelector(".analysisCaption, .tileNote"), null);
+  assert.doesNotMatch(section(root).textContent, /Charts update|Each task counts once|Each model's mean score/);
+  assert.equal(section(root).querySelector("h2").nextElementSibling.className, "analysisTiles");
   assert.deepEqual([...section(root).querySelectorAll("h3")].map(node => node.textContent), ["Tasks by domain", "Scores in General & Cross-domain"]);
 });
 
@@ -221,7 +221,7 @@ test("bars run best first, one per model with an entry, named by the part's own 
   assert.deepEqual(rows(root, "Mean score by model on General & Cross-domain · Knowledge & Question Answering")[0], ["model-2codex / 1.0.0 · high", "0.60", "10 of 10"]);
 });
 
-test("a model scored on fewer tasks than the pair holds says so on its bar", async () => {
+test("a model scored on fewer tasks than the pair holds gets no caveat on its bar, only its count on hover", async () => {
   const content = fixture("public-analysis-part.json");
   content.pairs[pairAt(content, "general_cross_domain", "knowledge_question_answering")].means[2] = { mean: 0.7, scored: 3 };
   const { view, charts } = page();
@@ -229,8 +229,8 @@ test("a model scored on fewer tasks than the pair holds says so on its bar", asy
   await settle();
   const bar = chartOf(charts, "bar").last;
   const label = bar.yAxis.axisLabel.formatter(bar.yAxis.data[0], 0);
-  assert.match(label, /scored on 3 of 10 tasks/);
-  assert.doesNotMatch(bar.yAxis.axisLabel.formatter(bar.yAxis.data[1], 1), /scored on/);
+  assert.doesNotMatch(label, /scored on|3 of 10/);
+  assert.equal(label.split("\n").length, 2, "a model line and its harness line");
   assert.match(bar.tooltip.formatter({ data: bar.series[0].data[0] }), /3 of 10 tasks scored/);
   assert.doesNotMatch(JSON.stringify(bar), /\bran\b/);
 });
@@ -417,7 +417,7 @@ test("no copy restates the writer's five-task threshold", async () => {
   assert.doesNotMatch(section(root).textContent, /five/i);
 });
 
-test("every model's label shows, each row sized for the tallest label", async () => {
+test("every model's label shows, each row two lines tall even for a model scored on fewer tasks", async () => {
   const content = fixture("public-analysis-part.json");
   content.pairs[pairAt(content, "general_cross_domain", "knowledge_question_answering")].means[2] = { mean: 0.64, scored: 3 };
   const { root, view, charts } = page();
@@ -425,7 +425,7 @@ test("every model's label shows, each row sized for the tallest label", async ()
   await settle();
   const bar = chartOf(charts, "bar").last;
   assert.equal(bar.yAxis.axisLabel.interval, 0);
-  assert.equal(section(root).querySelector(".barChart").style.height, `${bar.series[0].data.length * 60 + 12}px`);
+  assert.equal(section(root).querySelector(".barChart").style.height, `${bar.series[0].data.length * 46 + 12}px`);
 });
 
 test("a chart that fails after its module loaded is not built again on a later change", async t => {

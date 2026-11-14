@@ -642,14 +642,14 @@ const usage = (b: number) => ({
 /** A card's table rendered to the page, for the view *v*. */
 const table = (id: string, v: View) => render(createElement(Fragment, null, CARDS.find((c) => c.id === id)!.table!(v, { scope: "all", metric: "cost_usd", tau: "0.5" }, null, noDraw)));
 
-it("ranks each run group's one-round cost from the stored usage, with the tasks it summed", () => {
+it("ranks each run group's one-round cost from the stored usage, with the tasks it summed on hover only", () => {
   const v = patched({ usage: usage(1) });
   const built = CARDS.find((c) => c.id === "c-round")!.build!(v, { scope: "all", metric: "cost_usd", tau: "0.5" }, null);
   const points = (built.opt.series as { data: { value: number[]; cfg: string }[] }[]).at(-1)!.data;
   expect(points.map((p) => [p.cfg, p.value[0]])).toEqual([["c1", 1.5], ["c0", 3]]);
   expect(tooltipHtml(built.opt)).toContain("2 of");
   const printed = (built.opt.yAxis as { data: string[] }[])[1].data;
-  expect(printed).toEqual(["$1.50 · 2 of 3 tasks", "$3.00"]);
+  expect(printed).toEqual(["$1.50", "$3.00"]);
 });
 
 it("compares a lineup pair's totals on the tasks both ran, and calls a ratio over zero not computable", () => {
@@ -901,14 +901,13 @@ it("draws length bias on a log axis of output tokens and names the trials with n
   expect(built.note).toContain("1 trial with no output tokens");
 });
 
-it("says beside its ranked value that a partial run group was scored on only some tasks", () => {
+it("prints a partial run group's ranked value with no coverage caveat beside it", () => {
   // `tasks` is the leaderboard's covered_tasks: tasks with a scored attempt, so a task the run group only failed is not in it.
   const v = patched({ configurations: stored.configurations.map((c, i) => (i ? c : { ...c, complete: false, tasks: 3, task_count: 5 })) });
   const rows = metricRows(v, "reward", "all");
-  expect(rows.find((r) => r.config === "c0")!.note).toBe("scored on 3 of 5 tasks");
-  expect(rows.find((r) => r.config === "c1")!.note).toBeUndefined();
+  expect(rows.find((r) => r.config === "c0")!.note).toBeUndefined();
   const [bars] = ranked(v, rows, "reward").opt.series as { label: { formatter: (p: unknown) => string }; data: { cfg: string }[] }[];
-  expect(bars.label.formatter({ dataIndex: bars.data.findIndex((d) => d.cfg === "c0"), value: 0.6 })).toContain("· scored on 3 of 5 tasks");
+  expect(bars.label.formatter({ dataIndex: bars.data.findIndex((d) => d.cfg === "c0"), value: 0.6 })).not.toContain("scored on");
 });
 
 it("states the time split's denominator as the three phases, not wall time", () => {
@@ -1276,11 +1275,11 @@ function pairBars(v: View) {
     [d.cfg, { label: series.label.formatter({ dataIndex, value: d.value }), tip: tooltip.formatter({ dataIndex, data: d }) }]));
 }
 
-it("marks a pair's bar over fewer than the pair's tasks with how many were scored, and gives every bar its count on hover", () => {
+it("labels a pair's bar with its value alone, and gives every bar its scored-task count on hover", () => {
   const [a, b] = stored.configurations.map((c) => c.key);
   const bars = pairBars(withPair([{ config: a, mean: 0.5, n_tasks: 6 }, { config: b, mean: 0.9, n_tasks: 1 }]));
   // A task the run group only failed has no reward, so the count is of scored tasks, not of tasks it ran.
-  expect(bars[b].label).toBe("0.90 · scored on 1 of 6 tasks");
+  expect(bars[b].label).toBe("0.90");
   expect(bars[a].label).toBe("0.50");
   expect(bars[b].tip).toMatch(/Scored tasks[\s\S]*1 of 6/);
   expect(bars[a].tip).toMatch(/Scored tasks[\s\S]*6 of 6/);

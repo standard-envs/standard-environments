@@ -1,0 +1,44 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-no-coverage-notes"
+  at: "2026-11-14T14:42:22Z"
+  kind: reread
+  status: pass
+  method: "Re-read the public-listing leaderboard and Analysis paragraphs, the analysis-part scored sentence and the leaderboard usage paragraph of custom-benchmarks.md, and the Per round, Ranked note and pair-bar passages of analyze-board.md, against leaderboard-usage.ts, board-charts.ts (shortOf, roundTotals, pairScores), render.ts and analysis.ts on this branch and their tests; the rest of both notes was not re-read."
+  details: "Rows with no complete round, the Ranked card, Per round and the pair bars print no coverage note; hover rows keep the counts; the landing Analysis section has no caption or tile notes."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-no-coverage-notes"
+  at: "2026-11-14T14:42:22Z"
+  kind: reread
+  status: pass
+  method: "Re-read the public-listing leaderboard and Analysis paragraphs, the analysis-part scored sentence and the leaderboard usage paragraph of custom-benchmarks.md, and the Per round, Ranked note and pair-bar passages of analyze-board.md, against leaderboard-usage.ts, board-charts.ts (shortOf, roundTotals, pairScores), render.ts and analysis.ts on this branch and their tests; the rest of both notes was not re-read."
+  details: "Rows with no complete round, the Ranked card, Per round and the pair bars print no coverage note; hover rows keep the counts; the landing Analysis section has no caption or tile notes."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/feat-no-coverage-notes"
+  at: "2026-11-14T14:42:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because landing files, root CLAUDE.md, analyze-board.md or the analyze guide changed. Searched each for UI rules, coverage notes, captions and the removed wording (scored on, over N of); no match bears on this change. Not re-read."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/feat-no-coverage-notes"
+  at: "2026-11-14T14:42:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because landing files, root CLAUDE.md, analyze-board.md or the analyze guide changed. Searched each for UI rules, coverage notes, captions and the removed wording (scored on, over N of); no match bears on this change. Not re-read."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/feat-no-coverage-notes"
+  at: "2026-11-14T14:42:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because landing files, root CLAUDE.md, analyze-board.md or the analyze guide changed. Searched each for UI rules, coverage notes, captions and the removed wording (scored on, over N of); no match bears on this change. Not re-read."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/feat-no-coverage-notes"
+  at: "2026-11-14T14:42:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because landing files, root CLAUDE.md, analyze-board.md or the analyze guide changed. Searched each for UI rules, coverage notes, captions and the removed wording (scored on, over N of); no match bears on this change. Not re-read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/feat-no-coverage-notes"
+  at: "2026-11-14T14:42:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because landing files, root CLAUDE.md, analyze-board.md or the analyze guide changed. Searched each for UI rules, coverage notes, captions and the removed wording (scored on, over N of); no match bears on this change. Not re-read."

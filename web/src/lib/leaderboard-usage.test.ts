@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { leaderboardCostLabel, leaderboardRoundUsageCells, type LeaderboardUsage } from "./leaderboard-usage";
+import { leaderboardCostLabel, leaderboardCoveredUsageLine, leaderboardRoundUsageCells, type LeaderboardUsage } from "./leaderboard-usage";
 
 /** One complete round where 248 of 254 attempts have known tokens, time and cost. */
 const usage: LeaderboardUsage = {
@@ -12,21 +12,33 @@ const usage: LeaderboardUsage = {
   total_completion_seconds: 3600, average_completion_seconds: 14.2, completion_duration_covered_attempts: 250,
 };
 
+/** A row with no complete round that reached 252 of its 254 tasks, in the leaderboard row's shape. */
+const partialRow = { completed_rounds: 0, covered_tasks: 252, task_count: 254 };
+
 it("labels tokens, completion time and cost with no partial suffix when some attempts are uncovered", /** Coverage stays in the hover title only. */ () => {
-  const cells = leaderboardRoundUsageCells({ completed_rounds: 1, covered_tasks: 254, task_count: 254 }, usage);
+  const cells = leaderboardRoundUsageCells({ completed_rounds: 1 }, usage);
   expect([cells.tokens, cells.duration, cells.cost]).toEqual(["10,000", "1:00:00", "$12.50 estimated"]);
   expect(cells.title).toContain("Input: 248/254 complete attempts");
   expect(cells.title).toContain("divided by rounds");
   expect(leaderboardCostLabel(usage, usage.cost_usd)).toBe("$12.50 estimated");
 });
 
-it("fills an unfinished row's cells with its figures so far", /** A row with attempts but no complete round shows what it has, explained in its title. */ () => {
+it("fills an unfinished row's cells with its figures so far, with no coverage caveat", /** The Tasks column already shows 252/254. */ () => {
   const sofar = { ...usage, rounds: 0, scored_attempts: 252 };
-  const cells = leaderboardRoundUsageCells({ completed_rounds: 0, covered_tasks: 252, task_count: 254 }, sofar);
-  expect([cells.tokens, cells.duration, cells.cost]).toEqual([
-    "10,000 · over 252 of 254 tasks", "1:00:00 · over 252 of 254 tasks", "$12.50 estimated · over 252 of 254 tasks",
-  ]);
-  expect(cells.title).toMatch(/^No complete round: tokens, completion time and cost sum the means of the 252 covered tasks; 2 of 254 tasks have no counted attempt\./);
+  const cells = leaderboardRoundUsageCells(partialRow, sofar);
+  expect([cells.tokens, cells.duration, cells.cost]).toEqual(["10,000", "1:00:00", "$12.50 estimated"]);
+  expect(cells.title).not.toMatch(/No complete round|covered task|no counted attempt|252 of 254/);
   expect(cells.title).not.toContain("divided by rounds");
   expect(cells.title).toContain("Completion time includes setup and grading; queue time and earlier retries are excluded.");
+});
+
+it("gives a row with nothing summed dashes and no coverage caveat", /** Its title explains the usage, not how many tasks lack an attempt. */ () => {
+  const cells = leaderboardRoundUsageCells(partialRow, { ...usage, rounds: 0, per_round: null });
+  expect([cells.tokens, cells.duration, cells.cost]).toEqual(["—", "—", "—"]);
+  expect(cells.title).not.toMatch(/No complete round|no counted attempt|252 of 254/);
+});
+
+it("writes an in-progress row's usage line with no coverage suffix", /** The row's own line already shows 252/254 tasks. */ () => {
+  const line = leaderboardCoveredUsageLine(partialRow, { ...usage, rounds: 0 });
+  expect(line).toBe("tokens 10,000 · completion 1:00:00 · cost $12.50 estimated");
 });
