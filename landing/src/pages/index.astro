@@ -87,6 +87,10 @@ const counts = [
         <div>
           <h3>Your keys, your subscriptions, your hardware.</h3>
           <p>Use the subscriptions and API keys you already pay for, or a model on your own machine. These work today: Claude, Codex and Antigravity subscriptions; OpenAI, DeepSeek, OpenRouter and other inference-provider keys; and Unsloth, LM Studio and Ollama running locally.</p>
+          <h3>Your credentials stay locked.</h3>
+          {/* Keys: gateway job key, or raw key on native routes (GW-04, _role_secret); sign-ins: runs, plugin orders, refresh,
+              catalog and credential_usage reads; revoke sweeps: sweep_stale_login_models, purge_revoked_job_log_contexts. */}
+          <p>Every key and sign-in you save is encrypted with AES-256-GCM under its own key, which Google Cloud KMS wraps, and we never show the full key again. A run on an API key usually goes through our gateway and gets a short-lived key for that job; a harness that can only use its provider's own key is given yours. A saved sign-in goes to the runs and plugin runners you start with it, and to its own provider when we refresh it, list its models or check its usage. Credential-shaped text is masked in logs and transcripts. Revoking a credential deletes our saved copy at once, and background sweeps then remove the gateway's copy and older copies kept to mask past run logs.</p>
           <h3>Isolated runs.</h3>
           <p>Each run gets its own machine. The grader runs separately with no network and sees only the output it is meant to score. Your runs are used for your results and nothing else.</p>
           <h3>One file connects your repo.</h3>
