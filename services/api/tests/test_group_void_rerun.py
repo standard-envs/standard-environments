@@ -9,6 +9,7 @@ from uuid import UUID, uuid4
 import pytest
 import sqlalchemy as sa
 from run_groups_api_support import USER, _benchmark, _request
+from sqlalchemy.dialects import postgresql
 from test_custom_benchmark_rounds_api import (
     FINISHED,
     _group,
@@ -33,11 +34,13 @@ from ge_api.db.tables import (
     Trial,
     TrialReward,
 )
+from ge_api.services.trial_policy import rerunnable_trial
 from ge_api.testing import as_user
 from ge_core.harbor.attempt_outcome import (
     AGENT_NO_MODEL_CALLS,
     ATTEMPT_FAILURE_KEY,
     ATTEMPT_OUTCOME_KEY,
+    JUDGE_CREDENTIAL_UNUSABLE,
     NO_ANSWER,
     SCORE_REASON_KEY,
     VERIFIER_NOT_SCORED,
@@ -726,6 +729,13 @@ async def test_void_trial_with_agent_output_is_regraded_not_rerun(
     assert listed == {str(ran.trial_id): regraded, str(never_ran.trial_id): False}
 
 
+def test_the_rerun_rule_reads_each_trials_rewards_once() -> None:
+    """Review of issue 1870: the rerun rule checks a trial's errored rewards once, as
+    before it, not a second time inside `regradable_trial`."""
+    sql = str(rerunnable_trial().compile(dialect=postgresql.dialect()))
+    assert sql.count(f"FROM {TrialReward.__tablename__}") == 1
+
+
 @pytest.mark.parametrize(
     ("phase", "code", "agent_result", "regraded"),
     [
@@ -745,8 +755,15 @@ async def test_void_trial_with_agent_output_is_regraded_not_rerun(
             {"n_input_tokens": 0, "n_cache_tokens": 0, "n_output_tokens": 0},
             False,
         ),
+        # Issue 1870 names only `verifier_not_scored`: other grading failures rerun.
+        (
+            "verifier",
+            JUDGE_CREDENTIAL_UNUSABLE,
+            {"n_input_tokens": 9, "n_cache_tokens": 0, "n_output_tokens": 9},
+            False,
+        ),
     ],
-    ids=["grader-crash", "grader-crash-no-output", "agent-failure"],
+    ids=["grader-crash", "grader-crash-no-output", "agent-failure", "judge-credential"],
 )
 async def test_grader_crash_after_the_agent_finished_is_regraded_not_rerun(
     client, session, users, phase, code, agent_result, regraded

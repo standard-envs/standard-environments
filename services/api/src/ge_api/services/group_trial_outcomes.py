@@ -81,6 +81,9 @@ async def void_trials_by_job(
                 exception_type=exception_type,
                 outcome="failed" if failed else "void",
                 rerun=was_rerun,
+                # Never NULL (review, issue 1870): `harbor_payload` is NOT NULL and
+                # `regradable_trial` compares null-safely, so this flag and
+                # `rerunnable_trial`'s NOT agree on every trial.
                 regrade=bool(regrade),
                 regraded=regraded,
             )

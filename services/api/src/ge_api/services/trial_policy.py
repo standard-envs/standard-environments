@@ -309,19 +309,20 @@ def missing_trial(trial: type[Trial] = Trial) -> sa.ColumnElement[bool]:
 
 
 def regradable_trial(trial: type[Trial] = Trial) -> sa.ColumnElement[bool]:
-    """A missing trial the trial Regrade grades again instead of a rerun: its agent
-    output is recorded, and it is void or its grader did not score (issue 1870)."""
-    grader_not_scored = sa.and_(
-        failed_attempt(trial),
-        trial.harbor_payload[ATTEMPT_FAILURE_KEY]["code"].astext.is_not_distinct_from(
-            VERIFIER_NOT_SCORED
+    """Of a missing trial, whether the trial Regrade grades it again instead of a rerun:
+    its agent output is recorded, and it is void or its grader did not score (1870)."""
+    payload = trial.harbor_payload
+    return sa.and_(
+        agent_output(trial),
+        sa.or_(
+            payload[ATTEMPT_OUTCOME_KEY].astext.is_distinct_from("failed"),
+            # Code, not phase (review, issue 1870): the issue names only this code, and
+            # the other verifier-phase codes rerun until the principal rules on them.
+            payload[ATTEMPT_FAILURE_KEY]["code"].astext.is_not_distinct_from(
+                VERIFIER_NOT_SCORED
+            ),
         ),
     )
-    void = sa.and_(
-        trial.harbor_payload[ATTEMPT_OUTCOME_KEY].astext.is_distinct_from("failed"),
-        void_trial(trial, errored=_errored_reward(trial)),
-    )
-    return sa.and_(agent_output(trial), sa.or_(grader_not_scored, void))
 
 
 def rerunnable_trial(trial: type[Trial] = Trial) -> sa.ColumnElement[bool]:
