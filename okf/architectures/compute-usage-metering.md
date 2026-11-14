@@ -170,11 +170,11 @@ from the import's watermark.
 
 The import writes each window with one bulk insert, and `write_billed` reads every
 waiting line's attempts in one query, so neither costs a round trip per row.
-`write_billed` and `write_estimates` find their waiting rows with `NOT EXISTS`, which
-Postgres anti-joins. Written with `NOT IN`, the list of 212,000 matched lines outgrew
-the 4 MB `work_mem` on 2026-11-14 and Postgres scanned it again for each bill line: two
-passes ran to the job's six-hour timeout, a third was cancelled, and the database sat at
-100% CPU from 07:00 to 17:11 UTC.
+`write_billed` and `write_estimates` find their waiting rows with `NOT EXISTS`, and
+`write_billed` finds those lines' attempts with one `IN` over a union of joins, so
+Postgres hash-joins all three reads. Written with `NOT IN`, the list of 212,000 matched
+lines outgrew the 4 MB `work_mem` on 2026-11-14 and Postgres scanned it again for each
+bill line, so two passes ran to the job's six-hour timeout with the database at 100% CPU.
 
 The import reads the detailed export through BigQuery REST,
 a day of export time per window, partition-filtered on export day (the partitions

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from uuid import UUID, uuid4
@@ -526,27 +527,71 @@ async def test_a_pass_writes_exact_and_split_amounts_in_one_batch(
     assert len(inserts) == 1
 
 
-async def test_a_pass_finds_its_waiting_rows_by_anti_join(
+async def test_a_pass_never_runs_a_subquery_once_per_row(
     sessions, isolated_engine
 ) -> None:
-    """No read asks `NOT IN` of a subquery, which Postgres scans again for each row
-    once the list outgrows `work_mem`."""
-    await _attempt(sessions, "ge-one-agent", 10)
-    await _bill(sessions, 100, batch_job_id="ge-one-agent")
-    reads: list[str] = []
+    """With lists too big for `work_mem` to hash, no read of a pass plans a subquery
+    that Postgres runs again for each row."""
+    count = 3000
+    await _attempt(sessions, "ge-0-agent", 10)
+    await _bill(sessions, 100, batch_job_id="ge-0-agent", key="first")
+    async with sessions() as session, session.begin():
+        # Attempts 1..count, a billed and an estimated line for each, and as many
+        # lines again that no attempt answers.
+        await session.execute(
+            sa.text(
+                "INSERT INTO compute_usage_attempts SELECT (jsonb_populate_record(t,"
+                " jsonb_build_object('attempt_id', gen_random_uuid(),"
+                " 'attempt_key', 'ge-' || i || '-agent'))).*"
+                " FROM compute_usage_attempts t, generate_series(1, :count) i"
+            ),
+            {"count": count},
+        )
+        await session.execute(
+            sa.text(
+                "INSERT INTO compute_bill_lines SELECT (jsonb_populate_record(t,"
+                " jsonb_build_object('line_id', gen_random_uuid(),"
+                " 'line_key', 'k' || i, 'batch_job_id', 'ge-' || i || '-agent'))).*"
+                " FROM compute_bill_lines t, generate_series(1, 2 * :count) i"
+            ),
+            {"count": count},
+        )
+        await session.execute(
+            sa.text(
+                "INSERT INTO compute_usage_amounts (amount_id, attempt_id, kind,"
+                " account, cents, booked_month, bill_line_id)"
+                " SELECT gen_random_uuid(), a.attempt_id, k.kind::compute_amount_kind,"
+                " 'alice', 1, '2026-08', CASE WHEN k.kind = 'billed' THEN l.line_id END"
+                " FROM compute_usage_attempts a JOIN compute_bill_lines l"
+                " ON l.batch_job_id = a.attempt_key AND l.line_key <> 'first'"
+                " CROSS JOIN (VALUES ('billed'), ('estimate')) k(kind)"
+            )
+        )
+        for table in (ComputeUsageAttempt, ComputeBillLine, ComputeUsageAmount):
+            await session.execute(sa.text(f"ANALYZE {table.__tablename__}"))
+    reads: list[tuple[str, object]] = []
 
-    def record(conn, cursor, statement, *_) -> None:  # noqa: ANN001, ANN002
-        """Keep each read."""
+    def record(conn, cursor, statement, parameters, *_) -> None:  # noqa: ANN001, ANN002
+        """Keep each read and its values."""
         if statement.startswith("SELECT"):
-            reads.append(statement)
+            reads.append((statement, parameters))
 
+    plans: list[str] = []
     sa.event.listen(isolated_engine.sync_engine, "before_cursor_execute", record)
     try:
         async with sessions() as session, session.begin():
+            await session.execute(sa.text("SET LOCAL work_mem = '64kB'"))
             await write_estimates(session)
             assert await write_billed(session) == 1
+            connection = await session.connection()
+            for statement, parameters in list(reads):
+                plan = await connection.exec_driver_sql(
+                    f"EXPLAIN {statement}", parameters
+                )
+                plans.append("\n".join(row[0] for row in plan))
     finally:
         sa.event.remove(isolated_engine.sync_engine, "before_cursor_execute", record)
 
-    assert reads
-    assert not [read for read in reads if "NOT IN (SELECT" in read]
+    assert plans
+    # A hashed subquery prints as `(hashed SubPlan 1)`, one run per row `(SubPlan 1)`.
+    assert not [plan for plan in plans if re.search(r"\(SubPlan \d+\)", plan)]
