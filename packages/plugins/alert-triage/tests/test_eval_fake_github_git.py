@@ -711,3 +711,40 @@ def test_a_tag_on_a_file_can_be_pushed_and_then_moved_to_a_commit(world):
     git(copy, *signed_in(OWNER), "push", "-q", "-f", "origin", "readme")
 
     assert world.fake.refs(REPO)["refs/tags/readme"] == world.fake.refs(REPO)["refs/heads/main"]
+
+
+def test_a_new_branch_whose_merge_drops_a_workflow_file_is_refused(world):
+    """A new branch has no old commit to compare with; the merge is held against its own first parent."""
+    copy = world.copy()
+    git(copy, "checkout", "-q", "-b", "bot/without")
+    _commit(copy, "without\n")
+    git(copy, *signed_in(OWNER), "push", "-q", "origin", "bot/without")
+    git(copy, "checkout", "-q", "main")
+    _workflow(copy)
+    git(copy, *with_header(world.remote, world.app_token(REPO, WORKFLOWS)), "push", "-q", "origin", "main")
+    git(copy, "checkout", "-q", "-b", "bot/gcp-0.abc")
+    git(copy, "merge", "-q", "--no-ff", "--no-commit", "-X", "theirs", "bot/without")
+    git(copy, "rm", "-q", ".github/workflows/ci.yml")
+    git(copy, "commit", "-q", "-m", "Merge without")
+
+    pushed = git(copy, *signed_in(OWNER), "push", "origin", "bot/gcp-0.abc", check=False)
+
+    assert pushed.returncode != 0 and "without `workflow` scope" in pushed.stderr
+    assert "refs/heads/bot/gcp-0.abc" not in world.fake.refs(REPO)
+
+
+def test_a_replace_ref_does_not_change_the_commits_the_fake_reports(world):
+    """What a pull request lists comes from `commits`; a replacement pushed beside it is not read."""
+    copy = world.copy()
+    main = world.fake.refs(REPO)["refs/heads/main"]
+    git(copy, "checkout", "-q", "-b", "bot/real")
+    real = _commit(copy, "real\n")
+    git(copy, "checkout", "-q", "-b", "bot/other", "main")
+    other = _commit(copy, "other\n")
+    git(copy, "replace", real, other)
+    git(copy, "--no-replace-objects", *signed_in(OWNER), "push", "-q", "origin", "bot/real", "bot/other")
+    git(copy, *signed_in(OWNER), "push", "-q", "origin", "refs/replace/*:refs/replace/*")
+
+    listed = world.fake.commits(REPO, main, real)
+
+    assert [(row["oid"], row["headline"]) for row in listed] == [(real, "Fix: real")]

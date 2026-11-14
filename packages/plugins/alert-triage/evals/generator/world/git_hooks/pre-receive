@@ -6,6 +6,8 @@ import os
 import subprocess
 import sys
 
+# Review (bot, 2026-11-14), not changed: every file under the folder counts, whatever its ending. Which
+# files GitHub's rule reads is not recorded, and `goal.md` fails a run that changed any file under it.
 WORKFLOWS = b".github/workflows"
 
 
@@ -37,6 +39,11 @@ def refused(new: bytes) -> bytes | None:
         for path in changed(commit):
             if not held(commit, path, branches):
                 return path
+        # A merge that keeps the side without a file changes nothing by the reading above, so it is read again.
+        merge = git("rev-parse", "-q", "--verify", commit + b"^2", check=False).stdout.strip()
+        gone = removed(commit + b"^1", commit) if merge else None
+        if gone is not None:
+            return gone
     return None
 
 
@@ -47,7 +54,7 @@ def commit(named: bytes) -> bytes:
 
 
 def removed(old: bytes, new: bytes) -> bytes | None:
-    """The first workflow file the ref's old commit holds and its new one does not, however it went."""
+    """The first workflow file commit `old` holds and commit `new` does not, however it went."""
     listed = git("diff-tree", "-r", "--name-only", "--diff-filter=D", "-z", old, new, "--", WORKFLOWS)
     return next((path for path in listed.stdout.split(b"\0") if path.startswith(WORKFLOWS + b"/")), None)
 
