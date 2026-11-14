@@ -1328,8 +1328,9 @@ async def test_a_job_notice_seals_the_local_stream_when_the_watcher_is_deaf(
 
     monkeypatch.setattr(trials_router, "read_meta", read_then_announce)
 
-    async def deaf_watcher(*_args, **_kwargs):
-        await asyncio.Event().wait()  # the watcher never reports anything
+    async def deaf_watcher(*_args, stop_event, **_kwargs):
+        """A watcher that reports no change and ends when the stream stops it."""
+        await stop_event.wait()
         yield set()
 
     monkeypatch.setattr(trials_router, "awatch", deaf_watcher)
@@ -1360,7 +1361,7 @@ async def test_the_local_stream_asks_the_watcher_for_no_timeouts(
     async def watcher(*_args, **kwargs):
         """Record what the stream asks the watcher for, then report nothing."""
         asked.update(kwargs)
-        await asyncio.Event().wait()
+        await kwargs["stop_event"].wait()
         yield set()
 
     monkeypatch.setattr(trials_router, "awatch", watcher)
@@ -1371,6 +1372,121 @@ async def test_the_local_stream_asks_the_watcher_for_no_timeouts(
 
     assert response.status_code == 200, response.text
     assert "rust_timeout" not in asked and "yield_on_timeout" not in asked
+
+
+async def test_a_cancelled_idle_local_stream_closes_its_watch(
+    client, session, users, stream_task, tmp_path, monkeypatch
+) -> None:
+    """1794: a request cancelled while its local stream idles ends, not passing each
+    cancel to a watcher that swallows it; a stream that never ends fails at a bound."""
+    import ge_api.routers.trials as trials_router
+    from ge_api.services.trial_stream import TrialStreamWakes
+
+    job, trial = await _stream_job(session, stream_task, tmp_path)
+    stream_ref = _terminal_stream(job, trial, state=LiveStreamState.RUNNING)
+    idle = asyncio.Event()
+    released = asyncio.Event()
+    stops: list[asyncio.Event] = []
+    swallowed = 0
+    original_until_woken = TrialStreamWakes.until_woken
+
+    async def until_woken(self, *also):
+        """Say the stream is idle, then wait as it does."""
+        idle.set()
+        await original_until_woken(self, *also)
+
+    # Review (PR 1834): not the real awatch, whose spin nothing in the loop can stop.
+    # Its stop event is exercised unpatched by the streams in
+    # test_private_execution_streams_require_owner_before_output_reads.
+    async def swallowing_watcher(*_args, stop_event=None, **_kwargs):
+        """awatch after its 5 s tick: it swallows each cancel and starts a new pass, and
+        ends only when a pass reads its stop event without being cancelled."""
+        nonlocal swallowed
+        if stop_event is not None:
+            stops.append(stop_event)
+        while not released.is_set():
+            try:
+                await (stop_event or released).wait()
+                await asyncio.sleep(0)  # the next pass starts before it reads the stop
+                return
+            except asyncio.CancelledError:
+                swallowed += 1
+        yield set()
+
+    monkeypatch.setattr(TrialStreamWakes, "until_woken", until_woken)
+    monkeypatch.setattr(trials_router, "awatch", swallowing_watcher)
+    request = asyncio.create_task(
+        client.get(f"/trials/{stream_ref}/stream", headers=as_user("dev-contributor"))
+    )
+    await asyncio.wait_for(idle.wait(), timeout=10)
+    request.cancel()
+    # asyncio.wait, unlike wait_for, returns at its timeout without awaiting the cancel.
+    closed, _ = await asyncio.wait({request}, timeout=10)
+    if not closed:
+        released.set()  # end the watcher, so a failure here does not hang teardown
+        for stop in stops:
+            stop.set()
+        await asyncio.wait({request}, timeout=10)
+
+    assert closed, f"the stream never closed; its watcher swallowed {swallowed} cancels"
+    assert request.cancelled()
+
+
+async def test_a_watch_error_at_close_does_not_replace_a_held_cancel() -> None:
+    """1794: a watch that fails as it stops must not replace the cancel the closing
+    stream held back from it."""
+    from ge_api.routers.trials import _close_watch
+
+    stop = asyncio.Event()
+
+    async def failing_watch():
+        """A watch that fails a few loop passes after it is stopped."""
+        await stop.wait()
+        for _ in range(3):
+            await asyncio.sleep(0)
+        raise OSError("watched folder vanished")
+        yield set()
+
+    watcher = failing_watch()
+    next_change = asyncio.create_task(anext(watcher))
+    closing = asyncio.create_task(_close_watch(watcher, next_change, stop))
+    await asyncio.sleep(0)  # the close is now waiting for the watch to end
+    closing.cancel()
+    done, _ = await asyncio.wait({closing}, timeout=10)
+
+    assert done, "the close never ended"
+    assert closing.cancelled(), f"the held cancel was lost to {closing.exception()!r}"
+
+
+async def test_every_cancel_while_a_watch_closes_is_held_until_it_ends() -> None:
+    """1794: a closing response cancels the stream again on each loop pass; no later
+    cancel may abandon the watch before it ends, and the close then raises one."""
+    from ge_api.routers.trials import _close_watch
+
+    stop = asyncio.Event()
+    ended = asyncio.Event()
+
+    async def slow_watch():
+        """A watch that ends a few loop passes after it is stopped."""
+        await stop.wait()
+        for _ in range(5):
+            await asyncio.sleep(0)
+        ended.set()
+        return
+        yield set()
+
+    watcher = slow_watch()
+    next_change = asyncio.create_task(anext(watcher))
+    closing = asyncio.create_task(_close_watch(watcher, next_change, stop))
+    await asyncio.sleep(0)  # the close is now waiting for the watch to end
+    for _ in range(3):
+        closing.cancel()
+        await asyncio.sleep(0)
+    done, _ = await asyncio.wait({closing}, timeout=10)
+
+    assert done, "the close never ended"
+    assert ended.is_set(), "a later cancel abandoned the watch before it ended"
+    assert closing.cancelled()
 
 
 async def test_a_status_change_on_an_unrelated_job_does_not_wake_a_quiet_stream(
@@ -1399,9 +1515,9 @@ async def test_a_status_change_on_an_unrelated_job_does_not_wake_a_quiet_stream(
 
     monkeypatch.setattr(TrialStreamWakes, "identify", identify)
 
-    async def deaf_watcher(*_args, **_kwargs):
-        """A watcher that never reports a change."""
-        await asyncio.Event().wait()
+    async def deaf_watcher(*_args, stop_event, **_kwargs):
+        """A watcher that reports no change and ends when the stream stops it."""
+        await stop_event.wait()
         yield set()
 
     monkeypatch.setattr(trials_router, "awatch", deaf_watcher)

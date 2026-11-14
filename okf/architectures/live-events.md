@@ -327,7 +327,9 @@ a revocation but never sends after it. With LISTEN down, an idle stream authoriz
 closes (one that sees the loss right after a pass that authorized closes at once), and a new stream
 is refused with 503 before any read. The local-lane stream waits on the native file watcher and
 `job:<id>`; it asks the watcher for no timeout, and clears its data notice just before each re-read,
-so a `job:<id>` notice landing after the open read is not lost.
+so a `job:<id>` notice landing after the open read is not lost. It closes the watch through awatch's
+`stop_event` and waits for it with `asyncio.wait`, so the repeated cancels a closing response sends
+never reach the watcher, whose task group would swallow each one and keep watching (issue 1794).
 
 `main.py` adds `ge_live_changes` to the existing `TaskShareAuthorizationListener`, and the
 listener calls `live_wakes.resync` after a reconnect (notices may have been lost while it was

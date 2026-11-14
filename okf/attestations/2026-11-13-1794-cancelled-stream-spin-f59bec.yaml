@@ -1,0 +1,14 @@
+- note: "okf/architectures/live-events.md"
+  by: "claude/1794-cancelled-stream-spin"
+  at: "2026-11-13T18:35:37Z"
+  kind: reread
+  status: pass
+  method: "Re-read the section 'API: one stream per tab' (the trial stream paragraph, lines 311 to 333) against unleased_events, relay_events and _close_watch in routers/trials.py and TrialStreamWakes in services/trial_stream.py; the rest of the note was not re-read."
+  details: "Added that the local-lane stream closes its file watch through awatch's stop_event and waits with asyncio.wait, so a closing response's repeated cancels never reach the watcher (issue 1794). The no-timeout and notice-clearing sentences still match the code."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/1794-cancelled-stream-spin"
+  at: "2026-11-13T18:35:38Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because live-events.md changed (one sentence on how the local-lane trial stream closes its file watch). Searched the note for watch, awatch, trial stream, stop_event, cancel, local lane and unleased; the two matches (lines 141 and 176) are about docs image reads and were read; the note was not re-read in full."
+  details: "in-app-docs.md does not describe trial streams or the file watch; nothing in it depends on the changed sentence."
