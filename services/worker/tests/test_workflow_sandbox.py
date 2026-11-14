@@ -1,5 +1,6 @@
 """#1075: a new workflow run reuses the libraries its workflow imports."""
 
+import sys
 import time
 
 import pytest
@@ -78,3 +79,27 @@ async def test_a_new_run_costs_a_fraction_of_reimporting_its_libraries() -> None
         return min(times)
 
     assert cost(WORKFLOW_RUNNER) < cost(SandboxedWorkflowRunner()) / 3
+
+
+async def test_a_run_reuses_the_settings_libraries_the_process_imported(
+    monkeypatch,
+) -> None:
+    """A new run holds no copy of pydantic_settings or ge_worker.settings other than
+    the process's own; a name not yet imported is absent, since passthrough is lazy."""
+    instances: list = []
+    create_instance = SandboxedWorkflowRunner.create_instance
+
+    def keep(self, details):
+        """Build the instance as usual and keep it for inspection."""
+        instance = create_instance(self, details)
+        instances.append(instance)
+        return instance
+
+    monkeypatch.setattr(SandboxedWorkflowRunner, "create_instance", keep)
+    definition = workflow._Definition.must_from_class(HousekeepingWorkflow)
+
+    WORKFLOW_RUNNER.prepare_workflow(definition)
+
+    sandbox_modules = instances[0].importer.new_modules
+    for name in ("pydantic_settings", "ge_worker.settings"):
+        assert sandbox_modules.get(name, sys.modules[name]) is sys.modules[name]

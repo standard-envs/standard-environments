@@ -30,13 +30,16 @@ from ge_core.runner_publications import (
     verify_publication,
 )
 
-# Libraries, not workflow code: re-importing them for every new run held the loop past
-# Temporal's 2 s deadlock timer when several runs started together (#1075).
+# Libraries and settings, not workflow code: re-importing them per run held the loop
+# past Temporal's 2 s deadlock timer (#1075); ge_worker.settings needs its libraries.
 WORKFLOW_RUNNER = SandboxedWorkflowRunner(
     restrictions=SandboxRestrictions.default.with_passthrough_modules(
         "ge_core",
+        "ge_worker.settings",
         "pydantic",
         "pydantic_core",
+        "pydantic_settings",
+        "dotenv",
         "annotated_types",
         "typing_inspection",
         "typing_extensions",
