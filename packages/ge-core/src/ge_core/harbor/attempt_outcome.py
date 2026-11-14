@@ -32,6 +32,7 @@ from ge_core.harbor.reward_errors import (
     parse_reward_errors,
 )
 from ge_core.harbor.step_agents import steps_with_agent
+from ge_core.harbor.verifier_details import UNSCORED_KEY
 from ge_core.models.trial import PREFERRED_REWARD_DIMENSION
 from ge_core.retry_policy import (
     NONRETRYABLE_AGENT_EXCEPTIONS,
@@ -619,6 +620,29 @@ def classify_grader_attestation(
     return AttemptFailure(
         "verifier", VERIFIER_NOT_SCORED, "batch grader did not score", True
     )
+
+
+def classify_grader_refusal(
+    reward_details: Mapping[str, Any] | None,
+) -> AttemptFailure | None:
+    """A grader that said its own run did not score (`UNSCORED_KEY` in its details,
+    root or step) graded nothing, whatever reward it wrote (1545)."""
+    from ge_core.harbor.reward_details import InvalidRewardDetails, detail_leaves
+
+    # Review (1545): only registry converters write `UNSCORED_KEY`. RewardKit's details
+    # schema has no such field, and a verifier writing one itself is the grader's own
+    # declaration, which this rule honours.
+    for detail in (reward_details or {}).values():
+        try:
+            leaves = detail_leaves(detail)
+        except InvalidRewardDetails:
+            continue
+        for leaf in leaves:
+            reason = leaf.get(UNSCORED_KEY)
+            if isinstance(reason, str) and reason.strip():
+                message = bounded_message(" ".join(reason.split()))
+                return AttemptFailure("verifier", VERIFIER_NOT_SCORED, message, True)
+    return None
 
 
 def _verifier_detail(stdout: str) -> str:

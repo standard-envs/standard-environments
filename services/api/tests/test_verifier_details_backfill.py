@@ -707,3 +707,480 @@ async def test_partial_repair_preserves_dry_run_and_mismatched_scores(
     await session.refresh(row)
     assert row.description is None
     assert row.score == (0.5 if mismatch else 0.0)
+
+
+_ARG_LIMIT = "LLM grading failed: [Errno 7] Argument list too long: 'claude'"
+
+
+def _crash_retained_grade(
+    tmp_path: Path, trial: Trial, message: str = _ARG_LIMIT
+) -> None:
+    """Rewrite the retained grade as trial 0018d0bb's crashed grader left it (1545)."""
+    path = (
+        tmp_path / "jobs" / str(trial.job_id) / "widget__abc1234" / "verifier"
+    ) / "grade_details.json"
+    document = json.loads(path.read_text())
+    [result] = document["verifier_results"]
+    result.update(
+        verifier_result_values={"verifier_crashed": True},
+        status="error",
+        message=message,
+    )
+    document["grading_run_status"] = "error"
+    path.write_text(json.dumps(document))
+
+
+async def _stored_crash_row(session, trial: Trial) -> None:
+    """The errored criterion row ingest stored for a crashed check under a 0.0."""
+    session.add(
+        TrialCriterionResult(
+            trial_id=trial.trial_id,
+            dimension="reward",
+            criterion_id=VERIFIER,
+            status="errored",
+            error=_ARG_LIMIT,
+        )
+    )
+    await session.flush()
+
+
+@pytest.mark.parametrize("stored", [False, True])
+async def test_a_stored_crashed_grade_becomes_a_failed_attempt(
+    session, users, tmp_path, attested, stored
+) -> None:
+    """1545: 84 stored trials hold a crashed grader's 0.0 as a score. Red before: no
+    such pass; the retained files, not the row, decide, so a dry run changes nothing."""
+    from ge_api.services.verifier_details_backfill import backfill_grader_refusals
+    from ge_core.harbor.attempt_outcome import ATTEMPT_FAILURE_KEY, ATTEMPT_OUTCOME_KEY
+
+    trial = await _stored_trial(session)
+    await _stored_crash_row(session, trial)
+    resolve = _resolver(tmp_path, trial, stored=stored)
+    _crash_retained_grade(tmp_path, trial)
+
+    preview = await backfill_grader_refusals(
+        session, resolve, task_bundle_root=None, job_id=trial.job_id, dry_run=True
+    )
+    assert list(preview.refused) == [trial.trial_id]
+    assert ATTEMPT_OUTCOME_KEY not in trial.harbor_payload
+
+    applied = await backfill_grader_refusals(
+        session, resolve, task_bundle_root=None, job_id=trial.job_id
+    )
+
+    assert list(applied.refused) == [trial.trial_id]
+    assert trial.harbor_payload[ATTEMPT_OUTCOME_KEY] == "failed"
+    assert trial.harbor_payload[ATTEMPT_FAILURE_KEY] == {
+        "phase": "verifier",
+        "code": "verifier_not_scored",
+        "message": f"1 of 1 checks errored: {_ARG_LIMIT}",
+        "retryable": True,
+    }
+    rewards = list(
+        await session.scalars(
+            sa.select(TrialReward).where(TrialReward.trial_id == trial.trial_id)
+        )
+    )
+    assert {(row.status, row.value, row.kind) for row in rewards} == {
+        ("errored", None, "agent_failed")
+    }
+    assert await _criteria(session, trial) == []
+    again = await backfill_grader_refusals(
+        session, resolve, task_bundle_root=None, job_id=trial.job_id
+    )
+    assert again.refused == {}
+
+
+async def test_an_errored_row_whose_retained_grade_completed_keeps_its_score(
+    session, users, tmp_path, attested
+) -> None:
+    """An errored criterion only picks the candidate: a grader whose own run completed
+    keeps its score, as RewardKit's timed-out judge does at ingest."""
+    from ge_api.services.verifier_details_backfill import backfill_grader_refusals
+    from ge_core.harbor.attempt_outcome import ATTEMPT_OUTCOME_KEY
+
+    trial = await _stored_trial(session)
+    await _stored_crash_row(session, trial)
+
+    report = await backfill_grader_refusals(
+        session,
+        _resolver(tmp_path, trial),
+        task_bundle_root=None,
+        job_id=trial.job_id,
+    )
+
+    assert report.refused == {}
+    assert ATTEMPT_OUTCOME_KEY not in trial.harbor_payload
+    assert len(await _criteria(session, trial)) == 1
+
+
+async def test_a_backfilled_refusal_stores_the_message_scrubbed(
+    session, users, tmp_path, attested
+) -> None:
+    """Review (1545): ingest scrubs a failure message, and the backfill reads raw
+    grader files. Red before: the key was stored in the failure message verbatim."""
+    from ge_api.services.verifier_details_backfill import backfill_grader_refusals
+    from ge_core.harbor.attempt_outcome import ATTEMPT_FAILURE_KEY
+
+    key = "sk-ant-api03-" + "A" * 90
+    trial = await _stored_trial(session)
+    await _stored_crash_row(session, trial)
+    resolve = _resolver(tmp_path, trial)
+    _crash_retained_grade(tmp_path, trial, f"judge refused: Bearer {key} rejected")
+
+    await backfill_grader_refusals(
+        session, resolve, task_bundle_root=None, job_id=trial.job_id
+    )
+
+    message = trial.harbor_payload[ATTEMPT_FAILURE_KEY]["message"]
+    assert key not in message
+    assert message == (
+        "1 of 1 checks errored: judge refused: Bearer "
+        "[redacted:anthropic-api-key] rejected"
+    )
+
+
+async def test_an_outcome_set_during_the_tree_read_is_kept(
+    session, users, tmp_path, attested, monkeypatch
+) -> None:
+    """Review (1545): the trial is re-read under a lock before the write. Red before:
+    an outcome stored while the grader files were read was overwritten."""
+    from ge_api.services import verifier_details_backfill as backfill
+    from ge_core.harbor.attempt_outcome import ATTEMPT_FAILURE_KEY, ATTEMPT_OUTCOME_KEY
+
+    trial = await _stored_trial(session)
+    await _stored_crash_row(session, trial)
+    resolve = _resolver(tmp_path, trial)
+    _crash_retained_grade(tmp_path, trial)
+    concurrent = {"phase": "agent", "code": "agent_error", "message": None}
+    read = backfill._attested_details
+
+    async def read_then_ingest(*args, **kwargs):
+        """Another writer fails the attempt while this pass reads its files."""
+        details = await read(*args, **kwargs)
+        await session.execute(
+            sa.update(Trial)
+            .where(Trial.trial_id == trial.trial_id)
+            .values(
+                harbor_payload={
+                    **trial.harbor_payload,
+                    ATTEMPT_OUTCOME_KEY: "failed",
+                    ATTEMPT_FAILURE_KEY: concurrent,
+                }
+            )
+            .execution_options(synchronize_session=False)
+        )
+        return details
+
+    monkeypatch.setattr(backfill, "_attested_details", read_then_ingest)
+
+    report = await backfill.backfill_grader_refusals(
+        session, resolve, task_bundle_root=None, job_id=trial.job_id
+    )
+
+    assert report.refused == {}
+    await session.refresh(trial)
+    assert trial.harbor_payload[ATTEMPT_FAILURE_KEY] == concurrent
+
+
+async def _committed_refusals(isolated_engine, tmp_path: Path, count: int):
+    """*count* crashed grades committed in their own database, in trial id order, each
+    with its own retained tree; real commits, so a second transaction sees them."""
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from ge_api.db.session import SESSION_AUTOFLUSH
+    from ge_api.db.tables import User
+    from ge_core.ports.identity import Role
+
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=SESSION_AUTOFLUSH
+    )
+    async with factory() as seed:
+        seed.add(User(user_id="dev-admin", role=Role.ADMIN, display_name="Dev Admin"))
+        await seed.flush()
+        trials = sorted(
+            [await _stored_trial(seed) for _ in range(count)],
+            key=lambda trial: trial.trial_id,
+        )
+        for trial in trials:
+            await _stored_crash_row(seed, trial)
+        await seed.commit()
+    readers = {}
+    for index, trial in enumerate(trials):
+        readers[trial.trial_id] = _resolver(tmp_path / str(index), trial)
+        _crash_retained_grade(tmp_path / str(index), trial)
+    return factory, trials, readers
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
+async def test_each_refusal_commits_before_the_next_tree_read(
+    isolated_engine, tmp_path, attested, dry_run
+) -> None:
+    """Review (PR 1846): each candidate commits alone, so its lock is free during the
+    next tree read and a later error does not undo it. Red before: one transaction."""
+    from ge_core.harbor.attempt_outcome import ATTEMPT_OUTCOME_KEY
+
+    factory, (first, second), readers = await _committed_refusals(
+        isolated_engine, tmp_path, 2
+    )
+    probes: list[str] = []
+
+    async def resolve(trial_id: UUID) -> ResolvedTrialArtifacts | None:
+        """Read the first tree; at the second, take the first row, then fail."""
+        if trial_id == first.trial_id:
+            return await readers[trial_id](trial_id)
+        async with factory() as other, other.begin():
+            await other.execute(
+                sa.select(Trial.trial_id)
+                .where(Trial.trial_id == first.trial_id)
+                .with_for_update(key_share=True, nowait=True)
+            )
+        probes.append("free")
+        raise OSError("bucket unreachable")
+
+    async with factory() as session:
+        report = await backfill_module.backfill_grader_refusals(
+            session, resolve, task_bundle_root=None, dry_run=dry_run
+        )
+
+    assert probes == ["free"]
+    assert list(report.refused) == [first.trial_id]
+    assert report.failed_trial_ids == [second.trial_id]
+    async with factory() as check:
+        payload = await check.scalar(
+            sa.select(Trial.harbor_payload).where(Trial.trial_id == first.trial_id)
+        )
+    assert (ATTEMPT_OUTCOME_KEY in payload) is not dry_run
+
+
+async def test_a_writer_after_the_locked_reread_waits_for_the_refusal(
+    isolated_engine, tmp_path, attested, monkeypatch
+) -> None:
+    """Review (PR 1846): a second transaction cannot write the trial between the locked
+    re-read and its commit. Red without `with_for_update`: its update was lost."""
+    from sqlalchemy.exc import DBAPIError
+
+    from ge_core.harbor.attempt_outcome import ATTEMPT_FAILURE_KEY, ATTEMPT_OUTCOME_KEY
+
+    factory, [trial], readers = await _committed_refusals(isolated_engine, tmp_path, 1)
+    real = backfill_module.fail_stored_attempt
+    raced: list[str] = []
+
+    async def racing(session, locked, failure):
+        """Ingest tries to fail the attempt once the refusal pass has re-read it."""
+        async with factory() as other:
+            try:
+                await other.execute(
+                    sa.select(Trial.trial_id)
+                    .where(Trial.trial_id == trial.trial_id)
+                    .with_for_update(key_share=True, nowait=True)
+                )
+            except DBAPIError:
+                raced.append("waited")
+            else:
+                await other.execute(
+                    sa.update(Trial)
+                    .where(Trial.trial_id == trial.trial_id)
+                    .values(
+                        harbor_payload=Trial.harbor_payload.op("||")(
+                            {ATTEMPT_OUTCOME_KEY: "failed"}
+                        )
+                    )
+                )
+                await other.commit()
+                raced.append("wrote")
+        return await real(session, locked, failure)
+
+    monkeypatch.setattr(backfill_module, "fail_stored_attempt", racing)
+
+    async with factory() as session:
+        report = await backfill_module.backfill_grader_refusals(
+            session, readers[trial.trial_id], task_bundle_root=None
+        )
+
+    assert raced == ["waited"]
+    assert list(report.refused) == [trial.trial_id]
+    async with factory() as check:
+        payload = await check.scalar(
+            sa.select(Trial.harbor_payload).where(Trial.trial_id == trial.trial_id)
+        )
+    assert payload[ATTEMPT_FAILURE_KEY]["code"] == "verifier_not_scored"
+
+
+async def test_a_refusal_whose_write_fails_is_counted_only_as_failed(
+    session, users, tmp_path, attested, monkeypatch
+) -> None:
+    """Review (PR 1846): a refusal rolled back by an error is not reported as made.
+    Red before: the trial was in both `refused` and `failed_trial_ids`."""
+    trial = await _stored_trial(session)
+    await _stored_crash_row(session, trial)
+    resolve = _resolver(tmp_path, trial)
+    _crash_retained_grade(tmp_path, trial)
+
+    async def broken(*args, **kwargs):
+        """The write fails after the locked re-read."""
+        raise RuntimeError("connection lost")
+
+    monkeypatch.setattr(backfill_module, "fail_stored_attempt", broken)
+
+    report = await backfill_module.backfill_grader_refusals(
+        session, resolve, task_bundle_root=None, job_id=trial.job_id
+    )
+
+    assert report.refused == {}
+    assert report.failed_trial_ids == [trial.trial_id]
+
+
+async def test_a_candidate_whose_grader_files_are_gone_is_named_as_failed(
+    session, users, tmp_path, attested
+) -> None:
+    """Review (PR 1846): unread files may hide a refusal, so the CLI must stop. Red
+    before: the trial was neither refused nor failed, and the next passes ran."""
+    trial = await _stored_trial(session)
+    await _stored_crash_row(session, trial)
+
+    async def gone(trial_id: UUID) -> ResolvedTrialArtifacts | None:
+        """No retained tree is left for the trial."""
+        return None
+
+    report = await backfill_module.backfill_grader_refusals(
+        session, gone, task_bundle_root=None, job_id=trial.job_id
+    )
+
+    assert report.refused == {}
+    assert report.failed_trial_ids == [trial.trial_id]
+
+
+async def test_an_unattested_candidate_is_skipped_not_named_as_failed(
+    session, users, tmp_path, attested
+) -> None:
+    """Review (PR 1846): an unattested trial's files are never read, so a rerun cannot
+    clear it. Red before: it was named as failed on every run, blocking later passes."""
+    trial = await _stored_trial(session, authority="legacy_unverified")
+    await _stored_crash_row(session, trial)
+    resolve = _resolver(tmp_path, trial)
+    _crash_retained_grade(tmp_path, trial)
+
+    report = await backfill_module.backfill_grader_refusals(
+        session, resolve, task_bundle_root=None, job_id=trial.job_id
+    )
+
+    assert report.refused == {}
+    assert report.failed_trial_ids == []
+
+
+async def test_the_preview_locks_a_refused_trials_job_before_the_trial(
+    isolated_engine, tmp_path
+) -> None:
+    """Review (PR 1846): ingest locks a job, then its trial, so the preview takes them
+    in that order. Red before: the job was free while the preview held the trial."""
+    from sqlalchemy.exc import DBAPIError
+
+    from ge_core.harbor.attempt_outcome import AttemptFailure
+
+    factory, [trial], _ = await _committed_refusals(isolated_engine, tmp_path, 1)
+    failure = AttemptFailure("verifier", "verifier_not_scored", "crashed", True)
+    probes: list[str] = []
+
+    async with (
+        factory() as session,
+        backfill_module.preview_grader_refusals(session, {trial.trial_id: failure}),
+        factory() as ingest,
+    ):
+        try:
+            await ingest.execute(
+                sa.select(JobSubmission.job_id)
+                .where(JobSubmission.job_id == trial.job_id)
+                .with_for_update(key_share=True, nowait=True)
+            )
+        except DBAPIError:
+            probes.append("held")
+        else:
+            probes.append("free")
+
+    assert probes == ["held"]
+
+
+async def test_a_dry_run_prints_what_the_applied_run_then_does(
+    session, users, tmp_path, attested, monkeypatch, capsys
+) -> None:
+    """Review (PR 1846): a refused graded timeout leaves its job failed in both runs.
+    Red before: the dry run, with no refusal written, printed repaired_jobs=1."""
+    import contextlib
+    from argparse import Namespace
+    from types import SimpleNamespace
+
+    from test_attempt_outcome_backfill import _trial
+
+    from ge_api import cli
+    from ge_core.harbor.attempt_outcome import ATTEMPT_OUTCOME_KEY
+
+    job_id = uuid4()
+    finished = datetime(2026, 10, 7, tzinfo=UTC)
+    session.add(
+        JobSubmission(
+            job_id=job_id,
+            kind="harbor_run",
+            status="failed",
+            terminal_status="failed",
+            submitted_by="dev-admin",
+            harbor_job_config={},
+            finished_at=finished,
+        )
+    )
+    await session.flush()
+    session.add(Job(job_id=job_id, n_total_trials=1, n_errored_trials=1))
+    await session.flush()
+    trial = _trial(
+        412,
+        payload_extra={
+            "finished_at": finished.isoformat(),
+            "exception_info": {"exception_type": "AgentTimeoutError"},
+            "_ge_evidence_authority": "batch_attested",
+        },
+    )
+    trial.job_id, trial.finished_at = job_id, finished
+    trial.exception_type = "AgentTimeoutError"
+    session.add(trial)
+    await session.flush()
+    session.add(TrialReward(trial_id=trial.trial_id, dimension="reward", value=0.0))
+    await session.flush()
+    await _stored_crash_row(session, trial)
+    resolve = _resolver(tmp_path, trial)
+    _crash_retained_grade(tmp_path, trial)
+    trial_id = trial.trial_id  # the preview's rollback expires the loaded row
+
+    @contextlib.asynccontextmanager
+    async def session_scope():
+        """The test's own session; each commit is a savepoint inside it."""
+        yield session
+
+    monkeypatch.setattr(cli, "session_scope", session_scope)
+    monkeypatch.setattr(cli, "_admin_trial_resolver", lambda _name: resolve)
+    monkeypatch.setattr(cli, "build_object_storage", lambda _settings: None)
+    monkeypatch.setattr(cli, "get_settings", lambda: SimpleNamespace(bundle_root=None))
+    printed = []
+    for dry_run in (True, False):
+        args = Namespace(
+            limit=None,
+            job_id=job_id,
+            dry_run=dry_run,
+            after=None,
+            include_score_reasons=False,
+            include_graded_timeouts=True,
+            include_grader_refusals=True,
+        )
+        assert await cli._run_attempt_outcome_backfill(args) == 0
+        printed.append(capsys.readouterr().out)
+        payload = await session.scalar(
+            sa.select(Trial.harbor_payload).where(Trial.trial_id == trial_id)
+        )
+        assert (ATTEMPT_OUTCOME_KEY in payload) is not dry_run
+
+    preview, applied = printed
+    assert preview.replace("would reclassify", "reclassified") == applied
+    assert "repaired_jobs=0" in applied
+    status = await session.scalar(
+        sa.select(JobSubmission.status).where(JobSubmission.job_id == job_id)
+    )
+    assert status == RunStatus.FAILED

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from uuid import UUID, uuid4
@@ -20,7 +21,12 @@ from ge_api.db.tables import (
 from ge_core.metering.cost_classes import CostClass
 from ge_core.metering.payer import PAYER_RULE_VERSION, AttemptOutcome, Payer
 from ge_core.metering.usage import AmountKind, UsageSource
-from ge_worker.usage_allocate import allocate_usage, split_cents, write_billed
+from ge_worker.usage_allocate import (
+    allocate_usage,
+    split_cents,
+    write_billed,
+    write_estimates,
+)
 
 JOB = "c50ca9ba-6026-41cb-9d33-11a235d6316e"
 #: 2026-08-01 10:00 in Los Angeles, the bill's day.
@@ -519,3 +525,84 @@ async def test_a_pass_writes_exact_and_split_amounts_in_one_batch(
         sa.event.remove(isolated_engine.sync_engine, "before_cursor_execute", record)
 
     assert len(inserts) == 1
+
+
+async def test_a_pass_never_runs_a_subquery_once_per_row(
+    sessions, isolated_engine
+) -> None:
+    """With lists too big for `work_mem` to hash, no read of a pass plans a subquery
+    that Postgres runs again for each row."""
+    count = 3000
+    await _attempt(sessions, "ge-0-agent", 10)
+    await _bill(sessions, 100, batch_job_id="ge-0-agent", key="first")
+    async with sessions() as session, session.begin():
+        for sku, unit in (
+            ("N2 Instance Core running in Americas", "hour"),
+            ("N2 Instance Ram running in Americas", "gibibyte hour"),
+        ):
+            session.add(
+                ComputePrice(
+                    sku=sku,
+                    sku_id="x",
+                    region="us-east1",
+                    unit=unit,
+                    unit_price=Decimal("0.01"),
+                    effective_from=date(2026, 7, 1),
+                )
+            )
+        # Closed attempts 1..count with a line each, and as many lines again that no
+        # attempt answers.
+        await session.execute(
+            sa.text(
+                "WITH copies AS (INSERT INTO compute_usage_attempts"
+                " SELECT (jsonb_populate_record(t, jsonb_build_object("
+                " 'attempt_id', gen_random_uuid(),"
+                " 'attempt_key', 'ge-' || i || '-agent'))).*"
+                " FROM compute_usage_attempts t, generate_series(1, :count) i"
+                " RETURNING attempt_id)"
+                " INSERT INTO compute_usage_closes SELECT (jsonb_populate_record(c,"
+                " jsonb_build_object('attempt_id', copies.attempt_id))).*"
+                " FROM compute_usage_closes c, copies"
+            ),
+            {"count": count},
+        )
+        await session.execute(
+            sa.text(
+                "INSERT INTO compute_bill_lines SELECT (jsonb_populate_record(t,"
+                " jsonb_build_object('line_id', gen_random_uuid(),"
+                " 'line_key', 'k' || i, 'batch_job_id', 'ge-' || i || '-agent'))).*"
+                " FROM compute_bill_lines t, generate_series(1, 2 * :count) i"
+            ),
+            {"count": count},
+        )
+        # The pass itself writes every estimate and billed amount the plans then meet.
+        assert await write_estimates(session) == count + 1
+        assert await write_billed(session) == count + 1
+        for table in (ComputeUsageAttempt, ComputeBillLine, ComputeUsageAmount):
+            await session.execute(sa.text(f"ANALYZE {table.__tablename__}"))
+    reads: list[tuple[str, object]] = []
+
+    def record(conn, cursor, statement, parameters, *_) -> None:  # noqa: ANN001, ANN002
+        """Keep each read and its values."""
+        if statement.startswith("SELECT"):
+            reads.append((statement, parameters))
+
+    plans: list[str] = []
+    sa.event.listen(isolated_engine.sync_engine, "before_cursor_execute", record)
+    try:
+        async with sessions() as session, session.begin():
+            await session.execute(sa.text("SET LOCAL work_mem = '64kB'"))
+            assert await write_estimates(session) == 0
+            assert await write_billed(session) == 0
+            connection = await session.connection()
+            for statement, parameters in list(reads):
+                plan = await connection.exec_driver_sql(
+                    f"EXPLAIN {statement}", parameters
+                )
+                plans.append("\n".join(row[0] for row in plan))
+    finally:
+        sa.event.remove(isolated_engine.sync_engine, "before_cursor_execute", record)
+
+    assert plans
+    # A hashed subquery prints as `(hashed SubPlan 1)`, one run per row `(SubPlan 1)`.
+    assert not [plan for plan in plans if re.search(r"\(SubPlan \d+\)", plan)]

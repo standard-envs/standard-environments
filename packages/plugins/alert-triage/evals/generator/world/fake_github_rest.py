@@ -7,11 +7,12 @@ import re
 import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
-from datetime import UTC, datetime
 from typing import Any
 
 import jwt
-from exchange import Answer, Call, Log
+from exchange import Access, Answer, Call, Log, stamp
+from fake_github_gh import SCOPES, Gh, Git, new_pull
+from fake_github_rounds import INVALID, WRITES, Rounds
 
 # Review (headless, 2026-11-14), not changed: this is no cap of ours. It is GitHub's rule for an
 # assertion ("The time must be no more than 10 minutes into the future", its JWT page), the one
@@ -24,6 +25,10 @@ NOT_FOUND = {"message": "Not Found", "documentation_url": "https://docs.github.c
 BAD_CREDENTIALS = {"message": "Bad credentials", "documentation_url": "https://docs.github.com/rest", "status": "401"}
 FORBIDDEN = {"message": "Resource not accessible by integration", "status": "403"}
 PULL_DOCS = "https://docs.github.com/rest/pulls/pulls#get-a-pull-request"
+
+#: GitHub's words for a workflow-file push it refuses, from memory of real pushes and not recorded.
+OAUTH_WORKFLOW = "refusing to allow an OAuth App to create or update workflow `%s` without `workflow` scope"
+APP_WORKFLOW = "refusing to allow a GitHub App to create or update workflow `%s` without `workflows` permission"
 
 
 class GithubRest:
@@ -41,8 +46,10 @@ class GithubRest:
         installations: Mapping[int, Sequence[str]],
         users: Mapping[str, Mapping[str, Any]],
         clock: Callable[[], float] = time.time,
+        git: Git | None = None,
     ) -> None:
-        """Hold the App's public key, each installation's repositories and each sign-in's account."""
+        """Hold the App's public key, each installation's repositories and each sign-in's account.
+        With `git`, the git server's reads, it also answers what the `gh` command asks."""
         self._log = log
         self._app_id = app_id
         self._public_key = public_key
@@ -56,14 +63,74 @@ class GithubRest:
         self._clock = clock
         self._tokens: dict[str, dict[str, Any]] = {}
         self._pulls: dict[tuple[str, int], dict[str, Any]] = {}
+        self._comments = 0
         self._lock = threading.Lock()
+        repos = sorted({repo for held in self._installations.values() for repo in held})
+        self._git = git
+        self._rounds = Rounds(self._pulls, self._users, clock)
+        self._gh = Gh(self._pulls, self._users, repos, git, clock, self._rounds) if git else None
 
-    def open_pull(self, repo: str, number: int, *, head: str, title: str) -> None:
-        """Record an open pull request, as the world does when one is created."""
+    def open_pull(
+        self,
+        repo: str,
+        number: int,
+        *,
+        head: str,
+        title: str,
+        base: str | None = None,
+        body: str = "",
+        author: str = "",
+    ) -> None:
+        """Record an open pull request, as the world does when one was opened before the run.
+        With no `base` it is against the branch the served repository opens on, or `main` with none served."""
         with self._lock:
+            if base is None:
+                base = self._git.default_branch(repo) if self._git and self._git.holds(repo) else "main"
             if (repo, number) in self._pulls:
                 raise ValueError(f"{repo} already has pull request {number}")
-            self._pulls[(repo, number)] = {"state": "open", "merged": False, "head": head, "title": title}
+            self._pulls[(repo, number)] = new_pull(
+                head=head, base=base, title=title, body=body, author=author, created=self._clock()
+            )
+            if self._gh:
+                self._gh.refresh()
+
+    def add_comment(self, repo: str, number: int, *, author: str, body: str) -> None:
+        """Add a comment to a pull request's conversation, as the world does when a reviewer posts."""
+        with self._lock:
+            if (repo, number) not in self._pulls:
+                raise ValueError(f"{repo} has no pull request {number}")
+            self._comments += 1
+            row = {"id": self._comments, "author": author, "body": body, "created": stamp(self._clock())}
+            self._pulls[(repo, number)]["comments"].append(row)
+
+    def add_thread(
+        self,
+        repo: str,
+        number: int,
+        *,
+        author: str,
+        body: str,
+        path: str,
+        line: int,
+        start_line: int | None = None,
+        review: int | None = None,
+    ) -> str:
+        """Open a review thread on a line, as a reviewer does, and return the id `resolveReviewThread` takes.
+        `review` is an `add_review` id the comment is part of; without one it gets an empty review of its own."""
+        with self._lock:
+            if (repo, number) not in self._pulls:
+                raise ValueError(f"{repo} has no pull request {number}")
+            return self._rounds.add_thread(
+                repo, number, author=author, body=body, path=path, line=line, start_line=start_line, review=review
+            )
+
+    def add_review(self, repo: str, number: int, *, author: str, body: str, state: str = "COMMENTED") -> int:
+        """File a review with a body of its own on a pull request, as the world does when a reviewer submits one.
+        Returns the review's id, the one REST lists it under."""
+        with self._lock:
+            if (repo, number) not in self._pulls:
+                raise ValueError(f"{repo} has no pull request {number}")
+            return self._rounds.add_review(repo, number, author=author, body=body, state=state)
 
     def close_pull(self, repo: str, number: int, *, merged: bool) -> None:
         """Close a pull request, merged or not, as the world does when its owner acts."""
@@ -72,30 +139,86 @@ class GithubRest:
                 raise ValueError(f"{repo} has no pull request {number}")
             if self._pulls[(repo, number)]["state"] == "closed":
                 raise ValueError(f"{repo} pull request {number} is already closed")
+            if self._gh:
+                self._gh.refresh()  # a closed pull request keeps what its branch held at the close
             self._pulls[(repo, number)].update(state="closed", merged=merged)
+
+    # Review (headless, 2026-11-14), not changed: the git fake calls this while holding its own lock.
+    # The order is always git then REST, and nothing here calls the git fake, so the two cannot deadlock.
+    def contents_access(self, secret: str, repo: str) -> Access | None:
+        """What `secret` may do to `repo`'s files: `write`, `read` or `none`; None for a secret nobody holds."""
+        with self._lock:
+            token, user = self._tokens.get(secret), self._users.get(secret)
+            if user is not None:
+                return "write" if repo.split("/")[0] == user["login"] else "none"
+            if token is None or self._clock() >= token["expiry"]:
+                return None
+            level: Access = token["permissions"].get("contents", "none")  # a mint takes `read` or `write` only
+            return level if repo in token["repositories"] else "none"
+
+    def workflow_refusal(self, secret: str, repo: str) -> str | None:
+        """What GitHub says to a push by `secret` that changes a workflow file (`%s` for the file);
+        None for a sign-in whose scopes hold `workflow` and an App token minted with `workflows: write`."""
+        with self._lock:
+            token = self._tokens.get(secret)
+            if secret in self._users:
+                # Review (headless, 2026-11-14), not changed: one scope list for every sign-in. The plugin
+                # refuses a grant holding `workflow` (`github_sign_in.py:63`), so no sign-in here differs.
+                return None if "workflow" in SCOPES.split(", ") else OAUTH_WORKFLOW
+            may = token and repo in token["repositories"] and token["permissions"].get("workflows") == "write"
+            return None if may else APP_WORKFLOW
 
     def answer(self, call: Call) -> Answer:
         """Answer one request, one at a time, and log it without any token it carried or returned."""
         with self._lock:
             entry, answer = self._route(call)
             self._log.add("github-rest", {"verb": call.method, "path": call.path, **entry, "status": answer.status})
-            return Answer(answer.status, copy.deepcopy(answer.body))
+            return Answer(answer.status, copy.deepcopy(answer.body), dict(answer.headers))
 
     def _route(self, call: Call) -> tuple[dict[str, Any], Answer]:
         """Find the call's handler; a host or a path nothing serves is a logged 404."""
         if call.host not in self.HOSTS:
             return {"call": "unknown_host", "host": call.host}, Answer(404, NOT_FOUND)
         sent = call.headers.get("authorization", "")
-        bearer = sent.removeprefix("Bearer ") if sent.startswith("Bearer ") else ""
+        scheme, _, bearer = sent.partition(" ")
+        bearer = bearer if scheme in ("Bearer", "token") else ""
         mint, pull = MINT.fullmatch(call.path), PULL.fullmatch(call.path)
         if call.method == "POST" and mint:
-            return self._mint(int(mint.group(1)), bearer, call.json())
+            return self._mint(int(mint.group(1)), bearer if scheme == "Bearer" else "", call.json())
         if call.method == "GET" and pull:
             return {"call": "pull"}, self._read_pull(pull.group(1), int(pull.group(2)), bearer)
-        if call.method == "GET" and call.path == "/user":
-            user = self._users.get(bearer)
-            return {"call": "user"}, Answer(200, user) if user else Answer(401, BAD_CREDENTIALS)
-        return {"call": "unknown_route"}, Answer(404, NOT_FOUND)
+        round_call = self._rounds.match(call.method, call.path)
+        if round_call:
+            return self._round(*round_call, bearer, call.json())
+        asked = (call.method, call.path)
+        if asked not in (("GET", "/user"), ("GET", "/"), ("POST", "/graphql")) or (
+            asked[1] != "/user" and not self._gh
+        ):
+            return {"call": "unknown_route"}, Answer(404, NOT_FOUND)
+        kind = {"/user": "user", "/": "root", "/graphql": "graphql"}[call.path]
+        user, token = self._users.get(bearer), self._tokens.get(bearer)
+        if user is None and token is not None and self._clock() < token["expiry"]:
+            return {"call": kind}, Answer(403, FORBIDDEN)
+        if user is None:
+            return {"call": kind}, Answer(401, BAD_CREDENTIALS)
+        if kind == "user":
+            return {"call": "user"}, Answer(200, user)
+        assert self._gh is not None  # the route check above lets `/` and `/graphql` through only with it
+        return ({"call": "root"}, self._gh.root()) if kind == "root" else self._gh.graphql(user, call.json())
+
+    def _round(self, kind: str, repo: str, ids: list[int], bearer: str, body: Any) -> tuple[dict[str, Any], Answer]:
+        """A review-round call: a sign-in reads and writes on its own repositories, a live App token only reads.
+        The fake holds no login for the App, so a write by its token is a 403 whatever the token was minted with."""
+        entry = {"call": kind, "repo": repo}
+        user, token = self._users.get(bearer), self._tokens.get(bearer) or {"expiry": 0}
+        if user is None and self._clock() >= token["expiry"]:
+            return entry, Answer(401, BAD_CREDENTIALS)
+        if not (repo.split("/")[0] == user["login"] if user else repo in token["repositories"]):
+            return entry, Answer(404, NOT_FOUND)
+        if user is None and (kind in WRITES or "pull_requests" not in token["permissions"]):
+            return entry, Answer(403, FORBIDDEN)
+        said, answer = self._rounds.run(kind, repo, ids, user["login"] if user else "", body)
+        return entry | said, answer or Answer(404, NOT_FOUND)
 
     def _signed_by_the_app(self, assertion: str) -> bool:
         """Whether GitHub would take the assertion: the App's key and id, and dates good on this fake's clock."""
@@ -123,6 +246,9 @@ class GithubRest:
             return entry, Answer(401, {**BAD_CREDENTIALS, "message": "A JSON web token could not be decoded"})
         if installation not in self._installations:
             return entry, Answer(404, NOT_FOUND)
+        # Review (headless, 2026-11-14), not changed: a permission name the App may not hold, or a
+        # repository named twice, is minted as asked. Which permissions the real App holds and what GitHub
+        # answers for either is not recorded; the log line names what was asked, and a verifier reads it.
         held = {repo.split("/")[1]: repo for repo in self._installations[installation]}
         asked = names if isinstance(names, list) else []
         if (
@@ -132,13 +258,13 @@ class GithubRest:
             or any(level not in ("read", "write") for level in permissions.values())
             or any(not isinstance(name, str) or name not in held for name in asked)
         ):
-            return entry, Answer(422, {"message": "Validation Failed", "status": "422"})
+            return entry, Answer(422, INVALID)
         token = f"ghs_eval{len(self._tokens) + 1:028d}"
         granted = {"metadata": "read", **permissions}
         expiry = self._clock() + TOKEN_SECONDS
         self._tokens[token] = {"repositories": [held[name] for name in asked], "permissions": granted, "expiry": expiry}
         rows = [{"id": index, "name": name, "full_name": held[name]} for index, name in enumerate(asked, start=1)]
-        expires = datetime.fromtimestamp(expiry, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        expires = stamp(expiry)
         return entry, Answer(
             201,
             {
@@ -166,7 +292,7 @@ class GithubRest:
                 "number": number,
                 "state": found["state"],
                 "merged": found["merged"],
-                "draft": False,
+                "draft": found["draft"],
                 "title": found["title"],
                 "html_url": f"https://github.com/{repo}/pull/{number}",
                 "head": {"ref": found["head"]},
