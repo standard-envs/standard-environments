@@ -180,7 +180,7 @@ test("an unfinished row shows no coverage note; screen readers and the usage tit
   const spoken = tasks.querySelectorAll(".srOnly");
   assert.equal(spoken.length, 1);
   assert.equal(spoken[0].textContent.trim(), "Tokens, time, cost: 1 task only", "a screen reader still tells this row apart");
-  assert.match(tasks.textContent, /^1\/\d+ Tokens, time, cost: 1 task only$/, "review: the sentence must not run into the count");
+  assert.match(tasks.textContent, /^1\/\d+ Tokens, time, cost: 1 task only$/, "the sentence must not run into the count");
   assert.equal(done.querySelectorAll("td")[4].querySelectorAll(".srOnly").length, 0);
   for (const usage of [...partial.querySelectorAll("td")].slice(5, 8)) {
     assert.match(usage.title, /Summed over 1 of \d+ tasks, with no complete round/);

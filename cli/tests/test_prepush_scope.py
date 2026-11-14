@@ -1802,6 +1802,13 @@ def test_the_app_brand_mark_also_runs_the_landing_package() -> None:
     assert gate.node_packages(["web/src/components/brand-mark.tsx"]) == ["landing/"]
 
 
+def test_the_app_sector_hues_also_run_the_landing_package() -> None:
+    """Changing web's sector hues runs landing, whose test checks the pie's copy."""
+    assert gate.node_packages(["web/src/components/analyze-board/board-theme.ts"]) == [
+        "landing/"
+    ]
+
+
 def test_execute_gate_runs_the_landing_check_and_tests(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

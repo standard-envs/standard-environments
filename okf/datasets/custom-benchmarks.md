@@ -450,6 +450,23 @@ those cells' titles still say they were summed over the covered tasks with no co
 task's stored title under its name only when the two differ, where the app always shows both. Each task's graded runs
 scroll sideways in a frame of their own.
 
+On every lane, the page draws the listing's `analysis` part (written by the worker, PR #1849) as an Analysis section
+between the leaderboard and the task list, through `landing/src/lib/public-benchmark/analysis.ts`. With no `analysis` part
+the section is absent, and so it is for a part whose `domains` is empty because no task has a domain label: that part has
+no slice to draw and reports nothing. The part is read as the writer stored it, like every other part, with no validator. The tables draw
+first, and a part the section cannot draw hides only the section and reports with `console.error`. A pie counts each domain's
+tasks, and its centre counts only the labelled tasks. A line under it says how many tasks have no domain and that the pie
+leaves them out. The domain with the most tasks is picked on load, and a click on its button or slice picks another. A bar
+chart shows each model's mean on one listed capability of the picked domain, `means[i]` belonging to `models[i]`. A model
+with no entry has no bar, and a partial one reads "scored on 3 of 10 tasks", never "ran". A domain with no listed capability
+says so instead of bars, and so does a listed capability that no model has a score on. The section's sub-line, "Charts update when a run finishes.", states the hold: while a run on a
+member's family is going, the writer keeps the part's figures from before it while the leaderboard above moves. A live update
+keeps the domain and capability on screen, whether the reader picked them or they were the defaults, while they exist, and
+redraws the charts in place, so a domain that grows past the shown one does not take its place. The ECharts code loads only
+when the section comes within 300px of the screen (`landing/DESIGN.md` § Charts). If that code cannot load or start, the
+section stays: the scores show as a visible table in place of the bars, the pie's empty ring is hidden, and code that never
+loaded is fetched again when the part next changes.
+
 The worker refreshes a listing at the end of a benchmark's rebuild pass (`refresh_listed`), in its own transaction,
 after the watched-group check and even when that check raised, so a launch that keeps breaking cannot hold the page
 back. A refresh failure raises for the pass's retry and keeps `refreshed_at`, so an admin sees the stale time and presses "Refresh public page"; a `ge-ingest` command that fails its refresh logs that step. A pass locks its listing row (`FOR NO KEY UPDATE`) before it reads, so the worker's pass and a command's run in turn and the later one builds on what the first committed; the weaker lock leaves the row's key check free, so the status trigger can insert a listing's first `status` part while a pass holds it. A pass rewrites only the parts whose content changed. A leaderboard rebuild is gated on a digest
