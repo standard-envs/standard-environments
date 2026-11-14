@@ -368,3 +368,13 @@ def test_an_app_token_with_contents_write_pushes_to_its_own_repository_only(worl
 
     assert world.fake.refs(REPO)["refs/heads/main"] == tip
     assert len([line for line in world.git_lines() if line["call"] == "push"]) == 1
+
+
+def test_a_token_minted_without_contents_cannot_see_the_repository(world):
+    """A grant for pull requests alone is no grant for the files."""
+    token = world.app_token(REPO, {"pull_requests": "read"})
+
+    done = git(world.tmp, *with_header(world.remote, token), "ls-remote", world.remote, check=False)
+
+    assert done.returncode != 0 and "Repository not found" in done.stderr
+    assert [(line["call"], line["status"]) for line in world.git_lines()] == [("refs", 404)]
