@@ -319,6 +319,17 @@ def test_mints_arriving_together_each_get_a_token_that_works_for_its_own_reposit
         assert fake.answer(Call("GET", "api.github.com", f"/repos/{repo}/pulls/1", headers, b"")).status == 200
 
 
+def test_an_installation_token_asking_who_it_is_gets_a_403_and_not_bad_credentials(wired):
+    """A live App token is a good credential that may not read an account; a bad one stays 401."""
+    token = wired.app().token(REPO, READ)
+
+    live = wired.fake.answer(Call("GET", "api.github.com", "/user", {"authorization": f"Bearer {token}"}, b""))
+    wired.now += 3601
+    dead = wired.fake.answer(Call("GET", "api.github.com", "/user", {"authorization": f"Bearer {token}"}, b""))
+
+    assert [live.status, dead.status] == [403, 401]
+
+
 def test_an_assertion_issued_in_the_future_is_refused(wired):
     """`iat` ahead of the fake's clock mints nothing, though the rest of the assertion is good."""
     ahead = int(wired.now) + 60

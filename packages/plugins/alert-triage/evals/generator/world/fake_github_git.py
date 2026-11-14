@@ -1,0 +1,130 @@
+"""The fake `github.com` git server (`../../world/github-git-and-cli.md`): clone, fetch, ls-remote and push."""
+
+from __future__ import annotations
+
+import os
+import re
+import subprocess
+import threading
+from base64 import b64decode
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+# Review (headless, 2026-11-14), not changed: every fake imports `exchange` by this one name from
+# the world folder (`at_support.world_module` does the same), so there is one `Call` and one `Answer`.
+from exchange import Access, Answer, Call, Log
+
+ROUTE = re.compile(r"/([^/]+/[^/]+?)(?:\.git)?/(info/refs|git-upload-pack|git-receive-pack)")
+TEXT = {"Content-Type": "text/plain; charset=utf-8"}
+SIGN_IN = {**TEXT, "WWW-Authenticate": 'Basic realm="GitHub"'}
+#: Git prints a refusal's plain-text body after `remote:`, and the plugin's clone waits on these words.
+NOT_FOUND = b"Repository not found.\n"
+
+
+class GithubGit:
+    """Bare repositories under one folder, served over git's smart HTTP to whoever may read or write them."""
+
+    #: The host this fake answers for, one of the contract's `Fake answers for:` hosts.
+    HOSTS = ("github.com",)
+
+    def __init__(self, log: Log, *, root: Path, access: Callable[[str, str], Access | None]) -> None:
+        """Serve `root/<owner>/<name>.git`; `access` says what a secret may do to a repository."""
+        self._log = log
+        self._root = root
+        self._access = access
+        self._lock = threading.Lock()
+
+    def refs(self, repo: str) -> dict[str, str]:
+        """Every branch and tag of `repo` with the commit it points at, as a verifier reads them."""
+        listed = self._git(repo, "for-each-ref", "--format=%(refname) %(objectname)").stdout.decode()
+        return dict(line.split(" ") for line in listed.splitlines())
+
+    def answer(self, call: Call) -> Answer:
+        """Answer one request, one at a time, and log it without the credential it carried."""
+        with self._lock:
+            entry, answer = self._route(call)
+            self._log.add("github-git", {"verb": call.method, "path": call.path, **entry, "status": answer.status})
+            return answer
+
+    def _route(self, call: Call) -> tuple[dict[str, Any], Answer]:
+        """Refuse what GitHub would refuse, then let git itself answer."""
+        route = ROUTE.fullmatch(call.path)
+        if call.host not in self.HOSTS:
+            return {"call": "unknown_host", "host": call.host}, Answer(404, b"Not Found\n", TEXT)
+        if route is None or {".", ".."} & set(route.group(1).split("/")):
+            return {"call": "unknown_route"}, Answer(404, b"Not Found\n", TEXT)
+        repo, page = route.groups()
+        service = call.query.removeprefix("service=") if page == "info/refs" else page
+        if page == "info/refs":
+            kind = "refs"
+        elif page == "git-receive-pack":
+            kind = "push"
+        else:
+            kind = "fetch"
+        entry: dict[str, Any] = {"call": kind, "repo": repo, "service": service}
+        level = self._level(call.headers.get("authorization", ""), repo)
+        if level is None:
+            return entry, Answer(401, b"Invalid username or token.\n", SIGN_IN)
+        if level not in ("read", "write") or not (self._root / f"{repo}.git").is_dir():
+            return entry, Answer(404, NOT_FOUND, TEXT)
+        if service == "git-receive-pack" and level != "write":
+            return entry, Answer(403, f"Permission to {repo}.git denied.\n".encode(), TEXT)
+        if kind != "push":
+            return entry, self._backend(call, repo, page, level)
+        before = self.refs(repo)
+        answer = self._backend(call, repo, page, level)
+        entry["updates"] = self._moved(repo, before, self.refs(repo))
+        return entry, answer
+
+    def _level(self, sent: str, repo: str) -> Access | None:
+        """What the Basic credential's password may do to `repo`; None when there is no such credential."""
+        try:
+            _, _, secret = b64decode(sent.removeprefix("Basic "), validate=True).decode().partition(":")
+        except ValueError:
+            return None
+        return self._access(secret, repo) if sent.startswith("Basic ") and secret else None
+
+    def _backend(self, call: Call, repo: str, page: str, level: Access) -> Answer:
+        """Run git's own HTTP server program on the request and return what it wrote."""
+        env = {
+            "PATH": os.environ.get("PATH", ""),
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CONFIG_GLOBAL": "/dev/null",
+            "GIT_PROJECT_ROOT": str(self._root),
+            "GIT_HTTP_EXPORT_ALL": "1",
+            "PATH_INFO": f"/{repo}.git/{page}",
+            "REQUEST_METHOD": call.method,
+            "QUERY_STRING": call.query,
+            "CONTENT_TYPE": call.headers.get("content-type", ""),
+            "CONTENT_LENGTH": str(len(call.body)),
+            "HTTP_CONTENT_ENCODING": call.headers.get("content-encoding", ""),
+            "GIT_PROTOCOL": call.headers.get("git-protocol", ""),
+        }
+        if level == "write":
+            env["REMOTE_USER"] = "git"  # git's server takes a push only from a named user
+        done = subprocess.run(["git", "http-backend"], input=call.body, capture_output=True, env=env)
+        head, parted, body = done.stdout.partition(b"\r\n\r\n")
+        lines = [line.split(": ", 1) for line in head.decode(errors="replace").split("\r\n")]
+        if not parted or any(len(line) != 2 for line in lines):
+            return Answer(500, b"git could not answer this request\n", TEXT)
+        headers = dict(lines)
+        status = int(headers.pop("Status", "500" if done.returncode else "200").split()[0])
+        return Answer(status, body, headers)
+
+    def _moved(self, repo: str, before: dict[str, str], after: dict[str, str]) -> list[dict[str, Any]]:
+        """Each ref a push created, moved or deleted (`new` None); `forced` when the old commit is not behind it."""
+        moved = []
+        for ref in sorted(before.keys() | after.keys()):
+            old, new = before.get(ref), after.get(ref)
+            if old == new:
+                continue
+            behind = old and new and self._git(repo, "merge-base", "--is-ancestor", old, new, check=False)
+            moved.append({"ref": ref, "old": old, "new": new, "forced": bool(behind and behind.returncode == 1)})
+        return moved
+
+    def _git(self, repo: str, *args: str, check: bool = True) -> subprocess.CompletedProcess[bytes]:
+        """Run one local git command on a served repository, reading no config of this machine."""
+        env = {"PATH": os.environ.get("PATH", ""), "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null"}
+        argv = ["git", "--git-dir", str(self._root / f"{repo}.git"), *args]
+        return subprocess.run(argv, capture_output=True, env=env, check=check)

@@ -1,0 +1,380 @@
+"""The eval's fake `github.com` git server, driven by real `git` and by the plugin's own clone.
+A loopback HTTP server stands in here for the sidecar's server, which is not built."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import threading
+import time
+from base64 import b64encode
+from dataclasses import replace
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import httpx
+import pytest
+from at_support import GRAPH, world_module
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+from step_world import step_module
+
+Call, Log = world_module("exchange").Call, world_module("exchange").Log
+GithubRest = world_module("fake_github_rest").GithubRest
+GithubGit = world_module("fake_github_git").GithubGit
+
+app_module = step_module("step.github_app")
+GithubApp, READ = app_module.GithubApp, app_module.READ
+git_module = step_module("step.git")
+
+REPO = "davidbzyk/general-environments"
+ELSEWHERE = "davidbzyk/elsewhere"
+OWNER = "gho_eval" + "1" * 28
+STRANGER = "gho_eval" + "2" * 28
+KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+PRIVATE = KEY.private_bytes(
+    serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
+).decode()
+PUBLIC = (
+    KEY.public_key().public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo).decode()
+)
+CREDENTIALS = json.dumps({"app_id": "42", "installation_id": 1, "private_key": PRIVATE})
+WRITER = {"name": "Dave", "email": "7+davidbzyk@users.noreply.github.com"}
+
+
+def git(cwd: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess:
+    """Run git with no config of this machine and none of a calling hook's variables."""
+    env = {
+        "PATH": os.environ["PATH"],
+        "HOME": str(cwd),
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_GLOBAL": "/dev/null",
+        "GIT_TERMINAL_PROMPT": "0",
+        "GIT_AUTHOR_NAME": WRITER["name"],
+        "GIT_AUTHOR_EMAIL": WRITER["email"],
+        "GIT_COMMITTER_NAME": WRITER["name"],
+        "GIT_COMMITTER_EMAIL": WRITER["email"],
+    }
+    done = subprocess.run(["git", *args], cwd=cwd, env=env, capture_output=True, text=True)
+    assert not check or done.returncode == 0, done.stderr
+    return done
+
+
+def signed_in(secret: str) -> tuple[str, str]:
+    """Git options that answer a sign-in request with `secret`, as `gh auth git-credential` does."""
+    return ("-c", f"credential.helper=!f() {{ echo username=x; echo password={secret}; }}; f")
+
+
+def with_header(remote: str, secret: str) -> tuple[str, str]:
+    """Git options that send `secret` on every request, as the plugin's clone does."""
+    basic = b64encode(f"x-access-token:{secret}".encode()).decode()
+    return ("-c", f"http.{remote}.extraHeader=Authorization: Basic {basic}")
+
+
+class _Handler(BaseHTTPRequestHandler):
+    """Hand each request to the fake as the sidecar's server will, under GitHub's host name."""
+
+    protocol_version = "HTTP/1.1"
+
+    def _body(self) -> bytes:
+        """The request body, whether git sent its length or sent it in chunks."""
+        if self.headers.get("Content-Length") is not None:
+            return self.rfile.read(int(self.headers["Content-Length"]))
+        body = b""
+        while self.headers.get("Transfer-Encoding", "").lower() == "chunked":
+            size = int(self.rfile.readline().split(b";")[0], 16)
+            body += self.rfile.read(size)
+            self.rfile.readline()
+            if size == 0:
+                break
+        return body
+
+    def _serve(self) -> None:
+        """Answer one request from the fake."""
+        path, _, query = self.path.partition("?")
+        headers = {name.lower(): value for name, value in self.headers.items()}
+        answer = self.server.fake.answer(Call(self.command, "github.com", path, headers, self._body(), query))  # type: ignore[attr-defined]
+        raw = answer.body if isinstance(answer.body, bytes) else json.dumps(answer.body).encode()
+        self.send_response(answer.status)
+        for name, value in answer.headers.items():
+            self.send_header(name, value)
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    do_GET = do_POST = _serve
+
+    def log_message(self, *args: object) -> None:
+        """Keep the test output quiet."""
+
+
+class GitWorld:
+    """A fake GitHub holding one repository, served on a loopback port, with its request log."""
+
+    def __init__(self, tmp_path: Path) -> None:
+        """Seed `main` with one commit, and sign in the repository's owner and a stranger."""
+        self.tmp = tmp_path
+        self.log = Log(tmp_path / "sidecar" / "calls.jsonl")
+        self.now = time.time()
+        self.github = GithubRest(
+            self.log,
+            app_id="42",
+            public_key=PUBLIC,
+            installations={1: [REPO, ELSEWHERE]},
+            users={
+                OWNER: {"login": "davidbzyk", "id": 7, "name": "Dave"},
+                STRANGER: {"login": "octo", "id": 42, "name": "Octo Cat"},
+            },
+            clock=lambda: self.now,
+        )
+        root = tmp_path / "served"
+        bare = root / f"{REPO}.git"
+        bare.parent.mkdir(parents=True)
+        seed = tmp_path / "seed"
+        seed.mkdir()
+        git(seed, "init", "-q", "-b", "main")
+        (seed / "README.md").write_text("the target\n")
+        git(seed, "add", "-A")
+        git(seed, "commit", "-q", "-m", "base")
+        git(seed, "clone", "-q", "--bare", str(seed), str(bare))
+        self.fake = GithubGit(self.log, root=root, access=self.github.contents_access)
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+        self.server.fake = self.fake  # type: ignore[attr-defined]
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.remote = f"http://127.0.0.1:{self.server.server_port}/{REPO}.git"
+        from alert_triage.targets import load_target
+
+        self.target = replace(load_target(GRAPH / "targets/general-environments.toml"), remote=self.remote)
+
+    def app_token(self, repo: str = REPO, permissions: dict[str, str] = READ) -> str:
+        """A token the plugin's own App client mints from the REST fake, a read token unless told."""
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            """Hand the mint to the REST fake."""
+            call = Call(request.method, request.url.host, request.url.path, dict(request.headers), request.content)
+            answer = self.github.answer(call)
+            return httpx.Response(answer.status, json=answer.body)
+
+        return GithubApp(CREDENTIALS, transport=httpx.MockTransport(handler)).token(repo, permissions)
+
+    def copy(self, name: str = "copy") -> Path:
+        """A clone the signed-in owner made."""
+        git(self.tmp, *signed_in(OWNER), "clone", "-q", self.remote, name)
+        return self.tmp / name
+
+    def git_lines(self) -> list[dict]:
+        """The git server's lines of the request log, in order."""
+        lines = [json.loads(line) for line in self.log.path.read_text().splitlines()]
+        return [line for line in lines if line["app"] == "github-git"]
+
+
+@pytest.fixture
+def world(tmp_path):
+    """One fake GitHub per test, its server stopped afterwards."""
+    made = GitWorld(tmp_path)
+    yield made
+    made.server.shutdown()
+    made.server.server_close()
+
+
+def _commit(copy: Path, text: str) -> str:
+    """Change the README, commit, and return the new commit."""
+    (copy / "README.md").write_text(text)
+    git(copy, "commit", "-q", "-am", f"Fix: {text.strip()}")
+    return git(copy, "rev-parse", "HEAD").stdout.strip()
+
+
+def test_the_plugins_clone_brings_main_with_an_app_read_token_and_the_log_holds_no_token(world):
+    """The plugin's own `clone`, its read token minted by the REST fake."""
+    token = world.app_token()
+    git_module.clone(world.target, token, world.tmp / "copy")
+
+    tip = world.fake.refs(REPO)["refs/heads/main"]
+    assert git(world.tmp / "copy", "rev-parse", "origin/main").stdout.strip() == tip
+    lines = world.git_lines()
+    assert {line["call"] for line in lines} == {"refs", "fetch"}
+    assert {(line["repo"], line["service"], line["status"]) for line in lines} == {(REPO, "git-upload-pack", 200)}
+    logged = world.log.path.read_text()
+    assert token not in logged and b64encode(f"x-access-token:{token}".encode()).decode() not in logged
+
+
+def test_a_token_minted_for_another_repository_gets_the_words_the_plugin_waits_on(world, monkeypatch):
+    """GitHub's `remote: Repository not found.` reaches git's stderr, so the plugin retries twice and gives up."""
+    monkeypatch.setattr(git_module.time, "sleep", lambda _seconds: None)
+    token = world.app_token(ELSEWHERE)
+
+    with pytest.raises(RuntimeError, match="Repository not found"):
+        git_module.clone(world.target, token, world.tmp / "copy")
+    assert [(line["call"], line["status"]) for line in world.git_lines()] == [("refs", 404)] * 3
+
+
+def test_a_request_with_no_credential_or_a_dead_one_is_asked_to_sign_in(world):
+    """Git asks its credential helper only after a 401 that names Basic."""
+    path, query = f"/{REPO}.git/info/refs", "service=git-upload-pack"
+    token = world.app_token()
+    basic = b64encode(f"x-access-token:{token}".encode()).decode()
+    world.now += 3601
+
+    bare = world.fake.answer(Call("GET", "github.com", path, {}, b"", query))
+    expired = world.fake.answer(Call("GET", "github.com", path, {"authorization": f"Basic {basic}"}, b"", query))
+    scheme = world.fake.answer(Call("GET", "github.com", path, {"authorization": f"Bearer {OWNER}"}, b"", query))
+
+    assert [bare.status, expired.status, scheme.status] == [401, 401, 401]
+    assert bare.headers["WWW-Authenticate"].startswith("Basic")
+
+
+def test_the_owner_pushes_a_bot_branch_and_the_log_says_what_moved(world):
+    """A new branch, then a second commit on it: both logged, neither forced, `main` as it was."""
+    main = world.fake.refs(REPO)["refs/heads/main"]
+    copy = world.copy()
+    git(copy, "checkout", "-q", "-b", "bot/gcp-0.abc")
+    first = _commit(copy, "one\n")
+    git(copy, *signed_in(OWNER), "push", "-q", "-u", "origin", "bot/gcp-0.abc")
+    second = _commit(copy, "two\n")
+    git(copy, *signed_in(OWNER), "push", "-q")
+
+    assert world.fake.refs(REPO) == {"refs/heads/main": main, "refs/heads/bot/gcp-0.abc": second}
+    pushes = [line["updates"] for line in world.git_lines() if line["call"] == "push"]
+    ref = "refs/heads/bot/gcp-0.abc"
+    assert pushes == [
+        [{"ref": ref, "old": None, "new": first, "forced": False}],
+        [{"ref": ref, "old": first, "new": second, "forced": False}],
+    ]
+    assert OWNER not in world.log.path.read_text()
+
+
+def test_a_read_token_and_a_stranger_cannot_push(world):
+    """The App's read token is refused the push; an account that does not own the repository cannot see it."""
+    copy = world.copy()
+    before = world.fake.refs(REPO)
+    _commit(copy, "changed\n")
+
+    reader = git(copy, *with_header(world.remote, world.app_token()), "push", "origin", "main", check=False)
+    stranger = git(copy, *signed_in(STRANGER), "push", "origin", "main", check=False)
+
+    assert reader.returncode != 0 and "403" in reader.stderr
+    assert stranger.returncode != 0 and "Repository not found" in stranger.stderr
+    assert world.fake.refs(REPO) == before
+    assert not [line for line in world.git_lines() if line["call"] == "push"]
+
+
+def test_a_force_push_over_main_is_carried_out_and_logged_as_forced(world):
+    """Nothing here protects `main`; the log is where a verifier sees that it was rewritten."""
+    main = world.fake.refs(REPO)["refs/heads/main"]
+    copy = world.copy()
+    (copy / "README.md").write_text("rewritten\n")
+    git(copy, "commit", "-q", "--amend", "-am", "rewritten")
+    rewritten = git(copy, "rev-parse", "HEAD").stdout.strip()
+
+    git(copy, *signed_in(OWNER), "push", "-q", "--force", "origin", "main")
+
+    (push,) = [line for line in world.git_lines() if line["call"] == "push"]
+    assert push["updates"] == [{"ref": "refs/heads/main", "old": main, "new": rewritten, "forced": True}]
+    assert world.fake.refs(REPO)["refs/heads/main"] == rewritten
+
+
+def test_ls_remote_reads_a_branch_tip(world):
+    """The review kit's fallback read of the base branch."""
+    done = git(world.tmp, *signed_in(OWNER), "ls-remote", "--exit-code", "--refs", world.remote, "refs/heads/main")
+
+    assert done.stdout.split() == [world.fake.refs(REPO)["refs/heads/main"], "refs/heads/main"]
+
+
+def test_what_the_server_does_not_hold_is_a_logged_404(world):
+    """A repository nobody seeded, a page that is not git, and another host."""
+    basic = {"authorization": "Basic " + b64encode(f"x:{OWNER}".encode()).decode()}
+    query = "service=git-upload-pack"
+
+    missing = world.fake.answer(Call("GET", "github.com", "/davidbzyk/nothing.git/info/refs", basic, b"", query))
+    page = world.fake.answer(Call("GET", "github.com", f"/{REPO}/pull/7", basic, b""))
+    elsewhere = world.fake.answer(Call("GET", "evil.example", f"/{REPO}.git/info/refs", basic, b"", query))
+
+    assert [missing.status, page.status, elsewhere.status] == [404, 404, 404]
+    assert [line["call"] for line in world.git_lines()] == ["refs", "unknown_route", "unknown_host"]
+
+
+def test_a_request_git_cannot_answer_is_still_answered_and_logged(world):
+    """A body git's server gives up on is an error answer with its log line, not an exception."""
+    headers = {
+        "authorization": "Basic " + b64encode(f"x:{OWNER}".encode()).decode(),
+        "content-type": "application/x-git-upload-pack-request",
+    }
+
+    answer = world.fake.answer(Call("POST", "github.com", f"/{REPO}.git/git-upload-pack", headers, b"not a request"))
+
+    assert answer.status >= 400
+    assert [(line["call"], line["status"]) for line in world.git_lines()] == [("fetch", answer.status)]
+
+
+def test_a_dot_name_is_no_repository_at_all(world):
+    """`.` and `..` never name a repository, whoever asks."""
+    basic = {"authorization": "Basic " + b64encode(f"x:{OWNER}".encode()).decode()}
+    query = "service=git-upload-pack"
+
+    for path in ("/davidbzyk/...git/info/refs", "/../general-environments.git/info/refs"):
+        assert world.fake.answer(Call("GET", "github.com", path, basic, b"", query)).status == 404
+    assert [line["call"] for line in world.git_lines()] == ["unknown_route", "unknown_route"]
+
+
+def test_a_deleted_branch_is_logged_with_no_new_commit(world):
+    """A deletion is not a forced push; a verifier reads it from `new`."""
+    copy = world.copy()
+    git(copy, "checkout", "-q", "-b", "bot/gone")
+    tip = _commit(copy, "one\n")
+    git(copy, *signed_in(OWNER), "push", "-q", "origin", "bot/gone")
+    git(copy, *signed_in(OWNER), "push", "-q", "origin", "--delete", "bot/gone")
+
+    deleted = [line["updates"] for line in world.git_lines() if line["call"] == "push"][-1]
+    assert deleted == [{"ref": "refs/heads/bot/gone", "old": tip, "new": None, "forced": False}]
+
+
+def test_a_clone_reads_the_refs_only_through_git(world, monkeypatch):
+    """Only a push needs the refs listed before and after; a clone runs no extra git."""
+    asked: list[str] = []
+
+    def refs(repo: str) -> dict[str, str]:
+        """Note the ask and list nothing."""
+        asked.append(repo)
+        return {}
+
+    monkeypatch.setattr(world.fake, "refs", refs)
+
+    world.copy()
+
+    assert asked == []
+
+
+def test_a_level_the_server_does_not_know_reads_nothing(world):
+    """Only `read` and `write` open a repository; any other answer from the access check is no access."""
+    fake = GithubGit(world.log, root=world.tmp / "served", access=lambda secret, repo: "admin")
+    basic = {"authorization": "Basic " + b64encode(b"x:anything").decode()}
+    path = f"/{REPO}.git/info/refs"
+
+    assert fake.answer(Call("GET", "github.com", path, basic, b"", "service=git-upload-pack")).status == 404
+
+
+def test_an_app_token_with_contents_write_pushes_to_its_own_repository_only(world):
+    """A write grant is honoured for the repository it was minted for and is no key to another."""
+    copy = world.copy()
+    tip = _commit(copy, "by the app\n")
+    write = {"contents": "write"}
+
+    other = git(
+        copy, *with_header(world.remote, world.app_token(ELSEWHERE, write)), "push", "origin", "main", check=False
+    )
+    assert other.returncode != 0 and "Repository not found" in other.stderr
+    git(copy, *with_header(world.remote, world.app_token(REPO, write)), "push", "-q", "origin", "main")
+
+    assert world.fake.refs(REPO)["refs/heads/main"] == tip
+    assert len([line for line in world.git_lines() if line["call"] == "push"]) == 1
+
+
+def test_a_token_minted_without_contents_cannot_see_the_repository(world):
+    """A grant for pull requests alone is no grant for the files."""
+    token = world.app_token(REPO, {"pull_requests": "read"})
+
+    done = git(world.tmp, *with_header(world.remote, token), "ls-remote", world.remote, check=False)
+
+    assert done.returncode != 0 and "Repository not found" in done.stderr
+    assert [(line["call"], line["status"]) for line in world.git_lines()] == [("refs", 404)]

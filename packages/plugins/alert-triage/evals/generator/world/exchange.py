@@ -6,9 +6,12 @@ import json
 import threading
 import time
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
+
+#: What a credential may do to a repository's files.
+Access = Literal["none", "read", "write"]
 
 
 @dataclass(frozen=True)
@@ -20,6 +23,8 @@ class Call:
     path: str
     headers: Mapping[str, str]
     body: bytes
+    #: What followed `?` in the address, without the `?`.
+    query: str = ""
 
     def json(self) -> Any:
         """The body as JSON, or None when it is not JSON."""
@@ -31,10 +36,11 @@ class Call:
 
 @dataclass(frozen=True)
 class Answer:
-    """What a fake sends back: a status and a JSON body."""
+    """What a fake sends back: a status and a JSON body, or bytes sent as they are with their headers."""
 
     status: int
     body: Any
+    headers: Mapping[str, str] = field(default_factory=dict)
 
 
 class Log:
