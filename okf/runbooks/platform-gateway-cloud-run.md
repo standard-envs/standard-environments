@@ -284,12 +284,25 @@ and starts no instance) when it launches a gateway job (`wake_gateway_at_launch`
 before the agent's first call. LiteLLM keeps one instance, because it takes about 60 s to
 start and the worker's control calls allow 10 s.
 
-Idle: LiteLLM's one warm instance plus `db-f1-micro` (the proxy at zero). The gateway keeps its CPU between
-requests (`cpu_idle = false`, 2026-11-14) because LiteLLM's scheduled jobs (spend updates, model and credential
-reloads) timed out against its Prisma engine when Cloud Run throttled it. That bills the instance for its whole
-life: about $58 a month for 1 vCPU and 2 GiB at us-east1's instance-based rates before the free tier, roughly
-$28 a month more than request-based billing at the traffic of 2026-11-13/14. Raise `max_instances` for large benchmarks; the database is
-the ceiling and can be resized in place (`sql_tier`). Cloud SQL's smallest
+Idle: LiteLLM's one warm instance plus `db-f1-micro` (the proxy at zero). The
+gateway keeps its CPU between requests (`cpu_idle = false`, 2026-11-14) because
+LiteLLM's scheduled jobs (spend updates, model and credential reloads) timed out
+against its Prisma engine on the warm instance while Cloud Run throttled it. Cloud
+Run then bills every instance for its whole life at us-east1's instance-based rates
+($0.000018 per vCPU-second, $0.000002 per GiB-second): about $0.08 an hour per
+1 vCPU, 2 GiB instance, or about $58 a month for the warm one before the free tier.
+
+On one day's traffic (2026-11-13/14: 5,491 requests, 19,920 active and 70,560 idle
+instance-seconds), that estimate is about $28 a month more than request-based
+billing, which bills only the min instance's idle time at its idle rate. It is
+computed from those rates and not checked against a bill. The check that the CPU
+setting works is the gateway's log: `textPayload="httpx.ConnectTimeout"` counted
+134 lines in that day with throttled CPU, and should count none after it.
+
+Raise `max_instances` for large benchmarks. Each scaled-out instance is billed at
+the hourly rate above until Cloud Run stops it after its traffic ends, so a
+benchmark that scales to ten instances costs about $0.80 an hour while they run.
+The database is the ceiling and can be resized in place (`sql_tier`). Cloud SQL's smallest
 instance takes roughly 25 connections per LiteLLM instance; watch
 `cloudsql.googleapis.com/database/postgresql/num_backends` when scaling past a
 handful of instances.

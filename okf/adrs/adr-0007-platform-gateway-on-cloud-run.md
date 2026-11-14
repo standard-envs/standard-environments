@@ -166,7 +166,8 @@ estate isolated.
 - Cost at idle was about $15 a month: one warm Cloud Run instance with CPU
   billed only during requests, plus the micro Cloud SQL instance. Since
   2026-11-14 the gateway keeps its CPU between requests so LiteLLM's scheduled
-  jobs run, which bills the instance for its whole life (runbook section 5). Scale-out is
+  jobs run. That bills the instance for its whole life, about $58 a month
+  before the free tier, plus the database (runbook section 5). Scale-out is
   Cloud Run's; the database is the ceiling and can be resized without a
   redeploy.
 - A gcpbatch gateway run against an unroutable address now fails at submit or
