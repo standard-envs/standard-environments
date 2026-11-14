@@ -188,7 +188,9 @@ covers:
 
 The general and active run lists apply visibility and filters before selecting
 page IDs. Benchmark membership and displayed rewards are loaded only for those
-IDs. Reward sorting still ranks all matching runs before pagination; counts use
+IDs. Membership is one index probe per distinct page task (`_membership`, a lateral
+join, shared with the by-task graded-runs read), so its cost does not follow the size
+of `tasks`. Reward sorting still ranks all matching runs before pagination; counts use
 the same filters and task join as page selection.
 
 Across local Docker and cloud execution lanes, the verifier panel treats a recorded scalar reward (including zero) as a scored result without requiring per-criterion details or a task validity gate. No-answer and void outcomes retain their distinct labels; absent results are not described as completed grades. The validity gate is presented separately from the trial score. A scored trial whose launch declared `execution_integrity` is the one relabel: the panel heads it "Execution integrity" with passed or failed, and runs lists show its saved human preference in the reward cell, or "Integrity passed" or "Integrity failed" when no review round can show the run ([Repository-declared human preference](repository-human-review.md)).

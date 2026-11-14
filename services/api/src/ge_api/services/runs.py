@@ -561,12 +561,14 @@ def run_read(row: RunRow, principal: Principal | None) -> RunRead:
 # --------------------------------------------------------------------------
 
 
-def _membership(task_ids: Select[tuple[UUID | None]] | None = None) -> sa.Subquery:
-    """One canonical dataset per task version, as a joinable subquery: the lowest id
-    of the publications pinning that version or a newer one (`dataset_run_filter`)."""
+def _membership(task_ids: Select[tuple[UUID | None]]) -> sa.Subquery:
+    """One canonical dataset per version of the tasks in the one-column *task_ids*, as a
+    joinable subquery: the lowest id pinning that version or a newer one."""
     pinned = sa.orm.aliased(Task)
     ran = run_family("ran")
-    statement = (
+    page = task_ids.distinct().subquery("page_tasks")
+    # One lateral probe per task: `ran.task_id IN (...)` is planned as most of `tasks`.
+    pins = (
         sa.select(
             ran.c.task_id.label("task_id"),
             ran.c.digest.label("task_digest"),
@@ -575,12 +577,19 @@ def _membership(task_ids: Select[tuple[UUID | None]] | None = None) -> sa.Subque
         .select_from(CanonicalDatasetTask)
         .join(pinned, pinned.task_id == CanonicalDatasetTask.task_id)
         .join(ran, pinned_version_of(ran.c, pinned))
+        .where(ran.c.task_id == page.c.task_id)
         .distinct(ran.c.task_id, ran.c.digest)
         .order_by(ran.c.task_id, ran.c.digest, CanonicalDatasetTask.dataset_id)
+        .correlate(page)
+        .lateral("pins")
     )
-    if task_ids is not None:
-        statement = statement.where(ran.c.task_id.in_(task_ids))
-    return statement.subquery()
+    return (
+        sa.select(pins.c.task_id, pins.c.task_digest, pins.c.dataset_id)
+        .select_from(page)
+        .join(pins, sa.true())
+        .where(page.c.task_id.is_not(None))
+        .subquery()
+    )
 
 
 def _order_by(
