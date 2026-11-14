@@ -21,15 +21,30 @@ from ge_core.ports.gateway_route import GatewayProtocol
 GATEWAY = "https://gateway.standardenvs.com"
 NAME = "<saved key name>"
 ROOT = Path(__file__).resolve().parents[3]
-#: What the front door and the LiteLLM hook answer, which the guide quotes.
+#: The block that holds each protocol's lines, and the one that holds its curl.
+LINES = {
+    GatewayProtocol.ANTHROPIC_COMPATIBLE: "settings-api-keys-call-models-code",
+    GatewayProtocol.OPENAI_COMPATIBLE: "settings-api-keys-call-models-openai-code",
+}
+CURLS = {
+    GatewayProtocol.ANTHROPIC_COMPATIBLE: (
+        "settings-api-keys-call-models-curl-anthropic",
+        "/v1/messages",
+    ),
+    GatewayProtocol.OPENAI_COMPATIBLE: (
+        "settings-api-keys-call-models-curl-openai",
+        "/v1/chat/completions",
+    ),
+}
+#: What the front door and the LiteLLM hook answer, with the status they send it with.
 REFUSALS = (
-    "An SE key is required",
-    "an SE key call must name a saved key",
-    "no saved API key is named",
-    "is revoked",
-    "name a model in the request or the address",
-    "is unreachable; try again",
-    "Not found",
+    (401, "An SE key is required"),
+    (403, "an SE key call must name a saved key"),
+    (403, "no saved API key is named"),
+    (403, "is revoked"),
+    (400, "name a model in the request or the address"),
+    (503, "is unreachable; try again"),
+    (404, "Not found"),
 )
 
 
@@ -90,27 +105,30 @@ def _prose(blocks: list[dict]) -> str:
     )
 
 
+def _block(block_id: str) -> dict:
+    """The guide block with this id."""
+    return next(b for b in _guide()["blocks"] if b["id"] == block_id)
+
+
 def test_the_guide_shows_the_lines_each_protocol_gets() -> None:
-    """The lines Credentials shows a saved key are the lines the guide says to set."""
-    code = _code(_section("settings-api-keys-call-models"))
-    protocols = set()
+    """Each protocol's block holds the lines Credentials shows its keys, and no more."""
+    shown: dict[GatewayProtocol, dict[str, str]] = {}
     for provider in saved_key_providers():
         route = saved_key_route(UUID(int=0), provider)
         assert route is not None
-        if route.client_protocol in protocols:
-            continue
-        protocols.add(route.client_protocol)
-        lines = route.client_env(base_url=GATEWAY, name=NAME, key=SE_KEY_PLACEHOLDER)
-        for variable, value in lines.items():
-            assert f"export {variable}={value}" in code
-    assert protocols == {
-        GatewayProtocol.ANTHROPIC_COMPATIBLE,
-        GatewayProtocol.OPENAI_COMPATIBLE,
-    }
+        shown.setdefault(
+            route.client_protocol,
+            route.client_env(base_url=GATEWAY, name=NAME, key=SE_KEY_PLACEHOLDER),
+        )
+    assert set(shown) == set(LINES) == set(CURLS)
+    for protocol, lines in shown.items():
+        code = _code([_block(LINES[protocol])])
+        exports = [line for line in code.splitlines() if line.startswith("export ")]
+        assert sorted(exports) == sorted(f"export {k}={v}" for k, v in lines.items())
 
 
-def test_only_anthropic_keys_show_the_anthropic_lines() -> None:
-    """The guide gives an Anthropic key one pair of lines and every other the second."""
+def test_each_protocol_paragraph_leads_into_its_own_lines() -> None:
+    """Each protocol's paragraph sits directly before its own lines."""
     routes = {p: saved_key_route(UUID(int=0), p) for p in saved_key_providers()}
     anthropic = [
         provider.value
@@ -118,22 +136,41 @@ def test_only_anthropic_keys_show_the_anthropic_lines() -> None:
         if route and route.client_protocol is GatewayProtocol.ANTHROPIC_COMPATIBLE
     ]
     assert anthropic == ["anthropic"]
-    prose = _prose(_section("settings-api-keys-call-models"))
-    assert "Anthropic key" in prose
-    assert "every other provider" in prose
+    ids = [b["id"] for b in _section("settings-api-keys-call-models")]
+    for paragraph, protocol, label in (
+        (
+            "settings-api-keys-call-models-anthropic",
+            GatewayProtocol.ANTHROPIC_COMPATIBLE,
+            "Anthropic key",
+        ),
+        (
+            "settings-api-keys-call-models-openai",
+            GatewayProtocol.OPENAI_COMPATIBLE,
+            "every other provider",
+        ),
+    ):
+        assert ids[ids.index(paragraph) + 1] == LINES[protocol]
+        assert label in _prose([_block(paragraph)])
 
 
 def test_the_guide_shows_one_call_per_protocol_with_placeholders_only() -> None:
-    """Each curl holds no secret and takes the SE key as its placeholder."""
+    """Each protocol's curl has its own route, no secret and the SE key placeholder."""
+    for block_id, route in CURLS.values():
+        code = _code([_block(block_id)])
+        assert code.startswith(f"curl {GATEWAY}/k/{NAME}{route} ")
+        assert code.count(f"Authorization: Bearer {SE_KEY_PLACEHOLDER}") == 1
+        assert '"model":' in code
     section = _section("settings-api-keys-call-models")
-    code = _code(section)
-    assert f"curl {GATEWAY}/k/{NAME}/v1/messages" in code
-    assert f"curl {GATEWAY}/k/{NAME}/v1/chat/completions" in code
-    assert code.count(f"Authorization: Bearer {SE_KEY_PLACEHOLDER}") == 2
-    assert '"model":' in code
-    everything = code + _prose(section)
+    everything = _code(section) + _prose(section)
     assert not re.search(rf"{SE_KEY_PREFIX}[0-9a-f]{{6,}}", everything)
     assert not re.search(r"sk-(ant|proj|or)-", everything)
+
+
+def test_the_guide_says_where_another_installations_address_comes_from() -> None:
+    """The examples name one gateway, so another installation is sent to its lines."""
+    note = _prose([_block("settings-api-keys-call-models-curl-p")])
+    assert GATEWAY in note
+    assert "Credentials lines" in note
 
 
 def test_the_guide_names_no_key_prefix() -> None:
@@ -150,9 +187,22 @@ def test_the_guide_defines_an_se_key_and_names_every_reasoning_level() -> None:
         assert re.search(rf"\b{level}\b", prose)
 
 
+def _sent_with(source: str, status: int, text: str) -> bool:
+    """Whether the gateway source sends this text with this status in one statement."""
+    quoted = re.escape(text)
+    pattern = (
+        rf'{status},\s*f?"[^"\n]*{quoted}|{quoted}[^)]{{0,40}}status_code={status}'
+    )
+    return bool(re.search(pattern, source))
+
+
 def test_the_guide_lists_each_refusal_the_gateway_gives() -> None:
-    """Every refusal the guide quotes is text the gateway source sends."""
-    prose = _prose(_section("settings-api-keys-call-models"))
+    """Each refusal sits in a guide row with the status the gateway sends it with."""
+    table = _block("settings-api-keys-call-models-refused-table")
+    rows = [
+        ["".join(_texts(cell["content"])) for cell in row["cells"]]
+        for row in table["content"]["rows"]
+    ]
     source = "".join(
         (ROOT / path).read_text()
         for path in (
@@ -160,9 +210,9 @@ def test_the_guide_lists_each_refusal_the_gateway_gives() -> None:
             "infra/litellm/callbacks/ge_callbacks.py",
         )
     )
-    for refusal in REFUSALS:
-        assert refusal in prose, refusal
-        assert refusal in source, refusal
+    for status, text in REFUSALS:
+        assert any(r[0] == str(status) and text in r[1] for r in rows), (status, text)
+        assert _sent_with(source, status, text), (status, text)
 
 
 def test_the_sections_the_pages_link_to_exist() -> None:

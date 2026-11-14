@@ -12,13 +12,6 @@
   status: unknown
   method: "Dependency-only: Read only the passage each edit lands in (byok: Saved key names and the paragraphs around it; adr-0013: Decision item 7; docs-authoring: Initial guides) against the diff (credential-vault module.tsx and manifest.ts, modules/types.ts, the settings host credentials-settings-section.tsx, settings api-keys.tsx, guide-links.ts, settings-api-keys.json) and test_call_models_guide.py. Searched each note for gateway, SE key, disclosure and guide terms. Did not read the rest of any of the three notes against the code."
   details: "Added what the Credentials gateway lines and the API keys page now show (a one-line notice, a button to the guide, the ui.openGuide action the settings host supplies) and that the how-to lives in the guide's Call models section, which test_call_models_guide.py holds to the code."
-- note: "okf/architectures/docs-authoring.md"
-  by: "claude/lane-1795"
-  at: "2026-11-14T17:27:17Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: Read only the passage each edit lands in (byok: Saved key names and the paragraphs around it; adr-0013: Decision item 7; docs-authoring: Initial guides) against the diff (credential-vault module.tsx and manifest.ts, modules/types.ts, the settings host credentials-settings-section.tsx, settings api-keys.tsx, guide-links.ts, settings-api-keys.json) and test_call_models_guide.py. Searched each note for gateway, SE key, disclosure and guide terms. Did not read the rest of any of the three notes against the code."
-  details: "Added what the Credentials gateway lines and the API keys page now show (a one-line notice, a button to the guide, the ui.openGuide action the settings host supplies) and that the how-to lives in the guide's Call models section, which test_call_models_guide.py holds to the code."
 - note: "okf/architectures/docs-rendering.md"
   by: "claude/lane-1795"
   at: "2026-11-14T17:59:33Z"
@@ -26,3 +19,10 @@
   status: pass
   method: "Read the Follow passage (lines 128-170: reopen-with-Follow, retained followed controls, workspace-wrapper clicks, explicit reveals) against followTarget and remember in web/src/lib/docs-context.tsx and the binding-resolution effect in web/src/components/docs/docs-reader.tsx. Verified the new data-docs-opens-guide sentence against the followTarget early return and the three components that carry the attribute (credential-vault module.tsx, api-keys.tsx) and the docs-context.test.tsx provider tests. Did not re-read the rest of the note (editor, search, import)."
   details: "A control that carries data-docs-opens-guide is skipped by contextual following, so the guide it selects is not replaced by the target around it (review finding on #1872)."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/lane-1795"
+  at: "2026-11-14T18:10:23Z"
+  kind: reread
+  status: pass
+  method: "Read the Initial guides passage (the API keys guide's Call models paragraph through the guideHref sentence) against settings-api-keys.json (the curl-p block and the five blocks that name the gateway host), services/api/tests/test_call_models_guide.py (LINES, CURLS, REFUSALS, _sent_with) and the gateway sources the refusal check reads. Did not re-read the editor, discussion, import or update sections of the note."
+  details: "Names the gateway host the examples use and where another installation finds its own, and says the guide test now checks each protocol's lines and curl in their own blocks and each refusal's row and status (review findings on #1872)."
