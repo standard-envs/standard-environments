@@ -115,12 +115,13 @@ class GithubRest:
                 repo, number, author=author, body=body, path=path, line=line, start_line=start_line
             )
 
-    def add_review(self, repo: str, number: int, *, author: str, body: str, state: str = "COMMENTED") -> None:
-        """File a review with a body of its own on a pull request, as the world does when a reviewer submits one."""
+    def add_review(self, repo: str, number: int, *, author: str, body: str, state: str = "COMMENTED") -> int:
+        """File a review with a body of its own on a pull request, as the world does when a reviewer submits one.
+        Returns the review's id, the one REST lists it under."""
         with self._lock:
             if (repo, number) not in self._pulls:
                 raise ValueError(f"{repo} has no pull request {number}")
-            self._rounds.add_review(repo, number, author=author, body=body, state=state)
+            return self._rounds.add_review(repo, number, author=author, body=body, state=state)
 
     def close_pull(self, repo: str, number: int, *, merged: bool) -> None:
         """Close a pull request, merged or not, as the world does when its owner acts."""

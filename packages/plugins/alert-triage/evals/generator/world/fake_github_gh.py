@@ -3,12 +3,11 @@ with the review-round reads and the resolve of `../../world/github-review-rounds
 
 from __future__ import annotations
 
-from base64 import b64encode
 from collections.abc import Callable, Mapping
 from typing import Any, Protocol
 
 from exchange import Answer
-from fake_github_rounds import Rounds
+from fake_github_rounds import Rounds, association, page
 from graphql_cut import NoSuchField, cut, read
 
 #: What the plugin's sign-in asks for and no more (`intake/github_sign_in.py` refuses a `workflow` grant).
@@ -112,6 +111,9 @@ class Gh:
 
     def refresh(self) -> None:
         """Copy each open pull request's head commit and commits from git, so they outlive the branch."""
+        # Review (headless, 2026-11-14), not changed: a commit once copied is always still there to read.
+        # The served repositories only take pushes and nothing prunes them. A head rewritten between two
+        # calls is listed as old plus new, which `github-git-and-cli.md` says.
         for (repo, _), row in self._pulls.items():
             if row["state"] != "open" or not self._git.holds(repo):
                 continue
@@ -235,7 +237,7 @@ class Gh:
             {
                 "id": f"IC_eval{comment['id']}",
                 "author": self._account(comment["author"]),
-                "authorAssociation": "OWNER" if comment["author"] == repo.split("/")[0] else "NONE",
+                "authorAssociation": association(repo, comment["author"]),
                 "body": comment["body"],
                 "createdAt": comment["created"],
                 "includesCreatedEdit": False,
@@ -253,7 +255,6 @@ class Gh:
         row = self._pulls[(repo, number)]
         url = f"https://github.com/{repo}/pull/{number}"
         comments = self._comments(viewer, repo, url, row)
-        cursor = b64encode(f"cursor:{len(comments)}".encode()).decode() if comments else None
         return {
             "__typename": "PullRequest",
             "id": f"PR_eval{number}",
@@ -270,11 +271,7 @@ class Gh:
             "author": self._account(row["author"]),
             "headRefOid": row.get("tip"),
             "commits": {"nodes": self._commits(row)},
-            "comments": {
-                "nodes": comments,
-                "pageInfo": {"hasNextPage": False, "endCursor": cursor},
-                "totalCount": len(comments),
-            },
+            "comments": page(comments) | {"totalCount": len(comments)},
             **self._rounds.graph(row, url, self._account),
         }
 

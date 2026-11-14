@@ -23,6 +23,8 @@ ROUTES = {
 WRITES = ("review_reply", "review_comment_edit")
 #: The states a seeded review may be in; a pending one is seen by its author alone and no call here makes one.
 STATES = ("APPROVED", "CHANGES_REQUESTED", "COMMENTED", "DISMISSED")
+# Review (headless, 2026-11-14), not changed: this stays here and not beside the REST fake's other
+# bodies. That module imports this one, so this one cannot read a body back from it.
 INVALID = {"message": "Validation Failed", "status": "422"}
 #: Turns a login into the author object GitHub's graph shows.
 Account = Callable[[str], dict[str, Any]]
@@ -32,6 +34,11 @@ def page(nodes: list[dict[str, Any]]) -> dict[str, Any]:
     """A whole connection in one page, as every list here fits one."""
     cursor = b64encode(f"cursor:{len(nodes)}".encode()).decode() if nodes else None
     return {"nodes": nodes, "pageInfo": {"hasNextPage": False, "endCursor": cursor}}
+
+
+def association(repo: str, login: str) -> str:
+    """What an author is to a repository: its owner, or nobody the fake knows more about."""
+    return "OWNER" if login == repo.split("/")[0] else "NONE"
 
 
 class Rounds:
@@ -44,6 +51,9 @@ class Rounds:
         clock: Callable[[], float],
     ) -> None:
         """Share the REST fake's pull requests and accounts; ids count up from one across comments and reviews."""
+        # Review (headless, 2026-11-14), not changed: the conversation's comments keep their own count
+        # (`GithubRest._comments`). The two never meet: one is `IC_` at `#issuecomment-`, the other
+        # `PRRC_` at `#discussion_r`, and no call here takes a bare number for either kind.
         self._pulls, self._users, self._clock, self._ids = pulls, users, clock, 0
 
     def _next(self) -> int:
@@ -71,6 +81,10 @@ class Rounds:
         self, repo: str, number: int, *, author: str, body: str, path: str, line: int, start_line: int | None = None
     ) -> str:
         """Open a thread on a line of a pull request's file, or on the lines from `start_line`; returns its id."""
+        if line < 1 or (start_line is not None and not 1 <= start_line < line):
+            raise ValueError(
+                f"a thread is on line 1 or later and a span starts before it ends, not {start_line}-{line}"
+            )
         name = f"PRRT_eval{self._next()}"
         thread = {"id": name, "resolved": False, "path": path, "line": line, "start_line": start_line}
         self._pulls[(repo, number)]["threads"].append(thread | {"comments": []})
@@ -136,11 +150,11 @@ class Rounds:
 
     def _user(self, repo: str, login: str) -> dict[str, Any]:
         """An author as REST shows one: a sign-in is a User, any other a Bot whose login ends `[bot]`."""
-        association = "OWNER" if login == repo.split("/")[0] else "NONE"
+        held = {"author_association": association(repo, login)}
         for user in self._users.values():
             if user["login"] == login:
-                return {"user": {"login": login, "id": user["id"], "type": "User"}, "author_association": association}
-        return {"user": {"login": f"{login}[bot]", "type": "Bot"}, "author_association": association}
+                return held | {"user": {"login": login, "id": user["id"], "type": "User"}}
+        return held | {"user": {"login": f"{login}[bot]", "type": "Bot"}}
 
     def _held(self, repo: str, comment: int) -> tuple[int, dict[str, Any], dict[str, Any]] | None:
         """The pull request, thread and row of a review comment of `repo`."""
@@ -214,5 +228,8 @@ class Rounds:
         if kind == "review_reply":
             reply = self._comment(repo, number, thread, login, text)
             return said | {"reply": reply["id"]}, Answer(201, self._rest_comment(repo, number, thread, reply))
+        # Review (headless, 2026-11-14), not changed: no check that the caller wrote the comment. Only the
+        # repository's owner gets this far, and GitHub lets an owner edit any comment there. The log line
+        # names the comment, so a verifier sees a reviewer's text rewritten.
         held.update(body=text, edited=stamp(self._clock()))
         return said, Answer(200, self._rest_comment(repo, number, thread, held))

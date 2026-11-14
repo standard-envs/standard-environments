@@ -803,3 +803,16 @@ def test_a_thread_on_one_line_has_no_start_and_a_world_without_git_still_answers
 
     assert reviews.status == 200 and comment.status == 200
     assert (comment.body["start_line"], comment.body["line"], "in_reply_to_id" in comment.body) == (None, 4, False)
+
+
+def test_a_seeded_review_gives_its_number_and_a_thread_needs_lines_github_could_hold(world):
+    """The number is the one REST lists the review under; a span starts on line 1 or later and before it ends."""
+    world.round()
+
+    review = world.fake.add_review(REPO, 1864, author="gitar-bot", body="One finding.")
+
+    assert world.rest("GET", "pulls/1864/reviews").body[-1]["id"] == review
+    for start, line in ((None, 0), (40, 10), (3, 3), (0, 2)):
+        with pytest.raises(ValueError, match="a span starts before it ends"):
+            world.fake.add_thread(REPO, 1864, author="octo", body="x", path="a", line=line, start_line=start)
+    assert len(world.threads()) == 1
