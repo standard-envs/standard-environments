@@ -22,6 +22,7 @@ from ge_api.db.tables import (
     RunGroupAttemptSlot,
     RunGroupTask,
     Task,
+    Trial,
 )
 from ge_api.schemas import (
     RUN_GROUP_SUBSET_LIMIT,
@@ -310,13 +311,14 @@ async def unsettled(session: AsyncSession, group_ids: list[UUID]) -> bool:
 
 
 async def run_going_on(
-    session: AsyncSession, families: Iterable[tuple[str, str]]
+    session: AsyncSession,
+    families: Iterable[tuple[str, str]],
+    counted: sa.ColumnElement[bool],
 ) -> bool:
-    """Whether a run that ran one of these task *families* is unsettled: a job still
-    going, or a failed one awaiting its automatic retry."""
-    # Review (another owner's run on a shared task holds this board) does not hold: a
-    # run on a family marks every board holding it and its end sets their data mark,
-    # which is never held, so any run counted here ends this board's hold itself.
+    """Whether a run with a *counted* trial on one of these *families* is unsettled: a
+    job still going, or a failed one awaiting its automatic retry."""
+    # A run the board cannot count never marks it at its end (#1830), so holding the
+    # board for one would leave it held after a lost run end until the next score.
     # Review (a viewer infers another owner's run) does not hold either: the score
     # mark and its reason already reach every reader the replica serves on main, and
     # what the status read tells the rest is noted at `analyze_stats._status`.
@@ -330,17 +332,22 @@ async def run_going_on(
     # One statement: the runs are matched where the unsettled ones are found, so a
     # family's whole history is never listed to ask about the few still going.
     ran = aliased(RunGroupAttemptExecution)
+    # A run holds once a counted trial of it lands; before that it adds nothing to
+    # the board. The task is aliased so the visibility rule keeps its own `Task`.
+    task = aliased(Task)
     on_family = (
         sa.select(sa.literal(1))
-        .select_from(ran)
-        .join(Task, Task.task_id == ran.task_id)
+        .select_from(Trial)
+        .join(ran, ran.job_id == Trial.job_id)
+        .join(task, task.task_id == ran.task_id)
         .where(
             ran.group_id == RunGroupAttemptSlot.group_id,
             in_arrays(
-                (Task.org, Task.name),
+                (task.org, task.name),
                 text_array(org for org, _ in found),
                 text_array(name for _, name in found),
             ),
+            counted,
         )
         .correlate(RunGroupAttemptSlot)
         .exists()

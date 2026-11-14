@@ -229,9 +229,9 @@ it("shows an unfinished group's figures so far in the lighter font, with no rank
   expect(within(line).getAllByRole("cell")[0]).toHaveTextContent("—");
   expect(within(line).getByText("0.6840")).toBeInTheDocument();
   expect(within(line).getByText("52.38%")).toBeInTheDocument();
-  expect(within(line).getByText("350 · over 1 of 2 tasks")).toBeInTheDocument();
-  expect(within(line).getByText("$0.40 · over 1 of 2 tasks")).toBeInTheDocument();
-  expect(within(line).queryByText(/partial|Unfinished|Next/)).not.toBeInTheDocument();
+  expect(within(line).getByText("350")).toBeInTheDocument();
+  expect(within(line).getByText("$0.40")).toBeInTheDocument();
+  expect(within(line).queryByText(/partial|Unfinished|Next|over 1 of 2/)).not.toBeInTheDocument();
 });
 
 it("offers the closest partly covered group round under the group's name and completes it as that group", /** Model groups pick up a group's round, as Standard picks up a setup's. */ async () => {
@@ -285,22 +285,23 @@ it.each([["no included attempt on the page", null], ["a zero-round usage summary
   mount(/** Return one partial group, the shape a benchmark has before any round completes. */ (url) => url.includes("/settings") ? settings() : page({ items: [partial], incomplete: [partial] }));
   const table = await screen.findByRole("table", { name: "Ranked configurations" });
   expect(within(table).queryAllByText("Not recorded")).toHaveLength(0);
-  const cells = within(table).getAllByTitle("No complete round: 1 of 2 tasks has no counted attempt. Tokens, completion time and cost are means per complete round.");
-  expect(cells.map(/** Read each usage cell's text. */ (cell) => cell.textContent)).toEqual(["—", "—", "—"]);
+  const cells = within(table).getAllByText("—").filter(/** Keep the three usage cells, which carry a title. */ (cell) => cell.hasAttribute("title"));
+  expect(cells).toHaveLength(3);
+  expect(cells.map(/** Read one usage cell's title. */ (cell) => cell.getAttribute("title"))).toEqual(Array(3).fill(usage ? "Input: 0/0 complete attempts; output: 0/0; cached input: 0/0. Total tokens = input + output. Cached input is included in input. Cost: 0/0 attempts with known cost; 0/0 complete. Agent execution: 0/0 attempts. Trial completion: 0/0. Completion time includes setup and grading; queue time and earlier retries are excluded." : "Usage not recorded"));
 });
 
 /** Usage of a row with no complete round, which sums each covered task's mean. */
 const COVERED_USAGE = { ...NO_ROUND_USAGE, scored_attempts: 3, per_round: { input_tokens: 400, output_tokens: 100, cached_input_tokens: 0, total_tokens: 500, cost_usd: 0.6, completion_seconds: 110 },
   input_covered_attempts: 3, output_covered_attempts: 3, cached_input_covered_attempts: 3, total_tokens_covered_attempts: 3, cost_covered_attempts: 3, cost_complete_attempts: 3, completion_duration_covered_attempts: 3 };
 
-it("shows a partial group's usage over the tasks it covered, labelled with that coverage", /** A group with no complete round labels its summed means with the tasks they cover. */ async () => {
+it("shows a partial group's usage over the tasks it covered, with no coverage caveat", /** Its Tasks cell already reads 1/2, so the summed means stand alone. */ async () => {
   modelUrl();
   const partial = row({ rank: null, mean_score: null, completed_rounds: 0, covered_tasks: 1, next_round_covered_tasks: 1, pass_at_k: {}, usage: COVERED_USAGE,
     evidence: [{ ...row().evidence[0], included: false, completion_seconds: 42 }] });
   mount(/** Return one partial group whose usage covers one of two tasks. */ (url) => url.includes("/settings") ? settings() : page({ items: [partial], incomplete: [partial] }));
   const table = await screen.findByRole("table", { name: "Ranked configurations" });
-  const cells = within(table).getAllByTitle(/^No complete round: tokens, completion time and cost sum the means of the 1 covered task/);
-  expect(cells.map(/** Read each usage cell's text. */ (cell) => cell.textContent)).toEqual(["500 · over 1 of 2 tasks", "1:50 · over 1 of 2 tasks", "$0.60 · over 1 of 2 tasks"]);
+  const cells = ["500", "1:50", "$0.60"].map(/** Find each usage cell by its value alone. */ (text) => within(table).getByText(text));
+  expect(cells.map(/** Read one usage cell's title. */ (cell) => cell.getAttribute("title"))).toEqual(Array(3).fill("Input: 3/3 complete attempts; output: 3/3; cached input: 3/3. Total tokens = input + output. Cached input is included in input. Cost: 3/3 attempts with known cost; 3/3 complete. Agent execution: 0/3 attempts. Trial completion: 3/3. Completion time includes setup and grading; queue time and earlier retries are excluded."));
 });
 
 it("keeps management behind one control that is closed with groups, open without, and held open by an editor", /** Show the panel only on request, unless a first-time user has no group yet. */ async () => {

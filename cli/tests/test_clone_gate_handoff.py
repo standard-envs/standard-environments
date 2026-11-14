@@ -89,7 +89,7 @@ if target.name == 'bounded_suite.py':
 
     def enter(budget):
         """Assert the one-lane gate cap while controlling this small probe."""
-        assert (budget.lanes, budget.memory_mb, budget.cpus) == (1, 1024, 1)
+        assert (budget.lanes, budget.memory_mb, budget.cpus) == (1, 1536, 1)
         emit(
             'resource-entry',
             budget=[budget.lanes, budget.memory_mb, budget.cpus],
@@ -274,7 +274,7 @@ def clone_gate_trial(
                     ),
                     "events": events,
                     "repo": str(repo),
-                    "budget": {"lanes": 1, "memory_mb": 1024, "cpus": 1},
+                    "budget": {"lanes": 1, "memory_mb": 1536, "cpus": 1},
                     "holder_output": holder_result.stdout,
                     "waiter_output": waiter_result.stdout,
                 }

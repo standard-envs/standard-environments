@@ -18,11 +18,9 @@ DOMAINS = [t.key for t in TAXONOMY_REGISTRY.terms_for(TaxonomyAxis.DOMAIN)]
 CAPABILITIES = [t.key for t in TAXONOMY_REGISTRY.terms_for(TaxonomyAxis.CAPABILITY)]
 
 
-def _row(task, axis, term, primary=True, confidence=0.99):
+def _row(task, axis, term, primary=True):
     """One `LABELS` row, shaped as the query returns it."""
-    return SimpleNamespace(
-        task=task, axis=axis, term_key=term, is_primary=primary, confidence=confidence
-    )
+    return SimpleNamespace(task=task, axis=axis, term_key=term, is_primary=primary)
 
 
 def _board(sizes, reward):
@@ -58,16 +56,17 @@ def test_a_board_with_too_few_labelled_tasks_shows_no_sectors_and_says_why():
 
 
 def test_each_task_counts_once_per_axis_and_unlabelled_and_thin_are_named():
-    """A task's secondary moves no figure but is counted as also touching; a 3-task
-    sector is thin; a task with no assignment is unlabelled."""
+    """A task's secondary moves no figure; a 3-task sector is thin; a task with no
+    assignment is unlabelled."""
     rows, cells, tasks = _board([12, 12, 12, 3], lambda c, d, j: 0.5)
     rows.append(_row(tasks[0], "domain", DOMAINS[1], primary=False))
     tasks.append("org/no-labels")
     out = board_sectors(rows, cells, tasks, ["cA", "cB"], ["cA", "cB"], tasks)
     [domain] = [a for a in out["axes"] if a["axis"] == "domain"]
     by = {t["key"]: t for t in domain["terms"]}
+    # The secondary on tasks[0] leaves DOMAINS[1] at 12 tasks, not 13.
     assert [by[k]["tasks"] for k in DOMAINS[:4]] == [12, 12, 12, 3]
-    assert by[DOMAINS[1]]["also"] == 1 and by[DOMAINS[3]]["thin"] is True
+    assert by[DOMAINS[3]]["thin"] is True
     assert (
         by[DOMAINS[0]]["label"]
         == TAXONOMY_REGISTRY.term(TaxonomyAxis.DOMAIN, DOMAINS[0]).label
@@ -154,7 +153,17 @@ def test_a_task_counted_in_a_term_is_not_also_a_secondary_of_it():
     [env] = [a for a in out["axes"] if a["axis"] == "environment"]
     assert env["primaries"] is False
     assert [t["tasks"] for t in env["terms"]] == [40, 40]
-    assert [t["also"] for t in env["terms"]] == [0, 0]
+
+
+def test_a_term_names_its_tasks_and_no_label_confidence_or_secondary_count():
+    """A term carries its key, label, task count, thin flag and task keys only, with
+    no unsure-label or secondary count."""
+    rows, cells, tasks = _board([12, 12, 12, 3], lambda c, d, j: 0.5)
+    rows.append(_row(tasks[0], "domain", DOMAINS[1], primary=False))
+    out = board_sectors(rows, cells, tasks, ["cA", "cB"], ["cA", "cB"], tasks)
+    terms = [term for axis in out["axes"] for term in axis["terms"]]
+    assert terms
+    assert all(set(t) == {"key", "label", "tasks", "thin", "task_keys"} for t in terms)
 
 
 def test_the_overall_order_is_taken_over_the_tasks_every_compared_group_ran():
@@ -221,6 +230,58 @@ def test_a_thin_sector_holding_a_hidden_task_shows_no_figure():
     assert not [c for c in domain["cells"] if c["term"] == DOMAINS[3]]
     assert [c for c in domain["cells"] if c["term"] == DOMAINS[0]]
     assert {t["key"]: t["tasks"] for t in domain["terms"]}[DOMAINS[3]] == 2
+
+
+def test_a_board_stored_with_the_old_label_counts_is_trimmed_as_a_rebuilt_one():
+    """A stored board whose terms carry `low_confidence` and `also` is trimmed as a
+    rebuilt one: the hidden-task trim reads neither and serves them as stored."""
+    rows, cells, tasks = _board([12, 12, 12, 2], lambda c, d, j: 0.5)
+    board = {
+        "sectors": board_sectors(rows, cells, tasks, ["cA", "cB"], ["cA", "cB"], tasks)
+    }
+    for axis in board["sectors"]["axes"]:
+        for term in axis["terms"]:
+            term.update(low_confidence=0, also=0)
+    _trim_hidden_sectors(board, {"org/d3-t0"})
+    [domain] = [a for a in board["sectors"]["axes"] if a["axis"] == "domain"]
+    assert not [c for c in domain["cells"] if c["term"] == DOMAINS[3]]
+    assert [c for c in domain["cells"] if c["term"] == DOMAINS[0]]
+    assert all({"low_confidence", "also"} <= set(t) for t in domain["terms"])
+
+
+def test_a_pair_cell_counts_the_pair_tasks_its_run_group_has_a_reward_for():
+    """cB has no reward on two of a pair's six tasks: its cell averages the other four
+    and says so, while cA's covers all six."""
+    rows, cells, tasks = _board([12, 12, 12], lambda c, d, j: 0.1 * j)
+    cells = [
+        c
+        for c in cells
+        if not (c["config"] == "cB" and c["task"] in {"org/d0-t0", "org/d0-t2"})
+    ]
+    out = board_sectors(rows, cells, tasks, ["cA", "cB"], ["cA", "cB"], tasks)
+    [pair] = [
+        p
+        for p in out["cross"]
+        if (p["domain"], p["capability"]) == (DOMAINS[0], CAPABILITIES[0])
+    ]
+    by = {c["config"]: c for c in pair["cells"]}
+    assert pair["tasks"] == 6
+    assert (by["cA"]["n_tasks"], by["cB"]["n_tasks"]) == (6, 4)
+    assert by["cB"]["mean"] == pytest.approx(np.mean([0.4, 0.6, 0.8, 1.0]))
+
+
+def test_pairs_of_equal_size_keep_one_order_whatever_the_task_order():
+    """Six pairs of six tasks each come out largest first, ties by domain and then
+    capability key, whether the tasks are read forwards or backwards."""
+    rows, cells, tasks = _board([12, 12, 12], lambda c, d, j: 0.5)
+
+    def order(task_order):
+        """The pairs' keys in the order the section lists them."""
+        out = board_sectors(rows, cells, task_order, ["cA", "cB"], ["cA", "cB"], tasks)
+        return [(p["domain"], p["capability"]) for p in out["cross"]]
+
+    assert order(tasks) == order(tasks[::-1]) == sorted(order(tasks))
+    assert len(order(tasks)) == 6
 
 
 def test_the_sector_module_names_no_registry_term():

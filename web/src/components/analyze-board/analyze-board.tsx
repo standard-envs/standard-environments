@@ -6,7 +6,7 @@ import { analyzeBoardKey, boardFromParts, boardSourceKey, documentParts, fetchAn
 import { CustomBenchmarkRequestError } from "@/data/custom-benchmarks-client";
 import { DatasetRequestError } from "@/data/dataset-client";
 import { CARDS, SECTORS, type Card } from "./board-cards";
-import type { View } from "./board-charts";
+import type { Built, View } from "./board-charts";
 import { boardRowId, buildModel, distinguish, EFFORTS, fmt, graderName, meta, modelShort, say, whatWhy, type Model } from "./board-model";
 import { PALETTE, readTheme, type Theme } from "./board-theme";
 import { ChartKey, chip } from "./board-ui";
@@ -92,6 +92,17 @@ function BoardCard({ card, v: board, judge, hub, toggle, tau, setTau, alone = fa
   const built = useMemo(() => (tabled || (card.list && !list.length) ? undefined : card.build?.(v, state, judge)), [card, v, judge, scope, metric, tau, tabled]); // eslint-disable-line react-hooks/exhaustive-deps
   // Every measure the card lists holds one value, so it keeps its title and says so instead of drawing.
   if (card.list && !list.length) return <article className="min-w-0 space-y-2 rounded border border-border-soft bg-panel p-4"><h3 className="font-medium">{say(v.m, card.title)}</h3>{flatNote}</article>;
+  // Review finding (`draw` is a new closure each render) does not hold: EChart gets the props it got inline, lambdas included.
+  /** A built chart with its key and notes under it. Chart cards draw theirs through it, and `table` cards are handed it. */
+  const draw = (b: Built) => <>
+    <EChart built={b} hub={hub} label={say(v.m, card.title)} onPick={toggle} labelOf={(key) => v.m.label[key]}
+      configOf={(name, seriesId, cfg) => (cfg && v.m.cfg[cfg] ? cfg : name ? v.m.byLabel[name] ?? null : seriesId && v.m.cfg[seriesId] ? seriesId : null)} />
+    {b.key?.length ? <ChartKey items={b.key.map((k) => ({ ...k, text: say(v.m, k.text) }))} /> : null}
+    {b.skipped?.length ? <p className="text-xs text-muted">Not on the log axis: {b.skipped.map((r) => `${v.m.label[r.config]} (${r.why})`).join(", ")}.</p> : null}
+    {b.missing?.length ? <p className="text-xs text-muted">No value here for: {b.missing.map((id) => v.m.label[id]).join(", ")}.</p> : null}
+    {b.note ? <p className="text-xs text-muted">{say(v.m, b.note)}</p> : null}
+    {b.listed ? <Listed summary={say(v.m, b.listed.summary)} items={b.listed.items} /> : null}
+  </>;
   /** A toggle chip's classes, pressed or not. */
   return <article className={`min-w-0 space-y-2 rounded border border-border-soft bg-panel p-4 ${card.wide || alone ? "xl:col-span-2" : ""}`}>
     <div className="flex flex-wrap items-start justify-between gap-2">
@@ -110,15 +121,7 @@ function BoardCard({ card, v: board, judge, hub, toggle, tau, setTau, alone = fa
       {card.taus ? <div role="group" aria-label="Pass line" className="flex items-center gap-1"><span className="text-xs text-muted">Line</span>{v.m.d.stats.pass_taus.map((t) =>
         <button key={t} type="button" aria-pressed={String(t) === tau} className={chip(String(t) === tau)} onClick={() => setTau(String(t))}>{t}</button>)}</div> : null}
     </div> : null}
-    {tabled ? card.table!(v, state, judge) : built ? <>
-      <EChart built={built} hub={hub} label={say(v.m, card.title)} onPick={toggle} labelOf={(key) => v.m.label[key]}
-        configOf={(name, seriesId, cfg) => (cfg && v.m.cfg[cfg] ? cfg : name ? v.m.byLabel[name] ?? null : seriesId && v.m.cfg[seriesId] ? seriesId : null)} />
-      {built.key?.length ? <ChartKey items={built.key.map((k) => ({ ...k, text: say(v.m, k.text) }))} /> : null}
-      {built.skipped?.length ? <p className="text-xs text-muted">Not on the log axis: {built.skipped.map((r) => `${v.m.label[r.config]} (${r.why})`).join(", ")}.</p> : null}
-      {built.missing?.length ? <p className="text-xs text-muted">No value here for: {built.missing.map((id) => v.m.label[id]).join(", ")}.</p> : null}
-      {built.note ? <p className="text-xs text-muted">{say(v.m, built.note)}</p> : null}
-      {built.listed ? <Listed summary={say(v.m, built.listed.summary)} items={built.listed.items} /> : null}
-    </> : null}
+    {tabled ? card.table!(v, state, judge, draw) : built ? draw(built) : null}
     {flatNote}
     <p className="text-xs text-muted"><b className="text-text">{card.why[0]}</b> {say(v.m, card.why[1])}</p>
   </article>;
@@ -380,7 +383,11 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
       <nav aria-label="Sectors" className="flex flex-wrap gap-3 text-sm">{SECTORS.filter((s) => cards(s.id).length).map((s) => <a key={s.id} href={`#analyze-${s.id}`} className="text-accent">{s.name}</a>)}</nav>
     </section>
 
-    {SECTORS.map((s) => { const list = cards(s.id); return list.length ? <section key={s.id} id={`analyze-${s.id}`} aria-labelledby={`analyze-${s.id}-h`} style={{ scrollMarginTop: offsets.header + offsets.lineup + 12 }} className="space-y-3">
+    {/* Review findings do not hold. The docs anchor is not missing on a gated-out board: the gate card and
+        the stored-before-sectors notice are cards of this section, so it renders (analyze-board.test.tsx). The anchor sits on
+        the whole section, as the harness library and credential vault targets do, because the guide's Sectors section
+        covers every card in it. */}
+    {SECTORS.map((s) => { const list = cards(s.id); return list.length ? <section key={s.id} id={`analyze-${s.id}`} aria-labelledby={`analyze-${s.id}-h`} data-docs-target={s.docsTarget} tabIndex={s.docsTarget ? -1 : undefined} style={{ scrollMarginTop: offsets.header + offsets.lineup + 12 }} className="space-y-3">
       <div><h2 id={`analyze-${s.id}-h`} className="text-lg font-semibold">{s.name}</h2><p className="text-sm text-muted">{say(m, s.blurb)}</p></div>
       <div className="grid gap-4 xl:grid-cols-2">{list.map((c, i) => <BoardCard key={c.id} card={c} v={v} judge={judge} hub={hub} toggle={toggle} tau={tau} setTau={setTau} alone={alone(list, i)} />)}</div>
     </section> : null; })}

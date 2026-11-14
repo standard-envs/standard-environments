@@ -79,6 +79,10 @@ export function getModule(id: string): AnyModuleManifest | undefined {
   return MODULE_REGISTRY[id];
 }
 
+/**
+ * Every manifest in registration order, a duplicate id included.
+ * The contract tests use it to catch a duplicate id, which `MODULE_REGISTRY` silently collapses.
+ */
 export function listModules(): readonly AnyModuleManifest[] {
   return MODULES;
 }

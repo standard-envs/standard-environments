@@ -14,6 +14,34 @@ it("reads a board whose row has no effort label, as the API writes for a row wit
   expect(boardSchema.safeParse(board).success).toBe(true);
 });
 
+/** The stored board with a sector section whose one term carries *extra*, the fields the API has written on it. */
+const withSectorTerm = (extra: Record<string, number>) => ({ ...stored, sectors: {
+  gate: { ok: true, tasks: 30, labelled: 30, sectors: 3, min_tasks: 30, min_sectors: 3, thin: 5 },
+  axes: [{ axis: "domain", primaries: true, unlabelled: 0, overall_order: [], cells: [], marks: [], ranks: [], balanced: [],
+    terms: [{ key: "s1", label: "First sector", tasks: 30, thin: false, task_keys: [], ...extra }] }],
+  cross: [] } });
+
+it("reads a board stored with the unsure and also-tagged counts on its sector terms, and drops them", () => {
+  const read = boardSchema.safeParse(withSectorTerm({ low_confidence: 2, also: 1 }));
+  expect(read.success).toBe(true);
+  expect(read.data?.sectors?.axes[0].terms[0]).not.toHaveProperty("low_confidence");
+  expect(read.data?.sectors?.axes[0].terms[0]).not.toHaveProperty("also");
+});
+
+it("reads a board whose sector terms carry neither count", () => {
+  expect(boardSchema.safeParse(withSectorTerm({})).success).toBe(true);
+});
+
+/** The stored board with one domain and capability pair whose one cell is *cell*. */
+const withPairCell = (cell: Record<string, unknown>) => ({ ...withSectorTerm({}), sectors: { ...withSectorTerm({}).sectors,
+  cross: [{ domain: "s1", capability: "s1", tasks: 6, cells: [cell] }] } });
+
+it("keeps the count of a pair's tasks each cell averages, and reads a board stored before cells carried one", () => {
+  const read = boardSchema.safeParse(withPairCell({ config: "c0", mean: 0.5, n_tasks: 4 }));
+  expect(read.data?.sectors?.cross[0].cells[0].n_tasks).toBe(4);
+  expect(boardSchema.safeParse(withPairCell({ config: "c0", mean: 0.5 })).success).toBe(true);
+});
+
 it("assembles the parts the API splits a board into back into that board", () => {
   // The parts fixture is pinned to `analyze_parts.split` by test_analyze_board.
   expect(sorted(assembleBoard(parts))).toEqual(sorted(stored));

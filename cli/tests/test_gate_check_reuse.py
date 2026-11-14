@@ -44,7 +44,7 @@ def flock(fd, operation):
 
 def enter(budget):
     '''Check the production budget without launching host resource wrappers.'''
-    assert (budget.lanes, budget.memory_mb, budget.cpus) == (1, 1024, 1)
+    assert (budget.lanes, budget.memory_mb, budget.cpus) == (1, 1536, 1)
 
 original_run = bounded_suite.run
 

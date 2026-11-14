@@ -1,7 +1,6 @@
-import { Fragment, useMemo, useState, type ReactNode } from "react";
-import { FieldHelp } from "@/components/ui/field-help";
+import { Fragment, useId, useMemo, useState, type ReactNode } from "react";
 import { useTaxonomyRegistry } from "@/data/custom-benchmarks-hooks";
-import { sectorPie, sectorSlices, type SectorAxis, type View } from "./board-charts";
+import { pairScores, sectorPie, sectorSlices, type Built, type SectorAxis, type SectorPair, type View } from "./board-charts";
 import { bad, fmt, meta, say, signed } from "./board-model";
 import { chip, Swatch, Table } from "./board-ui";
 import { type ChartHub, EChart } from "./echart";
@@ -9,11 +8,12 @@ import { type ChartHub, EChart } from "./echart";
 type Axis = NonNullable<View["m"]["d"]["sectors"]>["axes"][number];
 type Definitions = ReadonlyMap<string, string>;
 
-/** Each registry term's one-line definition keyed `axis|key`, from the taxonomy endpoint; empty while it loads or if it fails. */
-function useDefinitions(): Definitions {
+/** Each registry term's *field* (its one-line definition, or its label) keyed `axis|key`, from the taxonomy endpoint; empty
+    while it loads or if it fails. */
+function useDefinitions(field: "definition" | "label" = "definition"): Definitions {
   const registry = useTaxonomyRegistry();
-  return useMemo(() => new Map((registry.data?.axes ?? []).flatMap((a) => a.terms.map((t) => [`${a.axis}|${t.key}`, t.definition] as const))),
-    [registry.data]);
+  return useMemo(() => new Map((registry.data?.axes ?? []).flatMap((a) => a.terms.map((t) => [`${a.axis}|${t.key}`, t[field]] as const))),
+    [registry.data, field]);
 }
 
 /** A sector's name, with its registry definition on hover; every card that names a sector uses it. */
@@ -61,15 +61,9 @@ function SectorPie({ v, axis, definitions }: { v: View; axis: SectorAxis; defini
     <PieLegend v={v} axis={axis} definitions={definitions} /></>;
 }
 
-/** A composition column's header with its "?" card saying what the column counts; the card opens leftward,
-    since these columns sit at the table's right edge, whose scroll box would cut it off. */
-const helped = (label: string, what: string) => <span key={label} className="inline-flex items-center gap-1">{label}<FieldHelp label={label} what={what} align="right" /></span>;
-
-/** What the benchmark is made of on one axis: tasks per sector as a table or a pie, how sure the labels are,
-    and the drill into capability inside each domain. */
+/** What the benchmark is made of on one axis: tasks per sector, as a table or a pie. */
 export function SectorMix({ v }: { v: View }) {
   const [axis, control] = useAxis(v);
-  const [drill, setDrill] = useState(false);
   const [pie, setPie] = useState(false);
   const defs = useDefinitions();
   if (!axis) return <SectorGate v={v} />;
@@ -78,31 +72,54 @@ export function SectorMix({ v }: { v: View }) {
   const total = axis.terms.reduce((s, t) => s + t.tasks, 0) + axis.unlabelled;
   // Bars scale to the largest sector, so a 3% sector still reads as a bar beside a 38% one.
   const widest = Math.max(1, ...axis.terms.map((t) => t.tasks));
-  const labels = new Map(v.m.d.sectors!.axes.flatMap((a) => a.terms.map((t) => [`${a.axis}|${t.key}`, t.label] as const)));
-  const cross = v.m.d.sectors!.cross;
   // Only on an axis with primaries do the slices sum to the board's tasks; elsewhere a task counts in several sectors.
   const showPie = pie && axis.primaries;
   return <div className="space-y-2">
     <div className="flex flex-wrap items-center gap-2">{control}
-      {axis.primaries ? <button type="button" aria-pressed={pie} className={chip(pie)} onClick={() => { setPie(!pie); setDrill(false); }}>Pie chart</button> : null}
-      {cross.length && axis.axis === "domain" ? <button type="button" aria-pressed={drill} className={chip(drill)} onClick={() => { setDrill(!drill); setPie(false); }}>Capability inside each domain</button> : null}</div>
+      {axis.primaries ? <button type="button" aria-pressed={pie} className={chip(pie)} onClick={() => setPie(!pie)}>Pie chart</button> : null}</div>
     <p className="text-sm text-muted">{axis.primaries ? "Each task counts once, in its primary sector, so the shares sum to the board's tasks." : "No task has a primary on this axis, so a task counts in each sector it carries."}
       {axis.unlabelled ? ` ${axis.unlabelled} tasks carry no label and ${showPie ? "form the grey \"No label\" slice" : "are left out of every sector figure"}.` : ""}</p>
-    {drill && axis.axis === "domain"
-      ? <Table head={["Domain · capability", "Tasks", ...v.m.order.map((id) => v.m.label[id])]} rows={cross.map((c) => ({ key: `${c.domain}|${c.capability}`,
-          cells: [<span key="n"><SectorName defs={defs} axis="domain" term={c.domain} label={labels.get(`domain|${c.domain}`) ?? c.domain} /> · <SectorName
-            defs={defs} axis="capability" term={c.capability} label={labels.get(`capability|${c.capability}`) ?? c.capability} /></span>, c.tasks,
-            ...v.m.order.map((id) => fmt("fraction", c.cells.find((x) => x.config === id)?.mean))] }))} />
-      : showPie
+    {showPie
       ? <SectorPie v={v} axis={axis} definitions={defs} />
-      : <Table head={["Sector", "Tasks", "Share",
-          helped("Unsure labels", "Tasks counted in this sector on the classifier's best guess: their main label scored under 75% confidence."),
-          helped("Also tagged here", "Tasks counted in another sector that also carry this one as an extra label, at 90% confidence or more.")]}
+      : <Table head={["Sector", "Tasks", "Share"]}
         rows={axis.terms.map((t) => ({ key: t.key, muted: t.thin,
           cells: [<span key="n"><SectorName defs={defs} axis={axis.axis} term={t.key} label={t.label} />{t.thin ? <span className="ml-1 text-xs text-muted">thin</span> : null}</span>, t.tasks,
-            <span key="s" className="inline-flex items-center gap-2"><i className="inline-block h-2 rounded-sm bg-accent" style={{ width: `${Math.max(2, Math.round((t.tasks / widest) * 120))}px` }} />{fmt("percent", t.tasks / total)}</span>,
-            t.low_confidence || "–", t.also || "–"] }))} />}
-    {drill ? <p className="text-xs text-muted">{say(v.m, `Mean reward per run group; only pairs of five or more tasks are drawn.`)}</p> : null}
+            <span key="s" className="inline-flex items-center gap-2"><i className="inline-block h-2 rounded-sm bg-accent" style={{ width: `${Math.max(2, Math.round((t.tasks / widest) * 120))}px` }} />{fmt("percent", t.tasks / total)}</span>] }))} />}
+  </div>;
+}
+
+/** A pair's identity in the chips and the pick: its domain and capability terms. */
+const pairKey = (p: { domain: string; capability: string }) => `${p.domain}|${p.capability}`;
+
+/** Each run group's mean reward on one domain and capability pair as bars, a chip per pair picking it; the pick survives
+    a lineup or pass-line change and falls to the first pair when a rebuild drops it. *scope* is the card's All / Lineup switch. */
+export function SectorScores({ v, scope, draw }: { v: View; scope: string; draw: (built: Built) => ReactNode }) {
+  const defs = useDefinitions();
+  const names = useDefinitions("label");
+  const described = useId();
+  const [picked, setPicked] = useState<string>();
+  const cross = v.m.d.sectors?.cross ?? [];
+  // Review finding (the pick carries to another board) is the board's rule, not this card's: a switch to a board whose
+  // read is cached keeps every card mounted, so every card's metric, axis and All / Lineup pick carries the same way.
+  const pair = cross.find((p) => pairKey(p) === picked) ?? cross[0];
+  // Keyed on the view, whose lineup and colours the bars read, and the pair and scope.
+  const built = useMemo(() => (pair ? pairScores(v, pair, scope) : null), [v, pair, scope]);
+  if (!built) return <p className="text-sm text-muted">No pair of a domain and a capability has five or more tasks on this board.</p>;
+  const labels = new Map(v.m.d.sectors!.axes.flatMap((a) => a.terms.map((t) => [`${a.axis}|${t.key}`, t.label] as const)));
+  /** A term's label on *axis*: the board's, else the registry's (a pair outlives an axis under half the tasks carry), else its key. */
+  const labelOf = (axis: string, term: string) => labels.get(`${axis}|${term}`) ?? names.get(`${axis}|${term}`) ?? term;
+  /** Both terms' registry definitions, the chip's description: a button's children are presentational, so their titles are not. */
+  const meaning = (p: SectorPair) => [defs.get(`domain|${p.domain}`), defs.get(`capability|${p.capability}`)].filter(Boolean).join(" ");
+  return <div className="space-y-2">
+    {/* Review finding (the chip row has no cap) does not hold: Code rule 12 allows no cap without a
+        measured incident, none is recorded for pairs, and the row wraps rather than overflows. */}
+    <div role="group" aria-label="Domain and capability" className="flex flex-wrap gap-1.5">{cross.map((p, i) => <Fragment key={pairKey(p)}>
+      <button type="button" aria-pressed={p === pair} aria-label={`${labelOf("domain", p.domain)} · ${labelOf("capability", p.capability)}, ${p.tasks} tasks`}
+        aria-describedby={meaning(p) ? `${described}-${i}` : undefined} className={chip(p === pair)} onClick={() => setPicked(pairKey(p))}>
+        <SectorName defs={defs} axis="domain" term={p.domain} label={labelOf("domain", p.domain)} /> · <SectorName
+          defs={defs} axis="capability" term={p.capability} label={labelOf("capability", p.capability)} /><span className="ml-1 text-muted">{p.tasks}</span></button>
+      {meaning(p) ? <span id={`${described}-${i}`} hidden>{meaning(p)}</span> : null}</Fragment>)}</div>
+    {draw(built)}
   </div>;
 }
 
