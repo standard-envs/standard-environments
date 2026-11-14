@@ -259,8 +259,8 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader) {
   let pointed: string | null = null;
   let focused: string | null = null;
   let lit: number | null = null;
-  /** Light the pointed domain, else the focused one: its slice highlighted and its card shown; with neither, the pick. */
-  const light = () => {
+  /** Highlight the pointed domain's slice, else the focused one's, at its index in the current part; return that index. */
+  function mark(): number | null {
     const domains = data?.domains ?? [];
     if (!domains.some(each => each.key === pointed)) pointed = null;
     if (!domains.some(each => each.key === focused)) focused = null;
@@ -269,8 +269,10 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader) {
     if (lit !== null && lit !== next) charts?.pie.dispatchAction({ type: "downplay", seriesIndex: 0, dataIndex: lit });
     if (next !== null) charts?.pie.dispatchAction({ type: "highlight", seriesIndex: 0, dataIndex: next });
     lit = next;
-    hover(next);
-  };
+    return next;
+  }
+  /** Light the pointed domain, else the focused one: its slice highlighted and its card shown; with neither, the pick. */
+  const light = () => hover(mark());
 
   /** The domain table, the visible key to the pie's colours and its text for a screen reader; a domain's button picks it. */
   function domainRows(analysis: PublicAnalysis, t: Tokens, sum: number, pick: string): HTMLTableElement {
@@ -338,6 +340,8 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader) {
     scoreTable.replaceChildren(...(pair && scored ? [scoreRows(doc, analysis, pair)] : []));
     if (!charts) return;
     charts.pie.setOption(pieOption(analysis, t, domain.key, !stillMotion(doc)));
+    // An update can move the lit domain to another slice, so its highlight follows the key, not the old index.
+    mark();
     if (pair && scored) drawBar(analysis, pair, t);
   }
 
@@ -429,6 +433,9 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader) {
           console.error("The Analysis section cannot draw this part", error);
           data = null;
         }
+        // A part that goes keeps the charts and their resize watch rather than disposing them: `fit` and `render` return
+        // at once while no part is held, a part that returns redraws into the same charts with `setOption`, and the
+        // page mounts once per document, so the two charts and one observer never multiply.
         section.hidden = !data;
         if (data) askCharts();
       }

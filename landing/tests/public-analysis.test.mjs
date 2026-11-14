@@ -658,3 +658,47 @@ test("a part with no labelled domain leaves the section absent without reporting
   assert.equal(reported.mock.callCount(), 0);
   assert.equal(charts.loads, 0);
 });
+
+test("an update that moves the focused domain to another slice highlights its new slice", async () => {
+  const { root, view, charts } = page();
+  view.setParts([...parts(), analysisPart()], true);
+  await settle();
+  const { Event } = root.ownerDocument.defaultView;
+  domainButton(root, "Mathematics").dispatchEvent(new Event("focus"));
+  const content = fixture("public-analysis-part.json");
+  content.domains.reverse();
+  const moved = content.domains.findIndex(domain => domain.key === "mathematics");
+  view.setParts([...parts(), analysisPart(content)], true);
+  assert.notEqual(moved, 2);
+  assert.deepEqual(chartOf(charts, "pie").actions.at(-1), { type: "highlight", seriesIndex: 0, dataIndex: moved });
+  assert.equal(domainCard(root)[0], "Mathematics");
+});
+
+test("charts kept while the part is gone draw nothing on a resize, and draw again in place when it returns", async () => {
+  const observers = [];
+  const kept = globalThis.ResizeObserver;
+  globalThis.ResizeObserver = class {
+    /** Keep the callback the test fires. */
+    constructor(callback) { observers.push(callback); }
+    /** Watch nothing; the test fires the callback itself. */
+    observe() {}
+  };
+  try {
+    const { root, view, charts } = page();
+    view.setParts([...parts(), analysisPart()], true);
+    await settle();
+    view.setParts(parts(), true);
+    const drawn = charts.made.map(chart => chart.options.length);
+    for (const callback of observers) callback([]);
+    assert.equal(section(root).hidden, true);
+    assert.deepEqual(charts.made.map(chart => chart.options.length), drawn);
+    view.setParts([...parts(), analysisPart()], true);
+    await settle();
+    assert.equal(section(root).hidden, false);
+    assert.equal(charts.made.length, 2);
+    assert.equal(charts.loads, 1);
+    assert.ok(charts.made.every((chart, index) => chart.options.length > drawn[index]));
+  } finally {
+    globalThis.ResizeObserver = kept;
+  }
+});
