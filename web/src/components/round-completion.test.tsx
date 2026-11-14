@@ -473,8 +473,7 @@ describe("RowRoundProgress", /** The panel a private or model-group page shows. 
     const runNow = within(confirm).getByRole("button", { name: "Run immediately", pressed: false });
     expect(runNow.parentElement).toBe(within(confirm).getByRole("button", { name: "Start campaign" }).parentElement);
     expect(within(confirm).queryByRole("checkbox", { name: "Run immediately" })).not.toBeInTheDocument();
-    // Dave, 2026-11-14: no explanatory paragraphs in the UI, only the one-line public notice.
-    expect(within(confirm).getByText("Your display name, transcripts and scores are public to signed-in users.")).toBeInTheDocument();
+    expect(within(confirm).getByText("Your display name, transcripts and scores are public to signed-in users. Your email never is.")).toBeInTheDocument();
     expect(within(confirm).queryByText(/Pledged tasks wait|Starts a campaign on this round's setup/)).not.toBeInTheDocument();
     await user.click(runNow);
     expect(runNow).toHaveAttribute("aria-pressed", "true");
@@ -491,6 +490,29 @@ describe("RowRoundProgress", /** The panel a private or model-group page shows. 
       run: { wire: run },
       runImmediately: true,
     });
+  });
+
+  it("converts a round that waits for every pledge when Run immediately is pressed twice", /** A converter can undo an accidental press before starting. */ async () => {
+    const user = userEvent.setup();
+    const run = { agents: ["codex"], credential_id: "cred-1", harness_versions: { codex: "0.155.0" } };
+    vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue({
+      kind: "ready", missingTaskCount: 1, regrades: [],
+      requests: [{ idempotency_key: "complete-round:private", selection: { mode: "subset", task_ids: [TASK] }, run }],
+      missingTasks: [{ taskId: TASK, name: "task-1", taskVersion: 1 }],
+    });
+    const launch = vi.spyOn(campaignsApi, "launchCampaignRange").mockResolvedValue({ campaignId: "camp-1", claimed: 1 });
+    mount(incompleteRowRounds([row()], (_row, roundNumber) => standard(roundNumber)), true);
+
+    await user.click(screen.getByRole("button", { name: "Convert to Campaign" }));
+    const confirm = await screen.findByRole("group", { name: "Convert round to campaign" });
+    const runNow = within(confirm).getByRole("button", { name: "Run immediately", pressed: false });
+    await user.click(runNow);
+    await user.click(runNow);
+    expect(runNow).toHaveAttribute("aria-pressed", "false");
+    await user.click(within(confirm).getByRole("button", { name: "Start campaign" }));
+
+    await waitFor(() => expect(launch).toHaveBeenCalled());
+    expect(launch.mock.calls[0]?.[0]).not.toHaveProperty("runImmediately");
   });
 
   it("holds the start while the picked credential's models are being listed", /** 2026-11-11: a new key's first press was refused; the read at pick time asks for the list. */ async () => {

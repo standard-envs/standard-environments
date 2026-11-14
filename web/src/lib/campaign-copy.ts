@@ -2,7 +2,7 @@ import type { Campaign } from "@/data/campaigns-client";
 import { DEFAULT_EFFORT_LABEL, effortLabel } from "@/lib/effort-label";
 
 /** What every contributor agrees to by launching; the form says so before they do. */
-export const PUBLIC_NAME_NOTE = "Your display name, transcripts and scores are public to signed-in users.";
+export const PUBLIC_NAME_NOTE = "Your display name, transcripts and scores are public to signed-in users. Your email never is.";
 
 /** The setup a campaign runs, as one line. */
 export function campaignSetupLine(campaign: Pick<Campaign, "harness" | "harnessVersion" | "provider" | "model" | "reasoningEffort">): string {

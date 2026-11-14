@@ -532,7 +532,7 @@ describe("a filling campaign", () => {
     expect(screen.getByText("Filling")).toBeInTheDocument();
   });
 
-  it("pledges a range with no explanation paragraph", /** Dave, 2026-11-14: no explanatory paragraphs in the UI. */ async () => {
+  it("pledges a range with no explanation paragraph", /** How pledges wait lives in the Campaigns guide, not under the launch button. */ async () => {
     const launch = vi.spyOn(campaignsApi, "launchCampaignRange").mockResolvedValue({ campaignId: ID, claimed: 2 });
     renderBoard(filling(), []);
     const user = userEvent.setup();
@@ -825,7 +825,7 @@ describe("joining", () => {
     renderBoard(campaign(), [tile(0), tile(1)]);
 
     const join = await screen.findByRole("region", { name: "Join this campaign" });
-    expect(join).toHaveTextContent("Your display name, transcripts and scores are public to signed-in users.");
+    expect(join).toHaveTextContent("Your display name, transcripts and scores are public to signed-in users. Your email never is.");
     expect(screen.getByRole("spinbutton", { name: "From" })).toHaveValue(3);
     expect(screen.getByRole("spinbutton", { name: "To" })).toHaveValue(10);
     expect(screen.getByText("8 of 8 open")).toBeInTheDocument();
@@ -901,12 +901,12 @@ describe("joining", () => {
     expect(screen.getByRole("spinbutton", { name: "From" })).toHaveValue(Number(before));
   });
 
-  it("says in one line that names, transcripts and scores are public before anyone joins", /** Dave, 2026-11-14: no explanatory paragraphs in the UI. */ async () => {
+  it("says in one line that names, transcripts and scores are public and an email never is, before anyone joins", /** The join form's only notice is the one-line consent disclosure; explanations live in the guide. */ async () => {
     renderBoard(campaign(), []);
 
     const join = await screen.findByRole("region", { name: "Join this campaign" });
 
-    expect(within(join).getByText("Your display name, transcripts and scores are public to signed-in users.")).toBeInTheDocument();
+    expect(within(join).getByText("Your display name, transcripts and scores are public to signed-in users. Your email never is.")).toBeInTheDocument();
     expect(join).not.toHaveTextContent(/Each pledge runs on your own|Compute is metered/);
   });
 

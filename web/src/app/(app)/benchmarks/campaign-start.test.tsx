@@ -154,14 +154,29 @@ describe("CampaignStart", () => {
     expect(launch.mock.calls[0]?.[0]).toMatchObject({ runImmediately: true });
   });
 
-  it("says in one line that names, transcripts and scores are public, with no explanation paragraph", /** Dave, 2026-11-14: no explanatory paragraphs in the UI. */ () => {
+  it("waits for every pledge again when Run immediately is pressed a second time", /** A starter can undo an accidental press before launching. */ async () => {
+    const launch = vi.spyOn(campaignsApi, "launchCampaignRange").mockResolvedValue({ campaignId: "c1", claimed: 10 });
+    renderStart();
+    const user = userEvent.setup();
+    const runNow = screen.getByRole("button", { name: "Run immediately", pressed: false });
+
+    await user.click(runNow);
+    await user.click(runNow);
+
+    expect(runNow).toHaveAttribute("aria-pressed", "false");
+    await user.click(screen.getByRole("button", { name: "Start campaign" }));
+    await waitFor(() => expect(launch).toHaveBeenCalled());
+    expect(launch.mock.calls[0]?.[0]).not.toHaveProperty("runImmediately");
+  });
+
+  it("says in one line that names, transcripts and scores are public and an email never is", /** The form's only notice is the one-line consent disclosure; explanations live in the guide. */ () => {
     renderStart();
 
-    expect(screen.getByText("Your display name, transcripts and scores are public to signed-in users.")).toBeInTheDocument();
+    expect(screen.getByText("Your display name, transcripts and scores are public to signed-in users. Your email never is.")).toBeInTheDocument();
     expect(screen.queryByText(/Pledged tasks wait|own API key or sign-in|Compute is metered/)).not.toBeInTheDocument();
   });
 
-  it("opens on the benchmark picker with no intro paragraph", /** Dave, 2026-11-14: no explanatory paragraphs in the UI. */ () => {
+  it("opens on the benchmark picker with no intro paragraph", /** What a campaign is lives in the Campaigns guide, not above the picker. */ () => {
     renderStart();
 
     expect(screen.queryByText(/A campaign splits one Library or Community benchmark/)).not.toBeInTheDocument();
@@ -227,7 +242,7 @@ describe("CampaignStart", () => {
   it("states the name rule before anything launches", () => {
     renderStart();
 
-    expect(screen.getByText("Your display name, transcripts and scores are public to signed-in users.")).toBeInTheDocument();
+    expect(screen.getByText("Your display name, transcripts and scores are public to signed-in users. Your email never is.")).toBeInTheDocument();
   });
 
   it("switches to Community benchmarks in place, clearing the pick", async () => {
