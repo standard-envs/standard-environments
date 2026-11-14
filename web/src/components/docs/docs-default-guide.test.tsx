@@ -129,8 +129,8 @@ it("preserves a reader-selected passage across its app route reveal and follows 
   const benchmarks: DocsPageSummary = { ...metadata, id: "benchmarks", slug: "benchmarks", title: "Benchmark library", position: 2, targets: [{ key: "benchmarks", block_id: null }] };
   requests.pages.mockResolvedValue({ items: [{ ...metadata, targets: [{ key: "tasks", block_id: null }] }, docsPageSummarySchema.parse(run), benchmarks], total: 3, offset: 0, limit: 100 });
   requests.page.mockImplementation(/** Return the guide selected by its slug. */ async (slug: string) => slug === "run-guide" ? run : slug === "benchmarks" ? { ...benchmarks, blocks: [] } : guide);
-  requests.pathname = "/registry";
-  window.history.replaceState(null, "", "/registry?docs=run-guide&docsBlock=agent");
+  requests.pathname = "/campaigns";
+  window.history.replaceState(null, "", "/campaigns?docs=run-guide&docsBlock=agent");
   localStorage.setItem("ge.docs.follow", "true");
   const view = openWorkspace();
   await screen.findByRole("heading", { name: "Starting a run" });
