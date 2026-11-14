@@ -60,6 +60,9 @@ class Refused(Exception):
         self.kind, self.message, self.data = kind, message, data
 
 
+# Review (bot, 2026-11-14), not changed: the row stays a plain dict, like every table the fakes keep
+# (Slack's messages, the minted tokens). A `TypedDict` here would type one table of four, and a
+# misspelled key already fails the tests that hold each answer to its recording.
 def new_pull(
     *, head: str, base: str, title: str, body: str, author: str, created: float, draft: bool = False
 ) -> dict[str, Any]:
