@@ -1237,7 +1237,7 @@ def public_evaluation_configuration(
 
 
 @dataclass(frozen=True, slots=True)
-class _TrialEvidence:
+class _PageTrialProjections:
     """A page's per-job trial projections, read by name so a later field cannot be
     unpacked into another's place."""
 
@@ -1260,11 +1260,11 @@ class _TrialEvidence:
 
 async def _trial_evidence_by_job(
     session: AsyncSession, job_ids: Sequence[UUID]
-) -> _TrialEvidence:
+) -> _PageTrialProjections:
     """Batch authoritative grade/config IDs apart from all-receipt usage, counting
     scored record-less trials by reason; a page does no per-row disk or network work."""
     if not job_ids:
-        return _TrialEvidence()
+        return _PageTrialProjections()
     trial_rows = await session.execute(
         sa.select(
             Trial.job_id,
@@ -1356,7 +1356,7 @@ async def _trial_evidence_by_job(
         configurations.setdefault(job_id, {}).setdefault(
             public_configuration.digest, public_configuration
         )
-    return _TrialEvidence(
+    return _PageTrialProjections(
         trials={job_id: tuple(ids) for job_id, ids in trials.items()},
         evaluation_configs={
             job_id: tuple(configs.values())
