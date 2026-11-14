@@ -10,6 +10,7 @@ import {
   type CredentialOption,
   type CredentialUsage,
 } from "@/contracts";
+import { buttonVariants } from "@/components/ui/button";
 import * as fixtures from "@/data/fixtures";
 import { providerOptionsFromRoster } from "@/lib/credential-catalog";
 
@@ -449,6 +450,31 @@ describe("what the vault shows", () => {
 
     expect(screen.getByText(/export OPENAI_BASE_URL=https:\/\/gateway\.example\/k\/oai_main\/v1/)).toBeInTheDocument();
     expect(screen.getAllByText("call models on this key with an SE key")).toHaveLength(1);
+  });
+
+  it("links the gateway lines to the guide as a button, and only where the layout names one", async () => {
+    const gatewayEnv = {
+      OPENAI_API_KEY: "<your SE key>",
+      OPENAI_BASE_URL: "https://gateway.example/k/oai_main/v1",
+    };
+    const guide = "/settings?docs=settings-api-keys&docsBlock=settings-api-keys-call-models";
+    const rows = [
+      credential({ label: "oai_main", gatewayEnv }),
+      credential({ id: "revoked", label: "old_key", gatewayEnv, revokedAt: "2026-11-09T00:00:00Z" }),
+    ];
+    const user = userEvent.setup();
+    renderVault(rows, { callModelsGuideHref: guide });
+
+    await user.click(screen.getByText("call models on this key with an SE key"));
+
+    const link = screen.getByRole("link", { name: "How to call models" });
+    expect(link).toHaveAttribute("href", guide);
+    for (const name of buttonVariants({ size: "sm" }).split(" ")) expect(link).toHaveClass(name);
+
+    cleanup();
+    renderVault(rows);
+    await user.click(screen.getByText("call models on this key with an SE key"));
+    expect(screen.queryByRole("link", { name: "How to call models" })).toBeNull();
   });
 
   it("renders the hint and never anything that could be a secret", () => {

@@ -1,0 +1,21 @@
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/lane-1795"
+  at: "2026-11-14T17:27:17Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read only the passage each edit lands in (byok: Saved key names and the paragraphs around it; adr-0013: Decision item 7; docs-authoring: Initial guides) against the diff (credential-vault module.tsx and manifest.ts, settings api-keys.tsx, layouts.ts, guide-links.ts, settings-api-keys.json) and test_call_models_guide.py. Searched each note for gateway, SE key, disclosure and guide terms. Did not read the rest of any of the three notes against the code."
+  details: "Added what the Credentials gateway lines and the API keys page now show (a one-line notice, a button to the guide, callModelsGuideHref from the layout) and that the how-to lives in the guide's Call models section, which test_call_models_guide.py holds to the code."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/lane-1795"
+  at: "2026-11-14T17:27:17Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read only the passage each edit lands in (byok: Saved key names and the paragraphs around it; adr-0013: Decision item 7; docs-authoring: Initial guides) against the diff (credential-vault module.tsx and manifest.ts, settings api-keys.tsx, layouts.ts, guide-links.ts, settings-api-keys.json) and test_call_models_guide.py. Searched each note for gateway, SE key, disclosure and guide terms. Did not read the rest of any of the three notes against the code."
+  details: "Added what the Credentials gateway lines and the API keys page now show (a one-line notice, a button to the guide, callModelsGuideHref from the layout) and that the how-to lives in the guide's Call models section, which test_call_models_guide.py holds to the code."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/lane-1795"
+  at: "2026-11-14T17:27:17Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read only the passage each edit lands in (byok: Saved key names and the paragraphs around it; adr-0013: Decision item 7; docs-authoring: Initial guides) against the diff (credential-vault module.tsx and manifest.ts, settings api-keys.tsx, layouts.ts, guide-links.ts, settings-api-keys.json) and test_call_models_guide.py. Searched each note for gateway, SE key, disclosure and guide terms. Did not read the rest of any of the three notes against the code."
+  details: "Added what the Credentials gateway lines and the API keys page now show (a one-line notice, a button to the guide, callModelsGuideHref from the layout) and that the how-to lives in the guide's Call models section, which test_call_models_guide.py holds to the code."

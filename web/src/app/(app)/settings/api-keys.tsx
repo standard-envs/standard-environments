@@ -1,11 +1,15 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
 
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { useApiKeys, useCreateApiKey, useRevokeApiKey } from "@/data/api-keys-hooks";
+import { API_KEYS_GUIDE, guideHref } from "@/lib/guide-links";
 import { capabilitiesFor, useIdentity } from "@/lib/identity";
 import { formatViewerDate } from "@/lib/utils";
+
+import { settingsSectionHref } from "./settings-sections";
 
 /** The user's own keys for the `ge` CLI: create one (secret shown once), list, revoke. */
 export function ApiKeys() {
@@ -41,13 +45,12 @@ export function ApiKeys() {
 
   return (
     <div className="mx-auto max-w-6xl space-y-4 p-4">
-      <p data-docs-target="settings-api-keys-cli" tabIndex={-1} className="max-w-3xl text-[13px] leading-relaxed text-muted">
-        Keys for the <code>se</code> command line: <code>se auth --url {"<site>"}/api/ge</code>, then{" "}
-        <code>se push</code>. A key acts as you. It can upload and run tasks but cannot make or revoke
-        keys; do that here. A key made here also calls models, from any machine, on each API key saved under
-        Credentials that shows lines for it: put the saved key&apos;s name in the URL. One made before this arrived
-        can&apos;t, so make a new key. Sign-ins can&apos;t be used this way.
-      </p>
+      <div data-docs-target="settings-api-keys-cli" tabIndex={-1} className="flex max-w-3xl flex-wrap items-center gap-3 text-[13px] text-muted">
+        <p>Keys for the <code>se</code> command line and for calling models.</p>
+        <Link href={guideHref(settingsSectionHref("api-keys"), API_KEYS_GUIDE)} className={buttonVariants({ size: "sm" })}>
+          How to use a key
+        </Link>
+      </div>
 
       {/* Keys exist for `se push`, which only an account that can write may use. */}
       {canWrite ? (
@@ -104,10 +107,7 @@ export function ApiKeys() {
             <p>Copy this key now. It is not shown again.</p>
             <code className="block break-all rounded bg-elev p-2 font-mono text-[11.5px]">{shownKey.key}</code>
             {shownKey.reachesModels && shownKey.gatewayBaseUrl ? (
-              <p>
-                This key also calls models from any machine on each API key you saved that shows lines for it under
-                Credentials; put this key where they say <code className="font-mono">&lt;your SE key&gt;</code>.
-              </p>
+              <p>To call models, put it where Credentials says <code className="font-mono">&lt;your SE key&gt;</code>.</p>
             ) : shownKey.gatewayBaseUrl ? (
               <p className="text-err">This key works for the command line but could not be set up to call models. Revoke it and create another.</p>
             ) : null}

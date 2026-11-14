@@ -33,7 +33,7 @@
 
 import { useMemo, useRef, useState } from "react";
 
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Chip, Glyph } from "@/components/ui/chip";
 import { EntityChip } from "@/components/ui/entity-chip";
 import {
@@ -206,6 +206,7 @@ export default function CredentialVault({
             }
             allowRevoke={config.allowRevoke}
             allowEdit={config.allowEdit}
+            callModelsGuideHref={config.callModelsGuideHref}
             usage={credential.revokedAt ? undefined : usageById.get(credential.id)}
             adminKeys={
               offersAdminKey(options, credential.provider)
@@ -321,6 +322,7 @@ function CredentialRow({
   taskSecretEnv,
   allowRevoke,
   allowEdit,
+  callModelsGuideHref,
   usage,
   adminKeys,
   assignedTo,
@@ -334,6 +336,8 @@ function CredentialRow({
   taskSecretEnv: readonly string[];
   allowRevoke: boolean;
   allowEdit: boolean;
+  /** Where the gateway lines' "How to call models" button goes; undefined shows none. */
+  callModelsGuideHref: string | undefined;
   usage: CredentialUsage | undefined;
   /** Live admin keys this row's provider offers, for an API key's Edit form. */
   adminKeys: readonly Credential[];
@@ -437,6 +441,14 @@ function CredentialRow({
                   .map(([name, value]) => `export ${name}=${value}`)
                   .join("\n")}
               </pre>
+              {callModelsGuideHref ? (
+                <a
+                  href={callModelsGuideHref}
+                  className={cn(buttonVariants({ size: "sm" }), "mt-1")}
+                >
+                  How to call models
+                </a>
+              ) : null}
             </details>
           ) : null}
           {!usage && checking && !revoked ? (

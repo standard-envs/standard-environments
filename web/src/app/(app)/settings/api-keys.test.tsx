@@ -3,6 +3,7 @@ import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { buttonVariants } from "@/components/ui/button";
 import { apiUrl } from "@/data/test-support";
 import * as identityStore from "@/lib/identity-store";
 
@@ -87,8 +88,21 @@ describe("ApiKeys", () => {
     await user.type(screen.getByPlaceholderText("laptop"), "laptop");
     await user.click(screen.getByRole("button", { name: "Create key" }));
 
-    expect(await screen.findByText(/calls models from any machine on each API key you saved that shows lines/)).toBeInTheDocument();
+    expect(await screen.findByText(/To call models, put it where Credentials says/)).toBeInTheDocument();
     expect(screen.queryByText(/could not be set up/)).not.toBeInTheDocument();
+  });
+
+  it("opens with one short line and a button to the guide, not instructions", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(response([])));
+    mount();
+
+    await screen.findByText("No active keys.");
+
+    const intro = document.querySelector("[data-docs-target='settings-api-keys-cli']");
+    expect(intro?.textContent).toBe("Keys for the se command line and for calling models.How to use a key");
+    const guide = screen.getByRole("link", { name: "How to use a key" });
+    expect(guide).toHaveAttribute("href", "/settings?section=api-keys&docs=settings-api-keys");
+    for (const name of buttonVariants({ size: "sm" }).split(" ")) expect(guide).toHaveClass(name);
   });
 
   it("says so when the gateway did not take a new key", async () => {
