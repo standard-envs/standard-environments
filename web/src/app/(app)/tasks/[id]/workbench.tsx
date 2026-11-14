@@ -29,7 +29,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { StateChip } from "@/components/state-chip";
-import { orgLabel, rawTitle } from "@/components/task-label";
+import { OrgSlot, rawTitle } from "@/components/task-label";
 import { Skill2EnvTaskHistory } from "@/components/skill2env-task-history";
 import { ForkToEditButton } from "@/components/fork-to-edit";
 import { EmptyRun, useRunSetupController } from "@/components/run-setup";
@@ -346,7 +346,7 @@ export function Workbench({
   return (
     <div className="grid h-full grid-cols-1 grid-rows-[auto_1fr_auto] min-h-0 min-w-0 overflow-clip">
       <div className="workspace-header flex min-h-[45px] shrink-0 flex-wrap items-center gap-x-2.5 gap-y-1.5 px-3.5 py-1.5">
-        <span className="whitespace-nowrap text-[13px] text-muted" title={rawTitle(task.org, task.name, people.data)}>{orgLabel(task.org, people.data)}</span>
+        <span className="whitespace-nowrap text-[13px] text-muted" title={rawTitle(task.org, task.name, people.data)}><OrgSlot org={task.org} people={people.data} /></span>
         <span className="text-faint">/</span>
         <b className="whitespace-nowrap font-mono text-[12.5px] font-medium">{task.name}</b>
         {task.title && task.title !== task.name ? <span className="truncate text-[13px] text-muted" title={task.title}>{task.title}</span> : null}

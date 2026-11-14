@@ -7,7 +7,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
 import { FourRowScroll } from "@/components/four-row-scroll";
-import { orgLabel, rawTitle } from "@/components/task-label";
+import { OrgSlot, rawTitle } from "@/components/task-label";
 import { UnavailablePanel } from "@/components/unavailable-panel";
 import { Button } from "@/components/ui/button";
 import { Chip, type ChipProps } from "@/components/ui/chip";
@@ -464,10 +464,10 @@ function RunRow({
               title={run.org && run.taskName ? rawTitle(run.org, run.taskName, people) : undefined}
               onClick={(event) => event.stopPropagation()}
             >
-              {runTaskLabel(run, people)}
+              <RunTask run={run} people={people} />
             </RowLink>
           ) : (
-            runTaskLabel(run, people)
+            <RunTask run={run} people={people} />
           )}
           {logsHref ? (
             <RowLink href={logsHref} onClick={(event) => event.stopPropagation()} className="block text-xs text-muted hover:underline">
@@ -604,8 +604,13 @@ function RunError({ label, message }: { label: string; message: string }) {
   );
 }
 
-/** A run's task as `org/name`, the org read as a person when `people` names it; raw without `people`. */
-export function runTaskLabel(run: Run, people?: ReadonlyMap<string, PersonName>): string {
+export function runTaskLabel(run: Run): string {
   if (run.taskName === null) return run.jobId.slice(0, 8);
-  return run.org ? `${orgLabel(run.org, people)}/${run.taskName}` : run.taskName;
+  return run.org ? `${run.org}/${run.taskName}` : run.taskName;
+}
+
+/** A run's task as `runTaskLabel` names it, with a personal org drawn as its person. */
+export function RunTask({ run, people }: { run: Run; people: ReadonlyMap<string, PersonName> | undefined }) {
+  if (run.taskName === null || !run.org) return <>{runTaskLabel(run)}</>;
+  return <><OrgSlot org={run.org} people={people} />/{run.taskName}</>;
 }

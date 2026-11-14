@@ -4,21 +4,35 @@ import { UNNAMED } from "@/components/person-name";
 import type { PersonName } from "@/data/person-names-client";
 
 /**
- * An org as a screen shows it: a personal org (an account id) reads as that person, any other org as written.
- * `people` is undefined until the names are known, so every org reads as written until then.
+ * The person a personal org (an account id) is drawn as, or null to draw the org as written: no account,
+ * names not known yet, or a saved name holding "/", which could pass for an org/name.
  */
-export function orgLabel(org: string, people: ReadonlyMap<string, PersonName> | undefined): string {
+function personOf(org: string, people: ReadonlyMap<string, PersonName> | undefined) {
   const person = people?.get(org);
-  return person ? (person.name ?? UNNAMED) : org;
+  if (!person || person.name?.includes("/")) return null;
+  return { name: person.name ?? UNNAMED, saved: person.name !== null };
 }
 
-/** The raw `org/name` for hover, only when the org is shown as a person; absent when it reads as written. */
+/** An org as a screen draws it: a person's saved name in the body font, else the org as written. */
+export function OrgSlot({
+  org,
+  people,
+}: {
+  org: string;
+  people: ReadonlyMap<string, PersonName> | undefined;
+}) {
+  const person = personOf(org, people);
+  if (!person) return <>{org}</>;
+  return <span className={person.saved ? "font-sans font-medium text-text" : "font-sans text-faint"}>{person.name}</span>;
+}
+
+/** The raw `org/name` for hover, only when the org is drawn as a person; absent when it reads as written. */
 export function rawTitle(
   org: string,
   name: string,
   people: ReadonlyMap<string, PersonName> | undefined,
 ): string | undefined {
-  return orgLabel(org, people) === org ? undefined : `${org}/${name}`;
+  return personOf(org, people) ? `${org}/${name}` : undefined;
 }
 
 /** When the whole label is selected, copy the raw org/name instead, since `se push` takes that. */
@@ -46,7 +60,9 @@ export function TaskLabel({
   const raw = rawTitle(org, name, people);
   return (
     <span title={raw} onCopy={raw ? (event) => copyRaw(event, raw) : undefined}>
-      <span className="font-mono text-[12px] text-faint">{orgLabel(org, people)}/</span>
+      <span className="font-mono text-[12px] text-faint">
+        <OrgSlot org={org} people={people} />/
+      </span>
       <span className="font-mono text-[12.5px] font-medium">{name}</span>
     </span>
   );

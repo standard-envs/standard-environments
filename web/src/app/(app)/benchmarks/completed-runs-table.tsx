@@ -6,7 +6,7 @@ import { frozenValuesLabel } from "@/lib/leaderboard-format";
 import { configurationModelLabel } from "@/lib/self-hosted";
 import { retainedCostLabel, retainedRunTokenCounts, type RetainedMetrics } from "@/lib/retained-metrics";
 import { RowLink } from "@/components/ui/row-link";
-import { orgLabel, rawTitle } from "@/components/task-label";
+import { OrgSlot, rawTitle } from "@/components/task-label";
 import { usePersonNames } from "@/data/person-names-hooks";
 import { taskPageHref } from "@/lib/task-links";
 
@@ -387,7 +387,7 @@ export function CompletedRunsTable({
                         className="whitespace-nowrap underline"
                         title={row.org && row.taskName ? rawTitle(row.org, row.taskName, people.data) : undefined}
                       >
-                        {row.org ? `${orgLabel(row.org, people.data)}/` : ""}{row.taskName ?? row.taskId}
+                        {row.org ? <><OrgSlot org={row.org} people={people.data} />/</> : ""}{row.taskName ?? row.taskId}
                       </RowLink>
                     ) : row.taskName ?? "—"}
                   </td>

@@ -379,8 +379,10 @@ shows a dash; the task's organization never supplies the author label.
 A task's `org/name` reads as the person when its org is an account's user id, the org a fork
 lands in when its caller cannot publish in the parent's org (`fork_org`, `okf/architectures/task-orgs.md`). The same `/identity/names` request that names the
 Author column also names every org the page shows (Evaluations, Forks and Drafts), one call for the
-distinct ids. `TaskLabel` (`components/task-label.tsx`) then shows the saved name, Unnamed when there is
-none, and the raw `org/name` on hover and in a copy of the whole label, since `se push` takes it. An org that is no
+distinct ids. `OrgSlot` (`components/task-label.tsx`) then draws the saved name, Unnamed when there is
+none, in the body font and not the org's mono, so a name someone chose cannot pass for an org slug; a
+saved name holding `/` is not drawn, and the raw org shows instead. `TaskLabel` adds the raw `org/name`
+on hover and in a copy of the whole label, since `se push` takes it. An org that is no
 account reads as written, and so does every org while the names load or after a failed lookup, so a
 personal org's id can show briefly. The same rule covers every other list that shows a task as
 `org/name`: benchmark and custom benchmark tasks (`TaskSetTable`), the Runs table and its in-progress

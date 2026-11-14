@@ -2,14 +2,14 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { Fragment, type FormEvent, useEffect, useRef, useState } from "react";
 
 import {
   EMPTY_BENCHMARK_FIELDS,
   CustomBenchmarkFieldsEditor,
   benchmarkFieldsReady,
 } from "@/components/custom-benchmark-form";
-import { orgLabel, rawTitle } from "@/components/task-label";
+import { OrgSlot, rawTitle } from "@/components/task-label";
 import { Button } from "@/components/ui/button";
 import {
   ForkChunkError,
@@ -313,11 +313,18 @@ export function ForkDialog({
             ) : status.kind === "failed" ? (
               <>
                 <p role="alert" className="font-mono text-[11.5px] text-danger">
-                  {failedTasks.length > 0
-                    ? `Could not fork ${failedTasks
-                        .map((task) => `${orgLabel(task.org, people.data)}/${task.name}`)
-                        .join(", ")}: `
-                    : ""}
+                  {failedTasks.length > 0 ? (
+                    <>
+                      Could not fork{" "}
+                      {failedTasks.map((task, index) => (
+                        <Fragment key={task.id}>
+                          {index > 0 ? ", " : ""}
+                          <OrgSlot org={task.org} people={people.data} />/{task.name}
+                        </Fragment>
+                      ))}
+                      :{" "}
+                    </>
+                  ) : null}
                   {status.error.message}
                 </p>
                 <div>
@@ -359,7 +366,7 @@ function ResultLink({
   if (progress.forks.length === 1 && only) {
     return (
       <Link href={`/tasks/${only.id}`} className={className} title={rawTitle(only.org, only.name, people)}>
-        Open {orgLabel(only.org, people)}/{only.name}
+        Open <OrgSlot org={only.org} people={people} />/{only.name}
       </Link>
     );
   }

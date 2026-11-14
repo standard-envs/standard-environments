@@ -121,7 +121,7 @@ it("reads a personal org in the task list as the person", async () => {
   render(<QueryClientProvider client={new QueryClient()}><Harness /></QueryClientProvider>);
   fireEvent.change(await screen.findByLabelText("Evidence group"), { target: { value: "group" } });
 
-  const label = (await screen.findByText("Dev Contributor/Review")).closest("label");
+  const label = (await screen.findByText("Dev Contributor")).closest("label");
   expect(label).toHaveAttribute("title", "dev-contributor/Review");
   expect(screen.getByRole("checkbox", { name: "Dev Contributor/Review" })).toBeChecked();
 });

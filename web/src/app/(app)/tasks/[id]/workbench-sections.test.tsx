@@ -174,8 +174,9 @@ it("reads a personal org in the header as the person, with the raw org/name on h
   );
   renderTaskPage({ ...TASK, org: "dev-contributor" });
 
-  const org = await screen.findByText("Dev Contributor");
-  expect(org).toHaveAttribute("title", "dev-contributor/apex-0001");
+  const person = await screen.findByText("Dev Contributor");
+  expect(person).toHaveClass("font-sans");
+  expect(person.closest("[title]")).toHaveAttribute("title", "dev-contributor/apex-0001");
   expect(screen.getByText("apex-0001")).toBeInTheDocument();
 });
 

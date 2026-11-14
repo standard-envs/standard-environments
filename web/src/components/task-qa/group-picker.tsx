@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { orgLabel, rawTitle } from "@/components/task-label";
+import { OrgSlot, rawTitle } from "@/components/task-label";
 import { usePersonNames } from "@/data/person-names-hooks";
 import {
   qaRequest,
@@ -160,7 +160,7 @@ export function GroupPicker({
   const choices = parts ? parts.map((part) => ({ key: part.id, name: part.name, provider: null, label: `Evidence model group ${part.name}`, model: "" })) : models;
   const tasks = [...new Map(base.map((row) => [row.task_id, {
     title: row.task_org ? rawTitle(row.task_org, row.task_name, people.data) : undefined,
-    name: `${row.task_org ? `${orgLabel(row.task_org, people.data)}/` : ""}${row.task_name}${row.task_version == null ? "" : ` · v${row.task_version}`}`,
+    name: <>{row.task_org ? <><OrgSlot org={row.task_org} people={people.data} />/</> : ""}{row.task_name}{row.task_version == null ? "" : ` · v${row.task_version}`}</>,
   }])).entries()];
   const selectedModels = filter.model_keys ?? choices.filter((choice) => parts || !filter.model || choice.model === filter.model).map((choice) => choice.key);
   const selectedTasks = filter.task_ids ?? tasks.map(([id]) => id);

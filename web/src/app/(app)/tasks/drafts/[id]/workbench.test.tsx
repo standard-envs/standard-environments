@@ -240,8 +240,9 @@ describe("DraftWorkbench saving a private fork", () => {
 
     render(<DraftWorkbench draftId={DRAFT_ID} />, { wrapper: wrapper() });
 
-    const org = await screen.findByText("Dev Contributor");
-    expect(org).toHaveAttribute("title", "dev-contributor/my-private-fork");
+    const person = await screen.findByText("Dev Contributor");
+    expect(person).toHaveClass("font-sans");
+    expect(person.closest("[title]")).toHaveAttribute("title", "dev-contributor/my-private-fork");
     expect(screen.getByText("my-private-fork")).toBeInTheDocument();
   });
 

@@ -37,7 +37,7 @@ import {
   withSamplingPending,
 } from "@/lib/harness-routing";
 import { useExecutionLanes } from "@/data/run-groups-hooks";
-import { orgLabel, rawTitle } from "@/components/task-label";
+import { OrgSlot, rawTitle } from "@/components/task-label";
 import { usePersonNames } from "@/data/person-names-hooks";
 import {
   sourceHref,
@@ -873,7 +873,7 @@ function BenchmarkRunLauncherIntent({
                     disabled={!selected && selectedIds.size >= MAX_SUBSET_TASKS}
                     onChange={() => toggleTask(task.id)}
                   />
-                  {task.title} — {orgLabel(task.org, people.data)}/{task.name} v{task.version}
+                  {task.title} — <OrgSlot org={task.org} people={people.data} />/{task.name} v{task.version}
                 </label>
               );
             })}
