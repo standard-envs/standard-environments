@@ -40,3 +40,10 @@
   status: pass
   method: "Read the Call models passage of the note against the new settings-api-keys-call-models-host block and the trimmed curl-p block in settings-api-keys.json, and test_the_guide_says_where_another_installations_address_comes_from (note exists, names the host and the Credentials lines, comes before the first export block). Did not re-read the rest of the note."
   details: "Says one note before the first example gives the gateway address rule, and that the guide test checks the note comes before the first example (review finding on #1872 round 4)."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/lane-1795"
+  at: "2026-11-14T20:42:20Z"
+  kind: reread
+  status: pass
+  method: "Read the Call models passage of the note against test_each_curl_carries_the_headers_and_body_its_protocol_needs and REQUEST_PARTS in test_call_models_guide.py, and the two curl blocks in settings-api-keys.json (headers content-type and anthropic-version, body fields model, max_tokens, messages). Did not re-read the rest of the note."
+  details: "Says each curl keeps its protocol's headers and body fields, with the Anthropic version taken from ANTHROPIC_VERSION in ge_core.credentials.live_probe (review finding on #1872 round 5)."

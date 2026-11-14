@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 from uuid import UUID
 
 from ge_api.routers.settings import SE_KEY_PLACEHOLDER
 from ge_api.services.docs_seed import load_seed_guides
+from ge_core.credentials.live_probe import ANTHROPIC_VERSION
 from ge_core.models.saved_key_routes import (
     SE_KEY_PREFIX,
     URL_REASONING_LEVELS,
@@ -35,6 +37,14 @@ CURLS = {
         "settings-api-keys-call-models-curl-openai",
         "/v1/chat/completions",
     ),
+}
+#: The headers and body fields a protocol's request needs besides the bearer token.
+REQUEST_PARTS = {
+    GatewayProtocol.ANTHROPIC_COMPATIBLE: (
+        {"anthropic-version": ANTHROPIC_VERSION},
+        {"model", "max_tokens", "messages"},
+    ),
+    GatewayProtocol.OPENAI_COMPATIBLE: ({}, {"model", "messages"}),
 }
 #: What the front door and the LiteLLM hook answer, with the status they send it with.
 REFUSALS = (
@@ -164,6 +174,18 @@ def test_the_guide_shows_one_call_per_protocol_with_placeholders_only() -> None:
     everything = _code(section) + _prose(section)
     assert not re.search(rf"{SE_KEY_PREFIX}[0-9a-f]{{6,}}", everything)
     assert not re.search(r"sk-(ant|proj|or)-", everything)
+
+
+def test_each_curl_carries_the_headers_and_body_its_protocol_needs() -> None:
+    """A curl that drops its protocol's header or body field fails the guide test."""
+    assert set(REQUEST_PARTS) == set(CURLS)
+    for protocol, (headers, fields) in REQUEST_PARTS.items():
+        code = _code([_block(CURLS[protocol][0])])
+        sent = dict(h.split(": ", 1) for h in re.findall(r'-H "([^"]+)"', code))
+        assert {"content-type": "application/json", **headers}.items() <= sent.items()
+        body = re.search(r"-d '(.*)'", code, re.S)
+        assert body, protocol
+        assert fields <= json.loads(body.group(1)).keys()
 
 
 def test_the_guide_says_where_another_installations_address_comes_from() -> None:
