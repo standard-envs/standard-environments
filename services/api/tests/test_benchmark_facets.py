@@ -449,6 +449,47 @@ async def test_each_write_rebuilds_only_its_publication(session, users) -> None:
     assert await _stored(session) == incremental
 
 
+async def _marked(session: AsyncSession) -> set[UUID]:
+    """The publications the stale marks name."""
+    return set((await session.scalars(sa.select(Stale.dataset_id))).all())
+
+
+async def test_a_truncate_marks_every_stored_publication(session, users) -> None:
+    """TRUNCATE fires no row triggers: emptying assignments rebuilds every publication
+    from legacy labels, and emptying memberships leaves none of them stored."""
+    ids = set()
+    for name in ("one", "two"):
+        dataset_id = await _publication(
+            session, name=f"trunc-{name}", seed=f"trunc-{name}", task_count=1
+        )
+        task = await _member(session, dataset_id, ordinal=0, seed=f"trunc-{name}")
+        task.domain = "office"
+        await _classify(
+            session,
+            task,
+            domain="finance_accounting",
+            capability="research_information_retrieval",
+        )
+        ids.add(dataset_id)
+    await session.flush()
+    await session.execute(sa.update(CanonicalDatasetTask).values(app_identities=[]))
+    await session.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
+    await rebuild_benchmark_facets(session)
+    assert {row[0] for row in await _stored(session)} == ids
+
+    await session.execute(sa.text("TRUNCATE task_taxonomy_assignments CASCADE"))
+    assert await _marked(session) == ids
+    assert await _rewritten(session) == ids
+    assert {row[1:] for row in await _stored(session)} == {
+        ("office", "office", None, None)
+    }
+
+    await session.execute(sa.text("TRUNCATE canonical_dataset_tasks CASCADE"))
+    assert await _marked(session) == ids
+    assert await _rewritten(session) == ids
+    assert await _stored(session) == set()
+
+
 #: Tables the size where Postgres prefers an index lookup for one small publication.
 FILLER_TASKS = 3000
 _FILLER = (

@@ -453,7 +453,7 @@ on `canonical_dataset_tasks` and `task_taxonomy_assignments`, and a row trigger 
 task's `domain` or `category` changes or its `visibility` moves into or out of
 `benchmark`, add the affected publication ids to `benchmark_facet_stale` in the writer's
 transaction and send `site_counts` when they added one. A task in no publication marks
-nothing. After its recount, each pass takes an advisory lock, deletes the committed marks
+nothing; a TRUNCATE of either table marks every publication with stored pairs. After its recount, each pass takes an advisory lock, deletes the committed marks
 and rebuilds only those publications' pairs in the same transaction. The first pass after
 migration `20261114_benchmark_facet_pairs` builds every publication and then sets
 `site_counts.facets_built_at` and `facets_taxonomy_version`; a pass that finds another
