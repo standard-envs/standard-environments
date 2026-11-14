@@ -438,6 +438,23 @@ it("stops on a failed chunk, names the task, and retries the rest", async () => 
   for (const body of retried) expect(body).toMatchObject({ benchmark_id: BENCHMARK_ID });
 });
 
+it("reads a failed task's personal org as the person, with the raw org/name on hover", async () => {
+  server({
+    benchmarks: [benchmarkWire(0)],
+    failForkCall: 2,
+    people: [{ user_id: "dev-contributor", name: "Dev Contributor", role: "contributor" }],
+  });
+  const user = userEvent.setup();
+  renderDialog(Array.from({ length: 60 }, (_, index) => ({ ...candidate(index + 1), org: "dev-contributor" })));
+
+  await user.click(await screen.findByRole("radio", { name: "Add to one of my benchmarks" }));
+  await user.selectOptions(await screen.findByRole("combobox", { name: "Benchmark" }), BENCHMARK_ID);
+  await user.click(screen.getByRole("button", { name: "Fork 60 tasks" }));
+
+  const person = await within(await screen.findByRole("alert")).findByText("Dev Contributor");
+  expect(person.closest("[title]")).toHaveAttribute("title", "dev-contributor/task-30");
+});
+
 it("will not create a benchmark without a primary domain", async () => {
   server();
   const user = userEvent.setup();

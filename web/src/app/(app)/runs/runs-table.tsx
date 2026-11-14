@@ -467,7 +467,9 @@ function RunRow({
               <RunTask run={run} people={people} />
             </RowLink>
           ) : (
-            <RunTask run={run} people={people} />
+            <span title={run.org && run.taskName ? rawTitle(run.org, run.taskName, people) : undefined}>
+              <RunTask run={run} people={people} />
+            </span>
           )}
           {logsHref ? (
             <RowLink href={logsHref} onClick={(event) => event.stopPropagation()} className="block text-xs text-muted hover:underline">

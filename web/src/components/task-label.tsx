@@ -64,6 +64,9 @@ export function TaskLabel({
   people: ReadonlyMap<string, PersonName> | undefined;
 }) {
   const raw = rawTitle(org, name, people);
+  // Review (PR 1880) said a copy inside a link never reaches this span. Chrome 157 aims it at the element holding the
+  // selection's start, not the focused link, so a whole-label selection reaches this handler (checked with the native copy
+  // command; Firefox and Safari not checked). A wider selection misses it and copies as shown.
   return (
     <span title={raw} onCopy={raw ? (event) => copyRaw(event, raw) : undefined}>
       <span className="font-mono text-[12px] text-faint">

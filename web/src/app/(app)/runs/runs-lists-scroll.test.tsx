@@ -115,6 +115,19 @@ it("reads a personal org in the Runs table and the activity list as the person",
   expect(screen.getByRole("region", { name: "dev-contributor/q3-ledger-reconcile-1-fork active runs" })).toBeInTheDocument();
 });
 
+/** Another user's run with no trial has no link, and still keeps the raw org/name on hover. */
+it("keeps the raw org/name on hover for a person's run that links nowhere", () => {
+  const theirs = run(1, { org: "dev-contributor", taskName: "q3-ledger-reconcile-1-fork", submittedBy: "someone-else", trialIds: [] });
+  vi.mocked(hooks.useRuns).mockReturnValue({ data: page([theirs]), error: null } as ReturnType<typeof hooks.useRuns>);
+  nameDevContributor();
+
+  render(<RunsTable devUserId="viewer" />);
+
+  const person = screen.getByText("Dev Contributor");
+  expect(person.closest("a")).toBeNull();
+  expect(person.closest("[title]")).toHaveAttribute("title", "dev-contributor/q3-ledger-reconcile-1-fork");
+});
+
 /** A run's counts span its outputs, so they link to no single trial's narrower read. */
 it("names a multi-trial run's preference without linking it to one of its trials", () => {
   const both = run(1, { humanPreference: { role: "execution_integrity", reviewEnabled: true, preferred: 1, decided: 1, leading: true },

@@ -319,7 +319,9 @@ export function ForkDialog({
                       {failedTasks.map((task, index) => (
                         <Fragment key={task.id}>
                           {index > 0 ? ", " : ""}
-                          <OrgSlot org={task.org} people={people.data} />/{task.name}
+                          <span title={rawTitle(task.org, task.name, people.data)}>
+                            <OrgSlot org={task.org} people={people.data} />/{task.name}
+                          </span>
                         </Fragment>
                       ))}
                       :{" "}
