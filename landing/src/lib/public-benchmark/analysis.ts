@@ -48,12 +48,14 @@ const SECTOR_HUES = {
   light: ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#6250d6", "#e34948"],
   dark: ["#3987e5", "#d95926", "#199e70", "#c98500", "#d55181", "#008300", "#9085e9", "#e66767"],
 };
-/** A second lightness step of each sector hue, for bar rows nine to sixteen; by the dataviz validator, each sits at least ΔE 16
- *  (OKLab ×100) from its own hue, and 9.7 under simulated colour blindness, in each theme. */
+/** A second lightness step of each sector hue, for bar rows nine to sixteen: each holds 3:1 against the tile and, by the dataviz
+ *  validator, sits at least ΔE 15 (OKLab ×100) from its own hue, and 9.6 under simulated colour blindness, in each theme. */
 const SECOND_STEPS = {
-  light: ["#84b9fe", "#6e2a0d", "#006745", "#93640c", "#aa025e", "#4ad144", "#3d3975", "#93423e"],
-  dark: ["#214c81", "#80361a", "#20f3ad", "#f7c684", "#fd9cb9", "#3cc637", "#6440d6", "#c00129"],
+  light: ["#184276", "#812c04", "#006745", "#956a25", "#b10463", "#005200", "#8d85ff", "#ac011a"],
+  dark: ["#92c1fd", "#feb094", "#20f3ad", "#8a5d17", "#fc8caf", "#3cc637", "#6a49de", "#a24c4b"],
 };
+/** The sector hues under 3:1 against the tile, by place; a bar in one is outlined in its second step, which holds 3:1. */
+const FAINT_HUES = { light: [2, 3, 4], dark: [] as number[] };
 /** The px each bar's slot needs so its two slanted label lines clear the next; a layout size that limits no data, so a
  *  tile narrower than the slots scrolls the plot sideways inside its frame. */
 const BAR_SLOT = 48;
@@ -85,7 +87,7 @@ function tokens(section: HTMLElement) {
   return {
     fg: token("--fg"), muted: token("--muted"), rule: token("--rule"), raised: token("--raised"), grid: token("--grid"),
     font: token("font-family"),
-    hues: SECTOR_HUES[theme], steps: SECOND_STEPS[theme],
+    hues: SECTOR_HUES[theme], steps: SECOND_STEPS[theme], faint: FAINT_HUES[theme],
   };
 }
 type Tokens = ReturnType<typeof tokens>;
@@ -95,14 +97,21 @@ const fill = (index: number, t: Tokens) => ({
   color: t.hues[index % t.hues.length],
   ...(index >= t.hues.length ? { decal: { symbol: "rect", symbolSize: 1, dashArrayX: [1, 0], dashArrayY: [3, 5], rotation: Math.PI / 4, color: t.raised } } : {}),
 });
-/** A bar row's fill in slot *index*: the sector hues, then their second steps, solid, then the pie's striped hues. */
+/** A bar row's fill in slot *index*: the sector hues, then their second steps, solid, then the pie's striped hues; a faint hue's
+ *  bar takes an outline in its second step, so every bar's edge holds 3:1 against the tile. */
 const barFill = (index: number, t: Tokens) => {
-  const solids = [...t.hues, ...t.steps];
-  return index < solids.length ? { color: solids[index] } : fill(index, t);
+  const hue = index % t.hues.length;
+  const step = index >= t.hues.length && index < 2 * t.hues.length;
+  return {
+    ...(step ? { color: t.steps[hue] } : fill(index, t)),
+    ...(!step && t.faint.includes(hue) ? { borderColor: t.steps[hue], borderWidth: 2 } : {}),
+  };
 };
 /** A row's identity: its model, harness and reasoning. */
 const rowKey = (row: { model: string; harness: string; reasoning: string }) => [row.model, row.harness, row.reasoning].join("\u0000");
 /** Each row's colour slot, from its identity's place among the part's rows sorted, so a rank or a pick never moves it. */
+// A row joining or leaving the part can shift the slots that sort after it. Distinct colours for every row need slots
+// from the current rows; a slot hashed from the name alone would let two rows share a colour, which the owner ruled out.
 const rowSlots = (analysis: PublicAnalysis) => new Map(analysis.models.map(rowKey).sort().map((key, index) => [key, index]));
 
 /** A hover card's frame in the page's raised panel. */
@@ -170,7 +179,7 @@ function barOption(analysis: PublicAnalysis, pair: AnalysisPair, t: Tokens, anim
     animation: animate,
     grid: { left: 8, right: 8, top: 26, bottom: 0, containLabel: true },
     xAxis: {
-      type: "category", data: rows.map((_, index) => String(index)), axisTick: { show: false }, axisLine: { lineStyle: { color: t.rule } },
+      type: "category", data: rows.map((_, index) => String(index)), axisTick: { show: false }, axisLine: { onZero: false, lineStyle: { color: t.rule } },
       // 190px is a layout size that limits no data: a cut label keeps its full name in the hover card and the score table.
       axisLabel: {
         interval: 0, rotate: 60, width: 190, overflow: "truncate", lineHeight: 13, margin: 10,
@@ -195,6 +204,7 @@ function barOption(analysis: PublicAnalysis, pair: AnalysisPair, t: Tokens, anim
         `Mean score ${point.data.value.toFixed(2)} · ${point.data.scored} of ${tasksText(pair.tasks)} scored`),
     },
     series: [{
+      // 34px is a layout size that limits no data: a bar's height carries its score at any width (Code rule 12 is for data caps).
       type: "bar", id: "means", barMaxWidth: 34, barCategoryGap: "30%",
       label: { show: true, position: "top", distance: 4, color: t.fg, fontFamily: t.font, fontSize: 12, fontWeight: 600, formatter: (point: { value: number }) => point.value.toFixed(2) },
       data: rows.map((row): Bar => ({
@@ -363,8 +373,11 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader) {
   /** Size the bar chart to its frame's width, or to a slot per bar when that is wider, and draw *pair*'s bars in it. */
   function drawBar(analysis: PublicAnalysis, pair: AnalysisPair, t: Tokens): void {
     const needed = scores(analysis, pair).length * BAR_SLOT;
+    // A hidden frame reads 0 wide here, but watchFrame observes it, so its first layout as visible fires a resize and fit()
+    // redraws at the real width.
     barBox.style.width = `${Math.max(barFrame.clientWidth, needed)}px`;
-    // A frame that scrolls takes keyboard focus so its arrows scroll it, named as the scores table is.
+    // A frame that scrolls takes keyboard focus so its arrows scroll it, and a focus stop needs a name. The chart inside
+    // stays hidden from screen readers because the scores table, named the same, already reads them every score.
     if (needed > barFrame.clientWidth) {
       barFrame.tabIndex = 0;
       barFrame.setAttribute("role", "group");

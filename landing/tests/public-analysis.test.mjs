@@ -524,6 +524,12 @@ test("a resize fits the bars to their frame, and a frame narrower than the bars 
     Object.defineProperty(frame, "clientWidth", { value: 300, configurable: true });
     for (const callback of observers) callback([]);
     assert.equal(section(root).querySelector(".barChart").style.width, `${chartOf(charts, "bar").last.series[0].data.length * 48}px`);
+    assert.deepEqual(["tabindex", "role"].map(name => frame.getAttribute(name)), ["0", "group"]);
+    assert.match(frame.getAttribute("aria-label"), /^Mean score by model on /);
+    Object.defineProperty(frame, "clientWidth", { value: 2000, configurable: true });
+    for (const callback of observers) callback([]);
+    assert.equal(section(root).querySelector(".barChart").style.width, "2000px");
+    for (const name of ["tabindex", "role", "aria-label"]) assert.equal(frame.hasAttribute(name), false, name);
   } finally {
     globalThis.ResizeObserver = kept;
   }
@@ -605,6 +611,7 @@ test("a negative mean keeps its bar on the plot: the axis floor is left to the c
   assert.ok(bar.series[0].data.some(point => point.value === -0.4));
   assert.equal(bar.yAxis.min, undefined);
   assert.equal(bar.series[0].data.find(point => point.value === -0.4).label.position, "bottom");
+  assert.equal(bar.xAxis.axisLine.onZero, false, "the slanted names sit under the plot, not over the negative bar");
 });
 
 test("a 0 to 1 score keeps its axis from 0 to 1", async () => {
@@ -792,12 +799,44 @@ test("rows one to eight take the sector hues, nine to sixteen a solid second ste
   assert.equal(of("model-0").color, appHues("light")[0]);
   assert.equal(of("model-7").color, appHues("light")[7]);
   assert.equal(of("model-0").decal, undefined);
-  assert.equal(of("model-8").color, "#84b9fe");
-  assert.equal(of("model-x5").color, "#93423e");
+  assert.equal(of("model-8").color, "#184276");
+  assert.equal(of("model-x5").color, "#ac011a");
   for (const model of ["model-8", "model-9", "model-x0", "model-x5"]) assert.equal(of(model).decal, undefined, model);
   assert.equal(new Set(["model-0", "model-7", "model-8", "model-9", "model-x0", "model-x5"].map(model => of(model).color)).size, 6);
   assert.equal(of("model-x6").color, appHues("light")[0]);
   assert.ok(of("model-x6").decal);
   assert.equal(bar.series[0].label.color, bar.xAxis.axisLabel.rich.name.color);
   assert.ok(!appHues("light").includes(bar.series[0].label.color));
+});
+
+/** WCAG contrast of two hex colours. */
+const contrast = (a, b) => {
+  /** A hex colour's relative luminance. */
+  const lum = hex => [1, 3, 5].map(at => parseInt(hex.slice(at, at + 2), 16) / 255)
+    .map(c => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)).reduce((sum, c, i) => sum + c * [0.2126, 0.7152, 0.0722][i], 0);
+  const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+};
+/** The tile colour (`--raised`) for *mode* in `tokens.css`. */
+const tile = mode => readFileSync(new URL("../src/styles/tokens.css", import.meta.url), "utf8")
+  .match(/--raised:\s*(#[0-9a-f]{6})/gi)[mode === "dark" ? 1 : 0].match(/#[0-9a-f]{6}/i)[0];
+
+test("every bar's edge, its outline or else its fill, holds 3:1 against the tile in both themes, for 24 rows", async () => {
+  const content = fixture("public-analysis-part.json");
+  const extra = Array.from({ length: 14 }, (_, n) => ({ ...content.models[0], model: `model-x${String(n).padStart(2, "0")}` }));
+  content.models.push(...extra);
+  for (const pair of content.pairs) pair.means.push(...extra.map((_, n) => ({ mean: 0.2 + n / 100, scored: pair.tasks })));
+  const { document, view, charts } = page();
+  view.setParts([...parts(), analysisPart(content)], true);
+  await settle();
+  for (const mode of ["light", "dark"]) {
+    document.documentElement.dataset.theme = mode;
+    await settle();
+    const points = chartOf(charts, "bar").last.series[0].data;
+    assert.equal(points.length, 24);
+    for (const { model, itemStyle } of points) {
+      const edge = itemStyle.borderColor ?? itemStyle.color;
+      assert.ok(contrast(edge, tile(mode)) >= 3, `${mode} ${model}: ${edge} is ${contrast(edge, tile(mode)).toFixed(2)}:1`);
+    }
+  }
 });
