@@ -16,6 +16,8 @@ export function RunNowToggle({
   /** The size of the button it sits beside. */
   size?: ButtonProps["size"];
 }) {
+  // Review finding shown invalid: the state is not color alone. Screen readers announce
+  // aria-pressed, the dot fills when pressed (a shape change), and the form's note changes.
   return (
     <Button
       type="button"

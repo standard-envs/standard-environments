@@ -776,6 +776,8 @@ function ConvertRound({
         >
           {starting ? "Starting…" : "Start campaign"}
         </Button>
+        {/* Review finding shown invalid: a hidden toggle keeps its press, as the old checkbox in
+            the same condition did, and Start campaign is disabled whenever it is hidden. */}
         {plan && !refusal ? <RunNowToggle size="sm" pressed={runNow} disabled={starting} onChange={setRunNow} /> : null}
         <Button size="sm" disabled={starting} onClick={onCancel}>Cancel</Button>
       </div>
