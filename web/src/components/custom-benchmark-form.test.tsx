@@ -1,11 +1,12 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { type ReactNode, useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 
 import type { CustomBenchmarkFields, TaxonomyRegistry } from "@/data/custom-benchmarks-client";
 import { customBenchmarkKeys } from "@/data/custom-benchmarks-hooks";
+import { BENCHMARK_TAXONOMY, WIDE_CAPABILITIES } from "@/data/custom-benchmarks.test-support";
 
 import {
   CustomBenchmarkFieldsEditor,
@@ -277,4 +278,27 @@ it("keeps cached taxonomy controls when a registry refetch fails, with a Retry",
   expect(await screen.findByRole("alert")).toHaveTextContent("503");
   expect(screen.getByRole("group", { name: /^domain/i })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+});
+
+it("lets an owner pick every capability the benchmark registry serves", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(BENCHMARK_TAXONOMY))));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client.setQueryData(customBenchmarkKeys.taxonomy(), BENCHMARK_TAXONOMY);
+  /** Provides this test's query client to the tree under test. */
+  const Wrapper = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  );
+  const onChange = vi.fn();
+  render(<Editor onChange={onChange} />, { wrapper: Wrapper });
+  const user = userEvent.setup();
+  const picker = screen.getByRole("combobox", { name: "Add capability" });
+
+  for (const term of WIDE_CAPABILITIES) await user.selectOptions(picker, term.key);
+
+  const chosen = screen.getByRole("list", { name: "Capability selections" });
+  expect(within(chosen).getAllByRole("listitem")).toHaveLength(WIDE_CAPABILITIES.length);
+  expect(onChange).toHaveBeenLastCalledWith(
+    expect.objectContaining({ capabilityKeys: WIDE_CAPABILITIES.map((term) => term.key) }),
+  );
+  expect(picker).toBeDisabled();
 });
