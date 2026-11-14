@@ -44,3 +44,17 @@
   status: pass
   method: "Re-read the sections this PR edits against the code: refresh_listing, _member_labels, _analysis_source, _analysis and the run_going_on hold in services/public_benchmarks.py; public_sectors and _document in services/analyze_stats.py; board_sectors and LABELS in services/analyze_sectors.py; run_going_on in services/run_group_reruns.py; attach_task_taxonomy in services/task_reads.py; controlled_taxonomy._write_labels and task_taxonomy.resolve_taxonomy for the legacy-label caveat; publicBenchmark.page in services/zero/src/public-schema.ts. Sections of these notes this PR does not touch were not re-read."
   details: "custom-benchmarks.md: the analysis part, its shape, member-version labels, the run hold and its gate digest. analyze-board.md: public_sectors over member label rows and the shared hold. security-threat-model.md: the analysis part reads no label of a version a stranger cannot see. zero-display-sync.md: the analysis part's measured size."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-public-analysis-part"
+  at: "2026-11-14T04:01:48Z"
+  kind: reread
+  status: pass
+  method: "Re-read the analysis-part paragraphs edited after review against the code: PublicAnalysisTerms, PublicAnalysisMean and PublicAnalysisModel in public_benchmark_schemas.py; _analysis's worded fallback and the run_going_on hold in services/public_benchmarks.py; term_label in services/analyze_sectors.py; _store_status there and the scores_updating meaning in schemas.py and analyze-board.md. Other sections were not re-read."
+  details: "Review findings: terms split per axis, a key the registry lacks keeps the key as its label, scored defined as the leaderboard's covered_tasks, models is the part's own list, and the hold stated as a delayed result naming the page and lanes."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/feat-public-analysis-part"
+  at: "2026-11-14T04:10:45Z"
+  kind: reread
+  status: pass
+  method: "Re-read the analysis-part size sentence against the cold-pass output of the current code (TIMING part bytes: analysis 18338 on the 330-task, 10-model fixture, 2026-11-13). Other sections were not re-read."
+  details: "The part's measured size moves to 18,338 bytes after terms became one map per axis."

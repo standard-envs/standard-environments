@@ -48,6 +48,14 @@ class PublicAnalysisTerm(_Closed):
     definition: str
 
 
+class PublicAnalysisTerms(_Closed):
+    """Each listed key's wording, one map per axis, since the registry keeps a key
+    unique only within its axis."""
+
+    domain: dict[str, PublicAnalysisTerm]
+    capability: dict[str, PublicAnalysisTerm]
+
+
 class PublicAnalysisDomain(_Closed):
     """One domain and the tasks whose primary domain it is."""
 
@@ -56,8 +64,8 @@ class PublicAnalysisDomain(_Closed):
 
 
 class PublicAnalysisMean(_Closed):
-    """One model's mean reward over a pair and `scored`, how many of the pair's tasks it
-    has a reward for; a task it ran and only failed counts as unscored."""
+    """One model's mean reward over a pair and `scored`, the leaderboard's
+    `covered_tasks` there: tasks with a rewarded attempt; a failed one is ungraded."""
 
     mean: float
     scored: int
@@ -74,7 +82,8 @@ class PublicAnalysisPair(_Closed):
 
 
 class PublicAnalysisModel(_Closed):
-    """A model as the leaderboard names it, so a mean finds its row."""
+    """A model the means are listed for, named as the leaderboard names it; a held
+    part can list other rows than the live leaderboard, so never join by position."""
 
     model: str
     harness: str
@@ -85,7 +94,7 @@ class PublicAnalysisModel(_Closed):
 class PublicAnalysis(_Closed):
     """The stranger's sector figures; `terms` words each key as the registry does."""
 
-    terms: dict[str, PublicAnalysisTerm]
+    terms: PublicAnalysisTerms
     domains: list[PublicAnalysisDomain]
     unlabelled: int
     pairs: list[PublicAnalysisPair]

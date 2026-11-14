@@ -220,7 +220,8 @@ def test_a_document_model_refuses_an_unknown_field() -> None:
     ("path", "field"),
     [
         ((), "gate"),
-        (("terms", "a"), "color"),
+        (("terms",), "environment"),
+        (("terms", "domain", "a"), "color"),
         (("domains", 0), "thin"),
         (("pairs", 0), "cells"),
         (("pairs", 0, "means", 0), "tasks"),
@@ -230,7 +231,10 @@ def test_a_document_model_refuses_an_unknown_field() -> None:
 def test_the_analysis_model_is_closed_at_every_level(path, field) -> None:
     """A new field on the app's sector section reaches the page only by being named."""
     document: dict = {
-        "terms": {"a": {"label": "A", "definition": "What A is."}},
+        "terms": {
+            "domain": {"a": {"label": "A", "definition": "What A is."}},
+            "capability": {"a": {"label": "A skill", "definition": "What it does."}},
+        },
         "domains": [{"key": "a", "tasks": 5}],
         "unlabelled": 0,
         "pairs": [

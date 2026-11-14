@@ -382,13 +382,18 @@ the reads any other signed-in account gets, and writes them through closed model
 
 The `analysis` part (2026-11-13) holds what the landing's two charts draw. It lists each domain with its task count,
 the count of tasks with no domain, and every domain and capability pair of five or more tasks, largest first and equal
-pairs by key. Each pair gives each model's mean reward over it (four decimals) with `scored`, how many of the pair's
-tasks that model has a reward for, or null where it has none, in the order of `models`. A task the model never ran and a
-task it ran and only failed are both unscored, so a page words the count as tasks scored, never tasks run (the app's
-"scored on 4 of 6 tasks"). It also holds each term's label
-and definition from `TAXONOMY_REGISTRY`, the registry `GET /custom-benchmarks/taxonomy` reads; that route needs a
-session, which a signed-out visitor lacks. `models` follows the leaderboard's rows and gives each row's model, harness,
-reasoning and `unfinished`, built by the same `_public_row`.
+pairs by key. Each pair gives each model's mean reward over it (four decimals) with `scored`, or null where the model
+has none, in the order of `models`. `scored` means what the leaderboard's `covered_tasks` means, over the pair: scored
+coverage, the tasks with an attempt that has a reward. A failed attempt is ungraded and not counted, so a page words the
+count as tasks scored, never tasks run or attempted (the app's "scored on 4 of 6 tasks"). `terms.domain` and
+`terms.capability` hold each listed key's label and definition from `TAXONOMY_REGISTRY`, the registry
+`GET /custom-benchmarks/taxonomy` reads; that route needs a session, which a signed-out visitor lacks. There is one map
+per axis because the registry keeps a key unique only within its axis. A key the code's registry lacks (a stored label
+row its wording no longer carries) is its own label with an empty definition, as `term_label` gives it, so the pass
+still writes the `leaderboard` part. `models` gives each leaderboard row's model, harness, reasoning and `unfinished`,
+built by the same `_public_row` when the part was built. It is the part's own list: a held part (below) can name other
+rows than the live `leaderboard` part, so a page reads each mean against `models` and never against leaderboard rows by
+position.
 
 The figures are the stranger's own. `analyze_stats.public_sectors` runs `board_sectors` over the trials of the
 stranger's leaderboard rows and their reward cells, and never reads the stored Analyze board, which is the owner's and
@@ -403,7 +408,12 @@ going" in `okf/architectures/analyze-board.md`), while the `leaderboard` part fo
 source has moved and `run_going_on` finds a run on one of the members' task families still going (a job running, or a
 failed one awaiting its automatic retry), the pass keeps the stored part and its remembered source. The run's end
 marks every board holding a family it ran, and the pass that mark asks for builds the part once. A listing's first
-build is never held. With no run going, the pass that rewrites the `leaderboard` part rewrites this one too.
+build is never held. With no run going, the pass that rewrites the `leaderboard` part rewrites this one too. This
+delays a result a signed-out visitor expects, on every lane alike: while any run on a member's family is going, the
+public Benchmarks page's Analysis charts keep their figures from before it (models, means, counts and wording) while the
+Leaderboard above them moves, and a gate-failed listing stays absent until the run ends. The `status` part does not say
+a run is going: its `updating` says scores are still being stored (the score queue holds a change or the board carries
+a mark), which can be false through most of a run.
 
 A domain carries its task count only, never a mean, and a pair under five tasks is not listed. A model's mean covers only the
 pair's tasks it scored, given as its `scored`, so it can rest on fewer than five. The stranger's pool counts a run in

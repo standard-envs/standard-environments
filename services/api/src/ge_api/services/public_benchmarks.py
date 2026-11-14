@@ -4,7 +4,7 @@ app's own reads, and a document is rewritten only when its content changed."""
 from __future__ import annotations
 
 import math
-from collections.abc import Container, Mapping, Sequence
+from collections.abc import Container, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, NamedTuple, cast
@@ -36,6 +36,7 @@ from ge_api.public_benchmark_schemas import (
     PublicAnalysisModel,
     PublicAnalysisPair,
     PublicAnalysisTerm,
+    PublicAnalysisTerms,
     PublicCard,
     PublicLeaderboard,
     PublicLeaderboardRow,
@@ -539,18 +540,32 @@ def _analysis(
     )
     if domain is None:
         return None
+
+    def worded(
+        axis: TaxonomyAxis, keys: Iterable[str]
+    ) -> dict[str, PublicAnalysisTerm]:
+        """Each key as the registry words it; a key it lacks is its own label, as in
+        `term_label`, so a stray label row never stops the leaderboard's pass."""
+        found = {key: TAXONOMY_REGISTRY.term(axis, key) for key in keys}
+        return {
+            key: PublicAnalysisTerm(
+                label=term.label if term else key,
+                definition=term.definition if term else "",
+            )
+            for key, term in found.items()
+        }
+
     pairs = sectors["cross"]
-    named = [(TaxonomyAxis.DOMAIN, term["key"]) for term in domain["terms"]] + [
-        (TaxonomyAxis.CAPABILITY, pair["capability"]) for pair in pairs
-    ]
-    terms: dict[str, PublicAnalysisTerm] = {}
-    for axis, key in named:
-        term = TAXONOMY_REGISTRY.term(axis, key)
-        assert term is not None
-        terms[key] = PublicAnalysisTerm(label=term.label, definition=term.definition)
     rows = [_public_row(row) for row in items]
     return PublicAnalysis(
-        terms=terms,
+        terms=PublicAnalysisTerms(
+            domain=worded(
+                TaxonomyAxis.DOMAIN, (term["key"] for term in domain["terms"])
+            ),
+            capability=worded(
+                TaxonomyAxis.CAPABILITY, (pair["capability"] for pair in pairs)
+            ),
+        ),
         domains=[
             PublicAnalysisDomain(key=term["key"], tasks=term["tasks"])
             for term in domain["terms"]
@@ -712,6 +727,8 @@ async def refresh_listing(session: AsyncSession, listing: PublicBenchmark) -> in
     families = {(member.task.org, member.task.name) for member in members}
     # As the owner's board holds its statistics, a built part waits for a run's end;
     # that end marks the board, and the pass it asks for builds the part once.
+    # Review (held part lists other models than the leaderboard) does not hold as a bug:
+    # the hold is #1828's design, and `means` index the part's own `models`, never rows.
     held = kept not in (None, wanted, absent) and await run_going_on(session, families)
     stale = {
         LEADERBOARD: sources.get(LEADERBOARD) != source,

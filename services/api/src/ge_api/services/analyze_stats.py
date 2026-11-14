@@ -788,6 +788,9 @@ async def public_sectors(
     ]
     compared, shared = _compared(cells, chosen["complete"])
     tasks = await session.scalars(sa.text(q.TASKS), {"trials": trials})
+    # Review (the whole build where the part keeps composition and `cross`) stands: the
+    # whole analysis measured 0.6-0.8 s on 330 tasks and 10 models (2026-11-13), runs
+    # once per source change, and splitting `_axis` to save that would fork the math.
     sectors = await asyncio.to_thread(
         board_sectors,
         labels,

@@ -60,6 +60,7 @@ from ge_core.task_taxonomy import (
     TAXONOMY_CLASSIFIER_VERSION,
     TAXONOMY_REGISTRY,
     TaxonomyAxis,
+    TaxonomyTerm,
 )
 
 DOMAINS = [t.key for t in TAXONOMY_REGISTRY.terms_for(TaxonomyAxis.DOMAIN)]
@@ -244,14 +245,19 @@ async def test_a_signed_out_page_read_returns_the_analysis_part(session, users):
             {"mean": MODELS[row["model"]](d, c), "scored": pair["tasks"]}
             for row in leaderboard
         ]
-    used = {d["key"] for d in analysis["domains"]} | {
-        p["capability"] for p in analysis["pairs"]
+    used = {
+        TaxonomyAxis.DOMAIN: {d["key"] for d in analysis["domains"]},
+        TaxonomyAxis.CAPABILITY: {p["capability"] for p in analysis["pairs"]},
     }
-    assert set(analysis["terms"]) == used
-    for key, term in analysis["terms"].items():
-        axis = TaxonomyAxis.DOMAIN if key in DOMAINS else TaxonomyAxis.CAPABILITY
-        registered = TAXONOMY_REGISTRY.term(axis, key)
-        assert term == {"label": registered.label, "definition": registered.definition}
+    for axis, keys in used.items():
+        worded = analysis["terms"][axis.value]
+        assert set(worded) == keys
+        for key, term in worded.items():
+            registered = TAXONOMY_REGISTRY.term(axis, key)
+            assert term == {
+                "label": registered.label,
+                "definition": registered.definition,
+            }
 
 
 async def test_the_part_is_the_apps_sector_section_over_the_strangers_pool(
@@ -660,7 +666,9 @@ async def test_a_wording_change_in_the_registry_rewrites_the_part(
     assert await refresh_listing(session, listing) == 1
     analysis = (await _parts(session, listing))[ANALYSIS]
     assert all(
-        term["definition"].endswith("(revised)") for term in analysis["terms"].values()
+        term["definition"].endswith("(revised)")
+        for worded in analysis["terms"].values()
+        for term in worded.values()
     )
 
 
@@ -675,8 +683,65 @@ async def test_a_part_deleted_under_a_remembered_source_is_rebuilt(session, user
     assert ANALYSIS in await _parts(session, listing)
 
 
-def test_no_registry_key_sits_on_two_axes():
-    """The part keys `terms` by the term alone, which needs each key on one axis."""
-    domains = {t.key for t in TAXONOMY_REGISTRY.terms_for(TaxonomyAxis.DOMAIN)}
-    capabilities = {t.key for t in TAXONOMY_REGISTRY.terms_for(TaxonomyAxis.CAPABILITY)}
-    assert domains & capabilities == set()
+def test_a_key_on_both_axes_keeps_each_axis_wording(monkeypatch):
+    """The registry keeps a key unique only within its axis, so `terms` has one map
+    per axis and a domain and capability sharing a key keep their own wording."""
+    monkeypatch.setattr(
+        public_benchmarks,
+        "_public_row",
+        lambda row: SimpleNamespace(
+            model=row, harness="codex", reasoning="high", unfinished=False
+        ),
+    )
+    shared = [
+        TaxonomyTerm("shared", "Shared domain", "The domain.", TaxonomyAxis.DOMAIN, 0),
+        TaxonomyTerm(
+            "shared", "Shared skill", "The skill.", TaxonomyAxis.CAPABILITY, 0
+        ),
+    ]
+    monkeypatch.setattr(
+        public_benchmarks,
+        "TAXONOMY_REGISTRY",
+        dataclasses.replace(TAXONOMY_REGISTRY, terms=tuple(shared)),
+    )
+    sectors = {
+        "axes": [
+            {
+                "axis": "domain",
+                "terms": [{"key": "shared", "tasks": 5}],
+                "unlabelled": 0,
+            }
+        ],
+        "cross": [
+            {"domain": "shared", "capability": "shared", "tasks": 5, "cells": []}
+        ],
+    }
+    analysis = public_benchmarks._analysis(sectors, ["a"], ["model-a"])
+    assert analysis is not None
+    assert analysis.terms.model_dump() == {
+        "domain": {"shared": {"label": "Shared domain", "definition": "The domain."}},
+        "capability": {"shared": {"label": "Shared skill", "definition": "The skill."}},
+    }
+
+
+async def test_a_label_key_the_registry_lacks_still_writes_the_leaderboard(
+    session, users, monkeypatch
+):
+    """A stored label row whose key the code's registry no longer carries is its own
+    label, so the listing's pass still writes the leaderboard and the part."""
+    listing, *_ = await _labelled(session)
+    monkeypatch.setattr(
+        public_benchmarks,
+        "TAXONOMY_REGISTRY",
+        dataclasses.replace(
+            TAXONOMY_REGISTRY,
+            terms=tuple(t for t in TAXONOMY_REGISTRY.terms if t.key != DOMAINS[0]),
+        ),
+    )
+    await _refresh(session, listing)
+    parts = await _parts(session, listing)
+    assert LEADERBOARD in parts
+    assert parts[ANALYSIS]["terms"]["domain"][DOMAINS[0]] == {
+        "label": DOMAINS[0],
+        "definition": "",
+    }
