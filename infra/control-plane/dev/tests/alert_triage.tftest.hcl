@@ -44,6 +44,14 @@ override_resource {
   }
 }
 
+override_resource {
+  target          = google_project_iam_custom_role.alert_triage_resolver
+  override_during = plan
+  values = {
+    id = "projects/test/roles/geAlertTriageErrorResolver"
+  }
+}
+
 run "the_job_reads_exactly_the_five_secrets_the_step_names" {
   command = plan
 
@@ -72,13 +80,13 @@ run "the_sandboxed_role_reads_monitoring_and_logging_as_an_account_of_its_own" {
   assert {
     condition = (
       google_service_account.alert_triage_reader.account_id == "alert-triage-reader"
-      && toset([for grant in google_project_iam_member.alert_triage_reader_reads : grant.role]) == toset(["roles/monitoring.viewer", "roles/logging.viewer", "roles/errorreporting.viewer", "roles/browser"])
+      && toset([for grant in google_project_iam_member.alert_triage_reader_reads : grant.role]) == toset(["roles/monitoring.viewer", "roles/logging.viewer", "roles/browser"])
       && alltrue([
         for grant in google_project_iam_member.alert_triage_reader_reads :
         grant.member == "serviceAccount:alert-triage-reader@test.iam.gserviceaccount.com"
       ])
     )
-    error_message = "The reader account holds the three viewer roles and the policy read, and no other."
+    error_message = "The reader account holds the two viewer roles and no other."
   }
 
   assert {
@@ -91,17 +99,17 @@ run "the_sandboxed_role_reads_monitoring_and_logging_as_an_account_of_its_own" {
   }
 }
 
-run "resolving_an_error_group_is_an_account_of_its_own" {
+run "resolving_an_error_group_is_an_account_and_a_role_of_its_own" {
   command = plan
 
   assert {
     condition = (
       google_service_account.alert_triage_resolver.account_id == "alert-triage-resolver"
-      && google_project_iam_member.alert_triage_resolver_resolves.role == "roles/errorreporting.user"
+      && toset(google_project_iam_custom_role.alert_triage_resolver.permissions) == toset(["errorreporting.groupMetadata.get", "errorreporting.groupMetadata.update"])
+      && google_project_iam_member.alert_triage_resolver_resolves.role == "projects/test/roles/geAlertTriageErrorResolver"
       && google_project_iam_member.alert_triage_resolver_resolves.member == "serviceAccount:alert-triage-resolver@test.iam.gserviceaccount.com"
-      && !contains([for grant in google_project_iam_member.alert_triage_reader_reads : grant.role], "roles/errorreporting.user")
     )
-    error_message = "Only the resolver account may set an error group's status; the reader stays read-only."
+    error_message = "The resolver reads and sets an error group's status and nothing else, and the reader gains nothing."
   }
 
   assert {
