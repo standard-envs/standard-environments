@@ -2541,16 +2541,20 @@ def _crashed_grader_details() -> dict[str, object]:
     return row.convert(document, None)
 
 
-def test_a_crashed_grader_fails_import_and_admission_as_ingest_does():
+@pytest.mark.parametrize(
+    "exception_info", [{"exception_type": "AgentTimeoutError"}, None]
+)
+def test_a_crashed_grader_fails_import_and_admission_as_ingest_does(exception_info):
     """1545: a grader that crashed on a check wrote 0.0; import status and admin grade
-    admission refuse it as live ingest does. Red before: SUCCEEDED and None."""
+    admission refuse it as live ingest does, with or without an agent error (review:
+    the ordinary run was SUCCEEDED). Red before: SUCCEEDED and None."""
     from types import SimpleNamespace
 
     from ge_api.services.cli_run_artifacts import _completed_grade_attempt_failure
 
     payload = {
         "finished_at": "2026-10-26T13:00:00Z",
-        "exception_info": {"exception_type": "AgentTimeoutError"},
+        "exception_info": exception_info,
         "verifier_result": {"rewards": {"reward": 0.0}},
         "agent_result": {
             "n_input_tokens": 412,
@@ -2565,7 +2569,9 @@ def test_a_crashed_grader_fails_import_and_admission_as_ingest_does():
 
     assert cli_run_import._status(payload, evidence=evidence) == RunStatus.FAILED
     candidate = SimpleNamespace(result=payload, evidence=evidence)
-    failure = _completed_grade_attempt_failure(candidate, graded_error=True)
+    failure = _completed_grade_attempt_failure(
+        candidate, graded_error=exception_info is not None
+    )
     assert failure is not None and failure.code == "verifier_not_scored"
 
 

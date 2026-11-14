@@ -395,7 +395,9 @@ def _status(payload: dict, *, evidence: _TrialEvidence | None = None) -> RunStat
         )
     exception = payload.get("exception_info")
     if not isinstance(exception, dict) or not exception:
-        return RunStatus.SUCCEEDED
+        # A grader's refusal fails a run with no agent error too, as live ingest does.
+        refused = evidence and classify_grader_refusal(evidence.reward_details)
+        return RunStatus.FAILED if refused else RunStatus.SUCCEEDED
     exception_type = str(exception.get("exception_type") or "")
     if "cancel" in exception_type.lower():
         return RunStatus.CANCELLED

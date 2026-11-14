@@ -50,3 +50,17 @@
   status: pass
   method: "Read the amended sentence against verifier_details._grading_run_refusal and cli_run_import._status. The rest of the note was not re-read."
   details: "The grader-refusal sentence now says the refusal is a run status other than completed."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/1545-apex-grader-crash-zero"
+  at: "2026-11-14T03:43:41Z"
+  kind: reread
+  status: pass
+  method: "Read the two amended sentences against cli_run_import._status's no-exception branch and cli._run_attempt_outcome_backfill's pass order; the parametrized import test and the CLI order test failed with the fixes reverted and pass with them. The rest of the note was not re-read."
+  details: "PR 1846 review: CLI import status fails a refused grade with or without an agent error; the refusal backfill runs before the other passes and names every trial it fails."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/1545-apex-grader-crash-zero"
+  at: "2026-11-14T03:43:42Z"
+  kind: reread
+  status: pass
+  method: "Read the amended sentence against cli_run_import._status. The rest of the note was not re-read."
+  details: "The grader-refusal sentence now says import status fails it whether or not the agent raised."

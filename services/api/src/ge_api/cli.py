@@ -4523,6 +4523,21 @@ async def _run_attempt_outcome_backfill(args: argparse.Namespace) -> int:
         if args.include_score_reasons or args.include_grader_refusals
         else None
     )
+    verb = "would reclassify" if args.dry_run else "reclassified"
+    if args.include_grader_refusals:
+        # First, so the graded-timeout pass never promotes a job on a refused grade.
+        async with session_scope() as session:
+            refused = await backfill_grader_refusals(
+                session,
+                resolve or _admin_trial_resolver("attempt-outcome-backfill"),
+                task_bundle_root=get_settings().bundle_root,
+                job_id=args.job_id,
+                dry_run=args.dry_run,
+                task_storage=build_object_storage(get_settings()),
+            )
+        print(f"grader refusals: {verb}={len(refused)}")
+        for trial_id in refused:
+            print(f"  grader_refusal: {trial_id}")
     async with session_scope() as session:
         report = await backfill_attempt_outcomes(
             session,
@@ -4534,20 +4549,6 @@ async def _run_attempt_outcome_backfill(args: argparse.Namespace) -> int:
             include_score_reasons=args.include_score_reasons,
             include_graded_timeouts=args.include_graded_timeouts,
         )
-    verb = "would reclassify" if args.dry_run else "reclassified"
-    if args.include_grader_refusals:
-        async with session_scope() as session:
-            refused = await backfill_grader_refusals(
-                session,
-                resolve or _admin_trial_resolver("attempt-outcome-backfill"),
-                task_bundle_root=get_settings().bundle_root,
-                job_id=args.job_id,
-                dry_run=args.dry_run,
-                task_storage=build_object_storage(get_settings()),
-            )
-        print(f"grader refusals: {verb}={len(refused)}")
-        for trial_id in refused[:50]:
-            print(f"  grader_refusal: {trial_id}")
     print(
         f"attempt outcomes: considered={report.considered} {verb}="
         f"{report.reclassified} rewards_errored={report.rewards_errored} "

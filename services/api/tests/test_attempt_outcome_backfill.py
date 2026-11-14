@@ -420,8 +420,9 @@ async def test_the_outcome_backfill_hands_grader_refusals_the_store_resolver(
         AttemptOutcomeBackfillReport,
     )
 
-    trial_id = uuid4()
+    trial_ids = [uuid4() for _ in range(51)]
     seen: dict[str, object] = {}
+    order: list[str] = []
 
     @contextlib.asynccontextmanager
     async def session_scope():
@@ -430,6 +431,7 @@ async def test_the_outcome_backfill_hands_grader_refusals_the_store_resolver(
 
     async def backfill(_session, *, resolve, **_kwargs):
         """Record the resolver the agent-failure pass was handed."""
+        order.append("outcomes")
         seen["outcomes"] = resolve
         return AttemptOutcomeBackfillReport()
 
@@ -437,8 +439,9 @@ async def test_the_outcome_backfill_hands_grader_refusals_the_store_resolver(
         _session, resolve, *, task_bundle_root, job_id, dry_run, task_storage
     ):
         """Record the resolver, flags and task storage the refusal pass was handed."""
+        order.append("refusals")
         seen["refusals"] = (resolve, job_id, dry_run, task_storage)
-        return [trial_id]
+        return trial_ids
 
     monkeypatch.setattr(cli, "session_scope", session_scope)
     monkeypatch.setattr(cli, "_admin_trial_resolver", lambda _user: "resolver")
@@ -460,9 +463,12 @@ async def test_the_outcome_backfill_hands_grader_refusals_the_store_resolver(
     assert await cli._run_attempt_outcome_backfill(args) == 0
     # Review (1545): task trees held in object storage, as the criteria backfill reads.
     assert seen["refusals"] == ("resolver", job_id, True, "storage")
+    # Review (PR 1846): refusals land before the graded-timeout pass may promote a job,
+    # and every refused trial is named, with no display cap.
+    assert order == ["refusals", "outcomes"]
     out = capsys.readouterr().out
-    assert "grader refusals: would reclassify=1" in out
-    assert f"grader_refusal: {trial_id}" in out
+    assert "grader refusals: would reclassify=51" in out
+    assert all(f"grader_refusal: {trial_id}" in out for trial_id in trial_ids)
 
 
 @pytest.mark.parametrize(

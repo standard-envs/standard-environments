@@ -269,8 +269,8 @@ an errored check keeps its score. `classify_grader_refusal` reads it from every 
 step dimension and fails the attempt in the verifier phase (`verifier_not_scored`,
 retryable, not automatic), whatever reward the grader wrote. It runs after
 `classify_verifier_phase` in live ingest (Docker and Batch lanes alike), admin
-grade admission (`cli_run_artifacts.py`), CLI import status (`cli_run_import.py`)
-and the ramp-up replay. The trial page shows "verifier failed ·
+grade admission (`cli_run_artifacts.py`), CLI import status (`cli_run_import.py`,
+with or without an agent error) and the ramp-up replay. The trial page shows "verifier failed ·
 verifier_not_scored" with the reason, and Retry grading is offered as for any
 retained trial.
 
@@ -983,7 +983,9 @@ A refusal it reclassifies gets the same rewrite live ingest does
 payload, criterion rows cleared, and the message scrubbed as ingest scrubs it. It
 re-reads each trial under a row lock before writing and keeps an outcome another
 writer set meanwhile. Task trees come from the bundle root or object storage, as
-for the criteria backfill. It reads every candidate, so `--limit` and `--after`
+for the criteria backfill. It runs before the other passes, so
+`--include-graded-timeouts` never promotes a job on a refused grade, and it names
+every trial it fails. It reads every candidate, so `--limit` and `--after`
 beside it are refused; scope it with `--job-id`. A run-status-only refusal with no
 crashed check is never a candidate (none were stored on 2026-11-13). It writes only
 on a run without `--dry-run`, and has not been run on production.
