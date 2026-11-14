@@ -627,3 +627,34 @@ test("a domain button that keeps keyboard focus keeps its card and slice after t
   assert.equal(domainCard(root)[0], "General & Cross-domain");
   assert.deepEqual(pie.actions.at(-1), { type: "downplay", seriesIndex: 0, dataIndex: 2 });
 });
+
+test("a focused domain that an update removes is let go, so leaving another button returns the card to the pick", async () => {
+  const { root, view, charts } = page();
+  view.setParts([...parts(), analysisPart()], true);
+  await settle();
+  const { Event } = root.ownerDocument.defaultView;
+  section(root).querySelectorAll(".domainButton")[2].dispatchEvent(new Event("focus"));
+  assert.equal(domainCard(root)[0], "Mathematics");
+  const content = fixture("public-analysis-part.json");
+  content.domains = content.domains.filter(domain => domain.key !== "mathematics");
+  view.setParts([...parts(), analysisPart(content)], true);
+  const other = domainButton(root, "Software & Computing");
+  other.dispatchEvent(new Event("mouseenter"));
+  other.dispatchEvent(new Event("mouseleave"));
+  assert.equal(domainCard(root)[0], "General & Cross-domain");
+  assert.equal(chartOf(charts, "pie").actions.at(-1).type, "downplay");
+});
+
+test("a part with no labelled domain leaves the section absent without reporting an error", async t => {
+  const reported = t.mock.method(console, "error", () => {});
+  const content = fixture("public-analysis-part.json");
+  content.unlabelled += content.domains.reduce((count, domain) => count + domain.tasks, 0);
+  content.domains = [];
+  content.pairs = [];
+  const { root, view, charts } = page();
+  view.setParts([...parts(), analysisPart(content)], true);
+  await settle();
+  assert.equal(section(root).hidden, true);
+  assert.equal(reported.mock.callCount(), 0);
+  assert.equal(charts.loads, 0);
+});

@@ -56,3 +56,10 @@
   status: pass
   method: "Read the NODE_PACKAGES/NODE_PACKAGE_INPUTS passages in both notes against NODE_PACKAGE_INPUTS and node_packages in scripts/run_touched_tests.py; test_the_app_sector_hues_also_run_the_landing_package failed before the row and passes after. The rest of each runbook was not re-read."
   details: "Landing reads the sector hues (2026-11-14): web/src/components/analyze-board/board-theme.ts joins brand-mark.tsx in NODE_PACKAGE_INPUTS['landing/'], so a change to the app's hues runs landing's tests, where the Analysis pie's hue test fails on drift."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-landing-analysis"
+  at: "2026-11-14T08:29:54Z"
+  kind: reread
+  status: pass
+  method: "Re-read 'The public site's listing' Analysis paragraph against landing/src/lib/public-benchmark/analysis.ts after the fourth review round and the 43 tests in landing/tests/public-analysis.test.mjs; the note's other sections were not re-read."
+  details: "Public listing (2026-11-14): a part whose domains list is empty, because no task has a domain label, leaves the section absent without reporting an error."

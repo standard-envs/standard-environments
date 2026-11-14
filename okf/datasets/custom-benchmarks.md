@@ -399,7 +399,8 @@ scroll sideways in a frame of their own.
 
 On every lane, the page draws the listing's `analysis` part (written by the worker, PR #1849) as an Analysis section
 between the leaderboard and the task list, through `landing/src/lib/public-benchmark/analysis.ts`. With no `analysis` part
-the section is absent. The part is read as the writer stored it, like every other part, with no validator. The tables draw
+the section is absent, and so it is for a part whose `domains` is empty because no task has a domain label: that part has
+no slice to draw and reports nothing. The part is read as the writer stored it, like every other part, with no validator. The tables draw
 first, and a part the section cannot draw hides only the section and reports with `console.error`. A pie counts each domain's
 tasks, and its centre counts only the labelled tasks. A line under it says how many tasks have no domain and that the pie
 leaves them out. The domain with the most tasks is picked on load, and a click on its button or slice picks another. A bar

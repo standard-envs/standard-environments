@@ -19,7 +19,15 @@ export interface PublicAnalysis {
 
 /** The calls the section makes on a live chart. */
 interface Chart {
-  setOption(option: object, notMerge?: boolean): void; dispatchAction(action: object): void; resize(): void; dispose(): void;
+  /** Draw *option*, merged into the last one or, with *notMerge*, in its place. */
+  setOption(option: object, notMerge?: boolean): void;
+  /** Highlight or downplay a slice, as a hover would. */
+  dispatchAction(action: object): void;
+  /** Fit the chart to its box. */
+  resize(): void;
+  /** Free the chart and its canvas. */
+  dispose(): void;
+  /** Call *handler* on the series mouse event *event*. */
   on(event: "click" | "mouseover" | "mouseout", handler: (point: unknown) => void): void;
 }
 /** The slice index ECharts puts on a series mouse event, whose handler arguments it types as `unknown`. */
@@ -89,6 +97,94 @@ const card = (title: string, text: string, figures: string) =>
 /** Whether the reader asked for less motion. */
 const stillMotion = (doc: Document) => doc.defaultView?.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
 
+/** A term's label on *axis*; the writer words every key it lists. */
+const labelOf = (analysis: PublicAnalysis, axis: "domain" | "capability", key: string) => analysis.terms[axis][key].label;
+/** A pair's name: its domain and capability labels. */
+const pairName = (analysis: PublicAnalysis, pair: AnalysisPair) => `${labelOf(analysis, "domain", pair.domain)} · ${labelOf(analysis, "capability", pair.capability)}`;
+/** Each model with an entry on *pair*, best mean first; a model with no entry has no bar. */
+const scores = (analysis: PublicAnalysis, pair: AnalysisPair) => analysis.models
+  .flatMap((model, index) => (pair.means[index] ? [{ ...model, ...pair.means[index]! }] : []))
+  .sort((a, b) => b.mean - a.mean);
+
+/** *pair*'s scores as a table in *doc*: the bars' text for a screen reader, and shown in their place when the charts fail. */
+function scoreRows(doc: Document, analysis: PublicAnalysis, pair: AnalysisPair): HTMLTableElement {
+  const table = el(doc, "table", "",
+    el(doc, "thead", "", el(doc, "tr", "", ...["Model", "Mean score", "Scored tasks"].map(text => el(doc, "th", "", text)))),
+    el(doc, "tbody", "", ...scores(analysis, pair).map(row => {
+      const head = el(doc, "th", "", row.model, el(doc, "span", "", `${row.harness} · ${row.reasoning}`));
+      head.setAttribute("scope", "row");
+      return el(doc, "tr", "", head, el(doc, "td", "", row.mean.toFixed(2)), el(doc, "td", "", `${row.scored} of ${pair.tasks}`));
+    })));
+  table.setAttribute("aria-label", `Mean score by model on ${pairName(analysis, pair)}`);
+  return table;
+}
+
+/** The pie: one slice per domain sized by its tasks, the domain *pick* outlined; the card beside it names the domain. */
+function pieOption(analysis: PublicAnalysis, t: Tokens, pick: string, animate: boolean) {
+  const data = analysis.domains.map((domain, index) => {
+    const color = t.hues[index % t.hues.length];
+    const stripe = index >= t.hues.length ? { decal: { symbol: "rect", symbolSize: 1, dashArrayX: [1, 0], dashArrayY: [3, 5], rotation: Math.PI / 4, color: t.raised } } : {};
+    // The pick is drawn as the slice's own outline, since ECharts' select mode would toggle it again on the same click.
+    const outline = domain.key === pick ? { borderColor: t.fg, borderWidth: 3 } : {};
+    return { name: labelOf(analysis, "domain", domain.key), value: domain.tasks, key: domain.key, itemStyle: { color, ...stripe, ...outline } };
+  });
+  return {
+    animation: animate,
+    tooltip: { show: false },
+    series: [{
+      type: "pie", id: "domains", radius: ["56%", "88%"], center: ["50%", "50%"], startAngle: 90, label: { show: false }, labelLine: { show: false },
+      itemStyle: { borderColor: t.raised, borderWidth: 2 }, emphasis: { scale: true, scaleSize: 5 }, data,
+    }],
+  };
+}
+
+/** The bars in a chart *width* px wide: one per model with an entry on *pair*, best first, each named with its harness and any tasks it was not scored on. */
+function barOption(analysis: PublicAnalysis, pair: AnalysisPair, t: Tokens, width: number, animate: boolean) {
+  const rows = scores(analysis, pair);
+  /** Whether *row*'s model was scored on fewer tasks than the pair holds. */
+  const short = (row: (typeof rows)[number]) => row.scored < pair.tasks;
+  // 120-210px, the 16px bar and the card width are layout sizes that limit no data, so no incident date sits by them;
+  // a cut label keeps its full name in the hover card and the score table.
+  const labelWidth = Math.min(210, Math.max(120, width * 0.4));
+  const bounded = rows.every(row => row.mean >= 0 && row.mean <= 1);
+  return {
+    animation: animate,
+    grid: { left: 0, right: 44, top: 4, bottom: 4, containLabel: true },
+    xAxis: {
+      // A 0 to 1 score gets a tick every 0.25, or every 0.5 where the plot is narrower than 480px.
+      // Any other score leaves both ends to the chart, whose axis still holds 0, so a negative bar stays on the plot.
+      type: "value", min: bounded ? 0 : undefined, max: bounded ? 1 : undefined, interval: bounded ? (width < 480 ? 0.5 : 0.25) : undefined,
+      axisLabel: { color: t.muted, fontFamily: t.font, fontSize: 11 }, splitLine: { lineStyle: { color: t.grid } },
+    },
+    yAxis: {
+      type: "category", inverse: true, data: rows.map((_, index) => String(index)), axisTick: { show: false }, axisLine: { lineStyle: { color: t.rule } },
+      axisLabel: {
+        width: labelWidth, overflow: "truncate", align: "right", lineHeight: 15, interval: 0,
+        formatter: (_value: string, index: number) => {
+          const row = rows[index];
+          const lines = [span("name", row.model), span("meta", `${row.harness} · ${row.reasoning}`)];
+          return [...lines, ...(short(row) ? [span("note", `scored on ${row.scored} of ${tasksText(pair.tasks)}`)] : [])].join("\n");
+        },
+        rich: {
+          name: { color: t.fg, fontFamily: t.font, fontSize: 12.5, fontWeight: 600 },
+          meta: { color: t.muted, fontFamily: t.font, fontSize: 11 },
+          note: { color: t.muted, fontFamily: t.font, fontSize: 11, fontStyle: "italic" },
+        },
+      },
+    },
+    tooltip: {
+      ...tipFrame(t), trigger: "item",
+      formatter: (point: { data: Bar }) => card(point.data.model, `${point.data.harness} · ${point.data.reasoning}`,
+        `Mean score ${point.data.value.toFixed(2)} · ${point.data.scored} of ${tasksText(pair.tasks)} scored`),
+    },
+    series: [{
+      type: "bar", id: "means", barMaxWidth: 16, itemStyle: { color: t.bar, borderRadius: [0, 3, 3, 0] },
+      label: { show: true, position: "right", color: t.fg, fontFamily: t.font, fontSize: 12, formatter: (point: { value: number }) => point.value.toFixed(2) },
+      data: rows.map((row): Bar => ({ value: row.mean, model: row.model, harness: row.harness, reasoning: row.reasoning, scored: row.scored })),
+    }],
+  };
+}
+
 
 /** The section, hidden until an `analysis` part arrives, with `set` taking each new one. */
 export function mountAnalysis(doc: Document, loadCharts: ChartLoader) {
@@ -135,20 +231,12 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader) {
         chips, noPairs, barBox, scoreTable)));
   section.hidden = true;
 
-  /** A term's label on *axis*; the writer words every key it lists. */
-  const labelOf = (analysis: PublicAnalysis, axis: "domain" | "capability", key: string) => analysis.terms[axis][key].label;
-  /** A pair's name: its domain and capability labels. */
-  const pairName = (analysis: PublicAnalysis, pair: AnalysisPair) => `${labelOf(analysis, "domain", pair.domain)} · ${labelOf(analysis, "capability", pair.capability)}`;
   /** The picked domain: the reader's, else the one with the most tasks; a rebuild that drops the reader's falls back to that. */
   const domainOf = (analysis: PublicAnalysis) => analysis.domains.find(domain => domain.key === chosen)
     ?? analysis.domains.reduce((best, domain) => (domain.tasks > best.tasks ? domain : best));
   /** The picked pair among *listed*: the reader's, else the first. */
   // One pick serves every domain: a newly picked domain starts on its first chip, so a domain left and come back to does too.
   const pairOf = (listed: AnalysisPair[]) => listed.find(pair => pairKey(pair) === picked) ?? listed[0];
-  /** Each model with an entry on *pair*, best mean first; a model with no entry has no bar. */
-  const scores = (analysis: PublicAnalysis, pair: AnalysisPair) => analysis.models
-    .flatMap((model, index) => (pair.means[index] ? [{ ...model, ...pair.means[index]! }] : []))
-    .sort((a, b) => b.mean - a.mean);
 
   /** Pick the domain *key*: its button pressed, its slice outlined, its pairs in the bar tile. */
   const choose = (key: string) => { chosen = key; render(); };
@@ -166,13 +254,18 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader) {
     hovered = index === null || !data ? null : data.domains[index].key;
     if (data) fillCard(data);
   };
-  // The pointer and keyboard focus are tracked apart, so leaving a button that still has focus keeps it lit.
-  let pointed: number | null = null;
-  let focused: number | null = null;
+  // The pointer and keyboard focus are tracked apart and by domain key, so leaving a button that still has focus
+  // keeps it lit, and a domain an update removed lets go of either.
+  let pointed: string | null = null;
+  let focused: string | null = null;
   let lit: number | null = null;
   /** Light the pointed domain, else the focused one: its slice highlighted and its card shown; with neither, the pick. */
   const light = () => {
-    const next = pointed ?? focused;
+    const domains = data?.domains ?? [];
+    if (!domains.some(each => each.key === pointed)) pointed = null;
+    if (!domains.some(each => each.key === focused)) focused = null;
+    const key = pointed ?? focused;
+    const next = key === null ? null : domains.findIndex(each => each.key === key);
     if (lit !== null && lit !== next) charts?.pie.dispatchAction({ type: "downplay", seriesIndex: 0, dataIndex: lit });
     if (next !== null) charts?.pie.dispatchAction({ type: "highlight", seriesIndex: 0, dataIndex: next });
     lit = next;
@@ -189,10 +282,10 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader) {
       control.append(swatch, term.label);
       control.setAttribute("aria-pressed", String(domain.key === pick));
       control.dataset.focus = `domain:${domain.key}`;
-      control.addEventListener("focus", () => { focused = index; light(); });
-      control.addEventListener("blur", () => { if (focused === index) focused = null; light(); });
-      control.addEventListener("mouseenter", () => { pointed = index; light(); });
-      control.addEventListener("mouseleave", () => { if (pointed === index) pointed = null; light(); });
+      control.addEventListener("focus", () => { focused = domain.key; light(); });
+      control.addEventListener("blur", () => { if (focused === domain.key) focused = null; light(); });
+      control.addEventListener("mouseenter", () => { pointed = domain.key; light(); });
+      control.addEventListener("mouseleave", () => { if (pointed === domain.key) pointed = null; light(); });
       const head = el(doc, "th", "", control, el(doc, "span", "srOnly", term.definition));
       head.setAttribute("scope", "row");
       return el(doc, "tr", "", head, el(doc, "td", "num", String(domain.tasks)), el(doc, "td", "num", percent(sum ? domain.tasks / sum : 0)));
@@ -204,85 +297,6 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader) {
     }))), el(doc, "tbody", "", ...body));
     table.setAttribute("aria-label", "Tasks by domain");
     return table;
-  }
-
-  /** The picked pair's scores as a table, the bars' text for a screen reader. */
-  function scoreRows(analysis: PublicAnalysis, pair: AnalysisPair): HTMLTableElement {
-    const table = el(doc, "table", "",
-      el(doc, "thead", "", el(doc, "tr", "", ...["Model", "Mean score", "Scored tasks"].map(text => el(doc, "th", "", text)))),
-      el(doc, "tbody", "", ...scores(analysis, pair).map(row => {
-        const head = el(doc, "th", "", row.model, el(doc, "span", "", `${row.harness} · ${row.reasoning}`));
-        head.setAttribute("scope", "row");
-        return el(doc, "tr", "", head, el(doc, "td", "", row.mean.toFixed(2)), el(doc, "td", "", `${row.scored} of ${pair.tasks}`));
-      })));
-    table.setAttribute("aria-label", `Mean score by model on ${pairName(analysis, pair)}`);
-    return table;
-  }
-
-  /** The pie: one slice per domain sized by its tasks, the picked one outlined; the card beside it names the domain. */
-  function pieOption(analysis: PublicAnalysis, t: Tokens, pick: string) {
-    const data = analysis.domains.map((domain, index) => {
-      const color = t.hues[index % t.hues.length];
-      const stripe = index >= t.hues.length ? { decal: { symbol: "rect", symbolSize: 1, dashArrayX: [1, 0], dashArrayY: [3, 5], rotation: Math.PI / 4, color: t.raised } } : {};
-      // The pick is drawn as the slice's own outline, since ECharts' select mode would toggle it again on the same click.
-      const outline = domain.key === pick ? { borderColor: t.fg, borderWidth: 3 } : {};
-      return { name: labelOf(analysis, "domain", domain.key), value: domain.tasks, key: domain.key, itemStyle: { color, ...stripe, ...outline } };
-    });
-    return {
-      animation: !stillMotion(doc),
-      tooltip: { show: false },
-      series: [{
-        type: "pie", id: "domains", radius: ["56%", "88%"], center: ["50%", "50%"], startAngle: 90, label: { show: false }, labelLine: { show: false },
-        itemStyle: { borderColor: t.raised, borderWidth: 2 }, emphasis: { scale: true, scaleSize: 5 }, data,
-      }],
-    };
-  }
-
-  /** The bars: one per model with an entry on *pair*, best first, each named with its harness and any tasks it was not scored on. */
-  function barOption(analysis: PublicAnalysis, pair: AnalysisPair, t: Tokens) {
-    const rows = scores(analysis, pair);
-    /** Whether *row*'s model was scored on fewer tasks than the pair holds. */
-    const short = (row: (typeof rows)[number]) => row.scored < pair.tasks;
-    // 120-210px, the 16px bar and the card width are layout sizes that limit no data, so no incident date sits by them;
-    // a cut label keeps its full name in the hover card and the score table.
-    const labelWidth = Math.min(210, Math.max(120, barBox.clientWidth * 0.4));
-    const bounded = rows.every(row => row.mean >= 0 && row.mean <= 1);
-    return {
-      animation: !stillMotion(doc),
-      grid: { left: 0, right: 44, top: 4, bottom: 4, containLabel: true },
-      xAxis: {
-        // A 0 to 1 score gets a tick every 0.25, or every 0.5 where the plot is narrower than 480px.
-        // Any other score leaves both ends to the chart, whose axis still holds 0, so a negative bar stays on the plot.
-        type: "value", min: bounded ? 0 : undefined, max: bounded ? 1 : undefined, interval: bounded ? (barBox.clientWidth < 480 ? 0.5 : 0.25) : undefined,
-        axisLabel: { color: t.muted, fontFamily: t.font, fontSize: 11 }, splitLine: { lineStyle: { color: t.grid } },
-      },
-      yAxis: {
-        type: "category", inverse: true, data: rows.map((_, index) => String(index)), axisTick: { show: false }, axisLine: { lineStyle: { color: t.rule } },
-        axisLabel: {
-          width: labelWidth, overflow: "truncate", align: "right", lineHeight: 15, interval: 0,
-          formatter: (_value: string, index: number) => {
-            const row = rows[index];
-            const lines = [span("name", row.model), span("meta", `${row.harness} · ${row.reasoning}`)];
-            return [...lines, ...(short(row) ? [span("note", `scored on ${row.scored} of ${tasksText(pair.tasks)}`)] : [])].join("\n");
-          },
-          rich: {
-            name: { color: t.fg, fontFamily: t.font, fontSize: 12.5, fontWeight: 600 },
-            meta: { color: t.muted, fontFamily: t.font, fontSize: 11 },
-            note: { color: t.muted, fontFamily: t.font, fontSize: 11, fontStyle: "italic" },
-          },
-        },
-      },
-      tooltip: {
-        ...tipFrame(t), trigger: "item",
-        formatter: (point: { data: Bar }) => card(point.data.model, `${point.data.harness} · ${point.data.reasoning}`,
-          `Mean score ${point.data.value.toFixed(2)} · ${point.data.scored} of ${tasksText(pair.tasks)} scored`),
-      },
-      series: [{
-        type: "bar", id: "means", barMaxWidth: 16, itemStyle: { color: t.bar, borderRadius: [0, 3, 3, 0] },
-        label: { show: true, position: "right", color: t.fg, fontFamily: t.font, fontSize: 12, formatter: (point: { value: number }) => point.value.toFixed(2) },
-        data: rows.map((row): Bar => ({ value: row.mean, model: row.model, harness: row.harness, reasoning: row.reasoning, scored: row.scored })),
-      }],
-    };
   }
 
   /** Draw the section from the current part: its tables, card and chips now, its charts once they have loaded. */
@@ -321,9 +335,9 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader) {
     pieFrame.hidden = failed;
     barBox.hidden = !scored || failed;
     scoreTable.className = failed ? "scoreTable" : "srOnly";
-    scoreTable.replaceChildren(...(pair && scored ? [scoreRows(analysis, pair)] : []));
+    scoreTable.replaceChildren(...(pair && scored ? [scoreRows(doc, analysis, pair)] : []));
     if (!charts) return;
-    charts.pie.setOption(pieOption(analysis, t, domain.key));
+    charts.pie.setOption(pieOption(analysis, t, domain.key, !stillMotion(doc)));
     if (pair && scored) drawBar(analysis, pair, t);
   }
 
@@ -333,7 +347,7 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader) {
     // ECharts gives every category the same slot, so each row is sized for the tallest label.
     barBox.style.height = `${rows.length * (rows.some(row => row.scored < pair.tasks) ? NOTED_BAR_ROW : BAR_ROW) + 12}px`;
     charts!.bar.resize();
-    charts!.bar.setOption(barOption(analysis, pair, t), true);
+    charts!.bar.setOption(barOption(analysis, pair, t, barBox.clientWidth, !stillMotion(doc)), true);
   }
 
   /** Fit both charts to their boxes; the bars are drawn again, since their label width and tick step follow the width. */
@@ -407,7 +421,8 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader) {
       const text = JSON.stringify(part);
       if (text !== shown) {
         shown = text;
-        data = part;
+        // A part whose tasks all lack a domain label has no slice to draw, so the section stays absent.
+        data = part && part.domains.length > 0 ? part : null;
         try {
           render();
         } catch (error) {
