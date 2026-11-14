@@ -148,9 +148,8 @@ export const queryKeys = {
   // `pluginPicks` is the plugin picker's roster, a suffix so the bare key invalidates both.
   agents: (devUserId: string, pluginPicks = false) =>
     pluginPicks ? (["agents", devUserId, "plugin-picks"] as const) : (["agents", devUserId] as const),
-  // Under `agents`, so invalidating the roster refetches every picked agent too;
-  // `version` is the card's picked release, "" for the default (newest) read;
-  // `credentials` the sign-ins whose lists the read names (`rowCredentials`).
+  // Under `agents`, so a roster invalidation refetches every picked agent; `version` is the
+  // card's release ("" for newest), `credentials` the sign-ins it names (`rowCredentials`).
   agentModels: (
     devUserId: string,
     name: string,
@@ -836,7 +835,16 @@ async function readCardRow(
       pluginPicks,
       credentials ? credentials.split(",") : [],
     );
-    return withListingWait(row, queryClient.getQueryData(queryKey), Date.now());
+    const stamped = withListingWait(row, queryClient.getQueryData(queryKey), Date.now());
+    // A read naming no sign-in loads the preferred one's list, so it also fills that sign-in's
+    // key when empty; a card taking it keeps its row and reads nothing again (#1784).
+    const preferred = credentials ? undefined : stamped.satisfyingCredentialId;
+    const preferredKey = preferred && queryKeys.agentModels(
+      devUserId, pick.harness, pick.harnessVersion, pluginPicks, preferred);
+    if (preferredKey && queryClient.getQueryData(preferredKey) === undefined) {
+      queryClient.setQueryData(preferredKey, stamped);
+    }
+    return stamped;
   } catch (error) {
     const stalled = stalledIfOverdue(queryClient.getQueryData(queryKey), Date.now());
     if (stalled) queryClient.setQueryData(queryKey, stalled);
@@ -910,7 +918,7 @@ export function usePickerRoster(devUserId: string, picks: readonly CardPick[], p
     // Always a fresh read (staleTime 0); an in-flight one is shared. The selector adds
     // or moves a target from the row this resolves with, read naming its sign-in.
     async (name: string, credentialId = "", version?: string) => {
-      const row = await queryClient.fetchQuery({
+      return queryClient.fetchQuery({
         queryKey: queryKeys.agentModels(devUserId, name, version, pluginPicks, credentialId),
         queryFn: ({ signal }) =>
           readCardRow(
@@ -918,19 +926,14 @@ export function usePickerRoster(devUserId: string, picks: readonly CardPick[], p
             signal, pluginPicks),
         staleTime: 0,
       });
-      // A read naming no sign-in loads the preferred sign-in's list, so it is cached under
-      // that sign-in's key too, and a card that then targets it does not read it again.
-      if (!credentialId && row.satisfyingCredentialId) {
-        queryClient.setQueryData(
-          queryKeys.agentModels(
-            devUserId, name, version, pluginPicks, row.satisfyingCredentialId),
-          row,
-        );
-      }
-      return row;
     },
     [devUserId, queryClient, pluginPicks],
   );
+  // The picks a relist names its read by; a ref keeps `relist` stable across renders.
+  const latestPicks = useRef(picks);
+  useEffect(() => {
+    latestPicks.current = picks;
+  }, [picks]);
   // Ends each relist's wait, and its live subscription, when the picker unmounts.
   const relistWaits = useRef(new Set<AbortController>());
   useEffect(() => {
@@ -945,7 +948,7 @@ export function usePickerRoster(devUserId: string, picks: readonly CardPick[], p
     async (pick: CardPick, credentialId: string) => {
       const queryKey = queryKeys.agentModels(
         devUserId, pick.harness, pick.harnessVersion, pluginPicks,
-        rowCredentials(picks, cardRowKey(pick)));
+        rowCredentials(latestPicks.current, cardRowKey(pick)));
       /** This sign-in's stored list: a row offering several carries each on its choice. */
       const catalog = () => {
         const row = queryClient.getQueryData<AgentRosterEntry>(queryKey);
@@ -996,7 +999,7 @@ export function usePickerRoster(devUserId: string, picks: readonly CardPick[], p
         stop?.();
       }
     },
-    [devUserId, queryClient, live, pluginPicks, picks],
+    [devUserId, queryClient, live, pluginPicks],
   );
   return {
     verdicts: list.data?.verdicts ?? NO_VERDICTS,

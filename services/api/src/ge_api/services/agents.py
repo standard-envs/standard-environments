@@ -621,6 +621,9 @@ async def list_agent_roster(
         native_catalogs: dict[UUID, AgentModelCatalogRead] = {}
         for credential in offered:
             # Every key is offered; only preferred and named ones cost a read (#1784).
+            # Review (#1784) asked for the old default: the web is the only reader of
+            # these lists and names each card's key, no CLI reads them, and the owner
+            # chose no legacy path (2026-11-14).
             if not include_models or (
                 credential is not runnable_selected
                 and credential.credential_id not in credential_ids

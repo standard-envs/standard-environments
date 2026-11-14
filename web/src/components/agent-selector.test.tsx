@@ -2614,6 +2614,131 @@ describe("native route credential choice", () => {
     );
   });
 
+  /** `agent`'s row as a read naming `Main` returns it: `Main` lists `other`. */
+  const namedRow = (agent: AgentRosterEntry, other: string[]): AgentRosterEntry => ({
+    ...agent,
+    credentialChoices: [
+      {
+        credentialId: CREDENTIAL_ID, kind: "oauth_subscription", source: "byo_oauth",
+        label: "Anthropic 2", preferred: true, modelCatalog: agent.modelCatalog,
+      },
+      {
+        credentialId: OTHER_CREDENTIAL_ID, kind: "oauth_subscription", source: "byo_oauth",
+        label: "Main", preferred: false,
+        modelCatalog: { state: "credential_derived", choices: other },
+      },
+    ],
+  });
+
+  /** Reads naming `Main` wait until `release` answers each with its agent's row. */
+  function deferredMainReads(agents: readonly AgentRosterEntry[]) {
+    const waiting: Array<() => void> = [];
+    const load = vi.fn((name: string, credentialId?: string) => {
+      const agent = agents.find((candidate) => candidate.name === name)!;
+      if (credentialId !== OTHER_CREDENTIAL_ID) return Promise.resolve(namedRow(agent, []));
+      return new Promise<AgentRosterEntry>((settle) => {
+        waiting.push(() => settle(namedRow(agent, ["claude-haiku-5", "claude-sonnet-4"])));
+      });
+    });
+    const release = () => act(async () => waiting.splice(0).forEach((answer) => answer()));
+    return { load, release };
+  }
+
+  /** The selector over `agents` whose credential reads go through `load`. */
+  function Switching({
+    agents,
+    initial,
+    load,
+    onChange,
+  }: {
+    agents: readonly AgentRosterEntry[];
+    initial: readonly RunTargetSelection[];
+    load: (name: string, credentialId?: string) => Promise<AgentRosterEntry>;
+    onChange: (targets: readonly RunTargetSelection[]) => void;
+  }) {
+    const [targets, setTargets] = useState(initial);
+    return (
+      <AgentSelector
+        {...selectorRoster(agents.map((agent) => namedRow(agent, [])))}
+        onLoadAgentModels={load}
+        targets={targets}
+        onTargetsChange={(next) => {
+          onChange(next);
+          setTargets(next);
+        }}
+        credentials={two}
+      />
+    );
+  }
+
+  it("moves a card to another sign-in only after reading its row, onto that list's first model (#1784)", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    const { load, release } = deferredMainReads([claude]);
+    render(<Switching agents={[claude]} initial={[target]} load={load} onChange={onChange} />);
+
+    await user.selectOptions(route(), OTHER_CREDENTIAL_ID);
+
+    expect(load).toHaveBeenCalledWith("claude-code", OTHER_CREDENTIAL_ID, undefined);
+    expect(onChange).not.toHaveBeenCalled();
+    expect(route()).toBeDisabled();
+    expect(route()).toHaveValue(CREDENTIAL_ID);
+
+    await release();
+
+    await waitFor(() => expect(route()).toBeEnabled());
+    expect(onChange).toHaveBeenLastCalledWith([
+      expect.objectContaining({ credentialId: OTHER_CREDENTIAL_ID, providerModelId: "claude-haiku-5" }),
+    ]);
+    // No card ever pairs the new sign-in with a model from the old sign-in's list.
+    const moved = (onChange.mock.calls as [readonly RunTargetSelection[]][])
+      .flatMap(([next]) => next)
+      .filter((item) => item.credentialId === OTHER_CREDENTIAL_ID);
+    expect(moved.map((item) => item.providerModelId)).not.toContain("claude-sonnet-5");
+    expect(moved.map((item) => item.providerModelId)).not.toContain("claude-opus-5");
+  });
+
+  it("still moves the cards when a model changes during the read (#1784 review)", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    const { load, release } = deferredMainReads([claude]);
+    render(<Switching agents={[claude]} initial={[target]} load={load} onChange={onChange} />);
+
+    await user.selectOptions(route(), OTHER_CREDENTIAL_ID);
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "claude-code model" }),
+      "claude-opus-5",
+    );
+    await release();
+
+    await waitFor(() =>
+      expect(onChange).toHaveBeenLastCalledWith([
+        expect.objectContaining({ credentialId: OTHER_CREDENTIAL_ID, providerModelId: "claude-haiku-5" }),
+      ]),
+    );
+  });
+
+  it("disables every card's route select while a switch reads (#1784 review)", async () => {
+    const user = userEvent.setup();
+    const sibling: AgentRosterEntry = { ...claude, name: "claude-cli-2" };
+    const { load, release } = deferredMainReads([claude, sibling]);
+    render(
+      <Switching
+        agents={[claude, sibling]}
+        initial={[target, { ...target, harness: "claude-cli-2" }]}
+        load={load}
+        onChange={vi.fn()}
+      />,
+    );
+
+    await user.selectOptions(route(), OTHER_CREDENTIAL_ID);
+
+    expect(route()).toBeDisabled();
+    expect(screen.getByRole("combobox", { name: "claude-cli-2 route" })).toBeDisabled();
+    await release();
+    await waitFor(() => expect(route()).toBeEnabled());
+  });
+
   it("carries the pick to every native target because a run has one credential (Copilot, PR 346)", async () => {
     const user = userEvent.setup();
     const onChange = vi.fn();
@@ -4805,6 +4930,34 @@ describe("AgentSelector with a deferred roster", () => {
 
     expect(onTargetsChange).toHaveBeenCalledTimes(1);
     expect(onLoadAgentModels).toHaveBeenCalledWith("aider", undefined);
+  });
+
+  it("refuses a harness that cannot use the run's sign-in before any read of it (#1784 review)", () => {
+    const onLoadAgentModels = vi.fn(() => new Promise<AgentRosterEntry>(() => {}));
+    const onTargetsChange = vi.fn();
+    const goose = openRouterAgent("goose");
+    const aider = openRouterAgent("aider");
+    const onJoinKey: RunTargetSelection = {
+      harness: "goose",
+      providerModelId: goose.modelCatalog.choices[0]!,
+      credentialId: "join-key",
+      credentialSource: "byo_api_key",
+    };
+    render(
+      <AgentSelector
+        agents={[goose, aider].map(verdictOf)}
+        rows={new Map([goose, aider].map((agent) => [agent.name, agent]))}
+        targets={[onJoinKey]}
+        onTargetsChange={onTargetsChange}
+        onLoadAgentModels={onLoadAgentModels}
+      />,
+    );
+
+    expect(
+      screen.getByRole("option", { name: "aider — different satisfying credential" }),
+    ).toBeDisabled();
+    expect(onLoadAgentModels).not.toHaveBeenCalled();
+    expect(onTargetsChange).not.toHaveBeenCalled();
   });
 });
 

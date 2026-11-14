@@ -1019,20 +1019,32 @@ export function AgentSelector({
   /** Moves every card to `credential` (one per run, runTargetRefusal), each from its row
    *  read naming that sign-in, since the roster loads a list only when a read names it (#1784). */
   async function switchCredential(credential: Credential) {
-    const base = targets;
     const seq = ++credentialSwitchSeq.current;
     setPickRefusal(null);
     setSwitchingCredential(true);
     try {
-      const fresh = await Promise.all(
-        base.map((item) => onLoadAgentModels(item.harness, credential.id, item.harnessVersion)),
-      );
-      if (unmounted.current || seq !== credentialSwitchSeq.current) return;
-      // Cards changed during the read: the switch was for cards that are gone.
-      if (latest.current.targets !== base) return;
+      // Rows read naming the sign-in, by card row; a card added during the reads is read too.
+      const fresh = new Map<string, AgentRosterEntry>();
+      const unreadCards = () =>
+        new Map(
+          latest.current.targets
+            .filter((item) => !fresh.has(cardRowKey(item)))
+            .map((item) => [cardRowKey(item), item] as const),
+        );
+      let unread = unreadCards();
+      while (unread.size > 0) {
+        const read = await Promise.all(
+          [...unread.values()].map((item) =>
+            onLoadAgentModels(item.harness, credential.id, item.harnessVersion)),
+        );
+        if (unmounted.current || seq !== credentialSwitchSeq.current) return;
+        [...unread.keys()].forEach((key, index) => fresh.set(key, read[index]!));
+        unread = unreadCards();
+      }
+      // Applied to the cards as they are now, so a card added or changed meanwhile moves too.
       onTargetsChange(
-        base.map((item, index) => {
-          const row = fresh[index];
+        latest.current.targets.map((item) => {
+          const row = fresh.get(cardRowKey(item));
           return row ? targetForCredential(row, item, credential) : item;
         }),
       );
@@ -1055,6 +1067,9 @@ export function AgentSelector({
     // A new card uses the sign-in the run's cards are on, so its read names that sign-in (#1784).
     const join = peers[0] && !peers[0].gateway ? peers[0].credentialId : undefined;
     const loaded = rowNamed(rows, name);
+    // Review (#1784) said this re-reads where an add was instant: a choice's list is loaded
+    // only once a read names it, so `join`'s list needs this read; a harness that cannot use
+    // `join` is a disabled option ("different satisfying credential"), never picked here.
     const loadedNamesJoin =
       !join ||
       loaded?.satisfyingCredentialId === join ||
@@ -1619,6 +1634,10 @@ export function AgentSelector({
                       id={`target-${index}-route`}
                       aria-label={`${target.harness} route`}
                       className="h-7 rounded-sm border border-[var(--field-border)] bg-elev px-2 font-mono text-xs text-muted"
+                      // Review (#1784) said only the clicked card's select is disabled: every
+                      // card's route select reads this one flag, so a switch disables them all;
+                      // model and card edits stay live, and the switch applies to the cards as
+                      // they are when its reads land.
                       disabled={switchingCredential}
                       value={routeValue}
                       onChange={(event) => {

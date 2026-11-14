@@ -211,8 +211,11 @@ Each card row's read names the native sign-ins of the cards on it (`rowCredentia
 `web/src/lib/harness-versions.ts`, part of the query key), so a card on a non-default key
 reads that key's list. A new card's read names the sign-in the run's cards are already on.
 When the user moves the cards to another sign-in, the selector first reads each card's row
-naming it. The route select is disabled until those reads arrive, and a failed read shows as
-the pick refusal.
+naming it. Every card's route select is disabled until those reads arrive, and a failed read
+shows as the pick refusal. The switch then applies to the cards as they are at that point,
+keeping a card's model only when the new sign-in lists it; a card added meanwhile is read too.
+A read naming no sign-in also fills the preferred sign-in's key when that key is empty, so a
+card that takes the preferred sign-in keeps its row and reads nothing again.
 
 **Stored CLI lists (2026-10-02).** For `codex`, `claude-code` and `agy`,
 `model_catalog` and each choice's catalog are the picked sign-in's list as the main
