@@ -76,6 +76,14 @@ test("the run step names local hardware beside subscriptions and keys", () => {
   assert.match(readBuilt(site.out, "index.html"), /Every run uses your own subscriptions, API keys or hardware\./);
 });
 
+test("the credential copy says where a saved key and sign-in go, and how fast a revoke clears them", () => {
+  const html = readBuilt(site.out, "index.html");
+  assert.match(html, /A run on an API key goes through our gateway, so it gets a short-lived key for that job and never yours\./);
+  assert.match(html, /A saved sign-in is sent only to a run or plugin runner you start with it\./);
+  assert.match(html, /Revoking a credential deletes our copy at once and the copies kept to mask your run logs within minutes\./);
+  assert.doesNotMatch(html, /only to a plugin runner/, "the copy says ordinary runs never receive a sign-in");
+});
+
 test("the opened access form stays closable and its first field comes into view", () => {
   const html = readBuilt(site.out, "index.html");
   assert.doesNotMatch(html, /preventScroll/, "focus can land on an off-screen field");

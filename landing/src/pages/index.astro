@@ -88,9 +88,9 @@ const counts = [
           <h3>Your keys, your subscriptions, your hardware.</h3>
           <p>Use the subscriptions and API keys you already pay for, or a model on your own machine. These work today: Claude, Codex and Antigravity subscriptions; OpenAI, DeepSeek, OpenRouter and other inference-provider keys; and Unsloth, LM Studio and Ollama running locally.</p>
           <h3>Your credentials stay locked.</h3>
-          {/* Masking: job_logs.py, trials.py, live/publisher.py; the list keeps a hint (scrubber.hint); a plugin order
-              returns the caller's own sign-in (external_order); log-masking copies go in the 5-minute purge sweep. */}
-          <p>Every key and sign-in you save is encrypted with AES-256-GCM under its own key, which Google Cloud KMS wraps. We never show the full key again, and our API hands a saved sign-in only to a plugin runner you start with it. Credential-shaped text is masked in logs and transcripts. Revoking a credential deletes our copy at once and the copies kept to mask your run logs within minutes.</p>
+          {/* Key runs get a gateway job key; a run's secret is its sign-in (credential.agent_secret), as is a plugin order
+              (external_order); masking: job_logs.py, trials.py, live/publisher.py; masking copies go in the 5-minute purge. */}
+          <p>Every key and sign-in you save is encrypted with AES-256-GCM under its own key, which Google Cloud KMS wraps, and we never show the full key again. A run on an API key goes through our gateway, so it gets a short-lived key for that job and never yours. A saved sign-in is sent only to a run or plugin runner you start with it. Credential-shaped text is masked in logs and transcripts. Revoking a credential deletes our copy at once and the copies kept to mask your run logs within minutes.</p>
           <h3>Isolated runs.</h3>
           <p>Each run gets its own machine. The grader runs separately with no network and sees only the output it is meant to score. Your runs are used for your results and nothing else.</p>
           <h3>One file connects your repo.</h3>
