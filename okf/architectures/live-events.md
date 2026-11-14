@@ -52,6 +52,7 @@ covers:
   - "services/api/src/ge_api/routers/live.py"
   - "services/api/tests/test_live_operator_authorization.py"
   - "services/api/tests/test_live_changes.py"
+  - "services/api/tests/test_live_run_group_retry.py"
   - "packages/ge-core/src/ge_core/ports/identity.py"
   - "packages/ge-core/src/ge_core/adapters/oidc_identity.py"
   - "packages/ge-core/src/ge_core/adapters/api_key_identity.py"
