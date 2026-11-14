@@ -61,3 +61,17 @@
   status: pass
   method: "Re-read the own-key paragraph, the agent= / version= bullet and the web client paragraph against agents.py (own_key_lists, bare providers, _lists_models, the listing_key check), agent-selector.tsx (switchCredential's credentialRouteRefusal recheck, targetsOnListedModels) and hooks.ts readCardRow. Did not re-read the rest of the note."
   details: "Round 2 of PR 1851 review: own-key fallback round, 422 for an uncataloged release with several sign-ins and no default, switch refusal for a card added mid-switch, a model filled once a stored list lands, and the preferred-key fill rule."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/1784-roster-read-bound"
+  at: "2026-11-14T16:19:08Z"
+  kind: reread
+  status: pass
+  method: "Read the Contract Overview own-key paragraph against own_key_catalogs and list_agent_roster's call, and the Lazy Picker Reads web paragraphs against switchCredential, pickByokRoute, pickHarness (joinOf, the re-read loop), applyToLatest and the refusalAlert render in agent-selector.tsx. Other sections were not re-read."
+  details: "Round 3 (#1784): the own-key choice and listing moved from list_agent_roster into own_key_catalogs (services/own_key_catalogs.py), behaviour unchanged; a pending harness pick re-reads naming the key a switch moved the cards to, unless it is the row's preferred one; a switch keeps a release picked during its reads; a locked join shows a switch's refusal in the harness picker's place."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/1784-roster-read-bound"
+  at: "2026-11-14T16:19:10Z"
+  kind: reread
+  status: pass
+  method: "Read the Campaigns (targetLocked) sentence and the harness-version paragraph's carryHarnessVersions sentence against agent-selector.tsx (refusalAlert, applyToLatest via emitCarried) and harness-versions.ts carryHarnessVersions. The rest of the note was not re-read."
+  details: "Round 3 (#1784): the Campaigns sentence says a route switch's refusal shows where the harness select would be on a join; the harness-version paragraph says a switch carries the picks of the cards as they are when its reads land."

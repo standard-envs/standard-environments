@@ -992,6 +992,18 @@ export function AgentSelector({
   useEffect(() => {
     latest.current = { rows, targets };
   }, [rows, targets]);
+  /** Emits `next`, built from the latest cards, with those cards' releases, not the ones from the
+   *  render that started the read. Sets `latest` so a pick landing before the re-render sees it. */
+  const applyToLatest = (next: readonly RunTargetSelection[]) => {
+    latest.current = { ...latest.current, targets: emitCarried(latest.current.targets, next) };
+  };
+  /** The sign-in or own key a new card joins, which is the one the run's other cards are on (#1784). */
+  const joinOf = (current: readonly RunTargetSelection[]) => {
+    const first = (maxTargets !== undefined && current.length >= maxTargets
+      ? current.slice(0, -1)
+      : current)[0];
+    return first ? listedCredential(first) : undefined;
+  };
   // A card's picked release arrives after the switch; its list decides the model.
   useEffect(() => {
     if (targetLocked) return;
@@ -1028,6 +1040,7 @@ export function AgentSelector({
     try {
       // Rows read naming the sign-in, by card row; a card added during the reads is read too.
       const fresh = new Map<string, AgentRosterEntry>();
+      /** The cards, keyed by row, whose row this switch has not read yet. */
       const unreadCards = () =>
         new Map(
           latest.current.targets
@@ -1052,7 +1065,7 @@ export function AgentSelector({
         return;
       }
       // Applied to the cards as they are now, so a card added or changed meanwhile moves too.
-      onTargetsChange(
+      applyToLatest(
         latest.current.targets.map((item) => {
           const row = fresh.get(cardRowKey(item));
           return row ? targetForCredential(row, item, credential) : item;
@@ -1089,7 +1102,7 @@ export function AgentSelector({
         setPickRefusal(`${card.harness}: ${refusal || "no model available"}`);
         return;
       }
-      onTargetsChange(
+      applyToLatest(
         latest.current.targets.map((item, itemIndex) =>
           itemIndex === index && cardRowKey(item) === cardRowKey(card)
             ? targetForByokRoute(row, item, listed, listing)
@@ -1113,7 +1126,7 @@ export function AgentSelector({
     pickWaits.current.delete(key);
     let wait: AbortController | undefined;
     // A new card uses the sign-in or own key the run's cards are on, so its read names it (#1784).
-    const join = peers[0] ? listedCredential(peers[0]) : undefined;
+    let join = joinOf(targets);
     const loaded = rowNamed(rows, name);
     // Re-read on purpose (#1784 review): `join`'s list loads only once a read names it, and a
     // harness that cannot use `join` is a disabled option ("different satisfying credential").
@@ -1131,30 +1144,40 @@ export function AgentSelector({
     setPendingHarness(name);
     setLoadingHarnesses((loading) => [...loading.filter((n) => n !== name), name]);
     try {
-      // This runs in a click handler, not render; it records when the read began, so a change during it is caught.
-      // eslint-disable-next-line react-hooks/purity
-      const readAt = Date.now();
-      let row = await onLoadAgentModels(name, join);
-      if (unmounted.current) return;
-      // A first-time sign-in has no list yet: re-read when the main VM stores one,
-      // or say it has not once the wait runs out.
-      if (catalogIsListing(row)) {
-        if (seq !== pickSeq.current.get(key)) return;
-        setPickRefusal(`${name}: ${catalogUnavailableReasonLabel("listing")}`);
-        const listings = liveSubject.listings(viewerId);
-        wait = new AbortController();
-        pickWaits.current.set(key, wait);
-        row = await readUntil(live, {
-          subjects: listings ? [listings] : [],
-          read: () => onLoadAgentModels(name, join),
-          done: (next) => !catalogIsListing(next),
-          deadlineMs: LISTING_DEADLINE_MS,
-          timeout: () => new Error(listingStalledMessage(name)),
-          cancelled: () => seq !== pickSeq.current.get(key),
-          since: readAt,
-          signal: wait.signal,
-        });
-        if (seq !== pickSeq.current.get(key)) return;
+      let row: AgentRosterEntry | undefined;
+      // A switch that lands during the read moves the cards, so the row is read again naming their
+      // sign-in or key.
+      while (row === undefined) {
+        const named = join;
+        // This runs in a click handler, not render; it records when the read began, so a change during it is caught.
+        // eslint-disable-next-line react-hooks/purity
+        const readAt = Date.now();
+        let read = await onLoadAgentModels(name, named);
+        if (unmounted.current) return;
+        // A first-time sign-in has no list yet: re-read when the main VM stores one,
+        // or say it has not once the wait runs out.
+        if (catalogIsListing(read)) {
+          if (seq !== pickSeq.current.get(key)) return;
+          setPickRefusal(`${name}: ${catalogUnavailableReasonLabel("listing")}`);
+          const listings = liveSubject.listings(viewerId);
+          wait = new AbortController();
+          pickWaits.current.set(key, wait);
+          read = await readUntil(live, {
+            subjects: listings ? [listings] : [],
+            read: () => onLoadAgentModels(name, named),
+            done: (next) => !catalogIsListing(next),
+            deadlineMs: LISTING_DEADLINE_MS,
+            timeout: () => new Error(listingStalledMessage(name)),
+            cancelled: () => seq !== pickSeq.current.get(key),
+            since: readAt,
+            signal: wait.signal,
+          });
+          if (seq !== pickSeq.current.get(key)) return;
+        }
+        join = joinOf(latest.current.targets);
+        // Every read lists the preferred sign-in, which is the row's satisfying one, so only a move
+        // to another sign-in or key costs a read.
+        if (!join || join === named || join === read.satisfyingCredentialId) row = read;
       }
       resolvedRows.current.set(name, row);
       if (seq !== pickSeq.current.get(key)) return;
@@ -1248,6 +1271,14 @@ export function AgentSelector({
     setPendingHarness("");
   }
 
+  // The pick refusal shows under the harness picker, or in its place on a locked join, where only
+  // the route can change.
+  const refusalAlert = pickRefusal ? (
+    <p role="alert" className="font-mono text-[10.5px] text-warn">
+      {pickRefusal}
+    </p>
+  ) : null;
+
   return (
     <fieldset
       className="grid min-w-0 justify-items-start gap-2"
@@ -1255,7 +1286,7 @@ export function AgentSelector({
       disabled={isLoading}
     >
       <legend className="sr-only">Ordered run targets</legend>
-      {targetLocked ? null : (
+      {targetLocked ? refusalAlert : (
         <div data-launch-step="harness" className="grid gap-1">
           <label
             htmlFor="add-harness"
@@ -1309,11 +1340,7 @@ export function AgentSelector({
               loading {loadingHarnesses.join(", ")} models…
             </p>
           ) : null}
-          {pickRefusal ? (
-            <p role="alert" className="font-mono text-[10.5px] text-warn">
-              {pickRefusal}
-            </p>
-          ) : null}
+          {refusalAlert}
         </div>
       )}
       {!atCap && !targetLocked && addable.length > 0 ? (

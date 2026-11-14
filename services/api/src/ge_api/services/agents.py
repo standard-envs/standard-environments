@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any
@@ -36,7 +35,6 @@ from ge_api.services.credentials import (
 from ge_api.services.harness_releases import last_synced_at, newest_releases
 from ge_api.services.model_catalogs import (
     borrowed_catalog,
-    credential_ref,
     credential_scope,
     listing_key,
     rejected_elsewhere,
@@ -44,6 +42,7 @@ from ge_api.services.model_catalogs import (
     surface_catalogs,
     user_listed_catalog,
 )
+from ge_api.services.own_key_catalogs import lists_models, own_key_catalogs
 from ge_api.services.plugin_runs import own_key_gateway_pair, plugin_gateway_channel
 from ge_api.settings import CredentialModelCatalog
 from ge_core.adapters.model_catalogs import ModelCatalogService
@@ -77,7 +76,6 @@ from ge_core.models.model_providers import (
     CatalogSource,
     ModelSurface,
     gateway_only_credential_providers,
-    litellm_byok_provider,
 )
 from ge_core.models.model_shapes import gateway_selection_id
 from ge_core.ports.gateway_route import GatewayProtocol
@@ -85,7 +83,6 @@ from ge_core.ports.model_gateway import (
     CatalogFreshness,
     CatalogModel,
     CatalogUnavailableReason,
-    FreshnessRequirement,
     ModelCatalog,
 )
 
@@ -467,15 +464,6 @@ def _own_key_route(
     )
 
 
-def _lists_models(catalog: ModelCatalog | None) -> bool:
-    """True when an own key's listing is fresh and names a model its route can offer."""
-    return (
-        catalog is not None
-        and catalog.freshness is CatalogFreshness.FRESH
-        and bool(catalog.models)
-    )
-
-
 def _plugin_keys(
     name: str, credentials: Sequence[UserCredential], native: CredentialProvider | None
 ) -> list[UserCredential]:
@@ -571,73 +559,11 @@ async def list_agent_roster(
     # whether this caller holds a BYO credential, unlike `openrouter_catalog`.
     platform_openrouter_catalog: ModelCatalog | None = served.get(_OPENROUTER)
     # None marks a key this read offers without listing its models.
-    byok_catalogs: list[tuple[UserCredential, ModelCatalog | None]] = []
-    if cheaperinference_byok_enabled and include_models:
-        byok_credentials = [
-            (credential, row)
-            for credential in credentials
-            if (row := litellm_byok_provider(credential.provider)) is not None
-            and row.id in catalogs.providers
-            and credential.kind is CredentialKind.API_KEY
-            and credential_health(credential) in RUNNABLE_HEALTH
-        ]
-        by_provider: dict[CredentialProvider, list[UserCredential]] = {}
-        for credential, _row in byok_credentials:
-            by_provider.setdefault(credential.provider, []).append(credential)
-
-        async def own_key_lists(
-            pairs: Sequence[tuple[UserCredential, Any]],
-        ) -> dict[UUID, ModelCatalog]:
-            """Each key's own listing, the keys read together."""
-            listings = await asyncio.gather(
-                *(
-                    catalogs.own_key_catalog(
-                        row.id,
-                        credential=credential_ref(credential),
-                        freshness=FreshnessRequirement.DISPLAY_ALLOW_STALE,
-                    )
-                    for credential, row in pairs
-                )
-            )
-            return {
-                credential.credential_id: listing
-                for (credential, _row), listing in zip(pairs, listings, strict=True)
-            }
-
-        # Only named keys and each provider's default key (newest if none) are listed;
-        # every key is still a route, and a first pick takes the newest (#1784).
-        listed = credential_ids | {
-            (preferred_credential(keys) or keys[0]).credential_id
-            for keys in by_provider.values()
-        }
-        fetched = await own_key_lists(
-            [pair for pair in byok_credentials if pair[0].credential_id in listed]
-        )
-        # When none of a provider's listed keys offers a model, its other keys are
-        # listed too, so a first pick still finds one if the default or newest has none.
-        bare = {
-            provider
-            for provider, keys in by_provider.items()
-            if not any(_lists_models(fetched.get(key.credential_id)) for key in keys)
-        }
-        fetched |= await own_key_lists(
-            [
-                pair
-                for pair in byok_credentials
-                if pair[0].provider in bare and pair[0].credential_id not in fetched
-            ]
-        )
-        for credential, _row in byok_credentials:
-            cheaper_catalog = fetched.get(credential.credential_id)
-            if cheaper_catalog is None:
-                byok_catalogs.append((credential, None))
-                continue
-            await session.refresh(credential)
-            if (
-                credential_health(credential) in RUNNABLE_HEALTH
-                and cheaper_catalog.credential_id == credential.credential_id
-            ):
-                byok_catalogs.append((credential, cheaper_catalog))
+    byok_catalogs: list[tuple[UserCredential, ModelCatalog | None]] = (
+        await own_key_catalogs(session, catalogs, credentials, credential_ids)
+        if cheaperinference_byok_enabled and include_models
+        else []
+    )
 
     rows: list[AgentRosterRead] = []
     registry_rows = harness_registry.by_name()
@@ -820,7 +746,7 @@ async def list_agent_roster(
             else []
         )
         for cheaper_credential, cheaper in byok_catalogs:
-            if cheaper is not None and not _lists_models(cheaper):
+            if cheaper is not None and not lists_models(cheaper):
                 continue
             if cheaper_credential.provider is native_key_provider(definition):
                 continue  # this harness takes that provider's key natively
