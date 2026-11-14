@@ -878,6 +878,37 @@ async def test_run_again_holding_the_newer_version_stops_the_offer(
     assert await _newer_ids(client, first) == []
 
 
+@pytest.mark.parametrize("ending", ["failed", "cancelled"])
+async def test_a_rerun_that_failed_or_was_cancelled_still_holds_the_version(
+    client, session, users, ending: str
+) -> None:
+    """A rerun that failed or was cancelled still holds the newer version, so the old
+    run offers it no more and is retried from that rerun instead."""
+    benchmark_id, forks = await _custom_benchmark(session, count=1)
+    first = await _launch(client, benchmark_id, {"mode": "all"}, f"held-{ending}")
+    await _fail(session, (await _jobs(first))[forks[0].task_id])
+    fixed = await _repoint(session, forks[0])
+
+    latest = await _use_latest(client, first, f"held-{ending}-press")
+    assert latest.status_code == 202, latest.text
+    rerun = latest.json()
+    if ending == "failed":
+        await _fail(session, (await _jobs(rerun))[fixed.task_id])
+    else:
+        stopped = await client.post(
+            f"/run-groups/{rerun['group_id']}/cancel", headers=as_user(OWNER)
+        )
+        assert stopped.status_code == 202, stopped.text
+    offered = await _newer_ids(client, first)
+    again = await _use_latest(client, first, f"held-{ending}-again")
+
+    assert offered == []
+    assert again.status_code == 409, again.text
+    assert again.json()["detail"] == (
+        "no failed task of this run has a newer version in its benchmark"
+    )
+
+
 def test_a_run_again_key_is_stored_as_before_and_use_latest_apart() -> None:
     """Keys stored before Use latest version still replay, so Run again binds a key
     exactly as it did (pinned from origin/main); Use latest binds it elsewhere."""

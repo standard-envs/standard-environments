@@ -853,8 +853,12 @@ function GroupRow({
             {/* Review finding shown invalid: the server lists no newer ids for a compared
                 run (`newer_version_task_ids`), so the count is 0 there and a second gate
                 here would state the rule twice. */}
+            {/* Review finding shown invalid: a rerun whose answer was lost is its own row in
+                this table, so this button is not the only way to it once the list empties. */}
             {mayControl && newerVersionTaskIds.length > 0 ? (
               <div className="flex flex-wrap items-end gap-2">
+                {/* Review finding shown invalid: the guide's "Failed" rule counts a void
+                    trial as failed, so the line below keeps the guide's word. */}
                 <button
                   type="button"
                   disabled={latest.isPending}

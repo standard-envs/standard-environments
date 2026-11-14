@@ -98,6 +98,9 @@ async def rerun_request(
     source = group.comparison_id or group.group_id
     # Every rerun of a source waits here for an earlier one's commit, so Use latest sees
     # any newer task that rerun took as held; two Run again presses both launch.
+    # Review finding shown invalid: Run again reruns the whole source whatever a Use
+    # latest press took before it, so one that arrives once a campaign press's claim
+    # has committed launches just as it would after that press had finished.
     await session.execute(
         sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
         {"scope": json.dumps(["run-group-rerun", str(source)])},
@@ -186,11 +189,13 @@ async def _newer_versions_request(
 ) -> RunGroupSubmitRequest | CampaignRejoin:
     """The stored launch over the newer version of each failed task that has one; a
     campaign's run rejoins its campaign for those tasks' open tiles."""
-    # At most one launch's task limit, in member order; the rerun then holds those
-    # tasks, so the next press selects the rest.
+    # At most the launch schema's own subset limit (#597, no new cap), in member order;
+    # the rerun then holds those tasks, so the next press selects the rest.
     # Review finding shown invalid: a press that waited on the lock selects what no
     # rerun holds yet, so it runs the next tasks in member order, as a second press
     # does; every newer task still runs once, and the guide states the per-press limit.
+    # Review finding shown invalid: a member added after this read is the same as a
+    # press made just before it; this version runs and the source then offers that one.
     moved = (await newer_version_task_ids(session, group, principal))[
         :RUN_GROUP_SUBSET_LIMIT
     ]
