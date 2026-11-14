@@ -9,12 +9,14 @@ from test_analyze_hold_during_run import LATE, _going_run
 from test_custom_benchmark_leaderboard import _launch
 from test_custom_benchmark_rounds_api import ADMIN, STRANGER, _benchmark, _trial
 from test_custom_benchmark_rounds_api import _group as _run_group
-from test_dataset_reads_api import READER, _run, _score
+from test_dataset_reads_api import CURATOR, READER, _run, _score
+from test_fork_run_returns import _fork
 from test_leaderboard_model_refresh import _current, _settings
 from test_watched_groups import _slot
 
 from ge_api.db.tables import (
     AnalyzeDatasetJudgeStats,
+    AnalyzeDatasetStats,
     JobSubmission,
     LeaderboardModelSettings,
     ScoreRefreshQueue,
@@ -26,7 +28,7 @@ from ge_api.services.analyze_rebuild import rebuild_all_marked
 from ge_api.services.analyze_stats import mark_family_boards
 from ge_api.services.score_projection import QUEUE_COLUMNS, drain
 from ge_api.services.watched_groups import ask_after_retry_decisions
-from ge_api.testing import drain_score_queue, worker_sessions
+from ge_api.testing import as_user, drain_score_queue, worker_sessions
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.runner import RunStatus
 
@@ -358,3 +360,75 @@ async def test_a_mixed_run_end_marks_only_boards_comparing_a_counted_trial(
     marks = await analyze_parts.marks_of(session, [b.board_id for b in boards])
     assert set(marks) == {boards[1].board_id}
     assert not (await _current(session, setup)).dirty
+
+
+async def test_an_uncounted_page_sample_turning_owner_only_still_marks_its_board(
+    session, users
+):
+    """A sample the page shows but the board does not count sits only in its
+    `page_trial_ids`; when it leaves the builder's view the board is still marked."""
+    dataset, members, _ = await _dataset(session)
+    group = await _group(session, dataset, members)
+    (first, _), _ = await _round(session, members)
+    await drain_score_queue(session)
+    stored = await _board(session, dataset, group)
+    assert first in stored.page_trial_ids
+    # The page keeps it as an uncounted sample: on the page, not among the counted.
+    await session.execute(
+        sa.update(AnalyzeDatasetStats)
+        .where(AnalyzeDatasetStats.board_id == stored.board_id)
+        .values(trial_ids=sa.func.array_remove(AnalyzeDatasetStats.trial_ids, first))
+    )
+    await session.execute(
+        sa.update(Trial).where(Trial.trial_id == first).values(owner_only=True)
+    )
+    await drain_score_queue(session, rebuild=False)
+    assert await analyze_parts.marks_of(session, [stored.board_id])
+
+
+async def test_a_later_score_on_a_returned_fork_marks_the_parents_group_board(
+    client, session, users
+):
+    """A returned fork's trial is filed under the fork's family, but the parent's group
+    counts it, so a score landing after the return marks that group's board."""
+    dataset, members, _ = await _dataset(session, tasks=1)
+    group = await _group(session, dataset, members)
+    await _round(session, members, rewards=(1.0,))
+    fork = await _fork(session, members[0])
+    returned = await client.post(
+        f"/forks/{fork.task_id}/return-runs", headers=as_user(CURATOR)
+    )
+    assert returned.status_code == 200, returned.text
+    await drain_score_queue(session)
+    stored = await _board(session, dataset, group)
+    assert not await analyze_parts.marks_of(session, [stored.board_id])
+    job = await _run(session, fork, status=RunStatus.SUCCEEDED)
+    await _score(session, job, fork, seed="after-return", config_version="1.0.0")
+    await drain_score_queue(session, rebuild=False)
+    assert await analyze_parts.marks_of(session, [stored.board_id])
+
+
+async def test_a_run_ending_on_a_private_job_still_marks_for_its_earlier_public_one(
+    session, users
+):
+    """The run-end mark is asked over every job of the run: an earlier public job on
+    the board's task marks it although the job that closes the run is private."""
+    benchmark, tasks, _ = await _scored(session)
+    await _public(session, tasks)
+    await drain_score_queue(session)
+    run = await _run_group(session, benchmark, tasks[:2], submitted_by=STRANGER)
+    seen, _ = await _trial(session, run, tasks[0], submitted_by=STRANGER)
+    await _slot(session, run, tasks[0], seen)
+    last, hidden = await _trial(session, run, tasks[1], submitted_by=STRANGER)
+    last.status = RunStatus.RUNNING
+    await _slot(session, run, tasks[1], last)
+    await _private(session, last, hidden)
+    await drain_score_queue(session, rebuild=False)
+    # The public job's own score mark, cleared as a build would clear it.
+    for board_id, (seen_digest, _) in (await _marked(session, benchmark)).items():
+        await analyze_parts.clear_mark(session, board_id, seen_digest)
+    assert await _marked(session, benchmark) == {}
+    last.status = RunStatus.SUCCEEDED
+    await session.flush()
+    await drain_score_queue(session, rebuild=False)
+    assert await _marked(session, benchmark)
