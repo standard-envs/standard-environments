@@ -47,7 +47,7 @@ export function ApiKeys() {
     <div className="mx-auto max-w-6xl space-y-4 p-4">
       <div data-docs-target="settings-api-keys-cli" tabIndex={-1} className="flex max-w-3xl flex-wrap items-center gap-3 text-[13px] text-muted">
         <p>Keys for the <code>se</code> command line and for calling models.</p>
-        <Link href={guideHref(settingsSectionHref("api-keys"), API_KEYS_GUIDE)} className={buttonVariants({ size: "sm" })}>
+        <Link href={guideHref(settingsSectionHref("api-keys"), API_KEYS_GUIDE)} className={buttonVariants({ size: "sm" })} data-docs-opens-guide="">
           How to use a key
         </Link>
       </div>

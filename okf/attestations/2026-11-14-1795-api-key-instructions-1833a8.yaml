@@ -21,8 +21,8 @@
   details: "Added what the Credentials gateway lines and the API keys page now show (a one-line notice, a button to the guide, the ui.openGuide action the settings host supplies) and that the how-to lives in the guide's Call models section, which test_call_models_guide.py holds to the code."
 - note: "okf/architectures/docs-rendering.md"
   by: "claude/lane-1795"
-  at: "2026-11-14T17:40:05Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: Named by the impact check because web/src/lib/docs-targets.ts changed. The only change there is a two-line review note above the settings-api-keys-cli target; no target, label, href or slug changed. Searched the note for settings-api-keys-cli and the target registry. Did not read the rest of the note against the code."
-  details: "A review note on an unchanged docs target; nothing about docs rendering changed."
+  at: "2026-11-14T17:59:33Z"
+  kind: reread
+  status: pass
+  method: "Read the Follow passage (lines 128-170: reopen-with-Follow, retained followed controls, workspace-wrapper clicks, explicit reveals) against followTarget and remember in web/src/lib/docs-context.tsx and the binding-resolution effect in web/src/components/docs/docs-reader.tsx. Verified the new data-docs-opens-guide sentence against the followTarget early return and the three components that carry the attribute (credential-vault module.tsx, api-keys.tsx) and the docs-context.test.tsx provider tests. Did not re-read the rest of the note (editor, search, import)."
+  details: "A control that carries data-docs-opens-guide is skipped by contextual following, so the guide it selects is not replaced by the target around it (review finding on #1872)."

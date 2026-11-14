@@ -103,6 +103,8 @@ describe("ApiKeys", () => {
     const guide = screen.getByRole("link", { name: "How to use a key" });
     expect(guide).toHaveAttribute("href", "/settings?section=api-keys&docs=settings-api-keys");
     for (const name of buttonVariants({ size: "sm" }).split(" ")) expect(guide).toHaveClass(name);
+    // Follow must not replace the guide this button opens with the passage of the target around it.
+    expect(guide).toHaveAttribute("data-docs-opens-guide");
   });
 
   it("says so when the gateway did not take a new key", async () => {

@@ -471,7 +471,10 @@ describe("what the vault shows", () => {
     const { openGuide } = renderVault(rows);
 
     await user.click(screen.getByText("call models on this key with an SE key"));
-    await user.click(screen.getByRole("button", { name: "How to call models" }));
+    const button = screen.getByRole("button", { name: "How to call models" });
+    // Marks a control that opens its guide itself, so Follow does not replace it with the row's own guide.
+    expect(button).toHaveAttribute("data-docs-opens-guide");
+    await user.click(button);
 
     expect(openGuide).toHaveBeenCalledTimes(1);
     expect(openGuide).toHaveBeenCalledWith(API_KEYS_GUIDE, CALL_MODELS_BLOCK);

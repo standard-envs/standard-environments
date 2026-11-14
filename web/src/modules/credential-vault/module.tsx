@@ -443,7 +443,7 @@ function CredentialRow({
                   .map(([name, value]) => `export ${name}=${value}`)
                   .join("\n")}
               </pre>
-              <Button size="sm" className="mt-1" onClick={onOpenGuide}>
+              <Button size="sm" className="mt-1" data-docs-opens-guide="" onClick={onOpenGuide}>
                 How to call models
               </Button>
             </details>
