@@ -613,8 +613,10 @@ release exactly like an unpinned trial that observed the same version.
 Harbor records an installed CLI's whole `--version` output as `agent_info.version`, warnings
 included (OpenHands printed two Python warnings above `OpenHands version: 0.62.0`, 489
 characters, 2026-10-28). Ingest reads it through `bare_version` (since 2026-11-13): a value
-that is already a bare version stays, else the version on the output's last line (with the
-`v` it printed, so `v1.2.3` and `cli v1.2.3` are one release), else `unknown`, which leaves the evaluation configuration null as Harbor's own `unknown` does.
+that is already a bare version stays, else the version on the output's last line, else
+`unknown`, which leaves the evaluation configuration null as Harbor's own `unknown` does. A
+`v` printed before the version is dropped, so `v1.2.3`, `cli v1.2.3` and a `1.2.3` pin name
+one release.
 `agents.version`, `trials.agent_version`, the pin check and the configuration's harness
 version all read that value. The retained payload keeps what Harbor wrote, since a receipt
 replay compares it. A round stored with the full text keeps it until a repair rewrites it,

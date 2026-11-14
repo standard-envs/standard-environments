@@ -36,10 +36,12 @@ _UNSAFE_PROBES = ("1.2.3;id", "$(id)", "1.2.3 && id", "`id`", "1.2.3|sh")
 _NPM_STABLE = r"^\d+\.\d+\.\d+$"
 #: Harbor's word for a version it could not read (`AgentInfo.version`).
 UNKNOWN_VERSION = "unknown"
-#: A dotted version, with the `v` the CLI printed and any suffix, inside one line.
+#: A dotted version and any suffix inside one line, after any `v` the CLI printed.
 _VERSION_IN_LINE = re.compile(
-    r"(?<![\w.+-])(v?\d+(?:\.\d+)+(?:[-+][0-9A-Za-z.+-]*)?)(?![\w+-])"
+    r"(?<![\w.+-])v?(\d+(?:\.\d+)+(?:[-+][0-9A-Za-z.+-]*)?)(?![\w+-])"
 )
+#: The `v` a CLI prints before a version; no release row, pin or catalog entry has it.
+_PRINTED_V = re.compile(r"^v(?=\d)")
 
 
 class ReleaseSource(StrEnum):
@@ -288,8 +290,8 @@ def harness_release(harness: str) -> HarnessRelease | None:
 
 
 def bare_version(text: str) -> str:
-    """The version in a CLI's captured `--version` output: `text` when already bare,
-    else the one on its last line (warnings print above it), else `unknown`."""
+    """A CLI's captured `--version` output as its version, less a printed `v`: `text`
+    when already bare, else the one on its last line (warnings above), or `unknown`."""
     text = text.strip()
     if text.casefold() == UNKNOWN_VERSION:
         return UNKNOWN_VERSION
@@ -297,7 +299,7 @@ def bare_version(text: str) -> str:
     # (production agents, 2026-11-13), so a version-shape check would turn it into
     # `unknown` and drop its evaluation configuration; only the shell-safe check holds.
     if _SAFE_VERSION.fullmatch(text):
-        return text
+        return _PRINTED_V.sub("", text)
     # Only the last line, and its first version: one in a warning above it, or a runtime
     # in a trailing parenthesis, would be a wrong identity, worse than `unknown`.
     # Review finding shown not to occur: text after the version line; production's one

@@ -241,23 +241,49 @@ def _replayed_round(version: str, harness: str = "openhands") -> SimpleNamespace
 
 
 async def test_a_replay_pins_a_stored_bare_version(session: AsyncSession) -> None:
-    """A round stored with a bare version replays pinned to exactly that version."""
-    from ge_api.services.round_completion import _replayed_launch
+    """A round stored with a bare version replays pinned to exactly that version, and
+    the pin passes the admission `complete_gap` applies before planning."""
+    from datetime import UTC, datetime
 
-    job = _job({})
-    job.harbor_job_config["agents"][0].update(
-        name="openhands", model_name="openai/gpt-6-luna"
+    from ge_api.db.tables import HarnessReleaseRow
+    from ge_api.services.round_completion import (
+        RoundCompletionRefused,
+        _replayed_launch,
     )
+
+    now = datetime.now(UTC)
+    session.add(
+        HarnessReleaseRow(
+            harness="codex",
+            version="0.156.1",
+            published_at=now,
+            source="npm",
+            first_seen_at=now,
+            last_seen_at=now,
+        )
+    )
+    await session.flush()
+    job = _job({})
+    job.harbor_job_config["agents"][0]["model_name"] = "openai/gpt-6-luna"
     job.model_route = None
 
     request = await _replayed_launch(
         session,
         None,
         job,
-        _replayed_round("0.62.0"),  # type: ignore[arg-type]
+        _replayed_round("0.156.1", "codex"),  # type: ignore[arg-type]
+    )
+    frozen = await freeze_launch_versions(
+        session,
+        targets=[target.harness for target in request.targets or ()],
+        agents=request.agents,
+        requested=request.harness_versions,
+        enabled=True,
+        refusal=RoundCompletionRefused,
     )
 
-    assert request.harness_versions == {"openhands": "0.62.0"}
+    assert request.harness_versions == {"codex": "0.156.1"}
+    assert frozen == {"codex": "0.156.1"}
 
 
 @pytest.mark.parametrize(

@@ -299,10 +299,10 @@ def test_a_runner_refuses_a_digests_value_the_row_never_recorded(value: str) -> 
         ("version 0.1.0", "0.1.0"),
         ("claude 2.1.280 (Claude Code)", "2.1.280"),
         ("codex-cli 0.46.0 (Python 3.12)", "0.46.0"),
-        # A `v` the CLI printed stays, bare or decorated, so both give one identity.
-        ("v0.156.1", "v0.156.1"),
-        ("codex v0.156.1", "v0.156.1"),
-        ("WARNING: update\nv0.156.1", "v0.156.1"),
+        # A `v` the CLI printed is dropped, bare or decorated, as pins never carry it.
+        ("v0.156.1", "0.156.1"),
+        ("codex v0.156.1", "0.156.1"),
+        ("WARNING: update\nv0.156.1", "0.156.1"),
         ("Unknown", "unknown"),
         # A bare token that is no number is still the version Harbor recorded (goose).
         ("stable", "stable"),
@@ -326,3 +326,10 @@ def test_a_captured_version_is_cut_to_the_bare_version_or_unknown(
 ) -> None:
     """Warnings and runtimes around a CLI's version never become its identity."""
     assert bare_version(captured) == expected
+
+
+@pytest.mark.parametrize("harness", sorted(HARNESS_RELEASES))
+def test_a_printed_v_records_a_version_the_release_row_admits(harness: str) -> None:
+    """A CLI printing `v0.156.1` records the release a `0.156.1` pin names, so its
+    round can be replayed and its pin checked."""
+    assert HARNESS_RELEASES[harness].admits(bare_version(f"{harness} v0.156.1"))
