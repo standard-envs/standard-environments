@@ -210,10 +210,12 @@ function showStatus(status: HTMLElement, text: string): void {
   status.hidden = !text;
 }
 
-/** Replace *frame*'s contents, keeping each inner frame's scroll by its `data-scroll` key and returning keyboard
- *  focus to the control with the same `data-focus`, or to the enabled one beside it. */
+/** Replace *frame*'s contents, keeping each inner frame's scroll and focus by its `data-scroll` key and returning
+ *  keyboard focus to the control with the same `data-focus`, or to the enabled one beside it. */
 function redraw(frame: HTMLElement, ...children: Node[]): void {
-  const key = (frame.ownerDocument.activeElement as HTMLElement | null)?.dataset?.focus;
+  const active = frame.ownerDocument.activeElement as HTMLElement | null;
+  const key = active?.dataset?.focus;
+  const focusedFrame = frame.contains(active) ? active?.dataset?.scroll : undefined;
   /** An inner frame's `data-scroll` key with its scroll offsets, to put back after the redraw. */
   const scrollOf = (inner: HTMLElement) => [inner.dataset.scroll, [inner.scrollLeft, inner.scrollTop]] as const;
   const scrolled = new Map([...frame.querySelectorAll<HTMLElement>("[data-scroll]")].map(scrollOf));
@@ -221,6 +223,7 @@ function redraw(frame: HTMLElement, ...children: Node[]): void {
   for (const inner of frame.querySelectorAll<HTMLElement>("[data-scroll]")) {
     const offsets = scrolled.get(inner.dataset.scroll);
     if (offsets) [inner.scrollLeft, inner.scrollTop] = offsets;
+    if (inner.dataset.scroll === focusedFrame) inner.focus({ preventScroll: true });
   }
   const control = key ? frame.querySelector<HTMLButtonElement>(`[data-focus="${key}"]`) : null;
   const beside = [...(control?.parentElement?.querySelectorAll("button") ?? [])].find(sibling => !sibling.disabled);

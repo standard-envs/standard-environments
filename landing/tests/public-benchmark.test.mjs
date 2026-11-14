@@ -349,6 +349,18 @@ test("an opened runs frame keeps its sideways scroll when a live update redraws 
   assert.equal(region().scrollLeft, 150, "a reader comparing pass rates would be thrown back to the first column");
 });
 
+test("a focused runs frame keeps keyboard focus when a live update redraws it", () => {
+  const { root, view } = page();
+  view.setParts(parts(), true);
+  click(root, "Show all graded runs");
+  view.setRuns(0, FIRST_RUNS());
+  const [first] = part(parts(), "tasks:0").content.tasks;
+  const region = () => table(root, `Graded runs of ${first.name}`).closest(".tableWrap");
+  region().focus();
+  view.setRuns(0, FIRST_RUNS());
+  assert.ok(root.ownerDocument.activeElement === region(), "arrow keys would stop scrolling until the reader tabs back in");
+});
+
 test("an estimated cost says so under the value, and a recorded one does not", () => {
   const stored = parts();
   const [row] = part(stored, "leaderboard").content.rows;
