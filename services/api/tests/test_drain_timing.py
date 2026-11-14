@@ -9,6 +9,7 @@ import re
 from types import SimpleNamespace
 
 import pytest
+import sqlalchemy as sa
 from sqlalchemy.exc import DBAPIError
 from test_campaign_cells import _campaign, _trial
 
@@ -68,11 +69,31 @@ def _fields(line: str) -> dict[str, int]:
 
 @pytest.mark.parametrize("process", sorted(PROCESS_ROOT_LEVELS))
 async def test_a_job_end_drain_logs_its_line_under_each_process_root_level(
-    client, session, users, fake_catalogs, caplog, process
+    client, session, users, fake_catalogs, caplog, monkeypatch, process
 ) -> None:
     """A campaign job's end logs its family, its job and the statements it sent under
     the root level each process configures, the API's WARNING included."""
     _, jobs = await _campaign(client, session, fake_catalogs)
+    sent: list[int] = []
+    work = score_projection._drain
+
+    async def counted(session, queued, tally):  # noqa: ANN001, ANN202
+        """Run the drain's work under this test's own counter on its connection."""
+        seen = [0]
+
+        def count(*_args: object) -> None:
+            """Count one statement the connection sends."""
+            seen[0] += 1
+
+        connection = (await session.connection()).sync_connection
+        sa.event.listen(connection, "before_cursor_execute", count)
+        try:
+            return await work(session, queued, tally)
+        finally:
+            sa.event.remove(connection, "before_cursor_execute", count)
+            sent.append(seen[0])
+
+    monkeypatch.setattr(score_projection, "_drain", counted)
     root = logging.getLogger()
     before = root.level
     root.setLevel(PROCESS_ROOT_LEVELS[process])
@@ -82,7 +103,9 @@ async def test_a_job_end_drain_logs_its_line_under_each_process_root_level(
         root.setLevel(before)
 
     assert [(f["families"], f["jobs"]) for f in map(_fields, lines)] == [(1, 1)]
-    assert _fields(lines[0])["statements"] > 0
+    # `drain` sends nothing outside `_drain`, so its count equals this one exactly.
+    assert [_fields(line)["statements"] for line in lines] == sent
+    assert sent[0] > 1
 
 
 async def test_each_step_counts_its_own_time_and_the_steps_sum_to_the_total(
