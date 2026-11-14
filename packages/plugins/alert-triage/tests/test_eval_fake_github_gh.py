@@ -860,3 +860,19 @@ def test_a_review_with_two_line_comments_is_one_review_and_takes_no_other_author
         with pytest.raises(ValueError, match="filed no review"):
             world.fake.add_thread(REPO, 1864, author=author, body="x", path="a", line=1, review=number)
     assert len(world.threads()) == 2
+
+
+def test_an_app_token_reads_a_round_only_on_the_repositories_it_was_minted_for(world):
+    """The installation holds two repositories; a token minted for one gets GitHub's 404 on the other's round."""
+    other = "davidbzyk/never-seeded"
+    world.fake.open_pull(other, 5, head="bot/x", title="t")
+    world.fake.add_thread(other, 5, author="octo", body="x", path="a.py", line=1)
+    token = world.app_token()
+
+    def reviews(secret: str) -> int:
+        """The status of the other repository's reviews list for one credential."""
+        headers = {"authorization": f"token {secret}"}
+        return world.fake.answer(Call("GET", "api.github.com", f"/repos/{other}/pulls/5/reviews", headers, b"")).status
+
+    assert (reviews(token), reviews(OWNER)) == (404, 200)
+    assert world.logged()[-2]["call"] == "reviews" and world.logged()[-2]["repo"] == other
