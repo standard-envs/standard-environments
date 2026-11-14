@@ -651,6 +651,11 @@ refused once a draft has moved past the revision it ran. A comparison sibling re
 the whole comparison, linked again (run-submission.md). A group launched before the
 column existed, or whose stored launch the launch form no longer accepts, is refused
 (409). The per-task grid of rounds is not built: Run scores below is the scores read.
+Use latest version (`scope: "newer_versions"` on the same route) runs only the run's
+failed tasks whose `org/name` the benchmark now holds at a higher version, picked by the
+same newest-member rule (`newest_by_name` in `services/custom_benchmarks.py`, read with
+`member_rows_query` visibility), each newer version once per run; its rules are in
+run-submission.md's Run again section.
 
 ## Deleting a benchmark
 

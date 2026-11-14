@@ -16,6 +16,7 @@ from typing import Any, Literal
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
+from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, load_only, selectinload
 
@@ -49,13 +50,20 @@ from ge_api.db.tables import (
     User,
 )
 from ge_api.retry_spend import canonical_derived_retry_spend
-from ge_api.schemas import TrialOutcomeCountsRead, VoidTrialRead
+from ge_api.schemas import RunGroupLaunchRequest, TrialOutcomeCountsRead, VoidTrialRead
 from ge_api.services.benchmark_access import launch_access, may_read_shared_group
 from ge_api.services.credentials import (
     CredentialForbidden,
     CredentialNotFound,
     CredentialUnusable,
     reresolve_for_retry,
+)
+from ge_api.services.custom_benchmarks import (
+    CustomBenchmarkConflict,
+    CustomBenchmarkNotFound,
+    load_launchable,
+    member_rows_query,
+    newest_by_name,
 )
 from ge_api.services.endpoints import self_hosted_route_refusal
 from ge_api.services.group_trial_outcomes import read_job_trial_outcomes
@@ -80,10 +88,12 @@ from ge_api.services.regrade import (
     task_toml_regrade_reasons,
 )
 from ge_api.services.run_groups import (
+    RunGroupForbidden,
     RunGroupNotFound,
     RunGroupRefused,
     can_read_run_group,
     canonical_run_group_digest,
+    selection_runnable,
 )
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_api.services.runs import config_agent_entries
@@ -332,6 +342,198 @@ async def _void_rerun_pairs(
     return pairs
 
 
+#: Fields a launch no longer has that older stored launches still carry: a spend
+#: limit, and a forced continuation (each task decides its own).
+_RETIRED_LAUNCH_FIELDS = frozenset({"max_spend_per_run_usd", "continue_until_budget"})
+
+
+def _current_launch(run: object) -> object:
+    """A stored launch's run without the fields the launch form no longer has."""
+    if not isinstance(run, dict):
+        return run
+    return {
+        key: value for key, value in run.items() if key not in _RETIRED_LAUNCH_FIELDS
+    }
+
+
+def stored_launch_runs(
+    group: RunGroup, siblings: Sequence[RunGroup], principal: Principal
+) -> list[RunGroupLaunchRequest]:
+    """The siblings' stored launches as Run again replays them for *principal*; refused
+    when one is missing or no longer fits, or binds what only its submitter may use."""
+    stored = [sibling.launch_request for sibling in siblings]
+    if any(launch is None for launch in stored):
+        raise RunGroupRefused(
+            "this run was launched before runs kept their launch; launch it from its "
+            "benchmark instead"
+        )
+    try:
+        runs = [
+            RunGroupLaunchRequest.model_validate(_current_launch(launch["run"]))  # type: ignore[index]
+            for launch in stored
+        ]
+    except (ValidationError, KeyError, TypeError) as exc:
+        raise RunGroupRefused(
+            "this run's stored launch no longer fits the launch form; launch it from "
+            "its benchmark instead"
+        ) from exc
+    if group.submitted_by != principal.user_id:
+        # A launch that named no credential still binds the ones it was given.
+        if any(run.credential_id or run.judge_credential_id for run in runs) or any(
+            sibling.agent_credential_id or sibling.judge_credential_id
+            for sibling in siblings
+        ):
+            raise RunGroupForbidden(
+                "this run used its submitter's stored credentials, so only they can "
+                "run it again"
+            )
+        # A draft runs for its owner alone, so the launch would only be refused later.
+        if any(run.task_drafts for run in runs):
+            raise RunGroupForbidden(
+                "this run ran its submitter's task drafts, so only they can run it "
+                "again"
+            )
+    return runs
+
+
+# Review finding shown invalid: this stays here as its only readers are retry state here
+# and the rerun, and it shares `_void_rerun_pairs` and the failed-slot rule with them; a
+# module of its own would need those exported and would import campaign_cells into the
+# same cycle.
+async def newer_version_task_ids(
+    session: AsyncSession,
+    group: RunGroup,
+    principal: Principal,
+    void_pairs: dict[UUID, UUID] | None = None,
+) -> list[UUID]:
+    """Each newer version, once and in member order, of a settled failed or void slot's
+    task, unless a rerun of the group holds it or its campaign tile is not open."""
+    if group.custom_benchmark_id is None:
+        return []  # a Library dataset's task list never moves
+    if group.comparison_id is not None:
+        return []  # a compared run moves with its siblings, which only Run again does
+    try:
+        # The rerun refuses as Run again does, so it is offered only where it starts.
+        stored_launch_runs(group, [group], principal)
+    except (RunGroupRefused, RunGroupForbidden):
+        return []
+    pending = (
+        awaiting_automatic_retry() if group.cancel_requested_at is None else sa.false()
+    )
+    failed = sa.and_(
+        JobSubmission.status == RunStatus.FAILED,
+        JobSubmission.cancel_requested_at.is_(None),
+        sa.not_(sa.func.coalesce(pending, sa.false())),
+        # A run the group's cancel stopped, stamped or left to finish, is no failure; a
+        # stamp after a reopen, or on another group, is left to the check above.
+        sa.not_(sa.func.coalesce(_cancel_stopped_clause(group), sa.false())),
+    )
+    if void_pairs is None:
+        void_pairs = await _void_rerun_pairs(session, group)
+    # Review finding shown invalid: a void or failed trial of a succeeded job has no
+    # score, so it counts as failed here as it does for Retry failed's trial rerun,
+    # and the guide's "Failed" rule names it.
+    void = list(void_pairs)
+    ran = list(
+        await session.execute(
+            sa.select(Task.org, Task.name, Task.version)
+            .select_from(RunGroupAttemptCurrentExecution)
+            .join(
+                RunGroupAttemptExecution,
+                sa.and_(
+                    RunGroupAttemptExecution.slot_id
+                    == RunGroupAttemptCurrentExecution.slot_id,
+                    RunGroupAttemptExecution.attempt_number
+                    == RunGroupAttemptCurrentExecution.attempt_number,
+                    RunGroupAttemptExecution.job_id
+                    == RunGroupAttemptCurrentExecution.job_id,
+                ),
+            )
+            .join(
+                JobSubmission,
+                JobSubmission.job_id == RunGroupAttemptCurrentExecution.job_id,
+            )
+            .join(Task, Task.task_id == RunGroupAttemptExecution.task_id)
+            .where(
+                RunGroupAttemptExecution.group_id == group.group_id,
+                sa.or_(failed, RunGroupAttemptCurrentExecution.slot_id.in_(void)),
+            )
+        )
+    )
+    if not ran:
+        return []
+    try:
+        # A launch the caller could not start names none of the benchmark's members.
+        await load_launchable(
+            session,
+            principal,
+            group.custom_benchmark_id,
+            campaign=group.campaign_id is not None,
+        )
+    except (CustomBenchmarkNotFound, CustomBenchmarkConflict):
+        return []
+    # Review finding shown invalid: this runs only with a failed or void slot and reads
+    # the whole membership as every launch does (`_select_custom_tasks`); the largest
+    # benchmark (330 members) took 24 ms (19 ms for four columns, 2026-11-13), and no
+    # incident asks for a narrower read, so the shared member query stays.
+    rows = (
+        await session.execute(
+            member_rows_query(group.custom_benchmark_id, principal).add_columns(
+                selection_runnable(principal, pinned=group.campaign_id is not None)
+            )
+        )
+    ).all()
+    members = [task for _, task, _ in rows]
+    # A launch holding a task the caller may read but not run refuses the whole set.
+    runnable = {task.task_id for _, task, may_run in rows if may_run}
+    newest = newest_by_name(members)
+    wanted = {
+        newest[org, name].task_id
+        for org, name, version in ran
+        if (org, name) in newest
+        and newest[org, name].version > version
+        and newest[org, name].task_id in runnable
+    }
+    if not wanted:
+        return []
+    # Review finding shown invalid: a rerun that was cancelled or failed still holds
+    # the version, and is retried from that rerun; offering it here again would
+    # start a new run for every failure of the same version.
+    wanted -= set(
+        # Two reruns never both pass this read: every `rerun_request` holds the source's
+        # advisory lock from before it until its launch commits.
+        await session.scalars(
+            sa.select(RunGroupTask.task_id)
+            .join(RunGroup, RunGroup.group_id == RunGroupTask.group_id)
+            .where(
+                RunGroup.launch_request["rerun_of"].astext == str(group.group_id),
+                RunGroupTask.task_id.in_(wanted),
+            )
+        )
+    )
+    if group.campaign_id is not None and wanted:
+        # Review finding shown invalid: campaign_cells imports this module at load, for
+        # `awaiting_automatic_retry`; a local import is how this package breaks such a
+        # cycle (custom_benchmarks.py, dataset_images.py), and a new module for one
+        # constant would be a third home for the campaign status rule.
+        from ge_api.services.campaign_cells import LIVE_STATUSES
+
+        wanted = set(
+            await session.scalars(
+                sa.select(CampaignTask.task_id)
+                .join(Campaign, Campaign.campaign_id == CampaignTask.campaign_id)
+                .where(
+                    CampaignTask.campaign_id == group.campaign_id,
+                    CampaignTask.task_id.in_(wanted),
+                    CampaignTask.state == "open",
+                    Campaign.status.in_(LIVE_STATUSES),
+                )
+            )
+        )
+    order = {task.task_id: ordinal for ordinal, task in enumerate(members)}
+    return sorted(wanted, key=order.__getitem__)
+
+
 def _operator_regrade_candidates(group: RunGroup) -> sa.ColumnElement[bool]:
     """The failed current slots an operator's Regrade grades again: a grading failure
     whose job ran for one slot only and still names the agent output it would grade."""
@@ -511,6 +713,8 @@ class GroupOperatorRetryStateRead:
     regradable_count: int = 0
     #: The slots a void rerun replaces: void or failed trials of succeeded jobs.
     void_rerun_count: int = 0
+    #: The newer task ids Use latest version would run, once each, in member order.
+    newer_version_task_ids: list[UUID] = field(default_factory=list)
 
 
 @dataclass(frozen=True, slots=True)
@@ -937,11 +1141,9 @@ async def read_run_group_operator_retry_state(
         principal, RunGroupAttemptExecution.task_id, group.campaign_id
     )
     failed_retryable = sa.and_(_operator_retry_candidates(group), runnable)
+    void_pairs = await _void_rerun_pairs(session, group)
     void_rerun = sa.and_(
-        RunGroupAttemptCurrentExecution.slot_id.in_(
-            list(await _void_rerun_pairs(session, group))
-        ),
-        runnable,
+        RunGroupAttemptCurrentExecution.slot_id.in_(list(void_pairs)), runnable
     )
     retryable = sa.or_(failed_retryable, void_rerun)
     row = (
@@ -1015,6 +1217,9 @@ async def read_run_group_operator_retry_state(
         void_rerun_count=void_rerun_count,
         recoverable_count=recoverable_count,
         regradable_count=regradable_count,
+        newer_version_task_ids=await newer_version_task_ids(
+            session, group, principal, void_pairs
+        ),
     )
 
 

@@ -2402,6 +2402,41 @@ async def test_run_again_of_a_comparison_lands_on_a_session_that_does_not_autofl
     assert await _group_count(session) == 4
 
 
+async def test_use_latest_version_refuses_a_comparison_sibling(
+    client, session, users, fake_catalogs
+) -> None:
+    """Siblings fail different tasks, so moving one sibling's failures alone would
+    break the comparison; Use latest version refuses and points at Run again."""
+    request = await _versioned_codex_launch(
+        client, session, fake_catalogs, enabled=True
+    )
+    created = await client.post(
+        "/run-groups/comparisons",
+        json=_comparison(
+            request,
+            "compare-latest",
+            {"harness_versions": {"codex": "0.156.1"}, "max_concurrency": 4},
+            {"harness_versions": {"codex": "0.154.0"}, "max_concurrency": 4},
+        ),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    for group in created.json()["groups"]:
+        await _finish(session, group)
+
+    refused = await client.post(
+        f"/run-groups/{created.json()['groups'][0]['group_id']}/rerun",
+        json={"idempotency_key": "compare-latest-again", "scope": "newer_versions"},
+        headers=as_user(USER),
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"] == (
+        "a compared run moves to newer versions with its siblings; use Run again"
+    )
+    assert await _group_count(session) == 2
+
+
 async def test_a_first_comparison_under_a_reruns_keys_is_not_the_rerun(
     client, session, users, fake_catalogs
 ) -> None:

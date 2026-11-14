@@ -1323,6 +1323,10 @@ def nonblank_idempotency_key(value: str) -> str:
     return value
 
 
+#: What a rerun runs: the whole stored launch, or only failed tasks with a newer one.
+RunGroupRerunScope = Literal["all", "newer_versions"]
+
+
 class RunGroupRerunRequest(BaseModel):
     """Run a finished group's launch again; the same key replays the same rerun."""
 
@@ -1330,6 +1334,8 @@ class RunGroupRerunRequest(BaseModel):
 
     #: Bound to the run it reruns before it is stored, so one key names one rerun.
     idempotency_key: str = Field(min_length=1, max_length=190)
+    #: `newer_versions` reruns only failed tasks the benchmark holds a newer version of.
+    scope: RunGroupRerunScope = "all"
 
     @field_validator("idempotency_key")
     @classmethod
@@ -1985,6 +1991,8 @@ class RunGroupOperatorRetryStateRead(BaseModel):
     #: The void or failed trials of succeeded jobs a rerun would replace; counted in
     #: `retryable_count` and priced in `retryable_estimated_usd`.
     void_rerun_count: int = Field(default=0, ge=0)
+    #: The newer task ids Use latest version would run, once each, in member order.
+    newer_version_task_ids: list[UUID] = Field(default_factory=list)
 
     @field_serializer("retryable_estimated_usd")
     def _fixed_point(self, value: Decimal) -> str:
