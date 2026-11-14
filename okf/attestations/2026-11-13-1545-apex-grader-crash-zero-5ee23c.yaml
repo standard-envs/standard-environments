@@ -103,3 +103,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named because run-outcome-classification.md changed again (backfill paragraph: unread grader files stop the command). Searched this survey for grade_details, apex, unscored, verifier_not_scored, crash and grader refusal: its apex row is apex-swe pass_fraction scoring, not the apex-agents grade_details runner. Not re-read otherwise."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/1545-apex-grader-crash-zero"
+  at: "2026-11-14T17:51:33Z"
+  kind: reread
+  status: pass
+  method: "Read the backfill paragraph against backfill_grader_refusals and the new _readable_regrade, which _attested_details now calls for the protected-projection and attested-authority rule; the refusal pass skips a trial _readable_regrade rejects and names any other trial whose details come back None. test_an_unattested_candidate_is_skipped_not_named_as_failed failed on aee6f4701 and passes now. The rest of the note was not re-read."
+  details: "Review round 5 (PR 1846): protected and unattested candidates are skipped, not named, so an unscoped run is not blocked by trials it never reads."

@@ -984,12 +984,15 @@ payload, criterion rows cleared, and the message scrubbed as ingest scrubs it. I
 re-reads each trial under a row lock before writing and keeps an outcome another
 writer set meanwhile. Each trial commits on its own, dry run included, so no lock
 is held across the next trial's tree read. An error on a later trial leaves earlier
-repairs committed. A trial whose grader files cannot be read (no attested retained
-tree, or no readable details in it), or whose read or write raised, is named
-(`grader_refusal_failed`) and is not counted as reclassified. The command then exits
-1 before the other passes, since that trial may still be a refusal. Rerunning the
-command resumes the pass; a trial whose files are gone stays named, so a rerun is
-scoped around it with `--job-id`. Task trees come from the bundle root or object storage, as
+repairs committed. A trial in a protected run, or whose evidence is unattested and
+not a regrade, is skipped: its retained files are never read, as in the criteria
+backfill, so it is neither reclassified nor named. Any other trial whose grader files
+cannot be read (no retained tree, a tree that no longer attests, or no readable
+details in it), or whose read or write raised, is named (`grader_refusal_failed`)
+and is not counted as reclassified. The command then exits 1 before the other passes,
+since that trial may still be a refusal. Rerunning the command resumes the pass; a
+trial whose files are gone stays named, so a rerun is scoped around it with
+`--job-id`. Task trees come from the bundle root or object storage, as
 for the criteria backfill. It runs before the other passes, so
 `--include-graded-timeouts` never promotes a job on a refused grade, and it names
 every trial it fails. A dry run runs the other passes with the refusals applied

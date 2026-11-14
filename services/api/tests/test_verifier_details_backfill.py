@@ -1051,6 +1051,24 @@ async def test_a_candidate_whose_grader_files_are_gone_is_named_as_failed(
     assert report.failed_trial_ids == [trial.trial_id]
 
 
+async def test_an_unattested_candidate_is_skipped_not_named_as_failed(
+    session, users, tmp_path, attested
+) -> None:
+    """Review (PR 1846): an unattested trial's files are never read, so a rerun cannot
+    clear it. Red before: it was named as failed on every run, blocking later passes."""
+    trial = await _stored_trial(session, authority="legacy_unverified")
+    await _stored_crash_row(session, trial)
+    resolve = _resolver(tmp_path, trial)
+    _crash_retained_grade(tmp_path, trial)
+
+    report = await backfill_module.backfill_grader_refusals(
+        session, resolve, task_bundle_root=None, job_id=trial.job_id
+    )
+
+    assert report.refused == {}
+    assert report.failed_trial_ids == []
+
+
 async def test_the_preview_locks_a_refused_trials_job_before_the_trial(
     isolated_engine, tmp_path
 ) -> None:

@@ -148,17 +148,9 @@ _REGRADE_REASONS = frozenset(
 )
 
 
-async def _attested_details(
-    session: AsyncSession,
-    resolve: Resolve,
-    trial: Trial,
-    *,
-    task_bundle_root: Path | None,
-    task_storage: ObjectStorage | None = None,
-) -> dict[str, object] | None:
-    """A trial's grader details from its retained tree while that tree still attests;
-    None for a protected run, an unattested one, or no readable tree."""
-    job = await session.get(Job, trial.job_id)
+async def _readable_regrade(session: AsyncSession, trial: Trial) -> bool | None:
+    """Whether *trial*'s retained tree is a regrade's; None when its run is protected
+    or its evidence unattested, so its details are never read."""
     submission = await session.get(JobSubmission, trial.job_id)
     if submission is not None and protected_projection(submission.harbor_job_config):
         return None  # its stored tree is the private original: never public criteria
@@ -174,6 +166,23 @@ async def _attested_details(
         and not regrade
     ):
         return None
+    return regrade
+
+
+async def _attested_details(
+    session: AsyncSession,
+    resolve: Resolve,
+    trial: Trial,
+    *,
+    task_bundle_root: Path | None,
+    task_storage: ObjectStorage | None = None,
+) -> dict[str, object] | None:
+    """A trial's grader details from its retained tree while that tree still attests;
+    None for a protected run, an unattested one, or no readable tree."""
+    regrade = await _readable_regrade(session, trial)
+    if regrade is None:
+        return None
+    job = await session.get(Job, trial.job_id)
     task_tree = await _trial_task_tree(session, trial, task_storage)
     task_trees = (
         await _task_trees(session, trial.job_id, task_storage)
@@ -425,6 +434,12 @@ async def backfill_grader_refusals(
         try:
             # Loaded per trial: a commit or rollback expires what came before it.
             trial = await session.get(Trial, trial_id)
+            # Review (PR 1846): a protected or unattested trial is never read, so it is
+            # skipped; naming it would make every run exit 1 on files it cannot read.
+            readable = (
+                trial is not None
+                and await _readable_regrade(session, trial) is not None
+            )
             details = (
                 await _attested_details(
                     session,
@@ -433,11 +448,11 @@ async def backfill_grader_refusals(
                     task_bundle_root=task_bundle_root,
                     task_storage=task_storage,
                 )
-                if trial is not None
+                if trial is not None and readable
                 else None
             )
             failure = classify_grader_refusal(details)
-            if trial is not None and details is None:
+            if readable and details is None:
                 # Review (PR 1846): unread files may hide a refusal, so the trial is
                 # named and the CLI stops before a later pass promotes its job.
                 logger.warning("grader refusal files unread for trial %s", trial_id)
