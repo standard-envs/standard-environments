@@ -395,6 +395,133 @@ def test_push_uploads_each_task_and_prints_its_page(tmp_path, monkeypatch, login
     assert "https://ge.test/tasks/id-b" in result.output
 
 
+def _uploaded_or_sources(sources: list[dict] | httpx.Response):
+    """A handler finalizing every upload and answering `GET /repo-sources` with
+    *sources*, a list of rows or the response itself."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """Answer this test's platform requests."""
+        if request.url.path.endswith("/repo-sources"):
+            if isinstance(sources, httpx.Response):
+                return sources
+            return httpx.Response(200, json=sources)
+        task = {
+            "task_id": "id-a",
+            "org": "acme",
+            "name": "a",
+            "version": 1,
+            "state": "draft",
+            "visibility": "private",
+            "contributor_id": "dev-contributor",
+        }
+        return httpx.Response(201, json={"task": task, "created": True})
+
+    return handler
+
+
+def _source(full_name: str) -> dict:
+    """A `GET /repo-sources` row as the API writes it."""
+    return {
+        "source_id": "7d1f0c2e-0000-4000-8000-000000000001",
+        "installation_id": 11,
+        "github_repo_id": 22,
+        "full_name": full_name,
+        "default_branch": "main",
+        "manifest_path": "se.toml",
+        "created_at": "2026-11-13T00:00:00Z",
+        "benchmarks": [],
+        "benchmark_id": None,
+        "current_import_id": None,
+    }
+
+
+@pytest.mark.parametrize(
+    "repo",
+    [
+        "https://github.com/acme/evals",
+        "https://github.com/acme/evals.git",
+        "https://github.com/acme/evals/",
+        "git@github.com:acme/evals.git",
+    ],
+)
+def test_push_repo_says_a_connected_repository_can_refresh_its_tasks(
+    tmp_path, monkeypatch, login, repo
+):
+    """After the upload, `--repo` reads the caller's repositories and finds this one,
+    whatever case GitHub stores its name in."""
+    make_task(tmp_path / "a", "acme/a")
+    seen = mock_platform(monkeypatch, _uploaded_or_sources([_source("Acme/Evals")]))
+    result = runner.invoke(app, ["push", "--repo", repo, str(tmp_path / "a")])
+    assert result.exit_code == 0, result.output
+    assert [r.url.path for r in seen] == [
+        "/api/ge/uploads/s1/finalize",
+        "/api/ge/repo-sources",
+    ]
+    assert seen[1].url.params["limit"] == "200"
+    assert seen[1].headers["Authorization"] == f"Bearer {KEY}"
+    assert (
+        "Acme/Evals is connected: Import evals can refresh these tasks" in result.output
+    )
+
+
+def test_push_repo_links_settings_when_the_repository_is_not_connected(
+    tmp_path, monkeypatch, login
+):
+    """A repository the caller has not connected is named with where to connect it."""
+    make_task(tmp_path / "a", "acme/a")
+    mock_platform(monkeypatch, _uploaded_or_sources([_source("acme/other")]))
+    result = runner.invoke(
+        app,
+        ["push", "--repo", "https://github.com/acme/evals", str(tmp_path / "a")],
+    )
+    assert result.exit_code == 0, result.output
+    assert (
+        "acme/evals is not connected: connect it in Settings > Repositories, "
+        "https://ge.test/settings?section=repositories"
+    ) in result.output
+
+
+def test_push_repo_reports_an_unreadable_repository_list_and_keeps_the_upload(
+    tmp_path, monkeypatch, login
+):
+    """The tasks are already uploaded, so a refused list is said, not a failed push."""
+    make_task(tmp_path / "a", "acme/a")
+    refused = httpx.Response(503, json={"detail": "GitHub App not configured"})
+    mock_platform(monkeypatch, _uploaded_or_sources(refused))
+    result = runner.invoke(
+        app,
+        ["push", "--repo", "https://github.com/acme/evals", str(tmp_path / "a")],
+    )
+    assert result.exit_code == 0, result.output
+    assert "acme/a v1: uploaded" in result.output
+    assert (
+        "could not check whether acme/evals is connected: "
+        "repositories refused: GitHub App not configured"
+    ) in result.output
+
+
+@pytest.mark.parametrize(
+    "repo",
+    [
+        "https://gitlab.com/acme/evals",
+        "https://github.com/acme",
+        "http://github.com/acme/evals",
+        "acme/evals",
+        "https://github.com/acme/evals/tree/main",
+    ],
+)
+def test_push_repo_refuses_what_is_not_a_github_repository_before_uploading(
+    tmp_path, monkeypatch, login, repo
+):
+    """A value naming no GitHub repository stops the push before anything is sent."""
+    make_task(tmp_path / "a", "acme/a")
+    seen = mock_platform(monkeypatch, _uploaded_or_sources([]), user=None)
+    result = runner.invoke(app, ["push", "--repo", repo, str(tmp_path / "a")])
+    assert result.exit_code == 2
+    assert "not a GitHub repository URL" in result.output
+    assert list(seen) == [] and seen.opens == []
+
+
 def test_push_follows_the_next_start_cursor_across_target_pages(
     tmp_path, monkeypatch, login
 ):

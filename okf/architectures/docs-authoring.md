@@ -53,7 +53,9 @@ Each navigation section has a top-level guide (`tasks` is titled `Evaluations`, 
 is titled `Settings`), and its detail guides are children by `parent_slug`. Section-level
 context targets bind to the guide that explains them, and `DOCS_TARGETS` names that guide's slug.
 `validate-and-push` states what stops `se push` (a structure failure or a flagged credential stops
-it; a missing `[ge]` profile or canary only prints a note) and how `--allow` globs clear a checked file.
+it; a missing `[ge]` profile or canary only prints a note), how `--allow` globs clear a checked file,
+and that `--repo` says after the upload whether that GitHub repository is connected (`repo-sources.md`);
+the `cli` guide's options table lists `--repo` beside `--trust` and `--allow`.
 A guide's image or video block may name a file checked in as `docs_seed/media/<sha256>.<ext>`.
 Import and update store that file in the CAS and record its `DocImage` row before validating, so
 the guide validates on any installation; media with neither a row nor a checked-in file is

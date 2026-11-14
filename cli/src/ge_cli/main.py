@@ -606,10 +606,20 @@ def push(
             "repo's test fixtures; each one allowed is printed. Repeatable."
         ),
     ),
+    repo: str | None = typer.Option(
+        None,
+        "--repo",
+        help=(
+            "The GitHub repository the tasks come from "
+            "(https://github.com/<owner>/<repo>); after the upload, says whether it "
+            "is connected."
+        ),
+    ),
 ) -> None:
     """Validate, then upload task directories to your private My tasks."""
     try:
         _push.check_allow(allow)
+        full_name = None if repo is None else _push.github_repo(repo)
         login = _push.load_login()
         tasks = _push.task_dirs(paths)
     except _push.PushRefused as exc:
@@ -636,9 +646,33 @@ def push(
             except (_push.PushRefused, httpx.HTTPError, ValueError, OSError) as exc:
                 refused += 1
                 typer.secho(f"  refused: {exc}", fg=typer.colors.RED, err=True)
+        if full_name is not None:
+            _say_connected(login, http, full_name)
     if refused:
         typer.secho(f"{refused} of {len(tasks)} refused", fg=typer.colors.RED, err=True)
         raise typer.Exit(code=1)
+
+
+def _say_connected(login: _push.Login, http: httpx.Client, full_name: str) -> None:
+    """Say whether *full_name* is connected, so Import evals can refresh the tasks; an
+    unreadable list is reported, not raised, since the uploads already stand."""
+    try:
+        connected = _push.connected_repo(login, http, full_name)
+    except (_push.PushRefused, httpx.HTTPError) as exc:
+        typer.secho(
+            f"could not check whether {full_name} is connected: {exc}",
+            fg=typer.colors.YELLOW,
+            err=True,
+        )
+        return
+    if connected is not None:
+        typer.echo(f"{connected} is connected: Import evals can refresh these tasks")
+        return
+    typer.secho(
+        f"{full_name} is not connected: connect it in Settings > Repositories, "
+        f"{login.page_link(_push.REPOSITORIES_PAGE)}",
+        fg=typer.colors.YELLOW,
+    )
 
 
 def _refusal(reasons: _push.Findings) -> _push.PushRefused:

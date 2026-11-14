@@ -22,6 +22,7 @@ stock `harbor run`.
 | `se auth --url <site>/api/ge` | Store an API key (`ge-sk-...`, from Settings > API keys), mode 0600 | — |
 | `se push <dir>...` | Upload Harbor's publishable files of task dirs, or folders of them, to your private My tasks; refuses symlinks and credential-shaped content, including inside shipped archives | — |
 | `se push --allow <glob> <dir>...` | Ship reported paths you checked hold no real credential (a repo's test fixtures); each one is printed | — |
+| `se push --repo <github-url> <dir>...` | After the upload, say whether that GitHub repository is connected in Settings > Repositories, which lets Import evals refresh the tasks from its newest commit; it never connects one itself | — |
 | `se push --trust <dir>...` | Also record each private version's clean local nop/oracle gate as a trust receipt; running does not need it | `harbor run -a nop`, `harbor run -a oracle` |
 
 `se run` forwards unrecognised flags straight to `harbor run` except `--yes`.

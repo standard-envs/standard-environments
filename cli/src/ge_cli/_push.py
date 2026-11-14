@@ -11,6 +11,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import tarfile
 import time
 import tomllib
@@ -63,6 +64,15 @@ _TARGET_FRESH_SECONDS = 600.0
 _QUIET_SECONDS = 240.0
 #: The web bridge takes no larger request from an API key, bar a packed upload.
 _LIST_BYTES = 1024 * 1024
+#: A GitHub repository as `se push --repo` takes it: its https URL or git's SSH form.
+_GITHUB_REPO = re.compile(
+    r"^(?:https://github\.com/|git@github\.com:)"
+    r"(?P<name>[A-Za-z0-9-]+/[A-Za-z0-9._-]+?)(?:\.git)?/?$"
+)
+#: Repositories read at once: the most `GET /repo-sources` lists, as Settings asks.
+_SOURCES_LIMIT = 200
+#: The Settings page that connects a repository, so Import evals can refresh its tasks.
+REPOSITORIES_PAGE = "/settings?section=repositories"
 
 
 class _Dropped(Exception):
@@ -85,11 +95,15 @@ class Login:
         """The bearer header every call sends."""
         return {"Authorization": f"Bearer {self.key}"}
 
+    def page_link(self, path: str) -> str:
+        """*path* on the site, or off the API URL when it is not the bridge."""
+        if self.url.endswith(BRIDGE_PATH):
+            return f"{self.url[: -len(BRIDGE_PATH)]}{path}"
+        return f"{self.url}{path}"
+
     def task_link(self, task_id: str) -> str:
         """The task's page on the site, or its API path off the bridge."""
-        if self.url.endswith(BRIDGE_PATH):
-            return f"{self.url[: -len(BRIDGE_PATH)]}/tasks/{task_id}"
-        return f"{self.url}/tasks/{task_id}"
+        return self.page_link(f"/tasks/{task_id}")
 
 
 def _config_homes() -> list[Path]:
@@ -621,6 +635,30 @@ def _send(
         raise PushRefused(
             f"{path.name}: storage refused the upload: {_detail(response)}"
         )
+
+
+def github_repo(url: str) -> str:
+    """The `owner/name` a GitHub repository URL names, or `PushRefused`."""
+    if match := _GITHUB_REPO.match(url):
+        return match["name"]
+    raise PushRefused(
+        f"{url}: not a GitHub repository URL (https://github.com/<owner>/<repo>)"
+    )
+
+
+def connected_repo(login: Login, client: httpx.Client, full_name: str) -> str | None:
+    """The caller's connected repository *full_name* as the platform stores its name,
+    or None; GitHub names ignore case."""
+    response = client.get(
+        f"{login.url}/repo-sources",
+        headers=login.headers,
+        params={"limit": _SOURCES_LIMIT},
+    )
+    if response.status_code != 200:
+        raise PushRefused(f"repositories refused: {_detail(response)}")
+    wanted = full_name.casefold()
+    names = (str(row["full_name"]) for row in response.json())
+    return next((name for name in names if name.casefold() == wanted), None)
 
 
 def trust(

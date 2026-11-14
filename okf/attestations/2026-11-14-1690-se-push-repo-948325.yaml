@@ -1,0 +1,14 @@
+- note: "okf/architectures/repo-sources.md"
+  by: "claude/1690-se-push-repo"
+  at: "2026-11-14T02:49:40Z"
+  kind: reread
+  status: pass
+  method: "Read the new paragraph against _push.github_repo, _push.connected_repo, REPOSITORIES_PAGE, main._say_connected and push's --repo option, and the new test_push tests (four accepted URL forms, the not-connected link, a 503 list, five refused values). Re-read the Connecting section's claim that only the browser flow writes grants against routers/repo_sources.py (github_connect, create_repo_source) and services/repo_sources.add_repo_source's one-hour grant check. The rest of the note was not re-read."
+  details: "Connecting gains the se push --repo paragraph: it connects nothing, which URL forms it takes, the GET /repo-sources?limit=200 read after the uploads, the case-insensitive full-name match, the Settings link, and that a refused list leaves the uploads standing."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/1690-se-push-repo"
+  at: "2026-11-14T02:49:42Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentence against docs_seed/validate-and-push.json (new blocks validate-and-push-create-and-upload-repo-p and -repo-code) and docs_seed/cli.json (the new --repo row in cli-common-options-table); both files parse with jq. The rest of the note was not re-read."
+  details: "Initial guides: validate-and-push now also says --repo reports whether the GitHub repository is connected, and the cli guide's options table lists --repo."
