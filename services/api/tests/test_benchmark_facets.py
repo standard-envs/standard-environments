@@ -3,9 +3,11 @@ and the plans that keep the read off the member tables."""
 
 from __future__ import annotations
 
+import ast
 from collections.abc import Awaitable, Callable, Iterator
 from dataclasses import replace
 from functools import partial
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
@@ -32,7 +34,9 @@ from ge_api.db.tables import (
     TaskTaxonomyAssignment,
     TaskTaxonomyRegistryTerm,
 )
+from ge_api.db.tables import benchmark_facets as benchmark_facet_tables
 from ge_api.schemas import DatasetFacets, DatasetFacetValue
+from ge_api.services import dataset_facets
 from ge_api.services.dataset_facets import (
     benchmark_facets,
     rebuild_benchmark_facets,
@@ -488,6 +492,22 @@ async def test_a_truncate_marks_every_stored_publication(session, users) -> None
     assert await _marked(session) == ids
     assert await _rewritten(session) == ids
     assert await _stored(session) == set()
+
+
+def test_the_facet_modules_keep_docstrings_to_two_lines() -> None:
+    """Code rule 2 holds every docstring the stored facets added to two lines."""
+    for module in (dataset_facets, benchmark_facet_tables):
+        assert module.__file__ is not None
+        tree = ast.parse(Path(module.__file__).read_text())
+        for node in ast.walk(tree):
+            if isinstance(
+                node,
+                ast.Module | ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef,
+            ):
+                docstring = ast.get_docstring(node)
+                if docstring is not None:
+                    lines = docstring.splitlines()
+                    assert len(lines) <= 2, (module.__name__, lines)
 
 
 #: Tables the size where Postgres prefers an index lookup for one small publication.

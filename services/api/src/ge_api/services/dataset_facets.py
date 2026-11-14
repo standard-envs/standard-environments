@@ -1,7 +1,5 @@
-"""Benchmark facet counts, read from stored per-publication pairs.
-
-A pair is one domain and one capability a member task carries. Catalog writes mark the
-publications they change, and the site counts pass rebuilds only those."""
+"""Benchmark facet counts from stored per-publication domain and capability pairs;
+catalog writes mark the publications they change, and the site counts pass rebuilds."""
 
 from __future__ import annotations
 
