@@ -8,6 +8,7 @@ import subprocess
 import threading
 from base64 import b64decode
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -39,6 +40,24 @@ class GithubGit:
         """Every branch and tag of `repo` with the commit it points at, as a verifier reads them."""
         listed = self._git(repo, "for-each-ref", "--format=%(refname) %(objectname)").stdout.decode()
         return dict(line.split(" ") for line in listed.splitlines())
+
+    def default_branch(self, repo: str) -> str:
+        """The branch `repo` opens on: where its HEAD points."""
+        return self._git(repo, "symbolic-ref", "--short", "HEAD").stdout.decode().strip()
+
+    def commits(self, repo: str, base: str, head: str) -> list[dict[str, str]]:
+        """The commits on branch `head` that branch `base` does not have, oldest first, dates in UTC."""
+        names = ("oid", "name", "email", "authored", "committed", "headline", "body")
+        style = "--format=%H%x1f%an%x1f%ae%x1f%aI%x1f%cI%x1f%s%x1f%b%x1e"
+        span = f"refs/heads/{base}..refs/heads/{head}"
+        listed = self._git(repo, "log", "--reverse", style, span, check=False).stdout.decode()
+        rows = [
+            dict(zip(names, row.strip("\n").split("\x1f"), strict=True)) for row in listed.split("\x1e") if row.strip()
+        ]
+        for row in rows:
+            for date in ("authored", "committed"):
+                row[date] = datetime.fromisoformat(row[date]).astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return rows
 
     def answer(self, call: Call) -> Answer:
         """Answer one request, one at a time, and log it without the credential it carried."""
