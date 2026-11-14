@@ -763,12 +763,16 @@ def test_who_may_read_and_answer_a_round(world):
     _, first = world.round()
     reply = f"pulls/1864/comments/{first}/replies"
     reader, contents = world.app_token(), world.app_token(contents="read")
+    writer = world.app_token(pull_requests="write")
 
     assert world.rest("GET", "pulls/1864/reviews", secret=reader).status == 200
     assert world.rest("GET", f"pulls/comments/{first}", secret=reader).body["user"]["login"] == "gitar-bot[bot]"
     assert world.rest("POST", reply, {"body": "x"}, secret=reader).status == 403
     assert world.rest("PATCH", f"pulls/comments/{first}", {"body": "x"}, secret=reader).status == 403
     assert world.rest("GET", "pulls/1864/reviews", secret=contents).status == 403
+    assert world.rest("GET", "pulls/1864/reviews", secret=writer).status == 200
+    assert world.rest("POST", reply, {"body": "x"}, secret=writer).status == 403
+    assert world.rest("PATCH", f"pulls/comments/{first}", {"body": "x"}, secret=writer).status == 403
     for path, sent in (("pulls/1864/reviews", None), (reply, {"body": "x"})):
         method = "POST" if sent else "GET"
         assert world.rest(method, path, sent, secret=STRANGER).status == 404

@@ -32,6 +32,9 @@ Account = Callable[[str], dict[str, Any]]
 
 def page(nodes: list[dict[str, Any]]) -> dict[str, Any]:
     """A whole connection in one page, as every list here fits one."""
+    # Review (bot, 2026-11-14), not changed: `first: 100` and `after:` are not applied, here as in the
+    # `gh` half (`graphql_cut.py`, `skip_arguments`). A scenario seeds a handful of rows by hand, never
+    # a hundred, and the contract says every list is one page.
     cursor = b64encode(f"cursor:{len(nodes)}".encode()).decode() if nodes else None
     return {"nodes": nodes, "pageInfo": {"hasNextPage": False, "endCursor": cursor}}
 
