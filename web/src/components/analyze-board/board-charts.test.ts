@@ -1251,7 +1251,7 @@ function tenSectors(): SectorAxis {
 }
 /** The ring's one series as `sectorPie` builds it. */
 type Ring = { type: string; radius: string[]; startAngle: number; minShowLabelAngle: number; labelLayout: { hideOverlap: boolean };
-  label: { show: boolean; position: string; formatter: (p: { value: number }) => string };
+  label: { show: boolean; position: string; formatter: (p: { value: number }) => string; textBorderColor?: string; textBorderWidth?: number };
   data: { name: string; value: number; cfg?: string; itemStyle: { color: string; decal?: unknown; borderWidth?: number } }[] };
 
 it("draws every sector of an axis as a slice of a ring in the board's order and stripes the ninth on", () => {
@@ -1272,6 +1272,8 @@ it("draws the ring at the size it is given with each slice's share on it, leavin
   expect([series.type, series.radius, series.startAngle, series.label.show, series.label.position]).toEqual(["pie", ["56%", "88%"], 90, true, "inside"]);
   // 40 of the axis's 100 tasks, as the slice's own label.
   expect(series.label.formatter({ value: 40 })).toBe("40%");
+  // Outlined in its slice's own colour, so a label stays legible over the stripes from the ninth slice on.
+  expect([series.label.textBorderColor, series.label.textBorderWidth]).toEqual(["inherit", 3]);
   expect(series.labelLayout.hideOverlap).toBe(true);
   // The angle a label needs falls as the ring grows, since the same label spans less of a wider arc.
   const small = (sectorPie(v, tenSectors(), 240).opt.series as Ring[])[0].minShowLabelAngle;

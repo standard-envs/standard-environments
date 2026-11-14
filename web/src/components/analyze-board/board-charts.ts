@@ -905,7 +905,9 @@ export function sectorPie(v: View, axis: SectorAxis, size: number, definitions?:
   return { h: size, opt: { ...base(v), tooltip: tooltip(v, { formatter: card }),
     series: [{ type: "pie", radius: RING_RADIUS.map((r) => `${r}%`), center: ["50%", "50%"], startAngle: 90,
       minShowLabelAngle: (RING_LABEL_PX / middle) * (180 / Math.PI), labelLayout: { hideOverlap: true },
-      label: { show: true, position: "inside", formatter: (p: { value: number }) => share(p.value), color: v.T.panel, fontSize: 11, fontWeight: 600 },
+      label: { show: true, position: "inside", formatter: (p: { value: number }) => share(p.value), color: v.T.panel, fontSize: 11, fontWeight: 600,
+        // Outlined in the slice's own colour, so the share stays legible over the stripes from the ninth slice on.
+        textBorderColor: "inherit", textBorderWidth: 3 },
       labelLine: { show: false }, itemStyle: { borderColor: v.T.panel, borderWidth: 2 }, emphasis: { scale: true, scaleSize: 6 }, data }] } };
 }
 
