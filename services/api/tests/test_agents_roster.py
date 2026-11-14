@@ -2384,6 +2384,8 @@ def test_agents_openapi_contract_is_a_page() -> None:
         "version",
         # Settings › Plugins: each harness judged as a plugin run is, not a trial.
         "plugin_picks",
+        # Issue 1784: the choices whose model lists a read loads beside the preferred.
+        "credential",
     }
 
 
@@ -4018,6 +4020,52 @@ async def test_every_runnable_credential_is_offered(
     assert "credential_choice_overflow" not in codex
 
 
+async def test_the_roster_reads_only_the_preferred_and_named_lists(
+    client: httpx.AsyncClient, users: dict[str, str], monkeypatch
+) -> None:
+    """Issue 1784: every key is still offered, but a read derives the model list of
+    the preferred credential and the ones it names, whatever the key count."""
+    from ge_api.services import agents as agents_service
+
+    real = agents_service._native_catalog_for
+    derived: set[str] = set()
+
+    async def recorded(selected, **kwargs):
+        derived.add(str(selected.credential_id))
+        return await real(selected, **kwargs)
+
+    monkeypatch.setattr(agents_service, "_native_catalog_for", recorded)
+    ids = [
+        await _register(
+            client,
+            users,
+            provider="openai",
+            kind="api_key",
+            label=f"key_{index}",
+            secret="sk-proj-" + f"Rd{index}Lst9" * 7,
+        )
+        for index in range(6)
+    ]
+    designated = await client.put(
+        f"/settings/credentials/{ids[0]}/default",
+        headers=as_user(users["contributor"]),
+    )
+    assert designated.status_code == 200, designated.text
+
+    response = await client.get(
+        "/agents",
+        params={"credential": ids[4]},
+        headers=as_user(users["contributor"]),
+    )
+
+    assert response.status_code == 200, response.text
+    codex = next(e for e in response.json()["items"] if e["name"] == "codex")
+    assert {c["credential_id"] for c in codex["credential_choices"]} == set(ids)
+    assert derived == {ids[0], ids[4]}
+    unread = [c for c in codex["credential_choices"] if c["credential_id"] in ids[1:4]]
+    assert [c["model_catalog"]["choices"] for c in unread] == [[], [], []]
+
+
 async def test_several_openrouter_keys_without_a_default_offer_a_choice(
     monkeypatch,
 ) -> None:
@@ -4126,6 +4174,8 @@ async def test_several_openrouter_keys_without_a_default_offer_a_choice(
         user_id="contributor",
         catalogs=build_model_catalog_service(FakeGateway()),
         model_catalogs=(),
+        # With no default, a choice's list is read once the page names it (#1784).
+        credential_ids=frozenset(k.credential_id for k in keys),
     )
 
     row = next(item for item in rows if item.name == "aider")
@@ -4292,7 +4342,12 @@ async def test_an_oauth_choice_keeps_its_cli_catalog_when_a_sibling_key_is_rejec
         reported_version=None,
     )
 
-    live = await client.get("/agents", headers=as_user(users["contributor"]))
+    # Neither is the default, so the page names both to read their lists (#1784).
+    live = await client.get(
+        "/agents",
+        params={"credential": [key_id, oauth_id]},
+        headers=as_user(users["contributor"]),
+    )
 
     assert live.status_code == 200, live.text
     codex_item = next(i for i in live.json()["items"] if i["name"] == "codex")
@@ -4481,7 +4536,12 @@ async def test_a_codex_subscription_choice_lists_its_cli_models_not_the_api_keys
         slugs=["gpt-5.4-mini", "gpt-5.5"],
     )
 
-    response = await client.get("/agents", headers=as_user(users["contributor"]))
+    # Neither is the default, so the page names both to read their lists (#1784).
+    response = await client.get(
+        "/agents",
+        params={"credential": [subscription, key]},
+        headers=as_user(users["contributor"]),
+    )
 
     assert response.status_code == 200, response.text
     codex = next(e for e in response.json()["items"] if e["name"] == "codex")

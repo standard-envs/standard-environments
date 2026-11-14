@@ -1,0 +1,21 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/1784-roster-read-bound"
+  at: "2026-11-14T04:07:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because docs_seed/run-setup.json changed (one sentence in run-setup-agent-p and a source_refs entry). Read the whole note; its Initial guides claims (guides distill their cited notes, maintained manually, imported or updated from repo) still hold. Did not re-verify the editor, autosave or discussion claims against code."
+  details: "run-setup.json gains one sentence on picking another key and cites okf/schemas/agent-roster.md."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/1784-roster-read-bound"
+  at: "2026-11-14T04:07:37Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because web/src/data/client.ts changed. Searched the body for /agents, roster, credential_choices, credential= and fetchAgentModels; it names /agents only for routing.self_hosted_smoke_proven, which this change leaves untouched. Not re-read otherwise."
+  details: "client.ts: fetchAgentModels gains credentialIds and appends credential= per id."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/1784-roster-read-bound"
+  at: "2026-11-14T04:09:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md changed. Searched this note for credential select, route select, usePickerRoster, agent-selector, model list, another key/credential and switch; lines 59 (locks) and 111 (Convert to Campaign) read in full, and neither describes how a card's model list loads. Not re-read otherwise."
+  details: "run-submission.md's Native credential choice at launch gains one paragraph: each card's roster read names its sign-in, and switching credential reads first."

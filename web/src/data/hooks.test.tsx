@@ -4414,6 +4414,36 @@ describe("usePickerRoster", () => {
     ]);
   });
 
+  it("names each card's native sign-in on its row read, and a new sign-in reads again (#1784)", async () => {
+    vi.spyOn(api, "fetchAgentVerdicts").mockResolvedValue({
+      verdicts: [verdict("codex"), verdict("goose")],
+      unreadable: [],
+    });
+    const models = vi
+      .spyOn(api, "fetchAgentModels")
+      .mockImplementation(async (name) => row(name, ["one"]) as never);
+    const { Wrapper } = wrapper({ gcTime: 60_000 });
+    const mounted = renderHook(
+      ({ credentialId }: { credentialId: string }) =>
+        usePickerRoster("dev-contributor", [
+          { harness: "codex", credentialId },
+          // A gateway pick's key funds a route; it names no choice's list.
+          { harness: "goose", credentialId: "byok-key", gateway: "litellm" },
+        ]),
+      { wrapper: Wrapper, initialProps: { credentialId: "sign-in-a" } },
+    );
+    await waitFor(() => expect(mounted.result.current.rows.size).toBe(2));
+
+    mounted.rerender({ credentialId: "sign-in-b" });
+    await waitFor(() => expect(models).toHaveBeenCalledTimes(3));
+
+    expect(models.mock.calls.map(([name, , , , named]) => [name, named])).toEqual([
+      ["codex", ["sign-in-a"]],
+      ["goose", []],
+      ["codex", ["sign-in-b"]],
+    ]);
+  });
+
   it("relists a stalled card: asks the main VM, then waits afresh from the new read", async () => {
     vi.spyOn(api, "fetchAgentVerdicts").mockResolvedValue({
       verdicts: [verdict("codex")],

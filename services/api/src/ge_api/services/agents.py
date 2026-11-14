@@ -326,7 +326,7 @@ def _accepts_model_effort(catalogs: ModelCatalogService, harness: str) -> bool:
 
 
 def _deferred_catalog(definition: NativeAgentDefinition) -> AgentModelCatalogRead:
-    """A deferred row's empty list; the per-agent read fills it."""
+    """An empty list this read did not load; a read that asks for it fills it."""
     return AgentModelCatalogRead(state=definition.model_catalog_state, choices=[])
 
 
@@ -348,9 +348,8 @@ def _offered_credentials(
     runnable: Sequence[UserCredential], preferred: UserCredential | None
 ) -> list[UserCredential]:
     """Every runnable credential: preferred, then most recently used, then newest."""
-    # Review 1780 (raised twice): no cap here. The owner removed the cap of eight on
-    # 2026-11-12; production holds 15 credentials at most for one provider, and
-    # bounding the per-credential work without limiting a pick is issue #1784.
+    # Review 1780 (raised twice): no cap here; the owner removed the cap of eight on
+    # 2026-11-12. A read derives only the lists asked for (#1784), not every key's.
     floor = datetime.min.replace(tzinfo=UTC)
     return sorted(
         runnable,
@@ -494,9 +493,10 @@ async def list_agent_roster(
     include_models: bool = True,
     harness_version: str | None = None,
     plugin_picks: bool = False,
+    credential_ids: frozenset[UUID] = frozenset(),
 ) -> list[AgentRosterRead]:
-    """`only` is one agent at `harness_version`; `include_models=False` is verdicts on
-    the OpenRouter list alone; `plugin_picks` adds what a plugin run admits."""
+    """`only` is one agent at `harness_version`; `plugin_picks` adds what a plugin run
+    admits; a model list is read for the preferred choice and `credential_ids` alone."""
     harness_registry = harness_registry or HarnessRegistryView.unavailable(
         "retained harness registry not supplied"
     )
@@ -620,7 +620,11 @@ async def list_agent_roster(
         choice_catalogs: list[AgentModelCatalogRead] = []
         native_catalogs: dict[UUID, AgentModelCatalogRead] = {}
         for credential in offered:
-            if not include_models:
+            # Every key is offered; only preferred and named ones cost a read (#1784).
+            if not include_models or (
+                credential is not runnable_selected
+                and credential.credential_id not in credential_ids
+            ):
                 choice_catalogs.append(_deferred_catalog(definition))
                 continue
             if (

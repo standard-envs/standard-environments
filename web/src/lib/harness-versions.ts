@@ -6,12 +6,26 @@ export const MAX_COMPARED_VERSIONS = 4;
 /** How long a card waits before it says the main VM has not listed it yet. */
 export const LISTING_DEADLINE_MS = 120_000;
 
-/** What a card reads its full row by: its harness and the release it picked. */
-export type CardPick = Pick<RunTargetSelection, "harness" | "harnessVersion">;
+/** What a card reads its full row by: its harness, its release and its native sign-in. */
+export type CardPick = Pick<
+  RunTargetSelection,
+  "harness" | "harnessVersion" | "credentialId" | "gateway"
+>;
 
 /** A card's row key; a picked release reads and holds its own model list. */
 export function cardRowKey(pick: CardPick): string {
   return pick.harnessVersion ? `${pick.harness}@${pick.harnessVersion}` : pick.harness;
+}
+
+/** The sign-ins whose model lists the row under `key` reads: each native card's own,
+ *  sorted and comma-joined so it can key the read (#1784). */
+export function rowCredentials(picks: readonly CardPick[], key: string): string {
+  const ids = new Set(
+    picks.flatMap((pick) =>
+      cardRowKey(pick) === key && !pick.gateway && pick.credentialId ? [pick.credentialId] : [],
+    ),
+  );
+  return [...ids].sort().join(",");
 }
 
 /** The key a full row is held under: the release it was read at. */

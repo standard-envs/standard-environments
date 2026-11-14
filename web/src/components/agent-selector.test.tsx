@@ -2556,6 +2556,64 @@ describe("native route credential choice", () => {
     ]);
   });
 
+  it("reads a sign-in's model list before moving the card to it (#1784)", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    const choice = (id: string, label: string, choices: string[]) => ({
+      credentialId: id,
+      kind: "oauth_subscription" as const,
+      source: "byo_oauth" as const,
+      label,
+      preferred: id === CREDENTIAL_ID,
+      modelCatalog: { state: "credential_derived" as const, choices },
+    });
+    // As the API answers: only the preferred and the named sign-in's lists are read.
+    const unnamed: AgentRosterEntry = {
+      ...claude,
+      credentialChoices: [
+        choice(CREDENTIAL_ID, "Anthropic 2", ["claude-sonnet-5", "claude-opus-5"]),
+        choice(OTHER_CREDENTIAL_ID, "Main", []),
+      ],
+    };
+    const named: AgentRosterEntry = {
+      ...unnamed,
+      credentialChoices: [
+        choice(CREDENTIAL_ID, "Anthropic 2", ["claude-sonnet-5", "claude-opus-5"]),
+        choice(OTHER_CREDENTIAL_ID, "Main", ["claude-haiku-5"]),
+      ],
+    };
+    const load = vi.fn(async (_name: string, credentialId?: string) =>
+      credentialId === OTHER_CREDENTIAL_ID ? named : unnamed);
+    function Picked() {
+      const [targets, setTargets] = useState<readonly RunTargetSelection[]>([target]);
+      return (
+        <AgentSelector
+          {...selectorRoster([unnamed])}
+          onLoadAgentModels={load}
+          targets={targets}
+          onTargetsChange={(next) => {
+            onChange(next);
+            setTargets(next);
+          }}
+          credentials={two}
+        />
+      );
+    }
+    render(<Picked />);
+
+    await user.selectOptions(route(), OTHER_CREDENTIAL_ID);
+
+    expect(load).toHaveBeenCalledWith("claude-code", OTHER_CREDENTIAL_ID, undefined);
+    await waitFor(() =>
+      expect(onChange).toHaveBeenLastCalledWith([
+        expect.objectContaining({
+          credentialId: OTHER_CREDENTIAL_ID,
+          providerModelId: "claude-haiku-5",
+        }),
+      ]),
+    );
+  });
+
   it("carries the pick to every native target because a run has one credential (Copilot, PR 346)", async () => {
     const user = userEvent.setup();
     const onChange = vi.fn();
@@ -4576,7 +4634,7 @@ describe("AgentSelector with a deferred roster", () => {
       "aider",
     );
 
-    expect(onLoadAgentModels).toHaveBeenCalledWith("aider");
+    expect(onLoadAgentModels).toHaveBeenCalledWith("aider", undefined);
     expect(screen.getByRole("status")).toHaveTextContent("loading aider models…");
     expect(onTargetsChange).not.toHaveBeenCalled();
 
@@ -4746,7 +4804,7 @@ describe("AgentSelector with a deferred roster", () => {
     );
 
     expect(onTargetsChange).toHaveBeenCalledTimes(1);
-    expect(onLoadAgentModels).toHaveBeenCalledWith("aider");
+    expect(onLoadAgentModels).toHaveBeenCalledWith("aider", undefined);
   });
 });
 

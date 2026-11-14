@@ -64,6 +64,8 @@ import {
   listingStalledMessage,
   MAX_COMPARED_VERSIONS,
   resolvedHarnessVersion,
+  rowCredentials,
+  rowKeyOf,
   rowNamed,
   withHarnessVersion,
 } from "@/lib/harness-versions";
@@ -826,8 +828,13 @@ export function AgentSelector({
   ownRoutesOnly?: boolean;
   /** A join: the card stays as its host seeded it, and only the route can change. */
   targetLocked?: boolean;
-  /** Reads a picked agent in full; a target is added from the row this resolves with. */
-  onLoadAgentModels: (name: string) => Promise<AgentRosterEntry>;
+  /** Reads a picked agent in full at `version`, with the list of the sign-in it names; a
+   *  target is added or moved from the row this resolves with. */
+  onLoadAgentModels: (
+    name: string,
+    credentialId?: string,
+    version?: string,
+  ) => Promise<AgentRosterEntry>;
   /** Asks the main VM to list a card's sign-in again (`usePickerRoster.relist`). */
   onRelist?: (pick: CardPick, credentialId: string) => Promise<void>;
 }) {
@@ -1005,6 +1012,37 @@ export function AgentSelector({
   }, []);
   // Rows picks resolved, for a sibling pick landing before `rows` catches up.
   const resolvedRows = useRef(new Map<string, AgentRosterEntry>());
+  // Bumped by each credential switch, so only the newest switch changes the cards.
+  const credentialSwitchSeq = useRef(0);
+  const [switchingCredential, setSwitchingCredential] = useState(false);
+
+  /** Moves every card to `credential` (one per run, runTargetRefusal), each from its row
+   *  read naming that sign-in, since the roster loads a list only when a read names it (#1784). */
+  async function switchCredential(credential: Credential) {
+    const base = targets;
+    const seq = ++credentialSwitchSeq.current;
+    setPickRefusal(null);
+    setSwitchingCredential(true);
+    try {
+      const fresh = await Promise.all(
+        base.map((item) => onLoadAgentModels(item.harness, credential.id, item.harnessVersion)),
+      );
+      if (unmounted.current || seq !== credentialSwitchSeq.current) return;
+      // Cards changed during the read: the switch was for cards that are gone.
+      if (latest.current.targets !== base) return;
+      onTargetsChange(
+        base.map((item, index) => {
+          const row = fresh[index];
+          return row ? targetForCredential(row, item, credential) : item;
+        }),
+      );
+    } catch (error) {
+      if (seq !== credentialSwitchSeq.current) return;
+      setPickRefusal(error instanceof Error ? error.message : String(error));
+    } finally {
+      if (seq === credentialSwitchSeq.current) setSwitchingCredential(false);
+    }
+  }
 
   async function pickHarness(name: string) {
     setPickRefusal(null);
@@ -1014,11 +1052,18 @@ export function AgentSelector({
     pickWaits.current.get(key)?.abort();
     pickWaits.current.delete(key);
     let wait: AbortController | undefined;
+    // A new card uses the sign-in the run's cards are on, so its read names that sign-in (#1784).
+    const join = peers[0] && !peers[0].gateway ? peers[0].credentialId : undefined;
     const loaded = rowNamed(rows, name);
-    if (loaded && !catalogIsListing(loaded)) {
+    const loadedNamesJoin =
+      !join ||
+      loaded?.satisfyingCredentialId === join ||
+      (loaded !== undefined &&
+        rowCredentials(targets, rowKeyOf(loaded)).split(",").includes(join));
+    if (loaded && !catalogIsListing(loaded) && loadedNamesJoin) {
       addHarness(name, loaded, targetRows, targets);
       // Every pick re-reads the agent's models, so a kept row never ages.
-      void onLoadAgentModels(name).catch(() => undefined);
+      void onLoadAgentModels(name, join).catch(() => undefined);
       return;
     }
     setPendingHarness(name);
@@ -1027,7 +1072,7 @@ export function AgentSelector({
       // This runs in a click handler, not render; it records when the read began, so a change during it is caught.
       // eslint-disable-next-line react-hooks/purity
       const readAt = Date.now();
-      let row = await onLoadAgentModels(name);
+      let row = await onLoadAgentModels(name, join);
       if (unmounted.current) return;
       // A first-time sign-in has no list yet: re-read when the main VM stores one,
       // or say it has not once the wait runs out.
@@ -1039,7 +1084,7 @@ export function AgentSelector({
         pickWaits.current.set(key, wait);
         row = await readUntil(live, {
           subjects: listings ? [listings] : [],
-          read: () => onLoadAgentModels(name),
+          read: () => onLoadAgentModels(name, join),
           done: (next) => !catalogIsListing(next),
           deadlineMs: LISTING_DEADLINE_MS,
           timeout: () => new Error(listingStalledMessage(name)),
@@ -1574,6 +1619,7 @@ export function AgentSelector({
                       id={`target-${index}-route`}
                       aria-label={`${target.harness} route`}
                       className="h-7 rounded-sm border border-[var(--field-border)] bg-elev px-2 font-mono text-xs text-muted"
+                      disabled={switchingCredential}
                       value={routeValue}
                       onChange={(event) => {
                         if (event.target.value.startsWith("byok:")) {
@@ -1629,6 +1675,10 @@ export function AgentSelector({
                         ) {
                           return;
                         }
+                        if (chosen) {
+                          void switchCredential(chosen);
+                          return;
+                        }
                         onTargetsChange(
                           targets.map((item, itemIndex) => {
                             if (platformPick) {
@@ -1642,20 +1692,7 @@ export function AgentSelector({
                                 gateway: "litellm" as const,
                               };
                             }
-                            if (itemIndex !== index) {
-                              // One credential per run (runTargetRefusal):
-                              // the pick moves every target to its native route.
-                              const itemAgent = targetRows.find(
-                                (candidate) => candidate.name === item.harness,
-                              );
-                              return chosen && itemAgent
-                                ? targetForCredential(itemAgent, item, chosen)
-                                : item;
-                            }
-                            if (chosen) {
-                              // The roster row: the picked view has no other choice to switch to.
-                              return targetForCredential(rosterAgent, item, chosen);
-                            }
+                            if (itemIndex !== index) return item;
                             return targetFor(
                               agent,
                               undefined,

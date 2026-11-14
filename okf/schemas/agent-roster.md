@@ -196,12 +196,23 @@ It reads the roster twice, both through `GET /agents` and one assembly
   stored CLI list reads at the picked release instead of the newest; a `version`
   without `agent`, or a release the harness release catalog never held, is a 422.
   Other agents ignore it.
+- Since 2026-11-13 (#1784) a full read derives a choice's model list only for the
+  preferred choice and each credential a repeatable `credential=<id>` names. Every other
+  choice is still offered, with an empty catalog and no `reason`, and costs no provider
+  fetch and queues no main-VM listing, so a read's work no longer grows with the number of
+  saved keys.
 
 The web client (`usePickerRoster` in `web/src/data/hooks.ts`) renders the
 deferred list and fetches `agent=<name>` on every pick, with no client-side
 reuse. The selector adds the target only once that row arrives, so a default
 model always comes from a full row. The selector enables deferred options that
 depend on model data and runs those checks when the option is picked.
+Each card row's read names the native sign-ins of the cards on it (`rowCredentials` in
+`web/src/lib/harness-versions.ts`, part of the query key), so a card on a non-default key
+reads that key's list. A new card's read names the sign-in the run's cards are already on.
+When the user moves the cards to another sign-in, the selector first reads each card's row
+naming it. The route select is disabled until those reads arrive, and a failed read shows as
+the pick refusal.
 
 **Stored CLI lists (2026-10-02).** For `codex`, `claude-code` and `agy`,
 `model_catalog` and each choice's catalog are the picked sign-in's list as the main
@@ -253,7 +264,8 @@ default, the roster no longer hides the native path. Each item carries:
   (`_offered_credentials`) — `credential_id`, `provider`,
   `kind`, `source`, `label`, `preferred`, and the
   `model_catalog` that credential path derives (the provider's live row outranks
-  the credential-path settings list). Lists repeated across items compact through
+  the credential-path settings list) when the read loads it: the preferred choice and
+  each `credential=` the read names (see Lazy Picker Reads). Lists repeated across items compact through
   `shared_models` like every other catalog. A choice's `provider` can differ
   from the item's `credential_provider`: grok-build's primary route is the
   caller's OpenRouter key, and an xAI sign-in arrives only as a choice. The
@@ -268,10 +280,12 @@ default, the roster no longer hides the native path. Each item carries:
   (`MAX_CREDENTIAL_CHOICES`, added in PR 379 with no measured reason) and counted the
   rest in `credential_choice_overflow`; a ninth key could not be picked or have its
   model list read. The cap, the field and the launcher's count are removed (PR 1780).
-  The launcher still lists only credentials the roster offers as selectable.
+  The launcher still lists only credentials the roster offers as selectable. With no cap,
+  a read that derived every choice's list did one fetch or listing per key; since
+  2026-11-13 (#1784) it derives only the lists it is asked for, with no limit on the count.
 - OpenRouter agents follow the same rule: several usable keys and no default
-  leave the agent `available` with `credential_choice_required`, each choice
-  carrying the public OpenRouter catalog filtered through the pinned Harbor
+  leave the agent `available` with `credential_choice_required`, each choice the
+  read names carrying the public OpenRouter catalog filtered through the pinned Harbor
   route, instead of the former "revoke extras" refusal.
 
 - Every launch surface honours the pick: the run launcher's route picker, the
