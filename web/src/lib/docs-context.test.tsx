@@ -399,7 +399,7 @@ it("retains a selected passage during same-path navigation with follow enabled",
 });
 
 it("preserves a legacy fragment passage when revealing a fallback route", /** Canonicalize the selected legacy fragment into docsBlock on navigation. */ () => {
-  navigation.pathname = "/registry"; window.history.replaceState(null, "", "/registry?docs=starting-runs#agent");
+  navigation.pathname = "/campaigns"; window.history.replaceState(null, "", "/campaigns?docs=starting-runs#agent");
   render(<DocsProvider><Workspace /></DocsProvider>);
   fireEvent.click(screen.getByText("Show setup"));
   expect(push).toHaveBeenCalledWith("/tasks?docs=starting-runs&docsBlock=agent");

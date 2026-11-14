@@ -252,19 +252,6 @@ async def test_import_rejects_one_page_consuming_two_seed_slugs(client, users):
     assert pages.json()["total"] == 1
 
 
-async def test_import_binds_registry_only_to_its_own_guide(client, users):
-    """Registry help opens the Registry guide and no unrelated one."""
-    result = await client.post("/docs/seed", headers=ADMIN)
-    assert result.status_code == 200, result.text
-    holders = [
-        page["slug"]
-        for page in result.json()["created"]
-        for target in page["targets"]
-        if target["key"] == "registry"
-    ]
-    assert holders == ["registry"]
-
-
 async def test_import_migrates_legacy_combined_tasks_and_harnesses_guide(client, users):
     """Retire split route targets from a legacy combined guide while keeping edits."""
     published_blocks = [block("Published legacy body")]
@@ -777,17 +764,17 @@ async def test_update_releases_a_target_held_by_a_page_outside_the_files(
     """An operator page that held the key gives it up on both sides."""
     other = await create(client, slug="operator-page", targets=[])
     other = await edit(
-        client, other, targets=[{"key": "registry", "block_id": "intro"}]
+        client, other, targets=[{"key": "campaigns", "block_id": "intro"}]
     )
     await publish(client, other)
-    _seed(monkeypatch, _guide("alpha", "registry"))
+    _seed(monkeypatch, _guide("alpha", "campaigns"))
     result = await _update(client, publish=True)
     assert result.status_code == 200, result.text
     published = await client.get("/docs/pages", headers=READER)
     owners = {
         p["slug"]: [t["key"] for t in p["targets"]] for p in published.json()["items"]
     }
-    assert owners == {"operator-page": [], "alpha": ["registry"]}
+    assert owners == {"operator-page": [], "alpha": ["campaigns"]}
 
 
 async def test_update_publishes_a_child_guide_with_its_parent(

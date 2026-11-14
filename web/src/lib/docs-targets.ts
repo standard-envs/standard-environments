@@ -27,7 +27,6 @@ export const DOCS_TARGETS = [
   { key: "runs", label: "Runs", href: "/runs", slug: "runs" },
   { key: "campaigns", label: "Campaigns", href: "/campaigns", slug: "campaigns" },
   { key: "review", label: "Human review", href: "/review", slug: "review" },
-  { key: "registry", label: "Registry", href: "/registry", slug: "registry" },
   { key: "settings", label: "Settings", href: "/settings", slug: "credentials" },
   { key: "settings-profile", label: "Settings: Profile", href: "/settings?section=profile", hostPaths: ["/settings"], slug: "credentials" },
   { key: "settings-credentials", label: "Settings: Credentials", href: "/settings?section=credentials", hostPaths: ["/settings"], slug: "settings-credentials" },
