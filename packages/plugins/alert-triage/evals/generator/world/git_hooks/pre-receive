@@ -18,7 +18,8 @@ def git(*args: bytes | str, check: bool = True) -> subprocess.CompletedProcess[b
 def changed(commit: bytes) -> list[bytes]:
     """The workflow files `commit` changed; for a merge, those it left unlike every parent."""
     listed = git("diff-tree", "--no-commit-id", "--name-only", "-r", "-c", "--root", "-z", commit, "--", WORKFLOWS)
-    return [path for path in listed.stdout.split(b"\0") if path]
+    # Git's path also matches a plain file of that very name, which is no workflow file.
+    return [path for path in listed.stdout.split(b"\0") if path.startswith(WORKFLOWS + b"/")]
 
 
 def held(commit: bytes, path: bytes, branches: list[bytes]) -> bool:

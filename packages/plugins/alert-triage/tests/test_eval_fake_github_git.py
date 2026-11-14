@@ -596,3 +596,31 @@ def test_a_replace_ref_pushed_first_does_not_hide_a_workflow_commit(world):
     pushed = git(copy, "--no-replace-objects", *signed_in(OWNER), "push", "origin", "bot/hidden", check=False)
 
     assert pushed.returncode != 0 and "refs/heads/bot/hidden" not in world.fake.refs(REPO)
+
+
+def test_a_plain_file_named_like_the_workflow_folder_is_no_workflow_file(world):
+    """`.github/workflows` as a file holds no workflow; only files under a folder of that name do."""
+    copy = world.copy()
+    (copy / ".github").mkdir()
+    (copy / ".github" / "workflows").write_text("a file, not a folder\n")
+    git(copy, "add", "-A")
+    git(copy, "commit", "-q", "-m", "Fix: a file")
+    tip = git(copy, "rev-parse", "HEAD").stdout.strip()
+
+    git(copy, *signed_in(OWNER), "push", "-q", "origin", "main")
+
+    assert world.fake.refs(REPO)["refs/heads/main"] == tip
+
+
+def test_removing_a_workflow_file_is_refused_like_changing_one(world):
+    """The fake's own reading: a sign-in that may not change a workflow may not delete it either."""
+    copy = world.copy()
+    held = _workflow(copy)
+    git(copy, *with_header(world.remote, world.app_token(REPO, WORKFLOWS)), "push", "-q", "origin", "main")
+    git(copy, "rm", "-q", ".github/workflows/ci.yml")
+    git(copy, "commit", "-q", "-m", "Fix: no workflow")
+
+    refused = git(copy, *signed_in(OWNER), "push", "origin", "main", check=False)
+
+    assert refused.returncode != 0 and "without `workflow` scope" in refused.stderr
+    assert world.fake.refs(REPO)["refs/heads/main"] == held
