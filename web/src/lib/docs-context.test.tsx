@@ -51,6 +51,7 @@ it("keeps the guide a control opens itself when Follow is on and the control sit
   render(<DocsProvider><Workspace /><div data-docs-target="settings-credentials-stored" tabIndex={-1}><OpenGuide marked /></div></DocsProvider>);
   fireEvent.click(screen.getByText("Docs"));
   fireEvent.focusIn(screen.getByText("Open marked guide"));
+  expect(screen.getByTestId("context-target")).not.toHaveTextContent("settings-credentials-stored");
   fireEvent.click(screen.getByText("Open marked guide"));
   expect(screen.getByRole("status")).toHaveTextContent("settings-api-keys");
   expect(screen.getByTestId("passage")).toHaveTextContent("settings-api-keys-call-models");

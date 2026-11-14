@@ -1,17 +1,3 @@
-- note: "okf/architectures/oidc-byok-vaulting.md"
-  by: "claude/lane-1795"
-  at: "2026-11-14T17:27:17Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: Read only the passage each edit lands in (byok: Saved key names and the paragraphs around it; adr-0013: Decision item 7; docs-authoring: Initial guides) against the diff (credential-vault module.tsx and manifest.ts, modules/types.ts, the settings host credentials-settings-section.tsx, settings api-keys.tsx, guide-links.ts, settings-api-keys.json) and test_call_models_guide.py. Searched each note for gateway, SE key, disclosure and guide terms. Did not read the rest of any of the three notes against the code."
-  details: "Added what the Credentials gateway lines and the API keys page now show (a one-line notice, a button to the guide, the ui.openGuide action the settings host supplies) and that the how-to lives in the guide's Call models section, which test_call_models_guide.py holds to the code."
-- note: "okf/adrs/adr-0013-self-service-api-keys.md"
-  by: "claude/lane-1795"
-  at: "2026-11-14T17:27:17Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: Read only the passage each edit lands in (byok: Saved key names and the paragraphs around it; adr-0013: Decision item 7; docs-authoring: Initial guides) against the diff (credential-vault module.tsx and manifest.ts, modules/types.ts, the settings host credentials-settings-section.tsx, settings api-keys.tsx, guide-links.ts, settings-api-keys.json) and test_call_models_guide.py. Searched each note for gateway, SE key, disclosure and guide terms. Did not read the rest of any of the three notes against the code."
-  details: "Added what the Credentials gateway lines and the API keys page now show (a one-line notice, a button to the guide, the ui.openGuide action the settings host supplies) and that the how-to lives in the guide's Call models section, which test_call_models_guide.py holds to the code."
 - note: "okf/architectures/docs-rendering.md"
   by: "claude/lane-1795"
   at: "2026-11-14T17:59:33Z"
@@ -54,3 +40,24 @@
   status: pass
   method: "Read the Call models passage of the note against test_the_openrouter_model_rule_is_said_once_before_the_curl_examples and the curl-p and url-model blocks in settings-api-keys.json (the OpenRouter vendor rule now sits in curl-p, before the first curl, and was removed from url-model). Did not re-read the rest of the note."
   details: "Says the host note and the OpenRouter model-id rule (said once) come before the first example (review finding on #1872 round 7)."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/lane-1795"
+  at: "2026-11-14T21:43:52Z"
+  kind: reread
+  status: pass
+  method: "Read the new Gateway lines and their guide button paragraph against web/src/modules/credential-vault/module.tsx (the 'call models on this key with an SE key' disclosure, the 'How to call models' button, onOpenGuide calling ui.openGuide with API_KEYS_GUIDE and CALL_MODELS_BLOCK), web/src/modules/types.ts (ui.openGuide), credentials-settings-section.tsx (the host answers with docs.select) and the page walk record (0 page reloads). Removed the clause that an open add form keeps its state, which no test or walk checked. Did not re-read the rest of the note."
+  details: "Adds what the Credentials gateway lines and the guide button do and that the how-to lives in the guide, not on the page (review finding on #1872 round 8: a directly changed note is a reread, not dependency-only)."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/lane-1795"
+  at: "2026-11-14T21:43:54Z"
+  kind: reread
+  status: pass
+  method: "Read Decision item 7 against web/src/app/(app)/settings/api-keys.tsx (the one-line 'Keys for the se command line and for calling models.' and the 'How to use a key' button that opens the guide through guideHref) and the guide's Call models section, where how to call a model is written once. Did not re-read the rest of the ADR."
+  details: "Adds that the API keys page names the use in one short line and a button opens the guide (review finding on #1872 round 8: a directly changed note is a reread, not dependency-only)."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/lane-1795"
+  at: "2026-11-14T21:43:55Z"
+  kind: reread
+  status: pass
+  method: "Read the Call models passage against test_the_guide_names_every_case_where_a_key_shows_no_lines and the none block in settings-api-keys.json, and against _gateway_base_url and _gateway_env in services/api/src/ge_api/routers/settings.py (no lines when the installation has no gateway, the provider has no route, or the key is revoked or expired). Did not re-read the rest of the note."
+  details: "Says the guide test checks the no-lines paragraph names the installation without a gateway (review finding on #1872 round 8)."

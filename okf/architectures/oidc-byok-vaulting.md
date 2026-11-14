@@ -184,7 +184,7 @@ check the format before sending.
 route shows its `export` lines under "call models on this key with an SE key", and under them a
 button, "How to call models", that opens the API keys guide at its Call models section. The module asks
 its host through the `ui.openGuide` action (`web/src/modules/types.ts`) and the settings host opens the
-reader with `docs.select`, so the page is not reloaded and an open add form keeps its state. The how-to
+reader with `docs.select`, so the page is not reloaded. The how-to
 itself (address, header, model and level, one `curl` per protocol, each refusal) lives in that guide,
 not on the page.
 

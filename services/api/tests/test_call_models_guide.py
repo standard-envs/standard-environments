@@ -208,6 +208,19 @@ def test_the_openrouter_model_rule_is_said_once_before_the_curl_examples() -> No
     assert ids.index(said[0]) < min(ids.index(block) for block, _ in CURLS.values())
 
 
+def test_the_guide_names_every_case_where_a_key_shows_no_lines() -> None:
+    """The no-lines paragraph also names an installation whose gateway is off."""
+    none = _prose([_block("settings-api-keys-call-models-none")])
+    for case in (
+        "no gateway route",
+        "revoked",
+        "expired",
+        "installation has no gateway",
+    ):
+        assert case in none
+    assert "command line" in none
+
+
 def test_the_guide_keeps_calls_only_while_recording_is_on() -> None:
     """The retention claim names the recording switch the Call records section has."""
     claim = _prose([_block("settings-api-keys-call-models-p")])
