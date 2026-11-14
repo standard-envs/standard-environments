@@ -24,6 +24,8 @@ function rgbOf(color: string, under = "#ffffff"): [number, number, number] {
   const hex = color.length === 4 ? color.slice(1).split("").map((c) => c + c).join("") : color.slice(1);
   const n = color.startsWith("#") ? parseInt(hex, 16) : NaN;
   if (!Number.isNaN(n)) return [n >> 16, (n >> 8) & 255, n & 255];
+  // Review finding (oklch tokens parsed as rgb channels) does not hold: readTheme's `token` paints every token through
+  // `toRgb`'s canvas first, so the live page hands this rgb(25,31,35), never its computed lab() or oklch() strings.
   const [r, g, b, a = 1] = (color.match(/[\d.]+/g) ?? ["255", "255", "255"]).map(Number);
   const base = a < 1 ? rgbOf(under) : [0, 0, 0];
   return [r, g, b].map((c, i) => c * a + base[i] * (1 - a)) as [number, number, number];

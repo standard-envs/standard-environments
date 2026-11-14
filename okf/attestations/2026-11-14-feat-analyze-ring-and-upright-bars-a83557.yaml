@@ -131,3 +131,22 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only because docs_seed/analyze.json changed; the change rewords one Analyze guide sentence (names lean as they read up) and adds no authoring rule; searched docs-authoring.md for analyze.json, lean and upright: no rule touched. Not re-read otherwise."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-analyze-ring-and-upright-bars"
+  at: "2026-11-14T23:09:17Z"
+  kind: reread
+  status: pass
+  method: "Read the upright-bars frame and hover-card sentences against echart.tsx (frame class from built.fit.scrolls) and board-charts.ts ranked's upright tooltip (confine false, width:max-content, position left of the pointer beside the ring or centred when stacked, only when the fit does not scroll); did not re-read paragraphs outside the Sector cards."
+  details: "The bars frame clips only when the fit scrolls; an unscrolled upright chart's hover card takes its own width and opens left of the pointer beside the ring, centred on stacked bars."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/feat-analyze-ring-and-upright-bars"
+  at: "2026-11-14T23:09:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because analyze-board.md changed; searched campaigns.md for tooltip, hover card, overflow and confine: no mention. Not re-read otherwise."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/feat-analyze-ring-and-upright-bars"
+  at: "2026-11-14T23:17:42Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because docs_seed/analyze.json changed; the change adds one clause to the Analyze guide's Scored tasks sentence (where the bar hover card opens) and adds no authoring rule; searched docs-authoring.md for analyze.json, hover and tooltip: no rule touched. Not re-read otherwise."

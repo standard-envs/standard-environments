@@ -1441,6 +1441,28 @@ it("reserves a leaning name's reach left of the bars out of the ring's room, nev
     expect(rowFit(n, width).slot * Math.cos(Math.PI / 9) - 14).toBeGreaterThan(20);
 });
 
+it("opens an upright chart's hover card whole: left of the pointer beside the ring, centred on stacked bars, confined when they scroll", () => {
+  const v = view();
+  const rows = v.m.ids.map((config) => ({ config, value: 0.4 }));
+  type Tip = { confine: boolean; extraCssText: string; position?: (pt: number[], p: unknown, d: unknown, r: unknown, size: { contentSize: number[]; viewSize: number[] }) => number[] };
+  // Beside the ring the bars sit against the card's right edge, so the card opens to their left, centred on the pointer.
+  const beside = ranked(v, rows, "reward", { unit: "fraction", upright: (n, chars) => rowFit(n, 1440, true, chars) }).opt.tooltip as Tip;
+  expect(beside.confine).toBe(false);
+  // The card sits inside an 80 px chart, which would squeeze it to that width; it takes its own width, up to 340 px.
+  expect(beside.extraCssText).toMatch(/max-width:340px;.*width:max-content;$/);
+  expect(beside.position!([40, 200], null, null, null, { contentSize: [150, 60], viewSize: [80, 472] })).toEqual([40 - 150 - 12, 170]);
+  // Stacked under the ring on a phone the bars are centred in the row, so the card centres on them.
+  const stacked = ranked(v, rows, "reward", { unit: "fraction", upright: (n, chars) => rowFit(n, 390, true, chars) }).opt.tooltip as Tip;
+  expect([stacked.confine, stacked.extraCssText.endsWith("width:max-content;")]).toEqual([false, true]);
+  expect(stacked.position!([40, 200], null, null, null, { contentSize: [150, 60], viewSize: [80, 472] })).toEqual([(80 - 150) / 2, 170]);
+  // Scrolling bars keep the card inside the chart, as before.
+  for (const width of [60, 1024]) {
+    const fit = (n: number, chars: number[]) => rowFit(width === 1024 ? 30 : n, width, true, chars);
+    const kept = ranked(v, rows, "reward", { unit: "fraction", upright: fit }).opt.tooltip as Tip;
+    expect([width, kept.confine, kept.position]).toEqual([width, true, undefined]);
+  }
+});
+
 it("hangs a negative upright bar below the line with its value under it, and leaves both ends of an unbounded axis to the chart", () => {
   const v = view();
   const [first, ...rest] = v.m.ids;

@@ -277,7 +277,11 @@ export function ranked(v: View, input: Row[], key: string, o: { log?: boolean; u
       // A 0 to 1 measure keeps its axis at 0 to 1 with a line every 0.25; any other leaves both ends to the chart.
       yAxis: { type: "value", min: bounded ? 0 : undefined, max: bounded ? 1 : undefined, interval: bounded ? 0.25 : undefined,
         axisLabel: { show: false }, axisLine: { show: false }, axisTick: { show: false }, splitLine: { lineStyle: { color: v.T.rule, type: "dotted" } } },
-      tooltip: tooltip(v, { formatter: (p: Params) => tipFor(rows[p.dataIndex]) }),
+      // Unscrolled bars sit in a frame as narrow as they are, so their card takes its own width: beside the ring, against the
+      // card's right edge, it opens left over the ring's side; stacked and centred in the row, it centres on the bars.
+      tooltip: tooltip(v, { formatter: (p: Params) => tipFor(rows[p.dataIndex]), ...(fit.scrolls ? {} : { confine: false, extraCssText: `${(base(v).tooltip as Option).extraCssText}width:max-content;`,
+        position: (pt: number[], _p: unknown, _d: unknown, _r: unknown, size: { contentSize: number[]; viewSize: number[] }) =>
+          [fit.beside ? pt[0] - size.contentSize[0] - 12 : (size.viewSize[0] - size.contentSize[0]) / 2, pt[1] - size.contentSize[1] / 2] }) }),
       series: [{ ...bars, barWidth: fit.bar,
         label: { ...bars.label, position: "top", distance: 4, fontSize: 12, fontWeight: 600 } }] } };
   }

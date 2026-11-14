@@ -1354,7 +1354,11 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   shrinks only the plot's bottom for them. The bar and slot are `rowFit`'s, so `Built.w` is its `chart`, the run
   groups times the slot plus 16 plus `lean`; `EChart` draws a chart that names its
   width at exactly that width, not stretched to the card, in a frame that scrolls sideways
-  when the card is narrower. `upright` changes only `ranked`'s bar
+  when the card is narrower. The frame clips only when `Built.fit.scrolls` (a width with no fit always scrolls), so an
+  unscrolled bars block as narrow as one 80 px bar never cuts its hover card. For unscrolled bars that card drops ECharts'
+  `confine` and takes its own width (`width:max-content`, up to the shared 340 px), since inside an 80 px chart it would
+  wrap to 80; beside the ring, against the card's right edge, it opens left of the pointer, and stacked and centred on a
+  phone it centres on the bars. Scrolling bars keep the confined card, which their frame still cuts when it is wider. `upright` changes only `ranked`'s bar
   series; its log and interval charts draw dots sideways as before. The card has the board's All / Lineup switch (`scope: true`) and follows
   the lineup until it is pressed, so `pairScores` takes the run groups from `scopeIds` as
   the ranked cards do. A run group with no cell for the pair has no bar, and a lineup member

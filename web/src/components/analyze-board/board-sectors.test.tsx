@@ -201,7 +201,9 @@ it("lays the row out again when its width changes: beside at a desktop width, st
   });
   try {
     render(<SectorMix v={view()} scope="all" draw={draw} />);
+    /** The ring's box as drawn now. */
     const ringBox = () => screen.getByRole("img", { name: "What the benchmark is made of, by domain" }).parentElement!;
+    /** The card's row as drawn now. */
     const row = () => ringBox().closest<HTMLElement>("[data-sector-row]")!;
     expect(row().className.split(" ")).toContain("flex-row");
     expect(ringBox().style.width).toBe(`${rowFit(1, 1376, true, barChars()).ring}px`);

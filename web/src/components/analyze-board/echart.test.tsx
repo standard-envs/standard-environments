@@ -1,5 +1,6 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import { rowFit } from "./board-charts";
 import { type ChartHub, EChart } from "./echart";
 
 // A stand-in for each chart ECharts would draw: its handlers and the actions sent to it.
@@ -77,6 +78,45 @@ it("draws a chart that names its width at exactly that width, in a frame that sc
   cleanup();
   render(<EChart {...props} built={{ h: 100, opt: {} }} />);
   expect(screen.getByRole("img", { name: "bars" }).parentElement!.className).toBe("");
+});
+
+it("clips a sized chart's frame only when its fit scrolls, so a hover card wider than one bar shows whole", () => {
+  const props = { hub: new Set() as ChartHub, onPick: () => undefined, label: "bars", configOf: () => null, labelOf: (key: string) => key };
+  const fits = rowFit(1, 1440);
+  render(<EChart {...props} built={{ h: 100, w: fits.chart, fit: fits, opt: {} }} />);
+  expect(screen.getByRole("img", { name: "bars" }).parentElement!.className).toBe("");
+  cleanup();
+  const scrolls = rowFit(30, 390);
+  render(<EChart {...props} built={{ h: 100, w: scrolls.chart, fit: scrolls, opt: {} }} />);
+  expect(screen.getByRole("img", { name: "bars" }).parentElement!.className).toBe("overflow-x-auto");
+});
+
+it("shows the hover card its owner named again after a redraw, which clears ECharts' own", () => {
+  const props = { hub: new Set<never>(), onPick: () => undefined, label: "ring", configOf: () => null, labelOf: (key: string) => key };
+  const { rerender } = render(<EChart {...props} built={{ h: 100, opt: {} }} tip={3} />);
+  charts[0].dispatchAction.mockClear();
+  rerender(<EChart {...props} built={{ h: 100, opt: { series: [] } }} tip={3} />);
+  expect(charts[0].dispatchAction).toHaveBeenLastCalledWith({ type: "showTip", seriesIndex: 0, dataIndex: 3 });
+});
+
+it("holds a hover card named before a lazy chart starts and shows it once the chart nears the viewport", () => {
+  let intersect: (entries: { isIntersecting: boolean }[]) => void = () => undefined;
+  vi.stubGlobal("IntersectionObserver", class {
+    /** Keep the callback so the test decides when the chart comes into view. */
+    constructor(fn: typeof intersect) { intersect = fn; }
+    /** Watch nothing; the test calls the callback itself. */
+    observe() {}
+    /** Stop watching. */
+    disconnect() {}
+  });
+  try {
+    render(<EChart built={{ h: 100, opt: {} }} hub={new Set()} onPick={() => undefined} label="ring" configOf={() => null} labelOf={(key) => key} tip={4} />);
+    expect(charts).toHaveLength(0);
+    act(() => intersect([{ isIntersecting: true }]));
+    expect(charts[0].dispatchAction).toHaveBeenLastCalledWith({ type: "showTip", seriesIndex: 0, dataIndex: 4 });
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 it("gives screen readers each chart's data, or the reason it has none, under its title", () => {

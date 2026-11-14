@@ -105,6 +105,7 @@ export function EChart({ built, hub, configOf, labelOf, onPick, highlight, tip, 
   }, [tip, built, visible]);
 
   // A chart that names its width is drawn at it, not stretched, and scrolls sideways in its own frame when the card is narrower.
-  return <div className={built.w ? "overflow-x-auto" : ""}>
+  // A sized chart scrolls in its own frame only when its fit says so; an unclipped frame lets its hover card show whole.
+  return <div className={built.w && (built.fit?.scrolls ?? true) ? "overflow-x-auto" : ""}>
     <div ref={box} role="img" aria-label={label} style={{ height: built.h, width: built.w }} className={built.w ? "" : "w-full"} /></div>;
 }
